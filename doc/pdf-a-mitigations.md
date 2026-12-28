@@ -865,9 +865,12 @@ entries carry one profile** (ADR 5573) · **corrected in session 966**
   would point it at two copies.
 - **What ADR 10510 built, at a page's profile.** One whose header misstates it is restated and
   nothing is lost. One no header makes valid — short of a tag its edition requires, or of a class or
-  colour space the clause does not admit — is replaced by the shipped profile of its colour family,
-  at the loss `destination-profile-replaced` where a page draws a device colour. A valid profile is
-  asked of a PDF/A entry and of each of several entries, as the clause has it.
+  colour space the clause does not admit — is left to whatever else names it, and the intent names
+  another of its colour family, the operator's or a shipped one (ADR 10694). Where the producer's
+  drew a colour and an `ICCBased` space admits it, it becomes the default colour space of the pages
+  it drew and nothing is lost (ADR 10695); otherwise the loss is `destination-profile-replaced`, asked
+  of those pages. A valid profile is asked of a PDF/A entry and of each of several entries, as the
+  clause has it.
 
 #### `graphics/destination-profile-class-and-colour-space`
 #### `graphics/destination-profile-carries-the-tags-its-class-requires`

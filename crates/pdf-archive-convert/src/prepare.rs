@@ -23,13 +23,14 @@ use super::destination::RestatedDestination;
 use super::fonts::{self, Metrics, Substitutes};
 use super::jpeg2000::{self, Specifications};
 use super::page_colours::PageColours;
+use super::page_profiles::PageProfiles;
 use super::preserve::{self, Composed};
 use super::reader_resources::{self, ReaderResources};
 use super::rewrite::Rewrite;
 use super::signatures::{self, ForeignHandlers, Signatures, Site};
 use super::sites::{
-    self, AppearanceStates, ColorantEntries, CompletedOrders, DescriptorSets, PageProfiles,
-    PageResources, SharedProfile, Sites, StandardEncodings, StandardRouteNames, Type3Renames,
+    self, AppearanceStates, ColorantEntries, CompletedOrders, DescriptorSets, PageResources,
+    SharedProfile, Sites, StandardEncodings, StandardRouteNames, Type3Renames,
 };
 use super::to_unicode::{self, DerivedMaps};
 use pdf_archive::Verdict;
@@ -75,7 +76,7 @@ pub(super) use appended_pages::{
 pub(super) use colour_and_graphics::DEVICE_CMYK_ROWS;
 pub(super) use colour_and_graphics::{
     ASSUMED_INKS, CMYK, DefaultCmyk, Intent, ReplacedDestination, SRGB, SuppliedDestination,
-    intent_dictionary, needs_a_profile, output_intent_entries, profile_stream,
+    admitted_family, intent_dictionary, needs_a_profile, output_intent_entries, profile_stream,
     the_destination_object,
 };
 use colour_and_graphics::{
@@ -3051,7 +3052,21 @@ impl Prepared {
         );
         // So is one a page's own intent named (ADR 10510).
         let page_profiles = asked(wanted(Rewrite::PageSharedDestinationProfile), || {
-            sites::page_destination_profiles(document, survey.as_ref())
+            let around = super::page_profiles::Around {
+                named: plan.profile.as_deref(),
+                gives_resources: [
+                    Rewrite::PageResources,
+                    Rewrite::EmptyResourceDefined,
+                    Rewrite::DefaultGray,
+                    Rewrite::DefaultRgb,
+                    Rewrite::DefaultCmyk,
+                    Rewrite::SuppliedDefaultCmyk,
+                ]
+                .into_iter()
+                .any(wanted),
+                copies_fit: sites::inherited_copies_fit(document).is_ok(),
+            };
+            sites::page_destination_profiles(document, survey.as_ref(), around, &mut spare)
         });
         named_rewrites.extend(
             page_profiles
@@ -4111,6 +4126,20 @@ impl Prepared {
         if let Some(colours) = &self.owed.page_colours {
             for id in colours.copies.keys() {
                 out.insert(*id, Object::Null);
+            }
+        }
+        self.add_intent_profiles(out);
+    }
+
+    /// What the output intents name in place of a profile the target does not admit (ADR 10694), and
+    /// the default colour spaces a page's become (ADR 10695).
+    fn add_intent_profiles(&self, out: &mut BTreeMap<ObjectId, Object>) {
+        if let Ok(replaced) = &self.replaced_destination {
+            out.insert(replaced.to, replaced.written.clone());
+        }
+        if let Ok(profiles) = &self.owed.page_profiles {
+            for (id, object) in &profiles.written {
+                out.insert(*id, object.clone());
             }
         }
     }

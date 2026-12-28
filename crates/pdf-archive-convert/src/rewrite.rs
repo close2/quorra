@@ -43,6 +43,7 @@ use pdf_transform::Refusal;
 use super::fonts::{Metrics, Substitutes};
 use super::jpeg2000::Specifications;
 use super::page_colours::PageColours;
+use super::page_profiles::PageProfiles;
 use super::prepare::{
     Appearances, Cleaned, DefaultCmyk, ExtraAppearanceStates, FieldAppearances, FieldsDescribed,
     ForbiddenAnnotations, Fresh, Headers, HiddenAnnotations, Intent, Metadata, Prepared, Respelled,
@@ -53,8 +54,8 @@ use super::reader_resources::ReaderResources;
 use super::removed_structure::RemovedStructure;
 use super::signatures::{ForeignHandlers, Signatures, Site};
 use super::sites::{
-    self, AppearanceStates, ColorantEntries, CompletedOrders, DescriptorSets, PageProfiles,
-    PageResources, SharedProfile, StandardEncodings, StandardRouteNames, Type3Renames,
+    self, AppearanceStates, ColorantEntries, CompletedOrders, DescriptorSets, PageResources,
+    SharedProfile, StandardEncodings, StandardRouteNames, Type3Renames,
 };
 use super::to_unicode::DerivedMaps;
 
@@ -2133,7 +2134,8 @@ impl Rewrite {
                  object, which is the same profile byte for byte; or the profile such an entry \
                  names has its header restated as what its own bytes are, every tag and colour in \
                  it unchanged; or, where the profile is not one ISO 19005 admits under any header, \
-                 another of its colour family is written in its place"
+                 the entry names another of its colour family, and where this reader drew through \
+                 it the producer's is that page's default colour space wherever it can be"
             }
             Self::SpotColorantEntry => {
                 "a DeviceN colour space's Colorants dictionary gains the entry a spot colourant \
@@ -2669,6 +2671,7 @@ pub(super) fn convert(
     let mut rewriter = Rewriter::of(document, target, wanted, sites, remedies, prepared);
     rewriter.removed_structure = removed_structure(document, wanted, prepared)?;
     rewriter.claim_cut = claim_cut(document, target, wanted, prepared);
+    rewriter.held_items = rewriter.pages_of_held_items();
     let mut applied = Applied::default();
 
     let mut assembly = Assembly::new(vec![document]);
@@ -2887,6 +2890,7 @@ impl<'a> Rewriter<'a> {
             parent_tree: prepared.parent_tree.as_ref().ok(),
             form_resources: prepared.owed.form_resources.as_ref().ok(),
             page_colours: prepared.owed.page_colours.as_ref(),
+            held_items: BTreeMap::new(),
             defined_resources: prepared.owed.defined_resources.as_ref().ok(),
             undecodable: prepared.undecodable(),
             page_counts: prepared
@@ -3531,7 +3535,7 @@ const PRINT: i64 = 4;
 /// worse file than the one that came in. Adding the entry where nothing selects `DeviceCMYK`
 /// changes no mark at all: §8.6.5.6's remapping happens when a device space is *used*.
 #[derive(Debug, Default)]
-struct DefaultSites {
+pub(super) struct DefaultSites {
     /// `/ColorSpace` subdictionaries reached by reference, which receive the entry themselves.
     spaces: BTreeSet<ObjectId>,
     /// Resource dictionaries reached by reference whose `/ColorSpace` is direct or absent.
@@ -3562,6 +3566,13 @@ struct DefaultSites {
     /// the form is drawn on, which the form was drawn through and which a dictionary of its own
     /// would otherwise hide ([`Self::keep_the_pages_defaults`], ADR 10509).
     unresourced: BTreeMap<ObjectId, Dictionary>,
+    /// Whether a pattern or a Type 3 font that states no `/Resources` was met, which no default is
+    /// written for.
+    unwritten: bool,
+    /// How many objects the walk visited.
+    pub(super) visited: usize,
+    /// Whether [`MAX_RESOURCE_SITES`] stopped it.
+    pub(super) cut: bool,
 }
 
 /// The default colour spaces ISO 32000-2 §8.6.5.6 finds on `page`, under their own names, each as
@@ -3590,10 +3601,22 @@ const MAX_RESOURCE_SITES: usize = 65_536;
 impl DefaultSites {
     /// The four dictionaries A003 names, reached from every page.
     fn of(document: &Document, tree: &Pages<'_>, colours: Option<&PageColours>) -> Self {
+        let pages = tree.every();
+        let mut found = Self::over(document, pages.iter().flatten());
+        found.keep_the_pages_defaults(document, colours);
+        found
+    }
+
+    /// The same reached from `pages` alone, the forms that state no `/Resources` noted and given
+    /// nothing.
+    pub(super) fn over<'p>(
+        document: &Document,
+        pages: impl Iterator<Item = &'p pdf_model::Page>,
+    ) -> Self {
         let mut found = Self::default();
         let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
         let mut queue: VecDeque<Object> = VecDeque::new();
-        for page in tree.every().into_iter().flatten() {
+        for page in pages {
             if let Some(id) = page.id {
                 found.holder(
                     document,
@@ -3610,6 +3633,7 @@ impl DefaultSites {
         }
         while let Some(object) = queue.pop_front() {
             if seen.len() >= MAX_RESOURCE_SITES {
+                found.cut = true;
                 break;
             }
             let Some(id) = object.as_reference() else {
@@ -3626,8 +3650,24 @@ impl DefaultSites {
             };
             found.holder(document, id, dict, None, &mut seen, &mut queue);
         }
-        found.keep_the_pages_defaults(document, colours);
+        found.visited = seen.len();
         found
+    }
+
+    /// The objects a default is written in.
+    pub(super) fn holders(&self) -> BTreeSet<ObjectId> {
+        let mut held = self.spaces.clone();
+        held.extend(&self.resources);
+        held.extend(&self.direct);
+        held.extend(self.pages.keys());
+        held
+    }
+
+    /// Whether a default written in [`Self::holders`] answers for every stream the pages draw. A
+    /// form that states no resources is drawn through the page's, unless this conversion
+    /// `gives_resources` that would stand before them.
+    pub(super) fn reach_every_stream(&self, gives_resources: bool) -> bool {
+        !self.cut && !self.unwritten && (self.unresourced.is_empty() || !gives_resources)
     }
 
     /// Gives each form that states no `/Resources` and references none a dictionary holding the
@@ -3690,6 +3730,8 @@ impl DefaultSites {
                     self.inherited(document, (id, page), seen, queue);
                 } else if Wanted::Form.matches(document, &Object::Reference(id)) {
                     self.unresourced.insert(id, Dictionary::new());
+                } else {
+                    self.unwritten = true;
                 }
             }
         }
@@ -4073,6 +4115,9 @@ struct Rewriter<'a> {
     /// The colours of the forms that state no resources, and the copies of those that pages colour
     /// differently.
     page_colours: Option<&'a PageColours>,
+    /// The page each content item of the structure tree held as an object is on by the element
+    /// around it ([`Rewriter::pages_of_held_items`]).
+    held_items: BTreeMap<ObjectId, Option<ObjectId>>,
     /// The empty resources that define the names nothing defined.
     defined_resources: Option<&'a ReaderResources>,
     /// The streams no reader of the standard decodes, written absent by their role
@@ -4927,6 +4972,7 @@ impl Rewriter<'_> {
         changed |= self.remove_rekeyed_map(id, out, applied);
         changed |= self.remove_cid_to_gid_map(id, out, applied);
         changed |= self.restate_truetype_encoding(id, out, applied);
+        changed |= self.name_the_replacement(id, out, applied);
         changed |= self.share_destination_profile(id, out, applied);
         changed |= self.share_page_destination_profiles(id, out, applied);
         changed |= self.write_colorants(id, out, applied);

@@ -630,7 +630,7 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         Conditional::PerDocument(Losses::one(Loss::DestinationProfileReplaced)),
     ),
     // A page's own destination profile is restated where its header alone is wrong, and otherwise
-    // replaced, at the same loss where a page draws a device colour (ADR 10510).
+    // that page's default colour space or replaced, on the same terms (ADR 10510, ADR 10695).
     (
         "graphics/page-output-intents-have-the-same-shape",
         Conditional::PerDocument(Losses::one(Loss::DestinationProfileReplaced)),

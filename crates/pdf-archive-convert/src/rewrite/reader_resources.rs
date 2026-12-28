@@ -149,7 +149,7 @@ impl Rewriter<'_> {
         };
         let changed = self
             .with_the_copies(id, value)
-            .or_else(|| self.content_item_on_its_page(value));
+            .or_else(|| self.content_item_on_its_page(id, value));
         match changed {
             Some(changed) => Rewritten::Changed(changed),
             None => rewritten,
@@ -162,19 +162,72 @@ impl Rewriter<'_> {
     /// ISO 32000-2 §14.7.5.3, Table 358: an object reference's `/Pg` is "[t]he page object of the
     /// page on which the object shall be rendered", and its NOTE 2 gives each page a reference of
     /// its own. A page that reaches a copy renders the source's object no more, so its reference
-    /// names the copy, and so does a marked-content reference's `/Stm` (Table 357).
-    fn content_item_on_its_page(&self, value: &Object) -> Option<Object> {
-        let dict = value.as_dict()?;
-        let copied = self
-            .form_resources
+    /// names the copy, and so does a marked-content reference's `/Stm` (Table 357). An item that
+    /// states no `/Pg` is on that of the element around it, also where the item, or the array of
+    /// them, is an object `id` of its own ([`Self::pages_of_held_items`]).
+    fn content_item_on_its_page(&self, id: ObjectId, value: &Object) -> Option<Object> {
+        if !self.copies_forms() || value.as_stream().is_some() {
+            return None;
+        }
+        let around = self.held_items.get(&id).copied();
+        let Some(dict) = value.as_dict() else {
+            return self.content_items(value, around?, 0);
+        };
+        let page = around.flatten().filter(|_| is_a_content_item(dict));
+        self.content_item(dict, page, 0).map(Object::Dictionary)
+    }
+
+    /// Whether this conversion writes a form again for some of the pages that draw it.
+    fn copies_forms(&self) -> bool {
+        self.form_resources
             .is_some_and(|found| !found.on_page.is_empty())
             || self
                 .page_colours
-                .is_some_and(|found| !found.copies.is_empty());
-        if !copied || value.as_stream().is_some() {
-            return None;
+                .is_some_and(|found| !found.copies.is_empty())
+    }
+
+    /// For each object the structure tree's `/K` entries name, the `/Pg` of the element around it,
+    /// or `None` where that element states none or two elements around it differ. Empty where no
+    /// form is written again, since only a content item's page asks.
+    ///
+    /// An object is read again only where its answer became `None`, so each is read twice at most.
+    pub(super) fn pages_of_held_items(&self) -> BTreeMap<ObjectId, Option<ObjectId>> {
+        let mut found: BTreeMap<ObjectId, Option<ObjectId>> = BTreeMap::new();
+        // not a repair: a document whose catalog cannot be read has no structure tree to answer by,
+        //   and the walk that writes the file has already refused it.
+        let Some(catalog) = self.document.catalog().ok().filter(|_| self.copies_forms()) else {
+            return found;
+        };
+        let root = self.document.get_key(&catalog, "StructTreeRoot");
+        let mut pending: Vec<(Object, Option<ObjectId>)> = root
+            .as_dict()
+            .and_then(|root| root.get("K"))
+            .map(|kids| (kids.clone(), None))
+            .into_iter()
+            .collect();
+        while let Some((value, page)) = pending.pop() {
+            match value {
+                Object::Reference(id) => {
+                    let page = match found.get(&id) {
+                        None => page,
+                        Some(Some(before)) if Some(*before) != page => None,
+                        Some(_) => continue,
+                    };
+                    found.insert(id, page);
+                    pending.push((self.document.get(id), page));
+                }
+                Object::Array(items) => {
+                    pending.extend(items.iter().map(|item| (item.clone(), page)));
+                }
+                Object::Dictionary(dict) if !is_a_content_item(&dict) => {
+                    if let Some(kids) = dict.get("K") {
+                        pending.push((kids.clone(), dict.get("Pg").and_then(Object::as_reference)));
+                    }
+                }
+                _ => {}
+            }
         }
-        self.content_item(dict, None, 0).map(Object::Dictionary)
+        found
     }
 
     /// [`Self::content_item_on_its_page`] of one dictionary; `page` is the `/Pg` of the element
@@ -457,4 +510,12 @@ fn insert_name(document: &Document, table: &mut Dictionary, addition: &Addition)
     }
     table.insert(name, addition.value.clone());
     true
+}
+
+/// Whether a dictionary of the structure tree is a content item and not an element: ISO 32000-2
+/// §14.7.5's object reference or marked-content reference, whose `/Type` is required.
+fn is_a_content_item(dict: &Dictionary) -> bool {
+    dict.get("Type")
+        .and_then(Object::as_name)
+        .is_some_and(|kind| matches!(kind.as_bytes(), b"OBJR" | b"MCR"))
 }

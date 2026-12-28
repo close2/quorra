@@ -38,6 +38,7 @@ use pdf_syntax::{Document, Version};
 
 use super::decision::{Because, Losses};
 use super::fonts::DirectFonts;
+use super::page_profiles::{Around, PageProfiles};
 use super::prepare::Spare;
 use super::shown_fonts::ShownByObject;
 use super::signatures::Site;
@@ -3527,92 +3528,6 @@ fn shared_by(document: &Document, stated: &[Object]) -> Result<Option<ObjectId>,
     Ok(winner.map(|(id, ..)| id))
 }
 
-/// The output intents that pages' own `OutputIntents` arrays point at one shared profile.
-///
-/// ISO 19005-4 section 6.2.3.
-#[derive(Debug, Default)]
-pub(super) struct PageProfiles {
-    /// Each output intent object whose `/DestOutputProfile` is repointed, and the profile object
-    /// it names afterwards, in the source's numbering.
-    pub(super) at: BTreeMap<ObjectId, ObjectId>,
-    /// Each page whose array holds an entry written directly inside it that had to change, and the
-    /// array corrected: such an entry has no object of its own for the new value to go in.
-    pub(super) arrays: BTreeMap<ObjectId, Vec<Object>>,
-    /// Each profile object a page's array names whose header misstates it, and the stream written
-    /// there: the same profile, its header saying what it is (`super::destination`, ADR 10510).
-    pub(super) restated: BTreeMap<ObjectId, Object>,
-    /// Each profile object of [`Self::restated`] that another profile was written over, because the
-    /// clause admits it under no header, with what the report says of it.
-    pub(super) replaced: BTreeMap<ObjectId, String>,
-    /// Whether a page draws a device colour, which a profile of [`Self::replaced`] may have moved:
-    /// the loss `destination-profile-replaced`.
-    moves_colours: bool,
-}
-
-impl PageProfiles {
-    /// What bringing the pages' arrays to the clause costs.
-    pub(super) fn losses(&self) -> Losses {
-        if self.replaced.is_empty() || !self.moves_colours {
-            Losses::default()
-        } else {
-            Losses::one(super::Loss::DestinationProfileReplaced)
-        }
-    }
-
-    /// Settles what becomes of the profile `id`, which an output intent of the page at `index` names
-    /// and which is held to `valid`.
-    fn answer(
-        &mut self,
-        document: &Document,
-        id: ObjectId,
-        valid: bool,
-        index: usize,
-    ) -> Result<(), Because> {
-        let Object::Stream(stream) = document.get(id) else {
-            return Ok(());
-        };
-        if self.restated.contains_key(&id) {
-            return Ok(());
-        }
-        match super::destination::on_a_page(document, &stream, valid)? {
-            super::destination::OnAPage::Kept => {}
-            super::destination::OnAPage::Restated(written) => {
-                self.restated.insert(id, written);
-            }
-            super::destination::OnAPage::Replaced { written, named } => {
-                self.restated.insert(id, written);
-                self.replaced.insert(
-                    id,
-                    format!(
-                        "the destination profile object {} {}{named} of page {}'s own output \
-                         intent is replaced, because it is not one ISO 19005-4 section 6.2.3 \
-                         admits",
-                        id.number,
-                        id.generation,
-                        index.saturating_add(1)
-                    ),
-                );
-            }
-        }
-        Ok(())
-    }
-
-    /// The report's and the history's sentence about the profiles replaced, where one was.
-    pub(super) fn sentence(&self) -> Option<String> {
-        if self.replaced.is_empty() {
-            return None;
-        }
-        let each: Vec<&str> = self.replaced.values().map(String::as_str).collect();
-        let became = if self.moves_colours {
-            "the device colours of the pages that name it are drawn through the profile written in \
-             its place (destination-profile-replaced)"
-        } else {
-            "no page draws a device colour through it"
-        };
-        Some(format!("{}; {became}", each.join("; ")))
-    }
-}
-
 /// Every page's own `OutputIntents` array, each brought to one shared profile object.
 ///
 /// ISO 19005-4 section 6.2.3 lets a page state an array of its own — a document mixing colour
@@ -3635,20 +3550,14 @@ impl PageProfiles {
 /// - A profile the clause does not admit whose colour family nothing states.
 ///
 /// Every other profile the clause does not admit is restated or replaced
-/// ([`super::destination::on_a_page`]).
+/// ([`super::destination::on_a_page`], [`super::page_profiles`]).
 pub(super) fn page_destination_profiles(
     document: &Document,
     survey: Option<&Survey>,
+    around: Around<'_>,
+    spare: &mut Spare,
 ) -> Result<PageProfiles, Because> {
-    let mut out = PageProfiles {
-        // A document no survey read to the end is taken to draw one.
-        moves_colours: survey.is_none_or(|survey| {
-            survey.stopped_short()
-                || !survey.device_colours().is_empty()
-                || !survey.group_spaces().is_empty()
-        }),
-        ..PageProfiles::default()
-    };
+    let mut out = PageProfiles::default();
     // Every intent object an array lists that states a profile, and the object it names once
     // that array is shared. The catalog's array is seeded first, by the same proof its own rewrite
     // takes, so a page cannot point an object the catalog also lists somewhere else.
@@ -3684,7 +3593,8 @@ pub(super) fn page_destination_profiles(
             settle(&stated, profile)?;
         }
     }
-    for (index, page) in Pages::new(document).every().into_iter().enumerate() {
+    let pages = Pages::new(document).every();
+    for (index, page) in pages.iter().enumerate() {
         let Some(page) = page else { continue };
         let stated = super::prepare::output_intent_entries(document, &page.dict);
         let mut naming = 0_usize;
@@ -3734,6 +3644,7 @@ pub(super) fn page_destination_profiles(
             out.arrays.insert(page, entries);
         }
     }
+    out.replace(document, &pages, survey, around, spare)?;
     Ok(out)
 }
 

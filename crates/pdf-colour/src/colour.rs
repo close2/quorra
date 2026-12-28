@@ -384,6 +384,152 @@ impl ColourSpace {
         }
     }
 
+    /// Whether `other` reads every component as this space does, as far as the two can say so.
+    ///
+    /// A profile is told by its bytes and a tint transform by being one function
+    /// ([`Function::is_a_clone_of`]), so `false` may stand between two spaces a file states alike,
+    /// and `true` never between two that differ.
+    #[must_use]
+    #[expect(
+        clippy::float_cmp,
+        reason = "a parameter stated as the same number is the same, and any other is another space"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each kind of space, each naming every field it is compared by"
+    )]
+    pub fn is_that_of(&self, other: &Self) -> bool {
+        let both = |one: Option<&Self>, two: Option<&Self>| match (one, two) {
+            (None, None) => true,
+            (Some(one), Some(two)) => one.is_that_of(two),
+            _ => false,
+        };
+        match (self, other) {
+            (Self::Gray, Self::Gray)
+            | (Self::Rgb, Self::Rgb)
+            | (Self::Cmyk, Self::Cmyk)
+            | (Self::AllColourants, Self::AllColourants) => true,
+            (
+                Self::Lab {
+                    white,
+                    black,
+                    range,
+                },
+                Self::Lab {
+                    white: other_white,
+                    black: other_black,
+                    range: other_range,
+                },
+            ) => white == other_white && black == other_black && range == other_range,
+            (
+                Self::CalGray {
+                    white,
+                    black,
+                    gamma,
+                },
+                Self::CalGray {
+                    white: other_white,
+                    black: other_black,
+                    gamma: other_gamma,
+                },
+            ) => white == other_white && black == other_black && gamma == other_gamma,
+            (
+                Self::CalRgb {
+                    white,
+                    black,
+                    gamma,
+                    matrix,
+                },
+                Self::CalRgb {
+                    white: other_white,
+                    black: other_black,
+                    gamma: other_gamma,
+                    matrix: other_matrix,
+                },
+            ) => {
+                white == other_white
+                    && black == other_black
+                    && gamma == other_gamma
+                    && matrix == other_matrix
+            }
+            (
+                Self::Indexed { base, lookup, high },
+                Self::Indexed {
+                    base: other_base,
+                    lookup: other_lookup,
+                    high: other_high,
+                },
+            ) => high == other_high && base.is_that_of(other_base) && lookup == other_lookup,
+            (
+                Self::Separation {
+                    inputs,
+                    names,
+                    alternate,
+                    tints,
+                },
+                Self::Separation {
+                    inputs: other_inputs,
+                    names: other_names,
+                    alternate: other_alternate,
+                    tints: other_tints,
+                },
+            ) => {
+                inputs == other_inputs
+                    && names == other_names
+                    && alternate.is_that_of(other_alternate)
+                    && match (tints, other_tints) {
+                        (Tints::Transform(one), Tints::Transform(two)) => one.is_a_clone_of(two),
+                        (Tints::Process(one), Tints::Process(two)) => one == two,
+                        (Tints::GreyAsBlack, Tints::GreyAsBlack) => true,
+                        _ => false,
+                    }
+            }
+            (
+                Self::Simulated {
+                    names,
+                    process,
+                    spots,
+                },
+                Self::Simulated {
+                    names: other_names,
+                    process: other_process,
+                    spots: other_spots,
+                },
+            ) => {
+                names == other_names
+                    && both(process.as_deref(), other_process.as_deref())
+                    && spots.len() == other_spots.len()
+                    && spots
+                        .iter()
+                        .zip(other_spots)
+                        .all(|(one, two)| both(one.as_ref(), two.as_ref()))
+            }
+            (
+                Self::NoColourant { inputs },
+                Self::NoColourant {
+                    inputs: other_inputs,
+                },
+            ) => inputs == other_inputs,
+            (
+                Self::Icc { profile },
+                Self::Icc {
+                    profile: other_profile,
+                },
+            ) => profile.identity() == other_profile.identity(),
+            (
+                Self::IccAlternate { range, alternate },
+                Self::IccAlternate {
+                    range: other_range,
+                    alternate: other_alternate,
+                },
+            ) => range == other_range && alternate.is_that_of(other_alternate),
+            (Self::Pattern { base }, Self::Pattern { base: other_base }) => {
+                both(base.as_deref(), other_base.as_deref())
+            }
+            _ => false,
+        }
+    }
+
     /// An upper bound on the steps converting one colour of this space takes, beyond a fixed
     /// conversion's own: the tint transforms it runs ([`Function::evaluation_cost`]), which are
     /// the part a file can make arbitrarily expensive. A function-based shading prices a cell

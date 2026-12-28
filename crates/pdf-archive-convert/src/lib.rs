@@ -192,6 +192,7 @@ mod lowering;
 mod numbered;
 mod overprint;
 mod page_colours;
+mod page_profiles;
 mod parent_tree;
 mod prepare;
 mod preserve;
@@ -3670,7 +3671,7 @@ fn apply_the_decisions(
             .page_profiles
             .as_ref()
             .ok()
-            .and_then(sites::PageProfiles::sentence)
+            .and_then(page_profiles::PageProfiles::sentence)
     {
         conversion.rejected_destination = Some(match conversion.rejected_destination.take() {
             Some(before) => format!("{before}; {said}"),

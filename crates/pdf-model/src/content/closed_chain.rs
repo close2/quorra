@@ -43,6 +43,7 @@ use std::sync::Arc;
 
 use pdf_render::{Clip, ClipId, DisplayList, Rect, SoftMaskId, Transform};
 
+use super::colour::SolidSource;
 use super::pattern::{PatternPaint, TintSource};
 use super::reader::NestedContent;
 use super::{GraphicsState, Interpreter, MAX_FORM_DEPTH};
@@ -286,7 +287,10 @@ impl Comparison<'_> {
     /// began with: all but the matrix, which the pattern has of its own, the clip and the parameters
     /// §11.6.7 initialises.
     ///
-    /// The colour spaces are not asked: selecting one sets the colour (§8.6.8), which is.
+    /// The current colour spaces are asked beside the colours. Selecting one sets the colour
+    /// (§8.6.8), but the colour compared is the one it comes to on this device, and two spaces may
+    /// begin at one: `sc` then reads its operand in the space, and what is painted into a group of
+    /// other components or over another ink is converted from the source.
     fn carried(&mut self, one: &GraphicsState, two: &GraphicsState) -> bool {
         one.fill == two.fill
             && one.stroke_colour == two.stroke_colour
@@ -305,6 +309,17 @@ impl Comparison<'_> {
                 _ => false,
             }
             && one.text.sets_as(&two.text)
+            && one.fill_tints == two.fill_tints
+            && one.stroke_tints == two.stroke_tints
+            && sources(one.fill_source.as_ref(), two.fill_source.as_ref())
+            && sources(one.stroke_source.as_ref(), two.stroke_source.as_ref())
+            && match (&one.pattern_tint, &two.pattern_tint) {
+                (None, None) => true,
+                (Some(one), Some(two)) => Rc::ptr_eq(one, two) || one.is_that_of(two),
+                _ => false,
+            }
+            && one.fill_space.is_that_of(&two.fill_space)
+            && one.stroke_space.is_that_of(&two.stroke_space)
             && self.patterns(one.fill_pattern.as_ref(), two.fill_pattern.as_ref())
             && self.patterns(one.stroke_pattern.as_ref(), two.stroke_pattern.as_ref())
     }
@@ -426,12 +441,23 @@ fn are_sites_of_one_lattice(one: Transform, two: Transform, steps: (f32, f32)) -
     within(left.0, one.e, two.e) && within(left.1, one.f, two.f)
 }
 
-/// Whether two uncoloured patterns are poured in one tint. A colour space has no equality to ask, so
-/// two selections of one are two tints.
+/// Whether two uncoloured patterns are poured in one tint.
 fn tints(one: Option<&TintSource>, two: Option<&TintSource>) -> bool {
     match (one, two) {
         (None, None) => true,
-        (Some(one), Some(two)) => std::ptr::eq(one, two),
+        (Some(one), Some(two)) => one.is_that_of(two),
         _ => false,
+    }
+}
+
+/// Whether two current colours were selected as one colour of one space. One nobody selected is the
+/// black of `DeviceGray` a page begins with (§8.4.1's Table 51).
+fn sources(one: Option<&SolidSource>, two: Option<&SolidSource>) -> bool {
+    match (one, two) {
+        (None, None) => true,
+        (Some(one), Some(two)) => one.is_that_of(two),
+        (None, Some(selected)) | (Some(selected), None) => {
+            selected.is_that_of(&SolidSource::Gray(0.0))
+        }
     }
 }

@@ -7,7 +7,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use super::super::fonts::{DirectFonts, NO_DIRECT_FONTS};
 use super::super::sites;
 use super::super::sites::{RELATIVE_COLORIMETRIC, RENDERING_INTENTS};
-use super::{Entry, Rewrite, Rewriter, count, resources_with_default, with_default};
+use super::{DefaultSites, Entry, Rewrite, Rewriter, count, resources_with_default, with_default};
 
 /// What a dictionary being restated is known to be by where it stands in the object the rewrite
 /// was asked to reach.
@@ -445,6 +445,32 @@ impl Rewriter<'_> {
             Object::Reference(shared.profile),
         );
         count(applied, Rewrite::SharedDestinationProfile);
+        true
+    }
+
+    /// An entry of the catalog's array that names the replaced destination profile names the one
+    /// written for it, at the output intent's own object (ADR 10694).
+    pub(super) fn name_the_replacement(
+        &self,
+        id: ObjectId,
+        out: &mut Dictionary,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> bool {
+        let named = self
+            .replaced_destination
+            .filter(|_| self.wants(Rewrite::DestinationProfileReplaced))
+            .filter(|replaced| {
+                replaced.intents.contains(&id)
+                    && out.get("DestOutputProfile") == Some(&Object::Reference(replaced.at))
+            });
+        let Some(replaced) = named else {
+            return false;
+        };
+        out.insert(
+            Name::new(&b"DestOutputProfile"[..]),
+            Object::Reference(replaced.to),
+        );
+        count(applied, Rewrite::DestinationProfileReplaced);
         true
     }
 
@@ -1287,7 +1313,6 @@ impl Rewriter<'_> {
     /// such an entry is one the clause does not license, the requirement stays failed and
     /// `doc/adr/0947`'s third stage refuses to write the file.
     ///
-    /// [`DefaultSites`]: super::DefaultSites
     pub(super) fn write_defaults(
         &self,
         id: ObjectId,
@@ -1296,8 +1321,18 @@ impl Rewriter<'_> {
     ) -> bool {
         let defaults = self.defaults_written();
         let mut changed = false;
+        // The profile that drew this page's colours, before any default of the whole document: the
+        // first one written is the one that stays (ADR 10695).
+        if self.wants(Rewrite::PageSharedDestinationProfile)
+            && let Some((own, sites)) = self.page_profiles.and_then(|found| found.default_at(id))
+        {
+            if write_default(sites, id, out, own.key, own.space) {
+                count(applied, Rewrite::PageSharedDestinationProfile);
+            }
+            changed = true;
+        }
         for (rewrite, key, space) in defaults.into_iter().flatten() {
-            if self.write_default(id, out, key, space) {
+            if write_default(&self.sites.defaults, id, out, key, space) {
                 count(applied, rewrite);
                 changed = true;
             }
@@ -1320,57 +1355,6 @@ impl Rewriter<'_> {
         let mut resources = Dictionary::new();
         resources.insert(Name::new(&b"ColorSpace"[..]), Object::Dictionary(spaces));
         resources
-    }
-
-    /// One default, `key` naming `space`, written at `id` where the sites put one; whether it
-    /// was written here.
-    fn write_default(
-        &self,
-        id: ObjectId,
-        out: &mut Dictionary,
-        key: &str,
-        space: ObjectId,
-    ) -> bool {
-        let sites = &self.sites.defaults;
-        let mut keeps_the_pages = false;
-        let written = if sites.spaces.contains(&id) {
-            with_default(out, key, space).map(|spaces| {
-                *out = spaces;
-            })
-        } else if sites.resources.contains(&id) {
-            resources_with_default(out, key, space).map(|resources| {
-                *out = resources;
-            })
-        } else {
-            // A page that states none of its own is given one first — once, so that a second
-            // default goes into the dictionary the first was written into — and the entry then
-            // goes into that dictionary by the same rule as any other direct one.
-            if let Some(resources) = sites.pages.get(&id)
-                && out.get("Resources").is_none()
-            {
-                out.insert(Name::new(&b"Resources"[..]), resources.clone());
-            }
-            if let Some(own) = sites.unresourced.get(&id)
-                && out.get("Resources").is_none()
-            {
-                // The page's own default answers the requirement here, with nothing added to it.
-                keeps_the_pages = spaces_state(own, key);
-                out.insert(
-                    Name::new(&b"Resources"[..]),
-                    Object::Dictionary(own.clone()),
-                );
-            }
-            sites
-                .direct
-                .contains(&id)
-                .then(|| out.get("Resources").and_then(Object::as_dict).cloned())
-                .flatten()
-                .and_then(|resources| resources_with_default(&resources, key, space))
-                .map(|resources| {
-                    out.insert(Name::new(&b"Resources"[..]), Object::Dictionary(resources));
-                })
-        };
-        written.is_some() || keeps_the_pages
     }
 
     /// ISO 19005-2 section 6.7.4 at a dictionary: the catalog's `/Lang`, a structure element's,
@@ -1508,4 +1492,54 @@ mod tests {
         as_cid_font_type2(&mut dict);
         assert_eq!(dict.get("CIDToGIDMap"), Some(&map));
     }
+}
+
+/// One default, `key` naming `space`, written at `id` where the sites put one; whether it
+/// was written here.
+fn write_default(
+    sites: &DefaultSites,
+    id: ObjectId,
+    out: &mut Dictionary,
+    key: &str,
+    space: ObjectId,
+) -> bool {
+    let mut keeps_the_pages = false;
+    let written = if sites.spaces.contains(&id) {
+        with_default(out, key, space).map(|spaces| {
+            *out = spaces;
+        })
+    } else if sites.resources.contains(&id) {
+        resources_with_default(out, key, space).map(|resources| {
+            *out = resources;
+        })
+    } else {
+        // A page that states none of its own is given one first — once, so that a second
+        // default goes into the dictionary the first was written into — and the entry then
+        // goes into that dictionary by the same rule as any other direct one.
+        if let Some(resources) = sites.pages.get(&id)
+            && out.get("Resources").is_none()
+        {
+            out.insert(Name::new(&b"Resources"[..]), resources.clone());
+        }
+        if let Some(own) = sites.unresourced.get(&id)
+            && out.get("Resources").is_none()
+        {
+            // The page's own default answers the requirement here, with nothing added to it.
+            keeps_the_pages = spaces_state(own, key);
+            out.insert(
+                Name::new(&b"Resources"[..]),
+                Object::Dictionary(own.clone()),
+            );
+        }
+        sites
+            .direct
+            .contains(&id)
+            .then(|| out.get("Resources").and_then(Object::as_dict).cloned())
+            .flatten()
+            .and_then(|resources| resources_with_default(&resources, key, space))
+            .map(|resources| {
+                out.insert(Name::new(&b"Resources"[..]), Object::Dictionary(resources));
+            })
+    };
+    written.is_some() || keeps_the_pages
 }

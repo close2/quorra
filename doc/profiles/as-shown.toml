@@ -305,10 +305,12 @@ remedy = "discard"
 remedy = "discard"
 
 # The same of a page's own output intent, which PDF/A-4 lets a page state: its profile is restated
-# where its header alone is wrong, and where it is not one ISO 19005-4 section 6.2.3 admits, one of
-# its colour family is written in its place and the page's device colours are drawn through that, the
+# where its header alone is wrong. Where it is not one ISO 19005-4 section 6.2.3 admits, it becomes the
+# page's default colour space, whatever this file says, wherever that keeps every colour (ADR 10695).
+# Where that cannot be, another of its colour family stands in its place - the one named with
+# --output-intent-profile, or a shipped one - and the page's device colours are drawn through that, the
 # loss `destination-profile-replaced`. The report and the file's history name the profile and the page.
-# The other mitigation is `stop` (ADR 10510).
+# The other mitigation is `stop` (ADR 10694).
 [site."graphics/page-output-intents-have-the-same-shape"]
 remedy = "discard"
 

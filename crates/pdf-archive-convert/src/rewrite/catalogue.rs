@@ -282,6 +282,43 @@ impl Rewriter<'_> {
             );
             changed = true;
         }
+        changed | self.name_the_replacement_directly(catalog, applied)
+    }
+
+    /// The entries written inside the catalog's array that name the replaced destination profile
+    /// name the one written for it. An entry that is an object is written there
+    /// ([`Self::name_the_replacement`]).
+    fn name_the_replacement_directly(
+        &self,
+        catalog: &mut Dictionary,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> bool {
+        let Some(replaced) = self
+            .replaced_destination
+            .filter(|_| self.wants(Rewrite::DestinationProfileReplaced))
+        else {
+            return false;
+        };
+        let mut entries = output_intent_entries(self.document, catalog);
+        let mut changed = false;
+        for entry in &mut entries {
+            if let Object::Dictionary(dict) = entry
+                && dict.get("DestOutputProfile") == Some(&Object::Reference(replaced.at))
+            {
+                dict.insert(
+                    Name::new(&b"DestOutputProfile"[..]),
+                    Object::Reference(replaced.to),
+                );
+                count(applied, Rewrite::DestinationProfileReplaced);
+                changed = true;
+            }
+        }
+        if changed {
+            catalog.insert(
+                Name::new(&b"OutputIntents"[..]),
+                Object::Array(entries.into()),
+            );
+        }
         changed
     }
 

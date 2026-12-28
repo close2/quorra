@@ -1,6 +1,6 @@
 # 10510 — A page's destination profile is held to what the catalog's is, and restated or replaced
 
-Status: accepted. Sessions 3392 and 3422. Findings 3171-G07, 3171-G08, 3421-C06 and 3421-C07. Clauses: ISO 19005-4 section 6.2.3; ISO 32000-2 §14.11.5,
+Status: accepted. Sessions 3392, 3422 and 3438. Findings 3171-G07, 3171-G08, 3421-C06, 3421-C07 and 3436-C02, C05 to C07. Clauses: ISO 19005-4 section 6.2.3; ISO 32000-2 §14.11.5,
 §7.3.7, §7.3.10; the ICC editions' tag and `Profile ID` clauses.
 
 ## Context
@@ -19,14 +19,13 @@ is not there as an entry: a `Colorants` entry naming one counted as a definition
 - **A valid profile is asked of a PDF/A intent, and of every entry of an array that holds more than one**, on a page and in
   the catalog: those are the clause's two sentences that say *valid*. A lone `GTS_PDFX` entry answers to its own standard.
   The class and the colour space are asked of every entry, as before.
-- **A page's profile no header makes valid is replaced** by the shipped one of its colour family: sRGB for grey and RGB, the
-  inks this reader assumes for CMYK. The page's device colours are drawn through that, the loss
-  `destination-profile-replaced`, which `as-shown`, `at-least-a-scan` and `state-every-loss` take and the others do not. Where
-  no page draws a device colour nothing is lost. The report and the file's history name the profile and the page. This
-  holds for a class or colour space the clause does not admit, and a stream that does not decode, as for a missing tag.
-- Not chosen: the producer's profile as the page's default colour space beside an admitted intent (ADR 9816). An `ICCBased`
-  space is held to the same tags, so a profile short of one is no more admitted there. Supplying the tag would be writing
-  the producer's profile for them (ADR 2021).
+- **A page's profile no header makes valid is replaced**, for a class or colour space the clause does not admit, a stream that
+  does not decode, or a missing tag. The profile written is an object of its own, the operator's or a shipped one, and the loss
+  `destination-profile-replaced` is asked of the pages it drew (ADR 10694); `as-shown`, `at-least-a-scan` and `state-every-loss` take
+  it and the others do not.
+- **Where the producer's profile can be the page's default colour space it becomes that**, and nothing is lost (ADR 10695). A
+  profile short of a tag cannot: an `ICCBased` space is held to the same tags, and supplying the tag would be writing the
+  producer's profile for them (ADR 2021).
 - An entry whose value is null or names no object is no entry (§7.3.7, §7.3.10), in the two rows and in the converter's
   reading of `Colorants`.
 
@@ -36,4 +35,4 @@ A part 4 file whose page states such a profile no longer passes. A file whose gr
 passes, and one whose spot colour is defined by a missing object does not.
 
 Tests: `pdf-archive`'s `unwitnessed` (five, from `a_page_level_profile_without_a_tag_its_class_requires_fails` on);
-`pdf-archive-convert`'s `a_pages_own_colours_kept` (three about the page's profile).
+`pdf-archive-convert`'s `a_pages_own_colours_kept` (those about the page's profile).

@@ -234,6 +234,47 @@ fn a_form_that_draws_itself_in_another_colour_is_drawn_in_both() {
     assert!(format!("{:?}", read.unsupported).contains("NestingCycle"));
 }
 
+/// 3436-C09. §8.6.8 has `sc` read its operand in the current colour space, and two spaces may begin
+/// at one colour: `DeviceGray` at black, and by §8.6.6.3 an `Indexed` space at its entry 0, black
+/// here. So the second round, begun in the table, is another drawing than the first: its `1` is
+/// entry 1, red, where the first round's was white. The third is begun as the second was.
+#[test]
+fn a_form_begun_in_another_colour_space_of_the_same_colour_is_drawn_again() {
+    let itself = "/XObject << /F 5 0 R >>";
+    let table = "/ColorSpace << /I [/Indexed /DeviceRGB 1 <000000FF0000>] >>";
+    let document = document(
+        itself,
+        "/F Do",
+        &[form(
+            &format!("{itself} {table}"),
+            "1 sc 0 0 9 9 re f /I cs /F Do",
+        )],
+    );
+    let read = read(&document);
+    let drawn = format!("{:?}", read.display_list.commands());
+    assert_eq!(read.display_list.commands().len(), 2, "{drawn}");
+    assert_eq!(read.form_entries, 2, "white, then red");
+    assert!(format!("{:?}", read.unsupported).contains("NestingCycle"));
+}
+
+/// The other half: a chain that selects one `Separation` at every round is told to be the same,
+/// though its tint transform has no equality to ask, and closes at once instead of being counted out.
+#[test]
+fn a_form_that_selects_one_tinted_space_at_every_round_still_closes() {
+    let itself = "/XObject << /F 5 0 R >>";
+    let ink = "/ColorSpace << /S [/Separation /Ink /DeviceRGB \
+               << /FunctionType 2 /Domain [0 1] /N 1 /C0 [1 1 1] /C1 [0 0 1] >>] >>";
+    let document = document(
+        itself,
+        "/F Do",
+        &[form(
+            &format!("{itself} {ink}"),
+            "/S cs 0.5 sc 0 0 9 9 re f /F Do /F Do",
+        )],
+    );
+    closes("one tinted space", &document, 3);
+}
+
 /// 3421-C05, and what C01's comparison lets back in: a form that comes back in a new state at every
 /// round and forks there. The page's count of rounds ends each, also where nobody states an
 /// allowance, which is the window; what was drawn stands, and the cut is named.

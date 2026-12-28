@@ -1408,6 +1408,21 @@ impl SolidSource {
         }
     }
 
+    /// Whether the two are one colour of one space, whatever is painted with it. Unlike
+    /// [`Self::matches`], which a memo asks at every mark, this reads two selections of a whole
+    /// space apart by what they hold.
+    pub(super) fn is_that_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Space(left), Self::Space(right)) => {
+                std::rc::Rc::ptr_eq(left, right)
+                    || (left.values == right.values
+                        && left.space.is_that_of(&right.space)
+                        && are_one_space(left.device_cmyk.as_ref(), right.device_cmyk.as_ref()))
+            }
+            _ => self.matches(other),
+        }
+    }
+
     fn paint(&self, conversion: &Conversion) -> Color {
         match self {
             Self::Gray(grey) => conversion.paint(&ColourSpace::Gray, &[*grey]),
@@ -1427,6 +1442,15 @@ impl SolidSource {
                 conversion.paint(read.as_ref().unwrap_or(&source.space), &source.values)
             }
         }
+    }
+}
+
+/// Whether two readings of the `DeviceCMYK` family, where a space holds it, are one.
+pub(super) fn are_one_space(one: Option<&ColourSpace>, two: Option<&ColourSpace>) -> bool {
+    match (one, two) {
+        (None, None) => true,
+        (Some(one), Some(two)) => one.is_that_of(two),
+        _ => false,
     }
 }
 

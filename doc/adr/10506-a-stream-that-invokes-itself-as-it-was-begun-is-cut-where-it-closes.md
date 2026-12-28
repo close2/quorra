@@ -1,7 +1,7 @@
 # 10506 — A stream inside itself is cut where it closes, and a page has a number of rounds for those that never close
 
-Status: accepted. Sessions 3392 and 3422. Findings 3364-N01, 3421-C01, 3421-C05 and 3421-C09. Amends ADR 0793 and extends ADR 1792 from glyphs to every content
-stream. Clauses: ISO 32000-2 §8.10.1, §8.5.4, §8.7.3.1, §9.6.4, §11.6.5.1, §12.5.5.
+Status: accepted. Sessions 3392, 3422 and 3438. Findings 3364-N01, 3421-C01, 3421-C05, 3421-C09 and 3436-C09. Amends ADR 0793 and extends ADR 1792 from glyphs to every content
+stream. Clauses: ISO 32000-2 §8.10.1, §8.5.4, §8.6.6.3, §8.6.8, §8.7.3.1, §9.6.4, §11.6.5.1, §12.5.5.
 
 ## Context
 
@@ -36,6 +36,9 @@ an appearance are held to it alike and through one another.
   mark or an invocation can read: matrix, clip, colours, alphas, blend mode, line, text, overprint, transfer and the
   others, with whether colour operators are ignored and whether optional content hides the stream. Patterns are compared as
   deep as they remember one another, clips as sets of paths, soft masks by their content.
+- **A colour is its space and its tints as well as what it comes to.** `sc` reads its operands in the current space (§8.6.8), and
+  two spaces can begin at one colour: `DeviceGray` at black and an `Indexed` one whose entry 0 is black (§8.6.6.3). Two spaces are
+  one where they say the same; a tint transform is one with itself and with no other.
 - **What cannot be told alike is another state.** A wrong *alike* loses marks; a wrong *another* costs a round that is counted.
 - **A round whose clip admits nothing is not entered and not named.** Its `/BBox` or `W` has closed (§8.5.4), and nothing in
   it could mark. This is how an honest repetition ends.

@@ -50,6 +50,17 @@ pub(super) struct TintBinding {
 }
 
 impl TintBinding {
+    /// Whether the two are one tint, converted alike wherever a cell's marks are painted.
+    pub(super) fn is_that_of(&self, other: &Self) -> bool {
+        self.rendering == other.rendering
+            && match (&self.generation, &other.generation) {
+                (None, None) => true,
+                (Some(one), Some(two)) => Arc::ptr_eq(one, two),
+                _ => false,
+            }
+            && self.source.is_that_of(&other.source)
+    }
+
     /// The mark's conversion parameters combined with the current target.
     fn conversion(&self, interpreter: &Interpreter<'_>) -> crate::colour::Conversion {
         interpreter

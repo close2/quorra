@@ -589,6 +589,16 @@ impl Function {
         })
     }
 
+    /// Whether the two are clones of one function that was built once.
+    ///
+    /// A function has no equality to ask for: a sampled one may hold 32 MiB. Every clone shares the
+    /// one [`Extent`] made with it, and that allocation tells it from every other. `false` says
+    /// nothing of what the two compute.
+    #[must_use]
+    pub fn is_a_clone_of(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.extent, &other.extent)
+    }
+
     /// `1 − x`: the grey whose darkness is a tint, for a `Separation` space whose own tint
     /// transform cannot be used (ISO 32000-2 §8.6.6.4: 1.0 is "the darkest").
     pub(crate) fn darkness_of_a_tint() -> Self {

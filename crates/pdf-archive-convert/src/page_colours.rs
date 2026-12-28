@@ -25,28 +25,41 @@
 //! whichever way a page reaches it, and no page of another set is touched.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt::Write as _;
 
 use pdf_archive::survey::Survey;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId};
+use pdf_syntax::write::written_length;
 use sha2::{Digest as _, Sha256};
 
 use super::prepare::Spare;
 use super::reader_resources::{Edit, GLYPH, GlyphResources, ReaderResources, TILING_PATTERN};
 use super::sites::inherited_resources;
 
-/// How many bytes one conversion writes of copies: their stored streams, and [`COPY_COST`] each.
+/// How many bytes one conversion writes of copies: each as it is written, and [`COPY_COST`].
 ///
 /// The bound is on what the output grows by and not on how many copies there are: a form is small
 /// far oftener than it is shared by many sets of colours.
-const MAX_COPIED_BYTES: usize = 32 << 20;
+pub(super) const MAX_COPIED_BYTES: usize = 32 << 20;
 
-/// What a copy costs besides its stream: its dictionary and its place in the cross-reference.
+/// What a copy costs besides what the source writes for it: its place in the cross-reference, and
+/// the longer numbers of what it names.
 const COPY_COST: usize = 512;
 
 /// How many objects between the pages and their forms the walk visits before it stops.
 const MAX_NODES: usize = 1 << 20;
+
+/// How many ways from one object to the next the planning of every set's copies follows together.
+/// A set follows only the ways that lead to a form it is to have a copy of.
+const MAX_STEPS: usize = 1 << 22;
+
+/// How many values are read to tell the pages' colour spaces apart, each object once however many
+/// values name it. The spaces of ten thousand pages, each written in its own page, are fifty
+/// thousand.
+const MAX_VALUES: usize = 1 << 21;
+
+/// How many bytes of a name or a string count as one value more.
+const BYTES_PER_VALUE: usize = 64;
 
 /// How deep a colour space is resolved to be told from another. Past it a reference stands for
 /// what it names, so that two spaces may count as two and never two as one.
@@ -153,28 +166,20 @@ impl PageColours {
 
     /// Finds the sets of colours the pages state, and which each page states.
     fn read_sets(&mut self, document: &Document, pages: &[Option<pdf_model::Page>]) -> Vec<usize> {
-        let mut by_text: BTreeMap<String, usize> = BTreeMap::new();
-        let mut by_value: BTreeMap<String, usize> = BTreeMap::new();
+        let mut told = Told::new(MAX_VALUES);
+        let mut by_value: BTreeMap<Digest, usize> = BTreeMap::new();
         let mut set_of = Vec::with_capacity(pages.len());
         for page in pages {
             let stated = page.as_ref().map_or_else(Default::default, |page| {
                 super::rewrite::defaults_of(document, page)
             });
-            // As written first, so that a profile a thousand pages name is digested once.
-            let text = format!("{stated:?}");
-            let set = if let Some(set) = by_text.get(&text) {
-                *set
-            } else {
-                let mut value = String::new();
-                resolved(document, &Object::Dictionary(stated.clone()), 0, &mut value);
-                let next = self.sets.len();
-                let set = *by_value.entry(value).or_insert(next);
-                if set == next {
-                    self.sets.push(stated);
-                }
-                by_text.insert(text, set);
-                set
-            };
+            let next = self.sets.len();
+            let set = *by_value
+                .entry(told.dictionary(document, &stated, 0))
+                .or_insert(next);
+            if set == next {
+                self.sets.push(stated);
+            }
             set_of.push(set);
         }
         set_of
@@ -192,19 +197,25 @@ impl PageColours {
         let mut ways = Ways::default();
         let mut by_set: BTreeMap<usize, Vec<ObjectId>> = BTreeMap::new();
         for (page, set) in pages.iter().zip(set_of) {
+            let Some(page) = page else { continue };
+            // Of every page, also of the set that keeps the source's objects: an annotation it
+            // lists as well is no other set's to change.
+            ways.annotations_of(document, page, *set);
             if !torn.contains_key(set) {
                 continue;
             }
-            let Some(page) = page else { continue };
             let Some(id) = page.id else {
                 // A page written inside its parent's `/Kids` has no object to name a copy in.
                 self.refused.extend(torn.get(set).into_iter().flatten());
                 continue;
             };
             by_set.entry(*set).or_default().push(id);
-            ways.page(document, id, page, *set);
+            ways.page(document, id, page);
         }
         ways.walk(document);
+        let leading = ways.leading_to(torn.values().flatten());
+        let mut steps = MAX_STEPS;
+        let mut lengths: BTreeMap<ObjectId, usize> = BTreeMap::new();
         // One dictionary holds what a Type 3 font's glyphs read on every page that shows it, so a
         // form drawn through one cannot be the copy of any one page.
         let united: BTreeSet<ObjectId> = resources
@@ -220,15 +231,20 @@ impl PageColours {
         for (set, forms) in torn {
             // Every key of `torn` with a page that is an object is a key here.
             let roots = by_set.get(set).map_or(&[][..], Vec::as_slice);
-            let Some(between) = ways.between(roots, forms, &united) else {
+            let Some(between) = ways.between(&leading, roots, forms, &united, &mut steps) else {
                 self.refused.extend(forms);
                 continue;
             };
+            // Each form's copy is given the set's colours in a dictionary of its own.
+            let colours = written_length(&Object::Dictionary(self.of_set(*set)), MAX_COPIED_BYTES);
             let cost = between
                 .iter()
-                .map(|id| match document.get(*id) {
-                    Object::Stream(stream) => stream.data.len().saturating_add(COPY_COST),
-                    _ => COPY_COST,
+                .map(|id| {
+                    let length = *lengths
+                        .entry(*id)
+                        .or_insert_with(|| written_length(&document.get(*id), MAX_COPIED_BYTES));
+                    let given = if forms.contains(id) { colours } else { 0 };
+                    length.saturating_add(given).saturating_add(COPY_COST)
                 })
                 .fold(bytes, usize::saturating_add);
             if cost > MAX_COPIED_BYTES {
@@ -339,46 +355,119 @@ fn resources_of(document: &Document, page: &pdf_model::Page) -> Object {
     }
 }
 
-/// Writes what `value` comes to, every reference followed, so that two values that say the same are
-/// the same text. A stream is its dictionary and the digest of its stored bytes.
-fn resolved(document: &Document, value: &Object, depth: usize, out: &mut String) {
-    // Writing to a string does not fail.
-    let _ = match value {
-        Object::Reference(id) if depth < COLOUR_DEPTH => {
-            resolved(document, &document.get(*id), depth.saturating_add(1), out);
-            Ok(())
-        }
-        Object::Array(items) => {
-            out.push('[');
-            for item in items.iter() {
-                resolved(document, item, depth, out);
-                out.push(' ');
-            }
-            out.push(']');
-            Ok(())
-        }
-        Object::Dictionary(dict) => {
-            resolved_dictionary(document, dict, depth, out);
-            Ok(())
-        }
-        Object::Stream(stream) => {
-            resolved_dictionary(document, &stream.dict, depth, out);
-            write!(out, "{:x?}", Sha256::digest(&stream.data))
-        }
-        other => write!(out, "{other:?}"),
-    };
+/// What a value says, as short as two values can be compared by.
+type Digest = [u8; 32];
+
+/// Tells values apart by what they come to, every reference followed: two that say the same have
+/// one digest. A stream is its dictionary and its stored bytes.
+///
+/// **An object is read once**, and what it came to stands for it wherever it is named again, so what
+/// this costs is the size of what the pages' colour spaces reach and not the number of ways there.
+/// Where a value cannot be followed — an object that leads back to itself, one deeper than
+/// [`COLOUR_DEPTH`], anything past the budget — its own number stands for it, or for a value that
+/// is no object a number no other value has: two spaces that say the same may then count as two,
+/// which costs a copy, and two that differ never as one.
+struct Told {
+    /// The digest of each object read; `None` while it is being read.
+    read: BTreeMap<ObjectId, Option<Digest>>,
+    /// How many more values are read.
+    left: usize,
+    /// How many values the budget left unread.
+    unread: u64,
 }
 
-/// [`resolved`] of a dictionary's entries.
-fn resolved_dictionary(document: &Document, dict: &Dictionary, depth: usize, out: &mut String) {
-    out.push('<');
-    for (key, value) in dict.iter() {
-        // Writing to a string does not fail.
-        let _ = write!(out, "{key:?} ");
-        resolved(document, value, depth, out);
-        out.push(' ');
+/// The digest of one part of a value, under a letter that says what the part is of.
+fn digest_of(kind: &[u8], parts: impl IntoIterator<Item = Digest>) -> Digest {
+    let mut out = Sha256::new();
+    out.update(kind);
+    for part in parts {
+        out.update(part);
     }
-    out.push('>');
+    out.finalize().into()
+}
+
+impl Told {
+    /// With `most` values to read.
+    const fn new(most: usize) -> Self {
+        Self {
+            read: BTreeMap::new(),
+            left: most,
+            unread: 0,
+        }
+    }
+
+    /// Whether one more value with `bytes` bytes of text is read.
+    fn charge(&mut self, bytes: usize) -> bool {
+        let cost = (bytes / BYTES_PER_VALUE).saturating_add(1);
+        let left = self.left.checked_sub(cost);
+        self.left = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// The digest of what `value` comes to, `depth` references down.
+    fn value(&mut self, document: &Document, value: &Object, depth: usize) -> Digest {
+        if let Object::Reference(id) = value {
+            return self.object(document, *id, depth);
+        }
+        let bytes = match value {
+            Object::Name(name) => name.as_bytes().len(),
+            Object::String(string) => string.len(),
+            _ => 0,
+        };
+        if !self.charge(bytes) {
+            self.unread = self.unread.saturating_add(1);
+            return digest_of(b"unread", [text_digest(&self.unread)]);
+        }
+        match value {
+            Object::Array(items) => {
+                let items: Vec<Digest> = items
+                    .iter()
+                    .map(|item| self.value(document, item, depth))
+                    .collect();
+                digest_of(b"array", items)
+            }
+            Object::Dictionary(dict) => self.dictionary(document, dict, depth),
+            Object::Stream(stream) => {
+                let stated = self.dictionary(document, &stream.dict, depth);
+                digest_of(b"stream", [stated, Sha256::digest(&stream.data).into()])
+            }
+            other => text_digest(other),
+        }
+    }
+
+    /// The digest of what a dictionary's entries come to.
+    fn dictionary(&mut self, document: &Document, dict: &Dictionary, depth: usize) -> Digest {
+        let mut parts = Vec::new();
+        for (key, value) in dict.iter() {
+            parts.push(text_digest(key));
+            parts.push(self.value(document, value, depth));
+        }
+        digest_of(b"dictionary", parts)
+    }
+
+    /// The digest of what the object `id` comes to, read where it is met first.
+    fn object(&mut self, document: &Document, id: ObjectId, depth: usize) -> Digest {
+        match self.read.get(&id).copied() {
+            Some(Some(digest)) => return digest,
+            Some(None) => return own_number(id),
+            None if depth >= COLOUR_DEPTH || !self.charge(0) => return own_number(id),
+            None => {}
+        }
+        self.read.insert(id, None);
+        let digest = self.value(document, &document.get(id), depth.saturating_add(1));
+        self.read.insert(id, Some(digest));
+        digest
+    }
+}
+
+/// The digest that stands for the object `id` where what it says is not followed.
+fn own_number(id: ObjectId) -> Digest {
+    digest_of(b"object", [text_digest(&(id.number, id.generation))])
+}
+
+/// The digest of a value that holds no other, as it is written for a reader of this program.
+fn text_digest(value: &impl std::fmt::Debug) -> Digest {
+    Sha256::digest(format!("{value:?}")).into()
 }
 
 /// What an object on the way from a page to a form is, which says where in it the way goes on.
@@ -415,8 +504,6 @@ enum Kind {
 /// The ways from pages to the content streams they draw, as which object names which.
 #[derive(Debug, Default)]
 struct Ways {
-    /// The objects each object names on the way.
-    down: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
     /// The objects that name each.
     up: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
     /// The pages the walk began at.
@@ -432,19 +519,47 @@ struct Ways {
 }
 
 impl Ways {
-    /// Begins at the page `id`, of `set`.
-    fn page(&mut self, document: &Document, id: ObjectId, page: &pdf_model::Page, set: usize) {
+    /// Begins at the page `id`.
+    fn page(&mut self, document: &Document, id: ObjectId, page: &pdf_model::Page) {
         self.pages.insert(id);
         self.meet(&resources_of(document, page), Kind::Resources, id);
-        let Some(listed) = page.dict.get("Annots") else {
-            return;
-        };
-        self.meet(listed, Kind::Annotations, id);
-        if let Some(items) = document.resolve(listed).as_array() {
+        if let Some(listed) = page.dict.get("Annots") {
+            self.meet(listed, Kind::Annotations, id);
+        }
+    }
+
+    /// Notes the annotations `page`, of `set`, lists.
+    fn annotations_of(&mut self, document: &Document, page: &pdf_model::Page, set: usize) {
+        let listed = page
+            .dict
+            .get("Annots")
+            .map(|listed| document.resolve(listed));
+        if let Some(items) = listed.as_ref().and_then(Object::as_array) {
             for annotation in items.iter().filter_map(Object::as_reference) {
                 self.annotations.entry(annotation).or_default().insert(set);
             }
         }
+    }
+
+    /// The ways that lead to one of `forms`, as the objects each object names on them. What a page
+    /// draws besides is most of what it names, and no set's copies need it looked at again.
+    fn leading_to<'a>(
+        &self,
+        forms: impl Iterator<Item = &'a ObjectId>,
+    ) -> BTreeMap<ObjectId, Vec<ObjectId>> {
+        let mut leading: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+        let mut met: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut pending: Vec<ObjectId> = forms.copied().collect();
+        while let Some(id) = pending.pop() {
+            if !met.insert(id) {
+                continue;
+            }
+            for above in self.up.get(&id).into_iter().flatten() {
+                leading.entry(*above).or_default().push(id);
+                pending.push(*above);
+            }
+        }
+        leading
     }
 
     /// Looks into everything queued.
@@ -464,7 +579,6 @@ impl Ways {
             self.inside(value, kind, at);
             return;
         };
-        self.down.entry(at).or_default().insert(*id);
         self.up.entry(*id).or_default().insert(at);
         if self.seen.insert(*id) {
             self.queue.push_back((*id, kind));
@@ -537,11 +651,16 @@ impl Ways {
     /// `None` where a copy would not be what every one of those pages reaches.
     ///
     /// A page and an annotation are written once and are no copies: the way ends at them.
+    ///
+    /// `leading` is [`Self::leading_to`] of every set's forms, and `steps` is what is left of
+    /// [`MAX_STEPS`] for all the sets together.
     fn between(
         &self,
+        leading: &BTreeMap<ObjectId, Vec<ObjectId>>,
         roots: &[ObjectId],
         forms: &BTreeSet<ObjectId>,
         united: &BTreeSet<ObjectId>,
+        steps: &mut usize,
     ) -> Option<BTreeSet<ObjectId>> {
         if self.cut || !forms.is_disjoint(united) {
             return None;
@@ -550,7 +669,9 @@ impl Ways {
         let mut pending: Vec<ObjectId> = roots.to_vec();
         while let Some(id) = pending.pop() {
             if reached.insert(id) {
-                pending.extend(self.down.get(&id).into_iter().flatten());
+                let onwards = leading.get(&id).map_or(&[][..], Vec::as_slice);
+                *steps = steps.checked_sub(onwards.len().saturating_add(1))?;
+                pending.extend(onwards);
             }
         }
         if !forms.is_subset(&reached) {
@@ -570,9 +691,171 @@ impl Ways {
                 continue;
             }
             if between.insert(id) {
-                pending.extend(self.up.get(&id).into_iter().flatten());
+                let above = self.up.get(&id);
+                *steps = steps
+                    .checked_sub(above.map_or(0, BTreeSet::len))?
+                    .checked_sub(1)?;
+                pending.extend(above.into_iter().flatten());
             }
         }
         Some(between)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use pdf_syntax::Limits;
+
+    use super::*;
+
+    /// A document of `objects`, numbered from 1, the first its catalog.
+    fn document(objects: &[String]) -> Document {
+        let mut out = "%PDF-1.7\n".to_owned();
+        let size = objects.len().saturating_add(1);
+        let mut table = format!("xref\n0 {size}\n0000000000 65535 f \n");
+        for (index, object) in objects.iter().enumerate() {
+            let _ = writeln!(table, "{:010} 00000 n ", out.len());
+            let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index.saturating_add(1));
+        }
+        let at = out.len();
+        let _ = write!(
+            out,
+            "{table}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
+        );
+        Document::open_with_limits(out.into_bytes(), Limits::DEFAULT).expect("it opens")
+    }
+
+    /// A catalog and `spaces` from object 2, for the reading of values alone.
+    fn holding(spaces: &[&str]) -> Document {
+        let mut objects = vec!["<< /Type /Catalog >>".to_owned()];
+        objects.extend(spaces.iter().map(|space| (*space).to_owned()));
+        document(&objects)
+    }
+
+    /// What object `number` comes to, and how many values were read for it.
+    fn read(document: &Document, number: u32) -> (Digest, usize) {
+        let mut told = Told::new(MAX_VALUES);
+        let named = Object::Reference(ObjectId::new(number, 0));
+        let digest = told.value(document, &named, 0);
+        (digest, MAX_VALUES.saturating_sub(told.left))
+    }
+
+    /// 3436-C01. Eleven arrays of ten references to the next have ten thousand million ways to the
+    /// last, and are read as the eleven arrays they are.
+    #[test]
+    fn a_nest_of_many_ways_is_read_once_for_each_object() {
+        let mut nest: Vec<String> = (3..14)
+            .map(|next| format!("[{}]", format!("{next} 0 R ").repeat(10)))
+            .collect();
+        nest.push("/DeviceRGB".to_owned());
+        let nest: Vec<&str> = nest.iter().map(String::as_str).collect();
+        let (_, values) = read(&holding(&nest), 2);
+        assert!(
+            values <= 24,
+            "{values}: an array and its object, twelve times"
+        );
+    }
+
+    /// The same of a stream that names itself ten times, and of a space that leads to itself: each
+    /// ends, and another space that says the same as neither is not taken for it.
+    #[test]
+    fn a_space_that_leads_to_itself_ends() {
+        let itself = format!(
+            "<< /N 3 /Many [{}] /Length 3 >>\nstream\nabc\nendstream",
+            "3 0 R ".repeat(10)
+        );
+        let held = holding(&["[/ICCBased 3 0 R]", &itself, "[/DeviceN [/A] 4 0 R]"]);
+        let (profile, values) = read(&held, 2);
+        assert!(values <= 12, "{values}");
+        let (tint, values) = read(&held, 4);
+        assert!(values <= 8, "{values}");
+        assert_ne!(profile, tint);
+    }
+
+    /// Two spaces are alike by what they say and not by the objects they say it in, and past the
+    /// budget none is alike another: that costs a copy, and the reverse would recolour a page.
+    #[test]
+    fn spaces_are_told_apart_by_what_they_say() {
+        let held = holding(&[
+            "[/CalRGB << /Gamma [1 1 1] >>]",
+            "[/CalRGB 4 0 R]",
+            "<< /Gamma 5 0 R >>",
+            "[1 1 1]",
+            "[/CalRGB << /Gamma [1 1 2] >>]",
+        ]);
+        assert_eq!(read(&held, 2).0, read(&held, 3).0);
+        assert_ne!(read(&held, 2).0, read(&held, 6).0);
+        let mut spent = Told::new(0);
+        let space = held.get(ObjectId::new(2, 0));
+        assert_ne!(spent.value(&held, &space, 0), spent.value(&held, &space, 0));
+    }
+
+    /// 3436-C03. Each of `pages` pages states colours of its own and shares one table of `names`
+    /// names, one of them the form it draws: every set's copy holds the table again.
+    fn pages_sharing_a_table(pages: usize, names: usize) -> Document {
+        let page = |index: usize| index.saturating_add(6);
+        let mut kids = String::new();
+        for index in 0..pages {
+            let _ = write!(kids, "{} 0 R ", page(index));
+        }
+        let mut table = "<< /F 5 0 R".to_owned();
+        for name in 0..names {
+            let _ = write!(table, " /N{name} 5 0 R");
+        }
+        table.push_str(" >>");
+        let form = "0 0 1 rg 0 0 9 9 re f";
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>"),
+            "<< /Length 5 >>\nstream\n/F Do\nendstream".to_owned(),
+            table,
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length {} >>\n\
+                 stream\n{form}\nendstream",
+                form.len()
+            ),
+        ];
+        for index in 0..pages {
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents 3 0 R \
+                 /Resources << /XObject 4 0 R /ColorSpace << /DefaultRGB [/CalRGB << \
+                 /WhitePoint [0.9505 1 1.089] /Gamma [1 1 1.{index:05}] >>] >> >> >>"
+            ));
+        }
+        document(&objects)
+    }
+
+    /// The bytes the copies hold as they are written.
+    fn written(document: &Document, found: &PageColours) -> usize {
+        found
+            .copies
+            .values()
+            .map(|copy| written_length(&document.get(copy.of), usize::MAX))
+            .sum()
+    }
+
+    #[test]
+    fn copies_of_a_large_table_are_counted_as_large() {
+        let held = pages_sharing_a_table(120, 40_000);
+        let survey = Survey::of(&held);
+        let found = PageColours::of(&held, &survey, &mut Spare::of(&held), None);
+        assert!(!found.copies.is_empty(), "the first sets have their copies");
+        let bytes = written(&held, &found);
+        assert!(bytes <= MAX_COPIED_BYTES, "{bytes}");
+        assert!(
+            found.colours(ObjectId::new(5, 0)).is_none(),
+            "a form some page has no copy of is refused"
+        );
+        let small = pages_sharing_a_table(120, 40);
+        let survey = Survey::of(&small);
+        let found = PageColours::of(&small, &survey, &mut Spare::of(&small), None);
+        assert_eq!(
+            found.copies.len(),
+            238,
+            "a table and a form for all but one"
+        );
+        assert!(found.colours(ObjectId::new(5, 0)).is_some());
     }
 }

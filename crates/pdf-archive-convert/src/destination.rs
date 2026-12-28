@@ -36,7 +36,6 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::serialize::flate_encode;
 
 use super::decision::Because;
-use super::prepare::{ASSUMED_INKS, SRGB, profile_stream};
 
 /// The destination profile every output intent names, rewritten in its header alone.
 #[derive(Debug)]
@@ -113,13 +112,11 @@ pub(super) enum OnAPage {
     Kept,
     /// The same profile, its header restated.
     Restated(Object),
-    /// Another profile of its colour family is written in its place, because its bytes are no
-    /// profile the clause admits and no header would make them one.
+    /// Another profile is written in its place, because its bytes are no profile the clause admits
+    /// and no header would make them one (`super::page_profiles`).
     Replaced {
-        /// The stream written.
-        written: Object,
-        /// What the report calls the profile that goes.
-        named: String,
+        /// The colour family it is replaced in.
+        family: DeviceFamily,
     },
 }
 
@@ -133,10 +130,7 @@ pub(super) enum OnAPage {
 /// and of every entry of an array that holds more than one. Of any other it asks the device class
 /// and the colour space alone.
 ///
-/// A profile no restatement answers is replaced by the one this program ships for its colour
-/// family, which is what the catalog's is given for want of another: `DeviceCMYK` by the inks this
-/// reader assumes, and grey and RGB by sRGB, since a PDF/A output intent of any family licenses
-/// `DeviceGray`.
+/// A profile no restatement answers is replaced by one of its colour family.
 ///
 /// # Errors
 ///
@@ -175,15 +169,28 @@ pub(super) fn on_a_page(
         Some(b"CMYK") => Some(4),
         _ => document.get_key(&stream.dict, "N").as_integral(),
     };
-    let written = match components {
-        Some(1 | 3) => profile_stream(SRGB, DeviceFamily::Rgb),
-        Some(4) => profile_stream(ASSUMED_INKS, DeviceFamily::Cmyk),
+    let family = match components {
+        Some(1) => DeviceFamily::Gray,
+        Some(3) => DeviceFamily::Rgb,
+        Some(4) => DeviceFamily::Cmyk,
         _ => return Err(Because::NotBuiltYet(NO_FAMILY)),
     };
-    let named = stated
-        .and_then(|stated| stated.description)
-        .map_or_else(String::new, |name| format!(" {name:?}"));
-    Ok(OnAPage::Replaced { written, named })
+    Ok(OnAPage::Replaced { family })
+}
+
+/// The profile's bytes with a stale `Profile ID` written as their digest, or as they are.
+pub(super) fn with_its_own_id(data: &[u8]) -> Vec<u8> {
+    let mut profile = data.to_vec();
+    let numbered = Identification::read(data).is_some_and(|stated| stated.version.0 >= 4);
+    if numbered
+        && let Some(stated) = stated_id(data)
+        && let Some(computed) = computed_id(data)
+        && stated != computed
+        && let Some(field) = profile.get_mut(PROFILE_ID)
+    {
+        field.copy_from_slice(&computed);
+    }
+    profile
 }
 
 /// The profile's bytes with the header saying what the profile is, or why it cannot.

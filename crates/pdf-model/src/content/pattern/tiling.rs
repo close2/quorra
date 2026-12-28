@@ -77,6 +77,19 @@ pub(in crate::content) struct TintSource {
     pub(in crate::content) device_cmyk: Option<ColourSpace>,
 }
 
+impl TintSource {
+    /// Whether the two are one colour of one space ([`ColourSpace::is_that_of`]).
+    pub(in crate::content) fn is_that_of(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+            || (self.values == other.values
+                && self.space.is_that_of(&other.space)
+                && crate::content::colour::are_one_space(
+                    self.device_cmyk.as_ref(),
+                    other.device_cmyk.as_ref(),
+                ))
+    }
+}
+
 impl Interpreter<'_> {
     /// Reads a tiling pattern's cell and how it repeats.
     #[expect(

@@ -3,6 +3,8 @@
 Status: accepted (`doc/questions/A2659`, the owner, 2026-12-22). Extends ADR 2007, whose refusal of a profile this
 reader draws through it retires.
 
+> **Amended by ADR 10694**: the profile the intent takes is an object of its own, and the producer's object keeps its bytes.
+
 ## The problem
 
 ISO 19005-2 and ISO 19005-4 section 6.2.3 admit an output or a monitor profile over grey, RGB or CMYK as an output
