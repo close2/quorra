@@ -39,6 +39,8 @@
 //! both shapes on the graphics device after the counts, and prints them. They have no band and are
 //! no verdict until a quiet machine has given them one (ADR 10429).
 
+// First, so that no expectation below is left over where the file compiles to nothing.
+#![cfg(target_os = "linux")]
 #![expect(
     clippy::print_stdout,
     reason = "a gate whose output is the numbers a person reads to see what moved"
@@ -56,8 +58,6 @@
 // and `JPXDecode` images in their own process (`Isolation::InProcess`), and the host decodes none.
 
 // The worker's counting program is started by a shell script and read through `/proc`.
-#![cfg(target_os = "linux")]
-
 #[path = "../../../tools/conformance/test-support/absent_documents.rs"]
 mod absent_documents;
 #[path = "../../../tools/conformance/test-support/callgrind.rs"]

@@ -12,3 +12,9 @@
 - **C01 to C04.** What a drain has in hand still waits; what waits twice keeps what it was given for; every command states that; a press that is passed over
   takes its drag with it.
 - **Left.** The C interface's restriction menu has no number to give back with a row. No host in the tree uses it.
+
+**Gates.** Run by train Z's clerk on the train's merged tree, not by the round. `cargo fmt --all --check`, `clippy --workspace --all-targets -D
+warnings`, `rustdoc -D warnings` and the Windows lint: exit 0 after the clerk's mends. The card-free workspace tests: 15671 passed, 100 skipped;
+the graphics engine's and the fuzz targets' build green. `gates --train`: 42 green, `raster_golden` with no line moved; `viewer-ui --test
+confined_path` red on thirteen figures, whose bands do not reproduce on the tree they were taken on; the two whole script corpus walks are due
+and were not run.
