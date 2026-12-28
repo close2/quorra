@@ -40,6 +40,7 @@
 //! no verdict until a quiet machine has given them one (ADR 10429).
 
 // The worker's counting program is started by a shell script and read through `/proc`.
+// First, so that no expectation below is left over where the file compiles to nothing.
 #![cfg(target_os = "linux")]
 #![expect(
     clippy::print_stdout,

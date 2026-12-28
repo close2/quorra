@@ -425,6 +425,9 @@ jobs:
   #
   # The portable source check selects its packages explicitly, including their test targets;
   # native executable builds and runtime tests below remain separate obligations.
+  #
+  # The Windows build is the long one: a whole run took 38 minutes, and the next was still compiling
+  # when it met a ceiling of 45. It has 70, which is short of twice its run and still ends a hang.
   platforms:
     strategy:
       fail-fast: false
@@ -433,12 +436,14 @@ jobs:
           - os: macos-latest
             name: macOS
             target: aarch64-apple-darwin
+            minutes: 45
           - os: windows-latest
             name: Windows
             target: x86_64-pc-windows-msvc
+            minutes: 70
     runs-on: ${{ matrix.os }}
     name: build (${{ matrix.name }})
-    timeout-minutes: 45  # see `check` above
+    timeout-minutes: ${{ matrix.minutes }}  # see `check` above, and the comment above this job
     steps:
       # The tree's links into the specifications (ADR 5429) are links only where git writes them as
       # links, and Git for Windows writes each as a file holding its target's name unless told

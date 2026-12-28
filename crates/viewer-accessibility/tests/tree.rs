@@ -2424,7 +2424,8 @@ fn a_links_description_tells_every_act_and_marks_the_documents_words() {
         .1
         .unwrap_or_default();
     assert!(long.len() < viewer_host::untrusted::SENTENCE_BYTES + 40);
-    assert!(long.ends_with(r#"\u{22}""#), "the mark is not cut off");
+    assert_eq!(long.matches('"').count(), 2, "neither mark is cut off");
+    assert!(long.ends_with("left out of its middle)"), "{long}");
     assert_eq!(
         led(LinkTarget::InTurn(vec![
             LinkTarget::Page(2),
