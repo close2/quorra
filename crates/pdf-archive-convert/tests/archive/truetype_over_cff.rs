@@ -248,8 +248,8 @@ fn the_type1_encoding_names_no_code_a_map_written_again_leaves_out() {
 
 /// A range that reaches past the last value of its low byte leaves the codes beyond it undefined, and
 /// this reader counts on for them (ISO 32000-2 §9.10.3). The name the `Type1` encoding gives the code
-/// would answer before that count, so the character it read as is lost: a loss that is asked before the
-/// font is written, and named with the font and the count after.
+/// would answer before that count, so the map states the character as this reader's (ADR 10626) or loses
+/// it: a loss that is asked before the font is written, and named with the font and the count after.
 #[test]
 fn a_counted_character_the_type1_encoding_answers_for_is_a_loss_that_is_asked() {
     let target = Target::Two(Level::B);
@@ -261,10 +261,22 @@ fn a_counted_character_the_type1_encoding_answers_for_is_a_loss_that_is_asked() 
     assert_eq!(
         decision(&report, FILED),
         Decision::Unauthorised {
-            losses: Losses::one(Loss::UnknownCharacter),
+            losses: Losses::one(Loss::CountedCharacter),
             rewrite: Rewrite::FontProgramRefiled,
         }
     );
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::CountedCharacter);
+    let (report, output) = convert(&source, target, authorised);
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let said = conversion(&report);
+    let [font] = said.unknown_characters.as_slice() else {
+        panic!("one font: {}", said.render());
+    };
+    assert_eq!((font.unknown, font.counted, font.written), (0, 0, 1));
+    assert_eq!(interpreted(&output).1, "\u{F0}\u{FF}\u{100}");
+
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::UnknownCharacter);
     let (report, output) = convert(&source, target, authorised);

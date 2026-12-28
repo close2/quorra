@@ -686,7 +686,7 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
         "-",
         "discard:text-as-image, discard:glyphs-from-to-unicode, discard:unreadable-program, \
          discard:layout-from-this-viewer, discard:refused-map-as-drawn, discard:stand-in-outlines, \
-         discard:unknown-character",
+         discard:counted-character, discard:unknown-character",
         FACES,
     ),
     (

@@ -6615,8 +6615,6 @@ fn a_map_not_read_whole_is_said_so_and_not_given_out_as_the_files_silence() {
 #[test]
 fn a_base_that_was_not_read_is_not_given_out_as_the_files_silence() {
     let own = "<41> <0000>";
-    let filler = "<43> <0043>";
-    let chain = [own, filler, filler, filler, filler, filler, "<42> <0042>"];
     let based_on = |base: &str| {
         let map = format!("1 beginbfchar\n{own}\nendbfchar\n");
         let own = stream(
@@ -6627,7 +6625,6 @@ fn a_base_that_was_not_read_is_not_given_out_as_the_files_silence() {
         a_type_three_font_showing("(AB) Tj", "C66", vec![own, undecodable])
     };
     for (source, why) in [
-        (a_type_three_font_mapped_by("C66", &chain), "a chain of"),
         (based_on("11 0 R"), "could not be decoded"),
         (based_on("/No-Such-UCS2"), "does not carry"),
     ] {
@@ -6635,6 +6632,26 @@ fn a_base_that_was_not_read_is_not_given_out_as_the_files_silence() {
         assert!(said.contains(why), "{said}");
         assert!(!said.contains("states no character"), "{said}");
     }
+}
+
+/// ISO 32000-2 §9.10.3 bounds no chain of maps, so what one past the depth this reader follows states is
+/// the file's word too, and the converter takes the chain up again for it (ADR 10390).
+#[test]
+fn what_a_map_past_the_readers_depth_states_is_the_files() {
+    let filler = "<43> <0043>";
+    let source = a_type_three_font_mapped_by(
+        "C66",
+        &[
+            "<41> <0000>",
+            filler,
+            filler,
+            filler,
+            filler,
+            filler,
+            "<42> <0042>",
+        ],
+    );
+    keeps_what_the_file_states(&source, Target::Two(Level::U), &[0x41, 0x42], &["A", "B"]);
 }
 
 /// A `/ToUnicode` written again keeps its way to a base past the depth this reader follows, because
