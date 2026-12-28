@@ -296,9 +296,10 @@ fn a_link_says_what_it_does_besides_leading_somewhere() {
 fn a_link_that_does_more_than_its_first_action_says_so() {
     let address = || LinkTarget::Uri("https://example.org".to_owned());
     let chain = |action: &str, times: usize| {
-        let chain: String = (0..times)
+        let chain = (0..times)
             .map(|at| format!("<< /S /URI /URI (https://example.org/{at}) >> "))
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
         format!("/A << {action} /Next [{chain}] >>")
     };
     let long = chain("/S /GoTo /D [4 0 R /Fit]", 20);
@@ -320,7 +321,9 @@ fn a_link_that_does_more_than_its_first_action_says_so() {
             Some(LinkTarget::Page(1)),
         ]
     );
-    let acts = told[3].as_ref().map(LinkTarget::acts).unwrap_or_default();
+    let acts = told[3]
+        .as_ref()
+        .map_or_else(Default::default, LinkTarget::acts);
     assert_eq!(acts.len(), LinkTarget::MOST_TOLD + 1);
     assert_eq!(acts.first(), Some(&LinkTarget::Page(1)));
     assert_eq!(

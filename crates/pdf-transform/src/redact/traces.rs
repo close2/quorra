@@ -3095,11 +3095,6 @@ impl Survivors {
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::expect_used,
-        reason = "a text these tests state that does not hold what they ask for must fail loudly"
-    )]
-
     use super::{Held, Survivor, named_places, parted_words, referred, with_whole_words};
 
     /// A word the region took a part of is looked for whole, as is one that a hyphen parts.

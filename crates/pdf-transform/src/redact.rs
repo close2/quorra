@@ -7222,6 +7222,8 @@ mod font_reading_tests {
     use pdf_model::Pages;
     use pdf_syntax::{Document, Limits};
 
+    use std::fmt::Write as _;
+
     use super::{
         ImageLayout, MAX_WALKED, SAMPLES_A_BYTE, Walk, base_transform, clearing_work,
         interpret_allowed, map_box,
@@ -7356,7 +7358,7 @@ mod font_reading_tests {
     fn at_widths(widths: usize) -> String {
         let mut content = String::from("BT /F1 .01 Tf 72 700 Td\n");
         for width in 0..widths {
-            content.push_str(&format!("{width} w (a) Tj\n"));
+            let _ = writeln!(content, "{width} w (a) Tj");
         }
         content.push_str("ET");
         content
@@ -7411,7 +7413,7 @@ mod font_reading_tests {
         let places = |count: usize| {
             let mut content = String::new();
             for at in 0..count {
-                content.push_str(&format!("q 40 0 0 30 60 690.{at:04} cm /Im Do Q\n"));
+                let _ = writeln!(content, "q 40 0 0 30 60 690.{at:04} cm /Im Do Q");
             }
             content
         };
@@ -7458,8 +7460,8 @@ mod font_reading_tests {
             let mut content = String::new();
             let mut names = String::new();
             for at in 0..count {
-                content.push_str(&format!("q 2048 0 0 2048 0 0 cm /I{at} Do Q\n"));
-                names.push_str(&format!("/I{at} {} 0 R ", at + 5));
+                let _ = writeln!(content, "q 2048 0 0 2048 0 0 cm /I{at} Do Q");
+                let _ = write!(names, "/I{at} {} 0 R ", at + 5);
             }
             let resources = format!("/XObject << {names} >>");
             drawn(&content, &resources, &vec![picture(1); count])
@@ -7592,7 +7594,11 @@ mod font_reading_tests {
         let side = 2_048;
         let samples = vec![0; side * side];
         let packed = super::flate_encode(&samples, 9).expect("zeros");
-        let hex: String = packed.iter().map(|byte| format!("{byte:02x}")).collect();
+        let hex = packed
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .concat();
         let one = format!(
             "q 90 0 0 90 50 680 cm BI /W {side} /H {side} /BPC 8 /CS /G /F [/AHx /Fl] ID {hex}> EI Q\n"
         );

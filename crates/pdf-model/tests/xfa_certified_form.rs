@@ -661,10 +661,11 @@ fn a_button_exports_what_its_own_widget_stands_for() {
         1,
     );
     let button = |states: &[&str], shown: &str| {
-        let states: String = states
+        let states = states
             .iter()
             .map(|state| format!("/{state} 9 0 R "))
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
         format!("/Parent 13 0 R /AS /{shown} /AP << /N << {states}/Off 9 0 R >> >>")
     };
     // The widgets in the array in one order and in the other: its order is what counts.
@@ -750,14 +751,16 @@ fn a_value_in_an_object_stream_is_the_fields() {
         let at = bytes.len();
         entries.push((63, [1, u32::try_from(at).expect("a small file"), 0]));
         entries.sort_unstable();
-        let index: String = entries
+        let index = entries
             .iter()
             .map(|(number, _)| format!("{number} 1 "))
-            .collect();
-        let table: String = entries
+            .collect::<Vec<_>>()
+            .concat();
+        let table = entries
             .iter()
             .map(|(_, [kind, place, member])| format!("{kind:02X}{place:08X}{member:02X}"))
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
         let table = format!("{table}>");
         bytes.extend_from_slice(
             format!(

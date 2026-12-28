@@ -381,11 +381,6 @@ pub(super) fn still_says(
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::expect_used,
-        reason = "a file these tests write that does not open must fail loudly"
-    )]
-
     use super::{Dictionary, Document, Sought, without};
 
     fn cleaned(content: &str, runs: &[&str]) -> String {

@@ -191,7 +191,7 @@ mod tests {
                 "{text}: {found:?}"
             );
         }
-        assert!(plain("nothing of note").is_empty());
+        assert_eq!(plain("nothing of note"), Vec::<String>::new());
     }
 
     /// What takes a reader of its own is known by what it says of itself.

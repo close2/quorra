@@ -170,7 +170,7 @@ mod tests {
         let mut out = "%PDF-2.0\n".to_owned();
         let mut table = String::new();
         for (index, object) in objects.iter().enumerate() {
-            let _ = write!(table, "{:010} 00000 n \n", out.len());
+            let _ = writeln!(table, "{:010} 00000 n ", out.len());
             let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index.saturating_add(1));
         }
         let at = out.len();

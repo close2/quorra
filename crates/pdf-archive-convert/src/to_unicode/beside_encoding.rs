@@ -172,27 +172,7 @@ pub(in super::super) fn map_beside(
         .iter()
         .filter(|(_, value)| is_shown(*value))
         .count();
-    // Without a code that reads as unknown there is one thing to say: what is in the archive no more.
-    let base_gone = producer
-        .and_then(Stated::unread_map)
-        .filter(|_| unknown == 0 && !map_kept)
-        .map(|why| {
-            format!(
-                "; part of the font's ToUnicode was not read, because {}, and is not in the archive",
-                why.describe()
-            )
-        });
-    let unread = base_gone.unwrap_or_else(|| {
-        producer
-            .filter(|_| unknown > 0)
-            .map_or_else(String::new, |map| {
-                let entries = match otherwise {
-                    Otherwise::TheProducers { as_read: true } => 0,
-                    _ => map.read().unread_count(),
-                };
-                what_was_not_read(map.read().truncated(), entries, map.unread_map())
-            })
-    });
+    let unread = unread_of(producer, otherwise, (unknown, map_kept));
     Some(Beside {
         stream: written.stream,
         unknown,
@@ -208,6 +188,36 @@ pub(in super::super) fn map_beside(
         }),
         lost_to_a_name: not_kept.into_iter().any(named_by_the_encoding),
         unread,
+    })
+}
+
+/// What this reader did not read of the `producer`'s map, as [`Beside::unread`] says it, beside a map in
+/// which `unknown` codes shown read as unknown, `map_kept` being whether it is the producer's own.
+fn unread_of(
+    producer: Option<&Stated>,
+    otherwise: Otherwise,
+    (unknown, map_kept): (usize, bool),
+) -> String {
+    // Without a code that reads as unknown there is one thing to say: what is in the archive no more.
+    let base_gone = producer
+        .and_then(Stated::unread_map)
+        .filter(|_| unknown == 0 && !map_kept)
+        .map(|why| {
+            format!(
+                "; part of the font's ToUnicode was not read, because {}, and is not in the archive",
+                why.describe()
+            )
+        });
+    base_gone.unwrap_or_else(|| {
+        producer
+            .filter(|_| unknown > 0)
+            .map_or_else(String::new, |map| {
+                let entries = match otherwise {
+                    Otherwise::TheProducers { as_read: true } => 0,
+                    _ => map.read().unread_count(),
+                };
+                what_was_not_read(map.read().truncated(), entries, map.unread_map())
+            })
     })
 }
 

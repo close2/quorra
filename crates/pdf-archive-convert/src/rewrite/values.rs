@@ -1445,55 +1445,6 @@ fn spaces_state(resources: &Dictionary, key: &str) -> bool {
         .is_some_and(|spaces| spaces.get(key).is_some())
 }
 
-#[cfg(test)]
-mod tests {
-    use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
-
-    use super::as_cid_font_type2;
-
-    /// A `CIDFontType0` descendant, with `map` as its `/CIDToGIDMap` where there is one.
-    fn a_type0_descendant(map: Option<Object>) -> Dictionary {
-        let mut dict = Dictionary::new();
-        dict.insert(
-            Name::new(&b"Subtype"[..]),
-            Object::Name(Name::new(&b"CIDFontType0"[..])),
-        );
-        if let Some(map) = map {
-            dict.insert(Name::new(&b"CIDToGIDMap"[..]), map);
-        }
-        dict
-    }
-
-    #[test]
-    fn an_absent_map_is_written_as_the_identity_the_reader_read() {
-        // Table 115's Identity is what this reader selected a glyf program's glyphs by under
-        // CIDFontType0 with no entry, and what ISO 19005 asks a Type 2 CIDFont to state (ADR 2716).
-        let mut dict = a_type0_descendant(None);
-        as_cid_font_type2(&mut dict);
-        assert_eq!(
-            dict.get("Subtype")
-                .and_then(Object::as_name)
-                .map(Name::as_bytes),
-            Some(&b"CIDFontType2"[..])
-        );
-        assert_eq!(
-            dict.get("CIDToGIDMap")
-                .and_then(Object::as_name)
-                .map(Name::as_bytes),
-            Some(&b"Identity"[..])
-        );
-    }
-
-    #[test]
-    fn a_stated_map_is_kept() {
-        // A stream map is the one the reader already selected through, so it stands.
-        let map = Object::Reference(ObjectId::new(9, 0));
-        let mut dict = a_type0_descendant(Some(map.clone()));
-        as_cid_font_type2(&mut dict);
-        assert_eq!(dict.get("CIDToGIDMap"), Some(&map));
-    }
-}
-
 /// One default, `key` naming `space`, written at `id` where the sites put one; whether it
 /// was written here.
 fn write_default(
@@ -1542,4 +1493,53 @@ fn write_default(
             })
     };
     written.is_some() || keeps_the_pages
+}
+
+#[cfg(test)]
+mod tests {
+    use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
+
+    use super::as_cid_font_type2;
+
+    /// A `CIDFontType0` descendant, with `map` as its `/CIDToGIDMap` where there is one.
+    fn a_type0_descendant(map: Option<Object>) -> Dictionary {
+        let mut dict = Dictionary::new();
+        dict.insert(
+            Name::new(&b"Subtype"[..]),
+            Object::Name(Name::new(&b"CIDFontType0"[..])),
+        );
+        if let Some(map) = map {
+            dict.insert(Name::new(&b"CIDToGIDMap"[..]), map);
+        }
+        dict
+    }
+
+    #[test]
+    fn an_absent_map_is_written_as_the_identity_the_reader_read() {
+        // Table 115's Identity is what this reader selected a glyf program's glyphs by under
+        // CIDFontType0 with no entry, and what ISO 19005 asks a Type 2 CIDFont to state (ADR 2716).
+        let mut dict = a_type0_descendant(None);
+        as_cid_font_type2(&mut dict);
+        assert_eq!(
+            dict.get("Subtype")
+                .and_then(Object::as_name)
+                .map(Name::as_bytes),
+            Some(&b"CIDFontType2"[..])
+        );
+        assert_eq!(
+            dict.get("CIDToGIDMap")
+                .and_then(Object::as_name)
+                .map(Name::as_bytes),
+            Some(&b"Identity"[..])
+        );
+    }
+
+    #[test]
+    fn a_stated_map_is_kept() {
+        // A stream map is the one the reader already selected through, so it stands.
+        let map = Object::Reference(ObjectId::new(9, 0));
+        let mut dict = a_type0_descendant(Some(map.clone()));
+        as_cid_font_type2(&mut dict);
+        assert_eq!(dict.get("CIDToGIDMap"), Some(&map));
+    }
 }
