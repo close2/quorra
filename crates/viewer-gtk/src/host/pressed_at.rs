@@ -304,6 +304,8 @@ mod tests {
         assert!(!hand(&dialog, true), "a repeat was taken");
         hand(&dialog, false);
         assert!(hand(&dialog, true), "a press at the question is its answer");
+        // Every GTK test runs on one thread, so a key left down here is down in the next one.
+        hand(&dialog, false);
         assert_eq!(answered.get(), None);
         dialog.close();
         assert_eq!(answered.get(), Some(false));
