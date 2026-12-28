@@ -1,6 +1,6 @@
 # 10951 — Two drawings are laid over each other
 
-Status: proposed. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

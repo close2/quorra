@@ -1,6 +1,6 @@
 # 10968 — A portfolio is read and not made
 
-Status: proposed. Session 3461. Clauses: ISO 32000-2 §12.3.5, §7.11.4. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §12.3.5, §7.11.4. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

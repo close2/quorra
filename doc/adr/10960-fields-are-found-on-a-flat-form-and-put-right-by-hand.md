@@ -1,6 +1,6 @@
 # 10960 — Fields are found on a flat form and put right by hand
 
-Status: proposed. Session 3461. Clauses: ISO 32000-2 §12.7.4, §12.7.5, §12.7.4.3. Keys in square brackets are rows of
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §12.7.4, §12.7.5, §12.7.4.3. Keys in square brackets are rows of
 `doc/products/selling-features-sources.md`.
 
 ## Context

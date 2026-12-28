@@ -1,6 +1,6 @@
 # 10986 — There are no plug-ins, and other programs use our doors
 
-Status: proposed. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

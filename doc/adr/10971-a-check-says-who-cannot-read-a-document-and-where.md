@@ -1,6 +1,6 @@
 # 10971 — A check says who cannot read a document, and where
 
-Status: proposed. Session 3461. Clauses: ISO 14289-1, ISO 14289-2; ISO 32000-2 §14.8, §14.9. Keys in square brackets are rows of
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 14289-1, ISO 14289-2; ISO 32000-2 §14.8, §14.9. Keys in square brackets are rows of
 `doc/products/selling-features-sources.md`.
 
 ## Context

@@ -1,6 +1,6 @@
 # 10989 — The program comes by each system's own way and never updates itself
 
-Status: proposed. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

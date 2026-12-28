@@ -1,6 +1,6 @@
 # 10964 — A page or a part of it is saved as a picture
 
-Status: proposed. Session 3461. Clauses: ISO 32000-2 §8.9. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §8.9. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

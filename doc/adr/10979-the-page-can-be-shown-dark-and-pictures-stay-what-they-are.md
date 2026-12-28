@@ -1,6 +1,6 @@
 # 10979 — The page can be shown dark, and pictures stay what they are
 
-Status: proposed. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

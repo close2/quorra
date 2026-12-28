@@ -1,6 +1,6 @@
 # 10974 — A copy with a password is saved from the window
 
-Status: proposed. Session 3461. Clauses: ISO 32000-2 §7.6.4, §7.6.5. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §7.6.4, §7.6.5. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

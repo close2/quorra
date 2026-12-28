@@ -1,6 +1,6 @@
 # 10965 — Pictures become a document, and other formats do not
 
-Status: proposed. Session 3461. Clauses: ISO 32000-2 §8.9.5, §7.7.3. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §8.9.5, §7.7.3. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

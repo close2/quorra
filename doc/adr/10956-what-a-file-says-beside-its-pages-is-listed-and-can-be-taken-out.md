@@ -1,6 +1,6 @@
 # 10956 — What a file says beside its pages is listed and can be taken out
 
-Status: proposed. Session 3461. Clauses: ISO 32000-2 §14.3, §7.5.6, §12.5, §7.11.4. Keys in square brackets are rows of
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §14.3, §7.5.6, §12.5, §7.11.4. Keys in square brackets are rows of
 `doc/products/selling-features-sources.md`.
 
 ## Context

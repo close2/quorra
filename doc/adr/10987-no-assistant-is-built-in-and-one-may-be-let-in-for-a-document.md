@@ -1,6 +1,6 @@
 # 10987 — No assistant is built in, and one may be let in for a document
 
-Status: proposed. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

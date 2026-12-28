@@ -1,6 +1,6 @@
 # 10972 — What is missing for a screen reader can be added where one knows it
 
-Status: proposed. Session 3461. Clauses: ISO 32000-2 §14.9.2, §14.9.3, §14.8; ISO 14289-1. Keys in square brackets are rows of
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §14.9.2, §14.9.3, §14.8; ISO 14289-1. Keys in square brackets are rows of
 `doc/products/selling-features-sources.md`.
 
 ## Context
