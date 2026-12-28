@@ -1,7 +1,7 @@
 # The pages the study of selling features read
 
 Every page below was opened on 2026-12-28 by round 3461. A key in square brackets in
-[`selling-features.md`](selling-features.md), its companion files and ADRs 10950 to 10991 names a row here. No product was
+[`selling-features.md`](selling-features.md), its companion files and ADRs 10950 to 10990 names a row here. No product was
 installed: nothing in the feature maps rests on one having been run.
 
 Pages that did not answer, and were left alone: the review pages of G2, Capterra and TrustRadius for single products (403), Bluebeam's
@@ -112,6 +112,7 @@ would say is written as not found.
 | [Q-preview] | <https://support.apple.com/guide/preview/welcome/mac> | Apple Preview, guide index |
 | [K-okular] | <https://okular.kde.org/> | Okular |
 | [K-book] | <https://docs.kde.org/stable_kf6/en/okular/okular/okular.pdf> | the Okular handbook |
+| [K-skanpage] | <https://apps.kde.org/skanpage/> | Skanpage, KDE's scanning program |
 | [G-papers] | <https://help.gnome.org/papers/> | GNOME Papers, help |
 | [O-expert] | <https://pdfexpert.com/> | PDF Expert; /pricing below it |
 | [O-updf] | <https://updf.com/> | UPDF |

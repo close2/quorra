@@ -76,7 +76,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Compare two documents | p | y | p | y | y | y | y | missing | only a comparison of pictures for our tests, `crates/raster-compare/src/lib.rs:127` | 10950 |
 | Lay two drawings over each other | p | – | – | – | – | – | y | missing | as above | 10951 |
 | Recognise text in scans | p | y | p | y | y | y | y | missing | invisible text under a picture is written, for archives: `crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs:1` | 10952 |
-| Correct what was recognised | p | y | y | – | – | y | – | missing | | 10953 |
+| Correct what was recognised | p | y | – | – | – | y | – | missing | | 10953 |
 | Mark and apply redaction | p | p | y | y | y | p | y | partly | applying: `crates/pdf-transform/src/redact.rs:368`; no entry in `crates/viewer-host/src/menu.rs` | 10954 |
 | Find words and redact them | p | p | y | – | – | p | y | missing | | 10955 |
 | Remove hidden information | p | y | y | y | y | y | – | missing | | 10956 |

@@ -1,7 +1,8 @@
 # How each selling feature works in the window, and how it goes wrong
 
 Round 3461, read on 2026-12-28; keys in square brackets are rows of [`selling-features-sources.md`](selling-features-sources.md). The proposal
-for each feature is its ADR, 10950 to 10991; this page is the map the ADRs argue from. Nothing was seen running.
+for each feature is its ADR, 10950 to 10990; this page is the map the ADRs argue from. Nothing was seen running. Where a way of going wrong has no key, it is
+our own conclusion from how the feature works; the same holds in the ADRs.
 
 ## Comparing two documents
 
@@ -53,7 +54,7 @@ Bluebeam sums marks as a table [B-price].
 ## To other formats, from other formats, the printer
 
 To Word: a layout that looks the same or text that flows. To Excel: a sheet for each table, page or document, with the separators for numbers stated [A-word, A-excel].
-**Goes wrong**: the look is kept by text boxes that nobody can edit, or the text flows and the page falls apart. G2's readers complain of fonts [R-g2].
+**Goes wrong**: the look is kept by text boxes that nobody can edit, or the text flows and the page falls apart.
 The virtual printer makes an untagged file without bookmarks or links, which Adobe says itself, and points to its Office add-in [A-printer].
 
 ## Combining, portfolios, many files at once
@@ -71,7 +72,7 @@ Reading aloud: one page or to the end, pause, voice and speed [A-reading, W-alou
 
 ## Protecting
 
-Password: one to open, one for permissions, with the reader's own caution that others may ignore the second [A-password]. Certificate: a list of people. Rights services: the file asks a server at every opening, and the
+Password: one to open, one for permissions, which rests on each reader's obedience [A-password]. Certificate: a list of people. Rights services: the file asks a server at every opening, and the
 owner can withdraw it [A-server]; Edge opens files of Microsoft's service [E-pdf]. **Goes wrong**: the password is lost and nothing helps; the server goes away and the file is gone.
 
 ## Measuring, 3D, drawings
@@ -93,6 +94,8 @@ It is on when delivered in Acrobat and off by a setting [A-aioff]. This is what 
 Companies ask for silent installation, settings that cannot be changed, a switch for each feature and for the network [A-admin, T-home, E-policy]; SumatraPDF does it with one text file beside the program [S-restrict].
 
 ## Our own strengths
+
+Nobody means: on none of the pages read.
 
 | Ours | Does anybody sell it? | How a person would notice it | What it answers |
 |---|---|---|---|

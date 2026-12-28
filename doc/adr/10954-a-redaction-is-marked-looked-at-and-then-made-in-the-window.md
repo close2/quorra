@@ -9,8 +9,8 @@ new file. Until the save it can be undone, after it nothing can [A-redact, F-man
 never applied and the text lives on under a box, when the original is overwritten [T-redact], and when a blur can be guessed.
 
 **In ours.** The hard half. `crates/pdf-transform/src/redact.rs:368` removes the content, writes a new file, reads it back, and refuses by name what
-it cannot prove (`redact.rs:128`). It is reached by a command line; the menu has nothing (`crates/viewer-host/src/menu.rs`). It says too that the
-width of a removed word stays.
+it cannot prove (`crates/pdf-transform/src/redact.rs:128`). It is reached by a command line; the menu has nothing (`crates/viewer-host/src/menu.rs`).
+It says too that the width of a removed word stays.
 
 ## Decision
 
@@ -30,8 +30,9 @@ Yes, and early: the machinery is better than what is sold and nobody can find it
 **Beneath the window.** Marks are redaction annotations and live in the edit log; one new edit in `crates/viewer-core/src/command.rs:1329`. The
 removal runs in the confined worker of `quorra-transform`.
 
-**Scope.** None of `CLAUDE.md` needs to change for removal (`doc/questions/A64`). A fill colour and words over the gap are composed marks:
-`doc/scope-ratifications.md` keeps them on the far side, and a black box there is what people expect. Changing that needs its own amendment.
+**Scope.** None of `CLAUDE.md` needs to change for removal (`doc/questions/A64-is-applying-a-redaction-owed-or-excluded.md`). A fill colour and words
+over the gap are composed marks: `doc/scope-ratifications.md` keeps them on the far side, and a black box there is what people expect. Changing that
+needs its own amendment.
 
 **Size.** Three rounds.
 

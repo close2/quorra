@@ -5,10 +5,9 @@ Status: proposed. Session 3461. Clauses: ISO 32000-2 §9.3.6. Keys in square bra
 ## Context
 
 **In the products.** After recognition Acrobat walks through the suspects: a box on the page, the picture of the word, a field with what was read,
-Accept goes on [A-suspects]. PDF-XChange and Foxit do likewise [X-ocr, F-manual p. 131]. It goes wrong by length: a poor scan has hundreds, and nobody
-finishes.
+Accept goes on [A-suspects]. Foxit does likewise [F-manual p. 131]. It goes wrong by length: a poor scan has hundreds, and nobody finishes.
 
-**In special tools.** ABBYY is known for its check of a whole text; its page on it did not answer, so how it works was not found.
+**In special tools.** ABBYY has a help page on verifying a text; it did not answer, so how that works was not found.
 
 **In ours.** Nothing; it follows ADR 10952.
 

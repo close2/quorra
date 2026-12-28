@@ -17,7 +17,7 @@ Writing comments out as XFDF, and an entry in a menu for either, are missing.
 
 A part of it: the exchange, not the service.
 
-1. **Save my comments…** writes a small XFDF file that every product here can read.
+1. **Save my comments…** writes a small XFDF file, a format with a standard of its own.
 2. **Add comments from files…** takes several, shows whose they are and how many are new, and puts them in as one step of Undo. A comment that is
    already there is not put in twice; one that changed on both sides is shown as two.
 3. Later, **Review folder**: while a document is open, comments of others in a folder the person chose are read when they change, and ours are written
