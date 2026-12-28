@@ -9,7 +9,7 @@ ADR behind it is in the file named.
 |---|---|---|
 | `split` | each piece carries fonts of a form it does not have: 1.5 MB for one page | ADR 11059 |
 | `split` | everything is worked out again for each piece; 7903 lines of warnings | ADR 11059 |
-| every verb but `render` | a file cut short is mended and nobody is told, status 0 (seen with `split`) | ADR 11065 |
+| `split`, `pages`, `merge` | a file cut short is mended and nobody is told, status 0 (all three run; `render` and `optimize` said something, with 3) | ADR 11065 |
 | `quorra-retrieve` | pages from 0, where all other programs count from 1; status 0 for a file that fails the check | ADRs 11075, 11055 |
 
 ## `quorra-transform`

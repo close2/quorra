@@ -101,8 +101,8 @@ ISO 32000-2, 1023 pages, 19.2 MB:
 | | Ghostscript | 22 s | 22 s | 50 MiB | |
 | | poppler | 35 s | 35 s | 41 MiB | |
 
-The files are not equal: qpdf's piece carries over no bookmarks or tags as pieces of the page's own, ours works them out, which is part of the time but
-not of the size. The size is fonts of the form dictionary (ADR 11059). The versions on the server are its distribution's, not the newest.
+The files are not equal: page 500 from qpdf has page labels and no tags, ours has its labels and its tags, which is part of the time and not of the size.
+The size is fonts of the form dictionary (ADR 11059). The versions on the server are its distribution's, not the newest.
 
 ## The archive converter
 

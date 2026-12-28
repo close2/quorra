@@ -11,7 +11,7 @@ and ends with 3; `--check` looks without writing [qpdf-cli]. Sejda has it as a t
 cpdf gave up; Ghostscript ended with 0.
 
 **Ours was the worst kind of right**: the file was mended, split into three good-looking pages, and **not a word was said, status 0**, though a font on page 1
-had lost its end. `render` on the same file did say it, with 3. The reader keeps a list of every mending (`crates/pdf-syntax/src/document.rs:291`); no verb
+had lost its end. `pages` and `merge` were as silent; `render` and `optimize` did say something, with 3. The reader keeps a list of every mending (`crates/pdf-syntax/src/document.rs:291`); no verb
 asks for it. One status, 2, stands for no such file, no PDF, and a password.
 
 ## Decision
