@@ -283,7 +283,7 @@ how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/jbig2.rs	c1
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-model/src/image/jpx.rs	8efad2da0e891281
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-sandbox/src/lib.rs	64f8ee137487dd47
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/crypt.rs	cabb4d78b2040024
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/document	cfe782ed6dab7e22
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/document	f9f1a5b427600315
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/document.rs	23357ceae9d941d0
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/file.rs	fdfdf365a0fc8c4d
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/filter.rs	eda3fe532ff68e39
