@@ -131,7 +131,7 @@ pub fn of(
     annotation: pdf_syntax::ObjectId,
     sharing: &mut crate::action::Sharing,
 ) -> Option<Link> {
-    let stated = document.get(annotation);
+    let stated = document.value_of(annotation);
     let dict = stated.as_dict()?;
     let area = area(document, Some(annotation), dict)?;
     // not a repair: an absent /A is Null, the entry's absence, not a default value.
