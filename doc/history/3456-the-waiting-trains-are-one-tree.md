@@ -13,6 +13,6 @@
 - **Left.** The report still says of a chain past the reader's depth that its base "was not read", where the converter read it (`to_unicode.rs`, `base_left_out`).
   The walks, the teaching stages and the rows of `confined_path` are the clerk's: `join.md` has them in order.
 
-**Gates.** Clippy over the workspace with warnings as errors exit 0; the Windows lint exit 0; both lock files `--locked` exit 0; the fuzz targets exit 0. The tests
+**Gates.** Clippy over the workspace with warnings as errors exit 0; the Windows lint exit 0; both lock files `--locked` exit 0; the fuzz targets exit 0; rustdoc over the workspace exit 0. The tests
 of eighteen crates: 13 956 run, 3 red and mended, 226 of GTK's red for want of a display. Those of the five window crates again under one: 2 058 run, 1 red and mended. Conformance:
 612 run, red in the stamps alone, which are re-read after the walks. No walk ran.

@@ -159,7 +159,7 @@ impl Rewriter<'_> {
     /// `value`, a structure element or one of its content items held as an object, naming the copy
     /// of a form that the page of the item reaches, or `None` where it names none.
     ///
-    /// ISO 32000-2 §14.7.5.3, Table 358: an object reference's `/Pg` is "[t]he page object of the
+    /// ISO 32000-2 §14.7.5.3, Table 358: an object reference's `/Pg` is "\[t]he page object of the
     /// page on which the object shall be rendered", and its NOTE 2 gives each page a reference of
     /// its own. A page that reaches a copy renders the source's object no more, so its reference
     /// names the copy, and so does a marked-content reference's `/Stm` (Table 357). An item that

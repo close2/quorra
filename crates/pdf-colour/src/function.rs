@@ -592,7 +592,7 @@ impl Function {
     /// Whether the two are clones of one function that was built once.
     ///
     /// A function has no equality to ask for: a sampled one may hold 32 MiB. Every clone shares the
-    /// one [`Extent`] made with it, and that allocation tells it from every other. `false` says
+    /// one `Extent` made with it, and that allocation tells it from every other. `false` says
     /// nothing of what the two compute.
     #[must_use]
     pub fn is_a_clone_of(&self, other: &Self) -> bool {
