@@ -639,6 +639,8 @@ pub(crate) struct App {
     /// host that wants to know has to remember. Ctrl + wheel is a convention rather than a
     /// clause, and it is the one every desktop viewer has converged on. ADRs 0166, 2856.
     pub(crate) control: bool,
+    /// Whether Alt is held, for the shared table's rows with it.
+    pub(crate) alt: bool,
     /// Whether shift is held, which is the only thing that distinguishes §12.5.1's tab from
     /// its shift-tab: winit reports one key for both.
     pub(crate) shift: bool,
@@ -1172,6 +1174,7 @@ impl App {
             cursor: (0.0, 0.0),
             dragging: false,
             control: false,
+            alt: false,
             shift: false,
             smart_zoom: viewer_host::SmartZoom::default(),
             dirty: false,
@@ -2264,9 +2267,8 @@ impl App {
         }
         if opening.layout != PageLayout::SinglePage {
             viewer_host::tell!(
-                "note: this document opens in the {:?} page layout (§7.7.2) — press l for the \
-                 next of Table 29's six",
-                opening.layout
+                "note: this document asks for the page layout {} — press l for the next one",
+                viewer_host::layout_name(opening.layout)
             );
         }
     }
@@ -2309,13 +2311,10 @@ impl App {
         }
     }
 
-    /// The next of Table 29's six arrangements, which is what `l` asks for.
-    ///
-    /// The *order* is `viewer_host::next_layout`, shared with the other two hosts because what
-    /// the next arrangement is is not a fact about a toolkit; which key says so is this host's.
-    pub(crate) fn cycle_layout(&mut self) {
-        self.layout = viewer_host::next_layout(self.layout);
-        viewer_host::tell!("page layout: {:?} (§7.7.2)", self.layout);
+    /// Table 29's arrangement of the pages changed to `layout`, and said.
+    pub(crate) fn lay_out(&mut self, layout: pdf_model::viewer_preferences::PageLayout) {
+        self.layout = layout;
+        viewer_host::tell!("{}", viewer_host::layout_note(layout));
         self.dispatch(Command::Layout(self.layout));
     }
 }

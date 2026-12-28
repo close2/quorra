@@ -24,7 +24,7 @@ use viewer_host::printing::{Held, PrintLosses, hold};
 use viewer_host::revocation_fetch::revocation_locations;
 use viewer_host::script_timers::Ticker;
 use viewer_host::trusted_list_fetch::referenced_lists;
-use viewer_host::{Decided, Key, Keyboard, Mode, Modifiers, Waiting, decide};
+use viewer_host::{Decided, Key, Keyboard, Mode, Modifiers, System, Waiting, decide};
 
 /// The identity the one document is opened under.
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -120,6 +120,7 @@ impl Piped {
     /// What `key` comes to.
     fn key(&self, key: Key) -> Decided {
         decide(
+            System::Plain,
             self,
             key,
             Modifiers::NONE,
@@ -367,6 +368,7 @@ fn an_answer_nobody_else_holds_is_read_like_a_lent_one() {
     assert_eq!(named.urls, ["http://crl.example.test/root.crl"]);
     assert!(matches!(
         decide(
+            System::Plain,
             &Crossed,
             Key::H,
             Modifiers::NONE,

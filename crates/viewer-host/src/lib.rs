@@ -230,7 +230,7 @@ pub mod wheel;
 mod worker_programs;
 
 pub use annotating::{Annotating, Placed, Pointed};
-pub use arrangement::next_layout;
+pub use arrangement::{layout_name, layout_note, next_layout};
 pub use attaching::Files;
 pub use clock::{Clock, face, face_target};
 /// The host-side escape and the update check every host applies to a confined worker's words
@@ -250,8 +250,8 @@ pub use geometry::{bounds, covers};
 pub use gesture::{SmartZoom, pinch};
 pub use in_order::Press;
 pub use keys::{
-    Decided, Key, Keyboard, Meaning, Mode, Modifiers, PRINT_ENDED, PrintKey, Printer, Waiting,
-    WindowAct, ctrl_meaning, decide, meaning, print_key, scroll_by,
+    Decided, Key, Keyboard, Meaning, Mode, Modifiers, PRINT_ENDED, PrintKey, Printer, System,
+    Waiting, WindowAct, ctrl_meaning, decide, meaning, print_key, scroll_by,
 };
 pub use loading::{Ahead, Loading};
 pub use measuring::Measuring;

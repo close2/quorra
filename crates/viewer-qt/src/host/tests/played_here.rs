@@ -115,7 +115,7 @@ fn a_sound_plays_in_the_qt_window_and_escape_stops_it() {
     }
 
     // Escape, as the find bar's close action hands it over.
-    host.key(crate::keys::ESCAPE, false, false);
+    host.key(crate::keys::ESCAPE, false, false, false);
     timer_until(&mut host, "said the sound was stopped", |host| {
         !host.title().contains("playing a sound")
     });

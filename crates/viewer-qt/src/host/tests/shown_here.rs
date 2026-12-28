@@ -236,14 +236,14 @@ fn a_pause_space_escape_and_close_reach_the_clip_in_the_qt_window() {
     timer_until(&mut host, &mut said, "paused the clip again", |host| {
         host.message.ends_with(": paused")
     });
-    host.key(crate::keys::SPACE, false, false);
+    host.key(crate::keys::SPACE, false, false, false);
     timer_until(
         &mut host,
         &mut said,
         "showed the clip again on Space",
         |host| host.message.contains("showing its pictures again"),
     );
-    host.key(crate::keys::ESCAPE, false, false);
+    host.key(crate::keys::ESCAPE, false, false, false);
     timer_until(&mut host, &mut said, "stopped the clip on Escape", |host| {
         host.message.contains("stopped after")
     });

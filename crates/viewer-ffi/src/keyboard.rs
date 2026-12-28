@@ -31,6 +31,14 @@
 
 use viewer_host::{Key, WindowAct};
 
+/// The system whose own chords this library answers: the one it is built for where a C caller has
+/// a window there, and otherwise the chords most programs share.
+pub(crate) const SYSTEM: viewer_host::System = if cfg!(windows) {
+    viewer_host::System::Windows
+} else {
+    viewer_host::System::Plain
+};
+
 /// A key this program binds, as a C caller names it: `QUORRA_KEY_*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u32)]
@@ -113,6 +121,28 @@ pub enum KeyKind {
     /// The letter `d`: with Control, a file attached (ADR 8887). Numbered after the rest, for
     /// [`Self::B`]'s reason.
     D = 36,
+    /// The letter `g`: with Control, the search again.
+    G = 37,
+    /// The letter `u`: the words selected underlined.
+    U = 38,
+    /// The digit `1`.
+    One = 39,
+    /// The digit `2`.
+    Two = 40,
+    /// The digit `9`.
+    Nine = 41,
+    /// `,`.
+    Comma = 42,
+    /// F3.
+    F3 = 43,
+    /// F4.
+    F4 = 44,
+    /// F5.
+    F5 = 45,
+    /// F7.
+    F7 = 46,
+    /// F9.
+    F9 = 47,
 }
 
 impl KeyKind {
@@ -122,7 +152,7 @@ impl KeyKind {
     /// the caller passes, and one this build does not define is refused by name. What the count is
     /// for is the other direction — a caller held to translating every key the library binds, as
     /// each window is held to [`Key::ALL`].
-    pub const COUNT: u32 = 37;
+    pub const COUNT: u32 = 48;
 
     /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
     #[must_use]
@@ -165,6 +195,17 @@ impl KeyKind {
             Key::E => Self::E,
             Key::Delete => Self::Delete,
             Key::D => Self::D,
+            Key::G => Self::G,
+            Key::U => Self::U,
+            Key::One => Self::One,
+            Key::Two => Self::Two,
+            Key::Nine => Self::Nine,
+            Key::Comma => Self::Comma,
+            Key::F3 => Self::F3,
+            Key::F4 => Self::F4,
+            Key::F5 => Self::F5,
+            Key::F7 => Self::F7,
+            Key::F9 => Self::F9,
         }
     }
 
@@ -209,6 +250,17 @@ impl KeyKind {
             34 => Self::E,
             35 => Self::Delete,
             36 => Self::D,
+            37 => Self::G,
+            38 => Self::U,
+            39 => Self::One,
+            40 => Self::Two,
+            41 => Self::Nine,
+            42 => Self::Comma,
+            43 => Self::F3,
+            44 => Self::F4,
+            45 => Self::F5,
+            46 => Self::F7,
+            47 => Self::F9,
             _ => return None,
         })
     }
@@ -254,6 +306,17 @@ impl KeyKind {
             Self::E => Key::E,
             Self::Delete => Key::Delete,
             Self::D => Key::D,
+            Self::G => Key::G,
+            Self::U => Key::U,
+            Self::One => Key::One,
+            Self::Two => Key::Two,
+            Self::Nine => Key::Nine,
+            Self::Comma => Key::Comma,
+            Self::F3 => Key::F3,
+            Self::F4 => Key::F4,
+            Self::F5 => Key::F5,
+            Self::F7 => Key::F7,
+            Self::F9 => Key::F9,
         }
     }
 }
@@ -341,19 +404,37 @@ pub enum ActKind {
     /// Ask the person which attached file to remove, from `quorra_attachments_read`'s names, then
     /// `quorra_detach` (ADR 8887).
     Detach = 33,
+    /// Look for the next place the words last searched for stand.
+    FindNext = 34,
+    /// Look for the place before.
+    FindPrevious = 35,
+    /// Show the panel of trees turned to one tab, whose `QUORRA_TAB_*` is in `by`.
+    ShowPanel = 36,
+    /// Change to one of Table 29's arrangements, in `by` by its place in that table's order. No key means it; a menu entry does.
+    Layout = 37,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 34;
+    pub const COUNT: u32 = 38;
 
-    /// The act a window act is, and the distance [`WindowAct::ScrollBy`] carries (zero for every
-    /// other). Exhaustive with no catch-all arm.
+    /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
+    /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
+    /// every other. Exhaustive with no catch-all arm.
     #[must_use]
     pub const fn of(act: WindowAct) -> (Self, f32) {
         let kind = match act {
             WindowAct::ScrollBy(by) => return (Self::ScrollBy, by),
+            WindowAct::ShowPanel(tab) => return (Self::ShowPanel, place(tab.index())),
+            WindowAct::Layout(layout) => {
+                return (
+                    Self::Layout,
+                    place(viewer_host::arrangement::layout_index(layout)),
+                );
+            }
+            WindowAct::FindAgain { backward: false } => Self::FindNext,
+            WindowAct::FindAgain { backward: true } => Self::FindPrevious,
             WindowAct::Copy => Self::Copy,
             WindowAct::Find => Self::Find,
             WindowAct::Panel => Self::Panel,
@@ -429,6 +510,10 @@ impl ActKind {
             31 => Self::AttachToDocument,
             32 => Self::AttachToPage,
             33 => Self::Detach,
+            34 => Self::FindNext,
+            35 => Self::FindPrevious,
+            36 => Self::ShowPanel,
+            37 => Self::Layout,
             _ => return None,
         })
     }
@@ -471,6 +556,10 @@ impl ActKind {
             Self::AttachToDocument => "AttachToDocument\0",
             Self::AttachToPage => "AttachToPage\0",
             Self::Detach => "Detach\0",
+            Self::FindNext => "FindNext\0",
+            Self::FindPrevious => "FindPrevious\0",
+            Self::ShowPanel => "ShowPanel\0",
+            Self::Layout => "Layout\0",
         }
     }
 
@@ -479,6 +568,15 @@ impl ActKind {
     pub const fn code(self) -> u32 {
         self as u32
     }
+}
+
+/// A place in a list of six, as the number an act carries.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a tab or an arrangement, of which there are six each"
+)]
+const fn place(index: usize) -> f32 {
+    index as f32
 }
 
 #[cfg(test)]
@@ -514,5 +612,9 @@ mod tests {
             (ActKind::ScrollBy, -60.0)
         );
         assert_eq!(ActKind::of(WindowAct::Find), (ActKind::Find, 0.0));
+        assert_eq!(
+            ActKind::of(WindowAct::ShowPanel(viewer_host::Tab::Document)),
+            (ActKind::ShowPanel, 5.0)
+        );
     }
 }

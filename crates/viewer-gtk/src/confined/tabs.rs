@@ -166,12 +166,13 @@ impl Strip {
         if modifiers.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
             && let Some(stated) = crate::host::key_pressed(key)
         {
-            let held = viewer_host::Modifiers {
-                shift: modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK),
-                ctrl: true,
-            };
-            let act =
-                viewer_host::keys::ctrl_meaning(stated, held, viewer_host::keys::Mode::Reading);
+            let act = viewer_host::meaning(
+                crate::host::SYSTEM,
+                stated,
+                crate::host::modifiers(modifiers),
+                viewer_host::Mode::Reading,
+                viewer_host::Waiting::Nothing,
+            );
             if matches!(
                 act,
                 Some(viewer_host::keys::Meaning::Window(

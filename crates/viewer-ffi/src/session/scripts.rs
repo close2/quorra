@@ -119,7 +119,15 @@ impl Session {
     ) -> (Events, ActKind, f32) {
         self.said = None;
         let page = viewer_host::Keyboard::Page;
-        match viewer_host::decide(&self.viewer, key, held, mode, waiting, page) {
+        match viewer_host::decide(
+            crate::keyboard::SYSTEM,
+            &self.viewer,
+            key,
+            held,
+            mode,
+            waiting,
+            page,
+        ) {
             Decided::Activate { annotation, .. } => (
                 self.handle(Command::Activate(annotation)),
                 ActKind::Nothing,

@@ -178,7 +178,7 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
     });
     std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
-    let commands = viewer_host::menu::Heading::ALL.len();
+    let commands = viewer_host::menu::Heading::shown().count();
     assert!(
         shown.len() > commands,
         "the levels' menus follow the commands: {shown:#?}"

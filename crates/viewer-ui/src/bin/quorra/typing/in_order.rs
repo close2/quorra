@@ -25,10 +25,8 @@ pub(crate) enum Kept {
     Key {
         /// The key.
         key: Key<SmolStr>,
-        /// Whether Shift was down.
-        shift: bool,
-        /// Whether Control was.
-        control: bool,
+        /// What was held with it.
+        held: viewer_host::Modifiers,
         /// The file whose field or list it was typed into, or `None` for one pressed on the page.
         typed: Option<InFront>,
     },
@@ -268,21 +266,16 @@ impl App {
     /// [`Self::decide_the_press`], for one of this window's own.
     fn decide_own(&mut self, own: Kept) {
         match own {
-            Kept::Key {
-                key,
-                shift,
-                control,
-                typed,
-            } => {
+            Kept::Key { key, held, typed } => {
                 if typed.is_some() && !self.what_is_typed_into_stands() {
                     self.typed_astray();
                     viewer_host::tell!("note: {}", in_order::NOT_THERE_ANY_MORE);
                     return;
                 }
-                let now = (self.shift, self.control);
-                (self.shift, self.control) = (shift, control);
+                let now = self.held_now();
+                (self.shift, self.control, self.alt) = (held.shift, held.ctrl, held.alt);
                 self.key_under_no_question(&key.as_ref(), None);
-                (self.shift, self.control) = now;
+                (self.shift, self.control, self.alt) = (now.shift, now.ctrl, now.alt);
             }
             Kept::Click {
                 at, element, whole, ..
@@ -449,10 +442,7 @@ impl App {
         }
         let typed = typed && self.keyboard != Keyboard::Astray;
         let stated = viewer_ui::winit_input::stated(key);
-        let held = viewer_host::Modifiers {
-            shift: self.shift,
-            ctrl: self.control,
-        };
+        let held = self.held_now();
         let waits = in_order::a_press_waits(&self.behind_the_turn)
             || if typed {
                 viewer_host::loading::holds_an_edit_up(&self.behind_the_turn)
@@ -477,8 +467,7 @@ impl App {
         self.keep_own(
             Kept::Key {
                 key: owned(key),
-                shift: self.shift,
-                control: self.control,
+                held,
                 typed: typed.then(|| self.viewer.in_front()).flatten(),
             },
             given,
@@ -525,7 +514,7 @@ impl App {
                 | K::PageUp
                 | K::PageDown
         );
-        if moves || held.ctrl {
+        if moves || held.ctrl || held.alt {
             self.keyboard = Keyboard::Settled;
             return false;
         }

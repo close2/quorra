@@ -11,7 +11,7 @@ use viewer_core::{Command, PageTarget, Zoom};
 use viewer_host::native_window::NativeWindow;
 use viewer_host::panel::Tab;
 
-use super::commands::command_bar;
+use super::commands::CommandMenus;
 use super::find::find_bar;
 use super::input::listen;
 use super::panels::notebook_page;
@@ -112,7 +112,7 @@ impl Host {
 
     /// Puts the window in the state [`viewer_host::Presenting`] says the document asked for.
     ///
-    /// Five sentences, five widgets. §12.2's `/HideMenubar` is the bar of command menus;
+    /// Five sentences, five widgets. §12.2's `/HideMenubar` is the two command menus;
     /// `/HideToolbar` is the header bar's own buttons and the find bar; `/HideWindowUI` — "scroll
     /// bars and navigation controls" — is the status line; Table 29's "any other window visible"
     /// is the notebook of three trees; and full screen is the window itself, with the titlebar
@@ -123,7 +123,7 @@ impl Host {
     /// ADR 6189).
     pub(super) fn apply_chrome(&mut self) {
         let chrome = self.state.presenting.chrome();
-        // Every command stays on its key while the bar is hidden: the key table is the window's
+        // Every command stays on its key while the menus are hidden: the key table is the window's
         // controller, and the menus only show it (ADR 4140).
         self.ui.commands.set_visible(chrome.menu_bar);
         for button in &self.ui.tool_buttons {
@@ -477,14 +477,13 @@ pub(super) fn build_window(
     documents.set_vexpand(true);
     split.set_vexpand(true);
     window.set_child(Some(&column));
-    let (bar, tool_buttons) = header(me);
-    // The key table's commands, by name, ahead of everything else on the bar: a command reached
-    // only by a key a person must already know is one most never find, and a layout that writes
-    // another script reached none (review 2392-Q10, ADR 4140).
-    // Empty until page one is on the screen (`super::commands::furnish`, ADR 8632); a pointer
-    // that reaches the header first furnishes it then.
-    let commands = command_bar();
-    bar.pack_start(&commands);
+    // The key table's commands, by name, at the end of the bar where GNOME's programs have them: a
+    // command reached only by a key a person must already know is one most never find, and a layout
+    // that writes another script reached none (review 2392-Q10, ADR 4140).
+    // Without their menus until page one is on the screen (ADR 8632); a pointer that reaches the
+    // header first furnishes them then.
+    let commands = CommandMenus::new();
+    let (bar, tool_buttons) = header(me, &commands);
     let reached = gtk4::EventControllerMotion::new();
     let listener = me.clone();
     reached.connect_enter(move |_, _, _| {
@@ -654,12 +653,19 @@ fn page_area(
 /// controls" name different things and GTK4 puts both in one widget: the buttons are this host's
 /// tool bar and the bar itself carries the close button, so a document asking for no tool bar
 /// loses the four buttons and keeps its way out of the window.
-pub(super) fn header(me: &Weak<RefCell<Host>>) -> (gtk4::HeaderBar, Vec<gtk4::Button>) {
+///
+/// `commands` stand at its end, the program's menu outermost.
+pub(super) fn header(
+    me: &Weak<RefCell<Host>>,
+    commands: &CommandMenus,
+) -> (gtk4::HeaderBar, Vec<gtk4::Button>) {
     let bar = gtk4::HeaderBar::new();
+    bar.pack_end(&commands.program);
+    bar.pack_end(&commands.document);
     let mut buttons = Vec::new();
     for (label, name, target) in [
-        ("‹", "Previous page", PageTarget::Previous),
-        ("›", "Next page", PageTarget::Next),
+        ("‹", "Previous Page", PageTarget::Previous),
+        ("›", "Next Page", PageTarget::Next),
     ] {
         let button = tool_button(label, name);
         let listener = me.clone();
@@ -669,7 +675,7 @@ pub(super) fn header(me: &Weak<RefCell<Host>>) -> (gtk4::HeaderBar, Vec<gtk4::Bu
         bar.pack_start(&button);
         buttons.push(button);
     }
-    for (label, name, zoom) in [("−", "Zoom out", Zoom::Out), ("+", "Zoom in", Zoom::In)] {
+    for (label, name, zoom) in [("−", "Zoom Out", Zoom::Out), ("+", "Zoom In", Zoom::In)] {
         let button = tool_button(label, name);
         let listener = me.clone();
         button.connect_clicked(move |_| {

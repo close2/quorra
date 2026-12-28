@@ -22,7 +22,7 @@ use super::written;
 use crate::confined::ConfinedWindow;
 
 /// The free text editor's title, which the shared dialogue gives it.
-const EDITOR: &str = "Free text annotation";
+const EDITOR: &str = "Text Box";
 
 /// The visible dialogue titled `title`, once the loop has put it up.
 pub(super) fn dialogue(window: &Rc<RefCell<ConfinedWindow>>, title: &str) -> gtk4::Window {

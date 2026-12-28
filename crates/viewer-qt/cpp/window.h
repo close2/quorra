@@ -636,7 +636,7 @@ private:
     /// The dialogue decides nothing: it spells a path, and what the path becomes is the Rust
     /// side's `viewer_host::open_chosen`, which is ADR 1240's rule for the other chooser here.
     void chooseADocument();
-    /// One of §7.11.4's file commands from the Edit menu (`QtUpdate::files`): a `QFileDialog`
+    /// One of §7.11.4's file commands from the menus (`QtUpdate::files`): a `QFileDialog`
     /// whose file the Rust side attaches, or a list of the attached files' names whose choice it
     /// removes (ADR 4147).
     void chooseFiles(unsigned char files);

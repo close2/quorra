@@ -17,6 +17,14 @@
 
 use viewer_host::Key as Stated;
 
+/// The system whose own chords this window answers and shows: KDE's, whose toolkit Qt is, and
+/// Windows' where the same window is built for it.
+pub(crate) const SYSTEM: viewer_host::System = if cfg!(windows) {
+    viewer_host::System::Windows
+} else {
+    viewer_host::System::Kde
+};
+
 /// `Qt::Key_Escape`.
 ///
 /// Named because `cpp/window.cpp` forwards this one key by number: a `QAction` shortcut consumes
@@ -75,6 +83,28 @@ const E: u32 = 0x45;
 const DELETE: u32 = 0x0100_0007;
 /// `Qt::Key_F`.
 const F: u32 = 0x46;
+/// `Qt::Key_G`.
+const G: u32 = 0x47;
+/// `Qt::Key_U`.
+const U: u32 = 0x55;
+/// `Qt::Key_1`.
+const ONE: u32 = 0x31;
+/// `Qt::Key_2`.
+const TWO: u32 = 0x32;
+/// `Qt::Key_9`.
+const NINE: u32 = 0x39;
+/// `Qt::Key_Comma`.
+const COMMA: u32 = 0x2c;
+/// `Qt::Key_F3`.
+const F3: u32 = 0x0100_0032;
+/// `Qt::Key_F4`.
+const F4: u32 = 0x0100_0033;
+/// `Qt::Key_F5`.
+const F5: u32 = 0x0100_0034;
+/// `Qt::Key_F7`.
+const F7: u32 = 0x0100_0036;
+/// `Qt::Key_F9`.
+const F9: u32 = 0x0100_0038;
 /// `Qt::Key_H`.
 const H: u32 = 0x48;
 /// `Qt::Key_K`.
@@ -113,6 +143,17 @@ pub(crate) fn stated(code: u32) -> Option<Stated> {
         D => Stated::D,
         E => Stated::E,
         F => Stated::F,
+        G => Stated::G,
+        U => Stated::U,
+        ONE => Stated::One,
+        TWO => Stated::Two,
+        NINE => Stated::Nine,
+        COMMA => Stated::Comma,
+        F3 => Stated::F3,
+        F4 => Stated::F4,
+        F5 => Stated::F5,
+        F7 => Stated::F7,
+        F9 => Stated::F9,
         H => Stated::H,
         K => Stated::K,
         L => Stated::L,
@@ -181,6 +222,17 @@ pub(crate) const fn code(key: Stated) -> u32 {
         Stated::D => D,
         Stated::E => E,
         Stated::F => F,
+        Stated::G => G,
+        Stated::U => U,
+        Stated::One => ONE,
+        Stated::Two => TWO,
+        Stated::Nine => NINE,
+        Stated::Comma => COMMA,
+        Stated::F3 => F3,
+        Stated::F4 => F4,
+        Stated::F5 => F5,
+        Stated::F7 => F7,
+        Stated::F9 => F9,
         Stated::H => H,
         Stated::K => K,
         Stated::L => L,
@@ -250,6 +302,17 @@ mod tests {
                 Stated::D => 0x44,
                 Stated::E => 0x45,
                 Stated::F => 0x46,
+                Stated::G => 0x47,
+                Stated::U => 0x55,
+                Stated::One => 0x31,
+                Stated::Two => 0x32,
+                Stated::Nine => 0x39,
+                Stated::Comma => 0x2c,
+                Stated::F3 => 0x0100_0032,
+                Stated::F4 => 0x0100_0033,
+                Stated::F5 => 0x0100_0034,
+                Stated::F7 => 0x0100_0036,
+                Stated::F9 => 0x0100_0038,
                 Stated::H => 0x48,
                 Stated::K => 0x4b,
                 Stated::L => 0x4c,
@@ -328,6 +391,6 @@ mod tests {
     /// A key this host does not bind produces nothing rather than a default one.
     #[test]
     fn an_unbound_key_is_nothing_rather_than_something() {
-        assert_eq!(stated(0x47), None);
+        assert_eq!(stated(0x4A), None);
     }
 }

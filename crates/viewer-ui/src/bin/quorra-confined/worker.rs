@@ -553,6 +553,7 @@ fn moves_the_reader(
     };
     let held = viewer_ui::winit_input::held(modifiers);
     match viewer_host::meaning(
+        viewer_ui::winit_input::SYSTEM,
         stated,
         held,
         viewer_host::Mode::Reading,

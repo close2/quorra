@@ -18,7 +18,8 @@ use pdf_syntax::ObjectId;
 use viewer_core::PageTarget;
 use viewer_core::{Answer, Command, DocumentId, FocusMove, Query, Viewer};
 use viewer_host::{
-    Decided, Key, Keyboard, Mode, Modifiers, Pressed, Waiting, control_kind, decide, pressed,
+    Decided, Key, Keyboard, Mode, Modifiers, Pressed, System, Waiting, control_kind, decide,
+    pressed,
 };
 
 /// The identity the one document is opened under.
@@ -164,11 +165,7 @@ fn space_or_enter_on_a_focused_push_button_activates_it() {
     // Every other key is the key table's, and so is a press with Control held.
     assert_eq!(pressed(&viewer, Key::Tab, Modifiers::NONE), None);
     assert_eq!(pressed(&viewer, Key::Right, Modifiers::NONE), None);
-    let ctrl = Modifiers {
-        shift: false,
-        ctrl: true,
-    };
-    assert_eq!(pressed(&viewer, Key::Enter, ctrl), None);
+    assert_eq!(pressed(&viewer, Key::Enter, Modifiers::CTRL), None);
 
     assert_eq!(showing(&viewer), 0);
     viewer.handle(Command::Activate(BUTTON)).for_each(drop);
@@ -216,6 +213,7 @@ fn a_press_decided_once_presses_the_button_only_from_the_page() {
     focus_on(&mut viewer, BUTTON);
     let decided = |viewer: &Viewer, keyboard| {
         decide(
+            System::Plain,
             viewer,
             Key::Space,
             Modifiers::NONE,

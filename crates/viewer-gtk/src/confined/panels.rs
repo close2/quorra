@@ -174,6 +174,16 @@ impl ConfinedWindow {
         }
     }
 
+    /// The panels shown, turned to `tab` (`viewer_host::WindowAct::ShowPanel`).
+    pub(super) fn show_the_panel(&mut self, tab: Tab) {
+        self.side.chosen = true;
+        self.side.show_panels(true);
+        self.side
+            .notebook
+            .set_current_page(Some(crate::host::notebook_page(tab)));
+        self.want_panels();
+    }
+
     /// `Event::Opened`: the panel the document opens on is due, to be asked once a page is on the
     /// screen. `afresh` where another file replaced the one this tab showed (ADR 5190), which
     /// opens on its own panel; a restart's reopening of the same file asks nothing again.

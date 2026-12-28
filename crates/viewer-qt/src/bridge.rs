@@ -616,7 +616,7 @@ pub mod ffi {
         /// A flag for `notices`' reason: a dialogue is a Qt object and Rust never calls one
         /// (ADR 1275).
         choose_document: bool,
-        /// One of §7.11.4's file commands was chosen from the Edit menu: `1` puts a file chooser
+        /// One of §7.11.4's file commands was chosen from the menus: `1` puts a file chooser
         /// up whose answer `attach_chosen` files in the document, `2` one whose answer is carried
         /// to the next press on a page, and `3` the list of `detach_names` whose answer is
         /// `detach_chosen`; `0` is none. A flag for `choose_document`'s reason (ADR 4147).
@@ -844,14 +844,27 @@ pub mod ffi {
     struct QtCommandEntry {
         /// The entry's index in `viewer_host::menu::ENTRIES`.
         index: usize,
+        /// The menu inside this heading's it stands in, or empty for one that stands in the
+        /// heading's own.
+        within: String,
+        /// What that inner menu holds, in one sentence.
+        within_tip: String,
+        /// Whether a line is drawn above it — above the inner menu, for the first entry of one.
+        line: bool,
         /// What it says.
         label: String,
+        /// What will happen, in one sentence, or why the entry can do nothing now.
+        tip: String,
+        /// Whether it can do anything now; one that cannot is shown dimmed.
+        enabled: bool,
         /// The chord's key as `Qt::Key`, or 0 for an entry no key states.
         key: u32,
         /// Whether Shift is part of the chord.
         shift: bool,
         /// Whether Control is part of the chord.
         ctrl: bool,
+        /// Whether Alt is part of the chord.
+        alt: bool,
         /// Whether the entry is a toggle, shown with a check mark.
         checkable: bool,
         /// Whether a toggle is on.
@@ -885,19 +898,28 @@ pub mod ffi {
 
         /// The viewport changed size, in device pixels, at `scale` device pixels per logical one.
         fn resized(self: &mut Host, width: u32, height: u32, scale: f32);
-        /// A key was pressed, as `Qt::Key`, with the two modifiers the table reads beside it.
+        /// A key was pressed, as `Qt::Key`, with the three modifiers the table reads beside it.
         ///
         /// Shift crosses because §12.5.1's tab key needs a direction; Qt also reports Shift and
         /// Tab together as `Qt::Key_Backtab`, which this side folds back in. Control crosses
         /// because a Control this program does not bind has to mean *nothing* rather than the
-        /// unmodified row, which a window discarding it before asking cannot do (ADR 1192).
-        fn key(self: &mut Host, code: u32, shift: bool, ctrl: bool);
+        /// unmodified row, which a window discarding it before asking cannot do (ADR 1192), and Alt
+        /// for the same reason.
+        fn key(self: &mut Host, code: u32, shift: bool, ctrl: bool, alt: bool);
         /// A key was pressed, as [`Host::key`], with where on the keyboard it was: `place` 1 an XKB
         /// keycode (`QKeyEvent::nativeScanCode` under X11 and Wayland), 2 a Windows virtual-key
         /// code (`QKeyEvent::nativeVirtualKey`), 0 neither. The place is read only where Qt
         /// reported a letter of another script, which the table's Latin letters state nothing
         /// for (review 2392-Q10, ADR 4139).
-        fn key_at(self: &mut Host, code: u32, shift: bool, ctrl: bool, place: u8, position: u32);
+        fn key_at(
+            self: &mut Host,
+            code: u32,
+            shift: bool,
+            ctrl: bool,
+            alt: bool,
+            place: u8,
+            position: u32,
+        );
         /// The pointer moved or a button changed: 0 moved, 1 pressed, 2 dragged, 3 released.
         fn pointer(self: &mut Host, x: f32, y: f32, action: u8);
         /// The same over the control placed at `index`, and whether the point is `within` it, which a
@@ -1058,7 +1080,8 @@ pub mod ffi {
         fn restriction_menu(self: &mut Host) -> Vec<QtMenuEntry>;
         /// A person picked one of `restriction_menu`'s entries, by its index in that list.
         fn chose_restriction(self: &mut Host, entry: usize);
-        /// The headings of the window's command menus, `viewer_host::menu::Heading::ALL`'s titles.
+        /// The headings of the window's command menus, `viewer_host::menu::Heading::shown`'s titles,
+        /// with Qt's `&` before the letter that opens each with Alt.
         ///
         /// Titles only, for the restrictions menu's reason: a menu needs its title to be on the
         /// bar, and its entries are built when it opens, so that a toggle shows the state it is in

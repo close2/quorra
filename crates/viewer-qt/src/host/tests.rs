@@ -674,8 +674,8 @@ fn a_restricted_document_refuses_and_the_reader_can_turn_that_off() {
     // `a` selects the page and `h` is §12.5.6.10's highlight, which is an annotation and is
     // what this document's `/P` withholds.
     let mut host = opened_under(&path, viewer_core::RestrictionLevel::On);
-    host.key(0x41, false, false);
-    host.key(0x48, false, false);
+    host.key(0x41, false, false, false);
+    host.key(0x48, false, false, false);
     let said = host.status();
     assert!(
         said.contains(viewer_host::IGNORE_RESTRICTIONS),
@@ -683,8 +683,8 @@ fn a_restricted_document_refuses_and_the_reader_can_turn_that_off() {
     );
 
     let mut host = opened_under(&path, viewer_core::RestrictionLevel::Off);
-    host.key(0x41, false, false);
-    host.key(0x48, false, false);
+    host.key(0x41, false, false, false);
+    host.key(0x48, false, false, false);
     let said = host.status();
     assert!(
         !said.contains(viewer_host::IGNORE_RESTRICTIONS),
@@ -713,13 +713,13 @@ fn a_control_this_program_does_not_bind_leaves_the_document_alone() {
         return;
     };
     let mut host = opened_under(&path, viewer_core::RestrictionLevel::Off);
-    host.key(0x41, false, false);
-    host.key(0x48, false, true);
+    host.key(0x41, false, false, false);
+    host.key(0x48, false, true, false);
     assert!(
         !host.state.showing.dirty,
         "Ctrl and `h` is not a binding this program has, so nothing was annotated"
     );
-    host.key(0x48, false, false);
+    host.key(0x48, false, false, false);
     assert!(
         host.state.showing.dirty,
         "and the unmodified key still means §12.5.6.10's highlight"
@@ -932,7 +932,7 @@ fn every_control_kind_crosses_as_a_number_the_window_knows() {
 fn the_print_path_answers_a_dialogue_without_one_being_on_the_screen() {
     let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
     // `Qt::Key_P` with Shift, which is what `viewer_host::keys` makes the print key.
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     let update = host.take_update();
     assert!(update.print_dialogue, "the grant asks for a dialogue");
 
@@ -996,7 +996,7 @@ fn each_printed_page_is_placed_by_its_own_extent() {
     )
     .expect("the document is written");
     let mut host = opened_under(&path, viewer_core::RestrictionLevel::Off);
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     assert!(
         host.take_update().print_dialogue,
         "the grant asks for a dialogue"
@@ -1041,7 +1041,7 @@ fn a_printed_page_is_fitted_to_what_the_printer_marks_and_a_cut_is_said() {
     .expect("the document is written");
     let mut host = opened_under(&path, viewer_core::RestrictionLevel::Off);
     let _ = std::fs::remove_dir_all(&directory);
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     let cut = viewer_host::printing::cut_at_the_edges(0);
 
     // The strips of A4 upright, 36 points at the bottom, on a sheet turned either way.
@@ -1096,7 +1096,7 @@ fn printed_page(host: &mut Host, page: usize) -> Vec<u32> {
 #[test]
 fn a_print_job_stopped_by_the_reader_says_where_it_stopped() {
     let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     assert!(
         host.take_update().print_dialogue,
         "the grant asks for a dialogue"
@@ -1169,7 +1169,7 @@ fn a_documents_title_reaches_the_title_bar_escaped() {
 #[test]
 fn a_page_with_no_print_page_is_said_with_its_reason() {
     let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     assert!(
         host.take_update().print_dialogue,
         "the grant asks for a dialogue"
@@ -1211,7 +1211,7 @@ fn a_page_that_did_not_print_is_named_in_the_jobs_last_word() {
     .expect("the document is written");
     let mut host = opened_under(&path, viewer_core::RestrictionLevel::Off);
     std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     assert!(
         host.take_update().print_dialogue,
         "the grant asks for a dialogue"
@@ -1242,7 +1242,7 @@ fn a_page_the_print_system_did_not_take_is_not_said_to_be_sent() {
         (3, "so the 3 pages it was given print unless"),
     ] {
         let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
-        host.key(0x50, true, false);
+        host.key(0x50, true, false, false);
         assert!(host.take_update().print_dialogue, "the grant asks for one");
         host.print_paper(595.0, 842.0, 72.0, 1, 1);
         assert_ne!(printed_page(&mut host, 0), vec![0, 0], "the page drew");
@@ -1277,7 +1277,7 @@ fn a_job_written_to_a_file_is_spoken_of_as_a_file() {
         ),
     ] {
         let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
-        host.key(0x50, true, false);
+        host.key(0x50, true, false, false);
         assert!(host.take_update().print_dialogue, "the grant asks for one");
         host.print_paper(595.0, 842.0, 72.0, 1, 1);
         host.print_to_file("/tmp/a.pdf", 0, false);
@@ -1301,7 +1301,7 @@ fn a_file_with_some_of_the_pages_is_said_to_have_those_alone() {
         (2, true, "the even ones of the listed pages"),
     ] {
         let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
-        host.key(0x50, true, false);
+        host.key(0x50, true, false, false);
         assert!(host.take_update().print_dialogue, "the grant asks for one");
         host.print_paper(595.0, 842.0, 72.0, 1, 1);
         host.print_to_file("/tmp/a.pdf", set, listed);
@@ -1321,7 +1321,7 @@ fn a_file_with_some_of_the_pages_is_said_to_have_those_alone() {
 #[test]
 fn a_stop_after_a_page_was_drawn_is_not_a_job_that_was_sent() {
     let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     assert!(host.take_update().print_dialogue, "the grant asks for one");
     host.print_paper(595.0, 842.0, 72.0, 1, 1);
     assert_ne!(printed_page(&mut host, 0), vec![0, 0], "the page drew");
@@ -1371,7 +1371,7 @@ fn the_window_s_spool_is_the_one_order_of_the_pages_chosen() {
 fn the_press_s_route_refuses_the_choices_qt_s_own_tabs_make() {
     use viewer_host::print_route::{NOT_EVEN_ODD, NOT_N_UP, NOT_UNCOLLATED};
     let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     assert!(host.take_update().print_dialogue, "the grant asks for one");
     let mut said = |options: &[&str], copies: i32| {
         let job = crate::bridge::ffi::QtPressJob {

@@ -57,7 +57,7 @@ fn a_panel_put_away_and_brought_back_is_the_readers() {
     let mut host = window_on("asked-once", "/PageMode /UseOutlines");
     assert_eq!(host.panel_wanted(), 0, "the outline, as it opens");
     for shown in [false, true] {
-        host.key(0x4f, false, false);
+        host.key(0x4f, false, false, false);
         assert_eq!(host.chrome().other_windows, shown);
         assert_eq!(host.panel_wanted(), -1, "nothing asks for another tab");
     }

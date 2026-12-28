@@ -127,8 +127,9 @@ mod typing_tests;
 pub(crate) use typing_tests::{typed_note, typing_question};
 mod window;
 
-pub(crate) use input::{in_widget, key_pressed};
+pub(crate) use input::{SYSTEM, in_widget, key_pressed, modifiers};
 pub(crate) use notes::{NoteEditor, PlacedPopup, keys_held, note_place};
+pub(crate) use panels::notebook_page;
 /// The registered application the confined window's tests open it on, as this window's do.
 #[cfg(test)]
 pub(crate) use test_application::registered as test_application_registered;
@@ -425,7 +426,7 @@ struct Ui {
     /// Apart from [`Ui::menu`] because the flag reaches one and not the other: the commands are
     /// the producer's to hide, every one still on its key, and the levels are the reader's
     /// (A2234, ADR 6189).
-    commands: gtk4::PopoverMenuBar,
+    commands: commands::CommandMenus,
     /// The restrictions menu, which no document hides: §12.2's `/HideMenubar` takes
     /// [`Ui::commands`] and leaves this (ADR 6189).
     ///

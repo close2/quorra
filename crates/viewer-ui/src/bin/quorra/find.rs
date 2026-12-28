@@ -211,6 +211,26 @@ impl App {
         }
     }
 
+    /// The next place the bar's words stand anywhere in the document, or the one before; with
+    /// nothing typed there is nothing to look for, so the bar is put up to ask what.
+    pub(crate) fn find_again(&mut self, backward: bool) {
+        if self.find.needle.is_empty() {
+            if !self.find.shown {
+                self.find.toggle();
+                self.redraw();
+            }
+            return;
+        }
+        let needle = self.find.needle.clone();
+        let direction = if backward {
+            FindDirection::Backward
+        } else {
+            FindDirection::Forward
+        };
+        self.search = viewer_host::finding::Search::of(&needle);
+        self.dispatch(Command::Find(Find::Start { needle, direction }));
+    }
+
     /// A key press while the find bar is open. Answers whether the bar took it.
     ///
     /// Every printable key is a character of the string, which is what makes this the first
@@ -222,18 +242,17 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 self.close_the_find_bar();
             }
-            Key::Named(NamedKey::Enter) => {
+            // The keys that search again work while the bar is up as they do on the page.
+            Key::Named(NamedKey::Enter | NamedKey::F3) => {
                 if self.find.needle.is_empty() {
                     return true;
                 }
-                let needle = self.find.needle.clone();
-                let direction = if self.shift {
-                    FindDirection::Backward
-                } else {
-                    FindDirection::Forward
-                };
-                self.search = viewer_host::finding::Search::of(&needle);
-                self.dispatch(Command::Find(Find::Start { needle, direction }));
+                self.find_again(self.shift);
+            }
+            Key::Character(text) if self.control && !self.alt => {
+                if text.eq_ignore_ascii_case("g") {
+                    self.find_again(self.shift);
+                }
             }
             Key::Named(NamedKey::Backspace) => {
                 self.find.backspace();

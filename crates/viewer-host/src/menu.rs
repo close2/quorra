@@ -1,297 +1,470 @@
-//! The window's commands as menu entries, stated once from the key table.
+//! The window's commands, in one table for every window: name, place, keys and what each is for.
 //!
-//! # Why a menu at all
+//! # Why one table
 //!
-//! [`crate::keys`] binds some forty commands, and a window that offers them by key alone has two
-//! gaps a reader falls into (review 2392-Q10). A person who does not know the key cannot find the
-//! command, since nothing on the screen names it; and a keyboard whose layout writes another
-//! script reports another letter, so the binding is not there at all. A menu entry names the
-//! command and works without a keyboard.
+//! [`crate::keys`] says what a key means; a person who does not know the key cannot find the
+//! command, since nothing on the screen names it, and a keyboard whose layout writes another
+//! script may not have the key at all (review 2392-Q10). So every command also has a name and a
+//! place, and it has them **here**, once: the menus of each window are built from this table, and
+//! so will be the row of buttons, the ribbon and the search for a command (ADRs 10750, 10751,
+//! 11148). A window holds what the table says and adds nothing, which is what makes a command
+//! have one name and one place everywhere.
 //!
-//! # Why the entries are chords and not commands
+//! # What a row holds
 //!
-//! **An entry is the key table's own row, named by its chord**, and choosing it asks
+//! [`Entry`] has the columns, and each is asked for by one place a command is shown in:
+//!
+//! - the [`Heading`], the [`Submenu`] and the line above it make a menu;
+//! - the [`Task`], the group and the [`Weight`] say where a ribbon has it and how large, and
+//!   [`Entry::row`] whether the plain row of buttons shows it;
+//! - the [`Picture`] is what a button shows, by its name in the family of ADR 11128's choice;
+//! - [`Entry::also`] holds the words other programs and people use for the same thing, which the
+//!   search looks through;
+//! - the tip is one sentence saying what will happen, and [`Entry::dimmed`] another, saying why a
+//!   command cannot be used now.
+//!
+//! **Only what does something today is here.** An entry that said "not there yet" would be an
+//! advertisement, and a heading with nothing under it a riddle: [`Heading::shown`] leaves out one
+//! that has no command yet.
+//!
+//! # Why most entries are chords and not commands
+//!
+//! **An entry with a key is the key table's own row, named by its chord**, and choosing it asks
 //! [`crate::meaning`] what that chord means, exactly as a press does. So a menu and the keys
-//! cannot disagree. A row moved to another key moves its entry's shortcut with it, and a command
+//! cannot disagree: a row moved to another key moves its entry's shortcut with it, and a command
 //! the table gains without an entry here fails
 //! `tests::every_command_the_key_table_states_has_an_entry`, which walks every key under every
-//! modifier and asks that each meaning has an entry (ADR 4140).
-//!
-//! Three things are not a chord, and each is stated as such:
-//!
-//! - [`Does::NullFontSubstitute`], A738's reader setting, which no key states. The table's free
-//!   letters would need a fourth host's translation (`viewer-ui`'s) to bind one, and a setting a
-//!   reader turns on once does not need a key (ADR 4141).
-//! - [`Does::Files`], §7.11.4's three file commands: attaching a file to the document or to a
-//!   page, and removing one. Each begins with a dialogue that is the toolkit's, a chooser or a list
-//!   of names, so the entry asks for the dialogue rather than meaning a key's command (review
-//!   2392-Q08, ADR 4147). Each has a chord as well, shown beside it — Control with `d`, Control and
-//!   Shift with `d`, Control with Delete — which is how `quorra`, with no menu, reaches the three:
-//!   its dialogue is a typed line, a path for the two that attach and a name for the one that
-//!   removes (ADRs 8662 and 8887, `doc/questions/A2558`).
-//! - The condition a chord is read under. Escape means "stop the draw" only while the window has
-//!   warned about one ([`Waiting::Warned`]), so that entry names the condition it is read under,
-//!   rather than meaning whatever Escape means at the moment it is chosen.
+//! modifier on every [`System`] and asks that each meaning has an entry (ADR 4140). The entries no
+//! key states say so by another [`Does`].
 //!
 //! # What is not here
 //!
 //! **A presentation's rows.** Table 29's `FullScreen` shows "no menu bar, window controls, or any
 //! other window visible", so no menu is on the screen while one runs. The arrows' presentation
 //! meaning and Escape's leaving full screen stay with the keys.
-//! **The restriction levels**, which are menus of their own ([`crate::Restrictions`]) and are
-//! built from a policy rather than from this table.
+//!
+//! **Scrolling by the arrow keys.** A menu that has to be opened again for each finger's breadth is
+//! no way to move a page; the wheel, the scroll bar and the page commands are.
+//!
+//! **The restriction levels themselves**, which are built from a policy rather than from this table
+//! ([`crate::Restrictions`]); the entry *What This Document May Do* opens them.
 
-use viewer_core::{Command, Edit};
+mod table;
 
+use pdf_model::view::Markup;
+use pdf_model::viewer_preferences::PageLayout;
+use viewer_core::{Answer, Command, Edit, Query};
+
+use crate::Tab;
 use crate::attaching::Files;
-use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, Waiting, meaning};
+use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 use crate::native_window::WindowState;
 
-/// A heading of the window's menu bar, in the order the bar shows them.
+pub use table::ENTRIES;
+
+/// A heading of the menus, in the order they are shown.
+///
+/// Nouns, because a noun says what one works on, and a person who knows neither the program nor
+/// its words can guess it; the first four and the last stand where every system's own programs
+/// have them (ADR 10750).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Heading {
-    /// Opening, closing, saving, printing and archiving a document, and what it is signed with.
-    Document,
-    /// Changing what the reader has done to the document, and the text it shows.
+    /// Opening, saving, printing and closing a document, and what it is.
+    File,
+    /// Changing, copying and finding.
     Edit,
     /// How the page is shown.
     View,
     /// Moving between pages, places and fields.
     Go,
+    /// What a person writes on a page for others to read.
+    Comment,
+    /// The pages themselves: taking them in, out and round.
+    Pages,
+    /// Filling a form and building one.
+    Form,
+    /// Signing, and believing a signature.
+    Sign,
+    /// Work on the whole of the document.
+    Document,
+    /// Help, and what the program is made of.
+    Help,
 }
 
 impl Heading {
-    /// Every heading, in the bar's order.
-    pub const ALL: [Self; 4] = [Self::Document, Self::Edit, Self::View, Self::Go];
+    /// Every heading, in their order, whether or not a command stands under it yet.
+    pub const ALL: [Self; 10] = [
+        Self::File,
+        Self::Edit,
+        Self::View,
+        Self::Go,
+        Self::Comment,
+        Self::Pages,
+        Self::Form,
+        Self::Sign,
+        Self::Document,
+        Self::Help,
+    ];
 
-    /// What the bar says.
+    /// The headings a window shows: those with a command under them.
+    pub fn shown() -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|heading| ENTRIES.iter().any(|entry| entry.heading == *heading))
+    }
+
+    /// What the menu is called.
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
-            Self::Document => "Document",
+            Self::File => "File",
             Self::Edit => "Edit",
             Self::View => "View",
             Self::Go => "Go",
+            Self::Comment => "Comment",
+            Self::Pages => "Pages",
+            Self::Form => "Form",
+            Self::Sign => "Sign",
+            Self::Document => "Document",
+            Self::Help => "Help",
         }
     }
+
+    /// The letter of the title that opens the menu with Alt, the same in a menu bar and in a
+    /// ribbon. *Form* has its M, since *File* has the F everywhere.
+    #[must_use]
+    pub const fn letter(self) -> char {
+        match self {
+            Self::File => 'F',
+            Self::Edit => 'E',
+            Self::View => 'V',
+            Self::Go => 'G',
+            Self::Comment => 'C',
+            Self::Pages => 'P',
+            Self::Form => 'm',
+            Self::Sign => 'S',
+            Self::Document => 'D',
+            Self::Help => 'H',
+        }
+    }
+
+    /// The entries under this heading, in the table's order, each with its place in [`ENTRIES`].
+    pub fn entries(self) -> impl Iterator<Item = (usize, &'static Entry)> {
+        ENTRIES
+            .iter()
+            .enumerate()
+            .filter(move |(_, entry)| entry.heading == self)
+    }
+}
+
+/// What a person is busy with, which is a tab of the ribbon and a choice beside the plain row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Task {
+    /// The *File* menu, which stands before the tabs and is no task: what one does with a file is
+    /// wanted in every one of them.
+    File,
+    /// Reading: moving about, sizes, finding.
+    Read,
+    /// Writing on the page for others.
+    Comment,
+    /// Changing what is there.
+    Edit,
+    /// The pages themselves.
+    Pages,
+    /// Filling a form and building one.
+    Form,
+    /// Signing, and believing a signature.
+    Sign,
+    /// Work on the whole of the document.
+    Document,
+}
+
+impl Task {
+    /// The seven tasks, in their order: every variant but [`Self::File`].
+    pub const ALL: [Self; 7] = [
+        Self::Read,
+        Self::Comment,
+        Self::Edit,
+        Self::Pages,
+        Self::Form,
+        Self::Sign,
+        Self::Document,
+    ];
+
+    /// What the tab says.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::File => "File",
+            Self::Read => "Read",
+            Self::Comment => "Comment",
+            Self::Edit => "Edit",
+            Self::Pages => "Pages",
+            Self::Form => "Form",
+            Self::Sign => "Sign",
+            Self::Document => "Document",
+        }
+    }
+}
+
+/// How much room a command gets in its group of the ribbon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    /// In sight whichever tab is open, beside the tabs: Save, Undo and Redo.
+    Always,
+    /// A large picture with its words beneath: what most people came for.
+    Large,
+    /// A small picture with its words beside it.
+    Small,
+    /// Behind the group's own small arrow: what is seldom wanted.
+    Behind,
+    /// In a menu alone: everything of [`Task::File`] that is not always in sight.
+    Menu,
+}
+
+/// What a button shows for a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// A picture of Fluent UI System Icons, by the name that family gives it.
+    Family(&'static str),
+    /// One this project draws itself, because the family has none that means it.
+    Own(&'static str),
+    /// None: the command stands with its words, which is better than a picture that means
+    /// something else.
+    Words,
+}
+
+/// A chord: a key and what is held with it.
+pub type Chord = (Key, Modifiers);
+
+/// The chord each system's menus show for a command.
+///
+/// Where the key table gives a command two, this is the one a person already knows from that
+/// system's other programs: Control with a letter before the letter alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chords {
+    /// On Windows, and in the windows that draw their own controls.
+    windows: Option<Chord>,
+    /// On GNOME.
+    gnome: Option<Chord>,
+    /// On KDE.
+    kde: Option<Chord>,
+}
+
+impl Chords {
+    /// The chord `system` shows.
+    #[must_use]
+    pub const fn on(self, system: System) -> Option<Chord> {
+        match system {
+            System::Windows | System::Plain => self.windows,
+            System::Gnome => self.gnome,
+            System::Kde => self.kde,
+        }
+    }
+}
+
+/// A menu inside a menu, which a row of buttons and a ribbon show as one button that opens it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Submenu {
+    /// What it is called.
+    pub label: &'static str,
+    /// What is inside, in one sentence.
+    pub tip: &'static str,
+    /// What its button shows.
+    pub picture: Picture,
+    /// The words other programs and people use for it.
+    pub also: &'static [&'static str],
 }
 
 /// What choosing an entry does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Does {
-    /// What the key table says this chord means while the window is in `waiting`.
-    Key {
-        /// The key.
-        key: Key,
-        /// What is held with it.
-        held: Modifiers,
-        /// The condition the chord is read under: [`Waiting::Nothing`] except for the one row
-        /// whose meaning depends on it.
+    /// What the key table says the entry's chord means while the window is in `waiting`.
+    Chord {
+        /// The condition the chord is read under: [`Waiting::Nothing`] except for *Stop Drawing*,
+        /// whose Escape means the stop only while the window has warned about a draw. The entry
+        /// names that condition rather than meaning whatever Escape means at the moment.
         waiting: Waiting,
     },
-    /// A738's reader setting: text under a null `/Font` entry drawn in the substitute, or not.
-    /// A toggle, so a host shows it with a check mark ([`Entry::checked`]).
-    NullFontSubstitute,
     /// One of §7.11.4's file commands, whose dialogue the window puts up ([`Chosen::files`]).
     Files(Files),
+    /// Table 29's arrangement of pages, chosen by name.
+    Layout(PageLayout),
+    /// The side panel shown, turned to this tab.
+    Panel(Tab),
+    /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
+    WavyUnderline,
+    /// A738's reader setting: text under a null `/Font` entry drawn in the substitute, or not. No
+    /// key states it: a setting a reader turns on once does not need one (ADR 4141).
+    NullFontSubstitute,
 }
 
-/// One entry of the window's menus.
+/// What has to be there before a command can do anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Needs {
+    /// Nothing beyond a document.
+    Nothing,
+    /// Words marked on the page.
+    MarkedWords,
+    /// A comment held on the page.
+    HeldThing,
+    /// A second document open.
+    AnotherDocument,
+    /// A page the window has said takes long to draw.
+    LongDraw,
+    /// An archive copy being made.
+    Conversion,
+}
+
+impl Needs {
+    /// The sentence a person reads where it is missing.
+    #[must_use]
+    pub const fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Nothing => None,
+            Self::MarkedWords => Some(crate::keys::SELECT_FIRST),
+            Self::HeldThing => Some("Click a comment on the page first, with Hold a Thing."),
+            Self::AnotherDocument => Some("Only one document is open."),
+            Self::LongDraw => Some("No page is taking long to draw."),
+            Self::Conversion => Some("No archive copy is being made."),
+        }
+    }
+
+    /// Whether it is there in `window` now.
+    fn met(self, window: &WindowState) -> bool {
+        match self {
+            Self::Nothing => true,
+            Self::MarkedWords => matches!(
+                window.viewer.query(Query::Selection),
+                Answer::Selected(selected) if !selected.quads.is_empty()
+            ),
+            Self::HeldThing => window.showing.annotating.held().is_some(),
+            Self::AnotherDocument => window.documents.len() > 1,
+            Self::LongDraw => window.warned.is_some(),
+            Self::Conversion => window.converter.is_running(),
+        }
+    }
+}
+
+/// One command: a row of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
     /// The heading it is under.
     pub heading: Heading,
-    /// What it says.
+    /// The menu inside that heading's it stands in, if it stands in one.
+    pub within: Option<&'static Submenu>,
+    /// Whether a line is drawn above it: it begins another kind of thing. On the first entry of a
+    /// [`Submenu`] the line is above the submenu itself, which stands where that entry does.
+    pub line: bool,
+    /// Its name. A verb with its object, and "…" where something is still asked (ADR 10753).
     pub label: &'static str,
+    /// What will happen, in one sentence.
+    pub tip: &'static str,
     /// What choosing it does.
     pub does: Does,
+    /// The chords the systems' menus show.
+    pub chords: Chords,
+    /// The task it belongs to.
+    pub task: Task,
+    /// The group it stands in there; for an entry of a [`Submenu`], the group the submenu does.
+    pub group: &'static str,
+    /// How much room it gets there; for an entry of a [`Submenu`], how much the submenu does.
+    pub weight: Weight,
+    /// Its place in the plain row of buttons, counted from the left, or nothing where it has none.
+    pub row: Option<u8>,
+    /// What its button shows.
+    pub picture: Picture,
+    /// The words other programs and people use for it, in lower case.
+    pub also: &'static [&'static str],
+    /// What has to be there first.
+    pub needs: Needs,
 }
 
 impl Entry {
-    /// The chord a host shows beside the label, or nothing for an entry no key states.
+    /// The chord a menu of `system` shows beside the label, or nothing for an entry no key states.
     #[must_use]
-    pub const fn chord(&self) -> Option<(Key, Modifiers)> {
+    pub const fn chord(&self, system: System) -> Option<Chord> {
+        self.chords.on(system)
+    }
+
+    /// What the entry's chord means on `system`, for an entry that is one.
+    fn means(&self, system: System) -> Option<Meaning> {
+        let Does::Chord { waiting } = self.does else {
+            return None;
+        };
+        let (key, held) = self.chord(system)?;
+        meaning(system, key, held, Mode::Reading, waiting)
+    }
+
+    /// Whether the entry is one that is on or off, which a menu shows with a tick.
+    #[must_use]
+    pub fn is_switch(&self, system: System) -> bool {
         match self.does {
-            Does::Key { key, held, .. } => Some((key, held)),
-            Does::Files(files) => Some(files_chord(files)),
-            Does::NullFontSubstitute => None,
+            Does::Layout(_) | Does::NullFontSubstitute => true,
+            Does::Files(_) | Does::Panel(_) | Does::WavyUnderline => false,
+            Does::Chord { .. } => matches!(
+                self.means(system),
+                Some(Meaning::Window(
+                    WindowAct::Separations
+                        | WindowAct::Guidelines
+                        | WindowAct::Measure
+                        | WindowAct::Arrange
+                ))
+            ),
         }
     }
 
-    /// Whether a host shows the entry ticked: `Some` for a toggle, with its state in `window`.
+    /// Whether a menu shows the entry ticked now: `Some` for a switch ([`Self::is_switch`]).
     #[must_use]
-    pub const fn checked(&self, window: &WindowState) -> Option<bool> {
+    pub fn checked(&self, system: System, window: &WindowState) -> Option<bool> {
         match self.does {
-            Does::Key { .. } | Does::Files(_) => None,
+            Does::Layout(layout) => Some(window.showing.layout == layout),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
+            Does::Files(_) | Does::Panel(_) | Does::WavyUnderline => None,
+            Does::Chord { .. } => match self.means(system)? {
+                Meaning::Window(WindowAct::Separations) => Some(window.separations),
+                Meaning::Window(WindowAct::Guidelines) => Some(window.guidelines),
+                Meaning::Window(WindowAct::Measure) => Some(window.showing.measuring.is_on()),
+                Meaning::Window(WindowAct::Arrange) => {
+                    Some(window.showing.annotating.is_arranging())
+                }
+                _ => None,
+            },
         }
     }
-}
 
-/// An entry for the chord `key` with nothing held.
-const fn key(heading: Heading, label: &'static str, key: Key) -> Entry {
-    held(heading, label, key, Modifiers::NONE)
-}
+    /// Why the entry can do nothing in `window` now, or nothing where it can.
+    ///
+    /// A menu shows such an entry dimmed with this sentence as its tip, and one that cannot — a
+    /// GTK menu has no tips — leaves it as it is, and choosing it says the sentence ([`chosen`]).
+    #[must_use]
+    pub fn dimmed(&self, window: &WindowState) -> Option<&'static str> {
+        if self.needs.met(window) {
+            None
+        } else {
+            self.needs.reason()
+        }
+    }
 
-/// An entry for the chord `key` with `held` held.
-const fn held(heading: Heading, label: &'static str, key: Key, held: Modifiers) -> Entry {
-    Entry {
-        heading,
-        label,
-        does: Does::Key {
-            key,
-            held,
-            waiting: Waiting::Nothing,
-        },
+    /// Whether the entry is about the program rather than about a document, which is what GNOME's
+    /// second menu holds.
+    #[must_use]
+    pub fn is_of_the_program(&self) -> bool {
+        matches!(self.heading, Heading::Help)
+            || matches!(
+                self.means(System::Gnome),
+                Some(Meaning::Window(WindowAct::Preferences))
+            )
     }
 }
 
-/// An entry for one of §7.11.4's file commands.
-const fn files(heading: Heading, label: &'static str, files: Files) -> Entry {
-    Entry {
-        heading,
-        label,
-        does: Does::Files(files),
-    }
+/// The entries the plain row of buttons shows, from left to right.
+#[must_use]
+pub fn plain_row() -> Vec<&'static Entry> {
+    let mut row: Vec<_> = ENTRIES.iter().filter(|entry| entry.row.is_some()).collect();
+    row.sort_by_key(|entry| entry.row);
+    row
 }
-
-/// The chord [`crate::ctrl_meaning`] gives each of §7.11.4's file commands (ADR 8887).
-///
-/// The entry stays a [`Does::Files`] rather than a [`Does::Key`], because choosing it asks for the
-/// dialogue and not for whatever its chord means at that moment; the chord is shown beside it,
-/// and `every_file_command_is_an_entry` holds the two tables to one another.
-const fn files_chord(files: Files) -> (Key, Modifiers) {
-    match files {
-        Files::AttachToDocument => (Key::D, Modifiers::CTRL),
-        Files::AttachToPage => (Key::D, CTRL_SHIFT),
-        Files::Detach => (Key::Delete, Modifiers::CTRL),
-    }
-}
-
-/// Control and Shift together, which one row of [`crate::ctrl_meaning`] reads.
-const CTRL_SHIFT: Modifiers = Modifiers {
-    shift: true,
-    ctrl: true,
-};
-
-/// Every entry of the window's menus, heading by heading.
-///
-/// Where the table gives a command two chords, the entry shows the conventional one: Control with
-/// a letter for copying, saving, printing and finding, which a person already knows from other
-/// programs.
-pub const ENTRIES: &[Entry] = &[
-    held(Heading::Document, "Open…", Key::O, Modifiers::CTRL),
-    held(
-        Heading::Document,
-        "Next document",
-        Key::Tab,
-        Modifiers::CTRL,
-    ),
-    held(Heading::Document, "Close document", Key::W, Modifiers::CTRL),
-    held(Heading::Document, "Save", Key::S, Modifiers::CTRL),
-    held(Heading::Document, "Print…", Key::P, Modifiers::CTRL),
-    held(Heading::Document, "Archive…", Key::A, Modifiers::SHIFT),
-    held(
-        Heading::Document,
-        "Choose the archive conversion…",
-        Key::A,
-        CTRL_SHIFT,
-    ),
-    held(
-        Heading::Document,
-        "Stop the conversion",
-        Key::Escape,
-        Modifiers::SHIFT,
-    ),
-    held(Heading::Document, "Preferences…", Key::P, CTRL_SHIFT),
-    held(
-        Heading::Document,
-        "Signed revision",
-        Key::O,
-        Modifiers::SHIFT,
-    ),
-    held(
-        Heading::Document,
-        "Fetch the trusted lists",
-        Key::T,
-        Modifiers::SHIFT,
-    ),
-    held(
-        Heading::Document,
-        "Fetch the revocation status",
-        Key::R,
-        Modifiers::SHIFT,
-    ),
-    held(
-        Heading::Document,
-        "Save the fetched revocation material",
-        Key::R,
-        CTRL_SHIFT,
-    ),
-    key(Heading::Document, "Restriction levels", Key::R),
-    key(Heading::Document, "Notices", Key::Question),
-    key(Heading::Edit, "Undo", Key::Z),
-    key(Heading::Edit, "Redo", Key::Y),
-    held(Heading::Edit, "Copy", Key::C, Modifiers::CTRL),
-    key(Heading::Edit, "Select all", Key::A),
-    key(Heading::Edit, "Clear the selection", Key::Escape),
-    held(Heading::Edit, "Find", Key::F, Modifiers::CTRL),
-    key(Heading::Edit, "Highlight the selection", Key::H),
-    key(Heading::Edit, "Strike out the selection", Key::K),
-    key(Heading::Edit, "Free text annotation", Key::T),
-    key(Heading::Edit, "Hold an annotation", Key::E),
-    key(Heading::Edit, "Delete the held annotation", Key::Delete),
-    files(
-        Heading::Edit,
-        "Attach a file to the document…",
-        Files::AttachToDocument,
-    ),
-    files(
-        Heading::Edit,
-        "Attach a file to a page…",
-        Files::AttachToPage,
-    ),
-    files(Heading::Edit, "Remove an attached file…", Files::Detach),
-    key(Heading::View, "Zoom in", Key::Plus),
-    key(Heading::View, "Zoom out", Key::Minus),
-    key(Heading::View, "Fit the page", Key::Zero),
-    key(Heading::View, "Fit the form's fields", Key::W),
-    key(Heading::View, "Next page layout", Key::L),
-    key(Heading::View, "Pages panel", Key::O),
-    key(Heading::View, "Present", Key::P),
-    key(Heading::View, "Scroll up", Key::Up),
-    key(Heading::View, "Scroll down", Key::Down),
-    key(Heading::View, "Measure", Key::M),
-    held(
-        Heading::View,
-        "Simulate the separations",
-        Key::S,
-        Modifiers::SHIFT,
-    ),
-    key(Heading::View, "Page boundary guidelines", Key::B),
-    Entry {
-        heading: Heading::View,
-        label: "Draw text with no font in a substitute",
-        does: Does::NullFontSubstitute,
-    },
-    Entry {
-        heading: Heading::View,
-        label: "Stop the draw",
-        does: Does::Key {
-            key: Key::Escape,
-            held: Modifiers::NONE,
-            waiting: Waiting::Warned,
-        },
-    },
-    key(Heading::Go, "Next page", Key::Right),
-    key(Heading::Go, "Previous page", Key::Left),
-    key(Heading::Go, "First page", Key::Home),
-    key(Heading::Go, "Last page", Key::End),
-    held(Heading::Go, "Back", Key::Left, Modifiers::SHIFT),
-    held(Heading::Go, "Forward", Key::Right, Modifiers::SHIFT),
-    key(Heading::Go, "Next field", Key::Tab),
-    held(Heading::Go, "Previous field", Key::Tab, Modifiers::SHIFT),
-];
 
 /// What choosing an entry decided, and the sentence a toggle says about itself.
 #[derive(Debug)]
@@ -304,45 +477,60 @@ pub struct Chosen {
     pub files: Option<Files>,
 }
 
-/// The window chose `entry` from its menus.
+impl From<Decided> for Chosen {
+    fn from(decided: Decided) -> Self {
+        Self {
+            decided,
+            said: None,
+            files: None,
+        }
+    }
+}
+
+/// The window, on `system`, chose `entry` from its menus.
 ///
-/// A chord's entry is the chord's meaning in this window's mode, with the one check
-/// [`crate::decide`] makes before sending a markup: §12.5.6.10's markups mark up a selection,
-/// and with none the window says so. A §12.5.1 push-button with the keyboard does not take it,
-/// as it takes Space and Enter from a press: a menu entry is addressed to the window, not to the
-/// focused field. The toggle is moved here, in `window`, which is the record of what was last sent
-/// (ADR 4141).
-pub fn chosen(window: &mut WindowState, entry: &Entry) -> Chosen {
+/// A command whose need is not met is answered with the reason rather than with silence. A
+/// chord's entry is the chord's meaning in this window's mode, with the one check
+/// [`crate::decide`] makes before sending a markup. A §12.5.1 push-button with the keyboard does
+/// not take it, as it takes Space and Enter from a press: a menu entry is addressed to the window,
+/// not to the focused field. A switch is moved here, in `window`, which is the record of what was
+/// last sent (ADR 4141).
+pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen {
+    if let Some(reason) = entry.dimmed(window) {
+        return Decided::Say(reason.to_owned()).into();
+    }
     match entry.does {
-        Does::Key { key, held, waiting } => {
+        Does::Chord { waiting } => {
             let mode = Mode::of(&window.presenting);
-            let decided = match meaning(key, held, mode, waiting) {
+            let meant = entry
+                .chord(system)
+                .and_then(|(key, held)| meaning(system, key, held, mode, waiting));
+            match meant {
                 None => Decided::Nothing,
                 Some(Meaning::Window(act)) => Decided::Window(act),
                 Some(Meaning::Send(markup @ Command::Edit(Edit::Markup { .. }))) => {
                     crate::answering::mark_up(&window.viewer, markup)
                 }
                 Some(Meaning::Send(command)) => Decided::Send(command),
-            };
-            Chosen {
-                decided,
-                said: None,
-                files: None,
             }
+            .into()
+        }
+        Does::Files(files) => Chosen {
+            files: Some(files),
+            ..Decided::Nothing.into()
+        },
+        Does::Layout(layout) => Decided::Window(WindowAct::Layout(layout)).into(),
+        Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)).into(),
+        Does::WavyUnderline => {
+            crate::answering::mark_up(&window.viewer, crate::keys::markup(Markup::Squiggly)).into()
         }
         Does::NullFontSubstitute => {
             window.null_font_substitute = !window.null_font_substitute;
             Chosen {
-                decided: Decided::Send(Command::NullFontSubstitute(window.null_font_substitute)),
                 said: Some(null_font_note(window.null_font_substitute)),
-                files: None,
+                ..Decided::Send(Command::NullFontSubstitute(window.null_font_substitute)).into()
             }
         }
-        Does::Files(files) => Chosen {
-            decided: Decided::Nothing,
-            said: None,
-            files: Some(files),
-        },
     }
 }
 
@@ -357,184 +545,4 @@ pub fn null_font_note(substitute: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Does, ENTRIES, Files, Heading};
-    use crate::keys::{Key, Meaning, Mode, Modifiers, Waiting, WindowAct, meaning};
-
-    /// Every chord's meaning, as text: the key table's whole answer in the mode a menu is shown.
-    fn stated() -> Vec<String> {
-        let mut found = Vec::new();
-        for key in Key::ALL {
-            for shift in [false, true] {
-                for ctrl in [false, true] {
-                    for waiting in [Waiting::Nothing, Waiting::Warned] {
-                        let held = Modifiers { shift, ctrl };
-                        if let Some(meant) = meaning(*key, held, Mode::Reading, waiting) {
-                            let text = format!("{meant:?}");
-                            if !found.contains(&text) {
-                                found.push(text);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        found
-    }
-
-    /// What each entry's chord means, as text.
-    fn offered() -> Vec<(&'static str, String)> {
-        ENTRIES
-            .iter()
-            .filter_map(|entry| match entry.does {
-                Does::Key { key, held, waiting } => meaning(key, held, Mode::Reading, waiting)
-                    .map(|meant| (entry.label, format!("{meant:?}"))),
-                // What the entry asks for is the act its chord means, which is what
-                // `every_file_command_is_an_entry` holds it to.
-                Does::Files(files) => Some((
-                    entry.label,
-                    format!("{:?}", Meaning::Window(WindowAct::Files(files))),
-                )),
-                Does::NullFontSubstitute => None,
-            })
-            .collect()
-    }
-
-    /// **The instrument that keeps the menu and the keys from drifting** (ADR 4140): every
-    /// meaning the table states outside a presentation is some entry's, so a row added to
-    /// [`crate::keys`] without an entry fails here.
-    #[test]
-    fn every_command_the_key_table_states_has_an_entry() {
-        let offered = offered();
-        for meant in stated() {
-            assert!(
-                offered.iter().any(|(_, text)| *text == meant),
-                "the key table states {meant} and no menu entry offers it"
-            );
-        }
-    }
-
-    /// Every entry's chord means something, and no two entries mean the same thing.
-    #[test]
-    fn every_entry_is_one_meaning_of_its_own() {
-        let chords = ENTRIES
-            .iter()
-            .filter(|entry| matches!(entry.does, Does::Key { .. } | Does::Files(_)))
-            .count();
-        let offered = offered();
-        assert_eq!(offered.len(), chords, "an entry's chord means nothing");
-        for (index, (label, text)) in offered.iter().enumerate() {
-            assert!(
-                offered[index + 1..].iter().all(|(_, other)| other != text),
-                "{label} offers {text}, which another entry already offers"
-            );
-        }
-    }
-
-    /// **The label is pinned to the meaning**: a row moved to another command fails here rather
-    /// than leaving a menu entry that says one thing and does another.
-    #[test]
-    fn each_label_names_what_its_chord_means() {
-        let expected = [
-            ("Open…", "Window(OpenDocument)"),
-            ("Next document", "Window(NextDocument)"),
-            ("Close document", "Window(CloseDocument)"),
-            ("Save", "Send(Save)"),
-            ("Print…", "Window(Print)"),
-            ("Archive…", "Window(Archive)"),
-            ("Choose the archive conversion…", "Window(ChooseArchive)"),
-            ("Stop the conversion", "Window(StopArchive)"),
-            ("Preferences…", "Window(Preferences)"),
-            ("Signed revision", "Window(SignedRevision)"),
-            ("Fetch the trusted lists", "Window(TrustedLists)"),
-            ("Fetch the revocation status", "Window(FetchRevocation)"),
-            (
-                "Save the fetched revocation material",
-                "Window(SaveRevocation)",
-            ),
-            ("Restriction levels", "Window(Restrictions)"),
-            ("Notices", "Window(Notices)"),
-            ("Undo", "Send(Undo)"),
-            ("Redo", "Send(Redo)"),
-            ("Copy", "Window(Copy)"),
-            ("Select all", "Send(Select(All))"),
-            ("Clear the selection", "Send(Select(None))"),
-            ("Find", "Window(Find)"),
-            ("Highlight the selection", "Highlight"),
-            ("Strike out the selection", "StrikeOut"),
-            ("Free text annotation", "Window(FreeText)"),
-            ("Hold an annotation", "Window(Arrange)"),
-            ("Delete the held annotation", "Window(DeleteHeld)"),
-            (
-                "Attach a file to the document…",
-                "Window(Files(AttachToDocument))",
-            ),
-            ("Attach a file to a page…", "Window(Files(AttachToPage))"),
-            ("Remove an attached file…", "Window(Files(Detach))"),
-            ("Zoom in", "zoom: In"),
-            ("Zoom out", "zoom: Out"),
-            ("Fit the page", "zoom: FitPage"),
-            ("Fit the form's fields", "Window(FitControls)"),
-            ("Next page layout", "Window(NextLayout)"),
-            ("Pages panel", "Window(Panel)"),
-            ("Present", "Window(Present)"),
-            ("Scroll up", "Window(ScrollBy(-"),
-            ("Scroll down", "Window(ScrollBy(6"),
-            ("Measure", "Window(Measure)"),
-            ("Simulate the separations", "Window(Separations)"),
-            ("Page boundary guidelines", "Window(Guidelines)"),
-            ("Stop the draw", "Window(AbortDrawing)"),
-            ("Next page", "Send(GoTo(Next))"),
-            ("Previous page", "Send(GoTo(Previous))"),
-            ("First page", "Send(GoTo(First))"),
-            ("Last page", "Send(GoTo(Last))"),
-            ("Back", "Send(History(Back))"),
-            ("Forward", "Send(History(Forward))"),
-            ("Next field", "Send(Focused(Next))"),
-            ("Previous field", "Send(Focused(Previous))"),
-        ];
-        let offered = offered();
-        assert_eq!(offered.len(), expected.len());
-        for ((label, text), (wanted, fragment)) in offered.iter().zip(expected) {
-            assert_eq!(*label, wanted);
-            assert!(text.contains(fragment), "{label} means {text}");
-        }
-    }
-
-    /// 2392-Q08: each of §7.11.4's three file commands is an entry that asks for its dialogue
-    /// (ADR 4147), and the chord shown beside it is the one the key table reads as that same
-    /// dialogue (ADR 8887), outside a presentation and nowhere inside one.
-    #[test]
-    fn every_file_command_is_an_entry() {
-        for wanted in [Files::AttachToDocument, Files::AttachToPage, Files::Detach] {
-            let entry = ENTRIES
-                .iter()
-                .find(|entry| entry.does == Does::Files(wanted))
-                .unwrap_or_else(|| panic!("no menu entry offers {wanted:?}"));
-            assert_eq!(entry.heading, Heading::Edit);
-            let (key, held) = entry.chord().expect("a file command has a chord");
-            assert!(
-                matches!(
-                    meaning(key, held, Mode::Reading, Waiting::Nothing),
-                    Some(Meaning::Window(WindowAct::Files(chosen))) if chosen == wanted
-                ),
-                "{wanted:?}'s chord is its dialogue"
-            );
-            assert!(
-                meaning(key, held, Mode::Presenting, Waiting::Nothing).is_none(),
-                "and means nothing while a presentation holds the screen"
-            );
-        }
-    }
-
-    /// Every heading holds an entry, and every entry's heading is on the bar.
-    #[test]
-    fn every_heading_is_on_the_bar_and_used() {
-        for heading in Heading::ALL {
-            assert!(ENTRIES.iter().any(|entry| entry.heading == heading));
-        }
-        for entry in ENTRIES {
-            assert!(Heading::ALL.contains(&entry.heading));
-        }
-    }
-}
+mod tests;

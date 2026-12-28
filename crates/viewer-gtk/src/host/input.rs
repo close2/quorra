@@ -7,6 +7,7 @@ use std::rc::{Rc, Weak};
 
 use gtk4::glib;
 use gtk4::prelude::*;
+use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::{Answer, Command, PointerAction, Query, Zoom};
 
 use viewer_host::arrangement::next_layout;
@@ -15,7 +16,16 @@ use viewer_host::trace::Topic;
 
 use crate::controls::{self, OnAControl};
 
+use super::panels::notebook_page;
 use super::{Host, with};
+
+/// The system whose own chords this toolkit's windows answer and show: GNOME's, whose toolkit GTK
+/// is, and Windows' where the same window is built for it.
+pub(crate) const SYSTEM: viewer_host::System = if cfg!(windows) {
+    viewer_host::System::Windows
+} else {
+    viewer_host::System::Gnome
+};
 
 impl Host {
     /// What a key press means, which is [`viewer_host::keys`]'s answer and not this host's.
@@ -120,8 +130,15 @@ impl Host {
     ) -> bool {
         let mode = viewer_host::Mode::of(&self.state.presenting);
         let waiting = self.waiting();
-        let decided =
-            viewer_host::decide(&self.state.viewer, stated, held, mode, waiting, keyboard);
+        let decided = viewer_host::decide(
+            SYSTEM,
+            &self.state.viewer,
+            stated,
+            held,
+            mode,
+            waiting,
+            keyboard,
+        );
         if matches!(decided, viewer_host::Decided::NotYet) {
             self.keep_the_undecided(stated, held);
             return true;
@@ -194,7 +211,7 @@ impl Host {
         self.state
             .trace
             .say(Topic::Events, format_args!("menu {:?} chosen", entry.label));
-        let chosen = viewer_host::menu::chosen(&mut self.state, entry);
+        let chosen = viewer_host::menu::chosen(SYSTEM, &mut self.state, entry);
         self.act_on(chosen.decided);
         if let Some(said) = chosen.said {
             self.say(&said);
@@ -202,6 +219,16 @@ impl Host {
         if let Some(files) = chosen.files {
             self.ask_for_files(files);
         }
+    }
+
+    /// Table 29's arrangement of the pages changed to `layout`, and said.
+    fn lay_out(&mut self, layout: PageLayout) {
+        self.state.showing.layout = layout;
+        self.dispatch(Command::Layout(layout));
+        self.say(&viewer_host::layout_note(layout));
+        // A new arrangement is a new set of pages on the screen, and therefore a new set of things
+        // they could not draw.
+        self.restate();
     }
 
     /// Gives GTK's keyboard to whatever §12.5.1's tab walk just landed on.
@@ -374,17 +401,30 @@ impl Host {
             }
             viewer_host::WindowAct::CloseDocument => self.close_document(),
             viewer_host::WindowAct::OpenDocument => self.choose_a_document(),
-            // The Edit menu's three file entries on their chords: the same dialogue (ADR 8887).
+            // A file command on its chord: the same dialogue its menu entry asks for (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
             viewer_host::WindowAct::Find => self.ui.find.set_search_mode(true),
+            // With nothing typed there is nothing to look for again, so the bar asks what.
+            viewer_host::WindowAct::FindAgain { backward } => {
+                if self.state.needle.is_empty() {
+                    self.ui.find.set_search_mode(true);
+                } else {
+                    self.find(backward);
+                }
+            }
             // Table 29's "any other window visible" is a *permission*, and this is the reader's
             // wish beside it: the panel is on the screen when the clause allows one and the
             // person asked for one. `apply_chrome` composes the two.
             viewer_host::WindowAct::Panel => {
                 self.panel_wanted = !self.panel_wanted;
+                self.apply_chrome();
+            }
+            viewer_host::WindowAct::ShowPanel(tab) => {
+                self.panel_wanted = true;
+                self.ui.tabs.set_current_page(Some(notebook_page(tab)));
                 self.apply_chrome();
             }
             // §12.9's measuring. Nothing is drawn differently: what the mode changes is that a
@@ -417,20 +457,11 @@ impl Host {
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();
             }
-            // Table 29's six arrangements, in the order that table states them. A key rather
-            // than a menu because this host has no menu bar; what matters for `doc/todo/30` is
-            // that the *message* is exercised by a person driving a real window.
+            // Table 29's six arrangements, in the order that table states them.
             viewer_host::WindowAct::NextLayout => {
-                self.state.showing.layout = next_layout(self.state.showing.layout);
-                self.dispatch(Command::Layout(self.state.showing.layout));
-                self.say(&format!(
-                    "page layout: {:?} (§7.7.2)",
-                    self.state.showing.layout
-                ));
-                // A new arrangement is a new set of pages on the screen, and therefore a new set
-                // of things they could not draw.
-                self.restate();
+                self.lay_out(next_layout(self.state.showing.layout));
             }
+            viewer_host::WindowAct::Layout(layout) => self.lay_out(layout),
             // ADR 0245's third decision, made with the messages that already exist: magnify until
             // every platform control fits the `/Rect` the document states for it.
             viewer_host::WindowAct::FitControls => match self.fit_magnification {
@@ -1093,6 +1124,17 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::d | Gdk::D => Stated::D,
         Gdk::e | Gdk::E => Stated::E,
         Gdk::f | Gdk::F => Stated::F,
+        Gdk::g | Gdk::G => Stated::G,
+        Gdk::u | Gdk::U => Stated::U,
+        Gdk::_1 | Gdk::KP_1 => Stated::One,
+        Gdk::_2 | Gdk::KP_2 => Stated::Two,
+        Gdk::_9 | Gdk::KP_9 => Stated::Nine,
+        Gdk::comma => Stated::Comma,
+        Gdk::F3 => Stated::F3,
+        Gdk::F4 => Stated::F4,
+        Gdk::F5 => Stated::F5,
+        Gdk::F7 => Stated::F7,
+        Gdk::F9 => Stated::F9,
         Gdk::h | Gdk::H => Stated::H,
         Gdk::k | Gdk::K => Stated::K,
         Gdk::l | Gdk::L => Stated::L,
@@ -1161,6 +1203,17 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::D => Gdk::d,
         Stated::E => Gdk::e,
         Stated::F => Gdk::f,
+        Stated::G => Gdk::g,
+        Stated::U => Gdk::u,
+        Stated::One => Gdk::_1,
+        Stated::Two => Gdk::_2,
+        Stated::Nine => Gdk::_9,
+        Stated::Comma => Gdk::comma,
+        Stated::F3 => Gdk::F3,
+        Stated::F4 => Gdk::F4,
+        Stated::F5 => Gdk::F5,
+        Stated::F7 => Gdk::F7,
+        Stated::F9 => Gdk::F9,
         Stated::H => Gdk::h,
         Stated::K => Gdk::k,
         Stated::L => Gdk::l,
@@ -1195,18 +1248,19 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
     }
 }
 
-/// GDK's modifier state as the two modifiers [`viewer_host::keys`] reads.
+/// GDK's modifier state as the three modifiers [`viewer_host::keys`] reads.
 ///
 /// **A function rather than two lines in the controller's closure**, so that the one thing this
 /// host decides about a modifier can be tested without a display: a `gdk::ModifierType` is a set
 /// of bits and nothing here calls into GTK. The other two hosts have the same seam.
 ///
-/// Alt, Meta and the platform key are deliberately not folded into either: they belong to a
-/// window manager and to GTK's own accelerators, and a host that passed one of them as Control
-/// would bind a key it was not given (ADR 1192).
-pub(super) fn modifiers(held: gtk4::gdk::ModifierType) -> viewer_host::Modifiers {
+/// Meta and the platform key are deliberately folded into none of them: they belong to a window
+/// manager, and a host that passed one of them as Control would bind a key it was not given (ADR
+/// 1192).
+pub(crate) fn modifiers(held: gtk4::gdk::ModifierType) -> viewer_host::Modifiers {
     viewer_host::Modifiers {
         shift: held.contains(gtk4::gdk::ModifierType::SHIFT_MASK),
         ctrl: held.contains(gtk4::gdk::ModifierType::CONTROL_MASK),
+        alt: held.contains(gtk4::gdk::ModifierType::ALT_MASK),
     }
 }

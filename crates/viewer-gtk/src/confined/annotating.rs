@@ -18,7 +18,7 @@
 //! never names a path (CLAUDE.md principle 3, `doc/questions/A24`).
 //!
 //! **Where the attachment is asked for.** The in-process windows offer "Attach a file to a page…"
-//! in their Edit menu and bind no key to it (ADR 4147). This window has no menu bar, so the same
+//! in their menus and bind no key to it (ADR 4147). This window has no menu bar, so the same
 //! entries, by the same labels, are offered on the page's secondary press (ADR 8429), and with
 //! them the third, "Remove an attached file…", whose list is the worker's `Query::Attachments`
 //! answer named by `viewer_host::attaching::names_of`, as the in-process list is (ADR 8493). The
@@ -281,7 +281,7 @@ impl ConfinedWindow {
         }
     }
 
-    /// The page's secondary press offers the Edit menu's three file entries, by the labels the
+    /// The page's secondary press offers the menus' three file entries, by the labels the
     /// in-process windows give them (ADRs 4147, 8493).
     pub(super) fn offer_files(this: &Rc<RefCell<Self>>, area: &gtk4::DrawingArea) {
         let popover = gtk4::Popover::new();

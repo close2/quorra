@@ -646,6 +646,12 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
+        // quorra_window_press takes no Alt, so a press with it is left to Windows rather than read as
+        // the key alone: Alt + F4 closes the window and shows no panel.
+        if (Held(VirtualKey.Menu))
+        {
+            return;
+        }
         bool shift = Held(VirtualKey.Shift);
         bool command = Held(VirtualKey.Control);
         if (window is not QuorraWindow open || Keys.Of(e.Key, shift) is not uint key)
@@ -659,13 +665,13 @@ public sealed partial class MainWindow : Window
     // A key through quorra_window_press, then what only a window can do with what it left.
     private void Press(QuorraWindow open, uint key, bool shift, bool command)
     {
-        uint act = open.Press(key, shift, command);
+        uint act = open.Press(key, shift, command, out float by);
         Settle();
-        WindowAct(open, act);
+        WindowAct(open, act, by);
     }
 
     // What only a window can do, after quorra_window_press has done the rest.
-    private void WindowAct(QuorraWindow open, uint act)
+    private void WindowAct(QuorraWindow open, uint act, float by)
     {
         switch (act)
         {
@@ -680,6 +686,9 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_ACT_PANEL:
                 panels.Toggle();
+                break;
+            case Native.QUORRA_ACT_SHOW_PANEL:
+                panels.Show((int)by);
                 break;
             case Native.QUORRA_ACT_NEXT_DOCUMENT:
                 (nuint count, nuint focused) = open.Strip;

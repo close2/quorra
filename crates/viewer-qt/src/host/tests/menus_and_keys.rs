@@ -56,12 +56,12 @@ fn null_font_entry() -> usize {
 fn a_russian_layouts_o_key_toggles_the_panel() {
     let mut host = opened(&super::committed());
     let before = host.panel_shown;
-    host.key(SHCHA, false, false);
+    host.key(SHCHA, false, false, false);
     assert_eq!(
         host.panel_shown, before,
         "Qt's own name for the key states nothing"
     );
-    host.key_at(SHCHA, false, false, 1, XKB_O);
+    host.key_at(SHCHA, false, false, false, 1, XKB_O);
     assert_eq!(
         host.panel_shown, !before,
         "the key at O's place is the panel's key"
@@ -73,17 +73,20 @@ fn a_russian_layouts_o_key_toggles_the_panel() {
 #[test]
 fn a_menu_entry_does_what_its_chord_does() {
     let mut host = opened(&super::committed());
-    let view = viewer_host::menu::Heading::ALL
-        .iter()
-        .position(|heading| *heading == viewer_host::menu::Heading::View)
+    let view = viewer_host::menu::Heading::shown()
+        .position(|heading| heading == viewer_host::menu::Heading::View)
         .expect("a View heading");
     let entries = host.command_menu(view);
     let panel = entries
         .iter()
-        .find(|entry| entry.label == "Pages panel")
+        .find(|entry| entry.label == "Side Panel")
         .expect("the panel has an entry");
-    assert_eq!((panel.key, panel.shift, panel.ctrl), (0x4f, false, false));
-    let total: usize = (0..viewer_host::menu::Heading::ALL.len())
+    assert_eq!(
+        (panel.key, panel.shift, panel.ctrl, panel.alt),
+        (0x0100_0036, false, false, false),
+        "F7 is the key KDE's programs have their side panel on"
+    );
+    let total: usize = (0..viewer_host::menu::Heading::shown().count())
         .map(|heading| host.command_menu(heading).len())
         .sum();
     assert_eq!(
@@ -117,7 +120,7 @@ fn the_null_font_toggle_draws_the_text_in_the_substitute() {
         host.status()
     );
     let with = marked(&mut host);
-    let ticked = (0..viewer_host::menu::Heading::ALL.len())
+    let ticked = (0..viewer_host::menu::Heading::shown().count())
         .flat_map(|heading| host.command_menu(heading))
         .find(|crossed| crossed.index == entry)
         .expect("the toggle crosses");
@@ -139,7 +142,7 @@ fn the_preferences_entry_asks_for_the_dialogue_and_its_answer_sets_both() {
     let entry = viewer_host::menu::ENTRIES
         .iter()
         .position(|entry| entry.label == "Preferences…")
-        .expect("the Document menu carries the preferences");
+        .expect("the File menu carries the preferences");
     host.take_update();
     host.choose_command(entry);
     assert!(

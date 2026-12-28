@@ -375,7 +375,7 @@ impl Host {
 /// addressed by its index, so the two ways of naming a panel are two things that can disagree —
 /// which is exactly what `every_panel_the_list_states_has_a_page_of_this_notebook` checks. A panel
 /// added to `viewer_host::Tab` fails to compile here until this host says where it goes.
-pub(super) const fn notebook_page(tab: Tab) -> u32 {
+pub(crate) const fn notebook_page(tab: Tab) -> u32 {
     match tab {
         Tab::Contents => 0,
         Tab::Pages => 1,

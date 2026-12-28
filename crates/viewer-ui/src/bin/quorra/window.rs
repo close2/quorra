@@ -723,16 +723,31 @@ impl App {
 }
 
 impl App {
-    /// Shift and Control as the window holds them, remembered for this host's own keys and told to
+    /// What is held down now, for the shared table.
+    pub(crate) const fn held_now(&self) -> viewer_host::Modifiers {
+        viewer_host::Modifiers {
+            shift: self.shift,
+            ctrl: self.control,
+            alt: self.alt,
+        }
+    }
+
+    /// Shift, Control and Alt as the window holds them, remembered for this host's own keys and told to
     /// the core as they change: a script reads them at its event, Control being the reference's
     /// modifier here (ADRs 1762, 1771).
     fn modifiers_changed(&mut self, state: winit::keyboard::ModifiersState) {
         let held = viewer_ui::winit_input::held(state);
-        if (held.shift, held.ctrl) == (self.shift, self.control) {
+        if held == self.held_now() {
             return;
         }
+        let told = (self.shift, self.control);
         self.control = held.ctrl;
         self.shift = held.shift;
+        self.alt = held.alt;
+        // A script's event has no Alt, so the core is told of the other two alone.
+        if told == (held.shift, held.ctrl) {
+            return;
+        }
         self.dispatch(Command::Keys(pdf_model::view::Keys {
             shift: held.shift,
             modifier: held.ctrl,
@@ -968,10 +983,7 @@ impl App {
 
     /// Carries out what a key means once no chrome over the page has claimed it.
     fn key_on_the_page(&mut self, stated: viewer_host::Key) {
-        let held = viewer_host::Modifiers {
-            shift: self.shift,
-            ctrl: self.control,
-        };
+        let held = self.held_now();
         if self.is_typed_astray(stated, held) {
             return;
         }
@@ -980,7 +992,15 @@ impl App {
         // A field §12.5.1's focus is on takes the keys that operate it before the page does, which
         // is the keyboard's half of the click the three windows share (ADRs 1357, 10053).
         let page = viewer_host::Keyboard::Page;
-        match viewer_host::decide(&self.viewer, stated, held, mode, waiting, page) {
+        match viewer_host::decide(
+            viewer_ui::winit_input::SYSTEM,
+            &self.viewer,
+            stated,
+            held,
+            mode,
+            waiting,
+            page,
+        ) {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
@@ -1019,6 +1039,31 @@ impl App {
         }
     }
 
+    /// §7.6.4.2's bit 3, and then RFC 0004 §6's preview, which is what this window has (ADRs 1180,
+    /// 2157).
+    fn print_or_end(&mut self) {
+        match viewer_host::print_key(viewer_host::Printer::Preview {
+            standing: self.printing,
+        }) {
+            viewer_host::PrintKey::Ask(command) => self.dispatch(command),
+            viewer_host::PrintKey::End(said) => {
+                self.finish_the_print();
+                tell!("note: {said}");
+            }
+        }
+    }
+
+    /// ISO 19005's conversion: the target and profile are this window's, chosen by `--archive` or
+    /// on the card this puts up where none was (ADRs 1954, 1966).
+    fn archive_or_choose(&mut self) {
+        match viewer_host::archiving::pressed(self.archive.as_ref()) {
+            viewer_host::archiving::Pressed::Convert(command) => self.dispatch(command),
+            viewer_host::archiving::Pressed::Choose(choosing) => {
+                self.show_the_archive_card(choosing);
+            }
+        }
+    }
+
     /// The half of the key table that is this window's rather than the document's.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
@@ -1053,6 +1098,11 @@ impl App {
                     self.redraw();
                 }
             }
+            viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
+            viewer_host::WindowAct::ShowPanel(tab) => {
+                self.panel.show(tab);
+                self.resize_page();
+            }
             viewer_host::WindowAct::Panel => {
                 self.panel.toggle();
                 self.resize_page();
@@ -1080,7 +1130,10 @@ impl App {
             viewer_host::WindowAct::LeaveFullScreen => {
                 self.leave_full_screen();
             }
-            viewer_host::WindowAct::NextLayout => self.cycle_layout(),
+            viewer_host::WindowAct::NextLayout => {
+                self.lay_out(viewer_host::next_layout(self.layout));
+            }
+            viewer_host::WindowAct::Layout(layout) => self.lay_out(layout),
             // **The one binding this host answers by saying why it has nothing to do**, and it is
             // a fact about the tier rather than a gap. `viewer_host::ControlFit` compares a
             // *toolkit's* minimum size against the `/Rect` the document states, and this host
@@ -1095,31 +1148,10 @@ impl App {
             // §12.5.6.6: whether the next drag draws a text box is a mode this host is in, and
             // `viewer-core` has no opinion about chrome by construction (rule 5). The command
             // goes out on the *release*, with both corners.
-            // §7.6.4.2's bit 3, and then RFC 0004 §6's preview — which is what this window has
-            // (ADRs 1180, 2157).
-            viewer_host::WindowAct::Print => {
-                match viewer_host::print_key(viewer_host::Printer::Preview {
-                    standing: self.printing,
-                }) {
-                    viewer_host::PrintKey::Ask(command) => self.dispatch(command),
-                    viewer_host::PrintKey::End(said) => {
-                        self.finish_the_print();
-                        tell!("note: {said}");
-                    }
-                }
-            }
+            viewer_host::WindowAct::Print => self.print_or_end(),
             viewer_host::WindowAct::AbortDrawing => self.stop_the_long_draw(),
             viewer_host::WindowAct::StopArchive => self.stop_archiving(),
-            // ISO 19005's conversion: the target and profile are this window's, chosen by
-            // `--archive` or on the card this key puts up where none was (ADRs 1954, 1966).
-            viewer_host::WindowAct::Archive => {
-                match viewer_host::archiving::pressed(self.archive.as_ref()) {
-                    viewer_host::archiving::Pressed::Convert(command) => self.dispatch(command),
-                    viewer_host::archiving::Pressed::Choose(choosing) => {
-                        self.show_the_archive_card(choosing);
-                    }
-                }
-            }
+            viewer_host::WindowAct::Archive => self.archive_or_choose(),
             viewer_host::WindowAct::ChooseArchive => self.choose_the_archive_again(),
             // This window draws its own chrome and has no text entry to put a dialogue in, so the
             // key says where the two preferences are set instead (ADR 4191).

@@ -48,7 +48,7 @@ fn a_file(name: &str) -> std::path::PathBuf {
     path
 }
 
-/// **§7.11.4's file goes into the document from the Edit menu and comes out again**: the entry
+/// **§7.11.4's file goes into the document from the menus and comes out again**: the entry
 /// asks for a chooser, the chooser's answer is attached, and the removal's list offers it and
 /// removes it. Before ADR 4147 no method of `Host` could produce `Edit::Attach` or `Edit::Detach`.
 #[test]
@@ -130,7 +130,7 @@ fn a_file_is_attached_to_the_page_where_the_next_press_is() {
 #[test]
 fn a_free_text_annotation_is_drawn_typed_and_retyped() {
     let mut host = opened(&committed());
-    host.choose_command(labelled("Free text annotation"));
+    host.choose_command(labelled("Text Box"));
     host.pointer(300.0, 200.0, 1);
     host.pointer(420.0, 260.0, 2);
     host.pointer(500.0, 320.0, 3);

@@ -374,7 +374,7 @@ pub struct WindowState {
     /// for twice because it decides two different things: what the status line is saying, and
     /// what the key means while it says it. [`crate::Drawing::overlong`] is where it comes from
     /// and the drawing poll is the only thing that reads it, so a window at rest never asks.
-    warned: Option<usize>,
+    pub(crate) warned: Option<usize>,
     /// The launch timeline.
     pub trace: Trace,
     /// What the find bar is looking for, kept because the *page's* highlights are asked for on
@@ -2427,8 +2427,8 @@ pub trait NativeWindow {
         self.state_mut().showing.layout = opening.layout;
         if opening.layout != pdf_model::viewer_preferences::PageLayout::SinglePage {
             self.say(&format!(
-                "this document opens in the {:?} page layout (§7.7.2)",
-                opening.layout
+                "this document asks for the page layout {}",
+                crate::layout_name(opening.layout)
             ));
         }
         if !in_front {
@@ -3263,7 +3263,11 @@ pub trait NativeWindow {
         if keyboard == crate::Keyboard::Control {
             return false;
         }
-        if !held.ctrl && key.writes() && crate::in_order::a_press_waits(&state.behind_the_turn) {
+        if !held.ctrl
+            && !held.alt
+            && key.writes()
+            && crate::in_order::a_press_waits(&state.behind_the_turn)
+        {
             self.say(crate::in_order::KEYBOARD_NOT_SETTLED);
             return true;
         }

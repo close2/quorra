@@ -85,6 +85,12 @@ internal sealed class WindowPanels
         if (available) navigation.IsPaneOpen = !navigation.IsPaneOpen;
     }
 
+    /// <summary>The panel shown, turned to one QUORRA_TAB_*.</summary>
+    internal void Show(int tab)
+    {
+        if (available) SetAvailable(true, true, tab);
+    }
+
     /// <summary>The panels the record names are read again. The one shown stays as it was scrolled and
     /// folded where it is not among them, and another is read when it is chosen (ADR 9827).</summary>
     internal void Changed(IReadOnlyList<bool> remade)

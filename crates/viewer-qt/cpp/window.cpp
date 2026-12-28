@@ -69,6 +69,7 @@
 #include <QScreen>
 #include <QSizePolicy>
 #include <QSyntaxHighlighter>
+#include <QMap>
 #include <QMenu>
 #include <QMenuBar>
 #include <QSplitter>
@@ -2178,8 +2179,8 @@ MainWindow::MainWindow(rust::Box<Host> host)
         const char* label;
         const char* name;
         unsigned char command;
-    } kButtons[] = {{"‹", "Previous page", 0}, {"›", "Next page", 1}, {"−", "Zoom out", 2},
-                    {"+", "Zoom in", 3}, {"Fit", "Fit the page", 4}};
+    } kButtons[] = {{"‹", "Previous Page", 0}, {"›", "Next Page", 1}, {"−", "Zoom Out", 2},
+                    {"+", "Zoom In", 3}, {"Fit", "Fit Page", 4}};
     for (const auto& button : kButtons) {
         QAction* action = bar->addAction(QString::fromUtf8(button.label));
         const QString name = QString::fromUtf8(button.name);
@@ -2478,7 +2479,7 @@ void MainWindow::buildFindBar()
             return;
         }
         Busy guard(busy_);
-        host_->key(static_cast<unsigned int>(Qt::Key_Escape), false, false);
+        host_->key(static_cast<unsigned int>(Qt::Key_Escape), false, false, false);
         applyUpdates();
     });
     addAction(close);
@@ -3317,9 +3318,9 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
         return;
     }
     Busy guard(busy_);
-    // ISO 32000-2 §12.5.1's tab key needs a direction, which Shift supplies; Control selects the
-    // table of conventional bindings, and a Control the table does not bind means nothing rather
-    // than the unmodified row — so both cross and neither is decided here (ADR 1192).
+    // ISO 32000-2 §12.5.1's tab key needs a direction, which Shift supplies; Control and
+    // Alt select tables of their own, and a chord the table does not bind means nothing rather than
+    // the unmodified row — so all three cross and none is decided here (ADR 1192).
     // Where the key is on the board, in the number this platform names it by, for a letter of
     // another script: Qt reports the layout's own letter, and the table's Latin rows are read at
     // the key's place (review 2392-Q10, ADR 4139).
@@ -3335,7 +3336,8 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
     }
     host_->key_at(static_cast<unsigned int>(event->key()),
                   (event->modifiers() & Qt::ShiftModifier) != 0,
-                  (event->modifiers() & Qt::ControlModifier) != 0, place, position);
+                  (event->modifiers() & Qt::ControlModifier) != 0,
+                  (event->modifiers() & Qt::AltModifier) != 0, place, position);
     applyUpdates();
     // §12.5.1's walk decides where the keyboard goes next: into the control placed over the
     // widget it landed on, or to the page, where Space and Enter press a push-button it draws.
@@ -3999,7 +4001,7 @@ void MainWindow::editFreeText()
     }
     bool accepted = false;
     const QString typed =
-        QInputDialog::getMultiLineText(this, QStringLiteral("Free text annotation"),
+        QInputDialog::getMultiLineText(this, QStringLiteral("Text Box"),
                                        QStringLiteral("What the annotation says:"), text(host_->free_text()), &accepted);
     if (!accepted) {
         return;
@@ -5316,8 +5318,33 @@ void MainWindow::buildCommandMenu(std::size_t heading)
         return;
     }
     QMenu* menu = commands_[heading];
+    // An inner menu is a child of its heading's, which `QMenu::clear` leaves alive.
+    for (QMenu* inner : menu->findChildren<QMenu*>(Qt::FindDirectChildrenOnly)) {
+        inner->deleteLater();
+    }
     menu->clear();
+    menu->setToolTipsVisible(true);
+    QMenu* inner = nullptr;
+    QString within;
     for (const QtCommandEntry& entry : host_->command_menu(heading)) {
+        // The entries of an inner menu follow one another in the table, so a changed name is a
+        // changed menu; the line above an inner menu's first entry is above the menu itself.
+        const QString wanted = text(entry.within);
+        const bool opens = wanted != within;
+        if (opens) {
+            within = wanted;
+            inner = nullptr;
+        }
+        if (opens && !wanted.isEmpty()) {
+            if (entry.line) {
+                menu->addSeparator();
+            }
+            inner = menu->addMenu(wanted);
+            inner->setToolTipsVisible(true);
+            inner->menuAction()->setToolTip(plainTip(text(entry.within_tip)));
+        } else if (entry.line) {
+            (inner != nullptr ? inner : menu)->addSeparator();
+        }
         // The chord is shown after a tab, which `QMenu` lays out as the shortcut column, and is
         // never installed with `setShortcut`: the key already reaches the table through
         // `keyPressEvent`, and a shortcut would take it from a placed field that has the keyboard
@@ -5331,10 +5358,15 @@ void MainWindow::buildCommandMenu(std::size_t heading)
             if (entry.ctrl) {
                 held |= Qt::ControlModifier;
             }
+            if (entry.alt) {
+                held |= Qt::AltModifier;
+            }
             const QKeySequence chord(QKeyCombination(held, static_cast<Qt::Key>(entry.key)));
             label += QLatin1Char('\t') + chord.toString(QKeySequence::NativeText);
         }
-        QAction* action = menu->addAction(label);
+        QAction* action = (inner != nullptr ? inner : menu)->addAction(label);
+        action->setToolTip(plainTip(text(entry.tip)));
+        action->setEnabled(entry.enabled);
         if (entry.checkable) {
             action->setCheckable(true);
             action->setChecked(entry.checked);
@@ -5571,9 +5603,9 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
     }
 
     // 2392-Q11: each toolbar button is named for what it does.
-    const QStringList names = {QStringLiteral("Previous page"), QStringLiteral("Next page"),
-                               QStringLiteral("Zoom out"), QStringLiteral("Zoom in"),
-                               QStringLiteral("Fit the page")};
+    const QStringList names = {QStringLiteral("Previous Page"), QStringLiteral("Next Page"),
+                               QStringLiteral("Zoom Out"), QStringLiteral("Zoom In"),
+                               QStringLiteral("Fit Page")};
     const QList<QAction*> actions = window.navigate_->actions();
     for (qsizetype at = 0; at < names.size(); ++at) {
         if (at >= actions.size()) {
@@ -5596,8 +5628,10 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
     // chord shown in the shortcut column and none installed as a shortcut; and the panel's entry,
     // chosen, does what its key does (ADR 4140).
     {
-        const QStringList headings = {QStringLiteral("Document"), QStringLiteral("Edit"),
-                                      QStringLiteral("View"), QStringLiteral("Go")};
+        const QStringList headings = {
+            QStringLiteral("&File"), QStringLiteral("&Edit"),    QStringLiteral("&View"),
+            QStringLiteral("&Go"),   QStringLiteral("&Comment"), QStringLiteral("&Sign"),
+            QStringLiteral("&Document"), QStringLiteral("&Help")};
         const QList<QAction*> bar = window.menus_->actions();
         for (qsizetype at = 0; at < headings.size(); ++at) {
             const QString title = at < bar.size() ? bar[at]->text() : QString();
@@ -5605,27 +5639,64 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
                 fail(QStringLiteral("the menu bar's heading %1 is \"%2\"").arg(headings[at], title));
             }
         }
-        QAction* panel = nullptr;
+        // Every entry of the headings and of the menus inside them, by what it says.
+        QMap<QString, QAction*> entries;
+        QStringList inner;
         qsizetype shortcuts = 0;
         for (std::size_t heading = 0; heading < window.commands_.size(); ++heading) {
             window.buildCommandMenu(heading);
-            for (QAction* entry : window.commands_[heading]->actions()) {
-                shortcuts += entry->shortcut().isEmpty() ? 0 : 1;
-                if (entry->text() == QStringLiteral("Pages panel\tO")) {
-                    panel = entry;
+            QList<QMenu*> open = {window.commands_[heading]};
+            while (!open.isEmpty()) {
+                for (QAction* entry : open.takeFirst()->actions()) {
+                    if (entry->isSeparator()) {
+                        continue;
+                    }
+                    if (read(entry->toolTip(), false) == entry->text()) {
+                        fail(QStringLiteral("the entry \"%1\" has no tip").arg(entry->text()));
+                    }
+                    if (QMenu* below = entry->menu()) {
+                        inner.push_back(entry->text());
+                        open.push_back(below);
+                        continue;
+                    }
+                    shortcuts += entry->shortcut().isEmpty() ? 0 : 1;
+                    entries.insert(entry->text().section(QLatin1Char('\t'), 0, 0), entry);
                 }
             }
         }
         if (shortcuts != 0) {
             fail(QStringLiteral("%1 command entries install a shortcut").arg(shortcuts));
         }
-        if (panel == nullptr) {
-            fail(QStringLiteral("the View menu has no \"Pages panel\" entry showing the O key"));
+        const QStringList menusInside = {QStringLiteral("Page Layout"), QStringLiteral("Panel"),
+                                         QStringLiteral("Print Preview Aids"),
+                                         QStringLiteral("Ask the Issuers")};
+        if (inner != menusInside) {
+            fail(QStringLiteral("the menus inside menus are %1").arg(inner.join(QStringLiteral(", "))));
+        }
+        // With nothing selected a markup is dimmed, and its tip says what it waits for.
+        QAction* highlight = entries.value(QStringLiteral("Highlight"));
+        if (highlight == nullptr || highlight->isEnabled() ||
+            !read(highlight->toolTip(), false).contains(QStringLiteral("Select some text"))) {
+            fail(QStringLiteral("\"Highlight\" is not dimmed with its reason while nothing is selected"));
+        }
+        QAction* panel = entries.value(QStringLiteral("Side Panel"));
+        if (panel == nullptr || !panel->text().contains(QLatin1Char('\t'))) {
+            fail(QStringLiteral("the View menu has no \"Side Panel\" entry showing its key"));
         } else {
             const bool before = window.host_->chrome().other_windows;
             panel->trigger();
             if (window.host_->chrome().other_windows == before) {
-                fail(QStringLiteral("the \"Pages panel\" entry did not move the panel"));
+                fail(QStringLiteral("the \"Side Panel\" entry did not move the panel"));
+            }
+        }
+        QAction* layers = entries.value(QStringLiteral("Layers"));
+        if (layers == nullptr) {
+            fail(QStringLiteral("the Panel menu has no \"Layers\" entry"));
+        } else {
+            layers->trigger();
+            if (window.tabs_->currentIndex() != 2) {
+                fail(QStringLiteral("the \"Layers\" entry left the panel on tab %1")
+                         .arg(window.tabs_->currentIndex()));
             }
         }
     }
@@ -5992,7 +6063,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     const auto held = [&window](std::size_t at) { return text(window.host_->controls()[at].value); };
     const auto undo = [&window] {
         Busy guard(window.busy_);
-        window.host_->key_at(static_cast<unsigned int>(Qt::Key_Z), false, false, 0, 0);
+        window.host_->key_at(static_cast<unsigned int>(Qt::Key_Z), false, false, false, 0, 0);
         window.applyUpdates();
     };
 
