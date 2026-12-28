@@ -10,7 +10,7 @@
   "failing_test": "pdf-model/tests/xfa_certified_form.rs, in every shape of `blank_forms`: fill `name` with Ada, save, then append an update with `(60, \"<< /T (form1[0].town[0]) /V (1000000) >>\")` and the data stream with Linz replaced by 1000000. Expected: reported. By reading the answer today is WithinWhatIsPermitted. A second case: the stray object named form1[0].name[0] with /V (Eve) and the data saying Eve, while field 6 says Ada. Mend: take a value only from a field that the current form leads to from /Fields, and refuse where two such fields have one full name and different values; an annotation's /T (Table 172, its title) is then no field either.",
   "fix_group": "G1, the data of a certified form: crates/pdf-signature/src/revision/data.rs, crates/pdf-model/tests/xfa_certified_form.rs, doc/adr/10602",
   "execution": "not run: the round builds nothing",
-  "status": "open"
+  "status": "fixed (ADR 10717; the values come from the fields the form leads to, and one in doubt is reported)"
  },
  {
   "id": "3445-C02",
@@ -36,7 +36,7 @@
   "failing_test": "viewer-core/tests/untagged_widgets.rs, `a_link_says_where_it_leads`: /A << /S /GoTo /D [4 0 R /Fit] /Next << /S /URI /URI (https://example.org) >> >> names the address as well as the page; /A << /S /SubmitForm /F (https://example.org/take) >> names the address and that data are sent; a GoToE with /F names that file.",
   "fix_group": "G3, where a link leads: crates/viewer-core/src/accessibility.rs, crates/viewer-core/src/viewer/accessibility.rs, crates/viewer-core/tests/untagged_widgets.rs, crates/viewer-confined/src/protocol/panels.rs and tests/panel_answers.rs, crates/viewer-accessibility/src/tree.rs and tests/tree.rs, doc/adr/10606",
   "execution": "not run: the round builds nothing",
-  "status": "open"
+  "status": "fixed (ADR 10718; a link tells each thing its actions do)"
  },
  {
   "id": "3445-C04",
@@ -49,7 +49,7 @@
   "failing_test": "viewer-core/tests/remote_go_to.rs: `asked_over_an_edit` with /S /Launch /F (table.csv) /NewWindow false. Expected: one NeedsFile for LaunchDocument. Supplied with a PDF it is still declined because of the edits. Mend: leave `Purpose::LaunchDocument` out of the early decline.",
   "fix_group": "G4, the question about a file: crates/viewer-core/src/viewer/outcomes.rs, crates/viewer-core/tests/remote_go_to.rs, doc/adr/10607",
   "execution": "not run: the round builds nothing",
-  "status": "open"
+  "status": "fixed (ADR 10607 decision 3; a launch asks for its file)"
  },
  {
   "id": "3445-C05",
@@ -62,7 +62,7 @@
   "failing_test": "viewer-accessibility/tests/tree.rs, `a_link_publishes_where_it_leads`: LinkTarget::File(\"terms.pdf; leads to page 5\") gives a description in which the whole name stands inside marks that the name cannot close. Use the way round 3443 settles for names in questions.",
   "fix_group": "G3, where a link leads: crates/viewer-core/src/accessibility.rs, crates/viewer-core/src/viewer/accessibility.rs, crates/viewer-core/tests/untagged_widgets.rs, crates/viewer-confined/src/protocol/panels.rs and tests/panel_answers.rs, crates/viewer-accessibility/src/tree.rs and tests/tree.rs, doc/adr/10606",
   "execution": "not run: the round builds nothing",
-  "status": "open"
+  "status": "fixed (ADR 10718; what the document names stands between marks it cannot close)"
  },
  {
   "id": "3445-C06",
@@ -75,7 +75,7 @@
   "failing_test": "pdf-model popup tests: one note of 32 MiB with its popup, `set_note_text` to `short`; the window's text is `short`. Mend: count the words the window will show, once, before either is read.",
   "fix_group": "G5, words on the page and in notes: crates/pdf-model/src/content/text/readback.rs, crates/pdf-model/src/content/text.rs, crates/pdf-model/src/popup.rs, doc/adr/10603, doc/adr/10604",
   "execution": "not run: the round builds nothing",
-  "status": "open"
+  "status": "fixed (ADR 10604 decision 4; the words shown are the words counted)"
  },
  {
   "id": "3445-C07",
@@ -88,7 +88,7 @@
   "failing_test": "pdf-model content::text tests: `BT /F1 20 Tf 1 0 0 1 200 100 Tm (Title) Tj /F1 8 Tf 1 0 0 1 195 90.5 Tm (1) Tj ET` reads `Title\\n1`. Mend: take the exception only where an earlier step of the line went back, or for a raised run beside right-to-left letters.",
   "fix_group": "G5, words on the page and in notes: crates/pdf-model/src/content/text/readback.rs, crates/pdf-model/src/content/text.rs, crates/pdf-model/src/popup.rs, doc/adr/10603, doc/adr/10604",
   "execution": "not run: the round builds nothing",
-  "status": "open"
+  "status": "fixed (ADR 10603 decision 3; a raised run beside right-to-left letters alone)"
  },
  {
   "id": "3445-C08",
@@ -101,6 +101,6 @@
   "failing_test": "viewer-core: a tagged page whose Link element holds an OBJR to a URI link publishes that address. viewer-confined: Uri and File beside Page in `every_panel_answer_round_trips`. viewer-host: `files_panel` over 4096 files, with and without a collection, ends its embedded files with the row.",
   "fix_group": "G3, where a link leads: crates/viewer-core/src/accessibility.rs, crates/viewer-core/src/viewer/accessibility.rs, crates/viewer-core/tests/untagged_widgets.rs, crates/viewer-confined/src/protocol/panels.rs and tests/panel_answers.rs, crates/viewer-accessibility/src/tree.rs and tests/tree.rs, doc/adr/10606; G6, the files panel: crates/viewer-host/src/panel.rs (tests only)",
   "execution": "not run: the round builds nothing",
-  "status": "open"
+  "status": "fixed (a tagged page's link, every act on the wire, and the row in the files panel have tests); quorra's own sidebar is left"
  }
 ]

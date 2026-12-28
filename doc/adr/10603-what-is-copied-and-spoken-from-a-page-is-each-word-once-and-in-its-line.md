@@ -20,12 +20,13 @@ Four places where the words a person gets are not the page's:
 1. The element's name is remembered from its opening tag, and an element closed at once ends the same way as one closed by a tag.
 2. A section that states a phrase forgets, where it closes, which elements' phrases were met inside it. The next content item of such
    an element is the first one spoken.
-3. A run in a smaller size that goes back is on the same line where it **ends where the last run began**: a gap of up to half the
+3. A run in a smaller size that goes back is on the same line where it is raised, the line has right-to-left letters where it stands, and it **ends where the last run began**: a gap of up to half the
    height, or an overlap of a tenth of its own size. A run that goes back further, or stands under the last one, begins a line as ADR 9608 has it.
    The standard states no rule for lines; the two figures are this reader's choice.
 4. The page's object is taken from the page that was read back.
 
 ## Consequences
 
-The rule in 3 does not ask which script the runs are in, since a run's characters may be digits only. A small run set to the left of a
-word in a left-to-right line, written after it, now joins that line, which is where it stands.
+The rule in 3 asks for the letters of the line and not of the run, since a mark's characters may be digits only. In a line of left-to-right letters
+a small run that goes back begins a line, as before: a small line close under a title may end where the title began. A lowered run is not
+taken for a mark in either direction, because nothing tells it from such a line.

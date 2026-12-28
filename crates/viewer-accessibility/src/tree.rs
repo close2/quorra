@@ -789,26 +789,93 @@ fn printed(node: &AccessibilityNode) -> Option<crate::role::Printed> {
     crate::role::printed(field)
 }
 
-/// Says where a link leads before a person follows it (ADR 10606).
+/// Says what a link does before a person follows it (ADRs 10606, 10718).
 ///
 /// An address goes in the node's own property for one, which this platform offers as
 /// `org.a11y.atspi.Hyperlink`'s `GetURI` and a screen reader speaks when it is asked for it. That
-/// property is an address and nothing else, so a page of this document or another file is a
-/// sentence of the description, which is what is answered here.
+/// property is an address and nothing else, so a link that does anything besides leading to one says all it
+/// does in one sentence of the description, in its order, which is what is answered here.
 ///
 /// The address is the document's, so what reorders or hides the text around it is written as its
 /// escape and its length is bounded, as in the question a host asks before opening one.
 fn leads_to(node: &AccessibilityNode, built: &mut Node) -> Option<String> {
-    let shown = |text: &str| untrusted::said(text, untrusted::SENTENCE_BYTES);
-    match node.link_target.as_ref()? {
-        LinkTarget::Uri(uri) => {
-            built.set_url(shown(uri));
-            // The property is a link's alone on this bus.
-            (built.role() != Role::Link).then(|| format!("leads to {}", shown(uri)))
+    let acts = node.link_target.as_ref()?.acts();
+    let address = acts.iter().find_map(|act| match act {
+        LinkTarget::Uri(uri) => Some(uri),
+        _ => None,
+    });
+    if let Some(address) = address {
+        built.set_url(untrusted::said(address, untrusted::SENTENCE_BYTES));
+        // The property is a link's alone on this bus.
+        if acts.len() == 1 && built.role() == Role::Link {
+            return None;
         }
-        LinkTarget::Page(page) => Some(format!("leads to page {}", page.saturating_add(1))),
-        LinkTarget::File(file) => Some(format!("leads to the file {}", shown(file))),
     }
+    let said: Vec<String> = acts.iter().filter_map(does).collect();
+    (!said.is_empty()).then(|| said.join(", then "))
+}
+
+/// One thing a link does, as the description says it.
+fn does(act: &LinkTarget) -> Option<String> {
+    Some(match act {
+        LinkTarget::Uri(uri) => format!("leads to {}", marked(uri)),
+        LinkTarget::Page(page) => format!("leads to page {}", page.saturating_add(1)),
+        LinkTarget::File(file) => format!("leads to the file {}", marked(file)),
+        LinkTarget::Submission(url) => {
+            format!("sends what is filled in here to {}", marked(url))
+        }
+        LinkTarget::Import(file) => format!("fills this form in from the file {}", marked(file)),
+        LinkTarget::Embedded(None) => "leads to a file embedded with this document".to_owned(),
+        LinkTarget::Embedded(Some(file)) => {
+            format!("leads to a file embedded in the file {}", marked(file))
+        }
+        LinkTarget::Article(None) => "leads to an article of this document".to_owned(),
+        LinkTarget::Article(Some(file)) => {
+            format!("leads to an article in the file {}", marked(file))
+        }
+        LinkTarget::Script => "runs a script of this document where that is allowed".to_owned(),
+        LinkTarget::Here => "does something in this document".to_owned(),
+        LinkTarget::More => "does more than is told here".to_owned(),
+        // The core states no list inside a list.
+        LinkTarget::InTurn(_) => return None,
+    })
+}
+
+/// `words`, a document's, between two quotation marks that they cannot close: a file may be named
+/// like a sentence of this program. One of its own, or what a person takes for one, is written as its
+/// escape, and so is what reorders or hides text; how long it may be is [`untrusted::SENTENCE_BYTES`].
+fn marked(words: &str) -> String {
+    let is_a_mark = |character: char| {
+        matches!(
+            character,
+            '"' | '\u{201C}'
+                | '\u{201D}'
+                | '\u{201F}'
+                | '\u{02BA}'
+                | '\u{02DD}'
+                | '\u{02EE}'
+                | '\u{2033}'
+                | '\u{2036}'
+                | '\u{275D}'
+                | '\u{275E}'
+                | '\u{301D}'
+                | '\u{301E}'
+                | '\u{FF02}'
+        )
+    };
+    let mut inside = String::new();
+    // An escape is no shorter than what it stands for, so no more than this is shown of them.
+    for character in words.chars().take(untrusted::SENTENCE_BYTES) {
+        if is_a_mark(character) {
+            inside.extend(character.escape_unicode());
+        } else {
+            inside.push(character);
+        }
+    }
+    format!(
+        "\"{}\"",
+        untrusted::said(&inside, untrusted::SENTENCE_BYTES)
+    )
 }
 
 /// The name Table 383's `/Desc`, "\[t]he alternate name of the field", gives such an element.

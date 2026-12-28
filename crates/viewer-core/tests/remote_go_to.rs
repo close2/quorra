@@ -649,9 +649,14 @@ fn a_launch_file_the_host_will_not_supply_is_declined_by_name() {
 
 /// The source with a text field in it, filled and not saved, and its link clicked.
 fn asked_over_an_edit(new_window: &str) -> (Viewer, Vec<Event>) {
+    acted_over_an_edit(&format!(
+        "<< /Type /Action /S /GoToR /D [2 /Fit] /F (chapter2.pdf) {new_window} >>"
+    ))
+}
+
+/// [`asked_over_an_edit`] with a link whose action the caller spells.
+fn acted_over_an_edit(action: &str) -> (Viewer, Vec<Event>) {
     let mut viewer = Viewer::new(400, 400, 1.0);
-    let action =
-        format!("<< /Type /Action /S /GoToR /D [2 /Fit] /F (chapter2.pdf) {new_window} >>");
     let bytes = assembled(&[
         b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>".to_vec(),
         b"<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>".to_vec(),
@@ -785,6 +790,36 @@ fn a_link_over_unsaved_edits_opens_beside_them_where_the_action_leaves_the_choic
             unsaved(&mut viewer),
             "{new_window}: the edit is still there"
         );
+    }
+}
+
+/// Table 207's `/NewWindow` "shall be ignored if the file designated by the F entry is not a PDF
+/// document", which only its bytes tell: a launch that says `false` over unsaved edits asks for its
+/// file all the same (ADR 10607). A table is the host's to hand on, with no word of the edits; a PDF
+/// would replace them and is declined because of them.
+#[test]
+fn a_launch_over_unsaved_edits_asks_for_its_file_whatever_window_it_names() {
+    for (bytes, over_the_edits) in [(b"a;b\n1;2\n".to_vec(), false), (plain(4), true)] {
+        let (mut viewer, clicked) =
+            acted_over_an_edit("<< /S /Launch /F (table.csv) /NewWindow false >>");
+        let asked: Vec<Purpose> = clicked
+            .iter()
+            .filter_map(|event| match event {
+                Event::NeedsFile { purpose, .. } => Some(*purpose),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, [Purpose::LaunchDocument], "{clicked:?}");
+        let events = supplied_for(&mut viewer, Purpose::LaunchDocument, bytes);
+        assert_eq!(opened(&events), []);
+        let mut said = notes(&clicked);
+        said.extend(notes(&events));
+        assert_eq!(
+            said.iter().any(|note| note.contains("are not saved")),
+            over_the_edits,
+            "{said:?}"
+        );
+        assert!(unsaved(&mut viewer), "the edit is still there");
     }
 }
 

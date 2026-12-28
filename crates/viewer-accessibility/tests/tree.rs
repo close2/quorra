@@ -2386,8 +2386,75 @@ fn a_link_publishes_where_it_leads() {
     );
     assert_eq!(
         led(viewer_core::LinkTarget::File("a\nb.pdf".to_owned())),
-        (None, Some(r"leads to the file a\nb.pdf".to_owned()))
+        (None, Some(r#"leads to the file "a\nb.pdf""#.to_owned()))
     );
+}
+
+/// What a link does is told whole and in its order (ADR 10718), and a name that reads like a sentence of
+/// this program stands between marks it cannot close.
+#[test]
+fn a_links_description_tells_every_act_and_marks_the_documents_words() {
+    use viewer_core::LinkTarget;
+
+    let led = |target: LinkTarget| {
+        let nodes = [AccessibilityNode {
+            annotation: Some(pdf_syntax::ObjectId::new(12, 0)),
+            link_target: Some(target),
+            ..element(None, "Link", "the terms")
+        }];
+        let update = built(view(&nodes, &[]));
+        let link = node(&update, NodeId(16));
+        (
+            link.url().map(str::to_owned),
+            link.description().map(str::to_owned),
+        )
+    };
+    let text = |text: &str| text.to_owned();
+    assert_eq!(
+        led(LinkTarget::File(text("terms.pdf; leads to page 5"))).1,
+        Some(text(r#"leads to the file "terms.pdf; leads to page 5""#))
+    );
+    assert_eq!(
+        led(LinkTarget::File(text("a\"; leads to page 5, \u{201d}b"))).1,
+        Some(text(
+            r#"leads to the file "a\u{22}; leads to page 5, \u{201d}b""#
+        ))
+    );
+    let long = led(LinkTarget::File("x\"".repeat(1 << 20)))
+        .1
+        .unwrap_or_default();
+    assert!(long.len() < viewer_host::untrusted::SENTENCE_BYTES + 40);
+    assert!(long.ends_with("…\""), "the mark is not cut off");
+    assert_eq!(
+        led(LinkTarget::InTurn(vec![
+            LinkTarget::Page(2),
+            LinkTarget::Uri(text("https://example.org")),
+            LinkTarget::Submission(text("https://example.org/take")),
+            LinkTarget::Script,
+            LinkTarget::More,
+        ])),
+        (
+            Some(text("https://example.org")),
+            Some(text(
+                "leads to page 3, then leads to \"https://example.org\", then sends what is filled in here to \
+                 \"https://example.org/take\", then runs a script of this document where that is allowed, then \
+                 does more than is told here"
+            ))
+        )
+    );
+    for (target, said) in [
+        (
+            LinkTarget::Embedded(None),
+            "leads to a file embedded with this document",
+        ),
+        (
+            LinkTarget::Article(Some(text("news.pdf"))),
+            "leads to an article in the file \"news.pdf\"",
+        ),
+        (LinkTarget::Here, "does something in this document"),
+    ] {
+        assert_eq!(led(target), (None, Some(text(said))));
+    }
 }
 
 /// The node §12.5.1's focus is on takes the tree's, among the elements and among the annotations

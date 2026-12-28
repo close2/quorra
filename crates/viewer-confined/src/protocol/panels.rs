@@ -2587,36 +2587,76 @@ fn encode_artifact(writer: &mut Writer, artifact: Option<&Artifact>) {
     }
 }
 
-/// Where a link leads: which kind of place as one byte, `0` where the element is no link or leads
-/// nowhere, and then the address or the page.
+/// What a link does: which kind of act as one byte, `0` where the element is no link or does nothing, and
+/// then the address, the file or the page. A link that does several is their number and each of them.
 fn encode_link_target(writer: &mut Writer, target: Option<&LinkTarget>) {
-    match target {
-        None => {
-            writer.u8(0);
+    let Some(target) = target else {
+        writer.u8(0);
+        return;
+    };
+    if let LinkTarget::InTurn(acts) = target {
+        writer.u8(IN_TURN).usize(acts.len());
+        for act in acts {
+            encode_link_act(writer, act);
         }
-        Some(LinkTarget::Uri(uri)) => {
-            writer.u8(1).str(uri);
-        }
-        Some(LinkTarget::Page(page)) => {
-            writer.u8(2).usize(*page);
-        }
-        Some(LinkTarget::File(file)) => {
-            writer.u8(3).str(file);
-        }
+    } else {
+        encode_link_act(writer, target);
     }
+}
+
+/// The byte that says a link does several things.
+const IN_TURN: u8 = 11;
+
+/// One thing a link does. A list inside a list, which the core never answers, crosses as
+/// [`LinkTarget::More`].
+fn encode_link_act(writer: &mut Writer, act: &LinkTarget) {
+    match act {
+        LinkTarget::Uri(uri) => writer.u8(1).str(uri),
+        LinkTarget::Page(page) => writer.u8(2).usize(*page),
+        LinkTarget::File(file) => writer.u8(3).str(file),
+        LinkTarget::Submission(url) => writer.u8(4).str(url),
+        LinkTarget::Import(file) => writer.u8(5).str(file),
+        LinkTarget::Embedded(file) => writer.u8(6).option_str(file.as_deref()),
+        LinkTarget::Article(file) => writer.u8(7).option_str(file.as_deref()),
+        LinkTarget::Script => writer.u8(8),
+        LinkTarget::Here => writer.u8(9),
+        LinkTarget::More | LinkTarget::InTurn(_) => writer.u8(10),
+    };
 }
 
 /// Reads what [`encode_link_target`] wrote. The strings are the document's and are carried as they
 /// stand; what shows them escapes them.
 fn decode_link_target(reader: &mut Reader<'_>) -> Result<Option<LinkTarget>, ProtocolError> {
-    Ok(match reader.u8("where a link leads")? {
+    Ok(match reader.u8("what a link does")? {
         0 => None,
-        1 => Some(LinkTarget::Uri(reader.string("a link's address")?)),
-        2 => Some(LinkTarget::Page(reader.usize("a link's page")?)),
-        3 => Some(LinkTarget::File(reader.string("a link's file")?)),
+        IN_TURN => Some(LinkTarget::InTurn(reader.list_of_at_most(
+            "what a link does in turn",
+            LinkTarget::MOST_TOLD.saturating_add(1),
+            |reader| {
+                let kind = reader.u8("what a link does")?;
+                decode_link_act(reader, kind)
+            },
+        )?)),
+        kind => Some(decode_link_act(reader, kind)?),
+    })
+}
+
+/// Reads what [`encode_link_act`] wrote behind the byte `kind`.
+fn decode_link_act(reader: &mut Reader<'_>, kind: u8) -> Result<LinkTarget, ProtocolError> {
+    Ok(match kind {
+        1 => LinkTarget::Uri(reader.string("a link's address")?),
+        2 => LinkTarget::Page(reader.usize("a link's page")?),
+        3 => LinkTarget::File(reader.string("a link's file")?),
+        4 => LinkTarget::Submission(reader.string("the address a link sends to")?),
+        5 => LinkTarget::Import(reader.string("the file a link takes data from")?),
+        6 => LinkTarget::Embedded(reader.option_string("the file a link's embedded file is in")?),
+        7 => LinkTarget::Article(reader.option_string("the file a link's article is in")?),
+        8 => LinkTarget::Script,
+        9 => LinkTarget::Here,
+        10 => LinkTarget::More,
         other => {
             return Err(ProtocolError::Unrecognised {
-                what: "where a link leads",
+                what: "what a link does",
                 value: u32::from(other),
             });
         }

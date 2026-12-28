@@ -800,8 +800,10 @@ impl Viewer {
     /// reserve is not asked about here**, because a host offers it with the file and not before; one
     /// that offers none is told at the answer (ADR 10607).
     ///
-    /// An action that says `false` out of such a document has nowhere to go whatever is offered, so its
-    /// file is not asked for: the person would be asked about a file that is then declined.
+    /// A go-to that says `false` out of such a document has nowhere to go whatever is offered, so its
+    /// file is not asked for: the person would be asked about a file that is then declined. **A launch
+    /// is asked for all the same**: of its `/NewWindow` Table 207 says "This entry shall be ignored if
+    /// the file designated by the F entry is not a PDF document.", and only the bytes tell which it is.
     pub(super) fn ask_for_files(
         &mut self,
         id: DocumentId,
@@ -816,7 +818,10 @@ impl Viewer {
                 Requested::Import(_) | Requested::NamedPage(_) => None,
             };
             let unsaved = self.documents.get(&id).is_some_and(Open::dirty);
-            if unsaved && new_window == Some(Some(false)) {
+            if unsaved
+                && new_window == Some(Some(false))
+                && requested.purpose() != Purpose::LaunchDocument
+            {
                 events.push(Event::Reported {
                     document: id,
                     page: None,

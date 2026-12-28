@@ -15,7 +15,9 @@ such a document was asked about although it was then declined whatever the perso
 1. The event says "beside" where the action asks for a new window, and where it states no preference and the document holds edits no save has
    written. A thread action has no such entry and counts as stating no preference.
 2. The sentence names both reasons for an action that may state one. The event does not say which it was.
-3. `/NewWindow false` out of a document with unsaved edits is declined before the question, and the reason is said.
+3. A go-to with `/NewWindow false` out of a document with unsaved edits is declined before the question, and the reason is said. A launch is not: Table 207
+   has the entry ignored where the file is no PDF, which only its bytes tell. Its file is asked for, a PDF is then declined with the reason, and anything
+   else goes to the host. The question about such a launch says "in its place", which holds for no PDF as long as the edits are unsaved.
 
 ## Not chosen
 

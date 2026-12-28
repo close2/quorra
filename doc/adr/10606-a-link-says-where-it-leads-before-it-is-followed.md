@@ -9,10 +9,10 @@ the action. The address was met only after the click, in the question a host ask
 
 ## Decision
 
-1. An element that is a link carries where it leads: an address, a page of this document, or another file. It is the first action, in §12.6.2's order, that leads
-   anywhere, and else Table 176's `/Dest`. A link that only resets a form leads nowhere and says nothing.
+1. An element that is a link carries what its actions do, in §12.6.2's order, and where it has none, Table 176's `/Dest`. ADR 10718 lists what is told
+   and how much of it.
 2. The address is published in the property the platform has for one (`org.a11y.atspi.Hyperlink`'s `GetURI`), which a screen reader speaks
-   when it is asked. A page and a file are a sentence of the description, because that property holds an address.
+   when it is asked. Everything else is a sentence of the description, because that property holds an address.
 3. Control characters and the characters that reorder text are written as their escapes and the length is bounded at 4096 bytes, as in the
    host's question. The confined wire carries the document's own string: the escape is the work of whoever shows it.
 4. A page's links share eight megabytes of addresses. An address is kept whole or not at all, because a part of one is another address, and the page says that it was cut. The links of a page

@@ -2389,6 +2389,52 @@ mod tests {
         );
     }
 
+    /// The row closes the embedded files of the panel itself, before the files outside the document, in
+    /// the plain arrangement and in a collection's (ADR 10604).
+    #[test]
+    fn a_files_panel_at_the_bound_ends_its_embedded_files_with_the_row() {
+        struct File(String);
+        impl super::ListedFile for File {
+            fn key(&self) -> &str {
+                &self.0
+            }
+            fn file_name(&self) -> Option<&str> {
+                Some(&self.0)
+            }
+            fn description(&self) -> Option<&str> {
+                None
+            }
+            fn media_type(&self) -> Option<&str> {
+                None
+            }
+            fn size(&self) -> Option<i64> {
+                None
+            }
+            fn created(&self) -> Option<&String> {
+                None
+            }
+            fn modified(&self) -> Option<&String> {
+                None
+            }
+            fn compressed_size(&self) -> i64 {
+                0
+            }
+        }
+        let most = pdf_model::attachment::MAX_ATTACHMENTS;
+        let files: Vec<File> = (0..most).map(|at| File(format!("{at:04}.txt"))).collect();
+        let order: Vec<String> = files.iter().map(|file| file.0.clone()).collect();
+        let stated = pdf_model::collection::Collection::default();
+        let initial = pdf_model::collection::Initial::Container;
+        let last = super::where_the_list_ends(most).map(|row| row.label);
+        for collection in [None, Some((&stated, &initial, order.as_slice()))] {
+            let at_the_bound = super::files_panel(&files, &[], collection);
+            assert_eq!(at_the_bound.len(), most + 1);
+            assert_eq!(at_the_bound.last().map(|row| row.label.clone()), last);
+            let short = super::files_panel(files.get(1..).unwrap_or_default(), &[], collection);
+            assert_eq!(short.len(), most - 1);
+        }
+    }
+
     /// A panel owed twice before it is built is built once, and a document brought to the front
     /// owes every one of them (ADR 9767).
     #[test]

@@ -23,6 +23,8 @@ Length entry in the embedded file", and was sorted by the length of the data hel
 3. The names of one specification's related files are bounded together, at 4096 × 256 bytes (`model/related-name-bytes`).
 4. The words of one page's popup windows are bounded together, at 32 MiB (`model/window-words`). The window that crosses the bound
    keeps its words, so a single long text is never the one that goes. The windows after it stand without words.
+   What a person or a script retyped a note to is counted in place of the file's text, and is what the window shows. The one window a note opens
+   for itself shows it past the bound too.
 5. The size column is sorted by the figure it shows.
 
 ## Not chosen

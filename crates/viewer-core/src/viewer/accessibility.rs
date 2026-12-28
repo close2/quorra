@@ -613,7 +613,7 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page, stated: &StatedText)
     let contents = annotation_contents(open, shown, &read);
     // Room of its own, so that a page's addresses take none from its annotations' words.
     let addresses = StatedText::new();
-    let leads = link_targets(open, &areas, &addresses);
+    let leads = link_targets(open, shown, &areas, &addresses);
     if languages.truncated || read.cut() || addresses.cut() {
         stated.was_cut();
     }
@@ -832,21 +832,23 @@ fn subtype(open: &Open, page: Option<ObjectId>, annotation: ObjectId) -> Option<
         )
 }
 
-/// Where each link annotation of the page leads (ADR 10606).
+/// What each link annotation of the page does (ADRs 10606, 10718).
 ///
-/// Only the address of each link is kept, all of them are read under one allowance, and the first
+/// Only what is told of each link is kept, all of them are read under one allowance, and the first
 /// address without room ends the reading: ten thousand links may share one action that states a
 /// megabyte.
 fn link_targets(
     open: &Open,
+    shown: &pdf_model::Page,
     areas: &[pdf_model::link::Area],
     room: &StatedText,
 ) -> BTreeMap<ObjectId, crate::LinkTarget> {
     let mut leads = BTreeMap::new();
     let mut sharing = pdf_model::action::Sharing::default();
+    let current = (shown.id).and_then(|page| open.page_indices().get(&page).copied());
     for id in areas.iter().filter_map(|area| area.id) {
         let target = pdf_model::link::of(&open.document, id, &mut sharing)
-            .and_then(|link| link_target(open, link));
+            .and_then(|link| link_target(open, current, link));
         if sharing.ended() {
             room.was_cut();
             break;
@@ -860,9 +862,14 @@ fn link_targets(
     leads
 }
 
-/// Where activating a link goes: the first of its actions that leads anywhere, else its
-/// destination. An address that is empty names nowhere.
-fn link_target(open: &Open, link: pdf_model::link::Link) -> Option<crate::LinkTarget> {
+/// What activating a link does: each of its actions in §12.6.2's order, else its destination. An address
+/// that is empty names nowhere, and an action this program performs nothing of is none. `current` is the
+/// page the link is on, from which §12.6.4.12's named actions count.
+fn link_target(
+    open: &Open,
+    current: Option<usize>,
+    link: pdf_model::link::Link,
+) -> Option<crate::LinkTarget> {
     use crate::LinkTarget;
     use pdf_model::action::{Action, TargetRoot};
 
@@ -871,19 +878,56 @@ fn link_target(open: &Open, link: pdf_model::link::Link) -> Option<crate::LinkTa
             .page_index_with(&open.document, open.page_indices())
             .map(LinkTarget::Page)
     };
-    link.actions
-        .into_iter()
-        .find_map(|action| match action {
-            Action::GoTo(destination) => page(&destination),
-            Action::Uri(uri) if !uri.uri.is_empty() => Some(LinkTarget::Uri(uri.uri)),
-            Action::GoToR(remote) | Action::Launch(remote) => match remote.file {
-                TargetRoot::File(file) if !file.is_empty() => Some(LinkTarget::File(file)),
-                TargetRoot::Url { url, .. } if !url.is_empty() => Some(LinkTarget::File(url)),
-                _ => None,
-            },
-            _ => None,
-        })
-        .or_else(|| page(&link.destination?))
+    let file = |root: TargetRoot| {
+        match root {
+            TargetRoot::File(file) => Some(file),
+            TargetRoot::Url { url, .. } => Some(url),
+            // Nothing is opened there.
+            TargetRoot::ForbiddenUrl(_) => None,
+        }
+        .filter(|file| !file.is_empty())
+    };
+    let stated = |text: String| Some(text).filter(|text| !text.is_empty());
+    let act = |action: Action| match action {
+        Action::GoTo(destination) => page(&destination),
+        Action::Named(named) => named
+            .page_from(current?, open.page_count)
+            .map(LinkTarget::Page),
+        Action::GoToDp(jump) => {
+            let part = open.document.value_of(jump.part);
+            let page = pdf_model::document_part::first_page(&open.document, part.as_dict()?)?;
+            open.page_indices()
+                .get(&page)
+                .copied()
+                .map(LinkTarget::Page)
+        }
+        Action::Uri(uri) => stated(uri.uri).map(LinkTarget::Uri),
+        Action::GoToR(remote) | Action::Launch(remote) => file(remote.file).map(LinkTarget::File),
+        Action::SubmitForm(form) => stated(form.url).map(LinkTarget::Submission),
+        Action::ImportData(import) => stated(import.file).map(LinkTarget::Import),
+        Action::GoToE(embedded) => match embedded.root {
+            Some(root) => file(root).map(|file| LinkTarget::Embedded(Some(file))),
+            None => Some(LinkTarget::Embedded(None)),
+        },
+        Action::Thread(thread) => match thread.file {
+            Some(root) => file(root).map(|file| LinkTarget::Article(Some(file))),
+            None => Some(LinkTarget::Article(None)),
+        },
+        Action::Rendition(rendition) if rendition.script => Some(LinkTarget::Script),
+        // The one refusal that is performed all the same, by the runner a host supplies.
+        Action::Refused(why) if why.starts_with("JavaScript") => Some(LinkTarget::Script),
+        Action::SetOcgState(_)
+        | Action::Hide(_)
+        | Action::ResetForm(_)
+        | Action::Rendition(_)
+        | Action::Movie(_)
+        | Action::Sound(_) => Some(LinkTarget::Here),
+        // How the page is turned, and what this program does not do.
+        Action::Trans(_) | Action::Refused(_) => None,
+    };
+    let is_only_a_place = link.actions.is_empty();
+    LinkTarget::in_turn(link.actions.into_iter().filter_map(act))
+        .or_else(|| page(&link.destination.filter(|_| is_only_a_place)?))
 }
 
 /// The rectangle a quadrilateral lies in, `[x0, y0, x1, y1]` in its own space.

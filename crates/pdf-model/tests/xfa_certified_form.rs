@@ -86,12 +86,26 @@ fn section(bytes: &[u8]) -> usize {
 
 /// A form certified at level 2 whose `/AcroForm` is `form`, its own objects from 10 on.
 fn certified(form: &str, more: &[String]) -> Vec<u8> {
-    let widget = |field: &str| {
-        format!(
-            "<< /Type /Annot /Subtype /Widget /P 3 0 R /Rect [72 700 300 720] /F 4 \
-             /DA (/Helv 10 Tf 0 g) {field} >>"
-        )
-    };
+    certified_with(form, FIELDS, more)
+}
+
+/// The entries of the form's fields: a name, a town and a box, objects 6 to 8.
+const FIELDS: [&str; 3] = [
+    "/FT /Tx /T (form1[0].name[0])",
+    "/FT /Tx /T (form1[0].town[0]) /V (Linz)",
+    "/FT /Btn /T (form1[0].agree[0]) /AS /Off /AP << /N << /1 9 0 R /Off 9 0 R >> >>",
+];
+
+/// A widget of the form's page whose entries besides are `field`.
+fn widget(field: &str) -> String {
+    format!(
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /Rect [72 700 300 720] /F 4 \
+         /DA (/Helv 10 Tf 0 g) {field} >>"
+    )
+}
+
+/// [`certified`] whose objects 6 to 8, the widgets of its page beside the signature's, state `fields`.
+fn certified_with(form: &str, fields: [&str; 3], more: &[String]) -> Vec<u8> {
     let mut objects: Vec<String> = vec![
         format!("<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> /AcroForm {form} >>"),
         "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
@@ -104,9 +118,9 @@ fn certified(form: &str, more: &[String]) -> Vec<u8> {
          /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P 2 /V /1.2 >> >>] >>"
             .to_owned(),
         widget("/FT /Sig /T (Signature1) /V 4 0 R"),
-        widget("/FT /Tx /T (form1[0].name[0])"),
-        widget("/FT /Tx /T (form1[0].town[0]) /V (Linz)"),
-        widget("/FT /Btn /T (form1[0].agree[0]) /AS /Off /AP << /N << /1 9 0 R /Off 9 0 R >> >>"),
+        widget(fields[0]),
+        widget(fields[1]),
+        widget(fields[2]),
         "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 0 >>\nstream\n\nendstream"
             .to_owned(),
     ];
@@ -385,4 +399,378 @@ fn a_form_signed_with_data_in_it_is_still_reported() {
     let more = [stream(BEGIN), stream(TEMPLATE), stream(END), stream(data)];
     let entered = [("form1[0].name[0]", Entered::Text("Ada".to_owned()))];
     assert_is_reported(&filled(certified(form, &more), &entered), "data that stood");
+}
+
+/// The form of [`FIELDS`]' shape most of the tests below use: its packets in an array of the form's, which
+/// is in the catalog, and `fields` as its `/Fields`.
+fn form_of(fields: &str) -> String {
+    format!(
+        "<< /Fields [{fields}] /SigFlags 3 \
+         /XFA [(preamble) 10 0 R (template) 11 0 R (postamble) 12 0 R] >>"
+    )
+}
+
+/// The packets of [`form_of`]'s form, `template` among them, and `more` from object 13 on.
+fn packets_and(template: &str, more: &[&str]) -> Vec<String> {
+    let mut objects = vec![stream(BEGIN), stream(template), stream(END)];
+    objects.extend(more.iter().map(|&object| object.to_owned()));
+    objects
+}
+
+/// `bytes` with an update of `objects` after it.
+fn updated(bytes: &[u8], objects: &[(u32, String)]) -> Vec<u8> {
+    let mut bytes = bytes.to_vec();
+    let prev = section(&bytes);
+    append(&mut bytes, objects, 80, Some(prev));
+    bytes
+}
+
+/// The number and the text of the data in `bytes`.
+fn data_in(bytes: &[u8]) -> (u32, String) {
+    data_of(&Document::open(bytes.to_vec()).expect("it opens"))
+}
+
+/// The text of a field that a person fills in.
+fn typed(name: &str, text: &str) -> (String, Entered) {
+    (
+        format!("form1[0].{name}[0]"),
+        Entered::Text(text.to_owned()),
+    )
+}
+
+/// [`filled`] with texts typed.
+fn filled_with(bytes: Vec<u8>, values: &[(&str, &str)]) -> Vec<u8> {
+    let typed: Vec<_> = values
+        .iter()
+        .map(|(name, text)| typed(name, text))
+        .collect();
+    let typed: Vec<_> = typed
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect();
+    filled(bytes, &typed)
+}
+
+/// Values come from the fields the form leads to (Table 224's `/Fields`, Table 226's `/Kids`) and from no
+/// other object: one that nothing names is outside the document, and says nothing for the data either.
+#[test]
+fn a_value_that_only_a_stray_object_states_is_reported_in_the_data() {
+    for (shape, form, more) in blank_forms() {
+        let honest = filled_with(certified(&form, &more), &[("name", "Ada")]);
+        let (data, text) = data_in(&honest);
+        let stray =
+            |name: &str, value: &str| (60, format!("<< /T (form1[0].{name}[0]) /V ({value}) >>"));
+        // Beside the data of the form's own fields it is what it is beside any update.
+        assert_is_filling_in(&updated(&honest, &[stray("town", "9")]), shape);
+        for (name, value, from, to) in [
+            ("town", "1000000", "Linz", "1000000"),
+            ("name", "Eve", "Ada", "Eve"),
+            ("kept", "paid", "unseen", "paid"),
+        ] {
+            let other = (data, stream(&text.replacen(from, to, 1)));
+            let case = format!("{shape}: a stray {name}");
+            assert_is_reported(
+                &updated(&honest, &[stray(name, value), other.clone()]),
+                &case,
+            );
+            let typed = (
+                60,
+                format!("<< /FT /Tx /T (form1[0].{name}[0]) /V ({value}) >>"),
+            );
+            assert_is_reported(
+                &updated(&honest, &[typed, other]),
+                &format!("{case}, with a type"),
+            );
+        }
+    }
+}
+
+/// §12.7.4.2: "actual field dictionaries with the same fully qualified field name shall have the same
+/// field type ( FT ), value ( V ), and default value ( DV )". Where two have not, neither says what the
+/// data should.
+#[test]
+fn two_fields_of_one_name_say_what_the_data_say_only_together() {
+    let town = widget(FIELDS[1]);
+    let bytes = certified(
+        &form_of("5 0 R 6 0 R 7 0 R 8 0 R 13 0 R"),
+        &packets_and(TEMPLATE, &[&town]),
+    );
+    let both = filled_with(bytes, &[("town", "Graz")]);
+    assert_is_filling_in(&both, "both");
+    for number in [7, 13] {
+        let one = updated(&both, &[(number, town.clone())]);
+        assert_is_reported(&one, &format!("not object {number}"));
+    }
+}
+
+/// A field on a page that the form does not lead to is none of the form's, and its value is in doubt
+/// whether the data say it or not.
+#[test]
+fn a_field_the_form_does_not_lead_to_gives_the_data_nothing() {
+    let bytes = certified(&form_of("5 0 R 6 0 R 8 0 R"), &packets_and(TEMPLATE, &[]));
+    let named = filled_with(bytes.clone(), &[("name", "Ada")]);
+    assert_is_filling_in(&named, "the field beside it");
+    let town = "/FT /Tx /T (form1[0].town[0]) /V (1000000)";
+    let alone = updated(&named, &[(7, widget(town))]);
+    assert_is_reported(&alone, "a value the data leave out");
+    let (data, text) = data_in(&named);
+    let said = (data, stream(&text.replacen("Linz", "1000000", 1)));
+    assert_is_reported(&updated(&alone, &[said]), "a value the data say");
+    // Nor does one that an update takes out of the form.
+    let whole = "5 0 R 6 0 R 7 0 R 8 0 R";
+    let mut more = packets_and(TEMPLATE, &[]);
+    more.push(form_of(whole));
+    let filled = filled_with(certified("13 0 R", &more), &[("town", "Graz")]);
+    assert_is_filling_in(&filled, "in the form");
+    let form = Document::open(filled.clone()).expect("it opens");
+    let form = form.get(ObjectId::new(13, 0));
+    let packets = form
+        .as_dict()
+        .and_then(|form| form.get("XFA")?.as_array().map(<[Object]>::to_vec));
+    let data = packets.expect("packets")[5]
+        .as_reference()
+        .expect("the data")
+        .number;
+    let out = form_of("5 0 R 6 0 R 8 0 R")
+        .replace("(postamble)", &format!("(datasets) {data} 0 R (postamble)"));
+    assert_is_reported(&updated(&filled, &[(13, out)]), "taken out of the form");
+}
+
+/// Table 226, of `/Parent`: "Required if this field is the child of another in the field hierarchy", and
+/// the name is made of the parent's (§12.7.4.2). A kid that names none, or another, has no one name.
+#[test]
+fn a_kid_that_does_not_name_its_parent_gives_the_data_nothing() {
+    let parent = "<< /T (form1[0]) /Kids [6 0 R 7 0 R] >>";
+    let other = "<< /T (form1[0]) /Kids [] >>";
+    let form = form_of("5 0 R 13 0 R 14 0 R");
+    let of = |above: &str| {
+        let name = format!("/FT /Tx /T (name[0]) {above}");
+        let fields = [
+            name.as_str(),
+            "/FT /Tx /T (town[0]) /V (Linz) /Parent 13 0 R",
+            "/Parent 14 0 R",
+        ];
+        let bytes = certified_with(&form, fields, &packets_and(TEMPLATE, &[parent, other]));
+        filled_with(bytes, &[("name", "Ada")])
+    };
+    assert_is_filling_in(&of("/Parent 13 0 R"), "its parent");
+    assert_is_reported(&of(""), "none");
+    assert_is_reported(&of("/Parent 14 0 R"), "another");
+}
+
+/// Table 226's `/V` is inheritable, so a value written on a field that has others below it is the value of
+/// each that states none, and the data say it for each.
+#[test]
+fn an_inherited_value_is_that_of_every_field_that_takes_it() {
+    let above =
+        |value: &str| format!("<< /FT /Tx /T (form1[0]) /V ({value}) /Kids [6 0 R 7 0 R] >>");
+    let bytes = certified_with(
+        &form_of("5 0 R 13 0 R 8 0 R"),
+        [
+            "/T (name[0]) /Parent 13 0 R",
+            "/T (town[0]) /Parent 13 0 R",
+            FIELDS[2],
+        ],
+        &packets_and(TEMPLATE, &[&above("Linz")]),
+    );
+    let blank = || {
+        certified(
+            &form_of("5 0 R 6 0 R 7 0 R 8 0 R"),
+            &packets_and(TEMPLATE, &[]),
+        )
+    };
+    let with_the_data_of = |values: &[(&str, &str)]| {
+        let (_, text) = data_in(&filled_with(blank(), values));
+        let form =
+            form_of("5 0 R 13 0 R 8 0 R").replace("(postamble)", "(datasets) 50 0 R (postamble)");
+        let catalog = format!(
+            "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> /AcroForm {form} >>"
+        );
+        updated(
+            &bytes,
+            &[(1, catalog), (13, above("Eve")), (50, stream(&text))],
+        )
+    };
+    assert_is_filling_in(
+        &with_the_data_of(&[("name", "Eve"), ("town", "Eve")]),
+        "both",
+    );
+    assert_is_reported(&with_the_data_of(&[("name", "Eve")]), "the first");
+    assert_is_reported(&with_the_data_of(&[("town", "Eve")]), "the second");
+}
+
+/// A widget that states a value of its own shows another than its field has, and nothing says which of the
+/// two the data are to say.
+#[test]
+fn a_widget_with_a_value_of_its_own_is_reported_beside_the_data() {
+    let bytes = certified_with(
+        &form_of("5 0 R 6 0 R 13 0 R"),
+        [FIELDS[0], "/Parent 13 0 R", "/Parent 13 0 R"],
+        &packets_and(
+            TEMPLATE,
+            &["<< /FT /Tx /T (form1[0].town[0]) /V (Linz) /Kids [7 0 R 8 0 R] >>"],
+        ),
+    );
+    let honest = filled_with(bytes, &[("name", "Ada"), ("town", "Graz")]);
+    assert_is_filling_in(&honest, "a field of two widgets");
+    let own = updated(&honest, &[(8, widget("/Parent 13 0 R /V (1000000)"))]);
+    assert_is_reported(&own, "a value on the second widget");
+}
+
+/// Two XFA fields may be bound to one data value (XFA 3.3 pages 176 and 200), and an XFA reader then shows
+/// what it says in both: it is what the PDF fields say only where they say the same. Here `town` is bound to
+/// the value `name` makes, which this program's save finds no place for in data that have none yet.
+#[test]
+fn two_fields_with_one_data_value_say_the_same_or_are_reported() {
+    let template = TEMPLATE.replacen(
+        "<field name=\"town\">",
+        "<field name=\"town\"><bind match=\"dataRef\" ref=\"$record.name\"/>",
+        1,
+    );
+    assert_ne!(template, TEMPLATE);
+    let bytes = certified(
+        &form_of("5 0 R 6 0 R 7 0 R 8 0 R"),
+        &packets_and(&template, &[]),
+    );
+    let saved = |values: &[(&str, &str)]| {
+        let document = Document::open(bytes.clone()).expect("the form opens");
+        let mut view = ViewState::of(&document);
+        for (name, text) in values {
+            let (field, value) = typed(name, text);
+            assert!(view.set_field(&document, &field, &value) > 0, "{field}");
+        }
+        view.save(&document).expect("the form saves").bytes
+    };
+    let same = saved(&[("name", "Ada"), ("town", "Ada")]);
+    assert!(data_in(&same).1.contains("<name>Ada</name>"));
+    assert_is_filling_in(&same, "the same in both");
+    assert_is_reported(&saved(&[("name", "Ada")]), "one of them");
+    let two = saved(&[("name", "Ada"), ("town", "Eve")]);
+    assert_is_reported(&two, "another in each");
+}
+
+/// Table 230's `/Opt` has "one entry for each widget annotation in the Kids array", so what a button's
+/// value exports is that of the widget that has its state. A state given to another widget would have the
+/// data say the other answer.
+#[test]
+fn a_button_exports_what_its_own_widget_stands_for() {
+    let template = TEMPLATE.replacen(
+        "<field name=\"agree\"><ui><checkButton/></ui><items><text>1</text><text>0</text></items></field>",
+        "<exclGroup name=\"agree\"><field name=\"a\"><ui><checkButton/></ui><items><text>yes</text></items>\
+         </field><field name=\"b\"><ui><checkButton/></ui><items><text>no</text></items></field></exclGroup>",
+        1,
+    );
+    let button = |states: &[&str], shown: &str| {
+        let states: String = states
+            .iter()
+            .map(|state| format!("/{state} 9 0 R "))
+            .collect();
+        format!("/Parent 13 0 R /AS /{shown} /AP << /N << {states}/Off 9 0 R >> >>")
+    };
+    // The widgets in the array in one order and in the other: its order is what counts.
+    for (kids, yes, no) in [("7 0 R 8 0 R", 7, 8), ("8 0 R 7 0 R", 8, 7)] {
+        let radio = |value: &str| {
+            format!(
+                "<< /FT /Btn /Ff 49152 /T (form1[0].agree[0]) /Opt [(yes) (no)] /Kids [{kids}] {value} >>"
+            )
+        };
+        let (is_yes, is_no) = (button(&["0"], "Off"), button(&["1"], "Off"));
+        let fields = if yes == 7 {
+            [FIELDS[0], is_yes.as_str(), is_no.as_str()]
+        } else {
+            [FIELDS[0], is_no.as_str(), is_yes.as_str()]
+        };
+        let bytes = certified_with(
+            &form_of("5 0 R 6 0 R 13 0 R"),
+            fields,
+            &packets_and(&template, &[&radio("")]),
+        );
+        let honest = filled_with(bytes, &[("agree", "1")]);
+        let (data, text) = data_in(&honest);
+        assert!(text.contains("<agree>no</agree>"), "{text}");
+        assert_is_filling_in(&honest, kids);
+        let other = updated(
+            &honest,
+            &[
+                (yes, widget(&button(&["0", "1"], "Off"))),
+                (no, widget(&button(&["1"], "1"))),
+                (data, stream(&text.replacen("no</agree>", "yes</agree>", 1))),
+            ],
+        );
+        assert_is_reported(&other, &format!("{kids}: the state at another widget"));
+    }
+}
+
+/// A value of a kind the data cannot say (§12.7.5.3's text stream, a name in a text field) is not passed
+/// over in silence.
+#[test]
+fn a_value_the_data_cannot_say_is_reported_beside_them() {
+    let bytes = certified(
+        &form_of("5 0 R 6 0 R 7 0 R 8 0 R"),
+        &packets_and(TEMPLATE, &[]),
+    );
+    let honest = filled_with(bytes, &[("name", "Ada")]);
+    for (case, value) in [("a stream", "61 0 R"), ("a name", "/1000000")] {
+        let town = format!("/FT /Tx /T (form1[0].town[0]) /V {value}");
+        let objects = [(7, widget(&town)), (61, stream("1000000"))];
+        assert_is_reported(&updated(&honest, &objects), case);
+    }
+}
+
+/// A value kept in an object stream (§7.5.7) is the field's as one written in it is.
+#[test]
+fn a_value_in_an_object_stream_is_the_fields() {
+    let bytes = certified(
+        &form_of("5 0 R 6 0 R 7 0 R 8 0 R"),
+        &packets_and(TEMPLATE, &[]),
+    );
+    let honest = filled_with(bytes, &[("name", "Ada")]);
+    let (data, text) = data_in(&honest);
+    // The town moves into object 62 and its value into 61, both members of the object stream 60.
+    let with = |said: &str| {
+        let mut bytes = honest.clone();
+        let prev = section(&bytes);
+        let first = "61 0 7 10 ";
+        let town = widget("/FT /Tx /T (form1[0].town[0]) /V 61 0 R");
+        let held = format!("{first}(1000000) {town}");
+        let packed = format!(
+            "<< /Type /ObjStm /N 2 /First {} /Length {} >>\nstream\n{held}\nendstream",
+            first.len(),
+            held.len()
+        );
+        let mut entries: Vec<(u32, [u32; 3])> = vec![(7, [2, 60, 1]), (61, [2, 60, 0])];
+        for (number, body) in [
+            (60, packed),
+            (data, stream(&text.replacen("Linz", said, 1))),
+        ] {
+            let at = u32::try_from(bytes.len()).expect("a small file");
+            entries.push((number, [1, at, 0]));
+            bytes.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let at = bytes.len();
+        entries.push((63, [1, u32::try_from(at).expect("a small file"), 0]));
+        entries.sort_unstable();
+        let index: String = entries
+            .iter()
+            .map(|(number, _)| format!("{number} 1 "))
+            .collect();
+        let table: String = entries
+            .iter()
+            .map(|(_, [kind, place, member])| format!("{kind:02X}{place:08X}{member:02X}"))
+            .collect();
+        let table = format!("{table}>");
+        bytes.extend_from_slice(
+            format!(
+                "63 0 obj\n<< /Type /XRef /Size 80 /Root 1 0 R /Prev {prev} /W [1 4 1] /Index [{index}] \
+                 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{table}\nendstream\nendobj\n\
+                 startxref\n{at}\n%%EOF\n",
+                table.len()
+            )
+            .as_bytes(),
+        );
+        bytes
+    };
+    assert_is_filling_in(&with("1000000"), "the value the field has");
+    assert_is_reported(&with("Linz"), "the value it had");
+    assert_is_reported(&with("9"), "another");
 }

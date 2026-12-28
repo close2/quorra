@@ -738,20 +738,46 @@ mod tests {
         );
     }
 
-    /// A line read from right to left goes back at every run, so a small raised run that ends where
-    /// the last one began is a mark of that line, whatever the script: a footnote mark after a word,
-    /// and the next word on the baseline again. A small run that goes back further, or stands under
-    /// the last one, is a line of its own still (ADR 10603).
+    /// A line read from right to left goes back at every run, so beside its letters a small raised run
+    /// that ends where the last one began is a mark of that line: a footnote mark after a word, and the
+    /// next word on the baseline again. A small run that goes back further, or stands under the last
+    /// one, is a line of its own still, and so is one beside letters read from the left (ADR 10603).
+    /// The font's `a` and `b` are the letters alef and bet.
     #[test]
     fn a_raised_mark_at_the_far_side_of_a_word_is_on_its_line() {
-        let line = "BT /F1 12 Tf 1 0 0 1 200 100 Tm (word) Tj /F1 7 Tf 1 0 0 1 195 104.5 Tm (1) Tj \
-                    /F1 12 Tf 1 0 0 1 160 100 Tm (next) Tj ET";
-        assert!(!readback(line).contains('\n'), "{:?}", readback(line));
-        for under in ["120", "200"] {
-            let page = format!(
-                "BT /F1 12 Tf 1 0 0 1 200 100 Tm (word) Tj /F1 7 Tf 1 0 0 1 {under} 95.5 Tm (1) Tj ET"
-            );
-            assert_eq!(readback(&page), "word\n1", "at {under}");
+        let hebrew = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding \
+                      << /Type /Encoding /Differences [97 /afii57664 /afii57665] >> >>";
+        let read = |content: &str| {
+            let resources = "<< /Font << /F1 5 0 R /F2 6 0 R >> >>";
+            let fonts = [HELVETICA.to_owned(), hebrew.to_owned()];
+            interpretation_of(resources, &fonts, content).text
+        };
+        let line = read(
+            "BT /F2 12 Tf 1 0 0 1 200 100 Tm (abba) Tj /F1 7 Tf 1 0 0 1 195 104.5 Tm (1) Tj \
+             /F2 12 Tf 1 0 0 1 160 100 Tm (ab) Tj ET",
+        );
+        assert!(line.contains('\u{5D0}') && !line.contains('\n'), "{line:?}");
+        for (x, y) in [("120", "104.5"), ("200", "95.5"), ("195", "95.5")] {
+            let page = read(&format!(
+                "BT /F2 12 Tf 1 0 0 1 200 100 Tm (ab) Tj /F1 7 Tf 1 0 0 1 {x} {y} Tm (1) Tj ET"
+            ));
+            assert_eq!(page, "\u{5D0}\u{5D1}\n1", "at {x} {y}");
         }
+        let from_the_left = read(
+            "BT /F1 12 Tf 1 0 0 1 200 100 Tm (word) Tj /F1 7 Tf 1 0 0 1 195 104.5 Tm (1) Tj ET",
+        );
+        assert_eq!(from_the_left, "word\n1");
+    }
+
+    /// A small line close under a title may end where the title's last run began, and is a line of its
+    /// own there too (ADRs 9608, 10603).
+    #[test]
+    fn a_small_line_that_ends_under_a_titles_start_is_a_line_of_its_own() {
+        assert_eq!(
+            readback(
+                "BT /F1 20 Tf 1 0 0 1 200 100 Tm (Title) Tj /F1 8 Tf 1 0 0 1 195 90.5 Tm (1) Tj ET",
+            ),
+            "Title\n1"
+        );
     }
 }

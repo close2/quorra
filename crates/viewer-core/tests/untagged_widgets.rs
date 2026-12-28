@@ -17,7 +17,7 @@
     reason = "a test asserts; a failed assertion is the point"
 )]
 
-use viewer_core::{Answer, Command, DocumentId, PageStructure, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, LinkTarget, PageStructure, Query, Viewer};
 
 /// The document under test.
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -194,51 +194,164 @@ fn an_untagged_pages_links_and_notes_are_answered_by_name() {
     );
     assert_eq!(
         link.link_target,
-        Some(viewer_core::LinkTarget::Uri(
-            "https://example.org/terms".to_owned()
-        )),
+        Some(LinkTarget::Uri("https://example.org/terms".to_owned())),
         "and where it leads is known before it lands"
     );
 }
 
-/// §12.5.6.5's link leads to a page of this document, an address or another file, and each is said
-/// beside the link before it is followed: Table 176's `/Dest` and the first action of `/A` that
-/// goes anywhere, §12.6.2's `/Next` chain included. A link that resets a form leads nowhere.
-#[test]
-fn a_link_says_where_it_leads() {
-    let link = |rest: &str| {
-        format!("<< /Type /Annot /Subtype /Link /Rect [10 10 40 40] /Contents (Here) {rest} >>")
-    };
-    let page = answered(assembled(&[
+/// A page of the links whose entries are `links`, from object 7 on, before another page; and what each
+/// does.
+fn links_do(links: &[&str]) -> Vec<Option<LinkTarget>> {
+    use std::fmt::Write as _;
+    let named = links
+        .iter()
+        .zip(7..)
+        .fold(String::new(), |mut out, (_, number)| {
+            let _ = write!(out, "{number} 0 R ");
+            out
+        });
+    let page = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{named}] >>");
+    let links: Vec<String> = links
+        .iter()
+        .map(|rest| {
+            format!("<< /Type /Annot /Subtype /Link /Rect [10 10 40 40] /Contents (Here) {rest} >>")
+        })
+        .collect();
+    let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] \
-         /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R] >>",
+        page.as_str(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
-        &link("/Dest [4 0 R /Fit]"),
-        &link("/A << /S /GoTo /D [4 0 R /Fit] >>"),
-        &link("/A << /S /ResetForm /Next << /S /URI /URI (https://example.org/a\\033b) >> >>"),
-        &link("/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>"),
-        &link("/A << /S /ResetForm >>"),
-        &link("/A << /S /URI /URI () >>"),
-    ]));
-    let leads: Vec<_> = page
+        "<< /S /URI /URI (https://example.org) >>",
+        "<< >>",
+    ];
+    objects.extend(links.iter().map(String::as_str));
+    answered(assembled(&objects))
         .widgets
-        .iter()
+        .into_iter()
+        .map(|node| node.link_target)
+        .collect()
+}
+
+/// §12.5.6.5's link leads to a page of this document, an address or another file, and each is said
+/// beside the link before it is followed: Table 176's `/Dest`, or what `/A` does. An address that is
+/// empty leads nowhere.
+#[test]
+fn a_link_says_where_it_leads() {
+    assert_eq!(
+        links_do(&[
+            "/Dest [4 0 R /Fit]",
+            "/A << /S /GoTo /D [4 0 R /Fit] >>",
+            "/A << /S /Named /N /NextPage >>",
+            "/A << /S /URI /URI (https://example.org/a\\033b) >>",
+            "/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>",
+            "/A << /S /URI /URI () >>",
+        ]),
+        [
+            Some(LinkTarget::Page(1)),
+            Some(LinkTarget::Page(1)),
+            Some(LinkTarget::Page(1)),
+            Some(LinkTarget::Uri("https://example.org/a\u{1b}b".to_owned())),
+            Some(LinkTarget::File("other.pdf".to_owned())),
+            None,
+        ]
+    );
+}
+
+/// A link that sends the form's data (§12.7.6.2), runs a script (§12.6.4.17), or opens an embedded file
+/// (§12.6.4.4) or an article of another file (§12.6.4.7) says so, and one that acts in this document alone
+/// is told from one that does nothing.
+#[test]
+fn a_link_says_what_it_does_besides_leading_somewhere() {
+    let file = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        links_do(&[
+            "/A << /S /SubmitForm /F (https://example.org/take) >>",
+            "/A << /S /ImportData /F (values.fdf) >>",
+            "/A << /S /JavaScript /JS (app.alert\\(1\\)) >>",
+            "/A << /S /GoToE /D [0 /Fit] /T << /R /C /N (inner.pdf) >> >>",
+            "/A << /S /GoToE /D [0 /Fit] /F (outer.pdf) /T << /R /C /N (inner.pdf) >> >>",
+            "/A << /S /Thread /F (news.pdf) /D 0 >>",
+            "/A << /S /Thread /D 0 >>",
+            "/A << /S /ResetForm >>",
+        ]),
+        [
+            Some(LinkTarget::Submission(
+                "https://example.org/take".to_owned()
+            )),
+            Some(LinkTarget::Import("values.fdf".to_owned())),
+            Some(LinkTarget::Script),
+            Some(LinkTarget::Embedded(None)),
+            Some(LinkTarget::Embedded(file("outer.pdf"))),
+            Some(LinkTarget::Article(file("news.pdf"))),
+            Some(LinkTarget::Article(None)),
+            Some(LinkTarget::Here),
+        ]
+    );
+}
+
+/// §12.6.2: `/Next` is "[t]he next action or sequence of actions that shall be performed after the action
+/// represented by this dictionary", so what a link does is all of them, in their order.
+#[test]
+fn a_link_that_does_more_than_its_first_action_says_so() {
+    let address = || LinkTarget::Uri("https://example.org".to_owned());
+    let chain = |action: &str, times: usize| {
+        let chain: String = (0..times)
+            .map(|at| format!("<< /S /URI /URI (https://example.org/{at}) >> "))
+            .collect();
+        format!("/A << {action} /Next [{chain}] >>")
+    };
+    let long = chain("/S /GoTo /D [4 0 R /Fit]", 20);
+    let told = links_do(&[
+        "/A << /S /GoTo /D [4 0 R /Fit] /Next 5 0 R >>",
+        "/A << /S /ResetForm /Next [5 0 R << /S /JavaScript /JS (1) >>] >>",
+        "/A << /S /GoTo /D [4 0 R /Fit] /Next << /S /GoTo /D [4 0 R /Fit] >> >>",
+        &long,
+    ]);
+    assert_eq!(
+        told[..3],
+        [
+            Some(LinkTarget::InTurn(vec![LinkTarget::Page(1), address()])),
+            Some(LinkTarget::InTurn(vec![
+                LinkTarget::Here,
+                address(),
+                LinkTarget::Script
+            ])),
+            Some(LinkTarget::Page(1)),
+        ]
+    );
+    let acts = told[3].as_ref().map(LinkTarget::acts).unwrap_or_default();
+    assert_eq!(acts.len(), LinkTarget::MOST_TOLD + 1);
+    assert_eq!(acts.first(), Some(&LinkTarget::Page(1)));
+    assert_eq!(
+        acts.last(),
+        Some(&LinkTarget::More),
+        "that there are more is told"
+    );
+}
+
+/// The same of a tagged page, whose `Link` element names the annotation by Table 358's object reference
+/// (§14.7.5.3): the target is the element's.
+#[test]
+fn a_tagged_pages_link_element_says_where_it_leads() {
+    let page = answered(assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 5 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] /StructParents 0 >>",
+        "<< /Type /Annot /Subtype /Link /Rect [10 10 40 40] /Contents (Here) /StructParent 1 \
+         /A << /S /URI /URI (https://example.org/terms) >> >>",
+        "<< /Type /StructTreeRoot /K 6 0 R /ParentTree << /Nums [0 [] 1 6 0 R] >> >>",
+        "<< /Type /StructElem /S /Link /P 5 0 R /Pg 3 0 R /K << /Type /OBJR /Obj 4 0 R >> >>",
+    ]));
+    let links: Vec<_> = (page.nodes.iter())
+        .filter(|node| node.role == "Link")
         .map(|node| node.link_target.clone())
         .collect();
     assert_eq!(
-        leads,
-        [
-            Some(viewer_core::LinkTarget::Page(1)),
-            Some(viewer_core::LinkTarget::Page(1)),
-            Some(viewer_core::LinkTarget::Uri(
-                "https://example.org/a\u{1b}b".to_owned()
-            )),
-            Some(viewer_core::LinkTarget::File("other.pdf".to_owned())),
-            None,
-            None,
-        ]
+        links,
+        [Some(LinkTarget::Uri(
+            "https://example.org/terms".to_owned()
+        ))]
     );
 }
 
@@ -272,7 +385,7 @@ fn ten_thousand_links_over_one_megabyte_hold_a_bounded_number_of_its_bytes() {
         .widgets
         .iter()
         .filter_map(|node| match &node.link_target {
-            Some(viewer_core::LinkTarget::Uri(uri)) => Some(uri.len()),
+            Some(LinkTarget::Uri(uri)) => Some(uri.len()),
             _ => None,
         })
         .sum();
