@@ -38,6 +38,13 @@ pub(super) struct Worker {
     pub(super) package: &'static str,
 }
 
+/// `pdf-sandbox-worker`, which decodes a page's `JPXDecode` and `JBIG2Decode` pictures confined.
+pub(super) const SANDBOX: Worker = Worker {
+    program: "pdf-sandbox-worker",
+    variable: "PDF_SANDBOX_WORKER",
+    package: "pdf-sandbox",
+};
+
 /// `pdf-media-worker`, which decodes every sound and every clip a window plays (RFC 0015).
 pub(super) const MEDIA: Worker = Worker {
     program: "pdf-media-worker",
