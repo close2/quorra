@@ -4,19 +4,43 @@
 //! `window.cpp`, so the window is built for real and `window_checks` reports what it found there.
 
 use super::{committed, opened, opened_with_scripts, written};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::OnceLock;
+use std::sync::mpsc::{Sender, channel};
 
-/// Held while a test builds a real window. Each bridge call constructs its own `QApplication`,
-/// and Qt admits one per process: two of this module's tests on the harness's parallel threads
-/// construct two at once and deadlock; one after the other they finish in half a second.
-static ONE_APPLICATION_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// The window lock, taken whole even after a test that held it failed: the lock guards no data,
-/// only the order, so a poisoned guard is as good as a clean one.
-fn one_application_at_a_time() -> MutexGuard<'static, ()> {
-    ONE_APPLICATION_AT_A_TIME
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+/// Runs `work`, which builds a real window, on the one thread of this process that Qt is used on, and
+/// answers with what it found.
+///
+/// Qt holds the first thread that uses it for the main one for as long as the process runs, and hands an
+/// event to the application's own filters only there. The harness gives each test a thread of its own, so
+/// under `cargo test` every window after the first would stand on a thread whose filters are never asked. The
+/// program cannot come to that: [`crate::run`] is its only call into Qt, made from `main`.
+///
+/// One thread is also one window at a time, and Qt admits one `QApplication` in a process. `work` opens
+/// its own host, which stays on the thread it was made on.
+fn on_the_window_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    type Work = Box<dyn FnOnce() + Send>;
+    static WINDOWS: OnceLock<Sender<Work>> = OnceLock::new();
+    let windows = WINDOWS.get_or_init(|| {
+        let (sender, asked) = channel::<Work>();
+        std::thread::Builder::new()
+            .name("windows".to_owned())
+            .spawn(move || asked.into_iter().for_each(|work| work()))
+            .expect("a thread for the windows");
+        sender
+    });
+    let (answer, answered) = channel();
+    windows
+        .send(Box::new(move || {
+            // Carried to the test that asked: the thread stays for the others.
+            let found = catch_unwind(AssertUnwindSafe(work));
+            answer.send(found).expect("the test waits for its answer");
+        }))
+        .expect("the windows' thread runs as long as the process");
+    match answered.recv().expect("every work is answered") {
+        Ok(found) => found,
+        Err(panic) => resume_unwind(panic),
+    }
 }
 
 /// 2392-Q01, Q02, Q05, Q11 and Q12, each a sentence when it fails: a field destroyed while its
@@ -31,14 +55,14 @@ fn the_window_holds_no_dead_field_and_reads_no_document_as_markup() {
     let document = committed()
         .canonicalize()
         .expect("the committed document exists");
-    let host = opened(&document);
-    let _window = one_application_at_a_time();
-    let failed = crate::bridge::ffi::window_checks(
-        Box::new(host),
-        document
-            .to_str()
-            .expect("the committed document's path is UTF-8"),
-    );
+    let failed = on_the_window_thread(move || {
+        crate::bridge::ffi::window_checks(
+            Box::new(opened(&document)),
+            document
+                .to_str()
+                .expect("the committed document's path is UTF-8"),
+        )
+    });
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
@@ -117,11 +141,10 @@ fn a_control_shows_what_its_field_holds_and_commits_when_it_is_left() {
 fn checked_over(name: &str, document: &[u8]) -> Vec<String> {
     let path = std::env::temp_dir().join(format!("quorra-qt-{name}-{}.pdf", std::process::id()));
     std::fs::write(&path, document).expect("the document is written");
-    let host = opened_with_scripts(&path);
-    let failed = {
-        let _window = one_application_at_a_time();
-        crate::bridge::ffi::form_checks(Box::new(host))
-    };
+    let opening = path.clone();
+    let failed = on_the_window_thread(move || {
+        crate::bridge::ffi::form_checks(Box::new(opened_with_scripts(&opening)))
+    });
     std::fs::remove_file(&path).expect("the document is removed");
     failed
 }
@@ -145,16 +168,15 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
         ]),
     )
     .expect("the document is written");
-    let host = opened(&path);
-    std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
-    assert!(
-        !host.chrome().menu_bar,
-        "the document's flag reaches the window"
-    );
-    let shown = {
-        let _window = one_application_at_a_time();
+    let shown = on_the_window_thread(move || {
+        let host = opened(&path);
+        assert!(
+            !host.chrome().menu_bar,
+            "the document's flag reaches the window"
+        );
         crate::bridge::ffi::menu_bar_shown(Box::new(host))
-    };
+    });
+    std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
     let commands = viewer_host::menu::Heading::ALL.len();
     assert!(

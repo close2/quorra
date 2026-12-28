@@ -6,6 +6,7 @@
 //! raced (ADR 2437).
 
 use super::Window;
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use viewer_core::{Answer, Command, PageTarget, Query};
 use viewer_host::native_window::NativeWindow as _;
@@ -190,12 +191,42 @@ fn a_scroll_reads_the_page_it_moves_toward_without_an_idle_loop() {
     std::fs::remove_file(&path).ok();
 }
 
+/// Asks `there` of the window every millisecond until it answers yes.
+fn until(window: &mut Window, what: &str, there: impl Fn(&mut Window) -> bool) {
+    for _ in 0..10_000 {
+        if there(window) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("{what}: it never came");
+}
+
+/// Lets in the read a turn handed out, a first look, and holds what is read after it.
+fn take_the_look(window: &mut Window) {
+    until(window, "the look was read", |window| {
+        window
+            .state
+            .turning
+            .as_ref()
+            .is_some_and(viewer_host::loading::Turning::ended)
+    });
+    let mut queue = VecDeque::new();
+    window.take_the_turn(&mut queue);
+    window.drain(queue);
+}
+
 /// A page with a slow JPEG 2000 picture goes up at its first look, and a caller that only ticks the
 /// window has the page itself after it, at the launch and at a turn alike
 /// (`viewer_core::Viewer::takes_a_first_look`, ADR 10665).
+///
+/// The page's own read is held out by the test until the look has been seen. Unheld, a read that is
+/// ready comes in within the same call as the look and the page goes up whole at once, which is what a
+/// reader should have.
 #[test]
 fn a_first_look_is_followed_by_the_page_itself_and_no_word_of_the_caller() {
     use levelled_pictures::{RGB, file, image, slow, stream};
+    super::worker_programs::require(&super::worker_programs::SANDBOX);
     let page = |picture: u32| {
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 5 0 R \
@@ -217,26 +248,33 @@ fn a_first_look_is_followed_by_the_page_itself_and_no_word_of_the_caller() {
     std::fs::write(&path, bytes).expect("fixture");
     let mut window =
         Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    window.holding = true;
     window.resize(400, 400, 1.0).expect("resize");
+    until(&mut window, "the opening ended", |window| {
+        window.tick();
+        window.state.awaiting.is_none()
+    });
     for page in 0..2 {
         if page > 0 {
             window.dispatch(Command::GoTo(PageTarget::Next));
+            take_the_look(&mut window);
         }
-        let mut coarse = window.state.viewer.shows_a_first_look();
-        for _ in 0..10_000 {
-            if window.interval().is_none() {
-                break;
-            }
-            window.tick();
-            coarse |= window.state.viewer.shows_a_first_look();
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(coarse, "page {page} was first shown coarse");
+        assert!(
+            window.state.viewer.shows_a_first_look(),
+            "page {page} was first shown coarse"
+        );
+        assert!(
+            window.state.turning.is_some(),
+            "and page {page}'s own read is out"
+        );
+        window.holding = false;
+        rest(&mut window);
         assert!(
             !window.state.viewer.awaits_a_read() && !window.state.viewer.shows_a_first_look(),
             "page {page} stands as it is"
         );
         assert_eq!(framed(&window), [page]);
+        window.holding = true;
     }
     std::fs::remove_file(&path).ok();
 }
