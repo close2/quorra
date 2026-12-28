@@ -786,26 +786,6 @@ pub(super) fn content_bounds(list: &DisplayList) -> Option<Rect> {
     union
 }
 
-/// Which object the page at `index` **is**, for the clauses that name a page object.
-///
-/// Table 355's `/Pg`, Table 358's and §12.5.1's tab order all name a page object, while this
-/// crate holds an index — so the two have to be joined, and where that join is made turns out to
-/// matter. It used to be made by *inverting* [`pdf_model::Pages::indices`], and that map
-/// deliberately holds an intermediate `/Pages` node as well, "answering with the first page
-/// beneath it" — so the inverse lookup handed back whichever of the two object numbers came
-/// first, and where a node's is lower than page one's it handed back **a node that is not a
-/// page**. Every `/Pg` comparison then failed, and §14.7's whole answer for that page was empty:
-/// the same silence an untagged page gives, on ten of this project's own tagged documents
-/// including ISO 14289-1 — found by ADR 0342's census, which is what it was built to see.
-///
-/// [`pdf_model::Page::id`] is "which object the page *is*", which is the question, and one
-/// descent to the leaf is cheaper than the whole-tree walk the map costs. The map keeps its own
-/// direction — object to index — where the node entry is exactly what a destination naming a
-/// node needs.
-pub(super) fn page_object(pages: &pdf_model::Pages, index: usize) -> Option<ObjectId> {
-    pages.get(index).and_then(|page| page.id)
-}
-
 /// Every annotation object on a page, in `/Annots` order.
 ///
 /// By object identity, because a trigger performs what the *dictionary* states and a direct

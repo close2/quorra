@@ -39,7 +39,7 @@
 //! stating Table 175's `/Open true`, and that one's popup already states its own — so the pair of
 //! fixtures below differ only in the rule, which is trap 8's shape.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, ObjectId};
@@ -224,6 +224,13 @@ impl Popup {
     }
 }
 
+/// How many bytes of its annotations' texts one page's windows carry between them (ADR 10604).
+///
+/// Any number of windows may show one annotation's text, by Table 186's `/Parent` or by sharing a
+/// string, so a file of a few megabytes states a page of windows whose words are gigabytes. This is
+/// some ten thousand pages of prose on one page.
+const MAX_WINDOW_WORDS: usize = 32 << 20;
+
 /// Every popup window the page states, in the `/Annots` array's own order.
 ///
 /// §12.5.3's flags are applied first: a popup whose `/F` sets `Hidden` or `NoView` is not
@@ -242,8 +249,10 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
     // here after them, and its `/Popup`, `/Parent` and `/IRT` — references to objects only this
     // session holds — are followed through [`Seen`].
     let worded = RefCell::default();
+    let words_left = Cell::new(MAX_WINDOW_WORDS);
     let seen = Seen {
         worded: Some(&worded),
+        words_left: Some(&words_left),
         ..Seen::of(document, view)
     };
     let annotations = view.seen_on(document, page);
@@ -280,7 +289,8 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         if !crate::annotation::displayed(document, dict, view.annotation(id)) {
             continue;
         }
-        let Some(mut popup) = read(seen, id, dict) else {
+        let retyped = retyped_note(seen, dict, view);
+        let Some(mut popup) = read(seen, id, dict, retyped) else {
             continue;
         };
         // A script's `popupOpen` is a reader's act on the window, as a click is (ADR 1700), and
@@ -288,7 +298,6 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         if let Some(open) = view.popup_opened(id) {
             popup.open = open;
         }
-        show_what_was_retyped(&mut popup, seen, dict, view);
         // The annotation whose text the window shows — Table 186's `/Parent`, or the window
         // itself for the parentless case this clause's NOTE 3 describes.
         let owner = seen.linked(dict, "Parent");
@@ -469,7 +478,8 @@ fn popupless_reply(
         return None;
     }
     let document = seen.document;
-    let mut comment = read(seen, id, reply)?;
+    let retyped = view.note_text(id);
+    let mut comment = read(seen, id, reply, retyped)?;
     // not a repair: the viewer's own open state, where it holds one, stands before the file's
     // /Open; not a value the file states.
     comment.open = document
@@ -477,10 +487,7 @@ fn popupless_reply(
         .as_name()
         .is_some_and(|subtype| subtype.as_bytes() == b"Text")
         && view.popup_opened(id).unwrap_or(comment.open);
-    if let Some(text) = view.note_text(id) {
-        comment.rich = rich::note(document, reply, Some(text));
-        comment.text = Some(text.to_owned());
-    }
+    show_own_words(&mut comment, retyped);
     let (host, depth) = thread_window(seen, reply);
     Some((comment, host, depth))
 }
@@ -557,15 +564,12 @@ fn own_window(
     if !has_its_own_window(seen, id, note) {
         return None;
     }
-    let document = seen.document;
-    let mut window = read(seen, id, note)?;
+    let retyped = view.note_text(id);
+    let mut window = read(seen, id, note, retyped)?;
     if let Some(open) = view.popup_opened(id) {
         window.open = open;
     }
-    if let Some(text) = view.note_text(id) {
-        window.rich = rich::note(document, note, Some(text));
-        window.text = Some(text.to_owned());
-    }
+    show_own_words(&mut window, retyped);
     window.rect = window_beside(window.rect, page.crop_box);
     Some(window)
 }
@@ -780,7 +784,10 @@ fn parent_or_self<'a>(
     dict
 }
 
-fn read(seen: Seen<'_>, id: ObjectId, dict: &Dictionary) -> Option<Popup> {
+/// Reads the window `dict` states, with `retyped` where the file's `/Contents` stands if a person or a
+/// script retyped the note it shows: its `/RC` is shown only where the characters still agree (ADR
+/// 1721).
+fn read(seen: Seen<'_>, id: ObjectId, dict: &Dictionary, retyped: Option<&str>) -> Option<Popup> {
     let document = seen.document;
     let parent = dict
         .get("Parent")
@@ -800,7 +807,25 @@ fn read(seen: Seen<'_>, id: ObjectId, dict: &Dictionary) -> Option<Popup> {
     // off a subordinate, and the erratum text a reader is looking for is in the primary.
     let source = seen.group_source(source);
     let rect = rectangle(document, dict)?;
-    let contents = text(document, &source, "Contents");
+    if !seen.takes_words(|| shown_words(document, &source, retyped)) {
+        return Some(Popup {
+            annotation: id,
+            parent,
+            rect,
+            open: opened_with_the_page(seen, dict, resolved.as_dict()),
+            title: None,
+            rich: None,
+            text: None,
+            modified: None,
+            colour: colour(document, &source),
+            subject: None,
+            created: None,
+            replies: Vec::new(),
+        });
+    }
+    let contents = retyped
+        .map(str::to_owned)
+        .or_else(|| text(document, &source, "Contents"));
     Some(Popup {
         annotation: id,
         parent,
@@ -823,25 +848,35 @@ fn read(seen: Seen<'_>, id: ObjectId, dict: &Dictionary) -> Option<Popup> {
     })
 }
 
-/// A retyping of the note stands where its `/Contents` stood, and its `/RC` only where the
-/// characters still agree (ADR 1721).
-fn show_what_was_retyped(
-    popup: &mut Popup,
-    seen: Seen<'_>,
-    dict: &Dictionary,
-    view: &crate::view::ViewState,
-) {
-    if let Some((note, text)) = retyped_note(seen, dict, view) {
-        popup.rich = seen
-            .get(note)
-            .as_dict()
-            .and_then(|source| rich::note(seen.document, source, Some(text)));
-        popup.text = Some(text.to_owned());
+/// Puts `retyped` into the window its own annotation opens where the page's allowance was spent before
+/// it: a note has one such window, so these words are carried once however many windows the file states.
+fn show_own_words(window: &mut Popup, retyped: Option<&str>) {
+    if window.text.is_none() {
+        window.text = retyped.map(str::to_owned);
     }
 }
 
-/// The text note whose `/Contents` this window shows and what a person or a script retyped it to,
-/// where one did (`ViewState::set_note_text`).
+/// How many bytes the entries a window shows of `source` are, before any is read as text, with
+/// `retyped` counted for the `/Contents` it stands for.
+///
+/// A `/RC` that is a stream counts what it decodes to, since that is what every window over it
+/// reads again.
+fn shown_words(document: &Document, source: &Dictionary, retyped: Option<&str>) -> usize {
+    ["Contents", "RC", "T", "Subj", "M", "CreationDate"]
+        .into_iter()
+        .map(|key| match document.get_key(source, key) {
+            _ if key == "Contents" && retyped.is_some() => retyped.map_or(0, str::len),
+            pdf_syntax::Object::String(bytes) => bytes.len(),
+            pdf_syntax::Object::Stream(stream) if key == "RC" => document
+                .decoded_within(&stream, MAX_RICH_TEXT)
+                .map_or(stream.data.len(), |decoded| decoded.data.len()),
+            _ => 0,
+        })
+        .fold(0, usize::saturating_add)
+}
+
+/// What a person or a script retyped the text note to whose `/Contents` this window shows, where one
+/// did (`ViewState::set_note_text`).
 ///
 /// Table 186's `/Parent` names the note, or — for §12.5.6.2's subordinate, whose `Contents` is a
 /// group attribute — its `/IRT` names the primary whose text the window shows instead.
@@ -849,7 +884,7 @@ fn retyped_note<'a>(
     seen: Seen<'_>,
     popup: &Dictionary,
     view: &'a crate::view::ViewState,
-) -> Option<(ObjectId, &'a str)> {
+) -> Option<&'a str> {
     let parent = popup
         .get("Parent")
         .and_then(pdf_syntax::Object::as_reference)?;
@@ -861,7 +896,7 @@ fn retyped_note<'a>(
             .get("IRT")
             .and_then(pdf_syntax::Object::as_reference)?,
     };
-    Some((note, view.note_text(note)?))
+    view.note_text(note)
 }
 
 /// Whether the file asks for this window to be open when the page appears.
@@ -993,6 +1028,9 @@ struct Seen<'a> {
     /// Which annotations [`Self::has_words`] has read, and what it found; `None` where the caller
     /// asks about one annotation and not a page of them.
     worded: Option<&'a RefCell<BTreeMap<ObjectId, bool>>>,
+    /// How many bytes of [`MAX_WINDOW_WORDS`] the page's windows have left; `None` where the caller
+    /// asks about one annotation and not a page of them.
+    words_left: Option<&'a Cell<usize>>,
 }
 
 impl<'a> Seen<'a> {
@@ -1003,6 +1041,7 @@ impl<'a> Seen<'a> {
             view: None,
             added: &[],
             worded: None,
+            words_left: None,
         }
     }
 
@@ -1013,6 +1052,7 @@ impl<'a> Seen<'a> {
             view: Some(view),
             added: view.additions(),
             worded: None,
+            words_left: None,
         }
     }
 
@@ -1038,6 +1078,27 @@ impl<'a> Seen<'a> {
             worded.borrow_mut().insert(id, has);
         }
         has
+    }
+
+    /// Whether another window's words may be read, `bytes` of them, which is what it spends.
+    ///
+    /// The window that crosses the bound keeps its words, so one long text is never the one that
+    /// goes; the windows after it stand without theirs, which the document is told of.
+    fn takes_words(self, bytes: impl FnOnce() -> usize) -> bool {
+        let Some(left) = self.words_left else {
+            return true;
+        };
+        if left.get() == 0 {
+            self.document.record_cut(crate::repair::cut(
+                &crate::repair::WINDOW_WORDS,
+                pdf_syntax::Site::WholeFile,
+                MAX_WINDOW_WORDS.saturating_add(1),
+                MAX_WINDOW_WORDS,
+            ));
+            return false;
+        }
+        left.set(left.get().saturating_sub(bytes()));
+        true
     }
 
     /// The object under `id`: an addition's dictionary, or the file's object.
@@ -1237,6 +1298,9 @@ pub(crate) fn rich_text_characters(markup: &str) -> RichTextCharacters {
         kept_reference: false,
     };
     let mut breaks = 0_usize;
+    // The element whose start tag is being read: the tag's end names it only where it is an end tag
+    // of its own, and XML 1.0 section 3.1 makes `<br/>` and `<br></br>` one element.
+    let mut started = "";
     for token in xmlparser::Tokenizer::from(markup) {
         let Ok(token) = token else {
             read.parsed_whole = false;
@@ -1248,13 +1312,14 @@ pub(crate) fn rich_text_characters(markup: &str) -> RichTextCharacters {
             }
             // XML 1.0 section 2.7: inside a CDATA section only its end is markup.
             xmlparser::Token::Cdata { text, .. } => read.text.push_str(text.as_str()),
-            xmlparser::Token::ElementStart { .. } => {
+            xmlparser::Token::ElementStart { local, .. } => {
                 read.elements = read.elements.saturating_add(1);
+                started = local.as_str();
             }
             xmlparser::Token::ElementEnd { end, .. } => {
                 let name = match end {
-                    xmlparser::ElementEnd::Close(_, local) => local.as_str().to_owned(),
-                    xmlparser::ElementEnd::Empty => String::new(),
+                    xmlparser::ElementEnd::Close(_, local) => local.as_str(),
+                    xmlparser::ElementEnd::Empty => started,
                     xmlparser::ElementEnd::Open => continue,
                 };
                 if name.eq_ignore_ascii_case("p") || name.eq_ignore_ascii_case("br") {
@@ -1368,7 +1433,7 @@ mod tests {
     use std::cmp::Ordering;
     use std::fmt::Write as _;
 
-    use super::{Threaded, Threads, popup_of, popups, thread};
+    use super::{MAX_WINDOW_WORDS, Threaded, Threads, popup_of, popups, thread};
 
     thread_local! {
         /// How many comparisons of [`Counted`] keys this thread has made.
@@ -1497,6 +1562,71 @@ mod tests {
         }
     }
 
+    /// A page of windows over one annotation's text carries it up to the bound and says so past it;
+    /// every window still stands. The file states the text once, so its size bounds nothing.
+    #[test]
+    fn a_page_of_windows_over_one_text_carries_a_bounded_number_of_its_bytes() {
+        const LONG: usize = 1 << 20;
+        let most = MAX_WINDOW_WORDS / LONG;
+        for windows_stated in [most, most + 8] {
+            let mut listed = String::from("10 0 R");
+            let mut objects = format!(
+                "10 0 obj << /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Popup 11 0 R \
+                 /Contents ({}) >> endobj\n",
+                "w".repeat(LONG)
+            );
+            for number in 11..11 + windows_stated {
+                let _ = write!(listed, " {number} 0 R");
+                let _ = writeln!(
+                    objects,
+                    "{number} 0 obj << /Type /Annot /Subtype /Popup /Rect [40 40 200 140] \
+                     /Parent 10 0 R /Open true >> endobj"
+                );
+            }
+            let document = document(&listed, &objects);
+            let view = crate::view::ViewState::of(&document);
+            let windows = popups(&document, &page(&document), &view);
+            assert_eq!(windows.len(), windows_stated);
+            let worded = windows.iter().filter(|window| window.text.is_some());
+            assert_eq!(worded.count(), most);
+            assert_eq!(
+                document
+                    .cuts()
+                    .iter()
+                    .any(|cut| cut.bound.name == crate::repair::WINDOW_WORDS.name),
+                windows_stated > most
+            );
+        }
+    }
+
+    /// The words a window shows are counted once, and they are what a person retyped where they did: a
+    /// note as long as the whole allowance, retyped to one word, shows that word in each of its windows
+    /// and spends one word of the allowance on each (ADR 10604).
+    #[test]
+    fn a_note_past_the_bound_shows_what_a_person_retyped() {
+        let document = document(
+            "10 0 R 11 0 R 12 0 R",
+            &format!(
+                "10 0 obj << /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Popup 11 0 R \
+                 /Contents ({}) >> endobj\n\
+                 11 0 obj << /Type /Annot /Subtype /Popup /Rect [40 40 200 140] /Parent 10 0 R >> \
+                 endobj\n\
+                 12 0 obj << /Type /Annot /Subtype /Popup /Rect [40 40 200 140] /Parent 10 0 R >> \
+                 endobj\n",
+                "w".repeat(MAX_WINDOW_WORDS)
+            ),
+        );
+        let mut view = crate::view::ViewState::of(&document);
+        assert!(view.set_note_text(&document, pdf_syntax::ObjectId::new(10, 0), "short"));
+        let windows = popups(&document, &page(&document), &view);
+        let shown: Vec<_> = windows
+            .iter()
+            .map(|window| window.text.as_deref())
+            .collect();
+        assert_eq!(shown, [Some("short"), Some("short")]);
+        assert!(document.cuts().is_empty(), "nothing was left out");
+    }
+
     /// A one-page document with the annotations the caller spells, as PDF bytes.
     fn document(annotations: &str, objects: &str) -> Document {
         let body = format!(
@@ -1506,7 +1636,7 @@ mod tests {
              3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [{annotations}] \
              >> endobj\n\
              {objects}\
-             trailer << /Root 1 0 R /Size 32 >>\n"
+             trailer << /Root 1 0 R /Size 64 >>\n"
         );
         Document::open(body.into_bytes()).expect("the fixture parses")
     }
@@ -2277,5 +2407,26 @@ mod tests {
         assert_eq!(super::as_written_offset(text, 7), 6, "after the line feed");
         assert_eq!(super::as_written_offset(text, text.len()), 7);
         assert_eq!(super::as_written_offset("é", 1), 0, "inside a character");
+    }
+
+    /// XML 1.0 section 3.1 gives an element with no content two spellings, and a line break is read
+    /// from both: Table 172's `/RC` "shall be displayed in the popup window", as the lines it has.
+    #[test]
+    fn a_line_break_is_one_in_either_spelling() {
+        for (markup, text) in [
+            ("<p>One<br/>Two</p>", "One\nTwo\n"),
+            ("<p>One<br></br>Two</p>", "One\nTwo\n"),
+            (
+                "<body><p>One<br />Two</p><p/><p>Three</p></body>",
+                "One\nTwo\n\nThree\n",
+            ),
+            // An element that ends no line, closed at once, is none.
+            ("<p>One<span/>Two</p>", "OneTwo\n"),
+            ("<p><br/><span>One</span></p>", "\nOne\n"),
+        ] {
+            let read = super::rich_text_characters(markup);
+            assert!(read.parsed_whole, "{markup}");
+            assert_eq!(read.text, text, "{markup}");
+        }
     }
 }

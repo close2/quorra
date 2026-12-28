@@ -166,6 +166,41 @@ impl StatedText {
         }
     }
 
+    /// `target`, or nothing where there is no room for the whole of it: a part of an address is
+    /// another address.
+    pub(crate) fn target(&self, target: LinkTarget) -> Option<LinkTarget> {
+        let maybe = |file: Option<String>| match file {
+            Some(file) => self.name(file).map(Some),
+            None => Some(None),
+        };
+        Some(match target {
+            LinkTarget::Uri(uri) => LinkTarget::Uri(self.name(uri)?),
+            LinkTarget::File(file) => LinkTarget::File(self.name(file)?),
+            LinkTarget::Submission(url) => LinkTarget::Submission(self.name(url)?),
+            LinkTarget::Import(file) => LinkTarget::Import(self.name(file)?),
+            LinkTarget::Embedded(file) => LinkTarget::Embedded(maybe(file)?),
+            LinkTarget::Article(file) => LinkTarget::Article(maybe(file)?),
+            // Those there is room for, and then that there are more.
+            LinkTarget::InTurn(acts) => {
+                let count = acts.len();
+                let mut told: Vec<LinkTarget> = (acts.into_iter())
+                    .map_while(|act| self.target(act))
+                    .collect();
+                if told.is_empty() {
+                    return None;
+                }
+                if told.len() < count {
+                    told.push(LinkTarget::More);
+                }
+                LinkTarget::InTurn(told)
+            }
+            stated @ (LinkTarget::Page(_)
+            | LinkTarget::Script
+            | LinkTarget::Here
+            | LinkTarget::More) => stated,
+        })
+    }
+
     /// `role`, or an empty one where it is longer than [`MAX_ROLE`]: counted apart from the rest,
     /// so that an element after a long description is still called what it is.
     pub(crate) fn role(&self, role: String) -> String {
@@ -688,6 +723,17 @@ pub struct AccessibilityNode {
     /// `None` wherever [`Self::annotation`] is, and where the page as shown places that annotation
     /// nowhere.
     pub annotation_place: Option<[f32; 4]>,
+    /// What activating [`Self::annotation`] does, where it is §12.5.6.5's link: every act of it, in the
+    /// order it is performed in (ADR 10718).
+    ///
+    /// **Said before it is followed**: a link's words are the producer's and may name another place
+    /// than the action does, and the question a host asks before it opens an address comes after
+    /// the click. The document's own string, control characters included, which a host escapes as it
+    /// does every word it shows (ADR 10606).
+    ///
+    /// `None` for an annotation that is no link, for a link that does nothing here, and where the page's
+    /// room for stated text is used up, which [`crate::StructureCut`] says.
+    pub link_target: Option<LinkTarget>,
     /// The header cells that describe this one, as indices into the answer.
     ///
     /// §14.8.4.8.3 gives a table cell its headers twice over — Table 384's `/Headers`, an array of
@@ -896,6 +942,76 @@ impl LineAlignment {
     }
 }
 
+/// What activating a link does, in the terms the document states it (ISO 32000-2 §12.5.6.5).
+///
+/// Table 201's action types by what a person has to know before the click: where it goes, what it sends
+/// and what it opens or runs. The strings are the document's own (ADR 10718).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// §12.6.4.8's URI, resolved against the document's `/Base` where it states one.
+    Uri(String),
+    /// A page of this document, zero-based: §12.6.4.2's go-to action, §12.6.4.5's to a document part,
+    /// §12.6.4.12's to the page before or after, or Table 176's `/Dest`.
+    Page(usize),
+    /// Another file: §12.6.4.3's remote go-to action or §12.6.4.6's launch action, by the file
+    /// specification it states.
+    File(String),
+    /// §12.7.6.2's submit-form action, which sends "the names and values of selected interactive form
+    /// fields" to this address.
+    Submission(String),
+    /// §12.7.6.4's import-data action, which takes the values of fields from this file.
+    Import(String),
+    /// §12.6.4.4's embedded go-to action: a file embedded with this one, or with the file it names.
+    Embedded(Option<String>),
+    /// §12.6.4.7's thread action: an article of this document, or of the file it names.
+    Article(Option<String>),
+    /// §12.6.4.17's ECMAScript action, or the script of §12.6.4.14's rendition action. Whether it is run
+    /// is the reader's to set.
+    Script,
+    /// An action that stays in this document and leads nowhere in it: a layer or an annotation shown or
+    /// hidden, a form reset, a sound or a film played.
+    Here,
+    /// More acts than are told here, or one whose words the page has no room for.
+    More,
+    /// Several of the others, in the order §12.6.2 has a chain of actions performed in.
+    InTurn(Vec<Self>),
+}
+
+impl LinkTarget {
+    /// The most acts of one link that are told; [`Self::More`] stands for the rest. A choice: a chain is
+    /// for a person to hear, and one longer than this has told what kind of link it is.
+    pub const MOST_TOLD: usize = 8;
+
+    /// The acts of a link in their order, one that only repeats what stands before it once.
+    #[must_use]
+    pub fn in_turn(acts: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut told: Vec<Self> = Vec::new();
+        for act in acts {
+            if told.last() == Some(&act) {
+                continue;
+            }
+            if told.len() >= Self::MOST_TOLD {
+                told.push(Self::More);
+                break;
+            }
+            told.push(act);
+        }
+        match told.len() {
+            0 | 1 => told.pop(),
+            _ => Some(Self::InTurn(told)),
+        }
+    }
+
+    /// The acts one by one: itself, or those of [`Self::InTurn`].
+    #[must_use]
+    pub fn acts(&self) -> &[Self] {
+        match self {
+            Self::InTurn(acts) => acts,
+            one => std::slice::from_ref(one),
+        }
+    }
+}
+
 impl AccessibilityNode {
     /// A root node stating nothing, for a caller to fill in the fields it has an answer for.
     ///
@@ -928,6 +1044,7 @@ impl AccessibilityNode {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -2742,6 +2859,8 @@ pub(crate) struct Readback<'a> {
     /// the one it states, as the rectangle that bounds it, in default user space: the part of
     /// [`Self::places`] a click on the link is sure to land in (ADR 8567).
     pub(crate) narrowed: &'a BTreeMap<ObjectId, [f32; 4]>,
+    /// Where each link annotation of the page leads.
+    pub(crate) leads: &'a BTreeMap<ObjectId, LinkTarget>,
     /// Table 166's `/Lang` for each annotation of this page that states one.
     ///
     /// [`pdf_model::structure::annotation_languages`] is what reads it, and
@@ -2934,6 +3053,9 @@ pub(crate) fn finish(
             })
             .copied()
             .and_then(&place),
+        link_target: annotation
+            .and_then(|object| page.leads.get(&object).cloned())
+            .and_then(|target| page.stated.target(target)),
         headers: gathered.headers,
         continues_a_list: gathered.continues_a_list,
         continued_from: gathered.continued_from,
@@ -3335,6 +3457,7 @@ mod tests {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,

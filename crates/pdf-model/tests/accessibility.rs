@@ -1206,3 +1206,34 @@ fn a_description_inside_a_description_of_no_text_is_not_spoken_beside_it() {
         [("bicycle wheel".to_owned(), None)]
     );
 }
+
+/// §14.9.3 makes an `/Alt` "a complete (or whole) word or phrase substitution for the current
+/// element", spoken with the first of the element's items the page reads. An item inside a sequence
+/// with a description of its own is spoken as that sequence's phrase, so it is not that one, and the
+/// element's next item outside carries the phrase (ADR 10603).
+#[test]
+fn an_elements_phrase_unspoken_inside_another_is_spoken_with_the_next_item() {
+    let said = |content: &str| {
+        let drawn = interpret(
+            content,
+            "/StructTreeRoot 6 0 R",
+            "6 0 obj\n<< /Type /StructTreeRoot /ParentTree 7 0 R /K 8 0 R >>\nendobj\n\
+             7 0 obj\n<< /Nums [3 [8 0 R 8 0 R]] >>\nendobj\n\
+             8 0 obj\n<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K [0 1] /Alt (six points) \
+             >>\nendobj\n",
+            "/StructParents 3",
+        );
+        let said: String = drawn.speech().iter().map(|run| run.text.as_str()).collect();
+        said.trim_end().to_owned()
+    };
+    let items = |outer: &str| {
+        format!(
+            "BT /F1 12 Tf 10 50 Td /Span << {outer} >> BDC /P << /MCID 0 >> BDC (A) Tj EMC EMC \
+             /P << /MCID 1 >> BDC (B) Tj EMC ET"
+        )
+    };
+    assert_eq!(said(&items("/Alt (a star)")), "a star six points");
+    assert_eq!(said(&items("/E (a star)")), "a star six points");
+    // A sequence that states only a language speaks nothing in the item's place.
+    assert_eq!(said(&items("/Lang (de-DE)")), "six points");
+}

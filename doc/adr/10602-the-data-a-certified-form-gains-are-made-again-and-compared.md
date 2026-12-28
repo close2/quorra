@@ -14,7 +14,7 @@ objects". Filling in such a form and leaving the packet out is the wrong save.
 ## Decision
 
 1. The comparison does not judge the packet's content. It **makes the data again**, from the template, the settings and the locales *as
-   they were signed* and from the values the fields hold now, with the function a save uses (`xfa_form::datasets::Datasets::keep`).
+   they were signed* and from the values the fields of the form hold now (ADR 10717 says which these are), with the function a save uses (`xfa_form::datasets::Datasets::keep`).
    The update wrote filling in where the bytes are the same, and in no other case.
 2. The place is held to as closely: the packets the form was signed with are all there, unmoved and unchanged, one pair named `datasets`
    stands before the last, the first and last are the tags of `xdp:xdp`, the new stream states nothing but how it is written, and

@@ -85,6 +85,8 @@ pub(crate) struct Request<'a> {
     /// The text's natural language, §14.9.2's, which selects a face's language system for pair
     /// kerning (ADR 1708).
     pub(crate) language: pdf_font::pairs::Language,
+    /// The faces asked last, where the caller holds some (ADR 10605).
+    pub(crate) reserve: Option<&'a dyn variable_text::ReserveFaces>,
 }
 
 /// Lays the string out.
@@ -100,9 +102,12 @@ pub(crate) fn lay_out(document: &Document, request: &Request) -> Result<LaidOut,
     let Some(base_name) = appearance.font.clone() else {
         return Err(Owed::NoFont);
     };
-    let mut faces = Faces::new(document, request.resources, &base_name)?;
-    let styles = Styles::collect(request.rich);
     let characters = request.rich.text();
+    let reserve = request
+        .reserve
+        .map(|reserve| (reserve, characters.as_str()));
+    let mut faces = Faces::new(document, request.resources, &base_name, reserve)?;
+    let styles = Styles::collect(request.rich);
     let levels = Levels::new(&characters);
     let shaping = Shaping::of(&characters, levels.as_ref(), request.language);
     let mut paragraphs = encode(request, &styles, &mut faces, &shaping);
@@ -326,6 +331,8 @@ struct Faces<'a> {
     unmet_widths: std::collections::BTreeSet<&'static str>,
     /// The faces from this machine for characters no chosen face draws, once asked for.
     machine: Option<Vec<usize>>,
+    /// The faces asked last, and the string's characters, which decide whether one is needed.
+    reserve: Option<(&'a dyn variable_text::ReserveFaces, &'a str)>,
 }
 
 impl<'a> Faces<'a> {
@@ -333,10 +340,13 @@ impl<'a> Faces<'a> {
         document: &'a Document,
         resources: &'a Dictionary,
         base_name: &Name,
+        reserve: Option<(&'a dyn variable_text::ReserveFaces, &'a str)>,
     ) -> Result<Self, Owed> {
         let (dict, resolution) = variable_text::resolve_font(document, resources, base_name);
         let base = family_of(document, &dict);
-        let face = Face::load(document, dict, base_name)?;
+        // A face this program chose is given its codes where it falls short ([`Self::ask_machine`]).
+        let stands_in = reserve.filter(|_| resolution == Resolution::Named);
+        let face = Face::load_reaching(document, dict, base_name, stands_in)?;
         Ok(Self {
             document,
             resources,
@@ -353,6 +363,7 @@ impl<'a> Faces<'a> {
             paths: Vec::new(),
             unmet_widths: std::collections::BTreeSet::new(),
             machine: None,
+            reserve,
         })
     }
 
@@ -375,6 +386,26 @@ impl<'a> Faces<'a> {
         for dict in variable_text::machine_faces_for(self.document, &stood_in, text, missing) {
             let name = self.fresh_name();
             if let Ok(face) = Face::load(self.document, dict, &name) {
+                held.push(self.hold(name, face, true));
+            }
+        }
+        if let Some((reserve, _)) = self.reserve {
+            let rest: String = missing
+                .chars()
+                .filter(|character| {
+                    !held
+                        .iter()
+                        .filter_map(|index| self.held.get(*index))
+                        .any(|held| held.face.code(*character).is_some())
+                })
+                .collect();
+            let name = self.fresh_name();
+            let label = name.escaped();
+            if !rest.is_empty()
+                && let Some((dict, font)) =
+                    variable_text::reserve_font(self.document, &stood_in, &label, (reserve, &rest))
+                && let Ok(face) = Face::around(self.document, dict, &name, (font, None))
+            {
                 held.push(self.hold(name, face, true));
             }
         }
@@ -476,7 +507,7 @@ impl<'a> Faces<'a> {
             // not a repair: a `/DR` face that will not load even as its substitute declines the
             //   width (None), and `path` ends in the `/DA`'s face, which it always holds; the
             //   rendering heuristics page 222 leaves to the application choose among faces.
-            let face = Face::load(self.document, dict, &name).ok()?;
+            let face = Face::load_reaching(self.document, dict, &name, self.reserve).ok()?;
             return Some(self.hold(name, face, false));
         }
         // §9.6.2.2's fourteen come in one width, and §9.6.3's spelling of a stand-in states none:
@@ -2930,7 +2961,11 @@ pub(crate) fn one_style(document: &Document, request: &Request) -> Result<OneSty
     let Some(base_name) = appearance.font.clone() else {
         return Err(Owed::NoFont);
     };
-    let mut faces = Faces::new(document, request.resources, &base_name)?;
+    let characters = request.rich.text();
+    let reserve = request
+        .reserve
+        .map(|reserve| (reserve, characters.as_str()));
+    let mut faces = Faces::new(document, request.resources, &base_name, reserve)?;
     let first = request.rich.paragraphs.first();
     let style = first
         .and_then(|paragraph| {

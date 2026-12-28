@@ -173,6 +173,8 @@ impl Viewer {
             notes.extend_from_slice(&all[said..]);
             open.scripts_said = all.len();
             if !notes.is_empty() {
+                // The document's list of scripts may have ended at this reader's bound (ADR 10604).
+                notes.extend(crate::notes::cuts(open));
                 events.push(Event::Reported {
                     document: *id,
                     page: None,

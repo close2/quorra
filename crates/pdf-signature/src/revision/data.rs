@@ -11,26 +11,29 @@
 //! more only where the data say what the fields say. This module does not look for what is wrong
 //! with the data. It makes them again, from the *signed* form and the values the fields hold now,
 //! and asks whether the update wrote those bytes: a value no field has, an element of its own, a
-//! comment, an attribute or a packet changed beside them are all another text (ADR 10602).
+//! comment, an attribute or a packet changed beside them are all another text (ADR 10602). The
+//! fields are those the form leads to, and one in doubt says nothing ([`fields`], ADR 10717).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use pdf_syntax::{Dictionary, Document, Object, ObjectId};
+use pdf_syntax::{Document, Object, ObjectId};
 use xfa_form::config::Config;
-use xfa_form::datasets::{Change, Datasets};
+use xfa_form::datasets::{Bound, Change, Datasets};
 use xfa_form::locale::LocaleSet;
-use xfa_form::template::Template;
+use xfa_form::template::{Class, Construct, Template, Unresolved};
 use xfa_form::{MAX_PACKET_BYTES, encloses, xml};
 
 use super::claim::{Claim, Claims};
-use super::form::{MAX_NAMES, name_above};
 use super::reach::Ways;
 use super::{
-    Bucket, Evidence, Exercise, Kind, MAX_FIELD_ANCESTRY, Registered, all_named, changed_keys,
-    field_type, named_in, steps,
+    Bucket, Evidence, Exercise, Kind, Registered, all_named, changed_keys, named_in, steps,
 };
 use crate::signature::Operation;
+
+mod fields;
+
+use fields::{Said, Was};
 
 /// The entries that say how a stream's bytes are written and nothing of what they are.
 const HOW_IT_IS_WRITTEN: [&str; 3] = ["Length", "Filter", "DecodeParms"];
@@ -164,25 +167,6 @@ fn blank(document: &Document, id: ObjectId) -> Option<(Datasets, xml::Tree)> {
     Some((Datasets::within(text, tree.clone()).ok()?, tree))
 }
 
-/// The values of the fields the updates wrote, each by its field's name.
-struct Filled {
-    /// The ones that are not what they were.
-    changed: Vec<(String, Change)>,
-    /// The ones that are: the field was written for another reason, or its value was changed and
-    /// taken back.
-    restated: Vec<(String, Change)>,
-}
-
-impl Filled {
-    /// All of them in the order of their names, the order a save states them in.
-    fn with_restated(self) -> Vec<(String, Change)> {
-        let mut all = self.changed;
-        all.extend(self.restated);
-        all.sort_by(|(one, _), (other, _)| one.cmp(other));
-        all
-    }
-}
-
 /// A form as it was signed: what its data are made from.
 struct Signed {
     template: Template,
@@ -218,6 +202,55 @@ impl Signed {
             tree("localeSet").as_ref(),
             tree("config").as_ref(),
         )
+    }
+
+    /// Whether `written`, the data made of `fields`, say of every field what it says itself.
+    ///
+    /// Two fields of the template may be bound to one data value (XFA 3.3 pages 176 and 200), and the one
+    /// written last is then what an XFA reader shows in both. §K.2 has the values be "consistent with the
+    /// corresponding V entries", so where one of them changed the others are to say the same.
+    fn says_one_thing_of_each(&self, written: &[u8], fields: &[Said]) -> bool {
+        let datasets = std::str::from_utf8(written).ok().and_then(|text| {
+            let tree = xml::parse(written).ok()?;
+            Datasets::within(text.to_owned(), tree).ok()
+        });
+        let Some(datasets) = datasets else {
+            return false;
+        };
+        let bindings = datasets.bindings(&self.template, &self.config);
+        let mut names = self.template.names();
+        let mut bound: HashMap<Bound, (BTreeSet<Vec<&str>>, bool)> = HashMap::new();
+        for field in fields {
+            let target = match names.resolve(&field.name) {
+                Ok(target) => target,
+                // Not looked up, so not known to be bound elsewhere.
+                Err(Unresolved::Declined(Construct::Bound)) => return false,
+                // No field of the template's, which no data value is bound to.
+                Err(_) => continue,
+            };
+            let Ok(Some(value)) = bindings.bound(target) else {
+                continue;
+            };
+            let is_a_group = |target| {
+                let container = self.template.get(target);
+                container.is_some_and(|container| container.class == Class::ExclGroup)
+            };
+            let says = match &field.value {
+                Change::Cleared | Change::Off => Vec::new(),
+                Change::Text(text) if text.is_empty() => Vec::new(),
+                Change::Text(text) => vec![text.as_str()],
+                Change::Choices(texts) => texts.iter().map(String::as_str).collect(),
+                // The name of a check button's state is its own, and the data value the template's.
+                Change::On(_) if !is_a_group(target) => vec!["on"],
+                Change::On(export) => vec![export.as_str()],
+            };
+            let (said, is_changed) = bound.entry(value).or_default();
+            said.insert(says);
+            *is_changed |= field.was == Was::Changed;
+        }
+        bound
+            .values()
+            .all(|(said, is_changed)| said.len() <= 1 || !is_changed)
     }
 }
 
@@ -279,15 +312,21 @@ impl Evidence<'_> {
             return None;
         }
         let written = bytes_of(self.current, self.current.defined_id(stream))?;
-        let says = |values: &[(String, Change)]| {
-            base.keep(&form.template, (&form.locales, &form.config), values)
+        let fields = self.fields_as_data()?;
+        // In the order of their names, the order a save states them in.
+        let says = |are_stated: &[Was]| {
+            let values: Vec<(String, Change)> = fields
+                .iter()
+                .filter(|field| are_stated.contains(&field.was))
+                .map(|field| (field.name.clone(), field.value.clone()))
+                .collect();
+            base.keep(&form.template, (&form.locales, &form.config), &values)
                 .text
                 .is_some_and(|expected| *written == *expected.as_bytes())
         };
-        let filled = self.values_filled_in()?;
         // A value filled in and taken back in a later save is stated in the data as taken back.
-        if !says(&filled.changed) && (filled.restated.is_empty() || !says(&filled.with_restated()))
-        {
+        let is_what_they_say = says(&[Was::Changed]) || says(&[Was::Changed, Was::Restated]);
+        if !is_what_they_say || !form.says_one_thing_of_each(&written, &fields) {
             return None;
         }
         let mut given = given;
@@ -373,144 +412,5 @@ impl Evidence<'_> {
                 trailer(self.current).saturating_sub(trailer(self.signed)),
                 usize::saturating_add,
             )
-    }
-
-    /// Every field the updates wrote, by its name, with its value in XFA's terms.
-    ///
-    /// `None` where a field has no name, or their names are longer than a form's may be here.
-    fn values_filled_in(&self) -> Option<Filled> {
-        let changed = self.buckets.keys().flat_map(|&number| {
-            // A value that is an object of its own is that of the fields naming it.
-            std::iter::once(number).chain(self.reached.named_by(number))
-        });
-        let mut filled = BTreeMap::new();
-        let mut restated = BTreeMap::new();
-        let mut left = MAX_NAMES;
-        for number in changed {
-            let Some((holder, field)) = self.named_field(number) else {
-                continue;
-            };
-            let after = self.fields_after.inherited_entry(&field, "V");
-            let before = match self.before(holder) {
-                Object::Dictionary(was) => self.fields_before.inherited_entry(&was, "V"),
-                _ => Object::Null,
-            };
-            let name = name_above(self.current, &field)?;
-            if let Some(change) = self.change(holder, &field, &after) {
-                // Many fields may stand under one long name, so what they hold together is bounded.
-                left = left.checked_sub(name.len())?;
-                if before == after {
-                    restated.insert(name, change);
-                } else {
-                    filled.insert(name, change);
-                }
-            }
-        }
-        Some(Filled {
-            changed: filled.into_iter().collect(),
-            restated: restated.into_iter().collect(),
-        })
-    }
-
-    /// The field object `number` is or is a widget of: the nearest dictionary with a `/T`
-    /// (§12.7.4.2), and its number.
-    fn named_field(&self, number: u32) -> Option<(u32, Dictionary)> {
-        let mut at = number;
-        for _ in 0..MAX_FIELD_ANCESTRY {
-            steps::step();
-            let Object::Dictionary(dict) = self.after(at) else {
-                return None;
-            };
-            if dict.get("T").is_some() {
-                return Some((at, dict));
-            }
-            at = dict.get("Parent").and_then(Object::as_reference)?.number;
-        }
-        None
-    }
-
-    /// A `/V` in the terms an XFA data value needs, as the save that writes one states it: the
-    /// value a submission exports, by Table 230's `/Opt` for a button and by §12.7.5.4's for a
-    /// choice.
-    fn change(&self, number: u32, field: &Dictionary, value: &Object) -> Option<Change> {
-        let document = self.current;
-        let options = self.fields_after.inherited_entry(field, "Opt");
-        let options = options.as_array().unwrap_or_default();
-        let string = |object: &Object| {
-            let object = document.resolve(object);
-            object.as_string().map(pdf_syntax::text_string)
-        };
-        let is_a_choice = field_type(document, field).as_deref() == Some("Ch");
-        // §12.7.5.4: an option is its text, or the export value and the text.
-        let choices: Vec<(Option<String>, String)> = options
-            .iter()
-            .filter(|_| is_a_choice)
-            .filter_map(|option| {
-                let option = document.resolve(option);
-                match option.as_array() {
-                    Some([export, label, ..]) => Some((string(export), string(label)?)),
-                    Some(_) => None,
-                    None => Some((None, string(&option)?)),
-                }
-            })
-            .collect();
-        let chosen = self.fields_after.inherited_entry(field, "I");
-        let chosen: Vec<&(Option<String>, String)> = chosen
-            .as_array()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|index| {
-                let index = document.resolve(index).as_integer()?;
-                choices.get(usize::try_from(index).ok()?)
-            })
-            .collect();
-        let exported = |object: &Object, position: usize| {
-            let label = string(object)?;
-            let is_it = |choice: &&(Option<String>, String)| choice.1 == label;
-            let choice = chosen
-                .get(position)
-                .copied()
-                .filter(|choice| is_it(choice))
-                .or_else(|| chosen.iter().copied().find(is_it))
-                .or_else(|| choices.iter().find(is_it));
-            Some(
-                choice
-                    .and_then(|(export, _)| export.clone())
-                    .unwrap_or(label),
-            )
-        };
-        Some(match value {
-            Object::Null => Change::Cleared,
-            Object::String(_) => Change::Text(exported(value, 0)?),
-            Object::Array(items) => Change::Choices(
-                items
-                    .iter()
-                    .enumerate()
-                    .map(|(position, item)| exported(item, position))
-                    .collect::<Option<_>>()?,
-            ),
-            Object::Name(state) if state.as_bytes() == b"Off" => Change::Off,
-            Object::Name(state) => {
-                let has_the_state = |(_, widget): &(u32, Dictionary)| {
-                    let shown = document.get_key(widget, "AP");
-                    let states = shown.as_dict().map(|shown| document.get_key(shown, "N"));
-                    states
-                        .as_ref()
-                        .and_then(Object::as_dict)
-                        .is_some_and(|states| states.get_bytes(state.as_bytes()).is_some())
-                };
-                let on = self
-                    .fields_after
-                    .widgets(number, field)
-                    .iter()
-                    .position(has_the_state);
-                let export = on.and_then(|on| string(options.get(on)?));
-                Change::On(
-                    export
-                        .unwrap_or_else(|| String::from_utf8_lossy(state.as_bytes()).into_owned()),
-                )
-            }
-            _ => return None,
-        })
     }
 }

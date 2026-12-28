@@ -279,6 +279,34 @@ fn threaded(action: &str) -> (Viewer, Vec<Event>) {
     (viewer, events)
 }
 
+/// The question about a thread action's file says beside where the document holds an edit no save has
+/// written, since nothing replaces it (ADR 9569), and in place where it holds none. Table 209 has no
+/// `/NewWindow`, so the choice is this program's.
+#[test]
+fn a_thread_s_file_is_asked_for_beside_unsaved_edits() {
+    let (mut viewer, clicked) = threaded("<< /Type /Action /S /Thread /F (articles.pdf) /D 0 >>");
+    let places = |events: &[Event]| -> Vec<bool> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::NeedsFile { beside, .. } => Some(*beside),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(places(&clicked), [false]);
+    viewer
+        .handle(Command::Edit(viewer_core::Edit::Note {
+            at: (200.0, 200.0),
+            text: "read this".to_owned(),
+        }))
+        .for_each(drop);
+    let clicked: Vec<Event> = viewer
+        .handle(Command::Activate(pdf_syntax::ObjectId::new(4, 0)))
+        .collect();
+    assert_eq!(places(&clicked), [true]);
+}
+
 /// Table 209's `/F` asks the host for a file, under its own purpose.
 #[test]
 fn the_file_a_thread_action_names_is_asked_of_the_host() {

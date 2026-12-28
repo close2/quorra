@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use pdf_syntax::{Dictionary, Document, Object, ObjectId, tree};
+use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
 use super::ViewState;
 use super::script_model::{DocumentTrigger, ScriptSite};
@@ -1196,7 +1196,16 @@ fn library(document: &Document) -> Vec<(String, String, Vec<String>)> {
     let Some(root) = root.as_dict() else {
         return Vec::new();
     };
-    tree::name_pairs(root, &|object| document.resolve(object))
+    let pairs = crate::attachment::pairs_of(document, root);
+    if pairs.len() > MAX_LIBRARY {
+        document.record_cut(crate::repair::cut(
+            &crate::repair::DOCUMENT_SCRIPTS,
+            pdf_syntax::Site::WholeFile,
+            pairs.len(),
+            MAX_LIBRARY,
+        ));
+    }
+    pairs
         .into_iter()
         .take(MAX_LIBRARY)
         .filter_map(|(name, action)| {

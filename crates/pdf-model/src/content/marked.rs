@@ -64,6 +64,9 @@ pub(super) struct Marked {
     /// [`Self::described`] opened: those recorded since are inside it, which the ranges do not
     /// say where the section encloses no text.
     pub(super) descriptions_before: usize,
+    /// How many elements' phrases the page had spoken when the section opened, as
+    /// [`Self::descriptions_before`] counts the descriptions.
+    pub(super) described_elements_before: usize,
     /// §14.8.2.2's `/Artifact` tag, with Table 363's property list where the section has one.
     pub(super) artifact: Option<crate::structure::Artifact>,
     /// §14.13.5's `/AF` tag: the files associated with the graphics objects it encloses.

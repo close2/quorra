@@ -242,6 +242,23 @@ fn name_defect(
     }
 }
 
+/// One of every thing a link does, each string another.
+fn link_acts() -> Vec<viewer_core::LinkTarget> {
+    use viewer_core::LinkTarget;
+    let text = |text: &str| text.to_owned();
+    vec![
+        LinkTarget::Uri(text("https://example.org/a\u{1b}b")),
+        LinkTarget::Page(41),
+        LinkTarget::File(text("other.pdf")),
+        LinkTarget::Submission(text("https://example.org/take")),
+        LinkTarget::Import(text("values.fdf")),
+        LinkTarget::Embedded(Some(text("outer.pdf"))),
+        LinkTarget::Article(Some(text("news.pdf"))),
+        LinkTarget::Script,
+        LinkTarget::More,
+    ]
+}
+
 /// Every panel answer, encoded and read back, field for field.
 #[test]
 #[expect(
@@ -774,6 +791,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -813,6 +831,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -869,6 +888,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -913,6 +933,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: Some(ObjectId::new(7, 0)),
             annotation_place: Some([310.0, 92.0, 340.0, 108.0]),
+            link_target: Some(viewer_core::LinkTarget::Page(41)),
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -955,6 +976,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: vec![3],
             continues_a_list: false,
             continued_from: None,
@@ -1014,6 +1036,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -1051,6 +1074,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: true,
             continued_from: Some(6),
@@ -1103,6 +1127,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -1156,6 +1181,7 @@ fn every_panel_answer_round_trips() {
             }],
             annotation: Some(ObjectId::new(9, 0)),
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -1196,6 +1222,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -1233,6 +1260,7 @@ fn every_panel_answer_round_trips() {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -1257,6 +1285,24 @@ fn every_panel_answer_round_trips() {
         ..nodes.last().cloned().expect("the list above is not empty")
     };
     nodes.push(mathml);
+    // Each thing a link does, one node for each and one for all of them: an arm of the wire that no
+    // node needs could name another act, or drop the address (ADR 10718).
+    let acts = link_acts();
+    let others = [
+        viewer_core::LinkTarget::InTurn(acts.clone()),
+        viewer_core::LinkTarget::Embedded(None),
+        viewer_core::LinkTarget::Article(None),
+        viewer_core::LinkTarget::Here,
+    ];
+    for link_target in acts.into_iter().chain(others) {
+        let link = AccessibilityNode {
+            role: "Link".to_owned(),
+            standard: Ok(pdf_model::structure::StandardType::Link),
+            link_target: Some(link_target),
+            ..nodes.last().cloned().expect("the list above is not empty")
+        };
+        nodes.push(link);
+    }
     // Two pages, because a column crosses several and a decoder that read one page's list
     // and stopped would pass with one. The second is deliberately **untagged**: an empty
     // list is an answer (§14.7 lets a page state no structure) and a wire that dropped the
@@ -1621,6 +1667,7 @@ fn a_language_run_a_host_could_not_slice_by_is_refused() {
                 value_lines: Vec::new(),
                 annotation: None,
                 annotation_place: None,
+                link_target: None,
                 headers: Vec::new(),
                 continues_a_list: false,
                 continued_from: None,
@@ -1820,6 +1867,7 @@ pub(super) fn a_node(parent: Option<usize>) -> viewer_core::AccessibilityNode {
         value_lines: Vec::new(),
         annotation: None,
         annotation_place: None,
+        link_target: None,
         headers: Vec::new(),
         continues_a_list: false,
         continued_from: None,

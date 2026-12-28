@@ -34,6 +34,7 @@
 use std::sync::{Arc, OnceLock};
 
 use pdf_font::substitute::{Family, Request};
+use pdf_model::appearance::ReserveFaces;
 use sha2::{Digest as _, Sha256};
 
 use super::pack::{PackFiles, PackGap, hex};
@@ -217,6 +218,14 @@ impl LgcPack {
                 }
             })
             .clone()
+    }
+}
+
+/// The pack's face for a value a layout draws from no other (ADR 10605).
+impl ReserveFaces for LgcPack {
+    fn face(&self, request: Request) -> Option<Arc<[u8]>> {
+        // not a repair: a pack without the file has no face to offer, and the value's refusal is said.
+        self.program(LgcFace::for_request(request)?).ok()
     }
 }
 

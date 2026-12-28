@@ -59,7 +59,7 @@
 
 use std::collections::BTreeMap;
 
-use pdf_syntax::{Dictionary, Document, Object, ObjectId, tree};
+use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
 /// Most folders read from one document.
 ///
@@ -1070,7 +1070,7 @@ pub fn embedded_file_keys(document: &Document) -> Vec<String> {
     let Some(files) = files.as_dict() else {
         return Vec::new();
     };
-    tree::name_pairs(files, &|object| document.resolve(object))
+    crate::attachment::pairs_of(document, files)
         .into_iter()
         .map(|(key, _)| pdf_syntax::text_string(&key))
         .collect()
@@ -1194,7 +1194,7 @@ fn items_by_key(document: &Document) -> BTreeMap<String, Item> {
     let Some(files) = files.as_dict() else {
         return BTreeMap::new();
     };
-    tree::name_pairs(files, &|object| document.resolve(object))
+    crate::attachment::pairs_of(document, files)
         .into_iter()
         .filter_map(|(key, spec)| {
             let spec = document.resolve(&spec);
@@ -1258,13 +1258,15 @@ fn sortable(
         )]
         FieldKind::Size => attachment.size.map(|size| Sortable::Number(size as f64)),
         // Table 155: "the length of the embedded file stream, as identified by the Length entry
-        // in the embedded file" — the stream's own bytes rather than the inflated ones, which is
-        // what this reader is holding.
+        // in the embedded file". The column shows the same figure, and in an encrypted file it is
+        // not the length of the data this reader holds.
         #[expect(
             clippy::cast_precision_loss,
             reason = "a stream length, for the same reason /Size's is"
         )]
-        FieldKind::CompressedSize => Some(Sortable::Number(attachment.stream.data.len() as f64)),
+        FieldKind::CompressedSize => Some(Sortable::Number(crate::attachment::compressed_size(
+            &attachment.stream,
+        ) as f64)),
         // A subtype this standard does not define names data whose *type* is unknown, so there is
         // no comparison to make: every member ties and the next field decides.
         FieldKind::Other(_) => None,
@@ -1475,6 +1477,35 @@ mod tests {
         ]);
         let collection = Collection::read(&quiet).expect("a collection");
         assert_eq!(sorted_keys(&quiet, &collection, &[]), None);
+    }
+
+    /// Table 155 has `CompressedSize` be "the length of the embedded file stream, as identified by the
+    /// Length entry in the embedded file". The column shows that entry, so the rows stand in its order,
+    /// also where the data this reader holds are of another length: here because the first stream's
+    /// entry is wrong, and in any encrypted file because the entry counts the ciphertext.
+    #[test]
+    fn a_sort_by_compressed_size_follows_the_length_the_column_shows() {
+        let doc = document(&[
+            "<< /Type /Catalog /Collection 2 0 R /Names << /EmbeddedFiles << /Names \
+             [(a.txt) 3 0 R (b.txt) 4 0 R] >> >> >>",
+            "<< /Type /Collection /Schema << /Type /CollectionSchema \
+             /packed << /Subtype /CompressedSize /N (Packed) >> >> /Sort << /S /packed >> >>",
+            "<< /Type /Filespec /UF (a.txt) /EF << /F 5 0 R >> >>",
+            "<< /Type /Filespec /UF (b.txt) /EF << /F 6 0 R >> >>",
+            "<< /Type /EmbeddedFile /Length 900000 >>\nstream\nhi\nendstream",
+            "<< /Type /EmbeddedFile /Length 5 >>\nstream\nhello\nendstream",
+        ]);
+        let files = crate::attachment::attachments(&doc);
+        let held: Vec<usize> = files.iter().map(|file| file.stream.data.len()).collect();
+        assert!(
+            held[0] < held[1],
+            "the data are the other way round: {held:?}"
+        );
+        let collection = Collection::read(&doc).expect("a collection");
+        assert_eq!(
+            sorted_keys(&doc, &collection, &files).expect("a /Sort"),
+            ["b.txt", "a.txt"]
+        );
     }
 
     /// §12.3.5.2's EXAMPLE 1, an email in-box, read as five columns and a sort.

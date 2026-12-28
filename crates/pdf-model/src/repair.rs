@@ -78,6 +78,10 @@ classes! {
     PAGE_BOUNDARY_UNUSABLE = "model/page-boundary-unusable", "ISO 32000-2 §14.11.2.1",
         "a /CropBox, /BleedBox, /TrimBox or /ArtBox that is not a rectangle with an area was \
          read as absent";
+    /// One of the five page boundaries stated as an array of more than four numbers.
+    PAGE_BOUNDARY_PAST_FOUR = "model/page-boundary-past-four", "ISO 32000-2 §7.9.5",
+        "a /MediaBox, /CropBox, /BleedBox, /TrimBox or /ArtBox of more than four numbers was read \
+         as the rectangle its first four state";
     /// A `/Rotate` that is not an integer.
     ROTATE_NOT_AN_INTEGER = "model/rotate-not-an-integer", "ISO 32000-2 §7.7.3.3",
         "a /Rotate that is not an integer was read as the value an ancestor states, or 0";
@@ -494,6 +498,22 @@ pdf_syntax::bound_classes! {
     OUTLINE_ITEMS = "model/outline-items",
         "outline items, per reading of the outline",
         "the items past the allowance are not read, nor the actions they state";
+    /// Embedded files one list a person reads from holds (§7.11.4, §13.7.2.3.2, §14.13; ADR 10604).
+    LISTED_FILES = "model/listed-files",
+        "embedded files, per list of them",
+        "the files past the bound are not listed, and no window can save one";
+    /// Bytes of the names one specification's §7.11.4.2 arrays give its related files (ADR 10604).
+    RELATED_NAME_BYTES = "model/related-name-bytes",
+        "bytes of related files' names, per file specification",
+        "the related files whose names pass the bound are not read";
+    /// Scripts of Table 32's `/JavaScript` name tree read (§12.6.4.17; ADR 10604).
+    DOCUMENT_SCRIPTS = "model/document-scripts",
+        "document-level scripts, per document",
+        "the scripts past the bound are not read, and none of them runs";
+    /// Bytes of its annotations' texts one page's popup windows carry (§12.5.6.14; ADR 10604).
+    WINDOW_WORDS = "model/window-words",
+        "bytes of the texts popup windows show, per page",
+        "the windows past the bound stand on the page with no words in them";
     /// Levels of §14.7.2's structure hierarchy walked below its root (ADR 9656).
     STRUCTURE_DEPTH = "model/structure-depth",
         "levels of structure elements nested, per walk of the structure tree",

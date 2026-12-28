@@ -605,8 +605,22 @@ fn listed_rows<A: ListedFile>(
         return vec![PanelRow::saying("This document embeds no files.")];
     }
     let mut rows = attachment_rows(attachments);
+    rows.extend(where_the_list_ends(attachments.len()));
     rows.extend(external_rows(external));
     rows
+}
+
+/// The row that says a list of `listed` files ends at the reader's bound, which a person scrolling to
+/// its end would take for the end of what the document holds (ADR 10604).
+#[must_use]
+pub fn where_the_list_ends(listed: usize) -> Option<PanelRow> {
+    let most = pdf_model::attachment::MAX_ATTACHMENTS;
+    (listed >= most).then(|| {
+        PanelRow::saying(&format!(
+            "This list ends at {most} embedded files. Any the document holds beyond them are not \
+             listed."
+        ))
+    })
 }
 
 /// §7.11.4's embedded files, arranged as §12.3.5 says to where the document states a collection,
@@ -636,6 +650,7 @@ pub fn files_panel<A: ListedFile>(
         return listed_rows(files, external);
     };
     let mut rows = arranged_rows(collection, initial, order, files);
+    rows.extend(where_the_list_ends(files.len()));
     rows.extend(external_rows(external));
     rows
 }
@@ -2355,6 +2370,69 @@ mod tests {
             super::switch_states(&moved).get(&ObjectId::new(5, 0)),
             Some(&false)
         );
+    }
+
+    /// A list of files that ends at the reader's bound ends with a row that says so, in the plain
+    /// arrangement and in a collection's; one short of it is the document's whole list (ADR 10604).
+    #[test]
+    fn a_list_of_files_at_the_bound_says_that_it_ends_there() {
+        let most = pdf_model::attachment::MAX_ATTACHMENTS;
+        let said = |listed| super::where_the_list_ends(listed).map(|row| row.label);
+        assert_eq!(said(0), None);
+        assert_eq!(said(most - 1), None);
+        assert_eq!(
+            said(most).as_deref(),
+            Some(
+                "This list ends at 4096 embedded files. Any the document holds beyond them are not \
+                 listed."
+            )
+        );
+    }
+
+    /// The row closes the embedded files of the panel itself, before the files outside the document, in
+    /// the plain arrangement and in a collection's (ADR 10604).
+    #[test]
+    fn a_files_panel_at_the_bound_ends_its_embedded_files_with_the_row() {
+        struct File(String);
+        impl super::ListedFile for File {
+            fn key(&self) -> &str {
+                &self.0
+            }
+            fn file_name(&self) -> Option<&str> {
+                Some(&self.0)
+            }
+            fn description(&self) -> Option<&str> {
+                None
+            }
+            fn media_type(&self) -> Option<&str> {
+                None
+            }
+            fn size(&self) -> Option<i64> {
+                None
+            }
+            fn created(&self) -> Option<&String> {
+                None
+            }
+            fn modified(&self) -> Option<&String> {
+                None
+            }
+            fn compressed_size(&self) -> i64 {
+                0
+            }
+        }
+        let most = pdf_model::attachment::MAX_ATTACHMENTS;
+        let files: Vec<File> = (0..most).map(|at| File(format!("{at:04}.txt"))).collect();
+        let order: Vec<String> = files.iter().map(|file| file.0.clone()).collect();
+        let stated = pdf_model::collection::Collection::default();
+        let initial = pdf_model::collection::Initial::Container;
+        let last = super::where_the_list_ends(most).map(|row| row.label);
+        for collection in [None, Some((&stated, &initial, order.as_slice()))] {
+            let at_the_bound = super::files_panel(&files, &[], collection);
+            assert_eq!(at_the_bound.len(), most + 1);
+            assert_eq!(at_the_bound.last().map(|row| row.label.clone()), last);
+            let short = super::files_panel(files.get(1..).unwrap_or_default(), &[], collection);
+            assert_eq!(short.len(), most - 1);
+        }
     }
 
     /// A panel owed twice before it is built is built once, and a document brought to the front

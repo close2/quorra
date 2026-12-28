@@ -1025,8 +1025,9 @@ pub(super) fn inherited_copies_fit(document: &Document) -> Result<(), Because> {
 }
 
 /// The page objects the reader logged a box it could not read at: `model/media-box-substituted`,
-/// where no ancestor states a media box that is a rectangle with an area, and
-/// `model/page-boundary-unusable`, where a crop, bleed, trim or art box is no such rectangle.
+/// where no ancestor states a media box that is a rectangle with an area,
+/// `model/page-boundary-unusable`, where a crop, bleed, trim or art box is no such rectangle, and
+/// `model/page-boundary-past-four`, where a box it uses states more than four numbers.
 pub(super) fn boxes_substituted(document: &Document) -> BTreeSet<ObjectId> {
     document
         .repairs()
@@ -1034,6 +1035,7 @@ pub(super) fn boxes_substituted(document: &Document) -> BTreeSet<ObjectId> {
         .filter(|repair| {
             repair.class.name == pdf_model::repair::MEDIA_BOX_SUBSTITUTED.name
                 || repair.class.name == pdf_model::repair::PAGE_BOUNDARY_UNUSABLE.name
+                || repair.class.name == pdf_model::repair::PAGE_BOUNDARY_PAST_FOUR.name
         })
         .filter_map(|repair| match repair.at {
             pdf_syntax::Site::Object(id) => Some(id),
@@ -1091,7 +1093,8 @@ fn boxes_as_drawn(document: &Document) -> BTreeMap<ObjectId, Vec<(&'static str, 
                     .collect(),
             )
         };
-        if media_substituted.contains(&id) {
+        let media = inherited_entry(document, &page.dict, "MediaBox");
+        if media_substituted.contains(&id) || media.as_array().is_some_and(|box_| box_.len() > 4) {
             written.push(("MediaBox", rectangle(pdf_model::page::Boundary::Media)));
         }
         for (key, boundary) in [

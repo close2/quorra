@@ -180,8 +180,9 @@ What follows is why each later addition passed the test.
   for its end with `FRAME_READ_ON` when it has nothing else to say (ADR 10620).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF44`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF45`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
+what a link does beside leading somewhere got kinds of its own in the accessibility answer (ADR 10718), and before that when
 the worker began to say whether the read of a page the view has left has ended (ADR 10620), and before that when
 that number began to take the bytes it needs in place of eight (ADR 10618), and before that when a
 save gained its number, which the three events that hand its bytes over carry and the word that it is on

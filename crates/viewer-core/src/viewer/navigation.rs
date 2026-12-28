@@ -156,23 +156,30 @@ impl Viewer {
         }
     }
 
-    /// The sentences, and the servers the signatures name.
-    fn say_the_report(&self, events: &mut Vec<Event>) {
+    /// The sentences, the servers the signatures name, and the bounds this reader stopped at while it
+    /// read for them: the report lists the embedded files, and a list that ends at its bound is not
+    /// the document's whole one (ADR 10604).
+    fn say_the_report(&mut self, events: &mut Vec<Event>) {
         let (Some(id), Some(open)) = (self.focused, self.focused()) else {
             return;
         };
         let about = open.about(&self.trust);
-        if !about.notes.is_empty() {
+        let mut notes = about.notes.clone();
+        let published = about.published.clone();
+        if let Some(open) = self.focused_mut() {
+            notes.extend(crate::notes::cuts(open));
+        }
+        if !notes.is_empty() {
             events.push(Event::Reported {
                 document: id,
                 page: None,
-                notes: about.notes.clone(),
+                notes,
             });
         }
-        if !about.published.is_empty() {
+        if !published.is_empty() {
             events.push(Event::SignaturePoliciesPublished {
                 document: id,
-                policies: about.published.clone(),
+                policies: published,
             });
         }
     }

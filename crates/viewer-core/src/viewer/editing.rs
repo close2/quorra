@@ -5,7 +5,6 @@ use pdf_model::action::Trigger;
 use pdf_syntax::ObjectId;
 
 use super::authorizing::deliver;
-use super::geometry::page_object;
 use super::layout::damage;
 use super::pointer::is_widget;
 use super::{DocumentId, Standing, Viewer};
@@ -1253,13 +1252,12 @@ impl Viewer {
             return None;
         }
         let tree = pdf_model::structure::Tree::of(&open.document)?;
-        let pages = open.pages();
         let mut ordered: Vec<String> = Vec::with_capacity(spans.len());
         for (index, range) in spans {
             let readback = open.readback(index)?;
-            // As `accessibility` does, and for the same reason: Table 355's `/Pg` names a page
-            // *object* and what this crate holds is an index.
-            let page = page_object(&pages, index)?;
+            // Table 355's `/Pg` names a page *object*. The page that was read back is held, so it
+            // says which it is, and none is looked for from the root of the page tree (ADR 10603).
+            let page = open.on(index)?.object.id?;
             // **A page whose tree does not reach the range takes the whole answer with it**, the
             // same way a range the tree half-reaches always has: a copy that silently dropped one
             // page of a selection crossing a boundary would be worse than one handing back

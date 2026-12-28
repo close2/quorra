@@ -64,7 +64,7 @@ use pdf_render::{Color, Image};
 use pdf_syntax::{Name, Object};
 use viewer_core::{
     AccessibilityNode, Character, DrawnOrder, DrawnText, FormField, FormWidget, Layer,
-    LineAlignment, PopupWindow, TableCell, TextLine,
+    LineAlignment, LinkTarget, PopupWindow, TableCell, TextLine,
 };
 
 use super::wire::{Counts, Element};
@@ -2030,6 +2030,7 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
             value_lines,
             annotation,
             annotation_place,
+            link_target,
             headers,
             continues_a_list,
             continued_from,
@@ -2106,6 +2107,8 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
         // Where that annotation itself is on the screen, which only this side can say: it is the
         // page's `/Rect` and `/QuadPoints`, read here (ADR 8567).
         encode_rectangle(writer, annotation_place.as_ref());
+        // Where a link leads, which is in the action dictionary only this side reads (ADR 10606).
+        encode_link_target(writer, link_target.as_ref());
         writer.usize(headers.len());
         for header in headers {
             writer.usize(*header);
@@ -2290,6 +2293,7 @@ pub(super) fn decode_accessibility(
             value: decode_shown(reader)?,
             annotation: reader.option_object("a node's annotation")?,
             annotation_place: reader.option_rect("a node's annotation's place")?,
+            link_target: decode_link_target(reader)?,
             // §14.8.4.8.3's header cells, checked the same way the parent link is: a header is a
             // cell the search walked *out to*, so it is always a node already read, and one that
             // is not would be a confined side pointing a host at something it has not been given.
@@ -2581,6 +2585,82 @@ fn encode_artifact(writer: &mut Writer, artifact: Option<&Artifact>) {
     for edge in artifact.attached {
         writer.bool(edge);
     }
+}
+
+/// What a link does: which kind of act as one byte, `0` where the element is no link or does nothing, and
+/// then the address, the file or the page. A link that does several is their number and each of them.
+fn encode_link_target(writer: &mut Writer, target: Option<&LinkTarget>) {
+    let Some(target) = target else {
+        writer.u8(0);
+        return;
+    };
+    if let LinkTarget::InTurn(acts) = target {
+        writer.u8(IN_TURN).usize(acts.len());
+        for act in acts {
+            encode_link_act(writer, act);
+        }
+    } else {
+        encode_link_act(writer, target);
+    }
+}
+
+/// The byte that says a link does several things.
+const IN_TURN: u8 = 11;
+
+/// One thing a link does. A list inside a list, which the core never answers, crosses as
+/// [`LinkTarget::More`].
+fn encode_link_act(writer: &mut Writer, act: &LinkTarget) {
+    match act {
+        LinkTarget::Uri(uri) => writer.u8(1).str(uri),
+        LinkTarget::Page(page) => writer.u8(2).usize(*page),
+        LinkTarget::File(file) => writer.u8(3).str(file),
+        LinkTarget::Submission(url) => writer.u8(4).str(url),
+        LinkTarget::Import(file) => writer.u8(5).str(file),
+        LinkTarget::Embedded(file) => writer.u8(6).option_str(file.as_deref()),
+        LinkTarget::Article(file) => writer.u8(7).option_str(file.as_deref()),
+        LinkTarget::Script => writer.u8(8),
+        LinkTarget::Here => writer.u8(9),
+        LinkTarget::More | LinkTarget::InTurn(_) => writer.u8(10),
+    };
+}
+
+/// Reads what [`encode_link_target`] wrote. The strings are the document's and are carried as they
+/// stand; what shows them escapes them.
+fn decode_link_target(reader: &mut Reader<'_>) -> Result<Option<LinkTarget>, ProtocolError> {
+    Ok(match reader.u8("what a link does")? {
+        0 => None,
+        IN_TURN => Some(LinkTarget::InTurn(reader.list_of_at_most(
+            "what a link does in turn",
+            LinkTarget::MOST_TOLD.saturating_add(1),
+            |reader| {
+                let kind = reader.u8("what a link does")?;
+                decode_link_act(reader, kind)
+            },
+        )?)),
+        kind => Some(decode_link_act(reader, kind)?),
+    })
+}
+
+/// Reads what [`encode_link_act`] wrote behind the byte `kind`.
+fn decode_link_act(reader: &mut Reader<'_>, kind: u8) -> Result<LinkTarget, ProtocolError> {
+    Ok(match kind {
+        1 => LinkTarget::Uri(reader.string("a link's address")?),
+        2 => LinkTarget::Page(reader.usize("a link's page")?),
+        3 => LinkTarget::File(reader.string("a link's file")?),
+        4 => LinkTarget::Submission(reader.string("the address a link sends to")?),
+        5 => LinkTarget::Import(reader.string("the file a link takes data from")?),
+        6 => LinkTarget::Embedded(reader.option_string("the file a link's embedded file is in")?),
+        7 => LinkTarget::Article(reader.option_string("the file a link's article is in")?),
+        8 => LinkTarget::Script,
+        9 => LinkTarget::Here,
+        10 => LinkTarget::More,
+        other => {
+            return Err(ProtocolError::Unrecognised {
+                what: "what a link does",
+                value: u32::from(other),
+            });
+        }
+    })
 }
 
 /// Table 383's three entries: the role as one byte (`0` where none is stated), the state as one

@@ -37,6 +37,7 @@ fn paragraph() -> AccessibilityNode {
         value_lines: Vec::new(),
         annotation: None,
         annotation_place: None,
+        link_target: None,
         headers: Vec::new(),
         continues_a_list: false,
         continued_from: None,

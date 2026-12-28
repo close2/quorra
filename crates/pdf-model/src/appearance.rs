@@ -133,7 +133,7 @@ use crate::view::FieldValue;
 
 /// The subset names one written file holds, which [`for_annotation_in`] names each subset
 /// against (ISO 32000-2 §9.9.2, ADR 2832).
-pub use crate::variable_text::SubsetNames;
+pub use crate::variable_text::{ReserveFaces, SubsetNames};
 
 /// The default border width §12.5.4 states: "If neither the Border nor the BS entry is present,
 /// the border shall be drawn as a solid line with a width of 1 point."
@@ -247,7 +247,7 @@ pub fn for_annotation_in(
         &subtype,
         crate::view::AnnotationView::default(),
         placed,
-        &LayoutFonts::new(document),
+        &names.fonts(document),
     );
     let drawn = built.content.is_some();
     // A value §12.7.4.3 could only set in a face from this machine is written with that face
@@ -271,7 +271,7 @@ pub fn for_annotation_in(
                 &subtype,
                 crate::view::AnnotationView::default(),
                 placed,
-                &LayoutFonts::without_the_stand_in_report(document),
+                &names.fonts(document).without_the_stand_in_report(),
             );
             (again.report.is_none() && again.content == built.content).then(|| name.clone())
         }
@@ -560,7 +560,7 @@ pub struct Written {
 /// One constructed appearance as the form `XObject` §12.5.5 makes it.
 ///
 /// `content` is what [`construct`] drew, and an empty slice is the appearance of an annotation
-/// that draws nothing. §8.10.2's Table 95 requires `/BBox` and gives `/Matrix` a default of the
+/// that draws nothing. §8.10.2's Table 93 requires `/BBox` and gives `/Matrix` a default of the
 /// identity, which is what leaves this stream in the annotation's own space.
 pub(crate) fn form_xobject(rect: [f32; 4], resources: Dictionary, content: Vec<u8>) -> Object {
     let mut dict = Dictionary::new();
@@ -1683,7 +1683,7 @@ pub(crate) fn for_saving(
             ..crate::view::AnnotationView::default()
         },
         rect,
-        &LayoutFonts::new(document),
+        &names.fonts(document),
     );
     let Some(content) = constructed.content else {
         // A field with no value, no background and no border draws nothing, and there is no
@@ -1751,7 +1751,7 @@ fn regenerated_for_saving(
         displayed,
         ..crate::view::AnnotationView::default()
     };
-    let fonts = LayoutFonts::new(document);
+    let fonts = names.fonts(document);
     let regenerated = regenerate(document, annotation, stored, bbox, view, &fonts)?;
     // A value set in a face from this machine is saved with the face subset and embedded;
     // where its licence forbids that, the flag Table 224 gives a writer for an appearance it
@@ -1822,7 +1822,7 @@ fn toggling_states(
     let (at_origin, rect) = in_form_box(annotation, rectangle(document, annotation).ok()?);
     let mut states = Vec::new();
     // One for both states, which are the same widget in the same face.
-    let fonts = LayoutFonts::new(document);
+    let fonts = names.fonts(document);
     for name in [on, Name::new(OFF)] {
         let mut posed = at_origin.clone();
         posed.insert(Name::new(&b"AS"[..]), Object::Name(name.clone()));
@@ -5020,6 +5020,7 @@ fn rich_laid_out(
         asked: route.asked,
         value: route.value,
         language: chosen.language,
+        reserve: route.fonts.reserve(),
     };
     let laid_out = match crate::rich_text::lay_out(document, &request) {
         Ok(laid_out) => Ok(laid_out),
@@ -6823,19 +6824,19 @@ impl FieldKind {
 /// What a subtype's routine returns: what it painted, or what it could not read.
 type Outcome = Result<Painted, Refusal>;
 
-/// Table 179's line endings: nine named shapes — "A square", "Two short lines meeting in an
-/// acute angle" — and not one dimension among them.
-///
-/// **Named beside a drawn line rather than instead of one** (ADR 0106). `/LE` is optional and
-/// defaults to `[/None /None]`; `/L` and `/Vertices` are required. So an annotation stating an
-/// ending this module cannot size has still stated the line, and refusing the whole of it draws
-/// nothing where the clause states something. This is ADR 0075's finding one entry over: an entry
-/// that cannot be derived is a reason to draw the part that can be, not a reason to decline. A
-/// `/LE` naming something Table 179 does not.
+/// A `/LE` naming something Table 179 does not.
 ///
 /// The ten styles are the whole of the table and the entry is "\[a]n array of two names", so a
 /// name outside it is a file asking for a shape this reader has no description of. Reported
 /// rather than dropped to `None`, which would draw a line that quietly lost its arrowheads.
+///
+/// **Named beside a drawn line rather than instead of one** (ADR 0106). `/LE` is optional and
+/// defaults to `[/None /None]`; `/L` and `/Vertices` are required. So an annotation stating an
+/// ending this module cannot draw has still stated the line, and refusing the whole of it draws
+/// nothing where the clause states something.
+const UNKNOWN_LINE_ENDING: Refusal =
+    Refusal::NotDerivable("its /LE names a line ending style Table 179 does not define");
+
 /// A polyline's `/LE` with no end this routine holds: a `/Path`, whose ends Table 181 does not
 /// name — the cell places the endings on "the first and last pairs of coordinates in the Vertices
 /// array" — or fewer than two vertices.
@@ -6843,9 +6844,6 @@ const ENDINGS_WITH_NO_END: Refusal = Refusal::NotDerivable(
     "its /LE states line endings and Table 181 places them on the first and last of its \
      /Vertices, which it does not state as two points",
 );
-
-const UNKNOWN_LINE_ENDING: Refusal =
-    Refusal::NotDerivable("its /LE names a line ending style Table 179 does not define");
 
 /// A `/CL` whose length is neither of the two Table 177 states.
 ///
@@ -7513,7 +7511,6 @@ impl Stream {
         self.close();
     }
 
-    /// An ellipse inscribed in a box, as four Bézier arcs (§12.5.6.8, and [`ARC`]).
     /// A circle of a radius, centred on a point — [`Self::ellipse`] with one number instead of
     /// four, for Table 179's `Circle` ending, whose size is a length rather than a box.
     fn circle(&mut self, centre: [f32; 2], radius: f32) {
@@ -7525,6 +7522,7 @@ impl Stream {
         ]);
     }
 
+    /// An ellipse inscribed in a box, as four Bézier arcs (§12.5.6.8, and [`ARC`]).
     fn ellipse(&mut self, box_: [f32; 4]) {
         let (left, bottom, right, top) = (box_[0], box_[1], box_[2], box_[3]);
         let (middle_x, middle_y) = (f32::midpoint(left, right), f32::midpoint(bottom, top));

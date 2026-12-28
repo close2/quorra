@@ -793,9 +793,17 @@ impl Viewer {
     /// Every file an outcome asked a host for, as `Event::NeedsFile`, and the action each one waits
     /// for kept until it is answered (ADR 9838).
     ///
-    /// Table 203's and Table 204's `/NewWindow true` travels on the question, and so does the
-    /// reserve taken for a document holding unsaved edits ([`Self::place_for`]), so that a host
-    /// asking a person about the file can say where it would open (ADR 1335).
+    /// Where the file would open travels on the question, so that a host asking a person about it can
+    /// say so (ADR 1335): beside, for Table 203's, 204's and 207's `/NewWindow true`, and for an action
+    /// that states no preference out of a document holding edits no save has written, which is never
+    /// replaced ([`Self::place_for`]). Table 209's thread action has no such entry. **The name in
+    /// reserve is not asked about here**, because a host offers it with the file and not before; one
+    /// that offers none is told at the answer (ADR 10607).
+    ///
+    /// A go-to that says `false` out of such a document has nowhere to go whatever is offered, so its
+    /// file is not asked for: the person would be asked about a file that is then declined. **A launch
+    /// is asked for all the same**: of its `/NewWindow` Table 207 says "This entry shall be ignored if
+    /// the file designated by the F entry is not a PDF document.", and only the bytes tell which it is.
     pub(super) fn ask_for_files(
         &mut self,
         id: DocumentId,
@@ -806,12 +814,26 @@ impl Viewer {
             let new_window = match &requested {
                 Requested::Document(remote) => Some(remote.new_window),
                 Requested::Root(target) => Some(target.new_window),
-                Requested::Import(_) | Requested::NamedPage(_) | Requested::Thread(_) => None,
+                Requested::Thread(_) => Some(None),
+                Requested::Import(_) | Requested::NamedPage(_) => None,
             };
-            let beside = new_window.is_some_and(|new_window| {
-                new_window == Some(true)
-                    || matches!(self.place_for(id, new_window), Place::Beside(_))
-            });
+            let unsaved = self.documents.get(&id).is_some_and(Open::dirty);
+            if unsaved
+                && new_window == Some(Some(false))
+                && requested.purpose() != Purpose::LaunchDocument
+            {
+                events.push(Event::Reported {
+                    document: id,
+                    page: None,
+                    notes: Place::Nowhere
+                        .said()
+                        .map(str::to_owned)
+                        .into_iter()
+                        .collect(),
+                });
+                continue;
+            }
+            let beside = new_window.is_some_and(|new_window| new_window.unwrap_or(unsaved));
             events.push(Event::NeedsFile {
                 document: id,
                 purpose: requested.purpose(),

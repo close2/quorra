@@ -753,3 +753,38 @@ fn a_zero_area_crop_box_gives_way_to_the_ancestors() {
     );
     assert_eq!(logged, 1, "the empty box is a repair, logged once");
 }
+
+/// §7.9.5: "A rectangle shall be written as an array of four numbers". A page boundary of more is
+/// read by its first four, which is a repair, and it is logged at each page that uses the box: not at
+/// a page that states its own in place of the one above it.
+#[test]
+fn a_page_boundary_of_more_than_four_numbers_is_a_repair() {
+    let logged = |node: &str, page: &str| {
+        let body = format!(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 {node} >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << >> {page} >>\nendobj\n"
+        );
+        let document = Document::open(assemble(&body)).expect("exact-xref fixture");
+        let page = pdf_model::Pages::new(&document).get(0).expect("one page");
+        assert_eq!(page.media_box, [0.0, 0.0, 600.0, 800.0], "{node} {page:?}");
+        document
+            .repairs()
+            .iter()
+            .filter(|repair| repair.class.name == "model/page-boundary-past-four")
+            .count()
+    };
+    let whole = "/MediaBox [0 0 600 800]";
+    let more = "/MediaBox [0 0 600 800 99]";
+    assert_eq!(logged(whole, ""), 0);
+    assert_eq!(logged(more, ""), 1);
+    assert_eq!(logged("", more), 1);
+    assert_eq!(logged(more, whole), 0);
+    for key in ["CropBox", "BleedBox", "TrimBox", "ArtBox"] {
+        assert_eq!(
+            logged(whole, &format!("/{key} [9 9 90 90 1 2]")),
+            1,
+            "{key}"
+        );
+    }
+}

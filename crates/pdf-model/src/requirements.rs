@@ -163,7 +163,7 @@ pub enum Kind {
     EnableJavaScripts,
     /// `Attachment`: listing and extracting embedded files.
     Attachment,
-    /// `AttachmentEditing`: adding and removing them.
+    /// `AttachmentEditing`: adding and removing them, and changing their names and descriptions.
     AttachmentEditing,
     /// `Collection`: §12.3.5's collections.
     Collection,
@@ -351,15 +351,19 @@ impl Kind {
             // nothing fires on.
             Self::Markup => {
                 // Table 275 asks for "the creation, modification and deletion of markup
-                // annotations". `Edit::Markup` creates one and writes its appearance (ADR 0196);
-                // the other two verbs have no command.
-                "markup annotations are created and saved, but not modified or deleted"
+                // annotations (12.5.6.2, "Markup annotations") including text annotations". Table 171
+                // marks more subtypes than `Edit` creates, and `Edit` changes where an annotation
+                // stands and what it says, not its colour or its line.
+                "notes, replies, free text, text markup and attached files are added, moved, resized, \
+                 rewritten and deleted, but no line, shape, ink, stamp or caret is drawn, and the \
+                 colour of an annotation in the file is not changed"
             }
             Self::AttachmentEditing => {
-                // "In addition to the requirements of the Attachment value" — which is met — so
-                // the list is not what is missing.
-                "no attachment editing: attachments are listed and extracted, never added, \
-                 deleted or renamed"
+                // Table 275 asks for adding, for deleting, "as well as modification of attachment
+                // attributes (e.g., name & description)", and `Edit::Attach` and `Edit::Detach` are
+                // the first two.
+                "attachments are added and deleted, but the name and the description of one in the \
+                 file are not changed"
             }
             Self::CollectionEditing => {
                 // Likewise "in addition to the requirements of the Collection value".
@@ -1019,6 +1023,17 @@ mod tests {
                 "a signature's value is verified here: {reason}"
             );
         }
+    }
+
+    /// Table 275's two editing requirements ask for more than this program does, and each reason names
+    /// that part alone: a sentence that denied what `Edit` does would tell a person their document asks
+    /// for more than it does.
+    #[test]
+    fn an_editing_requirement_names_only_what_is_missing() {
+        let markup = Kind::Markup.unmet().expect("no shape is drawn");
+        assert!(markup.contains("deleted") && markup.contains("no line, shape"));
+        let attachments = Kind::AttachmentEditing.unmet().expect("no renaming");
+        assert!(attachments.contains("added and deleted") && attachments.contains("the name"));
     }
 
     /// No reason says a clause is unread, because that is the claim that decays.

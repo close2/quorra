@@ -317,3 +317,56 @@ fn a_tab_at_a_pages_edge_walks_the_page_tree_once() {
         "{visits} nodes visited over {PAGES} pages"
     );
 }
+
+/// ISO 32000-2 Table 355's `/Pg` names a page object, and a selected page's is known from the page
+/// that was read back. So copying from the last page of a long flat page tree looks for none from the
+/// tree's root, where each page of a selection over many was found so (ADR 10603).
+#[test]
+fn copying_in_reading_order_looks_for_no_page_from_the_root() {
+    const PAGES: usize = 2000;
+    let last = PAGES + 7;
+    let kids = references(8..=last);
+    let content = "BT /F1 12 Tf 10 50 Td /P << /MCID 0 >> BDC (word) Tj EMC ET";
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 3 0 R >>"
+            .to_owned(),
+        format!("<< /Type /Pages /Count {PAGES} /MediaBox [0 0 100 100] /Kids [{kids}] >>"),
+        "<< /Type /StructTreeRoot /K 4 0 R /ParentTree 5 0 R >>".to_owned(),
+        format!("<< /Type /StructElem /S /P /P 3 0 R /Pg {last} 0 R /K 0 >>"),
+        "<< /Nums [0 [4 0 R]] >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    objects.resize(last - 1, "<< /Type /Page /Parent 2 0 R >>".to_owned());
+    objects.push(
+        "<< /Type /Page /Parent 2 0 R /StructParents 0 /Contents 7 0 R \
+         /Resources << /Font << /F1 6 0 R >> >> >>"
+            .to_owned(),
+    );
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    for command in [
+        Command::Open {
+            id: DOCUMENT,
+            bytes: assembled(&objects).into(),
+            password: None,
+            fragment: None,
+        },
+        Command::GoTo(crate::PageTarget::Last),
+        Command::Select(crate::Selection::All),
+    ] {
+        viewer.handle(command).for_each(drop);
+    }
+    let visited = |viewer: &Viewer| {
+        pdf_model::Pages::new(&viewer.documents[&DOCUMENT].document).nodes_visited()
+    };
+    let before = visited(&viewer);
+    let answer = viewer.query(crate::Query::LogicalSelection);
+    assert!(
+        matches!(&answer, crate::Answer::LogicalSelection(text) if text == "word"),
+        "{answer:?}"
+    );
+    assert_eq!(visited(&viewer), before);
+}

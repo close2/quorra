@@ -10,6 +10,7 @@
 
 use super::super::ArchivePlan;
 use super::super::decision::{Because, Loss};
+use super::super::fonts::LgcPack;
 use super::super::in_place::OnScreen;
 use super::super::preserve::Composed;
 use super::super::signatures::Site;
@@ -19,11 +20,12 @@ use super::{
     NOT_ASKED_FOR, PACKET_REQUIREMENTS, RemovedAnnotation, Spare,
 };
 use pdf_archive::Target;
-use pdf_model::appearance::SubsetNames;
+use pdf_model::appearance::{ReserveFaces, SubsetNames};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_transform::json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Why an annotation's appearance could not be constructed.
 const APPEARANCE_NOT_DERIVABLE: &str = "this document holds an annotation with no appearance \
@@ -33,6 +35,13 @@ const APPEARANCE_NOT_DERIVABLE: &str = "this document holds an annotation with n
      ISO 32000-2 Table 166 requires the dictionary and the subtype clause is what would say what \
      goes in it, so constructing one here would be putting a mark on the page the document never \
      described";
+
+/// Why a form field's appearance could not be constructed, whose artwork §12.7.4.3 states.
+const VALUE_NOT_LAID_OUT: &str = "this document holds a form field with no appearance dictionary whose \
+     value this program cannot draw whole: the font its default appearance (DA) names cannot be \
+     used, or one of the value's characters is drawn neither by the document's font, nor by a face of \
+     this machine, nor by the Latin-Greek-Cyrillic pack where the conversion was given one. An \
+     archive with part of a value would say something the field does not";
 
 /// Why a partly derivable appearance is not written either.
 const APPEARANCE_INCOMPLETE: &str = "this document holds an annotation whose appearance this \
@@ -236,6 +245,8 @@ pub(super) fn prepare_appearances(
         if built.owed.is_some() && stood_in.is_none() {
             return Err(Because::TheFence(if built.drawn {
                 APPEARANCE_INCOMPLETE
+            } else if missing.subtype.as_deref() == Some("Widget") {
+                VALUE_NOT_LAID_OUT
             } else {
                 APPEARANCE_NOT_DERIVABLE
             }));
@@ -453,6 +464,12 @@ fn stored_as_drawn(document: &Document, dict: &Dictionary) -> Option<(Dictionary
     Some((widget, stored))
 }
 
+/// The pack's faces as a layout asks for them: last, and each read the first time it is asked for
+/// (ADR 10605).
+pub(super) fn in_reserve(pack: Option<&LgcPack>) -> Option<Arc<dyn ReserveFaces>> {
+    pack.map(|pack| Arc::new(pack.clone()) as Arc<dyn ReserveFaces>)
+}
+
 /// The appearance streams [`prepare_appearances`] and [`prepare_field_appearances`] will write,
 /// by the annotation each is the normal appearance of, every stream they number held back in its
 /// place — the form a reader of the stream alone reads (ADR 6629).
@@ -477,10 +494,10 @@ pub(super) fn constructed_ahead(
     target: Target,
     annotations: Option<(Option<&ForbiddenAnnotations>, bool)>,
     fields: bool,
-    spare: &Spare,
+    (spare, pack): (&Spare, Option<&LgcPack>),
 ) -> BTreeMap<ObjectId, Object> {
     let mut spare = Spare { next: spare.next };
-    let mut names = SubsetNames::default();
+    let mut names = SubsetNames::default().reserving(in_reserve(pack));
     let appearances = annotations.and_then(|(forbidden, blank_toggles_granted)| {
         prepare_appearances(
             document,
@@ -567,7 +584,7 @@ fn held_in_place(object: &Object, numbered: &BTreeMap<ObjectId, &Object>) -> Obj
         Object::Reference(id) => numbered
             .get(id)
             .map_or_else(|| object.clone(), |held| held_in_place(held, numbered)),
-        Object::Stream(stream) => Object::Stream(std::sync::Arc::new(Stream {
+        Object::Stream(stream) => Object::Stream(Arc::new(Stream {
             dict: entries(&stream.dict),
             data: stream.data.clone(),
             decryption_failed: stream.decryption_failed,
@@ -610,7 +627,7 @@ pub(super) fn streams_numbered(
                     .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
                 written.push((
                     id,
-                    Object::Stream(std::sync::Arc::new(Stream {
+                    Object::Stream(Arc::new(Stream {
                         dict,
                         data: stream.data.clone(),
                         decryption_failed: false,
@@ -648,7 +665,7 @@ pub(super) fn streams_numbered(
         Ok(out)
     }
     match form {
-        Object::Stream(stream) => Ok(Object::Stream(std::sync::Arc::new(Stream {
+        Object::Stream(stream) => Ok(Object::Stream(Arc::new(Stream {
             dict: entries(document, spare, written, &stream.dict)?,
             data: stream.data.clone(),
             decryption_failed: stream.decryption_failed,
@@ -1177,7 +1194,7 @@ pub(crate) fn nothing_drawn(document: &Document, widget: &Dictionary) -> Object 
         ),
     );
     dict.insert(Name::new(&b"Length"[..]), Object::Integer(0));
-    Object::Stream(std::sync::Arc::new(Stream {
+    Object::Stream(Arc::new(Stream {
         dict,
         data: Vec::new().into(),
         decryption_failed: false,
@@ -1315,7 +1332,7 @@ pub(super) fn the_attached_files(
     // and this document failed: one packet's bytes cannot be split between rows that all named
     // the same stream. The same rule `the_preserved_pages` reads for the page.
     let packet_site = PACKET_REQUIREMENTS.into_iter().find(|site| asked(site));
-    let packets: Vec<(ObjectId, std::sync::Arc<[u8]>)> = match packet_site {
+    let packets: Vec<(ObjectId, Arc<[u8]>)> = match packet_site {
         Some(_) => {
             // The replacement is what makes the file conform and the attachment is what keeps
             // what it replaces, so a document whose packets cannot be replaced gets neither.

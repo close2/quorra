@@ -52,9 +52,9 @@ pub enum PacketError {
     },
 }
 
-/// Whether `begin` and `end` are the begin and the end tag of one `xdp:xdp` element, which ISO
-/// 32000-2 §K.2 has the first and the last packet of a form's array be: an element put between the
-/// two is a child of that root. Asked of their texts, because a packet's name does not say it.
+/// Whether `begin` and `end` are the begin and the end tag of one `xdp:xdp` element, as the first
+/// and the last packet of a form kept in pieces are: an element put between the two is a child of
+/// that root. Asked of their texts, because a packet's name does not say it.
 #[must_use]
 pub fn encloses(begin: &[u8], end: &[u8]) -> bool {
     // not a repair: two texts that are not those tags are answered so, and the host says what

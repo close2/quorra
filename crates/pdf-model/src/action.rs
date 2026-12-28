@@ -1684,16 +1684,56 @@ pub fn for_page(document: &Document, page: &Dictionary, event: PageTrigger) -> V
 /// annotation with no `/A` at all.
 #[must_use]
 pub fn read(document: &Document, entry: &Object) -> Vec<Action> {
-    let mut walk = Walk {
-        out: Vec::new(),
-        path: BTreeSet::new(),
-        visits: 0,
-        entries: Allowance::new(&crate::repair::ACTION_ARRAY_ENTRIES, WALK_ENTRIES),
-        string_bytes: Allowance::new(&crate::repair::ACTION_NAME_BYTES, DISPLAYED_TEXT_BYTES),
-        cut: false,
-    };
+    let mut walk = Walk::new();
     walk.push(document, entry);
     walk.out
+}
+
+/// [`read`] for many entries that share what one reading may cost.
+///
+/// Ten thousand links may name one chain of actions, each with a string of a mebibyte. One reading
+/// of it is bounded and ten thousand are not, so a caller that reads every link of a page before
+/// anybody has clicked one reads them all under one allowance (ADR 10606).
+#[derive(Debug)]
+pub struct Sharing {
+    walk: Walk,
+    /// Occurrences the readings before visited, against [`MOST_SHARED_VISITS`].
+    visits: usize,
+}
+
+/// Most action dictionaries the readings of one [`Sharing`] visit together: four for each link of
+/// a page that states thirty-two thousand, the most a corpus document has.
+const MOST_SHARED_VISITS: usize = 1 << 17;
+
+impl Default for Sharing {
+    fn default() -> Self {
+        Self {
+            walk: Walk::new(),
+            visits: 0,
+        }
+    }
+}
+
+impl Sharing {
+    /// The actions `entry` names, as [`read`] answers them; `None` where the allowance ended before
+    /// they were read, and for every entry after that.
+    pub(crate) fn read(&mut self, document: &Document, entry: &Object) -> Option<Vec<Action>> {
+        if self.ended() {
+            return None;
+        }
+        self.walk.visits = 0;
+        self.walk.path.clear();
+        self.walk.push(document, entry);
+        self.visits = self.visits.saturating_add(self.walk.visits);
+        let actions = std::mem::take(&mut self.walk.out);
+        (!self.ended()).then_some(actions)
+    }
+
+    /// Whether the allowance has ended.
+    #[must_use]
+    pub const fn ended(&self) -> bool {
+        self.walk.cut || self.visits > MOST_SHARED_VISITS
+    }
 }
 
 /// Most action dictionaries one [`read`] visits, counting each occurrence.
@@ -1705,6 +1745,7 @@ pub fn read(document: &Document, entry: &Object) -> Vec<Action> {
 const MAX_VISITS: usize = 4 * MAX_ACTIONS;
 
 /// One flattening of a `/Next` tree.
+#[derive(Debug)]
 struct Walk {
     /// The actions to perform, in order.
     out: Vec<Action>,
@@ -1738,6 +1779,18 @@ struct Walk {
 }
 
 impl Walk {
+    /// A walk that has read nothing.
+    fn new() -> Self {
+        Self {
+            out: Vec::new(),
+            path: BTreeSet::new(),
+            visits: 0,
+            entries: Allowance::new(&crate::repair::ACTION_ARRAY_ENTRIES, WALK_ENTRIES),
+            string_bytes: Allowance::new(&crate::repair::ACTION_NAME_BYTES, DISPLAYED_TEXT_BYTES),
+            cut: false,
+        }
+    }
+
     /// Appends one action and its `/Next` subtree.
     ///
     /// **A cycle is an action on its own path, and only that.** Table 196 makes `/Next` "an

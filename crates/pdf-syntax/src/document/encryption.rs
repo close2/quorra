@@ -293,6 +293,8 @@ impl Document {
             let recipients = self.resolve_in_the_clear(stated, InTheClear::OfEncrypt, |object| {
                 is_a_string(object) || object.as_array().is_some()
             });
+            // not a repair: a value that is no array holds no element to read; a crypt filter's one
+            //   string was read by the line above.
             for recipient in recipients.as_array().unwrap_or_default() {
                 self.resolve_in_the_clear(recipient, InTheClear::OfEncrypt, is_a_string);
             }

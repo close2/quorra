@@ -11,6 +11,30 @@ use crate::content::Interpreter;
 use crate::content::font::Font;
 use crate::content::report::{Placed, Presence};
 
+/// How much of a line's end [`ends_right_to_left`] reads: the last word or two.
+const LETTERS_READ: usize = 32;
+
+/// Whether the line `text` ends with is one of right-to-left letters where it ends: whether its last
+/// characters hold one, of the blocks whose letters the Unicode Character Database gives the
+/// bidirectional class `R` or `AL`.
+fn ends_right_to_left(text: &str) -> bool {
+    text.chars()
+        .rev()
+        .take_while(|&character| character != '\n')
+        .take(LETTERS_READ)
+        .any(|character| {
+            character.is_alphabetic()
+                && matches!(
+                    character,
+                    '\u{0590}'..='\u{08FF}'
+                        | '\u{FB1D}'..='\u{FDFF}'
+                        | '\u{FE70}'..='\u{FEFF}'
+                        | '\u{10800}'..='\u{10FFF}'
+                        | '\u{1E800}'..='\u{1EFFF}'
+                )
+        })
+}
+
 /// What one code contributed to the page's readback.
 ///
 /// Three states rather than a string, because the difference between the last two decides
@@ -400,7 +424,9 @@ impl Interpreter<'_> {
         // the same. The larger size is the line's, and a step under half of it stays on it —
         // where the pen goes on along the line. A step that also goes back, to where the last run
         // began or before it, is a line of its own, however large the one above it: it is held to
-        // half its own size (ADR 9608).
+        // half its own size (ADR 9608). Unless it is raised and ends where the last run began, on a
+        // line with right-to-left letters in it: that is where such a line's footnote mark stands,
+        // while a small line close under a title may end there too (ADR 10603).
         let height = previous_height
             .filter(|_| across_unit > 0.0)
             .map_or(size.abs(), |previous| {
@@ -410,8 +436,13 @@ impl Interpreter<'_> {
             previous_start.is_some_and(|start| {
                 let (back_x, back_y) =
                     Self::text_space_step(to_page, scale, (start.0 - here.0, start.1 - here.1));
-                let back = if vertical { -back_y } else { back_x };
-                back * forward >= 0.0
+                if vertical {
+                    return -back_y * forward >= 0.0;
+                }
+                let back = back_x * forward;
+                let gap = back - run.advance(font, size);
+                let beside = back > 0.0 && gap >= size.abs() * -0.1 && gap <= height * 0.5;
+                back >= 0.0 && !(beside && across * forward > 0.0 && ends_right_to_left(&self.text))
             })
         };
         let step = across.abs();

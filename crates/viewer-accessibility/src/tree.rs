@@ -132,8 +132,10 @@ use accesskit::{
     Action, Affine, Color, Node, NodeId, Rect, Role, TextAlign, TextDecorationStyle, TextDirection,
     Toggled, Tree, TreeId, TreeUpdate, VerticalOffset,
 };
+use pdf_model::quoting::{ADDRESS, quoted_within};
 use pdf_model::structure::{ArtifactKind, Nonstandard, StandardType, TextDecoration, TextPosition};
-use viewer_core::{AccessibilityNode, LineAlignment};
+use viewer_core::{AccessibilityNode, LineAlignment, LinkTarget};
+use viewer_host::untrusted;
 
 /// The window, and the root of the tree.
 const ROOT: NodeId = NodeId(0);
@@ -720,6 +722,7 @@ fn elements(
         description.extend(artifact(node));
         description.extend(continuation(node));
         description.extend(headers(node, &spoken));
+        description.extend(leads_to(node, &mut built));
         if !description.is_empty() {
             built.set_description(description.join("; "));
         }
@@ -785,6 +788,70 @@ fn printed(node: &AccessibilityNode) -> Option<crate::role::Printed> {
         return None;
     }
     crate::role::printed(field)
+}
+
+/// Says what a link does before a person follows it (ADRs 10606, 10718).
+///
+/// An address goes in the node's own property for one, which this platform offers as
+/// `org.a11y.atspi.Hyperlink`'s `GetURI` and a screen reader speaks when it is asked for it. That
+/// property is an address and nothing else, so a link that does anything besides leading to one says all it
+/// does in one sentence of the description, in its order, which is what is answered here.
+///
+/// The address is the document's, so what reorders or hides the text around it is written as its
+/// escape and its length is bounded, as in the question a host asks before opening one.
+fn leads_to(node: &AccessibilityNode, built: &mut Node) -> Option<String> {
+    let acts = node.link_target.as_ref()?.acts();
+    let address = acts.iter().find_map(|act| match act {
+        LinkTarget::Uri(uri) => Some(uri),
+        _ => None,
+    });
+    if let Some(address) = address {
+        built.set_url(untrusted::said(address, untrusted::SENTENCE_BYTES));
+        // The property is a link's alone on this bus.
+        if acts.len() == 1 && built.role() == Role::Link {
+            return None;
+        }
+    }
+    let said: Vec<String> = acts.iter().filter_map(does).collect();
+    (!said.is_empty()).then(|| said.join(", then "))
+}
+
+/// One thing a link does, as the description says it.
+fn does(act: &LinkTarget) -> Option<String> {
+    Some(match act {
+        LinkTarget::Uri(uri) => format!("leads to {}", quoted_within(uri, ADDRESS)),
+        LinkTarget::Page(page) => format!("leads to page {}", page.saturating_add(1)),
+        LinkTarget::File(file) => format!("leads to the file {}", quoted_within(file, ADDRESS)),
+        LinkTarget::Submission(url) => {
+            format!(
+                "sends what is filled in here to {}",
+                quoted_within(url, ADDRESS)
+            )
+        }
+        LinkTarget::Import(file) => format!(
+            "fills this form in from the file {}",
+            quoted_within(file, ADDRESS)
+        ),
+        LinkTarget::Embedded(None) => "leads to a file embedded with this document".to_owned(),
+        LinkTarget::Embedded(Some(file)) => {
+            format!(
+                "leads to a file embedded in the file {}",
+                quoted_within(file, ADDRESS)
+            )
+        }
+        LinkTarget::Article(None) => "leads to an article of this document".to_owned(),
+        LinkTarget::Article(Some(file)) => {
+            format!(
+                "leads to an article in the file {}",
+                quoted_within(file, ADDRESS)
+            )
+        }
+        LinkTarget::Script => "runs a script of this document where that is allowed".to_owned(),
+        LinkTarget::Here => "does something in this document".to_owned(),
+        LinkTarget::More => "does more than is told here".to_owned(),
+        // The core states no list inside a list.
+        LinkTarget::InTurn(_) => return None,
+    })
 }
 
 /// The name Table 383's `/Desc`, "\[t]he alternate name of the field", gives such an element.

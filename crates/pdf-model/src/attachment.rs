@@ -76,7 +76,38 @@ pub mod rich_media;
 ///
 /// A `/EmbeddedFiles` tree is a list a person scrolls; a document naming a million files is one
 /// making a reader work.
-const MAX_ATTACHMENTS: usize = 4096;
+///
+/// Where one stops here, the document's log says so (`model/listed-files`) and a window
+/// tells the person: a list that ends is otherwise read as the whole of what the file holds.
+pub const MAX_ATTACHMENTS: usize = 4096;
+
+/// Most bytes the names of one specification's related files take together: 256 for each of
+/// [`MAX_ATTACHMENTS`], which is what a file system lets one be.
+///
+/// §7.3.4 bounds no string, and [`related`] copies each pair's name, so one long string that every pair
+/// names by reference would be copied as often as it is named (ADR 10604).
+const MAX_RELATED_NAME_BYTES: usize = MAX_ATTACHMENTS * 256;
+
+/// Records that a list of files ended at [`MAX_ATTACHMENTS`] with more behind it.
+fn say_the_list_is_cut(document: &Document) {
+    document.record_cut(crate::repair::cut(
+        &crate::repair::LISTED_FILES,
+        pdf_syntax::Site::WholeFile,
+        MAX_ATTACHMENTS.saturating_add(1),
+        MAX_ATTACHMENTS,
+    ));
+}
+
+/// The pairs of the name tree under `root`, and a record in the document's log where the walk
+/// stopped short of its end, so that what is listed from them is not taken for all it holds.
+pub(crate) fn pairs_of(document: &Document, root: &Dictionary) -> Vec<(Vec<u8>, Object)> {
+    let resolve = |object: &Object| document.resolve(object);
+    let walked = tree::name_pairs_within(root, &resolve, tree::MAX_TREE_PAIRS);
+    if let Some(cut) = walked.cut {
+        document.record_cut(cut);
+    }
+    walked.pairs
+}
 
 /// One embedded file: §7.11.3's file specification with §7.11.4's stream behind it.
 #[derive(Debug, Clone)]
@@ -460,6 +491,9 @@ pub fn associated_in_property_list(document: &Document, dict: &Dictionary) -> Ve
 #[must_use]
 pub fn associated_in_array(document: &Document, items: &[Object]) -> Vec<Attachment> {
     let mut out = Vec::new();
+    if items.len() > MAX_ATTACHMENTS {
+        say_the_list_is_cut(document);
+    }
     for item in items.iter().take(MAX_ATTACHMENTS) {
         let resolved = document.resolve(item);
         let Some(specification) = resolved.as_dict() else {
@@ -548,9 +582,10 @@ pub(crate) fn listed(document: &Document, gone: &[Vec<u8>]) -> Vec<Attachment> {
     if let Some(names) = names.as_dict() {
         let embedded = document.get_key(names, "EmbeddedFiles");
         if let Some(embedded) = embedded.as_dict() {
-            let pairs = tree::name_pairs(embedded, &|object| document.resolve(object));
+            let pairs = pairs_of(document, embedded);
             for (bytes, value) in filing::split(pairs, gone).1 {
                 if out.len() >= MAX_ATTACHMENTS {
+                    say_the_list_is_cut(document);
                     break;
                 }
                 let resolved = document.resolve(&value);
@@ -578,9 +613,6 @@ pub(crate) fn listed(document: &Document, gone: &[Vec<u8>]) -> Vec<Attachment> {
     let carriers = std::iter::once(catalog).chain(parts.into_iter().map(|part| part.dictionary));
     for carrier in carriers {
         for attachment in associated(document, &carrier) {
-            if out.len() >= MAX_ATTACHMENTS {
-                break;
-            }
             // One payload filed both ways is one file. The streams share an `Arc` because the
             // document caches resolved objects by identity, which the test with both routes pins.
             if out
@@ -588,6 +620,10 @@ pub(crate) fn listed(document: &Document, gone: &[Vec<u8>]) -> Vec<Attachment> {
                 .any(|seen| Arc::ptr_eq(&seen.stream, &attachment.stream))
             {
                 continue;
+            }
+            if out.len() >= MAX_ATTACHMENTS {
+                say_the_list_is_cut(document);
+                break;
             }
             out.push(attachment);
         }
@@ -639,7 +675,7 @@ pub fn named_text(document: &Document, key: &str) -> Option<Attachment> {
     let catalog = document.catalog().ok()?;
     let names = document.get_key(&catalog, "Names");
     let embedded = document.get_key(names.as_dict()?, "EmbeddedFiles");
-    let (bytes, value) = tree::name_pairs(embedded.as_dict()?, &|object| document.resolve(object))
+    let (bytes, value) = pairs_of(document, embedded.as_dict()?)
         .into_iter()
         .find(|(bytes, _)| pdf_syntax::text_string(bytes) == key)?;
     let resolved = document.resolve(&value);
@@ -736,9 +772,12 @@ fn related_in(document: &Document, stated: &Object) -> Vec<(String, Arc<Stream>)
     let Some(array) = array else {
         return Vec::new();
     };
-    array
-        .as_chunks::<2>()
-        .0
+    let (pairs, _) = array.as_chunks::<2>();
+    if pairs.len() > MAX_ATTACHMENTS {
+        say_the_list_is_cut(document);
+    }
+    let mut left = MAX_RELATED_NAME_BYTES;
+    pairs
         .iter()
         .take(MAX_ATTACHMENTS)
         .filter_map(|pair| {
@@ -751,6 +790,16 @@ fn related_in(document: &Document, stated: &Object) -> Vec<(String, Arc<Stream>)
             };
             let stream = document.resolve(pair.get(1)?);
             let stream = stream.as_stream()?;
+            let Some(rest) = left.checked_sub(name.len()) else {
+                document.record_cut(crate::repair::cut(
+                    &crate::repair::RELATED_NAME_BYTES,
+                    pdf_syntax::Site::WholeFile,
+                    MAX_RELATED_NAME_BYTES.saturating_add(name.len()),
+                    MAX_RELATED_NAME_BYTES,
+                ));
+                return None;
+            };
+            left = rest;
             Some((pdf_syntax::text_string(&name), Arc::clone(stream)))
         })
         .collect()
@@ -1371,6 +1420,37 @@ mod tests {
             set,
             "the listed file reads the same set"
         );
+    }
+
+    /// §7.11.4.2's array may name one long string for every pair, and each name read is a copy of it. The
+    /// names of one set are bounded together: a set of long names is read as far as they fit, which is
+    /// recorded, and one of ordinary names whole (ADR 10604).
+    #[test]
+    fn the_names_of_related_files_are_bounded_together() {
+        let set = |name: &str, pairs: usize| {
+            let doc = document(&[
+                "<< /Type /Catalog >>",
+                &format!("[{}]", "4 0 R 5 0 R ".repeat(pairs)),
+                "<< /Type /Filespec /F (a) /RF << /F 2 0 R >> >>",
+                &format!("({name})"),
+                "<< /Type /EmbeddedFile /Length 1 >>\nstream\na\nendstream",
+            ]);
+            let specification = doc.get(pdf_syntax::ObjectId::new(3, 0));
+            let read = related(&doc, specification.as_dict().expect("a specification"));
+            let held: usize = read.iter().map(|(name, _)| name.len()).sum();
+            let cuts: Vec<&str> = doc.cuts().iter().map(|cut| cut.bound.name).collect();
+            (read.len(), held, cuts)
+        };
+        let long = "n".repeat(1 << 16);
+        assert_eq!(
+            set(&long, 4096),
+            (16, 1 << 20, vec!["model/related-name-bytes"])
+        );
+        assert_eq!(
+            set(&"n".repeat(2 << 20), 4096),
+            (0, 0, vec!["model/related-name-bytes"])
+        );
+        assert_eq!(set(&"n".repeat(255), 4096), (4096, 4096 * 255, vec![]));
     }
 
     /// ADR 9697: listing reads no related file, and taking one out reads its set. Two

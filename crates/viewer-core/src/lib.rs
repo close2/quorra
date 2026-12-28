@@ -115,8 +115,8 @@ mod viewer;
 pub mod transition;
 
 pub use accessibility::{
-    AccessibilityNode, Character, DrawnOrder, DrawnText, FieldFlags, LineAlignment, TableCell,
-    TextLine, places,
+    AccessibilityNode, Character, DrawnOrder, DrawnText, FieldFlags, LineAlignment, LinkTarget,
+    TableCell, TextLine, places,
 };
 pub use command::{
     Answered, Archiving, AttachHome, Command, Committing, CopyProtection, Declined, Edit, Fidelity,

@@ -22,7 +22,7 @@
 //! departure said in [`Assets::departures`], because withholding a file over its name would tell a
 //! person less than handing it over with a sentence.
 
-use pdf_syntax::{Dictionary, Document, Object, tree};
+use pdf_syntax::{Dictionary, Document, Object};
 
 use super::{Attachment, MAX_ATTACHMENTS, read};
 
@@ -59,8 +59,9 @@ pub fn assets(document: &Document, annotation: &Dictionary) -> Assets {
     let Some(tree) = tree.as_dict() else {
         return out;
     };
-    for (key, value) in tree::name_pairs(tree, &|object| document.resolve(object)) {
+    for (key, value) in super::pairs_of(document, tree) {
         if out.files.len() >= MAX_ATTACHMENTS {
+            super::say_the_list_is_cut(document);
             break;
         }
         let resolved = document.resolve(&value);
