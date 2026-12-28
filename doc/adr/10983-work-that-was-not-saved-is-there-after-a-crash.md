@@ -28,6 +28,8 @@ the renderer has no file system. Nothing is read on the launch path but whether 
 
 **Size.** Two rounds.
 
+**In charge.** This ADR for work that was not saved; point 6 of ADR 10842 leads here. *Repair* is the word of ADR 11065 alone.
+
 ## Not chosen
 
 - Saving into the document by itself.

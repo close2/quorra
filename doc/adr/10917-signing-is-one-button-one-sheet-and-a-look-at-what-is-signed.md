@@ -18,7 +18,7 @@ whether one can sign at all. A signature is made under a page whose scripts chan
 
 ## Decision
 
-1. ***Sign …*** in the *Document* menu, and on every empty signature field (10921).
+1. ***Sign …*** in the *Sign* menu, and on every empty signature field (10921).
 2. **One sheet at the side**, the document stays in sight: *As* (identity, 10918) · *Shown* (*in the field* / *place it* / *not on the page*,
    10919) · *After this* (10920) · *Time* (10922). The last choices are kept, so the second signature is *Sign*, *Enter*.
 3. **What one signs is said above the button**: *You are signing 12 pages, as they are now, with 3 filled fields. Signed so far by: Signer One.*
@@ -41,6 +41,9 @@ box shows words, those are marks we set; `doc/scope-ratifications.md` would need
 appearance, made of the certificate's name and the time*.
 
 **Left to the owner.** Is making signatures wanted at all? It is the largest thing in this group.
+
+**In charge.** This ADR for signing; the place of every signing command is the *Sign* heading, as the menu maps have it. The line of trust sources,
+reports and marks is in the ADRs it names.
 
 ## Not chosen
 

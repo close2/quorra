@@ -33,6 +33,8 @@ person may add form fields to a page a producer made.
 
 **Left to the owner.** Whether the second part belongs to the editor (3459 has the editing itself).
 
+**In charge.** This ADR for its first part. The second part is ADR 10834, point 4, and is counted there.
+
 ## Not chosen
 
 - Scripts of one's own in a field's properties: writing programs into documents is what readers fear. The ready-made formats are enough.

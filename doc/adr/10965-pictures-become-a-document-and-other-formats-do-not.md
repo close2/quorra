@@ -30,6 +30,8 @@ file, whole, with nothing composed around it.
 
 **Left to the owner.** The amendment above.
 
+**In charge.** This ADR for pictures that become pages, also where one is dropped into the grid (ADR 10823).
+
 ## Not chosen
 
 - Office formats through LibreOffice, web pages through a browser engine: large programs reading untrusted files.

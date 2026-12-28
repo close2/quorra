@@ -30,6 +30,9 @@ Metadata is §14.3, attached files §7.11.4.
 
 **Size.** Three rounds.
 
+**In charge.** This ADR for seeing and removing what a file says beside its pages. The ticks of the clean copy (ADR 10842, point 3) are a short way to
+it.
+
 ## Not chosen
 
 - One button that removes everything unseen: what it took is found out too late.

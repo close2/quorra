@@ -36,6 +36,8 @@ A file sent back with comments in it is merged the same way, if its pages are th
 
 **Left to the owner.** Whether the folder part is wanted at all.
 
+**In charge.** This ADR for comments that travel. XFDF is written; FDF, which §12.7.8.3 defines, is read as well.
+
 ## Not chosen
 
 - A service of ours, accounts, links by mail: a business of its own, and a document that leaves the machine.

@@ -21,7 +21,7 @@ parent pages [P-parent].
 
 If the owner moves the line:
 
-1. ***Running head and foot*** in the Edit heading dims the page and opens three places above and three below **on the page itself**. One types there.
+1. ***Running head and foot*** in the Pages heading dims the page and opens three places above and three below **on the page itself**. One types there.
    `#` and a small list give page number, number of pages, page label, date, title, Bates.
 2. **It is seen at once on every page**, in the thumbnails too. Pages where it would lie on something are counted, *lies on text on 4 pages*, with an
    arrow to each, and there it can be moved or left out.

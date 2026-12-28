@@ -29,6 +29,8 @@ This is better than a page with crossing lines, and it is what people do with a 
 
 **Size.** One round after ADR 10957.
 
+**In charge.** This ADR for writing the list out; point 6 of ADR 10832 leads here.
+
 ## Not chosen
 
 - A summary as a PDF page: composing a page from text is excluded, and a browser prints the HTML.

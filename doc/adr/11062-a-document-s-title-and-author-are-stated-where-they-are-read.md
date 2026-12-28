@@ -18,7 +18,7 @@ file `meta/info.json` that one edits. No verb, except on `merge`, and no window 
 
 ## Decision
 
-1. **Window**: in *Document > Details*, which shows them, each line is a field: click, type, Enter. Undo as for anything else, written with the next
+1. **Window**: in *File > Details…*, which shows them, each line is a field: click, type, Enter. Undo as for anything else, written with the next
    save. Where the two copies in a file differ, both are shown and one is chosen, once.
 2. *Title from the first page*: the largest line of page 1 is offered pale in an empty title. Nothing is put in without Enter.
 3. **Command line**: `quorra-transform details a.pdf` prints them, with `--report=json` as a program wants them; `--set 'Title=…' --clear Author`
@@ -36,6 +36,8 @@ file `meta/info.json` that one edits. No verb, except on `merge`, and no window 
 **Size.** 1 round for the verb, 1 for the windows.
 
 **Left to the owner.** Nothing.
+
+**In charge.** ADR 10837 for the window, this one for the command.
 
 ## Not chosen
 

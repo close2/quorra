@@ -40,6 +40,9 @@ sizes the grid.
 
 **Left to the owner.** Nothing. **Of all in this study this is the most asked for that needs no word of the owner.**
 
+**In charge.** This ADR for the grid and the order of the open document's pages. On the same grid stand 10823 (dragging, taking out), 10967 (combine)
+and 11057 (split); none of them draws another.
+
 ## Not chosen
 
 *A separate program*, or a mode with its own save: other makers' missing undo comes from there. *Asking before every deletion*: undo is the better

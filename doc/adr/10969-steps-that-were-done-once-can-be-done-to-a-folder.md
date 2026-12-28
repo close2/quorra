@@ -20,7 +20,7 @@ Yes, small, and after the single features have windows.
 2. The first file is done alone and shown. Then **Go on with the other 211**.
 3. A list shows each file as done, done with a remark, or refused with the reason. Refused files are left as they were; results never replace
    originals.
-4. **Keep these steps** saves them under a name, as a text file that the command line runs too.
+4. **Keep these settings…** (ADR 11050) saves them under a name, as a text file that the command line runs too.
 5. A folder is not watched by us: a timer of the system with that text file does it.
 
 **Beneath the window.** A plan file for `quorra-transform`, shared with 3462's work; one confined worker for each file, so one bad file cannot hurt
@@ -29,6 +29,9 @@ the next.
 **Scope.** None of `CLAUDE.md` needs to change.
 
 **Size.** Three rounds.
+
+**In charge.** This ADR for *Do the same to other files…*, the one entry for this in the window. ADR 11051 has the command that does the work and the
+list it reports, ADR 11050 the file that keeps the steps, ADR 11052 the timer.
 
 ## Not chosen
 

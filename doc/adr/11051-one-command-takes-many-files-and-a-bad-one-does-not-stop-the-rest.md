@@ -41,6 +41,8 @@ failure (6) (`crates/pdf-transform/src/lib.rs:1317`), a JSON report.
 **Left to the owner.** His word of 2026-12-23, that only the conversion itself is our concern, named a batch run among the things not to build. Does it
 hold for the *window* that does any task to many files, when the task is *archive*? Proposed: the general list may run it, and sorts nothing.
 
+**In charge.** This ADR for the command and its report; ADR 10969 for the window, which is point 6 here.
+
 ## Not chosen
 
 - *One worker for all files*: faster to start, and one bad file would end it.

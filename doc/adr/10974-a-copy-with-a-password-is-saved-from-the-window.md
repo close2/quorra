@@ -14,7 +14,7 @@ is there by command line, passwords handed over as descriptors (`crates/quorra-t
 
 Yes to the first password, in one dialogue.
 
-1. **Document > Save a copy with a password…**: twice the password, a button that shows it, and a sentence: **Nobody can open this copy without it. We
+1. **File > Save a copy with a password…**: twice the password, a button that shows it, and a sentence: **Nobody can open this copy without it. We
    cannot either.** The strength is said in time to guess, not in colours.
 2. **Save a copy without a password** for a file one has opened with it.
 3. The password for permissions is not offered as protection. Under **More** it can be set, with the sentence that a reader may ignore it, as ours
@@ -26,6 +26,9 @@ Yes to the first password, in one dialogue.
 **Scope.** None of `CLAUDE.md` needs to change.
 
 **Size.** One round for passwords, two for certificates.
+
+**In charge.** This ADR for the window; ADR 11063 for the command line and for how a password is asked for. The place is *File*, beside the other ways
+to save a copy.
 
 ## Not chosen
 

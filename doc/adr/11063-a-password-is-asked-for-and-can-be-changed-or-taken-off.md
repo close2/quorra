@@ -36,6 +36,8 @@ would guess it. `quorra-retrieve` and `quorrafs-projected` take no password. `do
 
 **Left to the owner.** Nothing.
 
+**In charge.** ADR 10974 for the window; this one for the command line and for asking.
+
 ## Not chosen
 
 - *An argument `--password`*, though all others have it.

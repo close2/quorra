@@ -35,6 +35,9 @@ after. **Size:** 1 round; belongs with 3459's first editing round.
 
 **Scope.** In scope. **Left to the owner.** Nothing.
 
+**In charge.** This ADR for the line before the first change and its buttons. ADR 10843 is the same line seen from the editor; its point 2 holds for
+the words by kind of change. Counted once, here.
+
 ## Not chosen
 
 *Making signed documents read-only*: a comment on a contract is daily work. *Asking at every change*: once a document.

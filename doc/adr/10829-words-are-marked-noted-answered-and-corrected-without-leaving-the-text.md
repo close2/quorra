@@ -27,7 +27,7 @@ is nearest.
    nothing in it leaves no note.
 3. **Answer and state** in the note's box and the list of 10832: *Answer*, and a tick for *done*; the other states of the clause in the menu. Written
    as §12.5.6.3 says.
-4. ***Suggest changes*** in the Edit heading: while it is on, **typing on the page writes suggestions**: Delete strikes, typing puts a caret with the
+4. ***Suggest changes*** in the Comment heading: while it is on, **typing on the page writes suggestions**: Delete strikes, typing puts a caret with the
    words, over a selection both, joined as one (`/IRT`, `/RT` *Group*), It is 10800's caret with another ending.
 5. ***Take this suggestion*** on such a mark makes it an edit by 10800, and *Take all…* does it in 10802's list. Nobody found joins the two. It closes
    the circle between who reads and who mends.

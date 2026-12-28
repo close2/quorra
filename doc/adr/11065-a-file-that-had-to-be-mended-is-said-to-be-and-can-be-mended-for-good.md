@@ -19,7 +19,7 @@ asks for it. One status, 2, stands for no such file, no PDF, and a password.
 
 1. **Every verb reads that list** and warns: *the file's table of contents was missing and was rebuilt; the file seems cut short after 60 kB; 1 font is
    incomplete (page 1)*. Status 3. This is a fault to be put right whatever becomes of the rest.
-2. **Two more statuses**: 7 *there is no such file or it cannot be read*, 8 *a password is needed*. 2 stays *the file defeated us*. The table is one for
+2. **Three more statuses**: 7 *there is no such file or it cannot be read*, 8 *a password is needed*; and a third, 9 *the file is not what it claims to be*, which only a check gives (ADR 11055). 2 stays *the file defeated us*. The table is one for
    all our programs but `quorra-print`, which has its own and keeps it.
 3. **A verb**: `repair in.pdf -o out.pdf`: everything that can be reached, written anew, then opened again and compared. The report lists what was mended,
    what was lost, and pages that are empty or incomplete. `--check` stops before writing.
@@ -36,6 +36,8 @@ asks for it. One status, 2, stands for no such file, no PDF, and a password.
 **Size.** 1 round for points 1 and 2, 2 for the verb, 1 for the windows.
 
 **Left to the owner.** Whether writing a guessed page tree is wanted under that name. Proposed: yes, since the person asked for a repair and is told.
+
+**In charge.** This ADR for damaged files, and for the one table of statuses. Unsaved work is ADR 10983.
 
 ## Not chosen
 

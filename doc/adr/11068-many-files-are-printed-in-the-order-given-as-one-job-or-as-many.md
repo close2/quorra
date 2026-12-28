@@ -21,7 +21,7 @@ nothing [pdftoprinter]. SumatraPDF prints all files named [sumatra-cmd]. CUPS ho
 2. **`--as-one`** makes one job of all, so that nothing comes between; each file begins on a new sheet, also on both sides.
 3. **All are opened first**; if one cannot be, nothing is printed unless `--go-on` says so. That is the opposite of ADR 11051, on purpose: paper is not
    taken back.
-4. **Window**: *Document > Print several…*, a list where files are dropped and moved, with sheets for each and in all, and *as one job*. Marking files in the file
+4. **Window**: *File > Print several…*, a list where files are dropped and moved, with sheets for each and in all, and *as one job*. Marking files in the file
    manager and choosing *Print with Quorra* opens it (ADR 11073).
 5. The report has a line for each file, with its place in the queue.
 

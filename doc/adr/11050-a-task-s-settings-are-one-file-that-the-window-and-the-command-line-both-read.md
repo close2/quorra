@@ -42,6 +42,9 @@ stays in memory, so a password is asked for once.
 
 **Left to the owner.** Nothing.
 
+**In charge.** This ADR for the file that keeps the steps of a *task*. The settings of the *program* are ADRs 10754 and 10988: another file, and never
+mixed with this one.
+
 ## Not chosen
 
 - *JSON*, though qpdf has it: a person edits these by hand and wants comments; the profiles are TOML already.

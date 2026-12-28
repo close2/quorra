@@ -19,7 +19,7 @@ is made. A recogniser of lines and boxes: none.
 
 ## Decision
 
-1. ***Build a form*** in the Edit heading. Fields show their names. The bar has text, tick, one of several, choice, date, button, signature. **A
+1. ***Build a form*** in the Form heading. Fields show their names. The bar has text, tick, one of several, choice, date, button, signature. **A
    switch *Try it*** fills as a reader would, and back; what was tried is thrown away.
 2. **A click on a drawn line or box** makes a field that fits it: the text on the line, a tick in the box. A click elsewhere takes the size used last.
    That is recognition, but where one points, one at a time and right.
@@ -41,6 +41,9 @@ is made. A recogniser of lines and boxes: none.
 have to be said.
 
 **Left to the owner.** That word, and whether building forms is what this program is for; signing 3460 needs the signature field in any case.
+
+**In charge.** This ADR for building a form, found fields among it: *Propose fields for this page* is the maps' *Find the fields*. ADR 10960 keeps
+typing on a form without fields.
 
 ## Not chosen
 

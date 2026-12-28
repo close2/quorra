@@ -15,7 +15,7 @@ line. 3458 has the settings' dialogue.
 
 Yes to both, by one text file each.
 
-1. **The person's file** holds what was changed and nothing else. It is read after the first page is asked for; what must be known before, such as a
+1. **The person's file** holds what was changed and nothing else. It is read after the first page is on the screen; what must be known before, such as a
    restriction's level, is a few bytes in the same read as the program's own start, and measured.
 2. **The machine's file**, writable by the administrator only, gives defaults and fixes some. A fixed setting shows its value and **Set by your
    organisation**, with the reason, if the file states one.
@@ -36,6 +36,9 @@ need the owner's word.
 **Size.** Three rounds.
 
 **Left to the owner.** Whether a company may take a document's restrictions out of the reader's hands. Proposed: no.
+
+**In charge.** This ADR for the two files and the company; ADR 10754 for which settings there are, for the dialogue, and for the few values read
+before page one.
 
 ## Not chosen
 

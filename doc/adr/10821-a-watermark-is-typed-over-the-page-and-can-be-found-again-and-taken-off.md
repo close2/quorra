@@ -18,7 +18,7 @@ is not seen where a white area covers it: scans have one over the whole page. In
 
 If the owner moves the line:
 
-1. ***Mark every page*** in the Edit heading lays a word on the page in view, large, across, grey, a third seen through, and one types: *DRAFT*,
+1. ***Mark every page*** in the Pages heading lays a word on the page in view, large, across, grey, a third seen through, and one types: *DRAFT*,
    *COPY*, a name, a date. Its frame turns and sizes on the page (10810's grips). The bar has colour, how strong, *above or below*, pages. A picture
    or a page of a file by *Picture…*.
 2. **Below, but unseen**: where a page has something opaque over all of it, the bar says *cannot be seen on 12 scanned pages* with *lay it above

@@ -163,7 +163,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
-| Insert ▸ | from a File…; Empty Page; from a Scanner…; from the Clipboard | Ctrl+Shift+I | missing in every window; beneath it is there (from a file: beneath) | missing |  | ADR 10823 |
+| Insert ▸ | from a File…; Empty Page; from the Clipboard | Ctrl+Shift+I | missing in every window; beneath it is there (from a file: beneath) | missing |  | ADR 10823 |
 | Duplicate |  |  | missing in every window; beneath it is there | missing |  | ADR 10822 |
 | Move… |  |  | missing in every window; beneath it is there | missing |  | ADR 10822 |
 | Delete Pages |  | Ctrl+Shift+D | missing in every window; beneath it is there | missing |  | ADR 10822 |

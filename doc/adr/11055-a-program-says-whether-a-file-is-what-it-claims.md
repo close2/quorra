@@ -23,7 +23,7 @@ under; it ends with 0 for a file that fails, takes one file, and falls back to P
 
 1. **Command line**: `quorra-transform check a.pdf folder/`. Without `--as 2b` it reads the claims the file makes and checks each; a file that claims
    nothing is told so and checked for being readable only.
-2. **Statuses**, a table of its own: 0 all are what they claim; 1 usage; 2 a file could not be read; 7 at least one is not what it claims; 8 a password
+2. **Statuses**, from the one table of ADR 11065: 0 all are what they claim; 1 usage; 2 a file could not be read; 9 at least one is not what it claims; 8 a password
    is needed; 6 we could not run.
 3. **The report** as words, or JSON: for each rule broken, a sentence in plain words, the clause, the number of places and the first ten; and **the rules
    nobody could judge**, by name.
@@ -41,6 +41,8 @@ under; it ends with 0 for a file that fails, takes one file, and falls back to P
 **Size.** 2 rounds; the window is counted in 10970.
 
 **Left to the owner.** Nothing. Parts 1 and 3 need their texts, which are not held; until then a file claiming them is told that this program cannot say.
+
+**In charge.** This ADR for the command; ADR 10970 for the window; ADR 11065 for the statuses.
 
 ## Not chosen
 

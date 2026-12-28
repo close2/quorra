@@ -20,7 +20,7 @@ is there: one more variant beside `Edit::FreeText` (`crates/viewer-core/src/comm
 
 ## Decision
 
-1. ***Draw*** in the Edit heading opens a narrow bar at the edge of the page: line, arrow, box, ellipse, cloud, connected lines, callout, pen, eraser.
+1. ***Draw*** in the Comment heading opens a narrow bar at the edge of the page: line, arrow, box, ellipse, cloud, connected lines, callout, pen, eraser.
    **A tool is used once and goes back**; a second click on it, or its letter pressed twice, keeps it, and it then looks pressed. Escape always puts
    it down. The pointer has the tool's shape.
 2. **Drag draws**; Shift keeps 15 degrees or a square; a click without a drag gives the size used last. Connected lines end with a double click or

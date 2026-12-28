@@ -36,6 +36,9 @@ has to cross all of them.
 
 **Size.** Three rounds: query, list, gestures.
 
+**In charge.** ADR 10832 for the list (its points hold, the size is counted there), ADR 10829 for the bar at marked words. What stays here is the
+reason to begin with them, and the query beneath.
+
 ## Not chosen
 
 - Threads kept outside the file: a comment belongs to the document.

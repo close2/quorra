@@ -37,6 +37,8 @@ and redaction keeps the tree true to the marks (`crates/pdf-transform/src/redact
 
 **Left to the owner.** Its place in the order: for the few it is the reason to have the program at all.
 
+**In charge.** This ADR for changing the tags; ADR 10971 for the check; ADR 10972 for title, language and descriptions, which come first.
+
 ## Not chosen
 
 *The tree as the way in*: it stays in *more*. *Tagging a whole file unasked*: a wrong tag is worse than none for the one who listens.

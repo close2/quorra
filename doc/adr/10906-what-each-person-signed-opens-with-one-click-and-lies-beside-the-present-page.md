@@ -27,7 +27,7 @@ Builds on ADR 3992.
 5. **Between two signatures the same**, from the *then:* line between two cards.
 6. *Save this version* writes the signed bytes, exactly, as a file of its own. It is the producer's file.
 
-**Systems.** None. **Beneath.** What exists, and 10905's comparison of pictures. The general comparison of two documents belongs to round 3462;
+**Systems.** None. **Beneath.** What exists, and 10905's comparison of pictures. The general comparison of two documents is ADR 10950;
 this is to be its first use. **Size:** 2 rounds after 10905.
 
 **Scope.** In scope. **Left to the owner.** Nothing.

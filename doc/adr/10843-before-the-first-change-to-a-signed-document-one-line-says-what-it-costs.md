@@ -26,7 +26,7 @@ opened as signed.
    as added*; a note likewise; **words, things or pages of the page**: *readers will say that the document was changed after signing*. Under a
    certification that forbids it, *the author allowed only …*, and the four levels of `CLAUDE.md` decide: off, on, ask, warn.
 3. **Never closed for good.** It is the reader's document; the bytes signed stay in it.
-4. ***On a copy without signatures*** writes a clean copy (10842) whose signatures are plain pictures and says on the panel that it is not signed.
+4. ***On a copy without signatures*** writes the copy of ADR 10926, point 3, from which the signatures and their boxes are taken out.
 5. **The panel keeps count**: *2 changes since the signature*, and *Show* marks them (10802).
 6. **One's own signature** made in this sitting: *Undo* takes it off as any edit until the save.
 
@@ -38,6 +38,8 @@ after 3460's words are settled.
 **Scope.** None.
 
 **Left to the owner.** Whether *warn* is the level for ordinary signatures out of the box. RFC 0005 leaned to warn and allow, and so do we.
+
+**In charge.** ADR 10926. This one stays for the words by kind of change (point 2) and for the count of changes (point 5).
 
 ## Not chosen
 

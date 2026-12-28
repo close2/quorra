@@ -22,8 +22,7 @@ pixels are refused by name, because the size at which a picture stands must firs
    says *will look soft in print*.
 3. **Pictures that would suffer are left**: masks, line art, pictures already smaller than the result, colour kinds a conversion would change. It says
    which and why.
-4. **For the document**: *Reduce the file size…* in the Document heading shows the ten largest pictures with ticks, fonts and leftovers as sums, one
-   slider, and the size afterwards *before* anything is written. It writes a clean copy (10842), since an update can only make a file longer.
+4. **For the whole document** it is *Make smaller…* in the Document heading, ADR 11056, which stands on the same walk.
 5. The same walk gives the batch tool its `downsample=`.
 
 **Systems.** None.
@@ -34,6 +33,8 @@ stop. **Size:** 3 rounds.
 **Scope.** None of its own: optimising is in scope today.
 
 **Left to the owner.** The floor of 200 dots.
+
+**In charge.** This ADR for one held picture; ADR 11056 for the document and for the batch tool's figures.
 
 ## Not chosen
 

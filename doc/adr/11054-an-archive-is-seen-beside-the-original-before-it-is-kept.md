@@ -35,6 +35,9 @@ their *content* is ADR 10950.
 **Left to the owner.** The word of 2026-12-23 put a *comparison run* outside the converter. This is a look before saving, in the window, and writes
 nothing; proposed as allowed. If not, points 2 to 4 go and point 1 stays.
 
+**In charge.** This ADR for the look before saving. The comparison of pictures beneath it is built once, here or with ADR 10905, whichever comes
+first, and used by both.
+
 ## Not chosen
 
 - *A measure of likeness in per cent*: it says nothing about the one line that is wrong.

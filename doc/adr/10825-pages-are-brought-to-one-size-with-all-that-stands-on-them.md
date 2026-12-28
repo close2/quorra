@@ -17,7 +17,7 @@ Letter). Links stay behind in the wrong place.
 
 ## Decision
 
-1. ***Page size…*** for chosen pages in the grid and in the Document heading. The dialogue *is* a picture: the new sheet, the page on it, corners to
+1. ***Page size…*** for chosen pages in the grid and in the Pages heading. The dialogue *is* a picture: the new sheet, the page on it, corners to
    drag.
 2. **Two buttons first**: *Make everything fit* and *Only the paper*. The first keeps proportions and centres; what is left over is white.
 3. **Sizes**: *like most pages here* first, then A4, Letter and the rest, by the person's own units.

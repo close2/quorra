@@ -14,13 +14,13 @@ the other way: eight tools, a page for each, and nowhere a page of the document.
 | Make smaller | *Document > Make smaller…*, shares first, sizes measured | `optimize --what`, `--images` | 11056 |
 | Archive | *Document > Make an archive copy…*, three steps | `archive --profile`, `--config` | 11053, 11054 |
 | Check | *Document > Check…* | `check` | 10970, 11055 |
-| Password | *Document > Save a copy with a password…* | `protect` | 10974, 11063 |
-| Details | *Document > Details*, each line a field | `details` | 11062 |
+| Password | *File > Save a copy with a password…* | `protect` | 10974, 11063 |
+| Details | *File > Details…*, each line a field | `details` | 11062 |
 | Repair | a line on top of a damaged document | `repair` | 11065 |
 | Take out words | *Redact* | `redact` | 10954 |
 | As a folder | *Document > Open as a folder* | `mount` | 11070, 11071 |
 | Earlier states | *Document > Earlier states…* | `states` | 11071 |
-| Print several | *Document > Print several…* | `quorra print` | 11067 to 11069 |
+| Print several | *File > Print several…* | `quorra print` | 11067 to 11069 |
 | Booklet, poster | the print dialogue | `--booklet`, `--poster` | 11061 |
 | The same to other files | foot of each dialogue | several files, a folder | 10969, 11051, 11052 |
 | From the file manager | one entry with a small menu | `--window` | 11072, 11073 |

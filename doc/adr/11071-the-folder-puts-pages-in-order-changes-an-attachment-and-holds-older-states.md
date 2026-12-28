@@ -37,6 +37,8 @@ to older states one can copy out (`A08`); neither is built.
 
 **Left to the owner.** Nothing new; A08 and A09 are his.
 
+**In charge.** This ADR for earlier states, in the window, the folder and the command.
+
 ## Not chosen
 
 - *Going back by deleting the newest state in the folder*: one slip of the hand would lose an afternoon.

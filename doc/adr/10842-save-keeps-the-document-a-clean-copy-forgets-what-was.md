@@ -29,18 +29,20 @@ first, never over it (`crates/viewer-host/src/saving.rs:430`, `:446`); a second 
    size.
 4. **One sentence, where it matters**: at the first save after words, things or pages were changed or taken away: *The earlier text is still in this
    file. To send it without: Save a clean copy.* With *do not say again*.
-5. ***Earlier states of this file*** in the Document panel lists the ends of its updates, each to be opened read-only, as signed ones are already
+5. ***Earlier states…*** in the Document heading (ADR 11071) lists the ends of its updates, each to be opened read-only, as signed ones are already
    (`crates/viewer-host/src/keys.rs:538`).
-6. **After a stop**: the log is written to a private place a few seconds after each edit, bound to the file by its length and digest, and offered at
-   the next opening. It is deleted at the save. A switch turns it off, since it holds what was typed.
+6. **After a stop** what was not saved is offered again: ADR 10983.
 
 **Systems.** Swapping a file: a rename on Linux and macOS, `ReplaceFile` on Windows; a Flatpak may write only through the descriptor it was given.
 
-**Beneath.** All writers exist. **Size:** 1 round for 1 and 2, 1 for 3 to 5, 2 for 6.
+**Beneath.** All writers exist. **Size:** 1 round for 1 and 2, 1 for 3 to 5; 6 is counted in ADR 10983.
 
 **Scope.** `CLAUDE.md` asks for "§7.5.6's incremental update" for what a user does; a clean copy is the optimiser's output, in scope.
 
 **Left to the owner.** **Writing into the original at all**: it has been a promise until now that the program never does.
+
+**In charge.** This ADR for saving. Recovery is ADR 10983, the list of earlier states ADR 11071, what else a file tells ADR 10956; a *damaged* file is
+ADR 11065 and has nothing to do with saving.
 
 ## Not chosen
 

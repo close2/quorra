@@ -36,6 +36,8 @@ Yes; for ordinary people it is the feature after reading and commenting.
 
 **Left to the owner.** How page changes to the open file itself work is 3459's.
 
+**In charge.** This ADR for *Combine…*. The grid is ADR 10822, clashing field names ADR 11058, taking pages out ADR 10823.
+
 ## Not chosen
 
 - Shrinking pages to one size by default: it changes what a producer specified.

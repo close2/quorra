@@ -39,6 +39,8 @@ crop boxes (§7.7.3.3), nothing drawn again.
 
 **Left to the owner.** Nothing.
 
+**In charge.** This ADR for *Split…*, in the window and by command. What a piece holds is ADR 11059.
+
 ## Not chosen
 
 - *Splitting at empty pages by default*: an empty back side is a page. It is one of the choices under *where the page says*.

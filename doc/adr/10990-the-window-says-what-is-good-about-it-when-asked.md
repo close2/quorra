@@ -16,7 +16,7 @@ into the menu learns nothing of them.
 
 Yes, quietly. A program that praises itself in front of the page has lost the strength it praises.
 
-1. **Document > About this document…**, one page of sentences: opened in how many milliseconds; read in a locked process that has no network and no
+1. ***About this document***, the second page of *File > Details…*, one page of sentences: opened in how many milliseconds; read in a locked process that has no network and no
    files, or, where this window does not, that it does not; what this file wanted, **run a script: no; send something: asked; forbid printing:
    ignored, by your setting**; what was not drawn as stated, with places; fonts that stood in for others.
 2. Each sentence leads to where it can be changed.

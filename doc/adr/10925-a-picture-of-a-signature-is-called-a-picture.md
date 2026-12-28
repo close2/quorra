@@ -34,6 +34,8 @@ and that a printed copy still has it. Whoever receives the picture can cut it ou
 
 **Scope.** In scope: an annotation. **Left to the owner.** The command's name.
 
+**In charge.** This ADR for a picture of a signature, its command and its words; ADR 10830 for stamps, among which it is kept.
+
 ## Not chosen
 
 *Calling it an electronic signature*: in law it may well be one, and that is why people take it for more. *Refusing it*: the world works with it.

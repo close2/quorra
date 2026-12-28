@@ -26,10 +26,8 @@ window does.
 3. **Drag a PDF or a picture from the file manager into the grid**: its pages land at the line. *Insert…* in the menu does the same, and has *empty
    page, the size of this one*.
 4. **The clipboard** carries pages between our windows (10841).
-5. ***Split…*** shows the grid with cuts between pages as scissors: *every 10*, *at each first-level bookmark*, *at most 10 MB*, or by a click in
-   between, and *where this text changes* by marking the text on one page. What comes out is listed with names one can change. Then it writes.
-6. **What crosses with a page** is what `merge.rs` carries. **Fields of the same name** are told: *“Name” is in both*, with *keep apart* (the default:
-   the incoming get a new parent name) or *one field*.
+5. ***Split…*** is ADR 11057: the same grid with cuts between the pages.
+6. **What crosses with a page** is what `merge.rs` carries. **Fields of one name** are renamed or joined as ADR 11058 has it, and it is said.
 7. The reader's levels for *assemble* and *extract* are asked of the document the page comes **from** and the one it goes **to**.
 8. A new file is written by the same clean writer the batch tool has.
 
@@ -41,6 +39,9 @@ beforehand to a directory of ours.
 **Scope.** In scope as assembling.
 
 **Left to the owner.** Nothing.
+
+**In charge.** This ADR for dragging pages in and out and for *Save these pages as…*. Combining is ADR 10967, splitting ADR 11057, clashing field
+names ADR 11058, a picture that becomes a page ADR 10965.
 
 ## Not chosen
 

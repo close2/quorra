@@ -32,6 +32,8 @@ Yes.
 
 **Size.** Bar and list two, folder three.
 
+**In charge.** This ADR for finding, in a document and in a folder; ADR 10806 for replacing; ADR 11075 for the command.
+
 ## Not chosen
 
 - An index of our own: a large copy of private files that somebody must keep and delete.

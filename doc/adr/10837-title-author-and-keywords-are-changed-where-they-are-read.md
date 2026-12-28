@@ -17,7 +17,7 @@ in the language typed, for the file system faces (`crates/pdf-transform/src/upda
 
 ## Decision
 
-1. **In the Document panel the four are fields.** A click, one types, Enter. No dialogue, no *Edit* button; a pencil shows at a field under the
+1. **In the *About* panel, which *File > Details…* opens, the four are fields.** A click, one types, Enter. No dialogue, no *Edit* button; a pencil shows at a field under the
    pointer.
 2. **Both places are written** by the code that is there, so they never disagree. Where they disagree in the file, the panel shows both and asks
    which.
@@ -34,6 +34,8 @@ in the language typed, for the file system faces (`crates/pdf-transform/src/upda
 **Scope.** No marks. "What a *user* does to a document already open" is about notes and fields; ask once with 10819 and 10827.
 
 **Left to the owner.** That reading.
+
+**In charge.** This ADR for the window; ADR 11062 for the command; ADR 10956 for taking out all that a file says of its maker.
 
 ## Not chosen
 

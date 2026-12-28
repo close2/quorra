@@ -31,6 +31,8 @@ producer's page is on the near side.
 
 **Left to the owner.** The question under Scope.
 
+**In charge.** This ADR for what a person types (title, language, a picture's words); ADR 10839 for order and new tags, later and by hand.
+
 ## Not chosen
 
 - Tags by a model or by rules, written into the file as if somebody had stated them.

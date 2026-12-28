@@ -40,6 +40,8 @@ way over clashing `/ID`s of structure elements. A password can be given for one 
 **Left to the owner.** Nothing. It changes the refusal `merge.rs:64` records into one of three choices; that refusal was a first answer, not a decision
 against renaming.
 
+**In charge.** This ADR wherever two documents meet: in ADRs 10967 and 10823 as well.
+
 ## Not chosen
 
 - *Making the fields part of the page*: a filled form is then no form; possible as a step of its own.

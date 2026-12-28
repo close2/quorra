@@ -21,8 +21,8 @@ for one document at a time.
    View; Comments and Forms; What a Document May Do; Signatures; Keys and Row; Language and Memory*. Six pages of about four lines.
 2. **What is not a setting**: what a tool does (on its bar, and the last look comes back, 10831); what is measured (threads, cache, graphics,
    smoothing); messages and offers, because there are none; how a panel looked (it stays as it was left).
-3. **They are kept**, as ADR 10988 has it, in one readable file. It is read **after page one is on the screen**, save for the three things page one
-   needs: the window's size, the page colours, the layout. Principle 2 forbids reading configuration on the launch path, so those three wait for a
+3. **They are kept**, as ADR 10988 has it, in one readable file. It is read **after page one is on the screen**, save for the few things page one
+   needs: the window's size, the page colours, the layout, and with them a level the person has changed. Principle 2 forbids reading configuration on the launch path, so those wait for a
    measurement and an answer; until then page one is drawn as delivered.
 4. **A change holds at once**, is seen at once, and has no *Apply*. *As Delivered* stands on each page.
 5. **What a document may do** has two places and one meaning: the setting is for all documents, the entry in *Document* for this one, and the nearer
@@ -39,6 +39,9 @@ point 3 keeps to it and asks for one small exception.
 
 **Left to the owner.** May one file of a few hundred bytes be read before page one, if a measurement shows what it costs? Without it a dark page
 flashes white first.
+
+**In charge.** This ADR for what is a setting and where it stands. ADR 10988 has the files it is kept in and what a company can fix; ADR 11050 is
+about tasks, not about the program.
 
 ## Not chosen
 

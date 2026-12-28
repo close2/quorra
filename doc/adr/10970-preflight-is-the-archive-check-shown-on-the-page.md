@@ -35,6 +35,8 @@ In part.
 
 **Left to the owner.** Whether PDF/X is ever wanted; ISO 15930 is not held.
 
+**In charge.** This ADR for *Check…* in the window; ADR 11055 for the command, ADR 10971 for accessibility.
+
 ## Not chosen
 
 - Fixups one can compose oneself: a press department's tool, and the converter's profiles serve the archive.

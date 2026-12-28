@@ -41,6 +41,8 @@ needed for it. No account of what takes the room.
 
 **Left to the owner.** Nothing.
 
+**In charge.** This ADR for a whole document; ADR 10813 for one picture on the page. Both use one walk that finds the size a picture is shown at.
+
 ## Not chosen
 
 - *A size to aim at*: it hides the only question, what the pictures look like. The three sizes are there to choose from.

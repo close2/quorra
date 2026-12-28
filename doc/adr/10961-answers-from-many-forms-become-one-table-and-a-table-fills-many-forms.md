@@ -15,7 +15,7 @@ over many files.
 
 Yes: it is the everyday work of clubs, schools and offices, and needs no assistant.
 
-1. **Document > Collect form data…**: choose files or a folder. A table appears with a row for each file, the first column its name, the others the
+1. **Form > Collect form data…**: choose files or a folder. A table appears with a row for each file, the first column its name, the others the
    fields. Files with other fields are named above the table rather than mixed in.
 2. **Save the table…** as CSV with text kept as text.
 3. **Fill from a table…** shows columns beside fields, matched where the names agree, and the first row filled in on the page as a proof. Then a
