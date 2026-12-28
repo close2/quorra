@@ -1,7 +1,7 @@
 # 10679 — What no operator shows goes from a stream the removal writes
 
 Status: accepted. Session 3431. Review 3428's C02, finding 3420-N02. Clauses: ISO 32000-2 §12.5.6.23, §7.2.4, §7.8.2, §14.6. Extends ADRs 3725
-and 10637. Code: `redact/unread.rs`, `redact/traces.rs` (`searched`), `redact/text.rs` (`show_array`).
+and 10637. Amended by ADR 10698 (a removed word is each word that tells something, and names are asked). Code: `redact/unread.rs`, `redact/traces.rs` (`searched`), `redact/text.rs` (`show_array`).
 
 ## Context
 

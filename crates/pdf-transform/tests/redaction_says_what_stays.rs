@@ -1470,6 +1470,61 @@ fn a_drawing_made_of_rectangles_is_named() {
     }
 }
 
+/// **What draws a drawing is not only which places there are** (ADR 10699): the widths and the gaps of a
+/// bar code are its drawing however many rows repeat it, and so are the colours or the pictures of the
+/// squares of a full grid. A full grid of one colour says nothing.
+#[test]
+fn a_drawing_that_fills_its_grid_is_named() {
+    let bar = |sample: &str| {
+        stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray",
+            sample,
+        )
+    };
+    let of = |content: &str| {
+        let resources = "/XObject << /Dark 6 0 R /Light 7 0 R >>";
+        page(content, resources, REGION, &[&bar("K"), &bar("W")])
+    };
+    let labels = |mark: fn(usize, usize, usize) -> String| {
+        let bars = (0..24).map(|at| mark(12 + 6 * (at % 12), 15 + 40 * (at / 12), 2 + at % 3));
+        bars.collect::<Vec<_>>().join(" ")
+    };
+    let clips = labels(|x, y, width| format!("q {x} {y} {width} 30 re W n 0 0 200 200 re f Q"));
+    let pictures = labels(|x, y, width| format!("q {width} 0 0 30 {x} {y} cm /Dark Do Q"));
+    for content in [&clips, &pictures] {
+        let (report, _) = redacted(&of(content));
+        assert_eq!(lines(&report).len(), 1, "{:?}", lines(&report));
+        assert!(names(&report, "the places of 24 rectangles"), "{content}");
+    }
+    let squares = |mark: &dyn Fn(usize, usize, bool) -> String| {
+        let squares = (0..16).map(|at| {
+            let (column, row) = (at % 4, at / 4);
+            mark(10 + 20 * column, 10 + 20 * row, (column * row) % 2 == 0)
+        });
+        squares.collect::<Vec<_>>().join(" ")
+    };
+    let clip = "20 20 re W n 0 0 200 200 re f Q";
+    let coloured = squares(&|x, y, is_dark| {
+        let grey = u8::from(!is_dark);
+        format!("q {grey} g {x} {y} {clip}")
+    });
+    let shown = squares(&|x, y, is_dark| {
+        let name = if is_dark { "Dark" } else { "Light" };
+        format!("q 20 0 0 20 {x} {y} cm /{name} Do Q")
+    });
+    for content in [&coloured, &shown] {
+        let (report, _) = redacted(&of(content));
+        assert!(
+            names(&report, "the places of 16 rectangles"),
+            "{content}: {:?}",
+            lines(&report)
+        );
+    }
+    let alike = squares(&|x, y, _| format!("q {x} {y} {clip}"));
+    assert_eq!(lines(&redacted(&of(&alike)).0), Vec::<&str>::new());
+}
+
 /// How many pictures a report says were cleared.
 fn cleared(report: &Report) -> usize {
     match &report.outputs[0].origin {
@@ -1984,6 +2039,111 @@ fn a_page_made_from_another_says_so() {
     assert!(!said(&report, &["captured from the Web"]));
 }
 
+/// The width, the height and the samples of each picture in `file`, eight bits to a pixel.
+fn pictures_of(file: &[u8]) -> Vec<(usize, usize, Vec<u8>)> {
+    let read = Document::open(file.to_vec()).expect("the output opens");
+    let numbers = read.xref().object_numbers();
+    numbers
+        .filter_map(|number| {
+            let object = read.get(ObjectId::new(number, 0));
+            let stream = object.as_stream()?;
+            let side = |key: &str| usize::try_from(read.integer_key(&stream.dict, key)?).ok();
+            let (width, height) = (side("Width")?, side("Height")?);
+            let samples = read.decoded_stream_data(stream)?;
+            (samples.len() == width * height).then(|| (width, height, samples.to_vec()))
+        })
+        .collect()
+}
+
+/// **What is true of many pages is said once** (ADR 10538), of the pages by their numbers.
+#[test]
+fn pages_made_from_one_page_share_a_line() {
+    let first = Pages::first(3);
+    let resources = format!("/XObject << /Im {} 0 R >>", first + 1);
+    let page = (first, resources.as_str(), Some(REGION));
+    let source = Pages {
+        pages: &[page, page, page],
+        more: &[&stream("", NEAR), &picture("")],
+    }
+    .write();
+    let mut objects = objects_of(source);
+    for at in [2, 4, 6] {
+        let entries = "/Type /Page /TemplateInstantiated /form /ID (0123456789abcdef) ";
+        objects[at] = objects[at].replace("/Type /Page ", entries);
+    }
+    let names = "/Names << /Templates << /Names [(form) 3 0 R] >> \
+                 /IDS << /Names [(0123456789abcdef) null] >> >>";
+    let (report, _) = redacted(&catalogued(assemble(&objects), names));
+    for words in ["named page \"form\"", "captured from the Web"] {
+        let warnings = report.warnings.iter();
+        let of: Vec<_> = warnings
+            .filter(|warning| warning.detail.contains(words))
+            .collect();
+        assert_eq!(of.len(), 1, "{of:?}");
+        assert!(of[0].detail.contains("pages 1 to 3"), "{of:?}");
+    }
+}
+
+/// **The other separations of a marked page are named where they are not marked** (§14.11.4): each is a
+/// page of its own, and prints the same page in another ink.
+#[test]
+fn a_separation_without_a_mark_is_named() {
+    let first = Pages::first(2);
+    let resources = format!("/XObject << /Im {} 0 R >>", first + 1);
+    let report = |second: Option<&str>| {
+        let source = Pages {
+            pages: &[
+                (first, &resources, Some(REGION)),
+                (first + 2, &resources, second),
+            ],
+            more: &[&stream("", NEAR), &picture(""), &stream("", "0 0 9 9 re f")],
+        }
+        .write();
+        let mut objects = objects_of(source);
+        for (at, ink) in [(2, "Black"), (4, "Gold")] {
+            let entries = format!(
+                "/Type /Page /SeparationInfo << /Pages [3 0 R 5 0 R] /DeviceColorant /{ink} >> "
+            );
+            objects[at] = objects[at].replace("/Type /Page ", &entries);
+        }
+        redacted(&assemble(&objects)).0
+    };
+    let one = report(None);
+    assert!(
+        said(&one, &["§14.11.4", "marked on page 1", "on page 2"]),
+        "{:?}",
+        one.warnings
+    );
+    assert!(!said(&report(Some("5 5 9 9")), &["§14.11.4"]));
+}
+
+/// **A character whose shape stands in for another file names it** (§9.6.4, §8.10.4): the shape stays in
+/// the font, and so does what it leads to.
+#[test]
+fn a_shape_that_stands_in_for_a_file_names_it() {
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 100 100] /FontMatrix [0.01 0 0 0.01 0 0] \
+                /FirstChar 97 /LastChar 97 /Widths [100] /CharProcs << /a 7 0 R >> \
+                /Resources << /XObject << /X 8 0 R >> >> /Encoding << /Differences [97 /a] >> >>";
+    let source = page(
+        "BT /F1 40 Tf 20 20 Td (a) Tj ET",
+        "/Font << /F1 6 0 R >>",
+        REGION,
+        &[
+            font,
+            &stream("", "100 0 d0 /X Do"),
+            &form("/Ref << /F 9 0 R /Page 0 >>", "10 10 40 40 re f"),
+            "<< /Type /Filespec /F (plan.pdf) /EF << /F 10 0 R >> >>",
+            &stream("/Type /EmbeddedFile", "ORIGINAL"),
+        ],
+    );
+    let (report, file) = redacted(&source);
+    if holds(&file, "ORIGINAL") {
+        assert!(said(&report, &["plan.pdf"]), "{:?}", report.warnings);
+    } else {
+        assert!(departs(&report, &["plan.pdf"]), "{:?}", report.departures);
+    }
+}
+
 /// The value of the picture in `file` at the point `at` of the page, where the picture is placed
 /// by `matrix`: §8.9.5.2's sample that holds the point.
 fn sample_at(file: &[u8], matrix: [f64; 6], at: (f64, f64)) -> u8 {
@@ -2049,8 +2209,16 @@ fn a_large_sample_is_cut_and_not_lost() {
         page(two, resources, "0 0 9 9", &[&one]),
         "10 10 20 10 10 20 20 20 150 150 160 150 150 160 160 160",
     );
-    let (report, _) = redacted(&source);
+    let (report, file) = redacted(&source);
     assert_eq!(cleared(&report), 1, "one picture, cut in two copies");
+    let mut lost = Vec::new();
+    for (width, height, samples) in pictures_of(&file) {
+        // The upper left corner of the copy's place, and where in it each of the two regions is.
+        let grey = |x: usize, y: usize| samples[(90 - y) * height / 90 * width + x * width / 90];
+        lost.push((grey(15, 15), grey(55, 55), grey(80, 20)));
+    }
+    lost.sort_unstable();
+    assert_eq!(lost, [(0, b'K', b'K'), (b'K', 0, b'K')]);
     // In the content itself: the first of its samples is the upper left one.
     let inline = "q 200 0 0 200 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID K EI Q";
     let (_, file) = redacted(&page(inline, "", "10 10 20 20", &[]));
@@ -2078,6 +2246,98 @@ fn a_large_sample_is_cut_and_not_lost() {
     ] {
         assert_eq!(sample_at(&file, turned, place), value, "{place:?}");
     }
+}
+
+/// **A picture that is written with other samples says what that costs** (§8.9.5): one so large on the page
+/// that its pieces cannot be as small as the mark, and one that asks to be smoothed (§8.9.5.3), which is
+/// smoothed between smaller samples then.
+#[test]
+fn what_cutting_a_picture_costs_is_said() {
+    let of = |entries: &str, data: &str, side: u32| {
+        let picture = stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /BitsPerComponent 8 /ColorSpace /DeviceGray {entries}"
+            ),
+            data,
+        );
+        let content = format!("q {side} 0 0 {side} 0 0 cm /Im Do Q");
+        let resources = "/XObject << /Im 6 0 R >>";
+        redacted(&page(&content, resources, "10 10 20 20", &[&picture])).0
+    };
+    let one = "/Width 1 /Height 1";
+    assert!(said(
+        &of(one, "K", 1_000_000),
+        &["lost more than was marked"]
+    ));
+    assert!(!said(&of(one, "K", 200), &["lost more than was marked"]));
+    let four = "/Width 2 /Height 2";
+    let smooth = format!("{four} /Interpolate true");
+    assert!(said(&of(&smooth, "ABCD", 200), &["less smooth"]));
+    assert!(!said(&of(four, "ABCD", 200), &["less smooth"]));
+    let inline = "q 200 0 0 200 0 0 cm BI /W 2 /H 2 /BPC 8 /CS /G /I true ID ABCD EI Q";
+    let (report, _) = redacted(&page(inline, "", "10 10 20 20", &[]));
+    assert!(said(&report, &["less smooth"]), "{:?}", report.warnings);
+}
+
+/// **Bytes past the samples a picture states go when it is cut** (§8.9.5): a picture cropped by its
+/// `/Height` alone still has the rows below.
+#[test]
+fn bytes_past_the_samples_are_not_written_again() {
+    let cropped = stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        "LLLLRRRRSECRET",
+    );
+    let resources = "/XObject << /Im 6 0 R >>";
+    let source = page(NEAR, resources, "5 5 50 95", &[&cropped]);
+    let (_, file) = redacted(&source);
+    assert!(holds(&file, "RRRR") && !holds(&file, "SECRET"));
+}
+
+/// A mask on a grid of its own (§8.9.6.3) is cut on that grid, and each keeps what no region covers.
+#[test]
+fn a_mask_of_another_size_than_its_picture_is_cut_on_its_own() {
+    let entries = "/Type /XObject /Subtype /Image";
+    let picture =
+        format!("{entries} /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray");
+    let mask = format!("{entries} /Width 2 /Height 2 /BitsPerComponent 1 /ImageMask true");
+    let source = page(
+        "q 200 0 0 200 0 0 cm /Im Do Q",
+        "/XObject << /Im 6 0 R >>",
+        "10 10 20 20",
+        &[
+            &stream(&format!("{picture} /Mask 7 0 R"), "K"),
+            // One bit a sample, the first highest: 0 1, then 1 0.
+            &stream(&format!("{mask} /Filter /ASCIIHexDecode"), "4080>"),
+        ],
+    );
+    let (_, file) = redacted(&source);
+    let read = Document::open(file).expect("the output opens");
+    let mut found = 0;
+    for number in read.xref().object_numbers() {
+        let object = read.get(ObjectId::new(number, 0));
+        let Some(stream) = object.as_stream() else {
+            continue;
+        };
+        if read.get_key(&stream.dict, "ImageMask") != pdf_syntax::object::Object::Boolean(true) {
+            continue;
+        }
+        found += 1;
+        let side = |key: &str| {
+            let side = read.integer_key(&stream.dict, key).expect("a side");
+            usize::try_from(side).expect("a size")
+        };
+        assert_eq!((side("Width"), side("Height")), (100, 100));
+        let samples = read.decoded_stream_data(stream).expect("samples");
+        let bit = |x: usize, y: usize| {
+            samples[(99 - y / 2) * side("Width").div_ceil(8) + x / 2 / 8] >> (7 - x / 2 % 8) & 1
+        };
+        // The upper left, the upper right, the lower left clear of the region, and the lower right.
+        let clear = [(50, 150), (150, 150), (50, 50), (150, 50)].map(|(x, y)| bit(x, y));
+        assert_eq!(clear, [0, 1, 1, 0]);
+        assert_eq!([bit(12, 12), bit(18, 18)], [0, 0]);
+    }
+    assert_eq!(found, 1);
 }
 
 /// A picture blended with its soft mask's `/Matte` and the mask have one size (§11.6.5.2, Table 143), so
@@ -2123,6 +2383,8 @@ fn words_nothing_shows_go_too() {
         "% SECRET\n",
         "(SECRET) 0 g",
         "(SECRET)",
+        "(SECRET) foo",
+        "/Span << /ActualText (Contract with SECRET) >> DP",
     ] {
         let source = worded(idle, "", &[]);
         let (report, file) = redacted(&source);
@@ -2165,6 +2427,91 @@ fn words_nothing_shows_go_too() {
         "{:?}",
         report.warnings
     );
+}
+
+/// **Names and the entries of an inline picture are read too** (§14.6.1, §7.8.3, Table 91): a name that
+/// holds a word of what was marked is said to stay, and an entry that no reader takes goes from a picture
+/// that is cut.
+#[test]
+fn names_that_hold_the_words_are_named() {
+    let bar = stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        "K",
+    );
+    let drawn = "q 9 0 0 9 120 120 cm /SECRET Do Q";
+    let inline =
+        |matrix: &str| format!("q {matrix} cm BI /W 1 /H 1 /BPC 8 /CS /G /Note (SECRET) ID x EI Q");
+    for (content, resources) in [
+        ("/SECRET BMC 120 120 9 9 re f EMC", ""),
+        ("/SECRET MP", ""),
+        (drawn, "/XObject << /SECRET 7 0 R >>"),
+        (&inline("9 0 0 9 120 120"), ""),
+    ] {
+        let (report, file) = redacted(&worded(content, resources, &[&bar]));
+        assert!(holds(&file, "SECRET"), "{content}");
+        assert!(
+            said(&report, &["also stands in", "page 1"])
+                || said(&report, &["also stands in", "names of resources"]),
+            "{content}: {:?}",
+            report.warnings
+        );
+    }
+    let (report, file) = redacted(&worded(&inline("80 0 0 80 10 10"), "", &[]));
+    assert!(!holds(&file, "SECRET"));
+    assert!(!said(&report, &["also stands in"]), "{:?}", report.warnings);
+}
+
+/// **A word of what was marked is looked for, not only the whole of it** (ADR 10698): a title that has
+/// the name alone, or the sentence without its full stop, or another sentence with the name.
+#[test]
+fn a_word_of_what_was_marked_is_found_elsewhere() {
+    let content = "BT /F1 12 Tf 20 20 Td (Contract with SECRET.) Tj ET";
+    let shown = |more: &str| {
+        let content = format!("{content} {more}");
+        let resources = "/Font << /F1 6 0 R >>";
+        page(&content, resources, "5 5 195 95", &[FONT])
+    };
+    let titled = |title: &str| {
+        let mut objects = objects_of(shown(""));
+        objects.push("<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>".to_owned());
+        objects.push(format!("<< /Title ({title}) /Parent 7 0 R >>"));
+        catalogued(assemble(&objects), "/Outlines 7 0 R")
+    };
+    for title in [
+        "SECRET",
+        "Contract with SECRET",
+        "The secret plan",
+        "SE\\103RET",
+    ] {
+        let (report, _) = redacted(&titled(title));
+        assert!(
+            said(&report, &["also stands in", "object 8"]),
+            "{title}: {:?}",
+            report.warnings
+        );
+    }
+    for title in ["Annex 1", "Secretary", "The end"] {
+        let (report, _) = redacted(&titled(title));
+        assert!(
+            !said(&report, &["also stands in"]),
+            "{title}: {:?}",
+            report.warnings
+        );
+    }
+    let named = catalogued(shown(""), "/Dests << /SECRET [3 0 R /Fit] >>");
+    let (report, _) = redacted(&named);
+    assert!(said(&report, &["also stands in", "/Dests"]));
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("SECRET")),
+        "a report quotes nothing of what was marked: {:?}",
+        report.warnings
+    );
+    let (_, file) = redacted(&shown("/Span << /ActualText (SECRET) >> DP"));
+    assert!(!holds(&file, "SECRET"));
 }
 
 /// The array of a `TJ` is the last before it (§7.8.2), so the region takes what that one shows.
@@ -2256,6 +2603,12 @@ fn an_attachment_nothing_can_be_read_in_is_named() {
         ),
         ("other.pdf", "", "%PDF-1.7 and more"),
         ("broken.txt", "/Filter /Nope", "text"),
+        (
+            "mail.eml",
+            "/Type /EmbeddedFile",
+            "Subject: plan\nContent-Transfer-Encoding: base64\n\nU0VDUkVU\n",
+        ),
+        ("a.rtf", "/Type /EmbeddedFile", "{\\rtf1 SE\\'43RET}"),
     ] {
         let (report, _) = redacted(&of(name, entries, data));
         assert!(
@@ -2264,7 +2617,14 @@ fn an_attachment_nothing_can_be_read_in_is_named() {
             report.warnings
         );
     }
-    for (data, stands) in [("nothing of note\n", false), ("the SECRET itself", true)] {
+    for (data, stands) in [
+        ("nothing of note\n", false),
+        ("the SECRET itself", true),
+        ("<p>&#83;ECRET</p>", true),
+        ("<p><b>S</b>ECRET</p>", true),
+        ("{\"title\": \"\\u0053ECRET\"}", true),
+        ("<p>Terms &amp; conditions</p>", false),
+    ] {
         let (report, _) = redacted(&of("a.txt", "/Type /EmbeddedFile", data));
         assert!(!said(&report, &["could not be searched"]), "{data}");
         assert_eq!(said(&report, &["also stands in"]), stands, "{data}");
@@ -2303,12 +2663,12 @@ fn the_data_of_points_go() {
         &redacted(&with(&viewport("100 100 200 200"))).1,
         "40.125"
     ));
-    let cut = form(data, "20 20 9 9 re f");
-    goes(
-        "a form",
-        &page("/X Do", "/XObject << /X 6 0 R >>", REGION, &[&cut]),
-        "40.125",
-    );
+    // The data are of all the form's area, whatever marks it has there.
+    for content in ["20 20 9 9 re f", "150 150 9 9 re f"] {
+        let cut = form(data, content);
+        let source = page("/X Do", "/XObject << /X 6 0 R >>", REGION, &[&cut]);
+        goes(content, &source, "40.125");
+    }
 }
 
 /// **A destination is named by words** (§12.3.2.4), as a key of the catalog's `/Dests` and as the name a

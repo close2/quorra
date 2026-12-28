@@ -9,6 +9,7 @@
 
 use pdf_model::colour::ColourSpace;
 use pdf_model::image::ImageError;
+use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId, Stream};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -17,7 +18,7 @@ use std::sync::Arc;
 use super::forms::Slot;
 use super::painting::named_operator;
 use super::placements::bits;
-use super::split::{Split, is_plain};
+use super::split::{Split, is_plain, is_plain_by_size, written_bytes};
 use super::{
     Decoded, ImageClear, ImageLayout, OwnRaster, Role, Source, StatedMask, StatedMasks, Walk,
     clearing_work, decode_pairs, deep, held_once, matte_samples, narrow, positive_dim, row_stride,
@@ -35,6 +36,11 @@ pub(super) struct Read {
     clears: Vec<ImageClear>,
     /// The clears among the walk's of each placement, by [`bits`].
     placed: HashMap<[u32; 6], Range<usize>>,
+}
+
+/// Whether an image asks for "a smooth transition between adjacent sample values" (§8.9.5.3).
+pub(super) fn asks_to_be_smoothed(document: &Document, image: &Dictionary) -> bool {
+    document.get_key(image, "Interpolate") == Object::Boolean(true)
 }
 
 /// What one placement of an image asks: the place of its clears among the walk's, and the clears
@@ -62,8 +68,13 @@ impl Walk<'_> {
             .as_ref()
             .and_then(|clears| clears.first())
             .or_else(|| self.clears.get(range.start));
-        let is_plain = picture.is_some_and(|clear| self.is_plain(object, clear));
-        self.picture_cut(self.unit_square(), is_plain);
+        let picture = picture.map(|clear| (clear.layout, clear.source.clone()));
+        if let (Some((layout, source)), Some(stream)) = (picture, object.as_stream())
+            && self.is_plain(entry.as_reference(), stream, (layout, &source))
+        {
+            let picture = (entry.as_reference(), &stream.dict);
+            self.plain_picture_cut(self.unit_square(), picture);
+        }
         let Some(id) = entry.as_reference() else {
             return Ok(());
         };
@@ -98,16 +109,34 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Whether the picture `object`, cleared by `clear`, shows no more than its own place.
-    fn is_plain(&self, object: &Object, clear: &ImageClear) -> bool {
-        match &clear.source {
-            Source::Filtered(samples) => is_plain(samples, clear.layout),
-            Source::Own(decoded) => is_plain(&decoded.samples, clear.layout),
-            Source::Packed => object
-                .as_stream()
-                .and_then(|stream| self.document.image_stream(stream))
-                .is_some_and(|image| is_plain(&image.data, clear.layout)),
+    /// Whether the picture `id`, the image `stream` whose samples are `source` in `layout`, shows no more
+    /// than its own place. A picture is asked once however often it is drawn, and its samples are read
+    /// only where its size does not answer.
+    fn is_plain(
+        &mut self,
+        id: Option<ObjectId>,
+        stream: &Stream,
+        (layout, source): (ImageLayout, &Source),
+    ) -> bool {
+        if let Some(answer) = is_plain_by_size(layout) {
+            return answer;
         }
+        let key = id.map(|id| (id, layout.components));
+        if let Some(answer) = key.and_then(|key| self.plain_images.get(&key)) {
+            return *answer;
+        }
+        let answer = match source {
+            Source::Filtered(samples) => is_plain(samples, layout),
+            Source::Own(decoded) => is_plain(&decoded.samples, layout),
+            Source::Packed => {
+                let image = self.document.image_stream(stream);
+                image.is_some_and(|image| is_plain(&image.data, layout))
+            }
+        };
+        if let Some(key) = key {
+            self.plain_images.insert(key, answer);
+        }
+        answer
     }
 
     /// Notes a placement of an image clear of every region, which shows all of it: the picture, and
@@ -166,16 +195,14 @@ impl Walk<'_> {
             self.image_readings = self.image_readings.saturating_add(1);
             let clears = self.plan_image_clear(name, entry, object)?;
             let samples = clears.iter().fold(0u64, |samples, clear| {
-                let bytes = row_stride(clear.layout)
-                    .and_then(|stride| stride.checked_mul(clear.layout.height))
-                    .and_then(|bytes| u64::try_from(bytes).ok());
-                samples.saturating_add(bytes.unwrap_or(u64::MAX))
+                samples.saturating_add(written_bytes(clear.layout))
             });
             self.charge_samples(samples)?;
             clears
         };
         let is_fixed = clears.iter().any(ImageClear::is_jpx);
         let mut is_spilled = false;
+        let mut is_less_smooth = false;
         for clear in &mut clears {
             clear.ctm = self.ctm;
             // A written file is read back on the grid it was written on.
@@ -187,12 +214,23 @@ impl Walk<'_> {
                 let work = clearing_work(clear.written(), (clear.ctm, &clear.regions));
                 self.charge_samples(work)?;
             }
+            if clear.split != Split::NONE {
+                // What is written is charged before it is made, as it is when it is read back.
+                self.charge_samples(written_bytes(clear.written()))?;
+                let image = self.document.value_of(clear.image_id);
+                is_less_smooth |= image
+                    .as_dict()
+                    .is_some_and(|dict| asks_to_be_smoothed(self.document, dict));
+            }
         }
         if !clears.iter().any(takes_any) {
             return Ok(None);
         }
         if is_spilled {
             self.left.spilled();
+        }
+        if is_less_smooth {
+            self.left.less_smooth();
         }
         let range = from..from.saturating_add(clears.len());
         if let Some(read) = known.and_then(|at| self.images_read.get_mut(at)) {

@@ -10,7 +10,7 @@ and a form may state it as well, and kept it.
 
 ## Decision
 
-1. **A form that is cut is written without `/PtData`.**
+1. **A form whose box meets a region is written without `/PtData`**, whether or not it lost a mark (ADR 10702).
 2. **A viewport whose `/BBox` meets a region is written without it.** The rest of the viewport stays: its name, its box and its scale say
    nothing of a place. A viewport whose box cannot be read meets every region.
 3. **Where another page names the same data, a line says that they stay.**

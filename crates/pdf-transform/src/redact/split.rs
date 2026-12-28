@@ -15,6 +15,14 @@ use pdf_render::Transform;
 
 use super::{ImageClear, ImageLayout, Source, covered_cells, row_stride, set_sample};
 
+/// The bytes that a picture of `layout` is written with before they are compressed, for the walk's bound.
+pub(super) fn written_bytes(layout: ImageLayout) -> u64 {
+    let bytes = row_stride(layout).and_then(|stride| stride.checked_mul(layout.height));
+    bytes
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .unwrap_or(u64::MAX)
+}
+
 /// How far, in points, a cleared sample may reach past the region: a little less than the stroke of a
 /// capital letter in a headline.
 const MARGIN: f64 = 2.0;
@@ -105,16 +113,25 @@ fn sample(row: &[u8], layout: ImageLayout, column: usize) -> Vec<u32> {
         .collect()
 }
 
-/// Whether the picture `samples` shows no more than its own place: it is of a few samples, or of one
-/// value all over.
-pub(super) fn is_plain(samples: &[u8], layout: ImageLayout) -> bool {
+/// Whether a picture of `layout` is plain ([`is_plain`]) whatever its samples are, or is not; `None` where
+/// they decide.
+pub(super) const fn is_plain_by_size(layout: ImageLayout) -> Option<bool> {
     /// The most samples that draw nothing a reader knows.
     const FEW: usize = 16;
     /// The most samples looked at. A larger picture is taken to show something.
     const MANY: usize = 1 << 16;
-    let count = layout.width.saturating_mul(layout.height);
-    if count <= FEW || count > MANY {
-        return count <= FEW;
+    match layout.width.saturating_mul(layout.height) {
+        0..=FEW => Some(true),
+        count if count > MANY => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether the picture `samples` shows no more than its own place: it is of a few samples, or of one
+/// value all over.
+pub(super) fn is_plain(samples: &[u8], layout: ImageLayout) -> bool {
+    if let Some(answer) = is_plain_by_size(layout) {
+        return answer;
     }
     let Some(stride) = row_stride(layout) else {
         return false;
@@ -263,6 +280,24 @@ mod tests {
         }
     }
 
+    /// The bytes charged for a cut picture are those it is written with, whatever its depth and its
+    /// components (ADR 10701).
+    #[test]
+    fn a_cut_picture_is_charged_by_what_is_written() {
+        let whole = Transform::new(2048.0, 0.0, 0.0, 2048.0, 0.0, 0.0);
+        let deep = ImageLayout {
+            components: 32,
+            ..layout(1, 1, 16)
+        };
+        for layout in [layout(1, 1, 1), layout(1, 1, 8), deep] {
+            let split = split_for(layout, (whole, &[[10.0, 10.0, 20.0, 20.0]]));
+            let bytes = vec![0; layout.components * layout.bits.div_ceil(8)];
+            let cut = split.cut(&bytes, layout).map_or(0, |cut| cut.len());
+            assert!(cut > 1 << 16);
+            assert_eq!(super::written_bytes(split.of(layout)), cut as u64);
+        }
+    }
+
     /// Each sample is written as many, whatever its depth, and each row fills its last byte.
     #[test]
     fn a_sample_is_written_as_many_of_its_value() {
@@ -277,6 +312,14 @@ mod tests {
         assert_eq!(cut, Some([wide, wide, low, low].concat()));
         let cut = split.cut(&[0x12, 0x34], layout(1, 1, 16));
         assert_eq!(cut, Some([0x12, 0x34].repeat(6)));
+        // 1 2 3, then 3 0 1, two bits each; and 5 A, then C 3, four bits each.
+        let cut = split.cut(&[0b0110_1100, 0b1100_0100], layout(3, 2, 2));
+        let high = [0b0101_0110, 0b1010_1111, 0b1100_0000];
+        let low = [0b1111_1100, 0b0000_0101, 0b0100_0000];
+        assert_eq!(cut, Some([high, high, low, low].concat()));
+        let cut = split.cut(&[0x5A, 0xC3], layout(2, 2, 4));
+        let (high, low) = ([0x55, 0x5A, 0xAA], [0xCC, 0xC3, 0x33]);
+        assert_eq!(cut, Some([high, high, low, low].concat()));
     }
 
     /// A region that ends where the samples end asks for nothing, nor do samples of a photograph; a

@@ -1,6 +1,6 @@
 # 1126 — A redaction destroys an image's samples within the region
 
-Status: accepted. Session 1119. Amended by ADRs 10634 (which samples a region covers) and 10680 (large samples).
+Status: accepted. Session 1119. Amended by ADRs 10634 (which samples a region covers), 10680 (large samples) and 10701 (bytes past the samples).
 Context: `crates/pdf-transform/src/redact.rs` (the `do_xobject`, `plan_image_clear`, `exclusively_owned`,
 `clear_images`, `cleared_image_samples`, `clear_region`, `zero_sample`, `build_cleared_image`,
 `reference_counts` items), `crates/pdf-transform/src/lib.rs` (`Origin::Redacted { images }`),

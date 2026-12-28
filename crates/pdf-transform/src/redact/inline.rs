@@ -8,7 +8,8 @@ use pdf_syntax::lexer::Lexer;
 use pdf_syntax::object::{Name, Object, Stream};
 use pdf_syntax::serialize::flate_encode;
 
-use super::split::{Split, is_plain, overshoot, split_for};
+use super::images::asks_to_be_smoothed;
+use super::split::{Split, is_plain, overshoot, split_for, written_bytes};
 use super::{
     ImageLayout, Walk, build_inline_image, cleared_cells, clearing_work, end_of_ei, overlaps,
     row_stride, zero_sample,
@@ -57,7 +58,9 @@ impl Walk<'_> {
             // The box round the picture meets a region and no sample of it does.
             return Ok(());
         };
-        self.picture_cut(bbox, is_plain);
+        if is_plain {
+            self.plain_picture_cut(bbox, (None, &stream.dict));
+        }
         // `scan.resume` is past `EI` *and* the white space that delimits it (§7.2.3); the edit
         // ends at `EI` itself so that separator crosses the output byte for byte with the rest of
         // the surrounding stream. Trimming the white space back off `resume` finds it.
@@ -122,6 +125,8 @@ impl Walk<'_> {
             );
         }
         self.charge_samples(u64::try_from(samples.len()).unwrap_or(u64::MAX))?;
+        // Bytes past the samples the picture states are drawn by nothing.
+        samples.truncate(expected);
         self.charge_samples(clearing_work(layout, (self.ctm, &self.regions)))?;
         let is_plain = is_plain(&samples, layout);
         // A written file is read back on the grid it was written on.
@@ -133,8 +138,10 @@ impl Walk<'_> {
         let (layout, stride) = if split == Split::NONE {
             (layout, stride)
         } else {
+            let written = split.of(layout);
+            self.charge_samples(written_bytes(written))?;
             samples = split.cut(&samples, layout).ok_or_else(overflows)?;
-            let layout = split.of(layout);
+            let layout = written;
             self.charge_samples(clearing_work(layout, (self.ctm, &self.regions)))?;
             for (key, side) in [("Width", layout.width), ("Height", layout.height)] {
                 dict.insert(
@@ -154,6 +161,9 @@ impl Walk<'_> {
         }
         if overshoot(layout, (self.ctm, &self.regions)) != [false; 2] {
             self.left.spilled();
+        }
+        if split != Split::NONE && asks_to_be_smoothed(self.document, &dict) {
+            self.left.less_smooth();
         }
         let encoded = flate_encode(&samples, 6).ok_or_else(|| {
             "§8.9.7: an inline image's cleared samples could not be re-encoded; the page is refused"

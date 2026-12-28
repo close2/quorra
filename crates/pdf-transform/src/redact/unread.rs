@@ -11,15 +11,19 @@
 //!   comments" (§7.2.4). Of the list of a marked-content point, and of what stands before a word that
 //!   is no operator, a program may have a use, so only the strings that hold a removed word go.
 //! - **Everywhere else** they are looked for ([`still_says`]), and so is the property list of a
-//!   sequence that the region did not reach, which describes what is still shown.
+//!   sequence that the region did not reach, which describes what is still shown. So are the names in the
+//!   stream, of tags and of resources, and what the dictionary of an inline picture states beyond
+//!   Table 91. A name is the program's or a person's, and to take it out would part it from what it
+//!   names, so it is said and not changed.
 
 use pdf_model::content::grammar;
 use pdf_syntax::Document;
 use pdf_syntax::lexer::{Lexer, Token};
-use pdf_syntax::object::Dictionary;
+use pdf_syntax::object::{Dictionary, Object};
+use pdf_syntax::parser::Parser;
 
-use super::apply_edits;
-use super::traces::words_hold;
+use super::words::{Held, Sought};
+use super::{MAX_DEPTH, apply_edits};
 
 /// Why a piece of a content stream is shown by nothing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,8 +35,11 @@ enum Why {
     /// It stands before `MP` or `DP`, or before a word that is no operator.
     Point,
     /// It stands before `BMC` or `BDC`, or is a word that is no operator, or stands behind a bracket
-    /// that nothing closes, so that a reader may take it for more than it is here.
+    /// that nothing closes, so that a reader may take it for more than it is here; or it is in the
+    /// dictionary of an inline picture.
     Other,
+    /// It is a name that its operator takes: a tag's, or a resource's.
+    Name,
 }
 
 /// One such piece: where it is, and its words as bytes.
@@ -156,20 +163,24 @@ impl<'a> Reading<'a> {
                 _ => false,
             };
             let why = match keyword {
-                b"BDC" | b"BMC" | b"DP" | b"MP" if word.is_name => continue,
+                b"BDC" | b"BMC" | b"DP" | b"MP" if word.is_name => Why::Name,
                 b"BDC" | b"BMC" => Why::Other,
                 b"DP" | b"MP" => Why::Point,
                 // An operator that takes a list of no fixed length is given every name before it.
                 _ if word.is_name
                     && takes.is_none_or(|takes| word.operand.saturating_add(takes) >= count) =>
                 {
-                    continue;
+                    Why::Name
                 }
                 _ if is_its_own && !word.is_name => continue,
                 _ if is_word => Why::Point,
                 _ => Why::LeftOver,
             };
-            let why = if self.is_whole { why } else { Why::Other };
+            let why = if self.is_whole || why == Why::Name {
+                why
+            } else {
+                Why::Other
+            };
             self.pieces.push(Piece {
                 why,
                 from: word.from,
@@ -186,6 +197,81 @@ impl<'a> Reading<'a> {
         let scan = pdf_model::inline_image::scan(document, self.content, from, resources, true);
         self.lexer.seek(scan.resume.max(from));
         self.read = self.lexer.position();
+        // The scan leaves out what no reader takes, so the entries are read here as they are written.
+        let mut lexer = Lexer::at(self.content, from);
+        let mut words = Vec::new();
+        while let Some(Token::Name(key)) = lexer.next_token() {
+            let mut parser = Parser::at(self.content, lexer.position(), document.limits());
+            let Ok(value) = parser.parse_object() else {
+                break;
+            };
+            lexer.seek(parser.position());
+            if !is_of_an_inline_image(&key) {
+                words.push(key);
+                words_of(&value, &mut words, 0);
+            }
+        }
+        self.pieces.extend(words.into_iter().map(|words| Piece {
+            why: Why::Other,
+            from,
+            to: self.read,
+            words,
+        }));
+    }
+}
+
+/// Whether Table 91 or §8.9.7 gives an inline picture's dictionary the entry `key`, by its whole name or
+/// its short one.
+fn is_of_an_inline_image(key: &[u8]) -> bool {
+    matches!(
+        key,
+        b"BitsPerComponent"
+            | b"BPC"
+            | b"ColorSpace"
+            | b"CS"
+            | b"Decode"
+            | b"D"
+            | b"DecodeParms"
+            | b"DP"
+            | b"Filter"
+            | b"F"
+            | b"Height"
+            | b"H"
+            | b"ImageMask"
+            | b"IM"
+            | b"Intent"
+            | b"Interpolate"
+            | b"I"
+            | b"Length"
+            | b"L"
+            | b"Subtype"
+            | b"Type"
+            | b"Width"
+            | b"W"
+    )
+}
+
+/// Adds the strings and the names that `value` holds to `words`.
+fn words_of(value: &Object, words: &mut Vec<Vec<u8>>, depth: usize) {
+    if depth >= MAX_DEPTH {
+        return;
+    }
+    let next = depth.saturating_add(1);
+    match value {
+        Object::String(bytes) => words.push(bytes.to_vec()),
+        Object::Name(name) => words.push(name.as_bytes().to_vec()),
+        Object::Array(items) => {
+            for item in items.iter() {
+                words_of(item, words, next);
+            }
+        }
+        Object::Dictionary(dict) => {
+            for (key, value) in dict.iter() {
+                words.push(key.as_bytes().to_vec());
+                words_of(value, words, next);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -243,21 +329,22 @@ fn pieces(document: &Document, content: &[u8], resources: &Dictionary) -> Vec<Pi
     reading.pieces
 }
 
-/// `content`, a stream the removal writes, without what no operator shows; `None` where that is what
-/// it is already. `runs` are the words the removal took, and `is_cut` whether it took anything of this
-/// stream: of one it did not, only what holds those words goes.
+/// `content`, a stream the removal writes, without what no operator shows, and how many strings and
+/// comments that is; `None` where that is what it is already. `sought` are the words the removal took,
+/// and `is_cut` whether it took anything of this stream: of one it did not, only what holds those words
+/// goes.
 pub(super) fn without(
     document: &Document,
     (content, resources): (&[u8], &Dictionary),
-    runs: &[String],
+    sought: &Sought,
     is_cut: bool,
-) -> Option<Vec<u8>> {
+) -> Option<(Vec<u8>, usize)> {
     let edits: Vec<(usize, usize, Vec<u8>)> = pieces(document, content, resources)
         .into_iter()
         .filter(|piece| match piece.why {
-            Why::Comment | Why::LeftOver => is_cut || words_hold(&piece.words, runs),
-            Why::Point => words_hold(&piece.words, runs),
-            Why::Other => false,
+            Why::Comment | Why::LeftOver => is_cut || sought.is_in(&piece.words),
+            Why::Point => sought.is_in(&piece.words),
+            Why::Other | Why::Name => false,
         })
         .map(|piece| {
             let instead = if piece.why == Why::Comment {
@@ -268,18 +355,28 @@ pub(super) fn without(
             (piece.from, piece.to, instead)
         })
         .collect();
-    (!edits.is_empty()).then(|| apply_edits(content, edits))
+    let count = edits.len();
+    (count > 0).then(|| (apply_edits(content, edits), count))
 }
 
-/// Whether `content` holds one of `runs` where no operator shows it.
+/// The words of `sought` that `content` holds where no operator shows them.
 pub(super) fn still_says(
     document: &Document,
     (content, resources): (&[u8], &Dictionary),
-    runs: &[String],
-) -> bool {
-    pieces(document, content, resources)
-        .iter()
-        .any(|piece| words_hold(&piece.words, runs))
+    sought: &Sought,
+) -> Held {
+    let mut held = Held::new();
+    if sought.is_empty() {
+        return held;
+    }
+    for piece in pieces(document, content, resources) {
+        if piece.why == Why::Name {
+            sought.read_name(&piece.words, &mut held);
+        } else {
+            sought.read_bytes(&piece.words, false, &mut held);
+        }
+    }
+    held
 }
 
 #[cfg(test)]
@@ -289,7 +386,7 @@ mod tests {
         reason = "a file these tests write that does not open must fail loudly"
     )]
 
-    use super::{Dictionary, Document, without};
+    use super::{Dictionary, Document, Sought, without};
 
     fn cleaned(content: &str, runs: &[&str]) -> String {
         let document = Document::open(
@@ -297,11 +394,11 @@ mod tests {
                 .to_vec(),
         )
         .expect("the document opens");
-        let runs: Vec<String> = runs.iter().map(|run| (*run).to_owned()).collect();
+        let sought = Sought::of(runs.iter().copied());
         let stream = (content.as_bytes(), &Dictionary::new());
-        without(&document, stream, &runs, true).map_or_else(
+        without(&document, stream, &sought, true).map_or_else(
             || content.to_owned(),
-            |bytes| String::from_utf8_lossy(&bytes).into_owned(),
+            |(bytes, _)| String::from_utf8_lossy(&bytes).into_owned(),
         )
     }
 

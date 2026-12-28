@@ -117,18 +117,33 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether a form stands in for something of another file under a region. It is drawn as that,
-    /// whatever its own marks are, so the region meets it where it meets its box.
-    fn meets_a_stand_in(
+    /// Whether a form whose box `bounds`, `placed` on the page, meets a region says more than its marks do
+    /// of what is there: its `/Ref`, `/OPI` and `/PtData` are of all its area, whatever marks it has
+    /// (ADRs 10678, 10702). A box that cannot be read meets every region.
+    ///
+    /// # Errors
+    ///
+    /// Where a written file is read back, which has no such form.
+    fn says_more(
         &self,
+        shown: &str,
         form: &Dictionary,
-        bounds: Option<[f32; 4]>,
-        placed: Transform,
-    ) -> bool {
-        let meets = |region: &[f32; 4]| {
-            bounds.is_none_or(|bounds| overlaps(*region, map_box(placed, bounds)))
-        };
-        proxies::stands_in(self.document, form) && self.regions.iter().any(meets)
+        (bounds, placed): (Option<[f32; 4]>, Transform),
+    ) -> Result<bool, String> {
+        let is_met = self
+            .regions
+            .iter()
+            .any(|region| bounds.is_none_or(|bounds| overlaps(*region, map_box(placed, bounds))));
+        let says_more = is_met
+            && (proxies::stands_in(self.document, form)
+                || self.document.get_key(form, "PtData") != Object::Null);
+        if says_more && self.reading_back {
+            return Err(format!(
+                "§8.10.4, §14.11.7 and §12.10.5: the form /{shown} under the region still leads to what \
+                 it stands in for, or has the data of its points"
+            ));
+        }
+        Ok(says_more)
     }
 
     /// `Do` on a form `XObject` (§8.10): the walk **enters** the form's own content stream.
@@ -216,14 +231,8 @@ impl Walk<'_> {
         }
         walked?;
 
-        let is_proxy = self.meets_a_stand_in(&stream.dict, bounds, placed);
-        if is_proxy && self.reading_back {
-            return Err(format!(
-                "§8.10.4 and §14.11.7: the form /{shown} under the region still leads to what it \
-                 stands in for"
-            ));
-        }
-        let edited = (is_proxy || !edits.is_empty()).then(|| apply_edits(&data, edits));
+        let says_more = self.says_more(&shown, &stream.dict, (bounds, placed))?;
+        let edited = (says_more || !edits.is_empty()).then(|| apply_edits(&data, edits));
         let Some(content) = edited else {
             if let Some(id) = form_id {
                 self.seen.forms.push((id, None));

@@ -1,6 +1,6 @@
 # 10680 — A large sample is cut where the region ends
 
-Status: accepted. Session 3431. Review 3428's C03. Clauses: ISO 32000-2 §12.5.6.23, §8.9.5, §8.9.5.2. Amends ADR 10634. Code:
+Status: accepted. Session 3431. Review 3428's C03. Clauses: ISO 32000-2 §12.5.6.23, §8.9.5, §8.9.5.2. Amends ADR 10634. Amended by ADR 10701 (what is charged, and the line on smoothing). Code:
 `redact/split.rs`, `redact.rs` (`image_grid`), `redact/images.rs`, `redact/inline.rs`.
 
 ## Context
@@ -31,5 +31,5 @@ regions. Two points are less than the space between two lines of text.
 ## What it costs
 
 `/Interpolate` smooths between the pieces and not between the samples, so an enlarged picture of a few large samples that asks for it looks
-less smooth on the page that was redacted. A page of 600 by 850 points that is one sample becomes 300 by 425, which `FlateDecode` writes in a few
+less smooth on the page that was redacted, and the report says so. A page of 600 by 850 points that is one sample becomes 300 by 425, which `FlateDecode` writes in a few
 hundred bytes.

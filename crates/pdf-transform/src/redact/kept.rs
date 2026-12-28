@@ -22,7 +22,8 @@
 //!   than a rectangle: what was painted through it had its shape;
 //! - a rectangle says where something was and not what, but many of them can be a drawing, so the
 //!   clips and the places of plain pictures that gave what was marked its shape are counted, and named
-//!   past [`MAX_RECTANGLES`], but for those that are a grid or a table (ADR 10636).
+//!   past [`MAX_RECTANGLES`], but for those that tell nobody anything of what was in them
+//!   ([`say_nothing`], ADR 10699).
 //!
 //! **One line is said of an object, however many pages cut it**, and objects of which the same is
 //! true share one ([`said`]). A line states what stays, where it is used, and what a person can do.
@@ -33,7 +34,7 @@ use std::hash::Hash;
 use pdf_model::Page;
 use pdf_syntax::Document;
 use pdf_syntax::lexer::{Lexer, Token};
-use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
+use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 
 use super::certain::{shared, shows};
 use super::located::{Built, Key};
@@ -65,14 +66,30 @@ pub(super) struct Left {
     /// Each Type 3 font, by its object where it is one, with the codes the removal took of it that
     /// have a description.
     glyphs: BTreeMap<Option<ObjectId>, BTreeSet<u8>>,
+    /// The `XObject`s that those descriptions draw.
+    glyphs_draw: BTreeSet<ObjectId>,
     /// Whether a clipping path that is no plain rectangle crosses a region.
     has_clip: bool,
     /// Each clipping rectangle that a mark a region met filled, so that the mark had its shape.
-    clips: BTreeSet<[u32; 4]>,
+    clips: Places,
     /// The part of the page each plain picture was shown in that lost samples: its place stays.
-    places: BTreeSet<[u32; 4]>,
+    places: Places,
     /// Whether a picture lost samples a good way past the region.
     is_spilled: bool,
+    /// Whether a picture that asks to be smoothed was written with more samples.
+    is_less_smooth: bool,
+}
+
+/// Rectangles that stay, by the bits of their corners, each with what stays of the marks in it.
+type Places = BTreeMap<[u32; 4], Looks>;
+
+/// What the content still says of the marks that a rectangle held.
+#[derive(Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Looks {
+    /// The colours and the other entries they were painted with, as they are written.
+    stated: BTreeSet<Vec<u8>>,
+    /// The pictures drawn there.
+    pictures: BTreeSet<ObjectId>,
 }
 
 /// A box as the bits of its corners, so that one is known again.
@@ -81,63 +98,109 @@ fn corners_of(area: [f32; 4]) -> [u32; 4] {
     area.map(|corner| (corner + 0.0).to_bits())
 }
 
-/// Whether the boxes `places` are the tiles of one grid: they fill the box round them all, and those
-/// not as wide or not as high as the largest stand at an edge of it.
+/// The columns or the rows that a set of rectangles stands in, each where it begins and ends, from the
+/// lowest.
+struct Lines {
+    lines: Vec<[f64; 2]>,
+    /// How far two sizes may differ and be one: a hundredth of the widest, for what a producer rounds.
+    rounding: f64,
+}
+
+impl Lines {
+    fn of(mut spans: Vec<[f64; 2]>) -> Self {
+        let widest = spans.iter().copied().map(width).fold(0.0, f64::max);
+        let mut out = Self {
+            lines: Vec::new(),
+            rounding: widest * 0.01,
+        };
+        spans.sort_by(|one, other| {
+            let low = one[0].total_cmp(&other[0]);
+            low.then_with(|| one[1].total_cmp(&other[1]))
+        });
+        for span in spans {
+            if out.position(span).is_none() {
+                out.lines.push(span);
+            }
+        }
+        out
+    }
+
+    fn is_one(&self, one: f64, other: f64) -> bool {
+        (one - other).abs() <= self.rounding
+    }
+
+    /// Which of the lines so far `span` is.
+    fn position(&self, span: [f64; 2]) -> Option<usize> {
+        // Those that begin before it by more than a rounding are none of them.
+        let from = self
+            .lines
+            .partition_point(|line| line[0] < span[0] - self.rounding);
+        let near = self.lines.get(from..)?.iter();
+        let mut near = near.take_while(|line| line[0] <= span[0] + self.rounding);
+        let at = near.position(|line| self.is_one(line[1], span[1]))?;
+        Some(from.saturating_add(at))
+    }
+
+    /// Whether the widths of the lines and the gaps between them say nothing: no more than
+    /// [`MAX_RECTANGLES`] are too few to say something, and any number of one width at one distance say
+    /// no more than two do. The first and the last may be narrower, cut off by an edge.
+    fn say_nothing(&self) -> bool {
+        if self.lines.len() <= MAX_RECTANGLES {
+            return true;
+        }
+        let widest = self.lines.iter().copied().map(width).fold(0.0, f64::max);
+        let last = self.lines.len().saturating_sub(1);
+        let mut inner = self.lines.get(1..last).unwrap_or_default().iter();
+        let gaps = || {
+            let pairs = self.lines.windows(2);
+            pairs.filter_map(|pair| Some(pair.last()?[0] - pair.first()?[1]))
+        };
+        let narrowest = gaps().fold(f64::INFINITY, f64::min);
+        inner.all(|line| self.is_one(width(*line), widest))
+            && gaps().all(|gap| self.is_one(gap, narrowest))
+    }
+}
+
+/// From the beginning of a line to its end.
+const fn width(line: [f64; 2]) -> f64 {
+    line[1] - line[0]
+}
+
+/// Whether `places` tell nobody anything of what was in them, so that no line of the report is owed.
 ///
-/// A producer writes one picture as strips or tiles of one size, the last of them smaller, and such a
-/// grid says nothing of what it showed. Bars drawn one picture each differ in width all over.
-fn is_grid(places: &BTreeSet<[u32; 4]>) -> bool {
-    let places: Vec<[f64; 4]> = places
-        .iter()
+/// What was marked can be read back from the places in three ways, and each is asked. **Which places
+/// there are**: a matrix code or a letter leaves some out, so there must be one wherever a column meets a
+/// row. **How wide the columns and the rows are, and how far apart**: a bar code or a chart says all it
+/// says by that, and so does one printed on two labels, or one whose white bars are drawn as well
+/// ([`Lines::say_nothing`]). **What stays of the marks in each**: a square drawn black and one drawn
+/// white have two colours, or are two pictures; so all must have one, or, as the strips of a scan do, each
+/// a picture of its own.
+///
+/// What passes is the grid of a picture's tiles, and a table of few columns or of alike ones.
+fn say_nothing(places: &Places) -> bool {
+    let alike: BTreeSet<_> = places.values().map(|looks| &looks.stated).collect();
+    let pictures: BTreeSet<_> = places.values().map(|looks| &looks.pictures).collect();
+    if alike.len() > 1 || !(pictures.len() <= 1 || pictures.len() == places.len()) {
+        return false;
+    }
+    let boxes: Vec<[f64; 4]> = places
+        .keys()
         .map(|place| place.map(|corner| f64::from(f32::from_bits(corner))))
         .collect();
-    let bound = |at: usize, of: fn(f64, f64) -> f64| {
-        places
-            .iter()
-            .map(|place| place[at])
-            .reduce(of)
-            .unwrap_or(0.0)
-    };
-    let whole = [
-        bound(0, f64::min),
-        bound(1, f64::min),
-        bound(2, f64::max),
-        bound(3, f64::max),
-    ];
-    let width = |place: &[f64; 4]| place[2] - place[0];
-    let height = |place: &[f64; 4]| place[3] - place[1];
-    let widest = places.iter().map(width).fold(0.0, f64::max);
-    let highest = places.iter().map(height).fold(0.0, f64::max);
-    // A hundredth of a tile allows for what a producer rounds.
-    let alike = |one: f64, other: f64, size: f64| (one - other).abs() <= size * 0.01;
-    let at_an_edge = |place: &[f64; 4], low: usize, high: usize, size: f64| {
-        alike(place[low], whole[low], size) || alike(place[high], whole[high], size)
-    };
-    let area: f64 = places
+    let columns = Lines::of(boxes.iter().map(|place| [place[0], place[2]]).collect());
+    let rows = Lines::of(boxes.iter().map(|place| [place[1], place[3]]).collect());
+    let cells: BTreeSet<_> = boxes
         .iter()
-        .map(|place| width(place) * height(place))
-        .sum();
-    let filled = width(&whole) * height(&whole);
-    alike(area, filled, filled)
-        && places.iter().all(|place| {
-            (alike(width(place), widest, widest) || at_an_edge(place, 0, 2, widest))
-                && (alike(height(place), highest, highest) || at_an_edge(place, 1, 3, highest))
+        .map(|place| {
+            let column = columns.position([place[0], place[2]]);
+            (column, rows.position([place[1], place[3]]))
         })
-}
-
-/// Whether the boxes `places` are the cells of a table: every column meets every row in one.
-///
-/// Columns of any width and rows of any height make one, which says how the page is ruled. A drawing
-/// leaves cells out, for that is what draws it.
-fn is_table(places: &BTreeSet<[u32; 4]>) -> bool {
-    let columns: HashSet<_> = places.iter().map(|place| (place[0], place[2])).collect();
-    let rows: HashSet<_> = places.iter().map(|place| (place[1], place[3])).collect();
-    columns.len() > 1 && rows.len() > 1 && columns.len().saturating_mul(rows.len()) == places.len()
-}
-
-/// Whether the boxes `places` say nothing of what was in them.
-fn says_nothing(places: &BTreeSet<[u32; 4]>) -> bool {
-    is_grid(places) || is_table(places)
+        .collect();
+    let crossings = columns.lines.len().saturating_mul(rows.lines.len());
+    cells.len() == places.len()
+        && crossings == places.len()
+        && columns.say_nothing()
+        && rows.say_nothing()
 }
 
 impl Left {
@@ -151,24 +214,34 @@ impl Left {
         self.is_spilled
     }
 
+    /// Notes that a picture that asks to be smoothed was written with more samples.
+    pub(super) const fn less_smooth(&mut self) {
+        self.is_less_smooth = true;
+    }
+
+    /// Whether one was.
+    pub(super) const fn is_less_smooth(&self) -> bool {
+        self.is_less_smooth
+    }
+
+    /// The `XObject`s that the descriptions of the characters taken draw, and what those lead to.
+    pub(super) fn drawn_by_glyphs(&self, document: &Document) -> Vec<ObjectId> {
+        let reached = |id: &ObjectId| reached_from(document, &Object::Reference(*id));
+        self.glyphs_draw.iter().flat_map(reached).collect()
+    }
+
     /// Notes that a clipping path stays whole though a region crosses it.
     pub(super) const fn clip_kept(&mut self) {
         self.has_clip = true;
     }
 
-    /// How many rectangles stay that what was marked had its shape from.
+    /// How many rectangles stay that what was marked had its shape from, and that say something of it.
     fn rectangles(&self) -> usize {
-        let places = if says_nothing(&self.places) {
-            0
-        } else {
-            self.places.difference(&self.clips).count()
-        };
-        let clips = if says_nothing(&self.clips) {
-            0
-        } else {
-            self.clips.len()
-        };
-        clips.saturating_add(places)
+        let saying = [&self.clips, &self.places]
+            .into_iter()
+            .filter(|places| !say_nothing(places));
+        let corners: BTreeSet<_> = saying.flat_map(BTreeMap::keys).collect();
+        corners.len()
     }
 
     /// Whether descriptions of the font `id` are named as staying.
@@ -187,9 +260,9 @@ impl Walk<'_> {
     /// Notes the clip in force where a mark whose box is `mark` fills it, the clip a rectangle that
     /// meets a region: the region takes the mark, and its shape was the clip's.
     ///
-    /// The box of glyphs is not asked about: it is no filled area, and a producer clips each run of
-    /// text to a box about as large.
-    pub(super) fn clip_filled(&mut self, mark: [f32; 4]) {
+    /// `look` is what the content still says of the mark: its colour. The box of glyphs is not asked
+    /// about: it is no filled area, and a producer clips each run of text to a box about as large.
+    pub(super) fn clip_filled(&mut self, mark: [f32; 4], look: Vec<u8>) {
         let Some(clip) = self.graphics.certain_clip else {
             return;
         };
@@ -198,20 +271,33 @@ impl Walk<'_> {
             && shows(mark, clip)
             && self.regions.iter().any(|region| overlaps(*region, clip))
         {
-            self.left.clips.insert(corners_of(clip));
+            let looks = self.left.clips.entry(corners_of(clip)).or_default();
+            looks.stated.insert(look);
         }
     }
 
-    /// Notes that the picture placed on `area` lost samples, and that its place stays, which says what
-    /// was there only of a picture that `is_plain`: another's drawing was in its samples.
-    pub(super) fn picture_cut(&mut self, area: [f32; 4], is_plain: bool) {
-        if !is_plain {
-            return;
-        }
+    /// Notes that the picture `id` placed on `area` lost samples, and that its place stays, with what its
+    /// dictionary `dict` and the colour in force say of it. This is asked of a plain picture alone
+    /// ([`super::split::is_plain`]): another's drawing was in its samples.
+    pub(super) fn plain_picture_cut(
+        &mut self,
+        area: [f32; 4],
+        (id, dict): (Option<ObjectId>, &Dictionary),
+    ) {
         let shown = self.graphics.certain_clip.map(|clip| shared(clip, area));
         let has_area = |area: &[f32; 4]| area[0] < area[2] && area[1] < area[3];
         let shown = shown.filter(has_area).unwrap_or(area);
-        self.left.places.insert(corners_of(shown));
+        let mut look = Vec::new();
+        for key in ["BitsPerComponent", "ColorSpace", "Decode", "ImageMask"] {
+            // Compared and never shown, so any one form of a value does.
+            look.extend_from_slice(format!("{:?} ", dict.get(key)).as_bytes());
+        }
+        if self.document.get_key(dict, "ImageMask") == Object::Boolean(true) {
+            look.extend(self.graphics.fill_look());
+        }
+        let looks = self.left.places.entry(corners_of(shown)).or_default();
+        looks.stated.insert(look);
+        looks.pictures.extend(id);
     }
 
     /// Notes that the cell of the pattern `entry` stays though its marks meet a region, because
@@ -227,11 +313,42 @@ impl Walk<'_> {
         };
         let known = self.left.glyphs.get(&self.font);
         if known.is_none_or(|known| !known.contains(byte))
-            && marks.font.glyph(self.document, u32::from(*byte)).is_some()
+            && let Some(glyph) = marks.font.glyph(self.document, u32::from(*byte))
         {
             self.left.glyphs.entry(self.font).or_default().insert(*byte);
+            let own = self.document.get_key(&glyph.dict, "Resources");
+            let resources = marks.font.resources(own.as_dict(), &self.page.resources);
+            let drawn = drawn_in(self.document, &glyph, resources);
+            self.left.glyphs_draw.extend(drawn);
         }
     }
+}
+
+/// The `XObject`s that the content `stream` draws by names of `resources`.
+fn drawn_in(document: &Document, stream: &Stream, resources: &Dictionary) -> Vec<ObjectId> {
+    let Some(content) = document.decoded_stream_data(stream) else {
+        return Vec::new();
+    };
+    let table = document.get_key(resources, "XObject");
+    let Some(table) = table.as_dict() else {
+        return Vec::new();
+    };
+    let mut lexer = Lexer::at(&content, 0);
+    let mut name = None;
+    let mut out = Vec::new();
+    while let Some(token) = lexer.next_token() {
+        match token {
+            Token::Name(bytes) => name = Some(bytes),
+            Token::Keyword(b"Do") => {
+                let entry = name
+                    .take()
+                    .and_then(|name| table.get_by_name(&Name::new(name)));
+                out.extend(entry.and_then(Object::as_reference));
+            }
+            _ => name = None,
+        }
+    }
+    out
 }
 
 /// The streams `page`'s `/Contents` names.
@@ -351,7 +468,10 @@ fn reached(document: &Document, from: &Object) -> BTreeMap<ObjectId, By> {
 }
 
 /// The objects reached from `from`.
-pub(super) fn reached_from(document: &Document, from: &Object) -> impl Iterator<Item = ObjectId> {
+pub(super) fn reached_from(
+    document: &Document,
+    from: &Object,
+) -> impl Iterator<Item = ObjectId> + use<> {
     reached(document, from).into_keys()
 }
 
@@ -1196,7 +1316,7 @@ fn listed(items: &[String], most: usize, what: &str) -> String {
 }
 
 /// Page numbers in a sentence, runs of them as `3 to 7`.
-fn pages(numbers: &BTreeSet<usize>) -> String {
+pub(super) fn pages(numbers: &BTreeSet<usize>) -> String {
     let mut runs: Vec<(usize, usize)> = Vec::new();
     for number in numbers {
         match runs.last_mut() {
@@ -1223,7 +1343,110 @@ fn pages(numbers: &BTreeSet<usize>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::without_ranges;
+    use super::{BTreeSet, Looks, ObjectId, Places, corners_of, say_nothing, without_ranges};
+
+    /// Rectangles in the columns and rows given, each by where it begins and how wide it is.
+    fn crossed(columns: &[(f32, f32)], rows: &[(f32, f32)]) -> Places {
+        let of = |(x, width): (f32, f32), (y, height): (f32, f32)| {
+            (corners_of([x, y, x + width, y + height]), Looks::default())
+        };
+        let columns = columns.iter();
+        columns
+            .flat_map(|column| rows.iter().map(|row| of(*column, *row)))
+            .collect()
+    }
+
+    /// `count` lines of one width at one distance.
+    fn alike(count: u8, width: f32, gap: f32) -> Vec<(f32, f32)> {
+        let place = |at| (f32::from(at) * (width + gap), width);
+        (0..count).map(place).collect()
+    }
+
+    /// The bars of a code, and with the white ones between them.
+    const BARS: [(f32, f32); 5] = [(0.0, 1.0), (2.0, 3.0), (6.0, 1.0), (8.0, 2.0), (13.0, 1.0)];
+    const BOTH: [(f32, f32); 6] = [
+        (0.0, 1.0),
+        (1.0, 1.0),
+        (2.0, 3.0),
+        (5.0, 1.0),
+        (6.0, 1.0),
+        (7.0, 2.0),
+    ];
+
+    /// Places say nothing where none of what was in them can be read from their number, their sizes or
+    /// what stays of their marks (ADR 10699).
+    #[test]
+    fn only_places_that_tell_nothing_are_left_out() {
+        let few = [(0.0, 30.0), (30.0, 50.0), (90.0, 7.0)];
+        let mut cut_off = alike(6, 10.0, 0.0);
+        cut_off.push((60.0, 4.0));
+        for (case, places, is_silent) in [
+            (
+                "the tiles of a picture",
+                crossed(&alike(9, 10.0, 0.0), &alike(9, 7.0, 0.0)),
+                true,
+            ),
+            ("tiles, the last cut off", crossed(&cut_off, &few), true),
+            (
+                "a table of alike columns",
+                crossed(&alike(9, 10.0, 2.0), &few),
+                true,
+            ),
+            (
+                "a table of few columns",
+                crossed(&few, &alike(40, 9.0, 0.0)),
+                true,
+            ),
+            ("a bar code", crossed(&BARS, &[(0.0, 50.0)]), false),
+            ("a bar code on two labels", crossed(&BARS, &few), false),
+            ("one with its white bars", crossed(&BOTH, &few), false),
+            ("one on its side", crossed(&few, &BARS), false),
+        ] {
+            assert_eq!(say_nothing(&places), is_silent, "{case}");
+        }
+        // A matrix code leaves cells out, a chart of two parts has a border at each height.
+        let mut matrix = crossed(&alike(9, 1.0, 0.0), &alike(9, 1.0, 0.0));
+        let left_out = matrix.keys().nth(40).copied();
+        matrix.retain(|place, _| Some(*place) != left_out);
+        assert!(!say_nothing(&matrix));
+        let chart: Places = (0..6u8)
+            .flat_map(|at| {
+                let low = f32::from(at) * 10.0;
+                let height = 20.0 + f32::from(at % 4) * 13.0;
+                let parts = [
+                    [low, 0.0, low + 10.0, height],
+                    [low, height, low + 10.0, 90.0],
+                ];
+                parts.map(|part| (corners_of(part), Looks::default()))
+            })
+            .collect();
+        assert!(!say_nothing(&chart));
+    }
+
+    /// Squares of one size, all of them drawn, tell a matrix code by their colours or their pictures.
+    #[test]
+    fn what_stays_of_the_marks_in_a_grid_is_asked() {
+        let grid = |look: &dyn Fn(u32) -> Looks| -> Places {
+            let places = crossed(&alike(5, 1.0, 0.0), &alike(5, 1.0, 0.0));
+            (0..)
+                .zip(places.into_keys())
+                .map(|(at, place)| (place, look(at)))
+                .collect()
+        };
+        let coloured = |at: u32| Looks {
+            stated: BTreeSet::from([vec![u8::from(at.is_multiple_of(3))]]),
+            ..Looks::default()
+        };
+        let of = |picture: u32| Looks {
+            pictures: BTreeSet::from([ObjectId::new(picture, 0)]),
+            ..Looks::default()
+        };
+        assert!(say_nothing(&grid(&|_| Looks::default())), "one colour");
+        assert!(say_nothing(&grid(&|_| of(7))), "one picture");
+        assert!(say_nothing(&grid(&of)), "each its own");
+        assert!(!say_nothing(&grid(&coloured)), "two colours");
+        assert!(!say_nothing(&grid(&|at| of(at % 2))), "two pictures");
+    }
 
     /// Each range goes and everything round it stays, in the order it had.
     #[test]

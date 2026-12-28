@@ -1992,6 +1992,7 @@ dependencies = [
  "render-cpu",
  "sha2",
  "thiserror",
+ "unicode-normalization",
  "windows-sandbox",
 ]
 

@@ -35,4 +35,4 @@ box is where that page appears.
 ## What it costs
 
 A form that is marked in a corner loses its better version for all of its area, and the report names the entry. `/SeparationInfo`
-(§14.11.4) names the other pages of a set of separations and is not read here.
+(§14.11.4) names the other pages of a set of separations, which ADR 10702 has the report name.

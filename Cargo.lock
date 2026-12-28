@@ -4356,6 +4356,7 @@ dependencies = [
  "render-cpu",
  "sha2",
  "thiserror 2.0.21",
+ "unicode-normalization",
  "windows-sandbox",
 ]
 

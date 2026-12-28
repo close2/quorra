@@ -1,6 +1,6 @@
 # 10682 — An attachment that cannot be searched is named
 
-Status: accepted. Session 3431. Review 3428's C05 and C07. Clauses: ISO 32000-2 §12.5.6.23, §7.11.4, §12.3.2.4. Amends ADR 3725. Code:
+Status: accepted. Session 3431. Review 3428's C05 and C07. Clauses: ISO 32000-2 §12.5.6.23, §7.11.4, §12.3.2.4. Amends ADR 3725. Amended by ADR 10700 (text that spells its words otherwise). Code:
 `redact/traces.rs` (`survivors`, `searched`), `redact.rs` (`unsearched_line`).
 
 ## Context

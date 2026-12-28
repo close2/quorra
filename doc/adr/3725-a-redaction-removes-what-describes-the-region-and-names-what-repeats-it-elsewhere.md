@@ -1,6 +1,6 @@
 # 3725 — A redaction removes what describes the region, and names what repeats it elsewhere
 
-Session 2256. Status: **accepted**. Amended by ADRs 10679 (words that no operator shows), 10681 (what an
+Session 2256. Status: **accepted**. Amended by ADRs 10679 (words that no operator shows), 10698 (which words are looked for), 10681 (what an
 annotation holds) and 10682 (attachments that cannot be searched, names of destinations).
 Context: `doc/questions/A834` (a redaction removes, never covers), ADR 3717 (the private data and
 thumbnail), ADR 2841 (removal proven by extraction), ADR 2868 (the overlay after the removal);

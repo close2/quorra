@@ -291,6 +291,7 @@ mod proxies;
 mod regions;
 mod selected;
 mod shading;
+mod spelled;
 mod split;
 mod stated;
 mod straight;
@@ -302,6 +303,7 @@ mod undrawn;
 mod unread;
 mod verify;
 mod viewports;
+mod words;
 mod xfa;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -496,7 +498,7 @@ pub(crate) fn run(
     let mut checks: Vec<verify::Check> = Vec::new();
     let mut image_entries: Vec<(usize, String)> = Vec::new();
     let mut refused_pages: Vec<usize> = Vec::new();
-    let mut sources: Vec<(Option<usize>, String)> = Vec::new();
+    let mut sources = proxies::Sources::default();
     let catalog = document.get(root);
 
     for index in 0..pages.len() {
@@ -596,8 +598,7 @@ pub(crate) fn run(
                 let at = index.saturating_add(1);
                 removals.extend(proxy_entries(document, &edit.forms).map(|what| (Some(at), what)));
                 if let Some(catalog) = catalog.as_dict() {
-                    let said = proxies::sources_of_the_page(document, catalog, &page.dict, at);
-                    sources.extend(said.into_iter().map(|line| (Some(at), line)));
+                    sources.add(document, catalog, (&page.dict, at));
                 }
                 let boxes: Vec<[f32; 4]> = regions
                     .iter()
@@ -622,6 +623,17 @@ pub(crate) fn run(
                                  marked. Its samples are large, one sample is one value, and it \
                                  could not be written with samples as small as the mark needs"
                             .to_owned(),
+                    });
+                }
+                if edit.names.left.is_less_smooth() {
+                    report.warnings.push(Warning {
+                        source: plan.source,
+                        page: Some(at),
+                        detail:
+                            "§8.9.5.3: a picture on this page asks to be drawn smoothed. It was \
+                                 written with more and smaller samples, so that no more than the \
+                                 mark goes, and it may look less smooth, also away from the mark"
+                                .to_owned(),
                     });
                 }
                 if removed.undrawn > 0 {
@@ -698,6 +710,16 @@ pub(crate) fn run(
                         detail: kept_files_phrase(&kept),
                     });
                 }
+                if edit.unshown > 0 {
+                    removals.push((
+                        Some(at),
+                        format!(
+                            "{} comment(s) and string(s) in the content that no operator shows not \
+                             written (§7.2.4, §7.8.2)",
+                            edit.unshown
+                        ),
+                    ));
+                }
                 if edit.described > 0 {
                     removals.push((Some(index.saturating_add(1)), described(edit.described)));
                 }
@@ -759,6 +781,8 @@ pub(crate) fn run(
     // so the producer's covered marks are not left in the file for pages that only inherit the
     // name (ADR 3861).
     let uses = undrawn::adopt(document, &mut applied, &counts);
+    let is_redacted = |number: usize| applied.iter().any(|page| page.number == number);
+    let sources = sources.said(document, &is_redacted);
     let unsigning = Unsigning::of(document);
     let mut written = write_document(
         (document, root),
@@ -843,7 +867,7 @@ pub(crate) fn run(
     report_removals(report, plan.source, removals);
     stays.extend(repeated_elsewhere(
         plan.source,
-        (written.survivors, written.payloads),
+        (written.survivors, written.unnamed, written.payloads),
     ));
     stays.extend(unsearched_line(&written.unsearched).map(|line| warning((None, line))));
     stays.extend(shapes.into_iter().map(warning));
@@ -905,13 +929,21 @@ fn report_removals(report: &mut Report, source: usize, removals: Vec<(Option<usi
 /// payloads of removed annotations that something else reaches (`traces`, ADR 3725).
 fn repeated_elsewhere(
     source: usize,
-    (survivors, payloads): (Vec<String>, Vec<String>),
+    (survivors, unnamed, payloads): (Vec<String>, usize, Vec<String>),
 ) -> impl Iterator<Item = Warning> {
     let survivors = survivors.into_iter().map(|place| {
         format!(
-            "§12.5.6.23: text the removal took also stands in {place}, outside the region; \
-             it was written as the producer wrote it, and redacting it there is the reader's \
-             own choice"
+            "§12.5.6.23: text the removal took, or a word or a number of it, also stands in {place}, \
+             outside the region; it was written as the producer wrote it, and redacting it there is \
+             the reader's own choice"
+        )
+    });
+    // Many places hold common words, so they are counted and not named, and the count is said.
+    let unnamed = (unnamed > 0).then(|| {
+        format!(
+            "§12.5.6.23: a word or a number of the text the removal took also stands in {unnamed} \
+             more place(s) of the file, outside the region. Most often it is a common word; search the \
+             new file for the names and the numbers that matter"
         )
     });
     let payloads = payloads.into_iter().map(|payload| {
@@ -920,11 +952,14 @@ fn repeated_elsewhere(
              as the producer wrote it, and redacting it there is the reader's own choice"
         )
     });
-    survivors.chain(payloads).map(move |detail| Warning {
-        source,
-        page: None,
-        detail,
-    })
+    survivors
+        .chain(unnamed)
+        .chain(payloads)
+        .map(move |detail| Warning {
+            source,
+            page: None,
+            detail,
+        })
 }
 
 /// The most things one line names as not searched; the rest are counted.
@@ -940,7 +975,7 @@ fn unsearched_line(unsearched: &[String]) -> Option<String> {
     (!unsearched.is_empty()).then(|| {
         format!(
             "§12.5.6.23 and §7.11.4: {}{more} could not be searched for what was marked, because it \
-             does not read as text here. It is written as the producer wrote it, so look in it",
+             does not read as plain text here. It is written as the producer wrote it, so look in it",
             shown.join(", ")
         )
     })
@@ -1789,6 +1824,9 @@ struct PageEdit {
     fonts_only_in_region: Vec<ObjectId>,
     /// The text those codes read back as, in runs (`traces::removed_runs`).
     runs: Vec<String>,
+    /// How many comments and strings that no operator shows went from the streams the removal writes
+    /// ([`unread`]).
+    unshown: usize,
 }
 
 /// What a page's edited streams name that the producer's resources do not hold (ADR 1363).
@@ -2031,15 +2069,18 @@ fn walk_page(
 impl PageEdit {
     /// Takes out of the streams the removal writes what no operator shows ([`unread`]).
     fn drop_what_nothing_shows(&mut self, document: &Document, resources: &Dictionary) {
+        let sought = words::Sought::of(self.runs.iter().map(String::as_str));
         let is_cut = !self.edits.is_empty();
         let stream = (self.content.as_slice(), resources);
-        if let Some(content) = unread::without(document, stream, &self.runs, is_cut) {
+        if let Some((content, count)) = unread::without(document, stream, &sought, is_cut) {
             self.content = content;
+            self.unshown = self.unshown.saturating_add(count);
         }
         for form in &mut self.forms {
             let stream = (form.content.as_slice(), &form.resources);
-            if let Some(content) = unread::without(document, stream, &self.runs, true) {
+            if let Some((content, count)) = unread::without(document, stream, &sought, true) {
                 form.content = content;
+                self.unshown = self.unshown.saturating_add(count);
             }
         }
     }
@@ -2646,6 +2687,10 @@ struct GraphicsState {
     /// The operand bytes of the last `SC`, `SCN`, `G`, `RG` or `K`, with the non-stroking
     /// operator of Table 74 they are replayed under.
     value: Option<(Vec<u8>, &'static str)>,
+    /// The bytes of the last `cs`, and those of the last operator that set a non-stroking colour in the
+    /// space it named or in one of its own, as the content has them. They stay where a fill goes
+    /// ([`kept`]).
+    fill_colour: [Vec<u8>; 2],
     /// §11.6.4.4's `/CA`, the stroking alpha constant. Table 58's initial value is 1.0.
     stroking_alpha: f64,
     /// §11.6.4.4's `/ca`, the non-stroking alpha constant.
@@ -2691,6 +2736,7 @@ impl Default for GraphicsState {
             dash_phase: 0.0,
             space: None,
             value: None,
+            fill_colour: [Vec::new(), Vec::new()],
             stroking_alpha: 1.0,
             fill_alpha: 1.0,
             stroke_overprint: false,
@@ -2784,6 +2830,23 @@ impl GraphicsState {
             out.push(b'\n');
         }
         out
+    }
+
+    /// Records the operator `keyword`, with `operands` as they are written, where it sets the
+    /// non-stroking colour (§8.6.8, Table 74).
+    fn record_fill_colour(&mut self, keyword: &[u8], operands: &[u8]) {
+        let written = || [operands, b" ", keyword].concat();
+        match keyword {
+            b"cs" => self.fill_colour = [written(), Vec::new()],
+            b"sc" | b"scn" => self.fill_colour[1] = written(),
+            b"g" | b"rg" | b"k" => self.fill_colour = [Vec::new(), written()],
+            _ => {}
+        }
+    }
+
+    /// The non-stroking colour in force as the content states it.
+    fn fill_look(&self) -> Vec<u8> {
+        self.fill_colour.concat()
     }
 
     /// Records one stroking colour operator's operands under the non-stroking operator that sets
@@ -3065,6 +3128,9 @@ struct Walk<'a> {
     images_read: Vec<images::Read>,
     /// How many times an image was read rather than found in [`Self::images_read`].
     image_readings: usize,
+    /// Whether each image whose samples were asked for it shows no more than its own place, by its
+    /// object and the components of a sample.
+    plain_images: HashMap<(ObjectId, usize), bool>,
     /// How many inline images this page has spliced (§8.9.7), for the destroyed-image count.
     inline_cleared: usize,
     /// How many painted paths this page cut against the region (§8.5, §12.5.6.23).
@@ -3261,6 +3327,7 @@ impl<'a> Walk<'a> {
             images_cut: 0,
             images_read: Vec::new(),
             image_readings: 0,
+            plain_images: HashMap::new(),
             inline_cleared: 0,
             paths_cut: 0,
             form_edits: Vec::new(),
@@ -3360,6 +3427,7 @@ impl<'a> Walk<'a> {
                 .copied()
                 .collect(),
             runs: Vec::new(),
+            unshown: 0,
             names: Names {
                 forms: self.added_forms,
                 images: self.added_images,
@@ -3477,6 +3545,12 @@ impl<'a> Walk<'a> {
                             if !bytes.is_empty() {
                                 self.graphics.record_colour(keyword, bytes.to_vec());
                             }
+                        }
+                        if matches!(keyword, b"cs" | b"sc" | b"scn" | b"g" | b"rg" | b"k") {
+                            let from = operands.first().map_or(start, |(_, from)| *from);
+                            let bytes = content.get(from..start).unwrap_or_default();
+                            let bytes = bytes.trim_ascii_end();
+                            self.graphics.record_fill_colour(keyword, bytes);
                         }
                         if matches!(keyword, b"BDC" | b"BMC") {
                             let own = own_operands(keyword, &operands).len();
@@ -4055,7 +4129,7 @@ fn image_grid(
     // All placements of one object read the same image, so any one's samples are the object's;
     // a codec-free image reads its packed samples from the stream instead. Either way the
     // placements' regions are unioned onto the samples below.
-    let (samples, written) = match &first.source {
+    let (mut samples, written) = match &first.source {
         Source::Packed => {
             let image = document
                 .image_stream(stream)
@@ -4084,6 +4158,8 @@ fn image_grid(
     if samples.len() < expected {
         return Err("the image sample data is shorter than its declared grid".to_owned());
     }
+    // Bytes past the samples the picture states are drawn by nothing, and may be rows cropped off it.
+    samples.truncate(expected);
     // The opacity channel is one component on the picture's grid, at the picture's own written
     // depth.
     let opacity = match &first.source {
@@ -4716,8 +4792,10 @@ struct Written {
     /// What each field and structure element written without its describing entries lost
     /// (`traces`, ADR 3725).
     restated: Vec<String>,
-    /// Each place outside the region that still holds text the removal took (`traces`).
+    /// The places outside the region that still hold words the removal took, some to a line (`traces`).
     survivors: Vec<String>,
+    /// How many more there are ([`traces::named_places`]).
+    unnamed: usize,
     /// What the search for that text could not read (`traces`).
     unsearched: Vec<String>,
     /// A sentence for each file beside this one that something marked stood in for ([`proxies`]).
@@ -5071,10 +5149,9 @@ fn write_document(
             .map_err(|error| Refusal::Assembly(error.to_string()))?;
     }
 
-    let traces::Survivors {
-        places: mut survivors,
-        unsearched,
-    } = look_outside(&assembly, document, root, (applied, &values), &replaced);
+    let traces::Survivors { places, unsearched } =
+        look_outside(&assembly, document, root, (applied, &values), &replaced);
+    let (mut survivors, unnamed) = traces::named_places(places);
     survivors.extend(kept.descriptions);
     let still_written = |id: ObjectId| assembly.copied(0, id).is_some() && !replaced.contains(&id);
     // What the output carries of what a region cut is read from what was written (ADR 10538).
@@ -5167,6 +5244,7 @@ fn write_document(
             .chain(origins.went)
             .collect(),
         survivors,
+        unnamed,
         unsearched,
         beside: origins.beside,
         stays,
@@ -5188,13 +5266,10 @@ fn look_outside(
     (applied, values): (&[AppliedPage], &[String]),
     replaced: &HashSet<ObjectId>,
 ) -> traces::Survivors {
-    let mut runs: Vec<String> = applied
+    let stretches = applied
         .iter()
-        .flat_map(|page| page.runs.iter().chain(&page.removed.words).cloned())
-        .collect();
-    runs.extend(values.iter().cloned());
-    runs.sort();
-    runs.dedup();
+        .flat_map(|page| page.runs.iter().chain(&page.removed.words));
+    let sought = words::Sought::of(stretches.chain(values).map(String::as_str));
     let crossed = |id: ObjectId| match assembly.copied(0, id) {
         None => traces::Crossed::Not,
         Some(slot) if replaced.contains(&id) => assembly
@@ -5203,29 +5278,33 @@ fn look_outside(
             .map_or(traces::Crossed::Not, traces::Crossed::Restated),
         Some(_) => traces::Crossed::Unchanged,
     };
-    let mut found = traces::survivors(document, root, &crossed, &runs);
+    let mut found = traces::survivors(document, root, &crossed, &sought);
     // The streams the removal wrote, whose own words went with what it took ([`unread`]).
     for page in applied {
-        let still_says = |stream: (&[u8], &Dictionary)| unread::still_says(document, stream, &runs);
-        if still_says((&page.content, &page.resources)) {
-            found.places.push(format!(
+        let still_says =
+            |stream: (&[u8], &Dictionary)| unread::still_says(document, stream, &sought);
+        let held = still_says((&page.content, &page.resources));
+        if !held.is_empty() {
+            let named = format!(
                 "what the content of page {} says of itself without showing it",
                 page.number
-            ));
+            );
+            found.places.push(traces::Survivor { named, held });
         }
-        let mut forms: Vec<u32> = page
-            .forms
-            .iter()
-            .filter(|form| still_says((&form.content, &form.resources)))
-            .map(|form| form.id.number)
-            .collect();
-        forms.sort_unstable();
-        forms.dedup();
-        found.places.extend(forms.into_iter().map(|number| {
-            format!(
+        // The copies of one form are one place.
+        let mut forms: BTreeMap<u32, words::Held> = BTreeMap::new();
+        for form in &page.forms {
+            let held = still_says((&form.content, &form.resources));
+            if !held.is_empty() {
+                forms.entry(form.id.number).or_default().extend(held);
+            }
+        }
+        found.places.extend(forms.into_iter().map(|(number, held)| {
+            let named = format!(
                 "what the form of object {number}, cut on page {}, says of itself without showing it",
                 page.number
-            )
+            );
+            traces::Survivor { named, held }
         }));
     }
     found
@@ -7217,6 +7296,18 @@ mod font_reading_tests {
         regions: &[[f32; 4]],
         asked: impl Fn(&Walk<'_>) -> usize,
     ) -> Result<usize, String> {
+        walked_by(document, regions, |walk, content| {
+            walk.run_stream(content)?;
+            Ok(asked(walk))
+        })
+    }
+
+    /// What `walks` answers, given a walk of page 1 that is about to begin and the page's content.
+    fn walked_by<T>(
+        document: &Document,
+        regions: &[[f32; 4]],
+        walks: impl FnOnce(&mut Walk<'_>, &[u8]) -> Result<T, String>,
+    ) -> Result<T, String> {
         let pages = Pages::new(document);
         let page = pages.get(0).expect("the fixture has a page");
         let content = page.content(document);
@@ -7229,8 +7320,7 @@ mod font_reading_tests {
             .collect();
         let counts = HashMap::new();
         let mut walk = Walk::new(document, &page, &interpretation, regions.into(), &counts);
-        walk.run_stream(&content)?;
-        Ok(asked(&walk))
+        walks(&mut walk, &content)
     }
 
     /// A page of `content` whose resources are `resources`, over the objects `more` from 5 on.
@@ -7333,6 +7423,84 @@ mod font_reading_tests {
         let many = drawn(&places(9_000), resources, &[picture(1_024)]);
         let refused = walked(&many, |_| 0).expect_err("past the bound");
         assert!(refused.contains("redact/walked-content"), "{refused}");
+    }
+
+    /// Whether a picture shows no more than its own place is asked once, however often it is drawn and
+    /// however large it is: its samples are past what a document keeps decoded.
+    #[test]
+    fn a_picture_drawn_many_times_is_decoded_once() {
+        let decodes = |picture: String, count: usize| {
+            let content = "q 90 0 0 90 50 680 cm /Im Do Q\n".repeat(count);
+            let document = drawn(&content, "/XObject << /Im 5 0 R >>", &[picture]);
+            let region = [[60.0, 690.0, 100.0, 720.0]];
+            walked_by(&document, &region, |walk, content| {
+                let asked = || {
+                    let streams = document.decoded_streams();
+                    streams.hits + streams.misses
+                };
+                let before = asked();
+                walk.run_stream(content)?;
+                Ok(asked() - before)
+            })
+            .expect("the page is walked")
+        };
+        for side in [100, 3_000] {
+            let (one, fifty) = (decodes(picture(side), 1), decodes(picture(side), 50));
+            assert_eq!(one, fifty, "{side}");
+        }
+    }
+
+    /// A sample that is written as many is charged by what is written (ADR 10701): each of these takes
+    /// one byte in the file and a mebibyte when it is cut, and the bound holds 4 096 of them.
+    #[test]
+    fn pictures_of_one_sample_that_ask_for_much_are_refused() {
+        let of = |count: usize| {
+            let mut content = String::new();
+            let mut names = String::new();
+            for at in 0..count {
+                content.push_str(&format!("q 2048 0 0 2048 0 0 cm /I{at} Do Q\n"));
+                names.push_str(&format!("/I{at} {} 0 R ", at + 5));
+            }
+            let resources = format!("/XObject << {names} >>");
+            drawn(&content, &resources, &vec![picture(1); count])
+        };
+        let one = walked(&of(1), |walk| {
+            usize::try_from(walk.walked).unwrap_or(usize::MAX)
+        });
+        assert!(one.expect("the page is walked") > (1 << 20) / 16);
+        let refused = walked(&of(4_200), |_| 0).expect_err("past the bound");
+        assert!(refused.contains("redact/walked-content"), "{refused}");
+        // The same picture written in the content.
+        let inline = "q 2048 0 0 2048 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID K EI Q\n";
+        let document = drawn(inline, "", &[]);
+        let one = walked(&document, |walk| {
+            usize::try_from(walk.walked).unwrap_or(usize::MAX)
+        });
+        assert!(one.expect("the page is walked") > (1 << 20) / 16);
+    }
+
+    /// A written file in which a form under the region still leads to another file is refused
+    /// (ADR 10678 decision 4), and so is one whose form keeps the data of its points.
+    #[test]
+    fn a_stand_in_found_when_the_file_is_read_back_is_refused() {
+        for entry in [
+            "/Ref << /F (plan.pdf) /Page 0 >>",
+            "/PtData << /Names [/LAT] >>",
+        ] {
+            let form = format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] {entry} /Length 0 >>\n\
+                 stream\n\nendstream"
+            );
+            let document = drawn("/X Do", "/XObject << /X 5 0 R >>", &[form]);
+            let region = [[60.0, 690.0, 100.0, 720.0]];
+            for is_read_back in [false, true] {
+                let answer = walked_by(&document, &region, |walk, content| {
+                    walk.reading_back = is_read_back;
+                    walk.run_stream(content)
+                });
+                assert_eq!(answer.is_err(), is_read_back, "{entry}: {answer:?}");
+            }
+        }
     }
 
     /// A one-bit scan of `width` by `height` samples.

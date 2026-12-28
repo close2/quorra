@@ -97,7 +97,10 @@ impl Walk<'_> {
         }
         // Without an extent the shading fills whatever the clip lets through (§8.7.4.2).
         let everywhere = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
-        self.clip_filled(extent.unwrap_or(everywhere));
+        self.clip_filled(
+            extent.unwrap_or(everywhere),
+            [&b"sh "[..], name.as_slice()].concat(),
+        );
         // The data the shading locates in the region alone are destroyed where they are stated
         // (ADR 1363); the clip below removes the marks.
         if let Some(entry) = entry.as_ref() {

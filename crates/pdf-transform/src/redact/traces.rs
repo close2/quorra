@@ -38,7 +38,7 @@
 //! dictionary, an annotation outside the region. None of them is content in the area, and
 //! rewriting what a producer wrote elsewhere because it repeats the region's words would be this
 //! program deciding what else the reader meant to remove. Diligence is taken as the duty to
-//! *look*: every written object outside the region is read for the text the removal took, and
+//! *look*: every written object outside the region is read for the words the removal took ([`super::words`]), and
 //! each place that still holds it is named in a [`crate::Warning`] — by its path from the
 //! catalog, never by quoting the text, which would be one more copy of it — so that redacting it
 //! there is the reader's decision rather than an accident.
@@ -51,7 +51,8 @@ use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 
 use super::marked::Reached;
-use super::{AppliedPage, MAX_DEPTH, numbers, overlaps, unread};
+use super::words::{Held, Sought, is_hyphen, is_in_a_word};
+use super::{AppliedPage, MAX_DEPTH, numbers, overlaps, spelled, unread};
 use crate::Refusal;
 
 mod split;
@@ -1067,7 +1068,7 @@ pub(super) fn unmarked(rich: &str) -> String {
 
 /// `text` with XML's character references read (XML 1.0 section 4.1): the five named ones and a
 /// character's number, decimal or hexadecimal. Anything else after an AMPERSAND stays as written.
-fn referred(text: &str) -> String {
+pub(super) fn referred(text: &str) -> String {
     /// `#x10FFFF`, the longest reference there is but for the zeros its number may begin with.
     const LONGEST: usize = 8;
     let mut out = String::with_capacity(text.len());
@@ -1141,6 +1142,7 @@ pub(super) fn restating_scripts(
     let start = Path {
         text: String::new(),
         draws: false,
+        is_written: true,
     };
     let mut queue: VecDeque<(Object, Path, usize)> = VecDeque::new();
     queue.push_back((Object::Reference(root), start, 0));
@@ -2390,6 +2392,9 @@ fn unshift(added: &mut [(Vec<usize>, Copied)], container: &[usize], position: us
 /// replacement even where the region took part of its codes: §14.9.4 makes the value a character
 /// substitution for the whole content the sequence encloses, and nothing maps a part of the value
 /// to a part of the codes (ADR 3810).
+///
+/// Where the region took a part of a word, the word is given whole as well, since it is whole wherever
+/// else it stands, and so is a word that a hyphen parts at the end of a line (ADR 10698).
 pub(super) fn removed_runs(interpretation: &Interpretation, removed: &[usize]) -> Vec<String> {
     let mut indices: Vec<usize> = removed.to_vec();
     indices.sort_unstable();
@@ -2413,22 +2418,107 @@ pub(super) fn removed_runs(interpretation: &Interpretation, removed: &[usize]) -
         }
         last = Some(index);
     }
-    let mut out: Vec<String> = ranges
-        .into_iter()
-        .filter_map(|range| interpretation.text.get(range))
-        .flat_map(str::lines)
-        .map(|run| run.trim().to_owned())
-        .filter(|run| run.chars().any(char::is_alphanumeric))
-        .collect();
+    let text = interpretation.text.as_str();
+    let mut out: Vec<String> = Vec::new();
+    for range in ranges {
+        let whole = with_whole_words(text, range.clone());
+        for range in [range, whole] {
+            let taken = text.get(range).unwrap_or_default();
+            out.extend(taken.lines().map(|line| line.trim().to_owned()));
+            out.extend(parted_words(taken));
+        }
+    }
+    out.retain(|run| run.chars().any(char::is_alphanumeric));
     out.sort();
     out.dedup();
     out
 }
 
+/// The most characters a word goes on for past a region's edge.
+const PAST_THE_EDGE: usize = 64;
+
+/// `range` of `text` with what goes on past its ends of the words it begins and ends in, also behind a
+/// hyphen at the end of a line. Where words are written without spaces it is `range` itself.
+fn with_whole_words(text: &str, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let taken = text.get(range.clone()).unwrap_or_default();
+    let mut out = range.clone();
+    let is_line_end = |c: char| matches!(c, '\n' | '\r');
+    let is_word = |c: char| is_in_a_word(c) || is_hyphen(c) || is_line_end(c);
+    if taken.starts_with(is_word) {
+        let head = text.get(..range.start).unwrap_or_default();
+        let before = head.chars().rev().take(PAST_THE_EDGE);
+        // A hyphen alone is a mark of this line, and with the line's end it parts a word.
+        let mut waits = 0usize;
+        let mut is_parted = false;
+        for c in before {
+            if is_in_a_word(c) {
+                if waits > 0 && !is_parted {
+                    break;
+                }
+                out.start = out.start.saturating_sub(waits.saturating_add(c.len_utf8()));
+                (waits, is_parted) = (0, false);
+            } else if is_line_end(c) || (is_hyphen(c) && waits > 0) {
+                is_parted |= is_hyphen(c);
+                waits = waits.saturating_add(c.len_utf8());
+            } else {
+                break;
+            }
+        }
+    }
+    if taken.ends_with(is_word) {
+        let tail = text.get(range.end..).unwrap_or_default();
+        let mut waits = 0usize;
+        let mut is_parted = taken.trim_end_matches(is_line_end).ends_with(is_hyphen);
+        let mut is_ended = taken.ends_with(is_line_end);
+        for c in tail.chars().take(PAST_THE_EDGE) {
+            if is_in_a_word(c) {
+                if (waits > 0 || is_ended) && !(is_parted && is_ended) {
+                    break;
+                }
+                out.end = out.end.saturating_add(waits).saturating_add(c.len_utf8());
+                (waits, is_parted, is_ended) = (0, false, false);
+                continue;
+            }
+            if is_hyphen(c) && waits == 0 {
+                is_parted = true;
+            } else if is_line_end(c) {
+                is_ended = true;
+            } else {
+                break;
+            }
+            waits = waits.saturating_add(c.len_utf8());
+        }
+    }
+    out
+}
+
+/// Each word of `taken` that a hyphen parts at the end of a line, in one piece.
+fn parted_words(taken: &str) -> impl Iterator<Item = String> {
+    let next = taken.lines().skip(1).map(str::trim);
+    let lines = taken.lines().map(str::trim).zip(next);
+    lines.filter_map(|(line, next)| {
+        let head = line.strip_suffix(is_hyphen)?;
+        let from = head.rfind(|c: char| !is_in_a_word(c));
+        // not a repair: a line of one word has it from its start.
+        let from = from.map_or(0, |at| {
+            at.saturating_add(head.get(at..).map_or(0, first_length))
+        });
+        let to = next.find(|c: char| !is_in_a_word(c)).unwrap_or(next.len());
+        let (head, tail) = (head.get(from..)?, next.get(..to)?);
+        (!head.is_empty() && !tail.is_empty()).then(|| format!("{head}{tail}"))
+    })
+}
+
+/// The length of the first character of `text`.
+fn first_length(text: &str) -> usize {
+    text.chars().next().map_or(0, char::len_utf8)
+}
+
 /// Whether `text` holds `run` as words of its own: neither end continues a word of `text`.
 ///
-/// Letter case is not compared: an outline item reading `Secret` restates a removed `SECRET` as
-/// surely as one reading `SECRET` does (2324-D08).
+/// Letter case is not compared: a script that spells `Secret` restates a removed `SECRET` as surely as
+/// one that spells `SECRET` does (2324-D08). It is asked of scripts alone, whose finds refuse the file;
+/// what the report names is found by [`super::words`].
 fn holds(text: &str, run: &str) -> bool {
     let text = text.to_lowercase();
     let run = run.to_lowercase();
@@ -2468,40 +2558,53 @@ fn readings(bytes: &[u8]) -> Vec<String> {
     ]
 }
 
-/// Whether `bytes`, read any way a PDF writes text, holds one of `runs`.
-pub(super) fn words_hold(bytes: &[u8], runs: &[String]) -> bool {
-    !runs.is_empty()
-        && readings(bytes)
-            .iter()
-            .any(|text| runs.iter().any(|run| holds(text, run)))
+/// Whether `bytes` are the code of a natural language (§14.9.2.2) and no words: parts of at most eight
+/// letters or digits, the first of two or three letters.
+fn is_language(bytes: &[u8]) -> bool {
+    let is_part = |part: &[u8]| part.len() <= 8 && part.iter().all(u8::is_ascii_alphanumeric);
+    let mut parts = bytes.split(|byte| *byte == b'-');
+    let is_first =
+        |first: &[u8]| (2..=3).contains(&first.len()) && first.iter().all(u8::is_ascii_alphabetic);
+    parts.next().is_some_and(is_first) && parts.all(is_part)
 }
 
-/// Whether the entry `key` of a dictionary is `value`, the name of a destination, which are words
-/// somebody chose (§12.3.2.4), and it holds a run.
-fn destination_holds(key: &Name, value: &Object, runs: &[String]) -> bool {
-    matches!(key.as_bytes(), b"Dest" | b"D")
-        && value
-            .as_name()
-            .is_some_and(|name| words_hold(name.as_bytes(), runs))
+/// Adds to `held` the words of the entry `key` of a dictionary: those of the strings it holds, at any
+/// depth, and those of the name of a destination, which somebody chose (§12.3.2.4).
+fn read_entry((key, value): (&Name, &Object), sought: &Sought, depth: usize, held: &mut Held) {
+    match value {
+        Object::String(bytes) if key.as_bytes() == b"Lang" && is_language(bytes) => {}
+        Object::Name(name) if matches!(key.as_bytes(), b"Dest" | b"D") => {
+            sought.read_bytes(name.as_bytes(), false, held);
+        }
+        value => read_strings(value, sought, depth, held),
+    }
 }
 
-/// Whether any string `object` holds, at any depth, or the name of a destination, holds a run.
-fn strings_hold(object: &Object, runs: &[String], depth: usize) -> bool {
+/// Adds to `held` the words of every string `object` holds, at any depth, and of the names of
+/// destinations.
+fn read_strings(object: &Object, sought: &Sought, depth: usize, held: &mut Held) {
     if depth >= MAX_DEPTH {
-        return false;
+        return;
     }
     let next = depth.saturating_add(1);
     match object {
-        Object::String(bytes) => words_hold(bytes, runs),
-        Object::Array(items) => items.iter().any(|item| strings_hold(item, runs, next)),
-        Object::Dictionary(dict) => dict.iter().any(|(key, value)| {
-            strings_hold(value, runs, next) || destination_holds(key, value, runs)
-        }),
-        Object::Stream(stream) => stream
-            .dict
-            .iter()
-            .any(|(_, value)| strings_hold(value, runs, next)),
-        _ => false,
+        Object::String(bytes) => sought.read_bytes(bytes, false, held),
+        Object::Array(items) => {
+            for item in items.iter() {
+                read_strings(item, sought, next, held);
+            }
+        }
+        Object::Dictionary(dict) => {
+            for entry in dict.iter() {
+                read_entry(entry, sought, next, held);
+            }
+        }
+        Object::Stream(stream) => {
+            for entry in stream.dict.iter() {
+                read_entry(entry, sought, next, held);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -2554,6 +2657,8 @@ const PATH_SHOWN: usize = 512;
 struct Path {
     text: String,
     draws: bool,
+    /// Whether the object last resolved is in the output.
+    is_written: bool,
 }
 
 impl Path {
@@ -2566,6 +2671,7 @@ impl Path {
                 format!("{} /{key}", self.text)
             }),
             draws: self.draws || DRAWING_KEYS.contains(&key),
+            is_written: self.is_written,
         }
     }
 
@@ -2574,7 +2680,41 @@ impl Path {
         Self {
             text: shown(format!("{}[]", self.text)),
             draws: self.draws,
+            is_written: self.is_written,
         }
+    }
+
+    /// The path in words, each key that holds a word of `sought` left out: the report is one more place
+    /// that a word could stand in.
+    fn said(&self, sought: &Sought) -> String {
+        if self.text.is_empty() {
+            return "the catalog".to_owned();
+        }
+        let said = |key: &str| {
+            let mut held = Held::new();
+            sought.read_name(key.trim_end_matches("[]").as_bytes(), &mut held);
+            if held.is_empty() {
+                key.to_owned()
+            } else {
+                "/\u{2026}".to_owned()
+            }
+        };
+        self.text.split(' ').map(said).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Whether the dictionary at this path names resources of one kind (§7.8.3, Table 34).
+    fn is_a_table_of_resources(&self) -> bool {
+        const KINDS: [&str; 7] = [
+            "/ColorSpace",
+            "/ExtGState",
+            "/Font",
+            "/Pattern",
+            "/Properties",
+            "/Shading",
+            "/XObject",
+        ];
+        let mut keys = self.text.rsplit(' ');
+        keys.next().is_some_and(|key| KINDS.contains(&key)) && keys.next() == Some("/Resources")
     }
 }
 
@@ -2600,62 +2740,129 @@ pub(super) enum Crossed {
     Not,
 }
 
-/// The entries of `object`'s dictionary that hold one of `runs`, each by its key.
-fn entries_that_hold<'a>(
-    object: &'a Object,
-    runs: &'a [String],
-) -> impl Iterator<Item = String> + 'a {
+/// The entries of `object`'s dictionary that hold a word of `sought`, each by its key, with the words.
+fn entries_that_hold(object: &Object, sought: &Sought) -> Vec<(String, Held)> {
     let dict = match object {
-        Object::Dictionary(dict) => Some(dict),
-        Object::Stream(stream) => Some(&stream.dict),
-        _ => None,
+        Object::Dictionary(dict) => dict,
+        Object::Stream(stream) => &stream.dict,
+        _ => return Vec::new(),
     };
-    dict.into_iter()
-        .flat_map(Dictionary::iter)
-        .filter(|(key, value)| strings_hold(value, runs, 0) || destination_holds(key, value, runs))
-        .map(|(key, _)| format!("/{}", String::from_utf8_lossy(key.as_bytes())))
+    let held = |entry: (&Name, &Object)| {
+        let mut held = Held::new();
+        read_entry(entry, sought, 0, &mut held);
+        let key = String::from_utf8_lossy(entry.0.as_bytes());
+        (!held.is_empty()).then(|| (format!("/{key}"), held))
+    };
+    dict.iter().filter_map(held).collect()
+}
+
+/// A place that still holds words the removal took: a phrase that names it, and the words.
+pub(super) struct Survivor {
+    pub(super) named: String,
+    pub(super) held: Held,
 }
 
 /// What [`survivors`] found.
 #[derive(Default)]
 pub(super) struct Survivors {
     /// Each place that still holds what the removal took.
-    pub(super) places: Vec<String>,
+    pub(super) places: Vec<Survivor>,
     /// Each attached file, and other data, that could not be read for it.
     pub(super) unsearched: Vec<String>,
+}
+
+/// The most places named for one word. A word that stands in more is a common one, or one that the
+/// person will search for now that they know of it.
+const MAX_OF_A_WORD: usize = 16;
+
+/// The most places the lines of a report name, and one line.
+const MAX_PLACES: usize = 48;
+const PLACES_A_LINE: usize = 8;
+
+/// `places` as the lines of the report name them, and how many are left out.
+///
+/// The places that hold the rarest word come first: a name stands in a few places and a common word in
+/// hundreds, so what a person most needs to know of is not behind what tells them little.
+pub(super) fn named_places(mut places: Vec<Survivor>) -> (Vec<String>, usize) {
+    let mut counts: HashMap<usize, usize> = HashMap::new();
+    for word in places.iter().flat_map(|place| &place.held) {
+        let count = counts.entry(*word).or_default();
+        *count = count.saturating_add(1);
+    }
+    let rarest = |place: &Survivor| {
+        let counts = place.held.iter().filter_map(|word| counts.get(word));
+        counts.copied().min()
+    };
+    // Of one rarity, in the order they were met.
+    places.sort_by_cached_key(rarest);
+    let mut named: HashMap<usize, usize> = HashMap::new();
+    let mut shown: Vec<String> = Vec::new();
+    let mut left_out = 0usize;
+    for place in places {
+        let is_new = place
+            .held
+            .iter()
+            .any(|word| named.get(word).copied().unwrap_or(0) < MAX_OF_A_WORD);
+        if shown.len() >= MAX_PLACES || !(is_new || place.held.is_empty()) {
+            left_out = left_out.saturating_add(1);
+            continue;
+        }
+        for word in &place.held {
+            let count = named.entry(*word).or_default();
+            *count = count.saturating_add(1);
+        }
+        shown.push(place.named);
+    }
+    let lines = shown.chunks(PLACES_A_LINE).map(|line| line.join("; "));
+    (lines.collect(), left_out)
 }
 
 /// What a stream says of the removed words.
 enum Searched {
     /// It holds none of them, or is none that holds words.
     Clear,
-    /// It holds one.
-    Holds,
+    /// It holds these.
+    Holds(Held),
     /// It cannot be read for them.
     Unread,
 }
 
-/// Reads `stream`, met at `path`, for `runs`.
-fn searched(document: &Document, stream: &Stream, path: &Path, runs: &[String]) -> Searched {
+/// Reads `stream`, met at `path`, for the words of `sought`.
+fn searched(document: &Document, stream: &Stream, path: &Path, sought: &Sought) -> Searched {
     let is_file = is_file_data(document, &stream.dict, path);
     let is_text = is_text_data(document, &stream.dict, &path.text, path.draws);
     let draws = !is_file && !is_text && draws_marks(document, &stream.dict, path);
-    if !is_file && (runs.is_empty() || !(is_text || draws)) {
+    if !is_file && (sought.is_empty() || !(is_text || draws)) {
         return Searched::Clear;
     }
     let Some(data) = document.decoded_stream_data(stream) else {
         return Searched::Unread;
     };
-    let holds = if draws {
+    if draws {
         let resources = document.get_key(&stream.dict, "Resources");
         let resources = resources.as_dict().cloned().unwrap_or_default();
-        unread::still_says(document, (&data, &resources), runs)
-    } else {
-        words_hold(&data, runs)
-    };
-    if holds {
-        Searched::Holds
-    } else if is_file && !reads_as_text(&data) {
+        let held = unread::still_says(document, (&data, &resources), sought);
+        return if held.is_empty() {
+            Searched::Clear
+        } else {
+            Searched::Holds(held)
+        };
+    }
+    let is_data = !reads_as_text(&data);
+    let mut held = Held::new();
+    let mut is_otherwise = false;
+    for text in sought.readings(&data) {
+        sought.read(&text, is_data, &mut held);
+        if !is_data {
+            for plain in spelled::plain(&text) {
+                sought.read(&plain, false, &mut held);
+            }
+            is_otherwise |= is_file && spelled::is_spelled_otherwise(&text);
+        }
+    }
+    if !held.is_empty() {
+        Searched::Holds(held)
+    } else if is_file && (is_data || is_otherwise) {
         Searched::Unread
     } else {
         Searched::Clear
@@ -2684,7 +2891,7 @@ fn draws_marks(document: &Document, dict: &Dictionary, path: &Path) -> bool {
         || document.integer_key(dict, "PatternType") == Some(1)
 }
 
-/// Whether `data` is text that [`readings`] reads: it has no control character but those that set lines
+/// Whether `data` is text that [`Sought::readings`] reads: it has no control character but those that set lines
 /// and columns, once UTF-16's own zeros are set aside. A PDF is none, whose words are in its streams.
 fn reads_as_text(data: &[u8]) -> bool {
     let is_wide = data.starts_with(&[0xFE, 0xFF]) || data.starts_with(&[0xFF, 0xFE]);
@@ -2708,19 +2915,30 @@ fn note_file_names(document: &Document, dict: &Dictionary, names: &mut HashMap<O
     }
 }
 
-/// The lines on the names of the catalog's `/Dests` (§12.3.2.4) that hold a word of `runs`.
-fn destinations_that_hold(dests: &Dictionary, runs: &[String]) -> impl Iterator<Item = String> {
-    dests
-        .iter()
-        .map(|(key, _)| key.as_bytes())
-        .filter(|key| words_hold(key, runs))
-        .map(|key| {
-            let key = String::from_utf8_lossy(key);
-            format!("the name /{key} of a destination in the catalog's /Dests")
-        })
+/// The names that the dictionary at `path` gives, where they are words somebody chose: those of
+/// destinations in the catalog's `/Dests` (§12.3.2.4), and of resources (§7.8.3). None is quoted.
+fn names_that_hold(dict: &Dictionary, path: &Path, sought: &Sought) -> Option<Survivor> {
+    let is_dests = path.text == "/Dests";
+    if !path.is_written || !(is_dests || path.is_a_table_of_resources()) {
+        return None;
+    }
+    let mut held = Held::new();
+    for (key, _) in dict.iter() {
+        if is_dests {
+            sought.read_bytes(key.as_bytes(), false, &mut held);
+        } else {
+            sought.read_name(key.as_bytes(), &mut held);
+        }
+    }
+    let named = if is_dests {
+        "the names of destinations in the catalog's /Dests".to_owned()
+    } else {
+        format!("the names of resources at {}", path.said(sought))
+    };
+    (!held.is_empty()).then_some(Survivor { named, held })
 }
 
-/// Each place, outside the region, that still holds one of `runs`, of the objects the output
+/// Each place, outside the region, that still holds a word of `sought`, of the objects the output
 /// carries unchanged and of those the removal wrote again with an entry less: one phrase each,
 /// naming the object and its path from the catalog, and the entry where the object was restated.
 ///
@@ -2736,17 +2954,18 @@ fn destinations_that_hold(dests: &Dictionary, runs: &[String]) -> impl Iterator<
 ///
 /// A stream that draws is read for the words it holds and does not show ([`unread`]): what it shows is
 /// the reader's to see. An attached file, and any other data, in which no words can be read is among
-/// [`Survivors::unsearched`], also where there are no runs, since it may be the picture that was marked.
+/// [`Survivors::unsearched`], also where there are no words, since it may be the picture that was marked.
 pub(super) fn survivors(
     document: &Document,
     root: ObjectId,
     written: &dyn Fn(ObjectId) -> Crossed,
-    runs: &[String],
+    sought: &Sought,
 ) -> Survivors {
     // Each object's first path from the catalog (or the trailer's `/Info`), breadth first.
     let start = Path {
         text: String::new(),
         draws: false,
+        is_written: true,
     };
     // `depth` counts direct nesting inside the object last resolved, and starts again at each.
     let mut queue: VecDeque<(Object, Path, usize, bool)> = VecDeque::new();
@@ -2758,18 +2977,19 @@ pub(super) fn survivors(
         };
         queue.push_back((info.clone(), info_path, 0, true));
     }
-    let mut out = Vec::new();
-    let mut unsearched = Vec::new();
+    let mut out = Survivors::default();
     // What each file specification met so far calls the streams of its `/EF`.
-    let mut names: HashMap<ObjectId, String> = HashMap::new();
+    let mut titles: HashMap<ObjectId, String> = HashMap::new();
     let mut seen: HashSet<ObjectId> = HashSet::new();
-    while let Some((object, path, depth, information)) = queue.pop_front() {
+    while let Some((object, mut path, depth, information)) = queue.pop_front() {
         if depth >= MAX_DEPTH {
-            out.push(format!(
+            let named = format!(
                 "whatever lies past {MAX_DEPTH} nested direct objects at {}, which the search \
                  did not read",
-                path.text
-            ));
+                path.said(sought)
+            );
+            let held = Held::new();
+            out.places.push(Survivor { named, held });
             continue;
         }
         let next = depth.saturating_add(1);
@@ -2779,38 +2999,9 @@ pub(super) fn survivors(
                     continue;
                 }
                 let resolved = document.get(id);
-                let place = if path.text.is_empty() {
-                    "the catalog"
-                } else {
-                    &path.text
-                };
                 let crossed = written(id);
-                if let Crossed::Restated(object) = &crossed {
-                    out.extend(
-                        entries_that_hold(object, runs)
-                            .map(|entry| format!("the {entry} of object {} at {place}", id.number)),
-                    );
-                }
-                if matches!(crossed, Crossed::Unchanged) {
-                    let is_said = strings_hold(&resolved, runs, 0);
-                    if is_said {
-                        out.push(format!("object {} at {place}", id.number));
-                    }
-                    if let Some(stream) = resolved.as_stream() {
-                        match searched(document, stream, &path, runs) {
-                            Searched::Holds if !is_said => {
-                                out.push(format!("the stream object {} at {place}", id.number));
-                            }
-                            Searched::Clear | Searched::Holds => {}
-                            Searched::Unread => {
-                                let name = names.get(&id).map_or_else(String::new, |name| {
-                                    format!("the file \"{name}\", ")
-                                });
-                                unsearched.push(format!("{name}object {} at {place}", id.number));
-                            }
-                        }
-                    }
-                }
+                path.is_written = !matches!(crossed, Crossed::Not);
+                out.read_object(document, (id, &resolved, &crossed), &path, sought, &titles);
                 queue.push_back((resolved, path, 0, false));
             }
             Object::Array(items) => {
@@ -2819,13 +3010,18 @@ pub(super) fn survivors(
                 }
             }
             Object::Dictionary(dict) => {
-                if information && strings_hold(&Object::Dictionary(dict.clone()), runs, 0) {
-                    out.push("the information dictionary at trailer /Info".to_owned());
+                if information {
+                    let mut held = Held::new();
+                    for entry in dict.iter() {
+                        read_entry(entry, sought, 0, &mut held);
+                    }
+                    if !held.is_empty() {
+                        let named = "the information dictionary at trailer /Info".to_owned();
+                        out.places.push(Survivor { named, held });
+                    }
                 }
-                if path.text == "/Dests" {
-                    out.extend(destinations_that_hold(&dict, runs));
-                }
-                note_file_names(document, &dict, &mut names);
+                out.places.extend(names_that_hold(&dict, &path, sought));
+                note_file_names(document, &dict, &mut titles);
                 for (key, value) in dict.iter() {
                     let key = String::from_utf8_lossy(key.as_bytes());
                     queue.push_back((value.clone(), path.key(&key), next, false));
@@ -2840,15 +3036,114 @@ pub(super) fn survivors(
             _ => {}
         }
     }
-    Survivors {
-        places: out,
-        unsearched,
+    out
+}
+
+impl Survivors {
+    /// Reads the object `id`, met at `path`, as the output holds it.
+    fn read_object(
+        &mut self,
+        document: &Document,
+        (id, resolved, crossed): (ObjectId, &Object, &Crossed),
+        path: &Path,
+        sought: &Sought,
+        titles: &HashMap<ObjectId, String>,
+    ) {
+        let object = match crossed {
+            Crossed::Not => return,
+            Crossed::Restated(object) => {
+                for (entry, held) in entries_that_hold(object, sought) {
+                    let named = format!(
+                        "the {entry} of object {} at {}",
+                        id.number,
+                        path.said(sought)
+                    );
+                    self.places.push(Survivor { named, held });
+                }
+                return;
+            }
+            Crossed::Unchanged => resolved,
+        };
+        let mut held = Held::new();
+        read_strings(object, sought, 0, &mut held);
+        let mut what = "object";
+        if let Some(stream) = object.as_stream() {
+            match searched(document, stream, path, sought) {
+                Searched::Holds(of_the_data) => {
+                    if held.is_empty() {
+                        what = "the stream object";
+                    }
+                    held.extend(of_the_data);
+                }
+                Searched::Clear => {}
+                Searched::Unread => {
+                    let name = titles
+                        .get(&id)
+                        .map_or_else(String::new, |name| format!("the file \"{name}\", "));
+                    let place = path.said(sought);
+                    self.unsearched
+                        .push(format!("{name}object {} at {place}", id.number));
+                }
+            }
+        }
+        if !held.is_empty() {
+            let named = format!("{what} {} at {}", id.number, path.said(sought));
+            self.places.push(Survivor { named, held });
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::referred;
+    #![expect(
+        clippy::expect_used,
+        reason = "a text these tests state that does not hold what they ask for must fail loudly"
+    )]
+
+    use super::{Held, Survivor, named_places, parted_words, referred, with_whole_words};
+
+    /// A word the region took a part of is looked for whole, as is one that a hyphen parts.
+    #[test]
+    fn a_word_goes_on_past_the_regions_edge() {
+        for (text, taken, whole) in [
+            ("the SECRET plan", "ECRE", "SECRET"),
+            ("the SECRET plan", "SECRET", "SECRET"),
+            ("the SECRET plan", " ", " "),
+            ("a SEC-\nRET plan", "SEC", "SEC-\nRET"),
+            ("a SEC-\nRET plan", "SEC-", "SEC-\nRET"),
+            ("a SEC-\nRET plan", "RET", "SEC-\nRET"),
+            ("a SEC\nRET plan", "RET", "RET"),
+            ("a SEC\nRET plan", "SEC", "SEC"),
+            ("a well-known plan", "known", "known"),
+            ("a well-known plan", "well", "well"),
+            ("\u{79D8}\u{5BC6}\u{8A08}\u{753B}", "\u{5BC6}", "\u{5BC6}"),
+        ] {
+            let at = text.find(taken).expect("it is there");
+            let range = with_whole_words(text, at..at.saturating_add(taken.len()));
+            assert_eq!(text.get(range), Some(whole), "{taken:?} of {text:?}");
+        }
+        let words: Vec<String> = parted_words("a SEC-\nRET plan-\n\nb").collect();
+        assert_eq!(words, ["SECRET"]);
+    }
+
+    /// The places of a rare word come before those of a common one, which is named a few times and then
+    /// counted.
+    #[test]
+    fn a_common_word_leaves_room_for_a_rare_one() {
+        let place = |at: usize, held: &[usize]| Survivor {
+            named: format!("object {at}"),
+            held: held.iter().copied().collect::<Held>(),
+        };
+        let mut places: Vec<Survivor> = (0..200).map(|at| place(at, &[7])).collect();
+        places.push(place(200, &[8]));
+        let (lines, left_out) = named_places(places);
+        assert_eq!(lines.len(), 3);
+        let first = lines.first().expect("a line");
+        assert!(first.starts_with("object 200; object 0; "), "{lines:?}");
+        assert_eq!(left_out, 200 - 16);
+        let each: Vec<Survivor> = (0..100).map(|at| place(at, &[at])).collect();
+        assert_eq!(named_places(each).1, 100 - 48);
+    }
 
     /// XML 1.0 section 4.1's `CharRef` takes any number of digits, so a number may be written with
     /// zeros before it; what ends in no SEMICOLON is no reference, and stays as it is written.

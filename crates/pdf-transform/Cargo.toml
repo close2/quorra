@@ -47,6 +47,9 @@ rayon.workspace = true
 # one: a fingerprint an auditor cannot reproduce with a standard command is not evidence.
 sha2.workspace = true
 thiserror.workspace = true
+# The text a redaction took is looked for in the rest of the file, where the same letter may be written
+# composed or in parts: Unicode's normal forms, which `redact/words.rs` compares by (ADR 10698).
+unicode-normalization.workspace = true
 # The DCT encoder, reached through the confined worker that holds it: `optimize --images` and
 # `render --format jpeg` ask it for a JPEG, and only those two, because nothing is re-encoded unless a
 # format is explicitly requested (doc/questions/A01, ADR 2138). The `redact` verb's codec-image test

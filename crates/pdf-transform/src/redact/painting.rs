@@ -253,7 +253,7 @@ impl Walk<'_> {
             }
             return Ok(());
         }
-        self.clip_filled(widened);
+        self.clip_filled(widened, self.graphics.fill_look());
         admits_a_cut(path)?;
         if fill.is_some()
             && let Some(selected) = self.graphics.fill_pattern.clone()
