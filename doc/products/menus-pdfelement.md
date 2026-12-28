@@ -15,12 +15,12 @@ A **main sidebar** at the left holds the tasks: Home, View, Comment, Edit, Organ
 |---|---|
 | File (three bars) | Open; Open Recent; Open from Cloud; Save; Save As ▸; Properties; Preferences; Print; Export To |
 | View | Background (day, night, parchment, eye protection); Rotate View; AI Read Mode; Read Aloud; layouts; Split |
-| Comment | highlight, underline, strikeout, squiggly; note; text box, callout, typewriter; shapes; pencil, eraser; Stamp (Manage Stamps); Stickers; Attachment; Measure (distance, perimeter, area, scale); Signature. In the panel, three dots: Import, Export Comments; Comment Summary |
+| Comment | highlight, underline, strikeout, squiggly; note; text box, typewriter; shapes; pencil, eraser; Stamp (Manage Stamps); Stickers; Attachment; Measure (distance, perimeter, area, scale); Signature. In the panel, three dots: Import, Export Comments; Comment Summary |
 | Edit | Edit (text and objects; modes line and paragraph); Add Text, Image, Link; Watermark, Background, Header and Footer, Page Number, Bates; Video, Sound under More |
 | Organize | Insert ▸ (file, blank, scanner), Replace, Extract, Split ▸ (PDF, Page), Crop, Rotate, Delete, Page Margins, Page Label, Page Size |
 | Form | fields by kind; Recognize Form; Extract, Import, Export data |
 | Protect | password; Redact, Search & Redact; Sign, Manage Signatures; Request eSign |
-| Tools | OCR; Compare; Combine; Compress; Batch PDFs; Recognize Table; Cross merge; Print; Scan |
+| Tools | OCR; Combine; Compress; Batch PDFs; Recognize Table; Cross merge |
 
 **Context menus** are mentioned only in passing: thumbnail (Delete, Rotate), image (Replace, Delete), link (Edit, Delete), comment (Copy), selected text (Translate), measuring (complete). Lists not found.
 

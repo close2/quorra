@@ -1,6 +1,6 @@
 # Nitro PDF: Windows ribbon and Mac menus
 
-Read on 2026-12-28 in the maker's *User Guide*, <https://www.gonitro.com/user-guide>: articles under `/user-guide/pro/article/…` describe Windows, those under `/user-guide/mac/article/…` the Mac. The Mac program is a different one (once PDFpen), so it has its own section. Not run.
+Read on 2026-12-28 in the maker's *User Guide*, <https://www.gonitro.com/user-guide>: articles under `/user-guide/pro/article/…` describe Windows, those under `/user-guide/mac/article/…` the Mac. The Mac program is a different one, so it has its own section. Not run.
 The guide explains tasks; it has no page that lists the ribbon whole. The tables are put together from its paths. Its page on the Mac toolbar was empty.
 
 ## Windows: the window
