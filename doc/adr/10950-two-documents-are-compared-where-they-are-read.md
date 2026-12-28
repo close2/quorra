@@ -42,7 +42,7 @@ difference of sequences, under a budget of time and memory, each document in its
 **Left to the owner.** Whether comments and field values count as changes. Proposed: named in the list, off by default as in the products.
 
 **In charge.** This ADR for comparing any two documents; ADR 10906 is its use for a signed version. *What looks different* is one comparison of
-pictures, built once with ADR 11054 or 10905, whichever comes first, and used by all three.
+pictures, built once with ADR 11054 or 11103, whichever comes first, and used by all three.
 
 ## Not chosen
 

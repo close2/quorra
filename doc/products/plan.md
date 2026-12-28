@@ -12,7 +12,7 @@ A **round** is one working session of one agent on one subject. Sizes are estima
 
 - The machinery beneath is further than the windows. Of 139 commands the menu maps list, 29 stand where a person looks for them on Linux and
   none on Windows; for 31 more the work beneath is there, and no window offers them.
-- The whole plan is about **450 rounds** in fifteen stages. A **smaller plan of about 140** gives a program that reads, comments, arranges, blacks
+- The whole plan is about **460 rounds** in fifteen stages. A **smaller plan of about 150** gives a program that reads, comments, arranges, blacks
   out, changes a line, signs and reads scans. We recommend starting with the smaller one and deciding again after its fourth stage.
 - After stage 5 the program can be handed to strangers. After stage 7 it is an editor.
 
@@ -57,24 +57,24 @@ to look at.
 
 | | stage | rounds | stands on | beside it can run |
 |---|---|---|---|---|
-| 0 | What is wrong today | 14 | the backlog in `main` | – |
+| 0 | What is wrong today | 15 | the backlog in `main` | – |
 | 1 | A window one recognises | 13 | – | W |
 | W | Every file in the locked process | 12 | – | 1, 2 |
-| 2 | What is built gets its window | 36 | 1 | W, 4 |
+| 2 | What is built gets its window | 47 | 1 | W, 4 |
 | 3 | Pages | 29 | 1 | 2, 4 |
 | 4 | Everyday tasks, for one file or many | 28 | 1 | 2, 3 |
 | 5 | Packages | 21 | 1, 2, W | 3, 4, 6 |
 | 6 | Marking and drawing | 24 | 2 | 5 |
 | 7 | **Changing the page** | 41 | 3, 6, W, the scope sentence | 8 |
-| 8 | Trust and signing | 40 | 2 | 7, 9 |
+| 8 | Trust and signing | 38 | 2 | 7, 9 |
 | 9 | Scans, comparing, listening | 45 | 2, W | 7, 8 |
 | 10 | The whole document: heads, forms, for everybody | 48 | 7 | 9, 11 |
 | 11 | Paragraphs and the hard cases | 35 | 7, 9 | 10 |
 | 12 | Printing, folder, C, and the small rest | 40 | 4 | any |
 | A | **Agents**, outside and in a panel of ours | 21 | 1, 2, W | 3 to 9 |
 
-### 0. What is wrong today, 14 rounds
-- **Signatures**: a page changed after signing is told as unchanged (F1, 10905 points 1 and 2); the signer is whoever they type they are (F2,
+### 0. What is wrong today, 15 rounds
+- **Signatures**: a page changed after signing is told as unchanged (F1, 10905), also where it was changed between two signatures (11104); the signer is whoever they type they are (F2,
   10908); a time stamp is reported as a refused person (F3, 10914); three wrong sentences more (F4 to F6). F7, the verdict that cannot be seen, is
   stage 2. With them the open signature reviews: 3455 G1 (six ways to hide a change), 3446 G2, 3434 G2.
 - **Tools**: splitting's size and time (11059), silent mending (11065 points 1 and 2).
@@ -96,13 +96,14 @@ Not new: agreed in A1128 and A2871, three rounds of fifteen are built. It must b
 into pages, or each new edit is built twice, once for each kind of window.
 - **Done when** all ordinary windows and the C interface start confined, and the counted rows of start and page turn are inside their bands.
 
-### 2. What is built gets its window, 36 rounds
+### 2. What is built gets its window, 47 rounds
 Notes, answers, underlining and the list of comments (10829 points 1 to 3, 10832). Black out (10954). Copy with a password (10974, 11063).
 Save into the file, recovery after a crash (10842, 10983). Title and author (10837). **May I rely on this signature?** (10900 to 10902,
-10906, 10912, 10926). Settings that stay (10754, 10988), last files (10978, 10760). Dark page (10979), a page as a picture (10964),
+10906, 10912, 10926), with **what was changed marked on the page** and **a drawn frame told from a real signature** (11102, 11103, 11105 to 11107,
+[the design](signature-layer.md)). Settings that stay (10754, 10988), last files (10978, 10760). Dark page (10979), a page as a picture (10964),
 a list of finds (10982), open as a folder (11070), *About this document* (10990).
-- **Done when** none of the 31 entries that wait for a window for *these* features is left in the maps, and the 18 signed files show their answer on
-  the page and not in a tooltip.
+- **Done when** none of the 31 entries that wait for a window for *these* features is left in the maps, the 18 signed files show their answer on
+  the page and not in a tooltip, and the 38 of round 3464 each show the right place and the right first sentence.
 
 ### 3. Pages, 29 rounds
 The grid with undo (10822), dragging (10823), combine (10967, 11058), split (11057), crop, replace, page numbers (10824, 10826,
@@ -134,8 +135,8 @@ things and pictures (10810 to 10812), suggestions that become edits (10829), cop
 - **Done when** in a set of real files one word is replaced on a page and **no other letter moves by more than a thousandth of a point**, checked by our own
   reading of the page before and after; and the file opens alike in two other readers.
 
-### 8. Trust and signing, 40 rounds
-First whom to believe: panel, marks, trust, company roots, dates, report (10903 to 10905, 10907, 10909 to 10911, 10913 to 10916), 20 rounds. Then
+### 8. Trust and signing, 38 rounds
+First whom to believe: panel, trust, company roots, dates, report, a box that names somebody else (10903, 10907, 10909 to 10911, 10913 to 10916, 11108), 18 rounds. Then
 signing: sheet, identities, box, what is allowed, time, many, cloud (10917 to 10920, 10922 to
 10924), 20 rounds.
 - **Done when** a contract signed here is called valid by Acrobat Reader and by the EU's public checking service, and one signed there by us.
@@ -186,6 +187,8 @@ the window has it.
 |---|---|
 | **Letters nobody touched do not move.** The commonest complaint about every editor read; our redactor already works this way. | 7 |
 | **The page that was changed after signing is said first**, and what was signed is one click away. | 0, 2 |
+| **Each changed place is marked on the page by itself**, with a picture of what was signed there. | 2 |
+| **A frame that only looks like a signature is told**, and a real one is tied to the window. | 2 |
 | **What will be lost is shown before the file is written**: archive, smaller, split, black out. | 2, 4 |
 | **Whatever reads a strange file is locked in**, recognition included. | W, 9 |
 | **Everything can be undone**, deleted pages too, after a crash too. | 1, 2, 3 |
@@ -243,20 +246,20 @@ rounds of those thirty hours together read about 1050 million.
 
 | | rounds | tokens read | as a multiple of those thirty hours |
 |---|---|---|---|
-| stages 0 and 1 | 27 | 0.7 thousand million | two thirds |
-| stages 0 to 5 with W: the first release | 153 | 3.8 | three and a half |
-| all | 447 | 11.2 | ten and a half |
-| **the smaller plan** | 138 | 3.5 | three and a third |
+| stages 0 and 1 | 28 | 0.7 thousand million | two thirds |
+| stages 0 to 5 with W: the first release | 165 | 4.1 | four |
+| all | 457 | 11.4 | eleven |
+| **the smaller plan** | 150 | 3.8 | three and a half |
 
 A stage of 30 to 40 rounds is thus some 0.8 to 1 thousand million. Joining and gating come on top (not measured here; reckon a fifth). What this
 is in weeks depends on what the accounts allow in a week, which this round does not know.
 
-## The smaller plan, about 140 rounds
+## The smaller plan, about 150 rounds
 
 | | what | rounds |
 |---|---|---|
-| 0, 1, W | whole | 39 |
-| 2 | without dark page, page as picture, folder, *About this document* | 27 |
+| 0, 1, W | whole | 40 |
+| 2 | without dark page, page as picture, folder, *About this document* | 38 |
 | 3 | grid, dragging, combine, field names, crop | 19 |
 | 4 | archive in three steps, make smaller | 7 |
 | 5 | Flatpak and Windows only | 4 |

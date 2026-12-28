@@ -107,7 +107,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Side Panel |  | F7 | there | O, *Pages panel* |  |
 | Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: six of the nine as tabs; Comments, Signatures and Things are missing beneath | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
-| Signature Marks |  |  | missing beneath |  | ADR 10904 |
+| Signature Layer |  |  | missing beneath |  | ADR 11102 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Text without a Font |  | there elsewhere: as three entries in View | Shift+S; B |  |
 | Stop Drawing |  | Esc | there | Esc while the bar warns |  |
@@ -197,7 +197,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath |  | ADR 10923 |
 | · | | | | | |
-| Check the Signatures |  |  | there elsewhere: notes and the panel *About* |  | ADR 10900, 10903 |
+| Is This Signed? |  |  | there elsewhere: notes and the panel *About* |  | ADR 11107, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there elsewhere: in *Document*, *Signed revision* | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: in *Document*, three entries | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly |  | ADR 10916 |

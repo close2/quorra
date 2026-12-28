@@ -1,6 +1,6 @@
 # Signing: the pages read
 
-Every address was opened on 2026-12-28. A tag in square brackets in [`signing.md`](signing.md) and in ADRs 10900 to 10926 is a row here.
+Every address was opened on 2026-12-28. A tag in square brackets in [`signing.md`](signing.md) and in ADRs 10900 to 10926 and 11102 to 11108 is a row here.
 What a program was *seen* to do is listed at the end.
 
 ## Adobe Acrobat, current desktop help (no version stated on the pages; dates on them run from 2025 to 2026)
@@ -132,6 +132,29 @@ What a program was *seen* to do is listed at the end.
 | K-ndss | The paper, NDSS 2021 | <https://www.ndss-symposium.org/wp-content/uploads/ndss2021_1B-4_24117_paper.pdf> |
 | K-cert | Attacks on certified documents | <https://pdf-insecurity.org/signature/certification.html> |
 | K-press | Vendors' answers of 2020 and 2021 | <https://threatpost.com/pdf-certified-widely-vulnerable-to-attack/166505/> |
+
+## Marks on the page, and trust in the frame (round 3464)
+
+Tags used in [`signature-ideas.md`](signature-ideas.md), [`signature-layer.md`](signature-layer.md) and ADRs 11102 to 11108.
+
+| tag | what | address |
+|---|---|---|
+| H-human | Heher, Pichler, More: *What You See Is (Not) What You Got*, version 1 of 11 November 2026 | <https://arxiv.org/abs/2611.15472v1> |
+| H-dotted | *Digital Dotted Lines*, what people expect of signing | <https://arxiv.org/abs/2410.06857> |
+| H-pip | Jackson and others, pictures of windows inside a page, 27 people, 2007; read as the authors' PDF, found by its title | |
+| H-line | The line of death: what a page can draw and what only a window can | <https://textslashplain.com/2017/01/14/the-line-of-death/> |
+| H-edge, H-nitro | CVE-2024-21383 and CVE-2025-67825, the typed name shown instead of the certificate's; as [H-human] reports them | |
+| A-xi | Acrobat XI manual, page 406 (Acrobat 8 3D, page 293, says the same) | <https://www.manualsdir.com/manuals/753828/adobe-acrobat-xi.html?page=406> |
+| A-forum3 | *3 other changes*, Reader 2026.003.22110, 2 to 4 December 2026 | <https://community.adobe.com/questions-9/acrobat-reader-2026-003-22110-rsa-signature-cryptographically-valid-but-reports-3-other-changes-after-signing-no-warning-in-older-versions-1658753> |
+| O-view | Okular, *View Signed Version…*, bug 452576 | <https://bugs.kde.org/show_bug.cgi?id=452576> |
+| O-hidden | Okular's maintainer on the notice of changes, 3 August 2020 | <https://mail.kde.org/pipermail/okular-devel/2020-August/037072.html> |
+| X-pane | PDF-XChange 11, the Signatures pane | <https://help.pdf-xchange.com/pdfxp11/signatures-pane.html> |
+| B-valid | Bluebeam Revu, validating a signed document | <https://support.bluebeam.com/user-manual/menus/tools/validate-signed-document.html> |
+| Q-layers | Qoppa on the layers n0 to n4 of a signature's box | <https://kbdeveloper.qoppa.com/>, *support multiple entries / layers* |
+| T-draft | Draftable, comparing two files; from its own pages | |
+| T-revdiff | pdf-revision-diff, revisions of one file, highlighted | <https://github.com/y9295915-pixel/pdf-revision-diff> |
+
+Adobe's present help refused an automated reader in this round (status 403); for *Compare Signed Version* only the search extract of [A-compare] was read.
 
 ## Seen running
 

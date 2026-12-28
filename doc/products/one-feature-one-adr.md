@@ -1,6 +1,6 @@
 # One feature, one ADR in charge
 
-By round 3463, 2026-12-28. The five studies met in some places. Here is which ADR decides; the others point to it with a line *In charge*. Status: all
+By round 3463, 2026-12-28; the two rows on signatures by round 3464. The five studies met in some places. Here is which ADR decides; the others point to it with a line *In charge*. Status: all
 `proposed`, with [Q2948](../questions/Q2948-may-the-plan-for-an-editor-begin-and-in-which-form.md).
 
 **Places.** Where an entry stands is decided by ADR 10750 and the five menu maps, for every feature. An ADR that named another heading was corrected.
@@ -39,5 +39,7 @@ By round 3463, 2026-12-28. The five studies met in some places. Here is which AD
 | Check | 10970 window, 11055 command | 10971 | – |
 | Tags | 10839 | 10972 | 10972 (title, language, a picture's words) first |
 | Find; replace; find by command | 10982; 10806; 11075 | each other | – |
-| Compare documents | 10950 | 10906 | one comparison of pictures for 10905, 10950 and 11054 |
+| Compare documents | 10950 | 10906 | one comparison of pictures for 11103, 10950 and 11054 |
+| What was changed after signing | 11102 the layer, 11103 finding, 11104 against which version, 11105 how loud | 10904, 10905, 10906 | a strip beside the page, on as delivered |
+| Which signature is real | 11106; 11107 a drawn frame, 11108 a box that names another | 10900, 10904, 10925 | the box itself stays as drawn |
 | Agents | 10987 the door | 11100 suggesting and undo, 11101 our panel | one door for all; the study's *none built in* gave way to the owner's word of 2026-12-28 |

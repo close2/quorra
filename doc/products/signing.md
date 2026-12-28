@@ -176,7 +176,7 @@ signed; that a real signature is the box on the page; that a printed copy still 
 | case | the best of the others | ours | code | missing |
 |---|---|---|---|---|
 | when judged | at opening | after the first page, never in its way | ADR 1044 | |
-| where shown | bar, panel, mark | the status line, cut off | `native_window.rs:2698`, GTK `window.rs:58` | bar, panel, mark: 10900, 10903, 10904 |
+| where shown | bar, panel, mark | the status line, cut off | `native_window.rs:2698`, GTK `window.rs:58` | bar, panel, strip: 10900, 10903, 11102 |
 | one good | green line | *locally valid* among some ten sentences | `notes.rs:4101` | 10900, 10902 |
 | broken digest | red | *not called valid here … modified after it was signed* | `verdict.rs:658` | the panel |
 | issuer unknown | yellow | *no certification path … reaches any anchor supplied* | `verdict.rs:382` | plain words: 10902 |
@@ -186,11 +186,12 @@ signed; that a real signature is the box on the page; that a printed copy still 
 | old algorithm | EU service | refused by the dated table | `notes.rs`, `verdict.rs:382` | 10913 |
 | time stamp | Acrobat's words | judged; the document's own stamp also refused as a person's signature (F3) | `notes.rs:1641` | 10914 |
 | partly signed, gaps | *invalid* | each said | `notes.rs:1817-1880` | 10915 |
-| text replaced later | LibreOffice warns, Foxit lists | *has not changed since it was signed* (F1) | `notes.rs:4109` | 10905 |
+| text replaced later | LibreOffice warns, Foxit lists | *has not changed since it was signed* (F1) | `notes.rs:4109` | 10905, 11102 to 11104 |
 | certified, forbidden change | LibreOffice warns | refused, with the clause: right | `notes.rs:2853` | |
 | certified, permitted change | *partially signed* | valid; kinds counted | `notes.rs:2853-2938` | 10907 |
 | several signatures | the worst one's line | one report after another, no summary | `notes.rs:1011` | 10901 |
-| see what was signed | Foxit: one click | Shift+O, read-only tab: good | `signed_revision.rs` | the click, the changes: 10906 |
+| see what was signed | Foxit: one click; Okular: in the properties | Shift+O, read-only tab: good | `signed_revision.rs` | the click, the changes: 10906, 11102 |
+| a drawn frame, no signature | nobody | silence | round 3464, files 50 to 52 | 11107 |
 | who signed | the certificate's name | the typed name (F2) | `notes.rs:1912` | 10908 |
 | signature taken out | nobody | said | seen-Q on file 18 | 10915 |
 | EU-qualified | EU service | said, from the lists | `notes.rs:4246` | the panel |

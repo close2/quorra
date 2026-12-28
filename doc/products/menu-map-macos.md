@@ -123,7 +123,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | not in this window | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath | missing |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath | missing |  | ADR 10752 |
-| Signature Marks |  |  | missing beneath | missing |  | ADR 10904 |
+| Signature Layer |  |  | missing beneath | missing |  | ADR 11102 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Text without a Font |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | by its key | Esc while the bar warns |  |
@@ -213,7 +213,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath | missing |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath | missing |  | ADR 10923 |
 | · | | | | | | |
-| Check the Signatures |  |  | there elsewhere: notes and the panel *About* | not in this window |  | ADR 10900, 10903 |
+| Is This Signed? |  |  | there elsewhere: notes and the panel *About* | not in this window |  | ADR 11107, 10900, 10903 |
 | Show the Signed Version |  | ⇧O | there elsewhere: by its key only | not in this window | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | not in this window | Shift+T; Shift+R; ⇧⌘R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly | missing |  | ADR 10916 |

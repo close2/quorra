@@ -23,24 +23,18 @@ permitted objects can be tricked past that.
 
 1. **Two statements, never one**: about the signed version (*whole*, *broken*), and about this page (*what was signed*, *changed since*). The line
    leads with the page.
-2. **Changes are sorted into three by what a person sees**, and the words come from that:
-
-| kind | line stays green? | words |
-|---|---|---|
-| later signature, time stamp, material for long-term checking, date of the file | yes | in the panel only |
-| fields filled in, comments, attachments | amber !, unless certified and allowed (10907) | *2 comments were added after signing.* |
-| anything else: text, pictures, pages, fonts, or unnamed | amber ! | *The page was changed after signing.* |
-
-3. **The picture decides what the list cannot.** Where a change is unnamed, the signed page and the present page are drawn on the processor and
-   compared, comments left out. Different: *Page 1 looks different from what was signed.* The same: *Something was changed that is not to be
-   seen.*
+2. **How loud a change is said, and in which words**, is ADR 11105: quiet, told or loud, by what it does to a reader. A comment that covers nothing is told and not
+   warned of; a value unlike its picture is loud, though its kind is permitted.
+3. **Where the change is**, is found by ADR 11103: objects choose the pages; strokes, words and drawn pictures, comments included, show the place. Pictures alone
+   miss white text on white and a script. It is shown by the layer of ADR 11102, against every signature that holds (ADR 11104).
 4. **Unnamed is never called harmless.**
 5. The line is amber and not red: nobody broke a signature, and the signed version is a click away (10906).
 
-**Systems.** None. **Beneath.** `Compared` (`notes.rs:3225`), `raster-compare`; two pages drawn after the first frame, in the confined worker,
-under its budget. **Size:** 3 rounds; points 1 and 2 are one, and mend F1.
+**Systems.** None. **Beneath.** `Compared` (`notes.rs:3225`). **Size:** 1 round, which mends F1; the rest is in ADRs 11103 to 11105.
 
 **Scope.** In scope. **Left to the owner.** F1 ahead of the plan?
+
+**In charge.** This ADR for the two statements; ADRs 11103 to 11105 for finding, baseline and loudness.
 
 ## Not chosen
 

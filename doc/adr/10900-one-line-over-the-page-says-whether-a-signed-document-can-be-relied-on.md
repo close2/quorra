@@ -18,19 +18,21 @@ found [A-forum2]. *Partially signed* is not understood as *changed since*. The w
 ## Decision
 
 1. **A signed document has a line of its own over the page**, in every window, until it is closed; it comes back from *View*. An unsigned document
-   never has one, and that is never said as if it were a fault.
+   has one only where a page looks signed (ADR 11107), and that is never said as if it were a fault.
 2. **It answers in this order: who, what about this page, what to do.** One signature (several: 10901):
 
 | state | mark | words | button |
 |---|---|---|---|
 | being checked | grey dots | *Signed. Checking the signature …* | |
-| confirmed, nothing since | green, tick in a seal | *Signed by Anna Berg, Example Ltd, on 3 May 2027. Nothing was changed since.* | *Details* |
-| confirmed, changed since | amber, exclamation mark | *Anna Berg signed an earlier version. This page is not what was signed.* | *Show the signed version* |
+| confirmed, nothing since | green, tick in a seal | *Signed by Anna Berg, Example Ltd, on 3 May 2027. You see what was signed.* | *Details* |
+| confirmed, changed since | amber, exclamation mark | *This is not what Anna Berg signed. 1 place on page 1 is different.* | *Go there*, *Show what was signed* |
 | signer not known | amber, question mark | *Unchanged since it was signed. Who signed cannot be confirmed; the certificate says Anna Berg.* | *Why?* |
-| not to be relied on | red, cross | *Do not rely on this signature: the signed text was altered or damaged.* | *Details* |
+| not to be relied on | red, cross | *Do not rely on this: what Anna Berg signed was altered or damaged. Nobody can tell where.* | *Details* |
+| looks signed, is not | grey, dashed ring | *This file holds no digital signature. What looks like one on page 1 is part of the page.* | *What does that mean?* |
 
 3. **Colour is never alone**: shape and words say the same, and a screen reader is told the line when it changes.
-4. **The line stands outside the page**, in the window's own colours, so that no document can draw one (10904).
+4. **The line stands outside the page**, in the window's own colours, so that no document can draw one. What it says is tied to its place on the page by
+   the strip beside it (ADRs 11102, 11106).
 5. *Valid* is not used in the line. It is the standard's word for a check, and stands in the panel's details.
 6. The line comes after the first page and moves nothing: its height is kept free from the moment a signature is seen in the file.
 

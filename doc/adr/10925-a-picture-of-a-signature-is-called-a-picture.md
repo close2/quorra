@@ -22,10 +22,10 @@ and that a printed copy still has it. Whoever receives the picture can cut it ou
    is kept as a stamp and offered first next time. A click puts it on the line, the date beside it by *Tab*.
 3. **Said once, at the first use, beside the picture**: *This is a picture. It does not prove who put it there, and it does not notice changes.
    For that, use Sign …* No window, no box to tick.
-4. **After placing it, the file has no line and no mark.** The panel says *No digital signatures*, and never calls the picture one.
+4. **After placing it, the file has no signature's line and no plate.** The panel says *No digital signatures*, and never calls the picture one.
 5. **Both at once**: the picture in the box of a real signature (10919), offered where the person has a certificate.
-6. **In a document that arrives**, a picture is not guessed at. Where a document has the word for signing and no signature, nothing is said: we do
-   not know.
+6. **In a document that arrives**, a drawn frame that reads like a digital signature is told as part of the page (ADR 11107). A picture of handwriting is not
+   guessed at; *Is this signed?* answers for every document.
 7. **Kept in the system's store for secrets**, and never sent; *Put my handwriting here* asks before the document that holds it is changed by
    somebody else's script.
 8. On a signed document it counts as a change, and that is said before (10926).

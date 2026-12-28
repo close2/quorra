@@ -24,7 +24,7 @@ range outside the file. An empty field is not mentioned.
 | a gap no digest covers | red | *Part of this file was left out of the signature, and the signer may not have known.* |
 | the range ends inside a version | red | the same |
 | a later version took a signature out | amber | *A signature of Signer Two was removed from this document.* · *Show it* |
-| an empty field | none in the line, 10904's ring on the page | *Nothing is signed here.* |
+| an empty field | none in the line, 11107's dashed plate beside the page | *Nobody has signed here.* |
 | a picture that looks like a signature | nothing | (10925) |
 
 1. **Altered and damaged are said together**: the check cannot tell which. *Ask the sender for it again* stands beside it, for damage is the usual

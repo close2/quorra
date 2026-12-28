@@ -113,7 +113,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath |  | ADR 10752 |
 | Menu Bar |  | F9 | missing beneath |  | ADR 10750 |
-| Signature Marks |  |  | missing beneath |  | ADR 10904 |
+| Signature Layer |  |  | missing beneath |  | ADR 11102 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Text without a Font |  | there elsewhere: two by key; the substitute is missing in this window only | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | Esc while the bar warns |  |
@@ -203,7 +203,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath |  | ADR 10923 |
 | · | | | | | |
-| Check the Signatures |  |  | there elsewhere: notes and the panel *About* |  | ADR 10900, 10903 |
+| Is This Signed? |  |  | there elsewhere: notes and the panel *About* |  | ADR 11107, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there elsewhere: by its key only | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly |  | ADR 10916 |

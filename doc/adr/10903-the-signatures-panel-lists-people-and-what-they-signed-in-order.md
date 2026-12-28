@@ -30,7 +30,8 @@ digitally signed*, leads into the document's properties [P-view, P-code].
 3. **A card opens in place** to five lines: *Changed?*, *Who?*, *When?*, *Still in force?*, *Method*, each with its own mark, and at the end
    *Certificate*, *Show what was signed*, *Copy the full report* (10916).
 4. **A click on a card goes to the signature's place**; an invisible one says *not shown on any page*.
-5. **The card under the pointer frames its signature on the page**, and the other way round.
+5. **The card under the pointer frames its signature on the page**, and the other way round. A plate in the strip beside the page (ADR 11102) opens the same
+   card; the panel is the whole story, the strip what matters on this page.
 6. **Today's sentences are the full report**, unchanged, behind the last button.
 
 **Systems.** A list of the toolkit; keys and screen reader as in the outline's list.

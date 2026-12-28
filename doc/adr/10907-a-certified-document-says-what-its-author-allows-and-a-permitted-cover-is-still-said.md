@@ -23,13 +23,13 @@ the same file valid (seen). A comment over the sum is *permitted*, and nothing m
 2. **Kept, the line stays green**: *Certified by Signer One. Only what they allow was changed.*
 3. **Broken, it is red**: *Something was changed that Signer One did not allow: text on page 1.* and *Show it*. §12.8.2.2 has it invalidate the
    signature.
-4. **A permitted thing that covers is said, in amber**: *A comment added after certifying covers part of page 1.* *Show without it* hides what was
-   added. Measured by the rectangle and the drawn pixels against the signed version, so that an unknown subtype is caught too.
+4. **A permitted thing that covers is said, in amber**: *A comment added after certifying covers part of page 1.* The flag shows what lies under it, and
+   *Show what was signed* hides what was added (ADR 11102). Measured by the rectangle and the drawn pixels against the signed version, so that an unknown subtype is caught too.
 5. **Locked fields**: *Signer Two locked 4 fields*; a change to one is red with the field's name, by the lock's own rule.
 6. **The rule binds a person's own work here through the levels** a reader sets (`off`, `on`, *ask*, *warn*): *Signer One does not allow this. If
    you go on, their certification breaks.*
 
-**Systems.** None. **Beneath.** Table 257 as read today; 10905's pictures. **Size:** 1 round after 10905.
+**Systems.** None. **Beneath.** Table 257 as read today; ADR 11103's comparison. **Size:** 1 round after 11103.
 
 **Scope.** In scope. **Left to the owner.** Is a covering comment amber or red? Proposed: amber, because the clause permits it.
 

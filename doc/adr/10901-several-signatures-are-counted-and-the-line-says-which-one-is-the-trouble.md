@@ -21,11 +21,12 @@ signature broke.
 
 | document | mark | words |
 |---|---|---|
-| three good | green | *Signed by 3 people: Signer One, Signer Two, Signer Three. Nothing was changed since the last one.* |
+| three good | green | *Signed by 3 people: Signer One, Signer Two, Signer Three. You see what they signed.* |
 | three broken | red | *Do not rely on this document: all 3 signatures are broken.* |
 | first good, two broken | red | *2 of 3 signatures are broken. What Signer One signed is whole.* and *Show it* |
 | two good, one unknown | amber ? | *Signed by 3. Signer One and Signer Three are confirmed; who the third is cannot be confirmed.* |
 | good, then changed | amber ! | *Signed by 3 people. The document was changed after the last signature.* and *Show the last signed version* |
+| good, changed, then signed by another | amber ! | *Signer Two signed what you see. Signer One signed another version: 1 place on page 1 is different.* (ADR 11104) |
 | certified, filled in, approved | green | *Certified by Signer One, then signed by Signer Two. Only what Signer One allows was changed.* |
 | good, one broken, then changed | red | *1 of 2 signatures is broken, and the document was changed afterwards.* |
 | signed, fields still empty | the state of the signed ones | *Signed by 1 of 2. A place for a signature is still empty.* |

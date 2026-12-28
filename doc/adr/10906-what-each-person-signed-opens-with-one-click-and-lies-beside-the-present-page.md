@@ -7,7 +7,8 @@ Builds on ADR 3992.
 ## Context
 
 **Elsewhere.** Foxit: *Click to view this version* in the panel, a tab with a name that says so [F-version]. Acrobat: menu of the signature,
-*Compare Signed Version to Current Version* [A-compare]. Firefox, Okular, LibreOffice: not found.
+*Compare Signed Version to Current Version* [A-compare]. Okular: *View Signed Version…* in the signature's
+properties [O-view]. Firefox, LibreOffice: not found.
 
 **How it goes wrong.** The way is in a right-click menu of a tree. Acrobat's comparison is its general one, a report in a new document.
 
@@ -18,11 +19,11 @@ Builds on ADR 3992.
 
 ## Decision
 
-1. ***Show the signed version*** in the line, on each card, and in the menu of a signature on the page. Shift+O stays.
+1. ***Show what was signed*** in the line, on each card, and in the menu of a signature on the page. Shift+O stays.
 2. **The tab opens at the page and the place one was at**, is called *as Anna Berg signed it, 3 May 2027* (the name by 10908), has a frame in
    another colour round the page, and cannot be changed.
-3. ***Compare*** puts both beside each other, turning and moving together; changed places are framed on both, F7 and Shift+F7 go from one to the
-   next. Holding a key shows the other version in place: what blinks was changed.
+3. ***Compare*** puts both beside each other, turning and moving together; changed places are framed on both, D and Shift+D go from one to the
+   next. Holding S shows the signed version in place, without this view too (ADR 11102): what blinks was changed.
 4. **Above the two**: *Left: what Anna Berg signed. Right: the document now. 1 place differs.*
 5. **Between two signatures the same**, from the *then:* line between two cards.
 6. *Save this version* writes the signed bytes, exactly, as a file of its own. It is the producer's file.
