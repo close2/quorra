@@ -66,7 +66,8 @@ After these come the restriction menus, one for each question of `Act::ALL` (`cr
 | find | drawn line | bar `:2391` | search bar `host/find.rs:69`, Ctrl+G for next | "not in this window yet" | yes | no |
 | preferences | says which command-line words | dialogue `:3825` | dialogue `host/preferences.rs:15` | dialogue `MainWindow.xaml.cs:194` | no | no |
 | restrictions | card | menus `:5353` | button `host/restrictions.rs:198` | Permissions button | no | yes |
-| archive | card | dialogue `:5168` | dialogue `host/archiving.rs:44` | "not in this window yet" `MainWindow.xaml.cs:668` | yes | yes |
+| archive | card | dialogue `:5168` | dialogue `host/archiving.rs:44` | card, by its key only | yes | yes |
+| print | yes | dialogue with a page of ours `:2867` | dialogue with a page of ours `host/printing.rs:1192` | shows the preview; choosing a printer is not there yet `Dialogs.cs:206` | yes | yes |
 | notices | card | dialogue `:2749` | dialogue | "not in this window yet" | no | no |
 | context menu | none | none (right and middle button do nothing, checked at `:5555`) | none | none | three entries: attach to the document, attach to a page, remove `confined/annotating.rs:285` | none |
 
