@@ -1,6 +1,7 @@
 # 11070 — A document is opened as a folder by a click
 
-Status: proposed. Session 3462. Clauses: ISO 32000-2 §7.5.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 32000-2 §7.5.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

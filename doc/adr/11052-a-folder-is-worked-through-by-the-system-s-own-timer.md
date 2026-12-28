@@ -1,6 +1,7 @@
 # 11052 — A folder is worked through by the system's own timer
 
-Status: proposed. Session 3462. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

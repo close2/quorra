@@ -1,6 +1,7 @@
 # 11072 — A file manager shows the first page, drawn by us in a locked process
 
-Status: proposed. Session 3462. Clauses: ISO 32000-2 §12.3.4, §14.3.3. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 32000-2 §12.3.4, §14.3.3. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

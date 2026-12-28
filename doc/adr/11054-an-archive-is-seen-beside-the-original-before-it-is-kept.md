@@ -1,6 +1,7 @@
 # 11054 — An archive is seen beside the original before it is kept
 
-Status: proposed. Session 3462. Clauses: ISO 19005-2 section 6.2. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 19005-2 section 6.2. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

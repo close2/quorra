@@ -1,6 +1,7 @@
 # 11059 — A piece of a document carries what its pages use
 
-Status: proposed. Session 3462. Clauses: ISO 32000-2 §12.7.3, §12.7.4.3, §12.5.6.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 32000-2 §12.7.3, §12.7.4.3, §12.5.6.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

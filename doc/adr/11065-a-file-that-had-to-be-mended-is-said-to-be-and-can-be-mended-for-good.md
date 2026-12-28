@@ -1,6 +1,7 @@
 # 11065 — A file that had to be mended is said to be, and can be mended for good
 
-Status: proposed. Session 3462. Clauses: ISO 32000-2 §7.5.4, §7.5.5, Annex C.4. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 32000-2 §7.5.4, §7.5.5, Annex C.4. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

@@ -1,6 +1,7 @@
 # 11075 — The words of a document come out as plain text on the command line
 
-Status: proposed. Session 3462. Clauses: ISO 32000-2 §14.8.2.5, §9.10. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 32000-2 §14.8.2.5, §9.10. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

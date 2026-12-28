@@ -1,6 +1,7 @@
 # 11074 — The tools can be called from C, as the command line calls them
 
-Status: proposed. Session 3462. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

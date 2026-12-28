@@ -1,6 +1,7 @@
 # 11063 — A password is asked for, and can be changed or taken off
 
-Status: proposed. Session 3462. Clauses: ISO 32000-2 §7.6.4. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 32000-2 §7.6.4. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

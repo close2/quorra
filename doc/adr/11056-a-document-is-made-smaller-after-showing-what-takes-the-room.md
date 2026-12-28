@@ -1,6 +1,7 @@
 # 11056 — A document is made smaller after showing what takes the room
 
-Status: proposed. Session 3462. Clauses: ISO 32000-2 §8.9.5.1, §7.4.9, §8.3.3. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 32000-2 §8.9.5.1, §7.4.9, §8.3.3. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

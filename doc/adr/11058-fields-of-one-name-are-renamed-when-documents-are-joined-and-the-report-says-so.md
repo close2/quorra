@@ -1,6 +1,7 @@
 # 11058 — Fields of one name are renamed when documents are joined, and the report says so
 
-Status: proposed. Session 3462. Clauses: ISO 32000-2 §12.7.4.2, §12.7.4.3, §12.7.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 32000-2 §12.7.4.2, §12.7.4.3, §12.7.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
 

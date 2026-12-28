@@ -1,6 +1,7 @@
 # 11053 — An archive is made in three steps, and a refusal is a question
 
-Status: proposed. Session 3462. Clauses: ISO 19005-2 section 6.6.4; ISO 19005-4 section 6.7.3.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Clauses: ISO 19005-2 section 6.6.4; ISO 19005-4 section 6.7.3.
 Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
