@@ -1,6 +1,6 @@
 Status: complete
 Given: 2026-12-27, in conversation — transcribed by the round
-Owes: allow the PDF/A converter to write the counted-on Unicode character for over-255 `bfrange` runs under a new named loss (naming the font and code count in the report and `xmpMM:History`) in every shipped profile except `refuse-any-loss`, without changing the validator's A2586 ruling (acting round)
+Owes: none
 
 > q2839 agreed
 

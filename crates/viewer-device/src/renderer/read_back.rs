@@ -743,7 +743,8 @@ fn document_of<R: DrawRequest>(request: &R) -> DocumentId {
 /// A request as the lane records price and refusals by: the page, its ink, and its target.
 fn placed_of<R: DrawRequest>(request: &R) -> Placed {
     Placed {
-        of: Picture::new(document_of(request), request.page(), request.ink()),
+        of: Picture::new(document_of(request), request.page(), request.ink())
+            .at_first_look(request.first_look()),
         list: Arc::clone(request.list()),
         target: request.target(),
         depicts: Depicts::Page,

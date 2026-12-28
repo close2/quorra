@@ -149,7 +149,7 @@ impl Launch {
         let anticipated = crate::Loading::start(move || {
             // No viewport: the window does not exist yet, and the core renders nothing into one
             // with no extent.
-            let mut viewer = Viewer::new(0, 0, 1.0);
+            let mut viewer = crate::loading::viewer((0, 0));
             let mut events = Vec::new();
             let supply = reader.commands();
             for command in supply.commands {

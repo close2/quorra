@@ -227,7 +227,7 @@ fn open_document(
     };
     // No viewport yet: the window does not exist and may not for another 50 ms. The core renders
     // nothing into one with no extent, which is exactly right — there is nothing to render into.
-    let mut viewer = Viewer::new(0, 0, 1.0);
+    let mut viewer = viewer_host::loading::viewer((0, 0));
     // Before the document rather than after it, for the same reason the sandbox decision is made
     // before anything opens: a policy applied halfway through is not a policy. Nothing an open
     // does is restricted, so this is about where the value *belongs* rather than about an

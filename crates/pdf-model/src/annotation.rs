@@ -1484,7 +1484,7 @@ fn decided(
             stroke_alpha: 1.0,
             blend: blend_mode(document, annotation),
             content,
-            source,
+            source: source.map(|named| document.place_of(named).0),
             state,
             damaged,
         }),

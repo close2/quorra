@@ -1094,6 +1094,16 @@ pub fn read_on(
     read_again(viewer, window)
 }
 
+/// The viewer of a window that reads its pages beside the drawing: one that shows a page with a slow
+/// JPEG 2000 picture at a first look, and is then handed the page's own read
+/// ([`Viewer::takes_a_first_look`], ADR 10665). `extent` is the window's, or nothing before it has one.
+#[must_use]
+pub fn viewer(extent: (u32, u32)) -> Viewer {
+    let mut viewer = Viewer::new(extent.0, extent.1, 1.0);
+    viewer.takes_a_first_look(true);
+    viewer
+}
+
 /// The next read, [`read_on`] having put it off or not: handed out where the viewer has one, and what
 /// is to be drawn asked for.
 pub fn read_again(viewer: &mut Viewer, window: Option<Window>) -> (Vec<Event>, Option<ReadOut>) {

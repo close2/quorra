@@ -426,6 +426,16 @@ impl ViewState {
         self.structure == StructureReading::Deferred
     }
 
+    /// Makes this the state of a page's first look; [`crate::content::first_look::read`]'s alone.
+    pub(crate) fn set_first_look(&mut self, looking: crate::content::first_look::Looking) {
+        self.first_look = Some(looking);
+    }
+
+    /// The first look a reading under this state is, where it is one.
+    pub(crate) fn first_look(&self) -> Option<&crate::content::first_look::Looking> {
+        self.first_look.as_ref()
+    }
+
     /// What a host's clock says, for Table 166's `/M` on what [`Self::save`] writes.
     ///
     /// The entry is "\[t]he date and time when the annotation was most recently modified", and

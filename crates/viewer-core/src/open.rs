@@ -1487,6 +1487,10 @@ pub(crate) struct Behind {
     /// Whether the page shows a mark §12.5.3's `NoZoom` keeps at one size on the screen. Drawn from
     /// this reading at another magnification it would stand at a size it never has.
     pub(crate) fixed: bool,
+    /// Whether it was read for a first look, a picture of it coarser than it is drawn at
+    /// ([`pdf_model::content::first_look`], ADR 10665). No command reads such a page in place: the
+    /// host said that it hands the read out ([`crate::Viewer::takes_a_first_look`]).
+    pub(crate) coarse: bool,
 }
 
 impl OnScreen {
@@ -1754,6 +1758,19 @@ pub(crate) struct Read {
     /// replacement did not make a second one, and the one it used is still good — so the caller
     /// installs a `Some` and leaves a `None` alone. [`Open::stale`] is what discards them.
     pub(crate) replaceable: Option<Replaceable>,
+    /// Whether a picture of it is still coarse, so that the page has to be read once more
+    /// ([`Behind::coarse`]).
+    pub(crate) coarse: bool,
+}
+
+/// How a page nobody has seen is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// With its slow pictures coarse, for a screen that shows it while the page is read whole
+    /// ([`pdf_model::content::first_look`]).
+    First,
+    /// As it is.
+    Whole,
 }
 
 /// A page's [`pdf_model::content::Replacement`], and whether the reading that made it left
@@ -1799,14 +1816,28 @@ pub(crate) fn first_read(
     view: &ViewState,
     fonts: &pdf_model::FontCache,
     references: &pdf_model::reference::Supply,
+    look: Look,
 ) -> Read {
     // A first read is wanted for its marks, so §14.9's statements a structure element makes
     // over its content — what the page reads back as, never what it draws — are left for
     // `OnScreen::readback` to ask (ADR 3285, `CLAUDE.md`'s "Nothing eager").
     let mut drawing = view.clone();
     drawing.set_structure_deferred(true);
-    let (interpretation, replaceable) =
-        pdf_model::content::interpret_replaceable(document, &page, &drawing, fonts, references);
+    let whole =
+        || pdf_model::content::interpret_replaceable(document, &page, &drawing, fonts, references);
+    let (interpretation, replaceable, coarse) = match look {
+        Look::Whole => {
+            let (interpretation, replaceable) = whole();
+            (interpretation, replaceable, false)
+        }
+        Look::First => {
+            use pdf_model::content::first_look::{FirstLook, read};
+            match read(document, &page, &drawing, fonts, references) {
+                FirstLook::Whole(read) => (read.0, read.1, false),
+                FirstLook::Coarse(coarse) => (coarse.until_the_page_is_read(), None, true),
+            }
+        }
+    };
     let replaceable = Replaceable::kept(&interpretation, replaceable);
     let reports = interpretation
         .unsupported
@@ -1824,6 +1855,7 @@ pub(crate) fn first_read(
         reports,
         object: page,
         replaceable,
+        coarse,
     }
 }
 
@@ -1907,6 +1939,7 @@ fn read(open: &Open, index: usize, view: &ViewState) -> Option<Read> {
         reports,
         object: page,
         replaceable,
+        coarse: false,
     })
 }
 
@@ -2190,6 +2223,7 @@ mod tests {
             &view,
             &pdf_model::FontCache::new(),
             &pdf_model::reference::Supply::NONE,
+            super::Look::Whole,
         );
         assert_eq!(read.interpretation.past_form_entry_allowance(), None);
         assert!(read.reports.is_empty(), "{:?}", read.reports);

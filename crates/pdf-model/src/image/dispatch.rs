@@ -43,7 +43,7 @@ use super::unpack::{
     unpack_into, unpack_matted_eight_bit_device,
 };
 use super::visible::{self, Seen};
-use super::{ImageError, InFlight, MAX_SAMPLES, Parts, Picture, sample_alpha};
+use super::{Detail, ImageError, InFlight, MAX_SAMPLES, Parts, Picture, sample_alpha};
 
 /// [`decode_parts`], told whether anything else of the page is being decoded beside it.
 ///
@@ -59,7 +59,7 @@ pub(super) fn decode_parts_in(
     stream: &Stream,
     (resources, fill, into): (&Dictionary, pdf_render::Color, &Conversion),
     masks: &mut MaskCache,
-    (in_flight, seen): (InFlight, Option<Seen>),
+    (in_flight, seen, detail): (InFlight, Option<Seen>, Detail),
 ) -> Result<Parts, ImageError> {
     let dict = &stream.dict;
     let at = Dictionaries {
@@ -153,6 +153,7 @@ pub(super) fn decode_parts_in(
         whole_grid: pairs_with_a_mask(&entry, &mask),
         one_byte: layout::alpha_left_alone(&entry, &mask),
         window,
+        detail,
     };
     let (decoded, eager_mask) = samples_beside_the_mask(
         at,
@@ -170,6 +171,7 @@ pub(super) fn decode_parts_in(
         layout,
         window,
         told,
+        coarse,
     } = decoded?;
     let (raster_height, stated_height) = placed(raster_height, height, source.codec.is_none());
     // §7.4.8's disagreement is read off the grid the codec has just built on, rather than off a
@@ -229,6 +231,7 @@ pub(super) fn decode_parts_in(
                 stated_height,
                 within,
                 told,
+                coarse,
             });
         }
     };
@@ -262,6 +265,7 @@ pub(super) fn decode_parts_in(
         stated_height,
         within,
         told,
+        coarse,
     })
 }
 
@@ -570,6 +574,28 @@ pub(super) struct SamplesOnGrid {
     /// What the codec's own colour had to say; see [`Parts::told`]. Only the `JPXDecode` arm
     /// produces any.
     pub(super) told: Vec<crate::refusal::Told>,
+    /// See [`Parts::coarse`]. Only the `JPXDecode` arm answers so.
+    pub(super) coarse: bool,
+}
+
+/// A bi-level codec's samples, whose data says nothing of opacity, colour or another grid.
+fn of_one_component(
+    raster: super::unpack::Raster,
+    grid: (u32, u32),
+    shortfall: Option<String>,
+) -> SamplesOnGrid {
+    SamplesOnGrid {
+        samples: raster.data,
+        grid,
+        opacity_included: false,
+        stencil_opacity: None,
+        shortfall,
+        mask_in_alpha: false,
+        layout: raster.layout,
+        window: None,
+        told: Vec::new(),
+        coarse: false,
+    }
 }
 
 /// The image's samples as straight-alpha RGBA8, the grid they are on, and whether the
@@ -619,32 +645,12 @@ fn samples_of(
         Some(b"DCTDecode" | b"DCT") => decode_dct(at, source, (width, height), painting, in_flight),
         Some(b"JBIG2Decode") => {
             let (raster, shortfall) = decode_jbig2(at, source, (width, height), painting)?;
-            Ok(SamplesOnGrid {
-                samples: raster.data,
-                grid: (width, height),
-                opacity_included: false,
-                stencil_opacity: None,
-                shortfall,
-                mask_in_alpha: false,
-                layout: raster.layout,
-                window: None,
-                told: Vec::new(),
-            })
+            Ok(of_one_component(raster, (width, height), shortfall))
         }
         Some(b"JPXDecode") => decode_jpx(at, source, (width, height), painting),
         Some(b"CCITTFaxDecode" | b"CCF") => {
             let (raster, shortfall) = decode_ccitt(at, source, (width, height), painting)?;
-            Ok(SamplesOnGrid {
-                samples: raster.data,
-                grid: (width, height),
-                opacity_included: false,
-                stencil_opacity: None,
-                shortfall,
-                mask_in_alpha: false,
-                layout: raster.layout,
-                window: None,
-                told: Vec::new(),
-            })
+            Ok(of_one_component(raster, (width, height), shortfall))
         }
         Some(other) => Err(ImageError::UnsupportedFilter {
             filter: String::from_utf8_lossy(other).into_owned(),
@@ -717,6 +723,7 @@ fn samples_of(
                 layout: raster.layout,
                 window: None,
                 told: Vec::new(),
+                coarse: false,
             })
         }
     }

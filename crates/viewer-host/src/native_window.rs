@@ -688,7 +688,7 @@ impl WindowState {
         settings: crate::Settings,
     ) -> Self {
         Self {
-            viewer: Viewer::new(1, 1, 1.0),
+            viewer: crate::loading::viewer((1, 1)),
             showing: Showing::new(path.to_owned(), bytes, fragment),
             // One document, and the strip hides itself for it — the launch path opens exactly the
             // one document it always has, under exactly the name it always had (ADR 1264).
@@ -2607,6 +2607,11 @@ pub trait NativeWindow {
             self.react(event, &mut queue);
         }
         self.drain(queue);
+        // The opening thread read page one for its first look. No command need follow a launch, nor a
+        // caller of the C interface say that it rests, so the page itself is handed out here.
+        if self.state().viewer.shows_a_first_look() && self.state().turning.is_none() {
+            self.hand_out_the_page_itself();
+        }
         self.say_what_the_opening_refused();
     }
 
@@ -3137,6 +3142,20 @@ pub trait NativeWindow {
                 Topic::Frames,
                 format_args!("no thread to read the next page ahead on: {error}"),
             ),
+        }
+    }
+
+    /// Hands out the read of a page that stands at its first look ([`Viewer::shows_a_first_look`]).
+    fn hand_out_the_page_itself(&mut self) {
+        let window = self.state().extent;
+        let (events, next) = crate::loading::read_again(&mut self.state_mut().viewer, window);
+        self.hand_on(next);
+        let mut queue = VecDeque::new();
+        for event in events {
+            self.react(event, &mut queue);
+        }
+        if !queue.is_empty() {
+            self.drain(queue);
         }
     }
 

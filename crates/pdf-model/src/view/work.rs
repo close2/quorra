@@ -138,6 +138,7 @@ impl ViewState {
             sequences_stopped: _,
             runner: _,
             in_file: _,
+            first_look: _,
         } = self;
         Work {
             edited: (**edited).clone(),

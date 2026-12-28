@@ -1164,6 +1164,24 @@ fn retaining(pages: &[Sheet]) -> Proxies<usize> {
     proxies
 }
 
+/// A page's first look is no picture of the page: none is kept of it, the page itself is wanted once it
+/// is there, and a picture of the page itself held from before stands in for either (ADR 10665).
+#[test]
+fn a_first_look_is_not_retained() {
+    let sheet = page();
+    let itself = alone(&sheet, 1.0);
+    let mut first = itself.clone();
+    for placed in &mut first {
+        placed.of = placed.of.at_first_look(true);
+    }
+    assert_ne!(first[0].of, itself[0].of, "one ink, two pictures");
+    let empty = Proxies::<usize>::new(1);
+    assert!(empty.wanted(&first).is_none());
+    assert!(empty.wanted(&itself).is_some());
+    let held = retaining(std::slice::from_ref(&sheet));
+    assert_eq!(held.placements(&first).len(), 1);
+}
+
 /// **The case `doc/todo/37` said this construction pays for, and it is the strongest one.** A
 /// page turn and a `GoTo` have no base at all — nothing about the outgoing page's pixels is
 /// true of the incoming one at any placement — so before ADR 0443 the window showed the page

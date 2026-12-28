@@ -146,7 +146,7 @@ impl Tree {
             elements: items
                 .iter()
                 .take(MAX_CHILDREN)
-                .filter_map(Object::as_reference)
+                .filter_map(|item| super::leads_to(document, item))
                 .collect(),
             truncated: items.len() > MAX_CHILDREN,
         };
@@ -470,7 +470,7 @@ impl Tree {
                 if !out.insert(at) {
                     break;
                 }
-                let Some(above) = dict.get("P").and_then(Object::as_reference) else {
+                let Some(above) = super::place_named(document, dict, "P") else {
                     break;
                 };
                 at = above;
@@ -542,7 +542,7 @@ impl Tree {
     ) -> Option<ObjectId> {
         let stated = document.get_key(object, "StructParent");
         let key = document.integer(&stated, Site::WholeFile)?;
-        self.parent_tree_entry(document, key)?.as_reference()
+        super::leads_to(document, &self.parent_tree_entry(document, key)?)
     }
 
     /// The elements the sequences of *one content stream* belong to, from its `/StructParents`.
@@ -575,7 +575,7 @@ impl Tree {
             items
                 .iter()
                 .take(MAX_CHILDREN)
-                .filter_map(Object::as_reference),
+                .filter_map(|item| super::leads_to(document, item)),
         );
     }
 
@@ -610,7 +610,7 @@ impl Tree {
         }
         out.truncated |= xobjects.len() > MAX_CHILDREN;
         for (_, value) in xobjects.iter().take(MAX_CHILDREN) {
-            if let Some(id) = value.as_reference()
+            if let Some(id) = super::leads_to(document, value)
                 && !visited.insert(id)
             {
                 continue;

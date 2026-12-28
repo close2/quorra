@@ -38,7 +38,7 @@ mod advances;
 mod codes;
 mod drawing;
 
-pub use drawing::{InstructionsFailed, OutlineRefused};
+pub use drawing::{InstructionsFailed, OutlineRefused, OutlinesPast};
 pub use substitution::UnreachedCode;
 
 /// Each glyph asked for: its outline, `None` for one with nothing to draw, or the evaluator's
@@ -55,8 +55,9 @@ struct OutlineCache {
 /// A glyph's outline is bounded only by its evaluator's budget, and a subroutine fan-out reaches
 /// hundreds of thousands of segments in one glyph, so a cache bounded in entries is not bounded:
 /// a CFF of a few kilobytes whose 65 535 glyphs each fan out held terabytes. Past this figure a
-/// glyph's outline is built, drawn and dropped rather than kept, so the font stays correct and
-/// what it holds stays bounded; the cost is that a glyph past it is built again at its next use.
+/// glyph's outline is built and handed out rather than kept, so the font stays correct and what it
+/// holds stays bounded. The page that shows it keeps it for its own length ([`OutlinesPast`], ADR
+/// 10662), so the cost is that a glyph past the figure is built once a page.
 ///
 /// **Sixty-four mebibytes, which no page of text approaches.** A page of 5 000 distinct glyphs at
 /// a hundred segments each — a dense CJK page — holds about twenty, so the bound keeps every

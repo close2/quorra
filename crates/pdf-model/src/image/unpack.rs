@@ -52,6 +52,8 @@ pub(super) struct Painting<'a> {
     /// place of the whole frame (ADR 6941); `None` on every other route, and wherever the image
     /// is wanted whole. `dispatch::frame_window` says when one is asked.
     pub(super) window: Option<pdf_sandbox::Window>,
+    /// Whether a coarser picture is wanted where the picture itself is slow to come by.
+    pub(super) detail: super::Detail,
 }
 
 /// §11.6.5.2's pre-blending, and what a reader needs to undo it.

@@ -1632,12 +1632,36 @@ fn gather(
             entry.continued_from = Some(predecessor);
         }
     }
+    as_the_page_lists_them(document, page, &mut out);
     Gathering {
         nodes: prune(out, |entry| !entry.items.is_empty() || entry.on_page),
         reached,
         cut,
         missed: counting.missed,
         stated,
+    }
+}
+
+/// Gives each annotation the elements name the reference the page's `/Annots` lists it under,
+/// which is how [`Readback`]'s maps, a click and an edit know it.
+fn as_the_page_lists_them(
+    document: &Document,
+    page: ObjectId,
+    out: &mut [(Option<usize>, Gathered)],
+) {
+    let listed = pdf_model::structure::ListedAnnotations::of(document, page);
+    if listed.is_empty() {
+        return;
+    }
+    for (_, entry) in out {
+        for object in &mut entry.objects {
+            *object = listed.name(*object);
+        }
+        for item in entry.items.iter_mut().chain(&mut entry.own) {
+            if let ContentItem::Object(object) = item {
+                *object = listed.name(*object);
+            }
+        }
     }
 }
 

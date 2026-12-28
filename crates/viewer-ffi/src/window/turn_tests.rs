@@ -10,6 +10,9 @@ use std::fmt::Write as _;
 use viewer_core::{Answer, Command, PageTarget, Query};
 use viewer_host::native_window::NativeWindow as _;
 
+#[path = "../../../../tools/conformance/test-support/levelled_pictures.rs"]
+mod levelled_pictures;
+
 /// Three pages, each a filled square.
 fn document(path: &std::path::Path) {
     let stream = "0 0 20 20 re f";
@@ -184,5 +187,56 @@ fn a_scroll_reads_the_page_it_moves_toward_without_an_idle_loop() {
     shown.sort_unstable();
     shown.dedup();
     assert_eq!(shown, [0, 1, 2], "the scroll came to every page");
+    std::fs::remove_file(&path).ok();
+}
+
+/// A page with a slow JPEG 2000 picture goes up at its first look, and a caller that only ticks the
+/// window has the page itself after it, at the launch and at a turn alike
+/// (`viewer_core::Viewer::takes_a_first_look`, ADR 10665).
+#[test]
+fn a_first_look_is_followed_by_the_page_itself_and_no_word_of_the_caller() {
+    use levelled_pictures::{RGB, file, image, slow, stream};
+    let page = |picture: u32| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 5 0 R \
+             /Resources << /XObject << /Im {picture} 0 R >> >> >>"
+        )
+        .into_bytes()
+    };
+    let picture = || image("/ColorSpace /DeviceRGB", &slow(RGB));
+    let path = std::env::temp_dir().join(format!("quorra-first-look-{}.pdf", std::process::id()));
+    let bytes = file(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        page(6),
+        page(7),
+        stream("", b"q 40 0 0 40 0 0 cm /Im Do Q"),
+        picture(),
+        picture(),
+    ]);
+    std::fs::write(&path, bytes).expect("fixture");
+    let mut window =
+        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(400, 400, 1.0).expect("resize");
+    for page in 0..2 {
+        if page > 0 {
+            window.dispatch(Command::GoTo(PageTarget::Next));
+        }
+        let mut coarse = window.state.viewer.shows_a_first_look();
+        for _ in 0..10_000 {
+            if window.interval().is_none() {
+                break;
+            }
+            window.tick();
+            coarse |= window.state.viewer.shows_a_first_look();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(coarse, "page {page} was first shown coarse");
+        assert!(
+            !window.state.viewer.awaits_a_read() && !window.state.viewer.shows_a_first_look(),
+            "page {page} stands as it is"
+        );
+        assert_eq!(framed(&window), [page]);
+    }
     std::fs::remove_file(&path).ok();
 }

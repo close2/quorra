@@ -1460,6 +1460,7 @@ impl Interpreter<'_> {
     /// given-up reading made and [`Interpreter::restore`] took back would otherwise be lost.
     fn forget_memos(&mut self) {
         drop(std::mem::take(&mut self.fonts));
+        drop(std::mem::take(&mut self.stated_fonts));
         drop(std::mem::take(&mut self.shadings));
         drop(std::mem::take(&mut self.image_masks));
         drop(std::mem::take(&mut self.image_rasters));
@@ -1536,11 +1537,11 @@ impl Interpreter<'_> {
             self.text_cursor = readback.text_cursor;
             self.text_operations = readback.text_operations;
         }
-        self.resident.absorb(run.resident);
+        let outlines_twice = self.resident.absorb(run.resident);
         self.shadings.absorb(run.shadings);
         self.list_budget.absorb(
             run.budget,
-            returned,
+            returned.saturating_add(outlines_twice),
             (
                 self.list.commands_pushed(),
                 self.list.dash_elements_pushed(),

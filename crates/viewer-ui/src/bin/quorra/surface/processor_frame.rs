@@ -406,7 +406,8 @@ impl App {
                 // What a picture of this page is a picture *of*, carried from the request that
                 // asked for it: the document, the page, and the state of the ink it was
                 // interpreted against (ADR 0457).
-                of: crate::stale::Picture::new(request.document, request.page, request.ink),
+                of: crate::stale::Picture::new(request.document, request.page, request.ink)
+                    .at_first_look(request.first_look),
                 list: Arc::clone(&request.list),
                 target: in_the_window(request.target, geometry.origin, edge, (width, height)),
                 depicts: crate::stale::Depicts::Page,

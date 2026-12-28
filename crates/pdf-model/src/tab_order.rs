@@ -380,12 +380,14 @@ fn structure(document: &Document, annots: &[ObjectId], page_id: ObjectId) -> Vec
     // A truncated reading costs nothing here that the clause does not already permit: an
     // annotation the tree does not reach falls through to the array order below, "determined in
     // a manner of the interactive PDF processor's choosing".
+    let listed = crate::structure::ListedAnnotations::of(document, page_id);
     for child in tree.logical_order(document, page_id).items {
         if let Child::Object { object, .. } = child
-            && on_page.contains(&object)
-            && placed.insert(object)
+            && let annotation = listed.name(object)
+            && on_page.contains(&annotation)
+            && placed.insert(annotation)
         {
-            out.push(object);
+            out.push(annotation);
         }
     }
     // "The order for annotations that are not included in the structure tree is determined in a

@@ -615,7 +615,12 @@ impl Viewer {
             mut reports,
             object,
             replaceable,
+            coarse,
         } = read;
+        if coarse {
+            // Said of the page itself, which is read next.
+            reports.clear();
+        }
         let page = open.on_screen.get(index)?.page;
         let own = reports.len();
         {

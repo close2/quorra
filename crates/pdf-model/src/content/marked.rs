@@ -755,7 +755,7 @@ impl Interpreter<'_> {
             let enclosing = crate::structure::enclosing(
                 document,
                 &element,
-                self.structure.element_id(mcid),
+                self.structure.element_id(self.document, mcid),
                 &mut self.enclosing.borrow_mut(),
             );
             if actual_text.is_none() {

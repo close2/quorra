@@ -80,7 +80,7 @@ pub use crate::composite::composite_cmap;
 pub use crate::glyph_names::PERMITTED_ENCODING_NAMES;
 pub use crate::loading::{
     CharacterGlyph, FontError, InstructionsFailed, LoadedFont, MAX_OUTLINE_BYTES, NOTDEF_GLYPH,
-    NamingGap, OutlineRefused, UnreachedCode, to_unicode, without_program,
+    NamingGap, OutlineRefused, OutlinesPast, UnreachedCode, to_unicode, without_program,
 };
 pub use crate::metrics::{
     SuppliedWidths, VerticalDisplacements, descriptor_flags, measured_extent,

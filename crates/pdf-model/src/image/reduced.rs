@@ -297,6 +297,7 @@ pub(super) fn reduced_bilevel(
         stated_height: (kept < down).then_some(down),
         within: None,
         told: Vec::new(),
+        coarse: false,
     })
 }
 

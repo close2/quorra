@@ -147,6 +147,8 @@ impl<P> Proxies<P> {
         pages
             .iter()
             .filter(|placed| placed.depicts == Depicts::Page && Some(placed.of.ink) == newest)
+            // Nor is a first look, which the page itself is about to follow.
+            .filter(|placed| !placed.of.first_look)
             .find(|placed| !self.held.iter().any(|held| held.of == placed.of))
             .cloned()
     }
@@ -170,7 +172,7 @@ impl<P> Proxies<P> {
         for (index, held) in self.held.iter().enumerate() {
             let Some(target) = asked
                 .iter()
-                .find(|placed| placed.of == held.of)
+                .find(|placed| placed.of.of_the_page_itself() == held.of)
                 .map(|placed| placed.target)
             else {
                 continue;

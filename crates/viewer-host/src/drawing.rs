@@ -164,6 +164,11 @@ pub trait DrawRequest: Send + 'static {
     /// Equal for two requests means the same marks; a host that cannot know the viewer's count
     /// counts the lists it was sent of a page instead, which errs only towards a new picture.
     fn ink(&self) -> u64;
+    /// Whether the marks are a first look, which is no picture of the page itself under the same ink
+    /// (`viewer_core::RenderRequest::first_look`). No, where a host takes none.
+    fn first_look(&self) -> bool {
+        false
+    }
 }
 
 impl DrawRequest for RenderRequest {
@@ -185,6 +190,10 @@ impl DrawRequest for RenderRequest {
 
     fn ink(&self) -> u64 {
         self.ink
+    }
+
+    fn first_look(&self) -> bool {
+        self.first_look
     }
 }
 

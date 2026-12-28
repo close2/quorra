@@ -476,7 +476,8 @@ impl Viewer {
     /// because the ink a command changed is never left waiting behind a page nobody has seen; one
     /// dropped for the magnification is handed out ([`Self::settle`]). And a page shown as an older
     /// state of the document had it has its read out or next while one is out (ADR 10181), and is read
-    /// here where none is.
+    /// here where none is, but for a page shown at its first look ([`crate::open::Behind::coarse`]),
+    /// whose read a host always hands out.
     pub(super) fn interpret_arranged(
         open: &mut Open,
         id: DocumentId,
@@ -492,7 +493,8 @@ impl Viewer {
                     || on_screen.behind.is_some()
                     || out.contains(&on_screen.page)
             });
-            let read = on_screen.interpreted.is_some() && on_screen.behind.is_none();
+            let read = on_screen.interpreted.is_some()
+                && on_screen.behind.is_none_or(|behind| behind.coarse);
             if read || left_out {
                 continue;
             }
@@ -531,6 +533,7 @@ impl Viewer {
             };
             let list = Arc::clone(&interpreted.list);
             let ink = on_screen.behind.map_or(current, |behind| behind.ink);
+            let first_look = on_screen.behind.is_some_and(|behind| behind.coarse);
             let target = match TargetSpec::for_page(&list, magnification, budget) {
                 Ok(target) => target,
                 // Named rather than clamped, because a page silently drawn at a scale nobody chose
@@ -578,6 +581,7 @@ impl Viewer {
                 list,
                 target,
                 ink,
+                first_look,
             }));
         }
         self.next_token = token;

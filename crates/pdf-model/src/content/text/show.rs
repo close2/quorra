@@ -663,14 +663,14 @@ impl Interpreter<'_> {
         &mut self,
         show: &mut ShowString<'_>,
         text: &mut TextObject,
-        program: &LoadedFont,
+        program: &std::sync::Arc<LoadedFont>,
         at: &CodeAt,
         glyph_fill_clip: Option<ClipId>,
     ) {
         let (state, paints, painting) = (show.state, show.paints, show.painting);
         let (code, transform, glyph_to_user) = (at.code, at.transform, at.glyph_to_user);
 
-        if let Some(outline) = program.outline(code) {
+        if let Some(outline) = self.outline_of(program, code) {
             let stroked = self.show_program_glyph(
                 &outline,
                 [transform, glyph_to_user],

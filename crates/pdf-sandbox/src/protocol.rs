@@ -85,6 +85,8 @@ const KIND_DCT: u8 = 5;
 /// Request kind: the `DCTDecode` filter; the auxiliary field is Table 13's `/ColorTransform` as
 /// the dictionary states it, eight big-endian bytes, or empty where it states none.
 const KIND_JPEG: u8 = 6;
+/// Request kind: the `JPXDecode` filter one resolution level below what [`KIND_JPX`] is answered.
+const KIND_JPX_COARSER: u8 = 7;
 
 /// Request flag: return palette indices rather than colours. `JPXDecode` only.
 const FLAG_INDICES: u8 = 1 << 0;
@@ -156,6 +158,16 @@ pub enum Request<'a> {
         /// Indices also come back unscaled. Every other sample is stretched to eight bits;
         /// an index stretched to eight bits is a different index.
         indices: bool,
+    },
+    /// The `JPXDecode` filter one resolution level below the one [`Request::Jpx`] is answered at, or
+    /// not at all.
+    ///
+    /// §7.4.9 NOTE 3's "lower-resolution version", for a page shown while the picture itself is still
+    /// being decoded (ADR 10664). Refused where the codestream has no such level, and where it is a
+    /// palettised JP2, whose indices no reduced decode carries: a caller then asks for the picture.
+    JpxCoarser {
+        /// A JP2 file or a bare JPEG 2000 codestream.
+        data: &'a [u8],
     },
     /// The `JPXDecode` filter at the codestream's full resolution, or not at all.
     ///
@@ -896,6 +908,7 @@ pub(crate) fn encode_request_beside(request: &Request<'_>, region: u64, passed: 
             *data,
             [].as_slice(),
         ),
+        Request::JpxCoarser { data } => (KIND_JPX_COARSER, 0, *data, [].as_slice()),
         Request::JpxWhole {
             data,
             indices,
@@ -1069,6 +1082,9 @@ pub(crate) fn typed_request(wire: &Wire) -> Option<Request<'_>> {
         KIND_JPX => Some(Request::Jpx {
             data: &wire.primary,
             indices: wire.flags & FLAG_INDICES != 0,
+        }),
+        KIND_JPX_COARSER => Some(Request::JpxCoarser {
+            data: &wire.primary,
         }),
         KIND_JPX_WHOLE => Some(Request::JpxWhole {
             data: &wire.primary,

@@ -234,6 +234,9 @@ pub struct Picture {
     page: usize,
     /// Which state of that document's ink — see [`viewer_core::RenderRequest::ink`].
     ink: u64,
+    /// Whether it is the page's first look, which the page itself follows under the same ink — see
+    /// [`viewer_core::RenderRequest::first_look`].
+    first_look: bool,
 }
 
 impl Picture {
@@ -244,7 +247,19 @@ impl Picture {
             document,
             page,
             ink,
+            first_look: false,
         }
+    }
+
+    /// The same page's picture, of its first look where `first_look` says so.
+    #[must_use]
+    pub fn at_first_look(self, first_look: bool) -> Self {
+        Self { first_look, ..self }
+    }
+
+    /// The picture of the page itself, whichever of the two this is: what a retained page is kept as.
+    pub(crate) fn of_the_page_itself(self) -> Self {
+        self.at_first_look(false)
     }
 
     /// Which page of the document this is a picture of, zero-based — for the trace, which counts

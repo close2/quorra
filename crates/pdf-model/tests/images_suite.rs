@@ -21,6 +21,8 @@
 mod counting_allocator;
 #[path = "../../../tools/conformance/test-support/hostile_shapes.rs"]
 mod hostile_shapes;
+#[path = "../../../tools/conformance/test-support/levelled_pictures.rs"]
+mod levelled_pictures;
 #[path = "../../../tools/conformance/test-support/written_images.rs"]
 mod written_images;
 
@@ -36,6 +38,7 @@ mod dct_stencil;
 mod decode_ahead;
 mod decode_arrays;
 mod decode_element_types_audit;
+mod first_looks;
 mod hostile_images;
 mod image_coordinates_audit;
 mod image_dictionary_consistency_audit;

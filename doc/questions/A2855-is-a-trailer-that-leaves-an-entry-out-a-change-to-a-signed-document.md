@@ -1,6 +1,6 @@
 Status: complete
 Given: 2026-12-27, in conversation — transcribed by the round
-Owes: report post-signature omitted trailer entries (`/Info`, `/Encrypt`) and removed `/DSS` entries as named remarks in the signature report without ranking or invalidating them (acting round)
+Owes: none
 
 > q2855 agreed
 

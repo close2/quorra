@@ -148,11 +148,12 @@ impl App {
         }
     }
 
-    /// Hands out the read [`Self::land_the_turn`] put off, now that the loop has done one round of its
-    /// other work: a step of a search, a script's timer, a question's deadline, the next document (ADR
-    /// 10192).
+    /// Hands out the read of a page that stands at its first look, or the read [`Self::land_the_turn`] put
+    /// off, now that the loop has done one round of its other work: a step of a search, a script's timer,
+    /// a question's deadline, the next document (ADR 10192).
     pub(crate) fn hand_out_what_was_put_off(&mut self) {
-        if self.turning.is_some() || !self.viewer.puts_off_a_read() {
+        let owed = self.viewer.puts_off_a_read() || self.viewer.shows_a_first_look();
+        if self.turning.is_some() || !owed {
             return;
         }
         let window = self.window_now();
@@ -252,6 +253,12 @@ impl App {
     pub(crate) fn read_ahead(&mut self) {
         self.take_the_read_ahead();
         if self.reading_ahead.is_some() || self.turning.is_some() {
+            return;
+        }
+        // The page in front before the next: launch leaves it at its first look, and no command need
+        // follow (`doc/questions/A2842`).
+        if self.viewer.shows_a_first_look() {
+            self.hand_out_what_was_put_off();
             return;
         }
         let Some(ahead) = self.viewer.read_ahead() else {

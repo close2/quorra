@@ -115,6 +115,7 @@ impl Interpreter<'_> {
         let (state, paints) = painted;
         let mut in_user_space = Path::new();
         in_user_space.extend_transformed(outline, glyph_to_user);
+        self.charge_stroked_glyph(&in_user_space);
         let in_user_space = Arc::new(in_user_space);
         let stroked = Arc::clone(&in_user_space);
         if let Some(PatternPaint::Tiling(tiling)) = &state.stroke_pattern {
