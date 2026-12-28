@@ -176,7 +176,7 @@ impl Host {
                 ),
             );
         }
-        if queue.is_empty() {
+        if queue.is_empty() && self.state.due.is_empty() {
             // A page still being drawn has shown how it stands: that is a picture worth the
             // copy, where a look that found nothing is not (ADR 1825).
             if self.state.drawing.glimpsed() {

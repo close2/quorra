@@ -747,6 +747,28 @@ impl NativeWindow for Host {
         Self::say(self, what);
     }
 
+    fn decide_the_press(&mut self, press: viewer_host::Press) {
+        use viewer_host::Press;
+        match press {
+            Press::Key(key, held) => {
+                self.decide_the_key(key, held, viewer_host::Keyboard::Page);
+            }
+            Press::Pointer(at, action) => {
+                let pointed = viewer_host::annotating::carry_out(self, at, action);
+                if !self.after_the_gesture(pointed) {
+                    self.dispatch(Command::Pointer { at, action });
+                }
+            }
+            Press::Click(at) => self.click_at(at),
+            Press::Measure(at) => self.measure_now(at),
+            Press::Act(act) => {
+                self.window_act(act);
+            }
+            // This window keeps none under a number.
+            Press::Own(_) => {}
+        }
+    }
+
     fn dispatch(&mut self, command: Command) {
         Self::dispatch(self, command);
     }

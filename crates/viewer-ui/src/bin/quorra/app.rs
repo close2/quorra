@@ -956,6 +956,10 @@ pub(crate) struct App {
     /// The commands that came behind a turn whose read is out — a second turn, and every command
     /// after it — handed on in order once the read is in (ADR 2344).
     pub(crate) behind_the_turn: std::collections::VecDeque<viewer_host::in_order::Behind>,
+    /// The presses among them that are this window's own, until each is decided or given up (ADR 10734).
+    pub(crate) presses: crate::typing::Keeping,
+    /// The page a free text rectangle's first corner was put down on, while the rest is drawn.
+    pub(crate) drawn_on: Option<viewer_host::in_order::Given>,
     /// Whether page one has been put up as it is read, which the launch timeline marks once.
     pub(crate) read_shown: bool,
     /// What the title says about a document still opening past `WARN`, or nothing.
@@ -1234,6 +1238,8 @@ impl App {
             keyboard: crate::typing::Keyboard::default(),
             reading_ahead: None,
             behind_the_turn: std::collections::VecDeque::new(),
+            presses: crate::typing::Keeping::default(),
+            drawn_on: None,
             read_shown: false,
             loading: None,
             instancing,

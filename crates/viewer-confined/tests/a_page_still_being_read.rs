@@ -22,7 +22,8 @@ use std::time::Duration;
 use pdf_model::view::Entered;
 use viewer_confined::{Ahead, Canceller, Confined, ConfinedError, Reply, Resuming};
 use viewer_core::{
-    Command, DocumentId, Edit, Event, Find, FindDirection, PageTarget, PointerAction, Query, Zoom,
+    Command, DocumentId, Edit, Event, Find, FindDirection, PageTarget, PointerAction, Query,
+    Selection, Zoom,
 };
 
 #[path = "support/three_pages.rs"]
@@ -30,7 +31,7 @@ mod three_pages;
 #[path = "support/worker_process.rs"]
 mod worker_process;
 
-use three_pages::three_pages;
+use three_pages::{Takes, pages_taking, three_pages};
 use worker_process::{kill, the_worker};
 
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -55,6 +56,11 @@ fn open(id: DocumentId, bytes: Vec<u8>) -> Command {
 /// Runs `scenario` on a viewer with the document open at page one, and fails the test where a call in it
 /// waits for a page without end.
 fn within(endless: bool, scenario: impl FnOnce(&mut Confined, &Canceller) + Send + 'static) {
+    on(three_pages(endless), scenario);
+}
+
+/// [`within`], on `document`.
+fn on(document: Vec<u8>, scenario: impl FnOnce(&mut Confined, &Canceller) + Send + 'static) {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let canceller = Canceller::new();
     let watched = canceller.clone();
@@ -68,7 +74,7 @@ fn within(endless: bool, scenario: impl FnOnce(&mut Confined, &Canceller) + Send
                 height: 800,
                 scale: 1.0,
             },
-            open(DOCUMENT, three_pages(endless)),
+            open(DOCUMENT, document),
         ] {
             confined.handle(&command).expect("the command crosses");
         }
@@ -338,5 +344,91 @@ fn a_document_left_while_its_page_is_read_holds_up_no_other() {
         confined.read_to_the_end().expect("nothing is left to read");
         assert!(!confined.is_reading());
         assert_eq!(page(confined), 1, "the other is in front as it was left");
+    });
+}
+
+/// **Nothing behind a second turn reads the page turned to in its own answer** (review 3453's C02): a
+/// pointer's move in the exchange of two turns is answered beside page three, which never ends, as the
+/// turns were beside page two.
+#[test]
+fn what_follows_a_second_turn_waits_for_no_page_either() {
+    on(
+        pages_taking(Takes::ForEver, Takes::ForEver),
+        |confined, _| {
+            let moved = Command::Pointer {
+                at: (100.0, 100.0),
+                action: PointerAction::Moved,
+            };
+            confined
+                .handle_all_beside(&[NEXT, NEXT, moved])
+                .expect("the commands cross");
+            assert!(confined.is_reading(), "page three has no end");
+            assert_eq!(page(confined), 2);
+        },
+    );
+}
+
+/// What a copy puts on the clipboard.
+fn copied(confined: &mut Confined) -> Option<String> {
+    beside(confined, &Command::Copy)
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Copied { page_order, .. } => Some(page_order),
+            _ => None,
+        })
+}
+
+/// **Everything selected on a page that is still being read is selected when it is there** (review
+/// 3453's C03), and not where the view has left the page meanwhile, or the selection was ended.
+#[test]
+fn select_all_on_a_page_being_read_is_made_when_the_page_is_there() {
+    const ALL: Command = Command::Select(Selection::All);
+    for (then, selected) in [
+        (None, true),
+        (Some(Command::Select(Selection::None)), false),
+        (Some(NEXT), false),
+    ] {
+        on(
+            pages_taking(Takes::Long, Takes::NoTime),
+            move |confined, _| {
+                beside(confined, &NEXT);
+                assert!(confined.is_reading(), "page two takes its time");
+                beside(confined, &ALL);
+                assert!(confined.is_reading(), "control: it still does");
+                let left = matches!(then, Some(Command::GoTo(_)));
+                if let Some(then) = then {
+                    beside(confined, &then);
+                }
+                confined.read_to_the_end().expect("the page is read");
+                if left {
+                    beside(confined, &PREVIOUS);
+                    confined.read_to_the_end().expect("page two is read");
+                }
+                assert_eq!(page(confined), 1);
+                let text = copied(confined).unwrap_or_default();
+                assert_eq!(text.contains("beta"), selected, "{text:?}");
+            },
+        );
+    }
+}
+
+/// **A document opened in place of the one whose page is being read waits for none of it** (review
+/// 3453's C07): it stands under the same identifier and at a page of the same index.
+#[test]
+fn a_document_in_place_of_another_does_not_wait_for_its_page() {
+    within(true, |confined, _| {
+        beside(confined, &NEXT);
+        assert!(confined.is_reading());
+        beside(
+            confined,
+            &Command::Open {
+                id: DOCUMENT,
+                bytes: three_pages(false).into(),
+                password: None,
+                fragment: Some("page=2".to_owned()),
+            },
+        );
+        confined.read_to_the_end().expect("its own page is read");
+        assert_eq!((page(confined), shown(confined)), (1, vec![1]));
     });
 }

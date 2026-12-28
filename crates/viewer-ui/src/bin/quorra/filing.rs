@@ -83,6 +83,11 @@ impl App {
         self.redraw();
     }
 
+    /// Whether a line is up that takes what is typed: [`Self::typed_line_key`]'s.
+    pub(crate) fn typed_line_is_up(&self) -> bool {
+        self.opener.shown || self.filing.files.is_some()
+    }
+
     /// A key press for whichever typed line is open, Ctrl + O's or one of the file chords',
     /// and `false` where neither is.
     pub(crate) fn typed_line_key(&mut self, key: &Key<&str>) -> bool {

@@ -347,6 +347,7 @@ impl Viewer {
         self.next_out = serial.wrapping_add(1);
         self.out = Some(Out {
             document: read_out.id,
+            of: Arc::clone(&read_out.document),
             pages: std::iter::once(read_out.page)
                 .chain(read_out.more.iter().map(|&(page, _)| page))
                 .collect(),
@@ -367,11 +368,12 @@ impl Viewer {
         self.out.as_ref().is_some_and(|out| {
             self.focused == Some(out.document)
                 && self.focused().is_some_and(|open| {
-                    out.pages.iter().any(|&page| {
-                        open.on(page).is_some_and(|on_screen| {
-                            on_screen.interpreted.is_none() || on_screen.behind.is_some()
+                    out.is_of(out.document, open)
+                        && out.pages.iter().any(|&page| {
+                            open.on(page).is_some_and(|on_screen| {
+                                on_screen.interpreted.is_none() || on_screen.behind.is_some()
+                            })
                         })
-                    })
                 })
         })
     }
@@ -561,8 +563,12 @@ impl Viewer {
         if !self.awaits_a_read() || self.awaits_a_first_read() {
             return false;
         }
+        let Some(of) = self.focused().map(|open| Arc::clone(&open.document)) else {
+            return false;
+        };
         self.out = Some(Out {
             document,
+            of,
             pages: Vec::new(),
             serial: self.next_out,
             put_off: true,
@@ -679,11 +685,12 @@ impl Viewer {
     /// front, whose end hands the one in front no read of its own until then.
     #[must_use]
     pub fn view_moves_beside_the_read(&self) -> bool {
-        self.out
-            .as_ref()
-            .is_none_or(|out| self.focused == Some(out.document))
-            && self.focused().is_none_or(|open| {
-                open.pending_views.is_empty() && open.pending_selection.is_none()
+        self.focused()
+            .is_none_or(|open| open.pending_views.is_empty() && open.pending_selection.is_none())
+            && self.out.as_ref().is_none_or(|out| {
+                self.focused
+                    .zip(self.focused())
+                    .is_some_and(|(id, open)| out.is_of(id, open))
             })
     }
 }
@@ -817,7 +824,9 @@ pub struct ReadOut {
 /// The pages a [`ReadOut`] is reading, as the viewer remembers them until the read comes back.
 #[derive(Debug, Clone)]
 pub(super) struct Out {
-    pub(super) document: DocumentId,
+    document: DocumentId,
+    /// The document itself: another may stand under the same identifier before the read has ended.
+    of: Arc<pdf_syntax::Document>,
     pub(super) pages: Vec<usize>,
     serial: u64,
     /// Whether no read is running: the host does other work first ([`Viewer::put_off_the_read`]).
@@ -827,20 +836,26 @@ pub(super) struct Out {
 }
 
 impl Out {
-    /// Whether `page` of `document` is being read.
-    pub(super) fn reads(&self, document: DocumentId, page: usize) -> bool {
-        !self.put_off && self.document == document && self.pages.contains(&page)
+    /// Whether it reads the document `id` names, which is `open` now.
+    pub(super) fn is_of(&self, id: DocumentId, open: &Open) -> bool {
+        self.document == id && Arc::ptr_eq(&self.of, &open.document)
+    }
+
+    /// Whether `page` of `open`, which `id` names, is being read.
+    pub(super) fn reads(&self, id: DocumentId, open: &Open, page: usize) -> bool {
+        !self.put_off && self.is_of(id, open) && self.pages.contains(&page)
     }
 
     /// The read of `pages` that runs under `under`, which `stop` stops.
     pub(super) fn of(
-        document: DocumentId,
+        (document, of): (DocumentId, Arc<pdf_syntax::Document>),
         pages: Vec<usize>,
         under: ReadUnder,
         stop: Speculation,
     ) -> Self {
         Self {
             document,
+            of,
             pages,
             serial: under.serial,
             put_off: false,

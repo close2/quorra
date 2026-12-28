@@ -36,6 +36,9 @@ impl Host {
                 self.choose_a_file_to_attach(files == Files::AttachToPage);
             }
             Files::Detach => {
+                if self.keep_for_its_document(viewer_host::WindowAct::Files(files)) {
+                    return;
+                }
                 let names = OpenedOver::now(self, |host| attaching::detachable(&host.state.viewer));
                 match names.known() {
                     None => self.say(NOT_ANSWERED_YET),
@@ -96,7 +99,7 @@ impl Host {
                     .take(host, attaching::OFFERED_BY_ANOTHER)
                     .is_some()
                 {
-                    host.dispatch(attaching::detach(&name));
+                    host.dispatch_to_the_shown(attaching::detach(&name));
                 }
             });
         });
@@ -105,7 +108,13 @@ impl Host {
     /// One pointer event at `at`, in device pixels, offered to the gesture first: answers whether
     /// the gesture took it.
     pub(super) fn annotating_pointer(&mut self, at: (f32, f32), action: PointerAction) -> bool {
-        match annotating::pointed(self, at, action) {
+        let pointed = annotating::pointed(self, at, action);
+        self.after_the_gesture(pointed)
+    }
+
+    /// What the gesture made of an event of the pointer, shown; whether it took it.
+    pub(super) fn after_the_gesture(&mut self, pointed: Pointed) -> bool {
+        match pointed {
             Pointed::Page => return false,
             Pointed::Taken => {}
             Pointed::Arranged => self.refresh_chrome(),
@@ -132,7 +141,7 @@ impl Host {
                 if let Some(annotation) =
                     annotation.clone().take(host, annotating::TYPED_FOR_ANOTHER)
                 {
-                    host.dispatch(annotating::set_free_text(annotation, &typed));
+                    host.dispatch_to_the_shown(annotating::set_free_text(annotation, &typed));
                 }
             });
         });

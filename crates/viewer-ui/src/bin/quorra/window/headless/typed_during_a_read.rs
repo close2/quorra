@@ -110,9 +110,64 @@ fn a_key_behind_what_an_edit_waits_for_has_it_done_first() {
     assert!(!app.may_close(Closing::Window), "and a close asks");
     app.question_answered(false);
     type_in(&mut app, "y");
-    assert!(app.turning.is_none() && app.behind_the_turn.is_empty());
+    assert!(
+        app.turning.is_some(),
+        "the window did not stand still for it"
+    );
+    rest(&mut app);
     let value = value_of(&app, "a").expect("the field has a text value");
     assert!(value.contains('x') && value.contains('y'), "{value}");
+}
+
+/// **What a person types behind a click on a field is all in the field once its page is there** (ADR
+/// 10734): the click waits for the read, the letters wait behind the click with the text they write, and
+/// the window stands still for none of them.
+#[test]
+fn a_click_on_a_field_and_the_word_after_it_wait_together() {
+    let mut app = column(
+        "click-and-word.pdf",
+        &format!("<< {TEXT} /T (a) /Rect [20 20 220 50] >>"),
+    );
+    uncover(&mut app);
+    a_click_waits(&mut app);
+    press(&mut app, 120.0, 35.0);
+    type_in(&mut app, "save");
+    assert!(app.turning.is_some(), "the read is still out");
+    assert_eq!(value_of(&app, "a").as_deref(), Some(""));
+    assert!(!app.may_close(Closing::Window), "and a close asks");
+    app.question_answered(false);
+    rest(&mut app);
+    assert_eq!(value_of(&app, "a").as_deref(), Some("save"));
+}
+
+/// **A press that waits too long is said not to have been done, and never is** (ADR 10734). The letters
+/// after it were for the field it was on, and are no commands of the page's.
+#[test]
+fn a_click_on_a_field_that_waits_too_long_is_given_up_with_the_word_after_it() {
+    let mut app = column(
+        "click-given-up.pdf",
+        &format!("<< {TEXT} /T (a) /Rect [20 20 220 50] >>"),
+    );
+    uncover(&mut app);
+    a_click_waits(&mut app);
+    press(&mut app, 120.0, 35.0);
+    type_in(&mut app, "a");
+    let due = app.give_up_the_presses().expect("the loop wakes for it");
+    assert!(due > std::time::Instant::now());
+    assert_eq!(
+        app.behind_the_turn.len(),
+        4,
+        "the click's two ends and the letter"
+    );
+    std::thread::sleep(viewer_host::in_order::KEPT_FOR);
+    assert_eq!(app.give_up_the_presses(), None);
+    assert_eq!(app.behind_the_turn.len(), 1, "the command still waits");
+    assert!(app.turning.is_some(), "and the read is still out");
+    type_in(&mut app, "e");
+    assert!(!app.arranging.is_arranging(), "`e` was for the field");
+    rest(&mut app);
+    assert!(app.typing.is_none());
+    assert_eq!(value_of(&app, "a").as_deref(), Some(""));
 }
 
 /// Something that waits behind the read and may change the document: a click where nothing is.
@@ -146,7 +201,7 @@ fn a_letter_for_a_field_that_a_turn_took_away_is_no_command() {
     uncover(&mut app);
     app.dispatch(Command::GoTo(PageTarget::Last));
     press(&mut app, 120.0, 35.0);
-    assert!(app.turning.is_none() && app.behind_the_turn.is_empty());
+    rest(&mut app);
     assert!(app.typing.is_none(), "no field stands there now");
     assert_eq!(app.keyboard, Keyboard::Astray);
     type_in(&mut app, "e");
@@ -226,7 +281,9 @@ fn two_clicks_on_a_box_behind_what_waits_leave_it_as_it_was() {
         )
     };
     press(&mut app, 40.0, 40.0);
-    assert!(on(&app), "the first click turns it on, at once");
+    assert!(!on(&app), "the window did not stand still for it");
+    rest(&mut app);
+    assert!(on(&app), "the first click turns it on");
     uncover_again(&mut app);
     a_click_waits(&mut app);
     press(&mut app, 40.0, 40.0);
@@ -373,7 +430,7 @@ fn a_rectangle_drawn_while_something_waits_is_typed_into() {
         let drawing = app.drawing.expect("the rectangle is being drawn");
         app.draw_free_text(drawing, element);
     }
-    assert!(app.behind_the_turn.is_empty(), "what waited is done");
+    rest(&mut app);
     assert!(app.typing.is_some(), "and the rectangle has the keyboard");
 }
 

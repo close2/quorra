@@ -76,14 +76,26 @@ impl Host {
         // no toolkit button stands over one to take them (ADR 1357). A key a placed control had
         // the keyboard for never arrives: `MainWindow::keyPressEvent` keeps Enter from one.
         let page = viewer_host::Keyboard::Page;
-        if let Some(gone) = self.ready_for_the_key(stated, held, page) {
-            self.act_on(gone);
-            return;
+        if !self.keep_the_key(stated, held, page) {
+            self.decide_the_key(stated, held);
         }
+    }
+
+    /// What `key`, which reached the page, comes to as the viewer stands, done.
+    pub(super) fn decide_the_key(
+        &mut self,
+        stated: viewer_host::Key,
+        held: viewer_host::Modifiers,
+    ) {
+        let page = viewer_host::Keyboard::Page;
         let mode = viewer_host::Mode::of(&self.state.presenting);
         let waiting = self.waiting();
         let decided = viewer_host::decide(&self.state.viewer, stated, held, mode, waiting, page);
-        self.act_on(decided);
+        if matches!(decided, viewer_host::Decided::NotYet) {
+            self.keep_the_undecided(stated, held);
+        } else {
+            self.act_on(decided);
+        }
     }
 
     /// What a key or a menu entry decided, done.
@@ -188,7 +200,7 @@ impl Host {
     /// one hand-written `unsafe` token. So showing a find bar, a panel or a card of notices is a
     /// [`QtUpdate`](crate::bridge::ffi::QtUpdate) field the window reads back — the shape `window`
     /// has had since ADR 0470 and `clipboard` since ADR 0519.
-    fn window_act(&mut self, act: viewer_host::WindowAct) {
+    pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // Qt places widgets in logical pixels and `Command::Scroll` speaks device ones, which
             // is why the table states a distance rather than building the message itself.

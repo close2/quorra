@@ -85,6 +85,17 @@ pub(super) fn something_waits(window: &mut Window, dy: f32) {
     assert_eq!(window.state.behind_the_turn.len(), 1, "and this waits");
 }
 
+impl Window {
+    /// Every read that something waits behind has ended and is taken in, as the caller's ticks do it.
+    pub(super) fn reads_end(&mut self) {
+        while self.state.turning.is_some() && !self.state.behind_the_turn.is_empty() {
+            let mut queue = std::collections::VecDeque::new();
+            self.land_the_turn(&mut queue);
+            self.drain(queue);
+        }
+    }
+}
+
 /// Which fields the caller is told are waiting for a change of theirs.
 fn marked(window: &Window) -> Vec<bool> {
     let form = window.form().expect("a form is open");
@@ -106,25 +117,81 @@ fn is_on(window: &Window) -> bool {
 }
 
 #[test]
-fn a_box_is_turned_after_what_waits_and_at_once() {
+fn a_box_is_turned_after_what_waits() {
     let mut window = window("box");
     something_waits(&mut window, 20.0);
     window.toggle_field(3, 0, true).expect("the box is there");
+    assert!(!is_on(&window), "the window did not stand still for it");
+    assert_eq!(marked(&window), [true, false], "and says that it waits");
+    window.reads_end();
     assert!(window.state.behind_the_turn.is_empty());
     assert!(is_on(&window), "the caller's control and the field agree");
 }
 
 #[test]
 fn two_keys_on_a_box_leave_it_as_it_was() {
-    let mut window = window("keys");
+    let mut once = window("keys");
     let space = |window: &mut Window| {
         window.press(Key::Space, Modifiers::default());
     };
+    something_waits(&mut once, 20.0);
+    space(&mut once);
+    assert!(once.state.turning.is_some(), "the read is still out");
+    once.reads_end();
+    assert!(is_on(&once), "the first turns it on");
+    let mut twice = window("keys-twice");
+    something_waits(&mut twice, 20.0);
+    space(&mut twice);
+    space(&mut twice);
+    twice.reads_end();
+    assert!(!is_on(&twice), "and the second, behind the same read, off");
+}
+
+/// **A press never holds the window, and is done or said not to have been, never both** (ADR 10734): the
+/// read stays out, the window goes on, and after [`viewer_host::in_order::KEPT_FOR`] what was pressed is
+/// given up with the page named. The page that comes then finds nothing to do.
+#[test]
+fn a_press_that_waits_too_long_is_given_up_and_never_done() {
+    let mut window = window("given-up");
     something_waits(&mut window, 20.0);
-    space(&mut window);
-    assert!(is_on(&window), "the first turns it on");
-    space(&mut window);
-    assert!(!is_on(&window), "and the second off");
+    let pressed = std::time::Instant::now();
+    window.press(Key::Space, Modifiers::default());
+    window.press(Key::S, Modifiers::default());
+    assert_eq!(window.status(), viewer_host::in_order::KEYBOARD_NOT_SETTLED);
+    let page = window.state.turning.as_ref().expect("a read is out").page();
+    let said = viewer_host::in_order::given_up(Some(page));
+    window.give_up_the_presses();
+    assert_ne!(window.status(), said, "not before its time");
+    assert_eq!(window.state.behind_the_turn.len(), 2);
+    assert!(pressed.elapsed() < viewer_host::in_order::KEPT_FOR);
+    std::thread::sleep(viewer_host::in_order::KEPT_FOR);
+    window.give_up_the_presses();
+    assert_eq!(window.status(), said);
+    assert!(window.state.turning.is_some(), "and the read goes on");
+    window.reads_end();
+    back_on_page_one(&mut window);
+    assert!(!is_on(&window), "what was said not to be done is not done");
+    window.press(Key::Space, Modifiers::default());
+    assert!(is_on(&window), "the control: pressed again it is");
+}
+
+/// A click on the caller's control over a box is a press as well.
+#[test]
+fn a_box_clicked_that_waits_too_long_is_given_up() {
+    let mut window = window("click-given-up");
+    something_waits(&mut window, 20.0);
+    window.toggle_field(3, 0, true).expect("the box is there");
+    let _ = window.take_owed();
+    std::thread::sleep(viewer_host::in_order::KEPT_FOR);
+    window.give_up_the_presses();
+    assert_eq!(marked(&window), [false, false], "it waits no more");
+    let owed = window.take_owed();
+    assert!(
+        (0..owed.len()).any(|at| owed.kind(at) == Some(super::OwedKind::Controls)),
+        "the caller's tick is read again, and is off"
+    );
+    window.reads_end();
+    assert!(!is_on(&window));
 }
 
 /// The page turned first takes the box away from under the key, which then turns nothing and scrolls
@@ -135,7 +202,7 @@ fn a_key_on_a_box_that_a_turn_takes_away_is_said() {
     something_waits(&mut window, 20.0);
     window.dispatch(Command::GoTo(PageTarget::Last));
     window.press(Key::Space, Modifiers::default());
-    assert!(window.state.behind_the_turn.is_empty());
+    window.reads_end();
     assert!(
         window
             .status()
@@ -180,7 +247,7 @@ fn a_click_on_a_control_that_a_turn_takes_away_is_said() {
     window
         .toggle_field(3, 0, true)
         .expect("the box is shown yet");
-    assert!(window.state.behind_the_turn.is_empty());
+    window.reads_end();
     assert!(is_said(&window), "{}", window.status());
     back_on_page_one(&mut window);
     assert!(!is_on(&window), "and the box is as it was");
@@ -206,7 +273,7 @@ fn a_click_that_waits_is_asked_about_when_its_turn_comes() {
         let waiting = viewer_host::in_order::Behind::new(command, &window.state.viewer, front);
         window.state.behind_the_turn.push_back(waiting);
     }
-    window.catch_up();
+    window.reads_end();
     assert!(is_said(&window), "{}", window.status());
     back_on_page_one(&mut window);
     assert!(!is_on(&window));
@@ -240,11 +307,11 @@ fn a_control_of_the_tab_that_was_left_changes_neither_document() {
         .expect("shown");
     assert!(is_said(&window), "{}", window.status());
     window.toggle_field(3, 0, true).expect("shown");
-    window.catch_up();
+    window.reads_end();
     assert!(!window.state.waits_for_its_document());
     assert_eq!((text(&window).as_str(), is_on(&window)), ("old", false));
     window.choose_document(0).expect("and the first again");
-    window.catch_up();
+    window.reads_end();
     assert_eq!((text(&window).as_str(), is_on(&window)), ("old", false));
 }
 
@@ -268,7 +335,7 @@ fn a_field_whose_change_waits_says_so() {
     window.set_field_text("t", "s".to_owned()).expect("shown");
     assert_eq!(marked(&window), [false, true]);
     assert_eq!(told(&mut window), None, "nothing to read yet");
-    window.catch_up();
+    window.reads_end();
     assert_eq!(marked(&window), [false, false]);
     assert_eq!(
         told(&mut window),
@@ -376,13 +443,13 @@ fn files_that_wait_for_a_second_read_go_to_the_tabs_they_were_given_for() {
         "the control: the files are among them"
     );
 
-    window.catch_up();
+    window.reads_end();
     assert!(!is_said(&window), "{}", window.status());
     assert_eq!(attached(&window), 1, "the copy has its own");
     window
         .choose_document(0)
         .expect("the first is brought back");
-    window.catch_up();
+    window.reads_end();
     assert_eq!(attached(&window), 1, "and the first its own");
 }
 
@@ -413,7 +480,7 @@ fn a_tab_chosen_after_an_open_that_waits_is_the_one_in_front() {
         window.later_open_the_next();
         window.tick();
         window.choose_document(1).expect("the second is chosen");
-        window.catch_up();
+        window.reads_end();
         std::fs::remove_file(third).expect("the third is removed");
         assert_eq!(window.state.documents.len(), 3, "the control: it opened");
         assert_eq!(fronts(&window), [second, second], "behind: {behind}");
@@ -439,7 +506,7 @@ fn an_open_after_a_tab_chosen_that_waits_leaves_one_front() {
             .wait(viewer_host::Named::file(third.clone()), behind);
         window.later_open_the_next();
         window.tick();
-        window.catch_up();
+        window.reads_end();
         std::fs::remove_file(third).expect("the third is removed");
         assert_eq!(window.state.documents.len(), 3, "the control: it opened");
         let expected = if behind {
@@ -476,7 +543,7 @@ fn a_file_opened_in_the_tab_behind_changes_nothing_of_the_front() {
         Some(viewer_core::RestrictionLevel::Warn),
     );
     window.state.restrictions.depart(departures);
-    window.catch_up();
+    window.reads_end();
     assert_eq!(fronts(&window), [second, second]);
     let showing = &window.state.showing;
     assert_eq!(showing.layout, PageLayout::TwoColumnLeft);
@@ -498,11 +565,11 @@ fn a_tab_chosen_after_a_print_that_waits_comes_to_the_front_after_the_job() {
     let _ = window.press(Key::P, Modifiers::CTRL);
     assert_eq!(window.state.printing, None, "the control: it waits");
     window.choose_document(1).expect("the second is chosen");
-    window.catch_up();
+    window.reads_end();
     assert_eq!(window.state.printing, first);
     assert_eq!(fronts(&window), [first, first]);
     window.print_finish().expect("the job is over");
-    window.catch_up();
+    window.reads_end();
     assert_eq!(fronts(&window), [second, second]);
 }
 

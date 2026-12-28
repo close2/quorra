@@ -348,7 +348,7 @@ fn answer_every_frame(
                         protocol::FRAME_READ_AHEAD => match protocol::decode_not_ahead(&payload) {
                             Ok(pages) => {
                                 viewer.read_nothing_ahead_of(&pages);
-                                let stands = turning.ahead.rested(&mut viewer);
+                                let stands = turning.rested(&mut viewer);
                                 (
                                     protocol::FRAME_READ_AHEAD,
                                     protocol::encode_ahead_state(stands),
@@ -369,7 +369,7 @@ fn answer_every_frame(
                                     (kind, payload, descriptors),
                                 )
                             });
-                            turning.ahead.scrolled(&mut viewer);
+                            turning.scrolled(&mut viewer);
                             answered
                         }
                     }
@@ -1460,11 +1460,16 @@ mod tests {
 
     /// A document of two pages, the second of many marks — more than a read hands over in one
     /// part — so that a turn to it is drawn while it is read.
-    fn a_turn_to_many_marks() -> Vec<u8> {
+    pub(super) fn a_turn_to_many_marks() -> Vec<u8> {
+        a_turn_to(120)
+    }
+
+    /// Two pages, the second of a hundred marks for each two units of `height`.
+    fn a_turn_to(height: u32) -> Vec<u8> {
         use std::fmt::Write as _;
 
         let mut marks = String::new();
-        for y in (0..120_u32).step_by(2) {
+        for y in (0..height).step_by(2) {
             for x in (0..200_u32).step_by(2) {
                 // Writing to a `String` cannot fail.
                 let _ = writeln!(marks, "{x} {y} 0.5 0.5 re f");
@@ -1514,11 +1519,9 @@ mod tests {
         a_turn_to_page_two(true, Until::Now);
     }
 
-    /// Turns to page two, read ahead or not, and judges what comes of it against the page read and
-    /// drawn whole: with the read made inside the turn, or beside it and waited for after.
-    fn a_turn_to_page_two(read_ahead: bool, until: Until) {
-        use pdf_render::Rasterizer as _;
-        use viewer_core::{Command, DocumentId, Event, PageTarget, Rendered, Viewer};
+    /// A viewer with page one of `document` drawn, in a window of 300 by 300.
+    pub(super) fn showing_page_one(document: Vec<u8>) -> (viewer_core::Viewer, super::Turning) {
+        use viewer_core::{Command, DocumentId, Viewer};
 
         let mut viewer = Viewer::new(0, 0, 1.0);
         let mut turning = super::Turning::default();
@@ -1530,22 +1533,100 @@ mod tests {
             },
             Command::Open {
                 id: DocumentId(1),
-                bytes: a_turn_to_many_marks().into(),
+                bytes: document.into(),
                 password: None,
                 fragment: None,
             },
         ] {
             turning.told(&command);
-            let mut owed: Vec<Event> = viewer.handle(command).collect();
-            while let Some(event) = owed.pop() {
-                if let Event::NeedsRender(request) = event {
-                    owed.extend(viewer.handle(Command::RenderReady {
-                        token: request.token,
-                        rendered: Rendered::Presented,
-                    }));
-                }
+            let events = viewer.handle(command).collect();
+            presented(&mut viewer, events);
+        }
+        (viewer, turning)
+    }
+
+    /// Answers every page `events` asks for, and those the answers ask for, as drawn.
+    pub(super) fn presented(viewer: &mut viewer_core::Viewer, mut events: Vec<viewer_core::Event>) {
+        use viewer_core::{Command, Event, Rendered};
+
+        while let Some(event) = events.pop() {
+            if let Event::NeedsRender(request) = event {
+                events.extend(viewer.handle(Command::RenderReady {
+                    token: request.token,
+                    rendered: Rendered::Presented,
+                }));
             }
         }
+    }
+
+    /// The variable the child process of the test below is told by.
+    #[cfg(target_os = "linux")]
+    const LOWERED_FOR_A_TURN: &str = "VIEWER_CONFINED_TEST_LOWERED_FOR_A_TURN";
+
+    /// **A turn whose page this process is refused a thread for has the page in its answer** (ADR
+    /// 10620): it is read here, and nothing waits for a read nobody makes. In a child process, as the
+    /// preparation's refusal is.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_turn_refused_its_thread_reads_the_page_in_its_answer() {
+        if std::env::var_os(LOWERED_FOR_A_TURN).is_some() {
+            a_turn_without_a_thread();
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "worker::tests::a_turn_refused_its_thread_reads_the_page_in_its_answer",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env(LOWERED_FOR_A_TURN, "1")
+            .status()
+            .expect("the child runs");
+        assert!(
+            status.success(),
+            "the child under a lowered RLIMIT_AS: {status}"
+        );
+    }
+
+    /// The child's half.
+    #[cfg(target_os = "linux")]
+    fn a_turn_without_a_thread() {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        use viewer_core::{Command, Event, PageTarget};
+
+        let (mut viewer, mut turning) = showing_page_one(a_turn_to(2));
+        let rasterizer = render_cpu::CpuRasterizer::new();
+        let before = getrlimit(Resource::As);
+        let in_use = confined_transport::ceiling::address_space_in_use();
+        // A mebibyte: room to read a page of a few marks, and none for a 2 MiB stack.
+        setrlimit(
+            Resource::As,
+            Rlimit {
+                current: Some(in_use.saturating_add(1 << 20)),
+                maximum: before.maximum,
+            },
+        )
+        .expect("the soft limit lowered");
+        let turn = Command::GoTo(PageTarget::Next);
+        let events = turning.carry_out(&mut viewer, &rasterizer, turn, Until::Now);
+        setrlimit(Resource::As, before).expect("the soft limit restored");
+        assert!(!turning.is_waited_for(&viewer), "nothing reads it");
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::NeedsRender(request) if request.page == 1)),
+            "{events:?}"
+        );
+    }
+
+    /// Turns to page two, read ahead or not, and judges what comes of it against the page read and
+    /// drawn whole: with the read made inside the turn, or beside it and waited for after.
+    fn a_turn_to_page_two(read_ahead: bool, until: Until) {
+        use pdf_render::Rasterizer as _;
+        use viewer_core::{Command, Event, PageTarget};
+
+        let (mut viewer, mut turning) = showing_page_one(a_turn_to_many_marks());
         if read_ahead {
             let ahead = viewer.read_ahead().expect("page two");
             turning.ahead.thread = Some(std::thread::spawn(move || {

@@ -148,31 +148,6 @@ impl App {
         }
     }
 
-    /// Carries out whatever waits that an edit would wait behind, by taking in the reads that hold it
-    /// up here and now ([`viewer_host::loading::holds_an_edit_up`]).
-    ///
-    /// **This window keeps no text of its own**: a key or a choice is made into an edit out of the
-    /// value the viewer answers with (ADR 0197), so an edit made while another waits would be made out
-    /// of the value before it and undo it (ADR 10181). It costs a person who followed a link or
-    /// clicked behind a turn, and then types, the rest of the reads: the window stands still for as
-    /// long as they take. An edit behind a turn or a scroll waits for nothing and never comes here.
-    pub(crate) fn catch_up_before_an_edit(&mut self) {
-        while self.turning.is_some()
-            && viewer_host::loading::holds_an_edit_up(&self.behind_the_turn)
-        {
-            self.land_the_turn();
-        }
-    }
-
-    /// Carries out everything that waits behind a read, by taking the reads in here and now: for a press
-    /// or a key that is made into a command out of what the viewer holds and what stands on the page
-    /// ([`viewer_host::in_order`]).
-    pub(crate) fn catch_up(&mut self) {
-        while self.turning.is_some() && !self.behind_the_turn.is_empty() {
-            self.land_the_turn();
-        }
-    }
-
     /// Hands out the read [`Self::land_the_turn`] put off, now that the loop has done one round of its
     /// other work: a step of a search, a script's timer, a question's deadline, the next document (ADR
     /// 10192).
@@ -209,7 +184,7 @@ impl App {
         let (page, read) = (turning.page(), turning.since());
         let (mut events, ahead) = turning.land(&mut self.viewer);
         let window = self.window_now();
-        let waiting = self.behind_the_turn.front().map(Behind::command);
+        let waiting = self.behind_the_turn.front().and_then(Behind::command);
         // This loop always has other work: it does nothing but frames while a read is out.
         let (asked, next) = viewer_host::loading::read_on(&mut self.viewer, window, waiting, true);
         events.extend(asked);
@@ -394,39 +369,12 @@ impl App {
         self.pump_what_waited(queue, VecDeque::new());
     }
 
-    /// The next command to carry out: one off `queue`, and where that is empty one of `due`, which
-    /// waited behind a read — `viewer_host::native_window::NativeWindow::next_command` in a window that
-    /// is no such window. One whose document or page has gone is said and not carried out (ADR 10262), and
-    /// a tab chosen comes to the window's front with it (ADR 10372).
-    fn next_command(
-        &mut self,
-        queue: &mut VecDeque<Command>,
-        due: &mut VecDeque<Behind>,
-        arrived: &mut VecDeque<Behind>,
-    ) -> Option<Command> {
-        let read_out = self.turning.is_some();
-        let turn = self.order.next(
-            queue,
-            due,
-            arrived,
-            &self.viewer,
-            read_out.then_some(&mut self.behind_the_turn),
-            viewer_host::in_order::Window {
-                front: self.documents.focused(),
-                printing: self.printing,
-            },
-        );
-        if turn.gone {
-            viewer_host::tell!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
-        }
-        if let Some(chosen) = turn.front {
-            self.bring_to_front(chosen, queue);
-        }
-        turn.command
-    }
-
     /// [`Self::pump`], with the commands that waited behind a read just taken in, `arrived`.
-    fn pump_what_waited(&mut self, mut queue: VecDeque<Command>, mut arrived: VecDeque<Behind>) {
+    pub(crate) fn pump_what_waited(
+        &mut self,
+        mut queue: VecDeque<Command>,
+        mut arrived: VecDeque<Behind>,
+    ) {
         let mut due = VecDeque::new();
         while let Some(command) = self.next_command(&mut queue, &mut due, &mut arrived) {
             // **A second turn waits for the first turn's read, and every command after it**, in

@@ -266,6 +266,7 @@ impl Viewer {
                 // A press starts an empty selection where it landed, so that the first drag
                 // has an anchor. An empty selection highlights nothing and is not a selection
                 // a person can see.
+                open.selects_all_of = None;
                 open.selection = position
                     .zip(on_page)
                     .map(|(position, (page, _))| Chosen::in_page(page, (position, position)));

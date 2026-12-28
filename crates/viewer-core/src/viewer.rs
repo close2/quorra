@@ -29,7 +29,7 @@ use crate::Rendered;
 use crate::command::{Command, Selection as CommandSelection};
 use crate::event::{Event, Extraction};
 use crate::interact;
-use crate::open::{Chosen, Doing, Open};
+use crate::open::{Doing, Open};
 
 mod accessibility;
 pub(crate) mod allowance;
@@ -1099,6 +1099,12 @@ impl Viewer {
                 let Some(open) = self.focused_mut() else {
                     return;
                 };
+                let page = open.page_index;
+                // A page that is still being read has no text yet, so what was asked waits for it.
+                open.selects_all_of = (matches!(selection, CommandSelection::All)
+                    && open.readback(page).is_none()
+                    && open.on(page).is_some())
+                .then_some(page);
                 open.selection = match selection {
                     // The *current* page's text, which is what "all" has always meant here — and
                     // still means, now that a **drag** may cross a page boundary and this does
@@ -1108,9 +1114,7 @@ impl Viewer {
                     // over several pages joins their readbacks with a line break that no page
                     // states, so a command that quietly selected them would put a character into
                     // that string which neither page has. ADR 0444.
-                    CommandSelection::All => open
-                        .readback(open.page_index)
-                        .map(|readback| Chosen::in_page(open.page_index, (0, readback.text.len()))),
+                    CommandSelection::All => open.everything_on(page),
                     CommandSelection::None => None,
                 };
                 events.push(damage(viewport));
@@ -1632,6 +1636,24 @@ mod tests {
             .handle(Command::Present(crate::PresentationMode::On))
             .for_each(drop);
         viewer
+    }
+
+    /// A read let go before its end brings back a part of a page, which is taken in as nothing at all,
+    /// and the page waits for a read as it did (ADR 10620).
+    #[test]
+    fn a_read_let_go_is_taken_in_as_nothing() {
+        let mut viewer = showing_page_one();
+        viewer
+            .handle_unread(Command::GoTo(crate::PageTarget::Next))
+            .for_each(drop);
+        let read_out = viewer
+            .read_out((300, 200), 1.0)
+            .expect("the page the turn brought on is handed out");
+        viewer.let_go_of_the_read();
+        let read = read_out.read(&pdf_model::progress::Parts::new());
+        assert_eq!(viewer.anticipated(read, None).count(), 0);
+        assert!(viewer.awaits_a_read(), "the page is to be read whole");
+        assert!(viewer.read_out((300, 200), 1.0).is_some());
     }
 
     /// §12.4.4.1's `/Dur` advance is a page turn inside a `Command::Tick`, and its read is handed

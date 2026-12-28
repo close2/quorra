@@ -123,7 +123,8 @@ impl Host {
                 if let Some(annotation) =
                     over.take(host, viewer_host::annotating::TYPED_FOR_ANOTHER)
                 {
-                    host.dispatch(Command::Edit(Edit::SetNoteText { annotation, text }));
+                    let words = Edit::SetNoteText { annotation, text };
+                    host.dispatch_to_the_shown(Command::Edit(words));
                 }
             });
         };

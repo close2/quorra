@@ -752,7 +752,7 @@ impl Viewer {
         id: DocumentId,
         index: usize,
     ) -> Option<PageGeometry> {
-        if self.out.as_ref().is_some_and(|out| out.document == id) {
+        if self.out.as_ref().is_some_and(|out| out.is_of(id, open)) {
             return self.placed_geometry(open, index);
         }
         self.geometry(open, index)

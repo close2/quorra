@@ -365,7 +365,7 @@ impl Desk {
             let (asked, next) = read_on(
                 &mut self.viewer,
                 Some(WINDOW),
-                self.behind.front().map(Behind::command),
+                self.behind.front().and_then(Behind::command),
                 self.other_work,
             );
             events.extend(asked);
@@ -908,7 +908,7 @@ fn keys_typed_while_pages_are_read_are_all_in_the_field() {
     assert!(desk.behind.iter().all(|waiting| {
         matches!(
             waiting.command(),
-            Command::GoTo(_) | Command::Scroll { .. } | Command::RenderReady { .. }
+            Some(Command::GoTo(_) | Command::Scroll { .. } | Command::RenderReady { .. })
         )
     }));
     assert!(desk.dirty, "a close would ask");
@@ -960,7 +960,7 @@ fn an_answer_to_a_script_waits_for_no_read() {
     let acts = |waiting: &Behind| {
         matches!(
             waiting.command(),
-            Command::Edit(_) | Command::AnswerScripts { .. }
+            Some(Command::Edit(_) | Command::AnswerScripts { .. })
         )
     };
     assert!(!desk.behind.iter().any(acts), "none of the three waits");

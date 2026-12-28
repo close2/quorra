@@ -94,6 +94,45 @@ fn a_control_whose_change_waits_is_not_written() {
     std::fs::remove_file(&path).expect("the document is removed");
 }
 
+/// Whether §12.5.1's focus is on the box, which is object 5.
+fn box_has_the_focus(host: &Host) -> bool {
+    matches!(
+        host.state.viewer.query(Query::Focus),
+        Answer::Focus { object, .. } if object == pdf_syntax::ObjectId::new(5, 0)
+    )
+}
+
+/// **A key on the page never holds the window** (ADR 10734): it is kept behind what waits, with nothing
+/// read in its place, and is decided in its turn, or given up and never done.
+#[test]
+fn a_key_behind_what_waits_is_kept_and_decided_or_given_up() {
+    use viewer_host::native_window::NativeWindow as _;
+    /// `Qt::Key_Space`.
+    const SPACE: u32 = 0x20;
+    let (mut host, path) = a_window_at("kept", RestrictionLevel::Off);
+    for given_up in [true, false] {
+        while !box_has_the_focus(&host) {
+            host.dispatch(Command::Focused(viewer_core::FocusMove::Next));
+        }
+        let front = host.state.documents.focused();
+        let before = Command::Activate(pdf_syntax::ObjectId::new(3, 0));
+        let before = viewer_host::in_order::Behind::new(before, &host.state.viewer, front);
+        host.state.behind_the_turn.push_back(before);
+        host.key(SPACE, false, false);
+        assert_eq!(host.state.behind_the_turn.len(), 2, "it waits in its turn");
+        assert!(!stands(&host).1);
+        if given_up {
+            std::thread::sleep(viewer_host::in_order::KEPT_FOR);
+            host.give_up_the_presses();
+        }
+        let state = &mut host.state;
+        state.due.append(&mut state.behind_the_turn);
+        host.drain(std::collections::VecDeque::new());
+        assert_eq!(stands(&host).1, !given_up);
+    }
+    std::fs::remove_file(&path).expect("the document is removed");
+}
+
 /// A window over [`a_form`] with filling in a form at `level`.
 fn a_window_at(name: &str, level: RestrictionLevel) -> (Host, std::path::PathBuf) {
     let path = std::env::temp_dir().join(format!(

@@ -2827,7 +2827,7 @@ pub enum PrintHoldKind {
 pub enum PrintHeldKind {
     /// The warning a job prints with, or the refusal.
     Said = 0,
-    /// The question's marks, each with its page and object.
+    /// The question: its marks counted by kind, the ones a person would act on by name.
     Reasons = 1,
     /// The question's level and what its two answers do.
     Choice = 2,
@@ -2835,6 +2835,8 @@ pub enum PrintHeldKind {
     Declined = 3,
     /// The question's window title.
     Title = 4,
+    /// Every one of the question's marks, a line each with its page and object (ADR 10656).
+    Each = 5,
 }
 
 /// One of a question's three labels, for `quorra_owed_question_label`: `QUORRA_QUESTION_LABEL_*`
@@ -2873,6 +2875,7 @@ impl PrintHeldKind {
             2 => Self::Choice,
             3 => Self::Declined,
             4 => Self::Title,
+            5 => Self::Each,
             _ => return None,
         })
     }

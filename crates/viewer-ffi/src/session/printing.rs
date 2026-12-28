@@ -158,6 +158,7 @@ impl Session {
             (PrintHeldKind::Reasons, Held::Ask { question, .. }) => Some(&question.reasons),
             (PrintHeldKind::Choice, Held::Ask { question, .. }) => Some(&question.choice),
             (PrintHeldKind::Declined, Held::Ask { declined, .. }) => Some(declined),
+            (PrintHeldKind::Each, Held::Ask { each, .. }) => Some(each),
             _ => None,
         }
     }

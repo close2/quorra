@@ -503,7 +503,7 @@ impl Viewer {
             return None;
         }
         let budget = self.raster_budget();
-        let (page, foreseen) = {
+        let (page, foreseen, of) = {
             let ahead = self.ahead.as_ref()?;
             let open = self.focused()?;
             if open.on(ahead.page).is_none()
@@ -514,11 +514,12 @@ impl Viewer {
             (
                 ahead.page,
                 Foreseen::of(open, ahead.page, (viewport, scale), budget),
+                Arc::clone(&open.document),
             )
         };
         let ahead = self.ahead.take()?;
         self.out = Some(Out::of(
-            ahead.id,
+            (ahead.id, of),
             vec![page],
             ahead.under,
             ahead.speculation,

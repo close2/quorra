@@ -463,6 +463,12 @@ pub(crate) struct Open {
     /// this field records. The same shape [`Self::pending_views`] uses for §12.3.2.1's
     /// magnification, and for the same reason: it waits for the page.
     pub(crate) pending_selection: Option<Chosen>,
+    /// The page everything on which is to be selected once it has been read: a person asked while a
+    /// host read it on a thread of its own ([`Viewer::read_out`](crate::Viewer::read_out)).
+    ///
+    /// Apart from [`Self::pending_selection`], because that one brings its page's word into view and
+    /// this one moves nothing. The next selection of any kind, and the page's leaving the screen, end it.
+    pub(crate) selects_all_of: Option<usize>,
     /// The document-wide search in progress, if one is.
     ///
     /// Kept beside the selection rather than inside it because a search is a *plan* — which pages
@@ -1633,8 +1639,7 @@ impl Open {
                 let index = destination.page_index(&document, &pages)?;
                 (index < page_count).then_some((index, destination.view))
             });
-        let page_index = open_action.map_or(0, |(index, _)| index);
-        let open_view = open_action.map(|(_, view)| view);
+        let (page_index, open_view) = open_action.map_or((0, None), |(at, view)| (at, Some(view)));
         drop(pages);
         // Read here, unlike the outline, because the opening announcement names the opening page
         // by its §12.4.2 label — the caption beside it needs it — and by one descent of the
@@ -1711,6 +1716,7 @@ impl Open {
             mark: UnsavedMark::default(),
             selection: None,
             pending_selection: None,
+            selects_all_of: None,
             searching: None,
             opening_file: None,
             highlights: Vec::new(),

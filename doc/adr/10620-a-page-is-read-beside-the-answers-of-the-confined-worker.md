@@ -31,10 +31,16 @@ broken contract, and what a read's end raises is admitted as unprompted, so it w
 **A view that goes on lets the page go.** The core says whether the screen still waits for what is being read
 (`wants_the_read`). Where it does not, the read is told to stop, at the interpreter's next periodic check, and what it
 read is dropped. The next page is begun once its thread has ended, so there is never more than one such read, and the
-message budget counts three threads beside the pool besides the drawer's.
+message budget counts three threads beside the pool besides the drawer's. Until that thread has ended, no command reads
+the next page inside its own answer, whichever command it is, and no page is read ahead. A read is of a document and not
+of its identifier: another file opened under the same one waits for none of it.
 
 **A death while a page is read is blamed on that page**, whatever was answered in between. The host forgets which page
-is being read only when an answer says that none is.
+is being read only when an answer says that none is, and a page the view has left only when the worker says that its
+thread has ended.
+
+**What a person asks of a page before it is there is done to that page.** Everything selected on a page still being read
+is selected when it arrives (`Open::selects_all_of`), unless the view has left it or another selection was made.
 
 **A step of a search leaves alone the page that is being read**, says how many pages remain, and finds it read later.
 Otherwise it would read the page a second time inside its own answer.
@@ -43,9 +49,12 @@ Otherwise it would read the page a second time inside its own answer.
 `quorra-confined` does too.
 
 **In GTK's confined window** the thread that holds the worker sends the person's next batch before it asks for more of
-the page, and asks at most every 12 ms, whatever the worker answers. The page before leaves the screen when the turn
-is answered, because the controls over it are then the new page's. The title says a long wait from when the page was
-first asked for.
+the page, and asks at most every 12 ms, whatever the worker answers. It asks nothing while the window has not taken the
+last such answer, and the window takes one in a turn of its loop: a worker that a document has taken over can neither fill
+the window's memory nor keep it from hearing Escape. The page before leaves the screen when the turn is answered, because
+the controls over it are then the new page's. The title says a long wait from when that page was first asked for, and not
+from an earlier page's turn. An edit is kept with the view the worker placed it in, drawn or not, so a new worker makes it
+on the same page (`KeptEdits::looked`, `moved_meanwhile`). An assistive technology is told the page again once it is read.
 
 ## What still waits
 

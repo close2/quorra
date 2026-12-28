@@ -135,7 +135,13 @@ fn a_mark_the_page_cannot_draw_is_asked_about_before_the_print_record_and_a_no_p
         question.contains("page 1") && question.contains("object 4"),
         "{question}"
     );
+    let each = window.print_losses().expect("the list waits with it");
+    assert!(
+        each.contains("page 1") && each.contains("object 4"),
+        "{each}"
+    );
     window.answer_what_waits(false).expect("the question waits");
+    assert_eq!(window.print_losses(), None, "and goes with it");
     let after = owed(&mut window);
     assert!(!printed(&after), "a no prints nothing: {after:?}");
     assert!(window.state.printing.is_none(), "and the print is over");

@@ -33,6 +33,11 @@ impl Host {
     /// A file command chosen from the Edit menu or on its chord: its dialogue, or the sentence that there is
     /// nothing for one to offer.
     pub(super) fn ask_for_files(&mut self, files: Files) {
+        if files == Files::Detach
+            && self.keep_for_its_document(viewer_host::WindowAct::Files(files))
+        {
+            return;
+        }
         let names = OpenedOver::now(self, |host| match files {
             Files::Detach => attaching::detachable(&host.state.viewer),
             Files::AttachToDocument | Files::AttachToPage => Ok(Vec::new()),
@@ -102,7 +107,7 @@ impl Host {
             return;
         }
         if asked_of.is_some_and(|asked_of| asked_of.still_shown(self)) {
-            self.dispatch(attaching::detach(name));
+            self.dispatch_to_the_shown(attaching::detach(name));
         } else {
             self.say(attaching::OFFERED_BY_ANOTHER);
         }
@@ -114,7 +119,13 @@ impl Host {
         at: (f32, f32),
         action: viewer_core::PointerAction,
     ) -> bool {
-        match annotating::pointed(self, at, action) {
+        let pointed = annotating::pointed(self, at, action);
+        self.after_the_gesture(pointed)
+    }
+
+    /// What the gesture made of an event of the pointer, shown; whether it took it.
+    pub(super) fn after_the_gesture(&mut self, pointed: Pointed) -> bool {
+        match pointed {
             Pointed::Page => return false,
             Pointed::Taken => {}
             Pointed::Arranged => self.update.chrome = true,
@@ -158,7 +169,7 @@ impl Host {
         if let Some((annotation, _)) = self.free_text.take()
             && let Some(annotation) = annotation.take(self, annotating::TYPED_FOR_ANOTHER)
         {
-            self.dispatch(annotating::set_free_text(annotation, text));
+            self.dispatch_to_the_shown(annotating::set_free_text(annotation, text));
         }
     }
 

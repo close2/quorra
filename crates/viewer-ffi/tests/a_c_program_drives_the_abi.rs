@@ -692,6 +692,7 @@ fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path,
         named(line("ask", "reasons"));
         assert!(line("ask", "choice").contains("--print-losses=ask"));
         named(line("ask", "declined"));
+        named(line("ask", "each"));
         named(line("warn", "said"));
         assert_eq!(line("print", "said"), NO_ANSWER);
     } else {

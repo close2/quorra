@@ -18,6 +18,8 @@
 //! thread takes the window's next batch before it asks for more of the page. When the page is there the
 //! window is told so, with the questions of the last batch asked again.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 
 use viewer_confined::{Canceller, Confined, ConfinedError, Framed, Reply};
@@ -48,6 +50,31 @@ pub(crate) struct Exchanged {
 /// How often at most the worker is asked for a page it is still reading: [`Confined::read_on`]'s own
 /// wait, kept on this side too, so that a worker which answers at once has neither thread run in a circle.
 const PACE: std::time::Duration = std::time::Duration::from_millis(12);
+
+/// Whether an answer about a page that was still being read ([`Told::Read`]) waits for the window.
+///
+/// **At most one does** (ADR 10620). A batch's answer is bounded by the window, which sends the next
+/// batch once it has the last one's answer; these answer nobody, so without this a worker that a
+/// document has taken over would fill this process with them, and keep the window taking them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReadWaits(Arc<AtomicBool>);
+
+impl ReadWaits {
+    /// The window took the one that waited.
+    pub(crate) fn taken(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    /// Whether one waits.
+    fn is_so(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// One is about to be told.
+    fn told(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 
 /// What the window sends the courier: the reader's commands, and the find bar's needle and the
 /// pointer's last point the answers are to be asked about.
@@ -154,7 +181,7 @@ pub(crate) fn start(
     canceller: Canceller,
     opening: Batch,
     asks: Receiver<Batch>,
-    told: Sender<Told>,
+    (told, read_waits): (Sender<Told>, ReadWaits),
     wake: fn(),
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
@@ -193,7 +220,7 @@ pub(crate) fn start(
                 if !tell(answer) {
                     return;
                 }
-                batch = match next(&mut confined, batch, &asks, &tell) {
+                batch = match next(&mut confined, batch, &asks, (&read_waits, &tell)) {
                     Ok(Some(batch)) => batch,
                     // The window let go of its end: the worker is dropped with the thread.
                     Ok(None) => return,
@@ -207,13 +234,38 @@ pub(crate) fn start(
         })
 }
 
+/// A worker that may still be reading a page of the screen, as [`next`] waits beside it.
+trait Reading {
+    /// Whether it is.
+    fn is_reading(&self) -> bool;
+    /// What reading further raised.
+    fn read_on(&mut self) -> Result<Vec<Event>, ConfinedError>;
+    /// `batch`'s questions asked again after `events`.
+    fn answers(&mut self, batch: &Batch, events: Vec<Event>) -> Result<Answered, ConfinedError>;
+}
+
+impl Reading for Confined {
+    fn is_reading(&self) -> bool {
+        Self::is_reading(self)
+    }
+
+    fn read_on(&mut self) -> Result<Vec<Event>, ConfinedError> {
+        Self::read_on(self)
+    }
+
+    fn answers(&mut self, batch: &Batch, events: Vec<Event>) -> Result<Answered, ConfinedError> {
+        answers(self, batch, events)
+    }
+}
+
 /// The window's next batch, waited for, with the page `last` left being read told on `tell` when it is
-/// there: `None` where the window has let go of its end.
+/// there: `None` where the window has let go of its end. The worker is asked nothing while the window
+/// has not taken what it was told last.
 fn next(
-    confined: &mut Confined,
+    confined: &mut impl Reading,
     mut last: Batch,
     asks: &Receiver<Batch>,
-    tell: &impl Fn(Told) -> bool,
+    (read_waits, tell): (&ReadWaits, &impl Fn(Told) -> bool),
 ) -> Result<Option<Batch>, ConfinedError> {
     if confined.is_reading() {
         last.only_what_the_page_changes();
@@ -225,12 +277,15 @@ fn next(
             Err(TryRecvError::Empty) => {}
         }
         let began = std::time::Instant::now();
-        let events = confined.read_on()?;
-        if !events.is_empty() || !confined.is_reading() {
-            let read = answers(confined, &last, events)?;
-            last.dirty = read.dirty;
-            if !tell(Told::Read(Box::new(read.exchanged))) {
-                return Ok(None);
+        if !read_waits.is_so() {
+            let events = confined.read_on()?;
+            if !events.is_empty() || !confined.is_reading() {
+                let read = confined.answers(&last, events)?;
+                last.dirty = read.dirty;
+                read_waits.told();
+                if !tell(Told::Read(Box::new(read.exchanged))) {
+                    return Ok(None);
+                }
             }
         }
         if confined.is_reading() {
@@ -255,6 +310,7 @@ fn exchange(confined: &mut Confined, batch: &mut Batch) -> Result<Exchanged, Con
 }
 
 /// What [`answers`] makes: what the window is told, and whether an edit is unsaved after it.
+#[derive(Debug)]
 struct Answered {
     exchanged: Exchanged,
     dirty: bool,
@@ -295,4 +351,133 @@ fn answers(
         },
         dirty,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    use viewer_confined::ConfinedError;
+    use viewer_core::{Command, DocumentId, Event};
+
+    use super::{
+        Answered, Batch, Exchanged, Heard, PACE, ReadWaits, Reading, Told, TryRecvError, next,
+    };
+
+    /// A worker that says something each time it is asked to read on, for as many times as it is given.
+    struct Talking<'a> {
+        reads: usize,
+        asked: &'a Cell<usize>,
+        /// The commands and panels of each batch whose questions were asked again.
+        asked_again: &'a RefCell<Vec<(usize, usize)>>,
+    }
+
+    impl Reading for Talking<'_> {
+        fn is_reading(&self) -> bool {
+            self.asked.get() < self.reads
+        }
+
+        fn read_on(&mut self) -> Result<Vec<Event>, ConfinedError> {
+            self.asked.set(self.asked.get().saturating_add(1));
+            Ok(vec![Event::Dirty {
+                document: DocumentId(1),
+                dirty: true,
+            }])
+        }
+
+        fn answers(
+            &mut self,
+            batch: &Batch,
+            events: Vec<Event>,
+        ) -> Result<Answered, ConfinedError> {
+            self.asked_again
+                .borrow_mut()
+                .push((batch.commands.len(), batch.panels.len()));
+            Ok(Answered {
+                exchanged: Exchanged {
+                    events,
+                    frames: Vec::new(),
+                    view: None,
+                    heard: Heard::default(),
+                    printing: None,
+                    reading: self.is_reading(),
+                },
+                dirty: true,
+            })
+        }
+    }
+
+    fn a_batch() -> Batch {
+        Batch {
+            commands: vec![Command::Report],
+            panels: vec![viewer_host::Tab::Contents],
+            ..Batch::default()
+        }
+    }
+
+    /// **A window that takes nothing is told one thing and no more** (review 3453's C04), however long the
+    /// worker goes on saying something; its next batch is taken all the same.
+    #[test]
+    fn at_most_one_answer_about_a_page_waits_for_the_window() {
+        let (asked, asked_again) = (Cell::new(0), RefCell::new(Vec::new()));
+        let mut worker = Talking {
+            reads: usize::MAX,
+            asked: &asked,
+            asked_again: &asked_again,
+        };
+        let (asks, asking) = mpsc::channel();
+        let (told, tells) = mpsc::channel();
+        let sending = std::thread::spawn(move || {
+            std::thread::sleep(PACE.saturating_mul(10));
+            asks.send(a_batch()).expect("the courier waits for it");
+        });
+        let tell = |what: Told| told.send(what).is_ok();
+        let batch = next(
+            &mut worker,
+            a_batch(),
+            &asking,
+            (&ReadWaits::default(), &tell),
+        );
+        assert!(matches!(batch, Ok(Some(_))), "{batch:?}");
+        sending.join().expect("the window's thread ends");
+        assert!(matches!(tells.try_recv(), Ok(Told::Read(_))));
+        assert!(matches!(tells.try_recv(), Err(TryRecvError::Empty)));
+        assert_eq!(asked.get(), 1, "and the worker is asked nothing meanwhile");
+    }
+
+    /// A worker that answers at once is asked once in [`PACE`] and not in a circle, and the last batch's
+    /// commands and what it asked for once are not sent to it a second time.
+    #[test]
+    fn a_page_is_asked_for_at_a_pace_and_nothing_is_done_twice() {
+        const READS: usize = 6;
+        let (asked, asked_again) = (Cell::new(0), RefCell::new(Vec::new()));
+        let mut worker = Talking {
+            reads: READS,
+            asked: &asked,
+            asked_again: &asked_again,
+        };
+        let (asks, asking) = mpsc::channel::<Batch>();
+        let mut asks = Some(asks);
+        let waits = ReadWaits::default();
+        let (told, tells) = mpsc::channel();
+        let began = Instant::now();
+        let tell = |what: Told| {
+            // A window that takes each at once.
+            waits.taken();
+            told.send(what).is_ok()
+        };
+        // The window lets go of its end once the page is there, which ends the wait for a batch.
+        let taking = std::thread::spawn(move || {
+            let read = tells.iter().take(READS).count();
+            drop(asks.take());
+            read
+        });
+        let batch = next(&mut worker, a_batch(), &asking, (&waits, &tell));
+        assert!(matches!(batch, Ok(None)), "{batch:?}");
+        assert_eq!(taking.join().expect("the window's thread ends"), READS);
+        assert!(began.elapsed() >= PACE.saturating_mul(5), "a pace is kept");
+        assert_eq!(asked_again.take(), [(0, 0); READS]);
+    }
 }

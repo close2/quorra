@@ -382,7 +382,7 @@ fn says(window: &Window) -> Option<String> {
 fn both_say(window: &mut Window) -> [Option<String>; 2] {
     [0, 1].map(|tab| {
         window.choose_document(tab).expect("a tab");
-        window.catch_up();
+        window.reads_end();
         says(window)
     })
 }
@@ -399,7 +399,7 @@ fn a_press_while_the_chosen_tab_waits_opens_no_editor_on_it() {
     assert!(window.state.waits_for_its_document());
     window.pointer(at, PointerAction::Pressed);
     window.pointer(at, PointerAction::Released);
-    window.catch_up();
+    window.reads_end();
     let editor = window.free_text_typed(Some("typed over the first"));
     let expected = Some("the file's".to_owned());
     assert_eq!(both_say(&mut window), [expected.clone(), expected]);
@@ -423,7 +423,7 @@ fn a_press_while_the_chosen_tab_waits_holds_nothing_in_it() {
         window.state.showing.annotating.is_arranging(),
         "the mode stays"
     );
-    window.catch_up();
+    window.reads_end();
     window.press(Key::Delete, Modifiers::NONE);
     let expected = Some("the file's".to_owned());
     assert_eq!(both_say(&mut window), [expected.clone(), expected]);
@@ -445,7 +445,7 @@ fn what_is_held_in_a_tab_that_waits_is_neither_shown_nor_deleted() {
     window.choose_document(1).expect("the copy is chosen");
     assert_eq!(window.held_annotation(), Err(Status::NoAnswer));
     window.press(Key::Delete, Modifiers::NONE);
-    window.catch_up();
+    window.reads_end();
     assert!(window.held_annotation().is_ok(), "held as it was");
     let expected = Some("the file's".to_owned());
     assert_eq!(both_say(&mut window), [expected.clone(), expected]);
@@ -465,6 +465,7 @@ fn a_rectangle_drawn_while_something_waits_is_typed_into() {
     window.pointer(from, PointerAction::Pressed);
     window.pointer(to, PointerAction::Dragged);
     window.pointer(to, PointerAction::Released);
+    window.reads_end();
     assert_ne!(window.status(), viewer_host::annotating::NO_FREE_TEXT);
     assert_eq!(editor_owed(&mut window).as_deref(), Some(""));
     window
@@ -521,11 +522,11 @@ fn a_drag_outlives_a_document_opened_behind() {
         .wait(viewer_host::Named::file(third.clone()), true);
     window.later_open_the_next();
     window.tick();
-    window.catch_up();
+    window.reads_end();
     std::fs::remove_file(third).expect("the third is removed");
     assert_eq!(window.state.documents.len(), 3, "the control: it opened");
     window.pointer(to, PointerAction::Released);
-    window.catch_up();
+    window.reads_end();
     assert_ne!(window.held_annotation().map(|(_, quad)| quad), Ok(held));
 }
 

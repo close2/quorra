@@ -1115,6 +1115,28 @@ pub unsafe extern "C" fn quorra_window_print_finish(window: *mut Window) -> c_in
     }
 }
 
+/// Every mark the print waiting on its question would leave out, a line each with its page and object
+/// number, as UTF-8 with a trailing NUL (ADR 10656). `QUORRA_NO_ANSWER` where no such question waits.
+///
+/// # Safety
+///
+/// See the module documentation. `out` is writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_print_losses(
+    window: *const Window,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let Some(window) = window.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    let Some(each) = window.print_losses() else {
+        return Status::NoAnswer.code();
+    };
+    copy_out(each, out, cap, needed)
+}
+
 /// The caller put the page area on the screen. The first call that shows a page is the launch's
 /// first frame, and what waits behind page one starts then.
 ///

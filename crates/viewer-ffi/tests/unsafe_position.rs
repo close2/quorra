@@ -186,11 +186,11 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // structure element names. ADR 10158 adds one for how much of the document's own file a save's
     // update follows. ADR 10548 adds two, for the number of the save an event hands over and the word
     // that that save is on disk, and ADR 10549 an eighth helper: a file's bytes out, one of none
-    // among them.
-    assert_eq!(no_mangle, 489, "one `#[unsafe(no_mangle)]` per entry point");
+    // among them. ADR 10656 adds one for every mark a window's waiting print would leave out.
+    assert_eq!(no_mangle, 490, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 475,
-        "467 `unsafe` entry points and eight helpers"
+        signatures, 476,
+        "468 `unsafe` entry points and eight helpers"
     );
 }
 

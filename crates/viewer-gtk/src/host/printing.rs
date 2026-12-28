@@ -18,9 +18,7 @@ use viewer_host::native_window::NativeWindow;
 
 use super::{Host, with};
 
-/// What the window says of an input a print job holds (ADR 4351).
-pub(crate) const PRINT_HELD: &str = "the document is printing; this waits until the print job \
-                                     ends, and Escape stops a page that is drawing";
+pub(crate) use viewer_host::in_order::PRINT_HELD;
 
 /// What the print dialogue both GTK windows run asks of the window it was opened over (ADR 5261).
 pub(crate) trait PrintingWindow {

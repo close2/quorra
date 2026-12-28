@@ -558,6 +558,7 @@ internal static partial class Native
     internal const uint QUORRA_PRINT_HELD_CHOICE = 2;
     internal const uint QUORRA_PRINT_HELD_DECLINED = 3;
     internal const uint QUORRA_PRINT_HELD_TITLE = 4;
+    internal const uint QUORRA_PRINT_HELD_EACH = 5;
     internal const uint QUORRA_QUESTION_LABEL_TITLE = 0;
     internal const uint QUORRA_QUESTION_LABEL_GO_AHEAD = 1;
     internal const uint QUORRA_QUESTION_LABEL_DO_NOT = 2;

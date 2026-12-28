@@ -235,6 +235,27 @@ pub enum Key {
 }
 
 impl Key {
+    /// Whether the key writes a character where a field has the keyboard: a letter, a digit or a sign.
+    #[must_use]
+    pub const fn writes(self) -> bool {
+        !matches!(
+            self,
+            Self::Escape
+                | Self::Delete
+                | Self::Tab
+                | Self::Enter
+                | Self::Space
+                | Self::Home
+                | Self::End
+                | Self::Left
+                | Self::Right
+                | Self::Up
+                | Self::Down
+                | Self::PageUp
+                | Self::PageDown
+        )
+    }
+
     /// Every key this program binds, so that a host can be held to translating all of them.
     ///
     /// The list is checked against the enumeration by

@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, SaveNumber, Viewer};
 
-use crate::in_order::{Behind, Given};
+use crate::in_order::{Behind, Given, Press};
 use crate::opened_for::OpenedOver;
 use crate::trace::{Topic, Trace};
 
@@ -441,6 +441,10 @@ pub struct WindowState {
     /// What waited behind a read that has been taken in, to be carried out by the next
     /// [`NativeWindow::drain`], each once its turn comes ([`NativeWindow::next_command`]).
     pub due: VecDeque<Behind>,
+    /// While a press that was kept is decided: when it was made, and whether it was kept again.
+    pub deciding: Option<(std::time::Instant, bool)>,
+    /// When what is kept for want of an answer was last decided again.
+    pub decided_again: Option<std::time::Instant>,
     /// The page the reader comes to next, read on a thread of its own while the window rests or
     /// scrolls, until the window takes it in (`doc/questions/A1203`, ADRs 4243 and 10246).
     pub reading_ahead: Option<crate::loading::ReadingAhead>,
@@ -722,6 +726,8 @@ impl WindowState {
             turning: None,
             behind_the_turn: VecDeque::new(),
             due: VecDeque::new(),
+            deciding: None,
+            decided_again: None,
             reading_ahead: None,
             awaiting: None,
             sized: false,
@@ -843,7 +849,8 @@ impl WindowState {
     #[must_use]
     pub fn note_waits(&self, note: pdf_syntax::ObjectId) -> bool {
         self.waiting()
-            .any(|waiting| crate::loading::note_changed_by(waiting.command()) == Some(note))
+            .filter_map(Behind::command)
+            .any(|command| crate::loading::note_changed_by(command) == Some(note))
     }
 
     /// The fields whose last change waits to be carried out ([`crate::loading::fields_changed_behind`]),
@@ -900,7 +907,7 @@ impl WindowState {
             parked.search = crate::finding::Search::default();
         }
         for waiting in [&mut self.behind_the_turn, &mut self.due] {
-            waiting.retain(|waiting| !matches!(waiting.command(), Command::Find(_)));
+            waiting.retain(|waiting| !matches!(waiting.command(), Some(Command::Find(_))));
         }
     }
 
@@ -942,8 +949,10 @@ impl WindowState {
     #[must_use]
     pub fn drawing_interval(&self) -> Option<std::time::Duration> {
         let lane = self.lane.as_ref().and_then(|lane| lane.interval());
-        let turning = (self.turning.is_some() || self.viewer.puts_off_a_read())
-            .then_some(crate::drawing::POLL);
+        let turning = (self.turning.is_some()
+            || self.viewer.puts_off_a_read()
+            || !self.behind_the_turn.is_empty())
+        .then_some(crate::drawing::POLL);
         let reading = self
             .reading_ahead
             .as_ref()
@@ -3190,7 +3199,7 @@ pub trait NativeWindow {
                     self.react(event, queue);
                 }
             }
-            _ => {}
+            _ => self.give_up_the_presses(),
         }
     }
 
@@ -3203,68 +3212,155 @@ pub trait NativeWindow {
         }
     }
 
-    /// Carries out everything that waits behind a read, by taking the reads in here and now.
+    /// Keeps `press`, meant for `given`, behind what waits, until its turn or until it is given up
+    /// ([`Self::give_up_the_presses`]). The window goes on meanwhile (ADR 10734).
     ///
-    /// **The one place a window passes before it makes a value out of what the viewer holds** (ADR
-    /// 10192): the viewer answers as it stood before whatever waits, so a value made from that answer
-    /// would undo it. It costs the rest of the reads: the window stands still for as long as they take.
-    fn catch_up(&mut self) {
-        while self.state().turning.is_some() && !self.state().behind_the_turn.is_empty() {
-            let mut queue = VecDeque::new();
-            self.land_the_turn(&mut queue);
-            self.drain(queue);
-        }
+    /// A press decided in its turn and still not decidable is kept a second time, from when it was made.
+    fn keep_a_press(&mut self, press: Press, given: Given) {
+        let state = self.state_mut();
+        let made = match state.deciding.as_mut() {
+            Some((made, again)) => {
+                *again = true;
+                *made
+            }
+            None => std::time::Instant::now(),
+        };
+        state.trace.say(
+            Topic::Events,
+            format_args!("{press:?} is kept until what waits is done"),
+        );
+        crate::in_order::keep(&mut state.behind_the_turn, press, given, made);
     }
 
-    /// Has done first what `key`, which reached the page, waits for
-    /// ([`crate::in_order::key_waits`]), and answers what the key comes to where the control it was
-    /// pressed on has gone meanwhile. `None` is every other key, which [`crate::decide`] is asked about
+    /// Whether `key`, which reached the page, was kept because what it operates is known only once what
+    /// waits is done ([`crate::in_order::key_waits`]). Every other key [`crate::decide`] is asked about
     /// next.
-    fn ready_for_the_key(
+    ///
+    /// A letter behind a kept press is said and not used: the press may have been the Tab that gives a
+    /// field the keyboard, and the letter then text and no command.
+    fn keep_the_key(
         &mut self,
         key: crate::Key,
         held: crate::Modifiers,
         keyboard: crate::Keyboard,
-    ) -> Option<crate::Decided> {
+    ) -> bool {
         let state = self.state();
-        if keyboard == crate::Keyboard::Control
-            || !crate::in_order::key_waits(&state.viewer, key, held, &state.behind_the_turn)
-        {
-            return None;
+        if keyboard == crate::Keyboard::Control {
+            return false;
+        }
+        if !held.ctrl && key.writes() && crate::in_order::a_press_waits(&state.behind_the_turn) {
+            self.say(crate::in_order::KEYBOARD_NOT_SETTLED);
+            return true;
+        }
+        if !crate::in_order::key_waits(&state.viewer, key, held, &state.behind_the_turn) {
+            return false;
         }
         let given = Given::to_a_key(&state.viewer, key, held);
-        self.catch_up();
-        (!given.stands(&self.state().viewer))
-            .then(|| crate::Decided::Say(crate::in_order::NOT_THERE_ANY_MORE.to_owned()))
+        self.keep_a_press(Press::Key(key, held), given);
+        true
     }
 
-    /// Has done first what waits behind a read, for a click at a point of the page's viewport that is
-    /// made into a command out of what stands there. Answers whether the same page of the same document
-    /// still stands there as it did; where it does not, the click is said and does nothing.
-    fn ready_for_the_click(&mut self, at: (f32, f32)) -> bool {
-        self.state().behind_the_turn.is_empty()
-            || self.ready_for(&Given::to_a_click(&self.state().viewer, at))
+    /// Keeps `key` because the viewer has not answered what it is decided out of
+    /// ([`crate::Decided::NotYet`]): it is decided again as the answer comes, or given up.
+    fn keep_the_undecided(&mut self, key: crate::Key, held: crate::Modifiers) {
+        let given = Given::to_a_key(&self.state().viewer, key, held);
+        self.keep_a_press(Press::Key(key, held), given);
     }
 
-    /// Whether what `given` stands for is there once everything that waits has been carried out, which
-    /// is done here; said where it is not.
-    fn ready_for(&mut self, given: &Given) -> bool {
-        self.catch_up();
-        let stands = given.stands(&self.state().viewer);
-        if !stands {
-            self.say(crate::in_order::NOT_THERE_ANY_MORE);
+    /// Whether a press made out of what stands at `at` was kept because something waits.
+    fn keep_what_is_at(&mut self, at: (f32, f32), press: Press) -> bool {
+        let state = self.state();
+        let waits = !state.behind_the_turn.is_empty();
+        if waits {
+            let given = Given::to_a_click(&state.viewer, at);
+            self.keep_a_press(press, given);
         }
-        stands
+        waits
+    }
+
+    /// Whether `act`, which reads the shown document's own answers, was kept because the tab that was
+    /// chosen still waits for a page's read, so that the viewer answers for another.
+    fn keep_for_its_document(&mut self, act: crate::WindowAct) -> bool {
+        let state = self.state();
+        let waits = state.waits_for_its_document() && state.turning.is_some();
+        if waits {
+            let given = Given::of_the_tab(&state.viewer, state.documents.focused());
+            self.keep_a_press(Press::Act(act), given);
+        }
+        waits
+    }
+
+    /// Carries out `press`, whose turn has come.
+    fn decide_the_press(&mut self, press: Press);
+
+    /// Takes the presses out that have waited too long for the page being read, and says that they were
+    /// not done; what stood behind them and needs no more waiting goes on.
+    ///
+    /// Where no read is out, what is kept waits for an answer, so each is decided again at the pace the
+    /// window looks at.
+    fn give_up_the_presses(&mut self) {
+        let now = std::time::Instant::now();
+        let state = self.state_mut();
+        let given_up = crate::in_order::give_up(&mut state.behind_the_turn, now);
+        if given_up.is_empty() {
+            let again = state.turning.is_none()
+                && !state.behind_the_turn.is_empty()
+                && state
+                    .decided_again
+                    .is_none_or(|last| now.saturating_duration_since(last) >= crate::drawing::POLL);
+            if again {
+                state.decided_again = Some(now);
+                state.due.append(&mut state.behind_the_turn);
+                self.drain(VecDeque::new());
+            }
+            return;
+        }
+        let page = state.turning.as_ref().map(crate::loading::Turning::page);
+        crate::in_order::free_the_rest(&mut state.behind_the_turn, &mut state.due, &state.viewer);
+        self.say(&crate::in_order::given_up(page));
+        for press in given_up.into_iter().flatten() {
+            self.pass_over(&press);
+        }
+        // Carries out what no longer waits, and puts back a control that shows what was given up.
+        self.drain(VecDeque::new());
+    }
+
+    /// A press that will not be carried out: what it would have begun is over.
+    fn pass_over(&mut self, press: &Press) {
+        if let Press::Pointer(_, action) = press {
+            self.state_mut().showing.annotating.pass_over(*action);
+        }
     }
 
     /// Turns a check box or a radio button whose control was clicked, `turn` being
-    /// [`crate::form::turned`]'s command: once what waits is done, and where the box is still on the
-    /// screen then, under the same point where a mouse clicked it (ADR 10262).
+    /// [`crate::form::turned`]'s command: where the box is still on the screen, under the same point where
+    /// a mouse clicked it (ADR 10262), and behind what waits, or not at all where that takes too long.
     fn turn_the_box(&mut self, turn: Command) {
-        let state = self.state();
-        let given = Given::to(&turn, &state.viewer, state.documents.focused());
-        if given.is_none_or(|given| self.ready_for(&given)) {
+        let state = self.state_mut();
+        if state.turning.is_some()
+            && crate::loading::waits(&turn, &state.viewer, &state.behind_the_turn)
+        {
+            let front = state.documents.focused();
+            let now = std::time::Instant::now();
+            let waiting = Behind::pressed(turn, &state.viewer, front, now);
+            state.behind_the_turn.push_back(waiting);
+            self.drain(VecDeque::new());
+        } else {
             self.dispatch(turn);
+        }
+    }
+
+    /// Dispatches `command`, made over the file the window shows ([`crate::OpenedOver`]): where that file
+    /// has still to be brought to the viewer's front, behind the command that brings it.
+    fn dispatch_to_the_shown(&mut self, command: Command) {
+        let state = self.state_mut();
+        if state.waits_for_its_document() && state.turning.is_some() {
+            let front = state.documents.focused();
+            let waiting = Behind::for_the_tab(command, &state.viewer, front);
+            state.behind_the_turn.push_back(waiting);
+            self.drain(VecDeque::new());
+        } else {
+            self.dispatch(command);
         }
     }
 
@@ -3293,7 +3389,7 @@ pub trait NativeWindow {
         let state = self.state_mut();
         // The one thing these windows do only while no read is out ([`WindowState::search_step`]).
         let searching = state.showing.search.runs();
-        let waiting = state.behind_the_turn.front().map(Behind::command);
+        let waiting = state.behind_the_turn.front().and_then(Behind::command);
         let (asked, next) = crate::loading::read_on(&mut state.viewer, window, waiting, searching);
         events.extend(asked);
         self.state_mut().drawing.draw_ahead(ahead);
@@ -3325,26 +3421,44 @@ pub trait NativeWindow {
         queue: &mut VecDeque<Command>,
         due: &mut VecDeque<Behind>,
     ) -> Option<Command> {
-        let state = self.state_mut();
-        let read_out = state.turning.is_some();
-        let turn = state.order.next(
-            queue,
-            due,
-            &mut state.due,
-            &state.viewer,
-            read_out.then_some(&mut state.behind_the_turn),
-            crate::in_order::Window {
-                front: state.documents.focused(),
-                printing: state.printing.is_some(),
-            },
-        );
-        if turn.gone {
-            self.say(crate::in_order::NOT_THERE_ANY_MORE);
+        loop {
+            let state = self.state_mut();
+            let read_out = state.turning.is_some();
+            let turn = state.order.next(
+                queue,
+                due,
+                &mut state.due,
+                &state.viewer,
+                read_out.then_some(&mut state.behind_the_turn),
+                crate::in_order::Window {
+                    front: state.documents.focused(),
+                    printing: state.printing.is_some(),
+                },
+            );
+            if let Some(said) = turn.gone.and_then(crate::in_order::Standing::said) {
+                self.say(said);
+            }
+            for press in &turn.passed_over {
+                self.pass_over(press);
+            }
+            if let Some(chosen) = turn.front {
+                self.bring_to_front(chosen, queue);
+            }
+            let Some((press, made)) = turn.press else {
+                return turn.command;
+            };
+            self.state_mut().deciding = Some((made, false));
+            self.decide_the_press(press);
+            let state = self.state_mut();
+            let kept_again = state.deciding.take().is_some_and(|(_, kept)| kept);
+            if kept_again && state.turning.is_none() {
+                // The viewer has still not answered, and what stands behind the press waits with it.
+                state.order.let_go(due.len());
+                state.behind_the_turn.append(due);
+            } else {
+                crate::in_order::learn(due, &state.viewer);
+            }
         }
-        if let Some(chosen) = turn.front {
-            self.bring_to_front(chosen, queue);
-        }
-        turn.command
     }
 
     /// A step of `document`'s search reported. Says what it found, and how much is left to read.
@@ -3398,12 +3512,16 @@ pub trait NativeWindow {
     /// document's, which is the split `viewer_core::Query::Measure` exists for: Table 267's
     /// conversions and §12.9.2's formatting are a reading of the file, and no host holds either.
     ///
-    /// What waits is done first, and the point is said and joins nothing where the page under it has
-    /// gone: it was put down on the page the person saw.
+    /// A point put down while something waits keeps its turn, and joins nothing where the page under it
+    /// has gone: it was put down on the page the person saw.
     fn measure(&mut self, at: (f32, f32)) {
-        if !self.ready_for_the_click(at) {
-            return;
+        if !self.keep_what_is_at(at, Press::Measure(at)) {
+            self.measure_now(at);
         }
+    }
+
+    /// [`Self::measure`], for a point whose turn has come.
+    fn measure_now(&mut self, at: (f32, f32)) {
         if !self.state_mut().showing.measuring.point(at) {
             return;
         }

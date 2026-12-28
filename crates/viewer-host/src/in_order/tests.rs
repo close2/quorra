@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use viewer_core::{Answer, Command, DocumentId, Query, Viewer, Zoom};
 
-use super::{On, operates, standing_at};
+use super::{On, Standing, operates, standing_at};
 use crate::answering::{Answering, NotYet};
 use crate::{Key, Modifiers};
 
@@ -29,11 +29,11 @@ fn a_key_whose_control_was_not_known_does_not_stand_as_the_page_s() {
     let viewer = Silent(Cell::new(true));
     let space = |viewer: &Silent| operates(viewer, Key::Space, Modifiers::NONE);
     let unknown = On::Key(Key::Space, Modifiers::NONE, space(&viewer));
-    assert!(!unknown.stands(&viewer, true), "nor while nothing is heard");
+    assert_eq!(unknown.stands(&viewer, true), Standing::NotKnown);
     viewer.0.set(false);
-    assert!(!unknown.stands(&viewer, true));
+    assert_eq!(unknown.stands(&viewer, true), Standing::NotKnown);
     let the_page_s = On::Key(Key::Space, Modifiers::NONE, space(&viewer));
-    assert!(the_page_s.stands(&viewer, true), "the control");
+    assert_eq!(the_page_s.stands(&viewer, true), Standing::There);
 }
 
 /// A viewer that keeps count of the pages whose place is asked.
@@ -119,9 +119,9 @@ fn what_stands_under_a_point_is_asked_of_the_pages_shown() {
         if inside.1 < 0.0 {
             continue;
         }
-        assert_eq!(standing_at(&viewer, inside), Some((page, placed)));
+        assert_eq!(standing_at(&viewer, inside), Ok(Some((page, placed))));
         let asked = viewer.asked.take();
         assert!(asked.len() <= shown.len().saturating_add(2), "{asked:?}");
     }
-    assert_eq!(standing_at(&viewer, (-5.0, 5.0)), None);
+    assert_eq!(standing_at(&viewer, (-5.0, 5.0)), Ok(None));
 }

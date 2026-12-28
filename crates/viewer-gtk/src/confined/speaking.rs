@@ -102,17 +102,18 @@ impl ConfinedWindow {
                 width,
                 height,
                 place: self.heard.place_of(*page),
-                // The worker answers an exchange once its pages are read, so none is ever unread.
-                read: 0,
+                read: usize::from(self.is_all_read()),
             };
             let origin = self.origin();
             // The reading was asked for before the worker had said where the page would be, and the
-            // same exchange answered both: what was just published is of this place.
+            // same exchange answered both: what was just published is of this place, and of the page as
+            // far as it was read then.
             if read
                 && let Some((spoken, _)) = self.speaking.spoken.as_mut()
                 && (spoken.page, spoken.width, spoken.height) == (*page, width, height)
             {
                 spoken.place = showing.place;
+                spoken.read = showing.read;
             }
             let attended = self.listened_to();
             // Nothing is gathered for nobody: the reading is several queries and a walk of every
@@ -126,6 +127,14 @@ impl ConfinedWindow {
             }
         }
         self.pump_accessibility();
+    }
+
+    /// Whether the pages on the screen are read, by the worker's last answer: until they are, the tree says
+    /// nothing of what is on them.
+    fn is_all_read(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.reading_since.is_none())
     }
 
     /// [`Bridge::new`] and the two sentences the in-process window says when it comes up.

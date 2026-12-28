@@ -152,6 +152,8 @@ struct HeldPrint {
     scaling_held: bool,
     /// The sentence a "Do not" says, which names every loss.
     declined: String,
+    /// Every loss, a line each, for the caller's list under the question (ADR 10656).
+    each: String,
 }
 
 /// A granted print whose pages the viewer has not answered for yet, so that nobody knows what it would
@@ -380,7 +382,7 @@ impl Window {
         if !self.holding {
             self.take_the_drawn(&mut queue);
         }
-        if queue.is_empty() {
+        if queue.is_empty() && self.state.due.is_empty() {
             if self.state.drawing.glimpsed() {
                 self.repaint();
             }
@@ -511,18 +513,29 @@ impl Window {
         // The page has the keyboard: a control the caller placed over it that has it keeps its own
         // keys, and does not pass them here.
         let page = viewer_host::Keyboard::Page;
-        if let Some(viewer_host::Decided::Say(gone)) = self.ready_for_the_key(key, held, page) {
-            self.say(&gone);
+        if self.keep_the_key(key, held, page) {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
+        let answer = self.decide_the_key(key, held);
+        self.settle();
+        answer
+    }
+
+    /// What `key`, which reached the page, comes to as the viewer stands, done, or handed back.
+    pub(super) fn decide_the_key(
+        &mut self,
+        key: viewer_host::Key,
+        held: viewer_host::Modifiers,
+    ) -> (ActKind, f32) {
+        let page = viewer_host::Keyboard::Page;
         let mode = if self.state.presenting.full_screen() {
             viewer_host::Mode::Presenting
         } else {
             viewer_host::Mode::Reading
         };
         let waiting = self.waiting();
-        let answer = match viewer_host::decide(&self.state.viewer, key, held, mode, waiting, page) {
+        match viewer_host::decide(&self.state.viewer, key, held, mode, waiting, page) {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
                 (ActKind::Nothing, 0.0)
@@ -552,14 +565,12 @@ impl Window {
                 (ActKind::Nothing, 0.0)
             }
             viewer_host::Decided::NotYet => {
-                self.say(viewer_host::answering::NOT_ANSWERED_YET);
+                self.keep_the_undecided(key, held);
                 (ActKind::Nothing, 0.0)
             }
             viewer_host::Decided::Nothing => (ActKind::Nothing, 0.0),
             viewer_host::Decided::Window(act) => self.window_act(act),
-        };
-        self.settle();
-        answer
+        }
     }
 
     /// The wheel or a scroll bar moved the view, in device pixels.
@@ -876,6 +887,12 @@ impl Window {
             text,
         });
         number
+    }
+
+    /// Every mark the print whose question waits would leave out, a line each; `None` where none waits.
+    #[must_use]
+    pub fn print_losses(&self) -> Option<&str> {
+        self.print_question.as_ref().map(|held| held.each.as_str())
     }
 
     /// Lets go of the losses' question of a print that has ended, and of the count it waited for: a yes
@@ -1376,7 +1393,9 @@ impl Window {
                 self.owe_the_print(pages, fidelity, scaling_held);
             }
             viewer_host::printing::Held::Ask {
-                question, declined, ..
+                question,
+                each,
+                declined,
             } => {
                 let number = self.owe_a_question(
                     viewer_host::printing::PRINT_LOSSES_TITLE,
@@ -1388,6 +1407,7 @@ impl Window {
                     fidelity,
                     scaling_held,
                     declined,
+                    each,
                 });
             }
             viewer_host::printing::Held::Refuse(said) => self.print_not_sent(&said),
@@ -1432,6 +1452,10 @@ impl Window {
         self.say(&words);
     }
 }
+
+/// What the window says of a key it kept until its page was there and that then came to an act the caller
+/// carries out: the caller has long been answered that there is none.
+const KEPT_FOR_THE_CALLER: &str = "the page this key was for had still to be read; press it again";
 
 impl NativeWindow for Window {
     fn state(&self) -> &WindowState {
@@ -1486,6 +1510,32 @@ impl NativeWindow for Window {
     /// Owed to the host, which opens it with the platform's opener (ADR 3280).
     fn hand_link_over(&mut self, uri: &str) -> Result<(), viewer_host::HandOverError> {
         self.link_for_the_host(uri)
+    }
+
+    /// The caller was told that the key was the window's when it was kept, so an act it would have to do
+    /// itself is no longer one it can be handed.
+    fn decide_the_press(&mut self, press: viewer_host::Press) {
+        use viewer_host::Press;
+        match press {
+            Press::Key(key, held) => {
+                if self.decide_the_key(key, held).0 != ActKind::Nothing {
+                    self.say(KEPT_FOR_THE_CALLER);
+                }
+            }
+            Press::Pointer(at, action) => {
+                let pointed = viewer_host::annotating::carry_out(self, at, action);
+                if !self.after_the_gesture(pointed) {
+                    self.dispatch(Command::Pointer { at, action });
+                }
+            }
+            Press::Measure(at) => self.measure_now(at),
+            Press::Act(act) => {
+                self.window_act(act);
+            }
+            // A client's click reaches this window as the caller's two pointer events, and it keeps
+            // nothing under a number.
+            Press::Click(_) | Press::Own(_) => {}
+        }
     }
 
     fn dispatch(&mut self, command: Command) {

@@ -28,7 +28,7 @@
 
 mod in_a_window;
 
-pub use in_a_window::{Pointed, delete_the_held, held_outline, pointed};
+pub use in_a_window::{Pointed, carry_out, delete_the_held, held_outline, pointed};
 
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query};
@@ -284,6 +284,14 @@ impl Annotating {
             (State::Dragging(drag), PointerAction::Released) => Some(drag.pressed),
             _ => None,
         }
+    }
+
+    /// Whether an event at `at` goes to the gesture, or may: everything does while it is armed or holds
+    /// something, and otherwise a press that stands on a free text annotation.
+    #[must_use]
+    pub fn may_take(&self, viewer: &dyn Answering, at: (f32, f32), action: PointerAction) -> bool {
+        action != PointerAction::Moved
+            && (self.is_armed() || self.takes(viewer, at, action).is_some())
     }
 
     /// An event that [`Self::takes`] a place was not carried out, because the place has gone. A press

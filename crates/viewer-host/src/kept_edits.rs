@@ -1028,7 +1028,29 @@ impl KeptEdits {
         })
     }
 
-    /// The worker answered an exchange with a page shown at `view`.
+    /// The worker's view came to `view` by itself, as a page it was reading arrived, before the exchange
+    /// that is out reached it: what that one places by the viewport is placed there.
+    pub fn moved_meanwhile(&mut self, view: Viewing) {
+        if self.phase != Phase::Together || self.view.is_none_or(|before| before == view) {
+            return;
+        }
+        for kept in &mut self.out.acts {
+            // A markup is over text chosen earlier, in the view of then.
+            if kept.chosen == Chosen::Nothing
+                && let Some(seen) = kept.seen.as_mut()
+            {
+                seen.view = view;
+            }
+        }
+        if self.out.before_press.is_some()
+            && let Some(made_on) = self.chosen.made_on.as_mut()
+        {
+            made_on.view = view;
+        }
+    }
+
+    /// The worker answered with the view at `view`, whether or not the page there is drawn yet: what
+    /// a person does next is measured in it.
     pub fn looked(&mut self, view: Viewing) {
         // Sending the list moves the view about, and where the reader is does not change by it.
         if self.phase == Phase::Together {
@@ -2730,6 +2752,30 @@ mod tests {
             sent[3].contains("500") && sent[4].contains("page: 4"),
             "{sent:?}"
         );
+    }
+
+    /// **A place given while a page was being read is one of the view the worker placed it in**: the page
+    /// arrived before the exchange did, and its destination moved the view.
+    #[test]
+    fn a_point_out_as_the_view_moved_is_sent_with_the_view_it_was_placed_in() {
+        let mut kept = KeptEdits::default();
+        let resize = Command::Resize {
+            width: 300,
+            height: 100,
+            scale: 1.0,
+        };
+        let _ = exchange(&mut kept, resize, &[]);
+        kept.looked(page(2));
+        kept.sending(&[Command::Edit(Edit::Note {
+            at: (5.0, 5.0),
+            text: "n".to_owned(),
+        })]);
+        kept.moved_meanwhile(page(4));
+        kept.looked(page(4));
+        let _ = kept.answered(&[], None);
+        let (sent, _) = sent_again(&mut kept);
+        assert!(sent[1].contains("page: 4"), "{sent:?}");
+        assert!(sent[2].contains("Note"), "{sent:?}");
     }
 
     /// A markup is over what was selected, so what selected it goes ahead of it; over a search's

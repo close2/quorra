@@ -2,7 +2,7 @@
 
 Status: accepted. Session 3416. Review 3419's C01 and C03 to C06, and review 3429's C01. Builds on ADRs 9743, 10546, 10547 and 10550.
 
-Code: `crates/viewer-host/src/kept_edits.rs` (`fields_owed`, `owes_words_to`, `is_behind`), `native_window.rs` (`fields_waiting`),
+Code: `crates/viewer-host/src/kept_edits.rs` (`fields_owed`, `owes_words_to`, `is_behind`, `looked`), `native_window.rs` (`fields_waiting`),
 `in_order.rs` (`held_back`), `c_text.rs` (`with_its_breaks`); `crates/viewer-gtk/src/confined/filling.rs` (`open_the_note_again`);
 `crates/viewer-core/src/viewer.rs` (`field_holds`, `note_says`); `crates/pdf-transform/src/pattern.rs`.
 
@@ -23,6 +23,9 @@ been given and answered, the controls are filled once from the answer.
 earlier state of the document, so the window makes and removes no control and no note's window from them. A note whose
 window a click had opened is closed in the new worker, since clicks are not in the list. The window asks for it to be
 opened once the list has been answered, and the editor stands until then.
+
+**The list says where each change was made as the worker had it**: the view of every answer is the view of what is
+placed next, whether or not the answer carried a picture of its page (ADR 10620).
 
 **A control that spells every line break as a line feed gives the separators back.** Qt's text editor turns U+2028 and
 U+2029 into line feeds. Those before and behind what the person changed are the document's own characters, so they are

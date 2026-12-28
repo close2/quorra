@@ -333,6 +333,8 @@ struct Worker {
     asks: Sender<Batch>,
     /// What comes back.
     told: Receiver<Told>,
+    /// Told where a page's answer was taken, for the next to be sent (ADR 10620).
+    read_waits: courier::ReadWaits,
     /// The kill the document cannot decline, from GTK's thread without waiting.
     canceller: Canceller,
     /// A batch is out and not yet answered.
@@ -342,6 +344,8 @@ struct Worker {
     /// Since when the reader has waited for a page the worker still reads, whatever it has answered
     /// meanwhile (ADR 10620).
     reading_since: Option<Instant>,
+    /// The page the view was on then: another is waited for from its own turn.
+    reading_page: Option<usize>,
     /// The note whose editor stands and whose window this worker is asked to open again, since the one
     /// that had it open is gone (ADR 10619).
     reopening: Option<pdf_syntax::ObjectId>,
@@ -351,6 +355,14 @@ impl Worker {
     /// Since when the reader has waited for this worker: for the page it reads, or for its answer.
     fn waits_since(&self) -> Option<Instant> {
         self.reading_since.or(self.busy.then_some(self.asked))
+    }
+
+    /// The worker answered with the view on `page`, and says whether it still reads what is shown there.
+    /// The wait is the page's own: it begins anew where the page is another.
+    fn reads(&mut self, reading: bool, page: Option<usize>) {
+        let since = self.reading_since.filter(|_| self.reading_page == page);
+        self.reading_since = reading.then(|| since.unwrap_or(self.asked));
+        self.reading_page = page;
     }
 }
 
@@ -997,6 +1009,7 @@ impl ConfinedWindow {
         let canceller = Canceller::new();
         let (asks, asked) = mpsc::channel();
         let (tell, told) = mpsc::channel();
+        let read_waits = courier::ReadWaits::default();
         self.screens_asked = self.screens_held_up();
         self.kept.sending(&opening);
         let opening = Batch {
@@ -1018,6 +1031,7 @@ impl ConfinedWindow {
             miniatures: Vec::new(),
             previews: Vec::new(),
         };
+        let tell = (tell, read_waits.clone());
         if let Err(problem) = courier::start(canceller.clone(), opening, asked, tell, wake) {
             self.stop(format!(
                 "cannot start the confined viewer's thread: {problem}"
@@ -1028,10 +1042,12 @@ impl ConfinedWindow {
         self.worker = Some(Worker {
             asks,
             told,
+            read_waits,
             canceller,
             busy: true,
             asked: Instant::now(),
             reading_since: None,
+            reading_page: None,
             reopening: None,
         });
         self.keep_polling();
@@ -1734,8 +1750,14 @@ impl ConfinedWindow {
                     self.send_held();
                 }
                 Told::Read(exchanged) => {
+                    if let Some(worker) = self.worker.as_ref() {
+                        worker.read_waits.taken();
+                    }
                     self.exchanged(*exchanged, false);
                     self.send_held();
+                    // One in a turn of the loop: the worker has the next ready as soon as it likes, and a
+                    // key is heard between two of them. The poll comes back while anything is waited for.
+                    break;
                 }
                 Told::Failed(problem) => {
                     self.died(&problem);
@@ -1763,7 +1785,7 @@ impl ConfinedWindow {
         let mut a_batch_is_out = false;
         if let Some(worker) = self.worker.as_mut() {
             a_batch_is_out = !answers_a_batch && worker.busy;
-            worker.reading_since = reading.then(|| worker.reading_since.unwrap_or(worker.asked));
+            worker.reads(reading, view.map(|view| view.page));
         }
         if answers_a_batch {
             self.changed_in_the_batch.clear();
@@ -1839,6 +1861,9 @@ impl ConfinedWindow {
             return;
         }
         let shown = !frames.is_empty();
+        if let Some(view) = view {
+            self.looked(view, a_batch_is_out);
+        }
         if shown {
             // A frame crossed, so this is where a restart goes back to, and the restart budget
             // starts again: what it bounds is a recovery that is not working (ADR 0734).
@@ -1848,7 +1873,6 @@ impl ConfinedWindow {
                 && !self.kept.is_restoring()
             {
                 self.resuming.showing(view);
-                self.kept.looked(view);
             }
             self.take(frames);
         } else if let Some(view) = view.filter(|_| reading) {
@@ -1860,6 +1884,15 @@ impl ConfinedWindow {
         // Each placement carries the pictures with it, as the in-process window's does (ADR 5357).
         self.place_the_pictures();
         self.attend(shown);
+    }
+
+    /// The view is at `view`. What is done next is measured on the page there, whether that is drawn yet or
+    /// not, and so is what the batch that is out places: the worker's view came here before it.
+    fn looked(&mut self, view: viewer_core::Viewing, a_batch_is_out: bool) {
+        if a_batch_is_out {
+            self.kept.moved_meanwhile(view);
+        }
+        self.kept.looked(view);
     }
 
     /// `Event::Opened`: the prompt's attempts end, a file a link named is this tab's now, and the

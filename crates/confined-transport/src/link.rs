@@ -817,6 +817,12 @@ mod resources {
         false
     }
 
+    /// Tells nobody, always.
+    #[must_use]
+    pub fn tell_a_waiting_host(_notice: &[u8]) -> bool {
+        false
+    }
+
     /// Nothing waits for an exchange where no exchange is ever closed.
     #[must_use]
     pub fn waiting_for_an_exchange() -> usize {

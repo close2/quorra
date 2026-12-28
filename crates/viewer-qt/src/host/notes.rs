@@ -3,6 +3,7 @@
 //! and `/Contents`' bytes (ADRs 1466, 1722, 1782; filed here by ADR 1908).
 
 use viewer_core::{Command, Edit};
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{OpenedOver, c_text};
 
 use crate::bridge::ffi::{QtNoteSpan, QtPopup, QtRichParagraph, QtRichRun, QtTab};
@@ -27,7 +28,7 @@ impl Host {
                 .and_then(|window| window.text.as_deref())
                 .unwrap_or_default();
             let text = c_text::with_its_breaks(held, text);
-            self.dispatch(Command::Edit(Edit::SetNoteText { annotation, text }));
+            self.dispatch_to_the_shown(Command::Edit(Edit::SetNoteText { annotation, text }));
         } else {
             self.say(viewer_host::annotating::TYPED_FOR_ANOTHER);
         }

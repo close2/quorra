@@ -671,7 +671,7 @@ fn typed_over_a_restart(open: bool) {
     );
     let window = a_window(&path);
     if !open {
-        turn_until(&window, "showed the page", |window| super::shown(window, 0));
+        turn_until(&window, "showed the page", |window| shown(window, 0));
         settled(&window);
         window
             .borrow_mut()
@@ -748,4 +748,61 @@ fn typed_over_a_restart(open: bool) {
         "the file's words came back: {seen:?}"
     );
     let _ = std::fs::remove_file(&path);
+}
+
+/// **A box drawn on a page still being read is that page's in the next worker too** (review 3453's
+/// C01): the turn was answered with no frame, and the list the window keeps states the page it was made
+/// on all the same.
+#[gtk4::test]
+fn a_box_on_a_page_still_being_read_is_made_again_on_that_page() {
+    use super::three_pages::three_pages;
+
+    let document = three_pages(true);
+    let path = typing_question::claiming_document("unsaved-unread", &document);
+    let window = a_window(&path);
+    turn_until(&window, "showed page one", |window| shown(window, 0));
+    settled(&window);
+    window
+        .borrow_mut()
+        .pressed(Key::Page_Down, ModifierType::empty());
+    // Page two has no end, so nothing here waits for it.
+    let answered = |window: &ConfinedWindow| {
+        window.held.is_empty()
+            && !window.kept.is_behind()
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| !worker.busy && worker.reading_since.is_some())
+            && window.at.as_ref().is_some_and(|at| at.0 == 1)
+    };
+    turn_until(&window, "answered the turn", answered);
+    window.borrow_mut().dispatch(Command::Edit(Edit::FreeText {
+        from: (100.0, 100.0),
+        to: (200.0, 200.0),
+        colour: [0.0; 3],
+    }));
+    turn_until(&window, "made the box", |window| {
+        answered(window) && window.edits.unsaved()
+    });
+    let pid = the_workers_process(&window.borrow()).expect("it has a worker");
+    let kill = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(kill.success());
+    turn_until(&window, "gave another worker the box", |window| {
+        window.workers == 2 && answered(window) && window.edits.unsaved()
+    });
+    let strip = Rc::clone(&window.borrow().strip);
+    assert!(strip.pressed(Key::s, ModifierType::CONTROL_MASK));
+    turn_until(&window, "wrote the update", |_| {
+        typing_question::updates(&path).len() == 1
+    });
+    // The document, and the update behind it.
+    let update = typing_question::updates(&path)
+        .remove(0)
+        .split_off(document.len());
+    let states = |page: &[u8]| update.windows(page.len()).any(|there| there == page);
+    assert!(states(b"\n5 0 obj"), "page two has the box");
+    assert!(!states(b"\n3 0 obj"), "and page one has not");
 }

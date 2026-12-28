@@ -220,7 +220,7 @@ impl Viewer {
         // for the length of a read. Not a page whose content half is held, which is placed again in
         // no time that anyone would see.
         if (magnified.supersedes_ink() || magnified.needs_interpreting())
-            && self.out.as_ref().is_some_and(|out| out.document == id)
+            && self.out.as_ref().is_some_and(|out| out.is_of(id, open))
         {
             for on_screen in &mut open.on_screen {
                 if on_screen.interpreted.is_none() && on_screen.replaceable.is_none() {
@@ -282,6 +282,7 @@ impl Viewer {
         }
 
         self.select_what_was_found(id, events);
+        self.select_all_once_read(id, events);
         self.visibility(id, events);
         self.schedule(id, events);
     }
@@ -342,6 +343,28 @@ impl Viewer {
         events.push(damage(viewport));
     }
 
+    /// Selects everything on a page that was still being read when a person asked for it
+    /// (`Open::selects_all_of`), once its text is there. The view stays where it is: what is selected is
+    /// the page they are on.
+    fn select_all_once_read(&mut self, id: DocumentId, events: &mut Vec<Event>) {
+        let viewport = self.viewport;
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let Some(page) = open.selects_all_of else {
+            return;
+        };
+        if open
+            .on(page)
+            .is_none_or(|on_screen| on_screen.interpreted.is_none() || on_screen.behind.is_some())
+        {
+            return;
+        }
+        open.selects_all_of = None;
+        open.selection = open.everything_on(page);
+        events.push(damage(viewport));
+    }
+
     /// Places Table 29's arrangement and interprets whatever of it is not interpreted yet.
     ///
     /// Split from [`Self::settle`] because §12.3.2.1's pending view may change the magnification
@@ -349,14 +372,14 @@ impl Viewer {
     /// one description of it rather than two.
     fn arrange(&mut self, id: DocumentId, magnification: f32, events: &mut Vec<Event>) {
         let (viewport, scale, unread) = (self.viewport, self.scale, self.unread);
-        let out = self
-            .out
-            .as_ref()
-            .filter(|out| out.document == id)
-            .map(|out| out.pages.clone());
         let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
+        let out = self
+            .out
+            .as_ref()
+            .filter(|out| out.is_of(id, open))
+            .map(|out| out.pages.clone());
         let placements = crate::layout::place(open, viewport, scale, magnification);
         // What has scrolled off the screen leaves the arrangement, which is the eviction rule
         // `Open::on_screen` did not have to invent: the view says what is shown. The page left is
@@ -417,6 +440,13 @@ impl Viewer {
             (first.page..=last.page).any(|page| open.on(page).is_none())
         }) {
             open.selection = None;
+        }
+        // Nor is there anything to select on a page left before it was read.
+        if open
+            .selects_all_of
+            .is_some_and(|page| open.on(page).is_none())
+        {
+            open.selects_all_of = None;
         }
 
         if !unread {

@@ -105,13 +105,27 @@ impl Host {
         } else {
             viewer_host::Keyboard::Page
         };
-        if let Some(gone) = self.ready_for_the_key(stated, held, keyboard) {
-            return self.act_on(gone);
+        if self.keep_the_key(stated, held, keyboard) {
+            return true;
         }
+        self.decide_the_key(stated, held, keyboard)
+    }
+
+    /// What `key` comes to as the viewer stands, done; whether it was taken.
+    pub(super) fn decide_the_key(
+        &mut self,
+        stated: viewer_host::Key,
+        held: viewer_host::Modifiers,
+        keyboard: viewer_host::Keyboard,
+    ) -> bool {
         let mode = viewer_host::Mode::of(&self.state.presenting);
         let waiting = self.waiting();
         let decided =
             viewer_host::decide(&self.state.viewer, stated, held, mode, waiting, keyboard);
+        if matches!(decided, viewer_host::Decided::NotYet) {
+            self.keep_the_undecided(stated, held);
+            return true;
+        }
         self.act_on(decided)
     }
 
@@ -334,7 +348,7 @@ impl Host {
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
     /// applied one layer out: a binding added to [`viewer_host::keys`] fails to compile in all
     /// three hosts, so "the hosts stay level" is checked rather than agreed to.
-    fn window_act(&mut self, act: viewer_host::WindowAct) {
+    pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why
             // the table states a distance and not the message: the same conversion `scrolled`

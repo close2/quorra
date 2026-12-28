@@ -1294,8 +1294,10 @@ int32_t quorra_print_page_copy(const quorra_viewer *viewer, size_t page, uint8_t
  * QUORRA_PRINT_HELD_SAID first where it has one; ASK puts HELD_TITLE, HELD_REASONS and HELD_CHOICE
  * to the person with "Go ahead" and "Do not", draws the job on the first, and on the second (or a
  * window closed unanswered) spools nothing and says HELD_DECLINED; REFUSE spools nothing and says
- * HELD_SAID. At ASK a mark is named with its page and object number where it is the only one of its
- * kind, and the others are counted by kind (ADR 10555); at the other levels every mark is named.
+ * HELD_SAID. At ASK the question names the first fields whose value is not on the page and a mark that
+ * is the only one of its kind, and counts the others by kind (ADRs 10555, 10656); HELD_EACH is every
+ * mark, a line each with its page and object number, for a list the person can scroll. At the other
+ * levels every mark is named.
  * QUORRA_WRONG_KIND for a level that is none; QUORRA_NO_ANSWER where no print operation is running, a
  * page is not its document's, or, at every level, PROCEED too, a page has not been answered for yet:
  * where the operation is still running and the pages are its document's, the job is not over, and the
@@ -1308,6 +1310,7 @@ int32_t quorra_print_page_copy(const quorra_viewer *viewer, size_t page, uint8_t
 #define QUORRA_PRINT_HELD_CHOICE   2u
 #define QUORRA_PRINT_HELD_DECLINED 3u
 #define QUORRA_PRINT_HELD_TITLE    4u
+#define QUORRA_PRINT_HELD_EACH     5u
 int32_t quorra_print_hold(quorra_viewer *viewer, const size_t *pages, size_t count, uint32_t level,
                        uint32_t *verdict);
 /* One part of that decision, a QUORRA_PRINT_HELD_*; QUORRA_NO_ANSWER where it has no such part. */
@@ -2743,6 +2746,10 @@ int32_t quorra_window_answer_script(quorra_window *window, uint64_t document, ui
 /* The print a QUORRA_OWED_PRINT let through is over, however it ended. QUORRA_NO_ANSWER where
  * none is standing. */
 int32_t quorra_window_print_finish(quorra_window *window);
+/* Every mark the print waiting on its question would leave out, a line each with its page and object
+ * number, for a list under the question that the person can scroll: the question itself counts them by
+ * kind (ADR 10656). QUORRA_NO_ANSWER where no such question waits. */
+int32_t quorra_window_print_losses(const quorra_window *window, char *out, size_t cap, size_t *needed);
 /* The page area is on the screen; the first call that shows a page is the launch's first frame. */
 int32_t quorra_window_presented(quorra_window *window);
 int32_t quorra_window_title(const quorra_window *window, char *out, size_t cap, size_t *needed);

@@ -151,7 +151,12 @@ impl Viewer {
             return;
         };
         let page = searching.page();
-        if self.searches_beside && self.out.as_ref().is_some_and(|out| out.reads(id, page)) {
+        let is_read = self
+            .out
+            .as_ref()
+            .zip(self.documents.get(&id))
+            .is_some_and(|(out, open)| out.reads(id, open, page));
+        if self.searches_beside && is_read {
             events.push(Event::Searched {
                 document: id,
                 found: None,
@@ -194,6 +199,7 @@ impl Viewer {
         // crate has exactly one thing that means: the range a host draws its selection over. It
         // waits for the page because the turn below ends the selection that was on the old one.
         open.pending_selection = Some(Chosen::in_page(page, range));
+        open.selects_all_of = None;
         let viewport = self.viewport;
         self.act(Command::GoTo(PageTarget::Index(page)), events);
         events.push(Event::Searched {

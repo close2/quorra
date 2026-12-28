@@ -52,6 +52,13 @@ struct Reading {
     let_go: bool,
 }
 
+impl Reading {
+    /// Whether its thread has nothing more to do.
+    fn has_ended(&self) -> bool {
+        self.ended.try_recv() != Err(std::sync::mpsc::TryRecvError::Empty)
+    }
+}
+
 /// The pages read beside the answers: the one the view has come to, drawn while it is read (ADR 1871),
 /// and the one the reader comes to next.
 ///
@@ -164,7 +171,10 @@ impl Turning {
             let until = until.max(Until::Slice);
             events.extend(self.land(viewer, rasterizer, until).unwrap_or_default());
         }
-        if self.ahead.thread.is_some() || may_bring_a_page(&command, until) {
+        // Behind a read let go the page the view has gone on to is unread, and nothing tells the core
+        // that it will be read here: whatever the command is, that page is not read inside its answer.
+        let one_is_ending = self.read.as_ref().is_some_and(|read| read.let_go);
+        if one_is_ending || self.ahead.thread.is_some() || may_bring_a_page(&command, until) {
             events.extend(viewer.handle_unread(command));
             self.let_go_unless_wanted(viewer);
             self.begin(viewer, rasterizer, until, &mut events);
@@ -173,6 +183,36 @@ impl Turning {
             self.let_go_unless_wanted(viewer);
         }
         events
+    }
+
+    /// The host's loop rests: answers with where the read ahead stands.
+    ///
+    /// **None is begun beside a read of the screen's, one let go included** (ADR 10246): the core is told
+    /// of that one no more, and its thread runs until its next check.
+    pub(super) fn rested(&mut self, viewer: &mut Viewer) -> crate::Ahead {
+        self.ahead.has_rested = true;
+        // One let go that nothing waits for has its end seen by nobody else while the host rests.
+        if !self.is_waited_for(viewer)
+            && self.read.as_ref().is_some_and(Reading::has_ended)
+            && let Some(read) = self.read.take()
+        {
+            say_what_is_read(Reads::NothingLeft);
+            if let Err(panic) = read.thread.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        if self.read.is_some() {
+            return crate::Ahead::Reading;
+        }
+        self.ahead.start(viewer)
+    }
+
+    /// A command was answered: where it left the view scrolling, the next read begins beside the
+    /// scroll, with nothing else being read.
+    pub(super) fn scrolled(&mut self, viewer: &mut Viewer) {
+        if self.read.is_none() && self.ahead.has_rested && viewer.is_scrolling() {
+            self.ahead.start(viewer);
+        }
     }
 
     /// Takes in the read of the page on the screen where it has ended, waiting for that as long as
@@ -199,12 +239,15 @@ impl Turning {
                 false
             }
             Until::Slice => ended.recv_timeout(SLICE) == Err(RecvTimeoutError::Timeout),
-            Until::Now => ended.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty),
+            Until::Now => !self.read.as_ref()?.has_ended(),
         };
         if still_reading {
             return None;
         }
         let read = self.read.take()?;
+        if read.let_go {
+            say_what_is_read(Reads::NothingLeft);
+        }
         let mut events = Vec::new();
         match read.thread.join() {
             Ok(landing) if !read.let_go => events.extend(self.take_in(viewer, landing)),
@@ -248,6 +291,8 @@ impl Turning {
         {
             viewer.let_go_of_the_read();
             read.let_go = true;
+            // Its thread may still end this process, whatever is answered until it has ended.
+            say_what_is_read(Reads::Left);
         }
     }
 
@@ -501,20 +546,6 @@ impl ReadingAhead {
         }
     }
 
-    /// The host's loop rests: answers with where the read ahead stands.
-    pub(super) fn rested(&mut self, viewer: &mut Viewer) -> crate::Ahead {
-        self.has_rested = true;
-        self.start(viewer)
-    }
-
-    /// A command was answered: where it left the view scrolling, the next read begins beside the
-    /// scroll.
-    pub(super) fn scrolled(&mut self, viewer: &mut Viewer) {
-        if self.has_rested && viewer.is_scrolling() {
-            self.start(viewer);
-        }
-    }
-
     /// Starts the next read where nothing is out and the core hands one out.
     fn start(&mut self, viewer: &mut Viewer) -> crate::Ahead {
         if self.thread.is_some() {
@@ -539,5 +570,60 @@ impl ReadingAhead {
         } else {
             crate::Ahead::Nothing
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pdf_model::progress::Parts;
+    use viewer_core::{Command, PageTarget, Viewer};
+
+    use super::super::tests::{a_turn_to_many_marks, presented, showing_page_one};
+    use super::{Reading, Turning, Until};
+
+    /// The view goes back from page two while its read is held at `gate`: the core and the pages read
+    /// beside it, with that read let go and not ended.
+    fn gone_back_from_page_two() -> (Viewer, Turning, std::sync::mpsc::Sender<()>) {
+        let (mut viewer, mut turning) = showing_page_one(a_turn_to_many_marks());
+        viewer
+            .handle_unread(Command::GoTo(PageTarget::Next))
+            .for_each(drop);
+        let read_out = viewer.read_out((300, 300), 1.0).expect("page two");
+        let (gate, opens) = std::sync::mpsc::channel::<()>();
+        let (alive, ended) = std::sync::mpsc::channel();
+        turning.read = Some(Reading {
+            thread: std::thread::spawn(move || {
+                let _alive = alive;
+                let _ = opens.recv();
+                let parts = Parts::new();
+                (read_out.read(&parts), parts, None)
+            }),
+            ended,
+            let_go: false,
+        });
+        let back = Command::GoTo(PageTarget::Previous);
+        let rasterizer = render_cpu::CpuRasterizer::new();
+        let events = turning.carry_out(&mut viewer, &rasterizer, back, Until::Now);
+        presented(&mut viewer, events);
+        assert!(turning.read.as_ref().is_some_and(|read| read.let_go));
+        assert!(!turning.is_waited_for(&viewer), "page one is there");
+        (viewer, turning, gate)
+    }
+
+    /// **Nothing is read ahead beside a read of the screen's whose thread has not ended** (review 3453's
+    /// C08): the core has let go of it, and this process has not.
+    #[test]
+    fn a_read_let_go_and_not_ended_has_none_begun_beside_it() {
+        let (mut viewer, mut turning, gate) = gone_back_from_page_two();
+        assert_eq!(turning.rested(&mut viewer), crate::Ahead::Reading);
+        assert!(turning.ahead.thread.is_none(), "page two is begun again");
+        drop(gate);
+        while turning.rested(&mut viewer) == crate::Ahead::Reading {
+            assert!(turning.ahead.thread.is_none());
+            std::thread::yield_now();
+        }
+        assert!(turning.read.is_none());
+        let ahead = turning.ahead.thread.take().expect("page two, read ahead");
+        ahead.join().expect("the read ends");
     }
 }

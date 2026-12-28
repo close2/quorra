@@ -304,6 +304,42 @@ fn a_page_still_being_read_is_left_by_the_next_key() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// **The wait is counted from when the page was asked for, not from the first of several** (review
+/// 3453's C06): the second turn's page takes as long as the first's, and Escape is not the abort at once.
+#[gtk4::test]
+fn a_second_page_still_being_read_is_waited_for_from_its_own_turn() {
+    use three_pages::{Takes, pages_taking};
+
+    let path = written(
+        "unread-twice",
+        &pages_taking(Takes::ForEver, Takes::ForEver),
+    );
+    let window = a_window(&path);
+    turn_until(&window, "showed page one", |window| shown(window, 0));
+    let since = |window: &ConfinedWindow| {
+        window
+            .worker
+            .as_ref()
+            .and_then(|worker| worker.reading_since)
+    };
+    let mut before = None;
+    for page in [1, 2] {
+        window
+            .borrow_mut()
+            .pressed(gtk4::gdk::Key::Page_Down, gtk4::gdk::ModifierType::empty());
+        turn_until(&window, "answered the turn", |window| {
+            window.at.as_ref().is_some_and(|at| at.0 == page) && since(window).is_some()
+        });
+        let now = since(&window.borrow());
+        assert_ne!(now, before, "page {page} is waited for from its own turn");
+        before = now;
+        if page == 1 {
+            until_the_wait_is_said(&window);
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
 /// The loop turned until the title says that the wait is long, which is what makes Escape end it
 /// (ADR 9747).
 fn until_the_wait_is_said(window: &Rc<RefCell<ConfinedWindow>>) {

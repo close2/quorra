@@ -139,3 +139,48 @@ fn no_reading_is_gathered_until_an_assistive_technology_attends() {
     });
     let _ = std::fs::remove_file(&path);
 }
+
+/// **The page itself is told once it is read, whatever was asked in between** (review 3453's C05): the
+/// tree of a page still being read says nothing of it, and a pointer's move asks for no tree.
+#[gtk4::test]
+fn a_page_that_was_still_being_read_is_told_when_it_is_there() {
+    use super::three_pages::{Takes, pages_taking};
+
+    let path = written("speaking-unread", &pages_taking(Takes::Long, Takes::NoTime));
+    let (window, _viewer) = both_sides(&path);
+    window.borrow_mut().speaking.listening = true;
+    let tells = |window: &ConfinedWindow, word: &str| {
+        window.speaking.published.as_ref().is_some_and(|reading| {
+            reading
+                .drawn()
+                .iter()
+                .flatten()
+                .any(|drawn| drawn.lines.iter().any(|line| line.text.contains(word)))
+        })
+    };
+    turn_until(&window, "told page one", |window| tells(window, "alpha"));
+    window.borrow_mut().speaking.published = None;
+    window
+        .borrow_mut()
+        .pressed(gtk4::gdk::Key::Page_Down, gtk4::gdk::ModifierType::empty());
+    turn_until(&window, "told a page still being read", |window| {
+        window.at.as_ref().is_some_and(|at| at.0 == 1)
+            && window.speaking.published.is_some()
+            && window.held.is_empty()
+            && window.worker.as_ref().is_some_and(|worker| !worker.busy)
+    });
+    assert!(
+        window
+            .borrow()
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.reading_since.is_some()),
+        "control: page two takes its time"
+    );
+    window.borrow_mut().dispatch(Command::Pointer {
+        at: (30.0, 30.0),
+        action: PointerAction::Moved,
+    });
+    turn_until(&window, "told page two", |window| tells(window, "beta"));
+    let _ = std::fs::remove_file(&path);
+}

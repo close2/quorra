@@ -389,10 +389,21 @@ impl App {
             Some(Hit::Extract(name)) => self.dispatch(Command::Extract { name }),
             // §8.11.2.2: switching a group re-decides what the page draws, so this goes to the
             // core and comes back as a render rather than as a repaint of the panel.
-            // What waits behind a read is done first, so that the next click is on the switch as this
-            // one leaves it (ADR 10192).
+            // The switch is drawn as the core has it, so a click behind one of this group that waits is
+            // on the switch as that one leaves it (ADR 10734).
             Some(Hit::SetGroup { group, on }) => {
-                self.catch_up();
+                let waits =
+                    self.behind_the_turn
+                        .iter()
+                        .rev()
+                        .find_map(|waiting| match waiting.command() {
+                            Some(Command::SetGroup {
+                                group: before,
+                                on: left,
+                            }) if *before == group => Some(*left),
+                            _ => None,
+                        });
+                let on = waits.map_or(on, |left| !left);
                 self.dispatch(Command::SetGroup { group, on });
             }
             // §12.3.4: a click on a page's miniature shows that page. A page index rather than
