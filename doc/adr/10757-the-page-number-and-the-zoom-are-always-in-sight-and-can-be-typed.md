@@ -1,6 +1,6 @@
 # 10757 — The page number and the zoom are always in sight and can be typed
 
-Status: proposed. Session 3458. Clauses: ISO 32000-2 §12.4.2 (page labels). Follows ADR 10750; touches ADR 4046 (the names of the tool buttons).
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Clauses: ISO 32000-2 §12.4.2 (page labels). Follows ADR 10750; touches ADR 4046 (the names of the tool buttons).
 
 ## Context
 

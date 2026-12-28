@@ -1,6 +1,6 @@
 # 10760 — Without a document the window shows the last ones and *Open…*
 
-Status: proposed. Session 3458. Follows ADR 10978 (what is remembered, and asking first).
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADR 10978 (what is remembered, and asking first).
 
 ## Context
 

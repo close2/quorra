@@ -1,6 +1,6 @@
 # 10752 — A tool for each task, and no mode that replaces the window
 
-Status: proposed. Session 3458. Follows ADR 10750.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADR 10750.
 
 ## Context
 

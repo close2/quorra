@@ -1,6 +1,6 @@
 # 10750 — One list of commands, and each system's own way to hold it
 
-Status: proposed. Session 3458. Reopens the headings of ADR 4140 and its menu bar in the GTK header; keeps its table and its guard. Touches ADRs 0526,
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Reopens the headings of ADR 4140 and its menu bar in the GTK header; keeps its table and its guard. Touches ADRs 0526,
 1145, 6189, 8632.
 
 ## Context

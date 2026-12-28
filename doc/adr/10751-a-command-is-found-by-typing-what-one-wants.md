@@ -1,6 +1,6 @@
 # 10751 — A command is found by typing what one wants
 
-Status: proposed. Session 3458. Follows ADR 10750. Touches ADR 1192 (a modifier the table does not know).
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADR 10750. Touches ADR 1192 (a modifier the table does not know).
 
 ## Context
 

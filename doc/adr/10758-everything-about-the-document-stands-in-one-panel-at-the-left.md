@@ -1,6 +1,6 @@
 # 10758 — Everything about the document stands in one panel at the left
 
-Status: proposed. Session 3458. Follows ADR 10750.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADR 10750.
 
 ## Context
 

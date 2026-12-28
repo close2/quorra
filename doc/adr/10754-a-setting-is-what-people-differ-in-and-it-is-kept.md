@@ -1,6 +1,6 @@
 # 10754 — A setting is what people differ in, and it is kept
 
-Status: proposed. Session 3458. Reopens ADR 4191's "nothing written to disk" together with ADR 10988; touches ADRs 1145, 2120, 4141, 4991.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Reopens ADR 4191's "nothing written to disk" together with ADR 10988; touches ADRs 1145, 2120, 4141, 4991.
 
 ## Context
 

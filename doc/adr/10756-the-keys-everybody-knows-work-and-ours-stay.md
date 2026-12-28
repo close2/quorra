@@ -1,6 +1,6 @@
 # 10756 — The keys everybody knows work, and ours stay
 
-Status: proposed. Session 3458. Reopens ADR 8887 (three chords for attached files) and adds to ADRs 0526, 1192, 4191.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Reopens ADR 8887 (three chords for attached files) and adds to ADRs 0526, 1192, 4191.
 
 ## Context
 
