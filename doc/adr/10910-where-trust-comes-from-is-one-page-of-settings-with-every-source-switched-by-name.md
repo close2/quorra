@@ -1,6 +1,6 @@
 # 10910 — Where trust comes from is one page of settings, with every source switched by name
 
-Status: proposed. Session 3460. Clauses: RFC 5280 section 6.1.1; ETSI TS 119 612.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: RFC 5280 section 6.1.1; ETSI TS 119 612.
 
 Keeps ADR 1039: nothing is trusted that nobody chose.
 

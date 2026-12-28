@@ -1,6 +1,6 @@
 # 10915 — A damaged, a partly signed and a removed signature are each called what they are
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.8.1, Table 255, §7.5.6.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.1, Table 255, §7.5.6.
 
 ## Context
 

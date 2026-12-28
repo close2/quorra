@@ -1,6 +1,6 @@
 # 10904 — The mark on a signature is drawn by the window, and never by the page
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.5.5, §12.8.1.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.5.5, §12.8.1.
 
 ## Context
 

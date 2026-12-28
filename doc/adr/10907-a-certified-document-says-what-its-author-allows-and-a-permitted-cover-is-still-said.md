@@ -1,6 +1,7 @@
 # 10907 — A certified document says what its author allows, and a permitted cover is still said
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.8.2.2, Table 257, §12.8.2.4, §12.7.5.5 Table 236.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.2.2, Table 257, §12.8.2.4,
+§12.7.5.5 Table 236.
 
 ## Context
 

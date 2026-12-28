@@ -68,7 +68,7 @@ that bad [M-panel]. What that did with our files:
 
 | file | right answer | Firefox 162 (seen-M) | LibreOffice 26.8.4 (seen-L) | Poppler 25.03 (seen-P) |
 |---|---|---|---|---|
-| three good | rely on it | orange, three not trusted (the root could not be given to it) | *is valid*, singular | three valid |
+| three good | rely on it | orange, three not trusted (our root did not count there) | *is valid*, singular | three valid |
 | three broken | do not | red, *3 invalid* | red | three mismatches |
 | first good, two broken | the first person's version stands | red, *2 invalid* | red, no count | per signature |
 | two good, one issuer unknown | two can be relied on | orange | yellow, does not say which | per signature |
@@ -103,7 +103,7 @@ has: unnamed changes, **visible differences between the signed and the present p
 | Windows' store | Acrobat, off as delivered [A-reg]; Foxit by a switch [F-trust]; PDF-XChange [X-forum] | the system's |
 | macOS keychain | Nitro [N-mac]. Acrobat for Mac: no such switch found | the system's |
 | Mozilla's | Okular and LibreOffice through the store of a Firefox profile [O-help, L-help] | with the browser |
-| Firefox itself | a root installed by enterprise policy did not count for PDF (seen-M); which roots do was not found | |
+| Firefox itself | our test root, handed over by enterprise policy, did not count for PDF (seen-M); whether the policy was taken was not checked, and which roots count was not found | |
 
 Edge does not say which it uses. Users report EU-qualified signatures as *Unknown*; that was read in a search extract only.
 

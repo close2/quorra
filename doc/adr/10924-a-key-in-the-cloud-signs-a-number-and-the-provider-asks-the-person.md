@@ -1,6 +1,7 @@
 # 10924 — A key in the cloud signs a number, and the provider asks the person
 
-Status: proposed. Session 3460. Clauses: Cloud Signature Consortium API 2.1; ISO 32000-2 §12.8.3.4.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: Cloud Signature Consortium API 2.1; ISO
+32000-2 §12.8.3.4.
 
 ## Context
 

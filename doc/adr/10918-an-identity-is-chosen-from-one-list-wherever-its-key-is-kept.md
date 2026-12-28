@@ -1,6 +1,7 @@
 # 10918 — An identity is chosen from one list, wherever its key is kept
 
-Status: proposed. Session 3460. Clauses: RFC 5280 section 4.2.1.3; ISO 32000-2 §12.8.3.4.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: RFC 5280 section 4.2.1.3; ISO 32000-2
+§12.8.3.4.
 
 ## Context
 

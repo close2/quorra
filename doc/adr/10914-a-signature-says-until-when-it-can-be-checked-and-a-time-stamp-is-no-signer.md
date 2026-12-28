@@ -1,6 +1,7 @@
 # 10914 — A signature says until when it can be checked, and a time stamp is no signer
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.8.4, §12.8.5; ETSI EN 319 142-1; RFC 3161 section 2.3.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.4, §12.8.5; ETSI EN 319
+142-1; RFC 3161 section 2.3.
 
 ## Context
 

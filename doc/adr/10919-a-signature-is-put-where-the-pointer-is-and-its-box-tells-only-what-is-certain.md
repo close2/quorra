@@ -1,6 +1,7 @@
 # 10919 — A signature is put where the pointer is, and its box tells only what is certain
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.5.5; ETSI EN 319 142-1.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.5.5; ETSI EN 319
+142-1.
 
 ## Context
 

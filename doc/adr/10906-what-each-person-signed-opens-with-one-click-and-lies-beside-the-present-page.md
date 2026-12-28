@@ -1,6 +1,6 @@
 # 10906 — What each person signed opens with one click, and lies beside the present page
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
 
 Builds on ADR 3992.
 

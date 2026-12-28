@@ -1,6 +1,6 @@
 # 10923 — Many documents are signed in one go, with a look at each, and a company seals without a window
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.8.3.4; ETSI EN 319 142-1.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.3.4; ETSI EN 319 142-1.
 
 ## Context
 

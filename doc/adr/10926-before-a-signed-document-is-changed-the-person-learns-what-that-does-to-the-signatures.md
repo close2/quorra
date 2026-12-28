@@ -1,6 +1,7 @@
 # 10926 — Before a signed document is changed, the person learns what that does to the signatures
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.8.1 NOTE 1, §12.8.2.2, §7.5.6.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.1 NOTE 1, §12.8.2.2,
+§7.5.6.
 
 ## Context
 

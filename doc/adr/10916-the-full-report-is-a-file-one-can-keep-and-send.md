@@ -1,6 +1,6 @@
 # 10916 — The full report is a file one can keep and send
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.8; ETSI TS 119 102-2.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8; ETSI TS 119 102-2.
 
 ## Context
 

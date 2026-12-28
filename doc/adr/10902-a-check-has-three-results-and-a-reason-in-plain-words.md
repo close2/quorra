@@ -1,6 +1,7 @@
 # 10902 — A check has three results, and a reason in plain words
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.8.1; ETSI EN 319 102-1 clause 5.1.3; RFC 5280 section 6.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.1; ETSI EN 319 102-1
+clause 5.1.3; RFC 5280 section 6.
 
 ## Context
 

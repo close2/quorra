@@ -1,6 +1,7 @@
 # 10917 — Signing is one button, one sheet, and a look at what is signed
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.8.1, §12.8.3.4, §7.5.6.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.8.1, §12.8.3.4,
+§7.5.6.
 
 ## Context
 

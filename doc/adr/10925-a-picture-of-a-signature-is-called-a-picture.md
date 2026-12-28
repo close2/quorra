@@ -1,6 +1,6 @@
 # 10925 — A picture of a signature is called a picture
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 §12.5.6.12, §12.8.1.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.5.6.12, §12.8.1.
 
 ## Context
 

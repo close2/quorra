@@ -1,6 +1,7 @@
 # 10913 — An old method and an expired certificate are judged at a proven time, and said with their dates
 
-Status: proposed. Session 3460. Clauses: ETSI TS 119 312; ETSI EN 319 102-1 clause 5.5.4; RFC 5280 section 6.1.3.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ETSI TS 119 312; ETSI EN 319 102-1 clause
+5.5.4; RFC 5280 section 6.1.3.
 
 ## Context
 

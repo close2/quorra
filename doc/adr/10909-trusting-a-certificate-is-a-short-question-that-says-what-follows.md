@@ -1,6 +1,6 @@
 # 10909 — Trusting a certificate is a short question that says what follows
 
-Status: proposed. Session 3460. Clauses: RFC 5280 section 6.1; ISO 32000-2 §12.8.1.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: RFC 5280 section 6.1; ISO 32000-2 §12.8.1.
 
 ## Context
 

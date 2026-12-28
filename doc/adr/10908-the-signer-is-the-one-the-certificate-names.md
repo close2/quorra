@@ -1,6 +1,7 @@
 # 10908 — The signer is the one the certificate names
 
-Status: proposed. Session 3460. Clauses: ISO 32000-2 Table 255, §12.8.3.3; RFC 5280 section 4.1.2.6.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 Table 255, §12.8.3.3; RFC 5280
+section 4.1.2.6.
 
 ## Context
 
