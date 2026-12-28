@@ -4270,3 +4270,55 @@ fn tiled_page() -> Vec<u8> {
     );
     out.into_bytes()
 }
+
+/// A worker that replaced another numbers its saves from the first again, and the window is given
+/// numbers of its own (ADR 10618): the word that a dead worker's save is on disk, said late, is no word
+/// about the new worker's, whose mark stays on until its own bytes are written.
+#[test]
+fn a_dead_workers_save_is_never_the_new_ones() {
+    let edited = || {
+        let mut confined = Confined::start().expect("a confined viewer starts");
+        for command in [
+            Command::Open {
+                id: DOCUMENT,
+                bytes: specification_bytes().into(),
+                password: None,
+                fragment: None,
+            },
+            Command::Resize {
+                width: VIEWPORT.0,
+                height: VIEWPORT.1,
+                scale: 1.0,
+            },
+            Command::Edit(viewer_core::Edit::FreeText {
+                from: (100.0, 100.0),
+                to: (300.0, 160.0),
+                colour: [1.0, 0.0, 0.0],
+            }),
+        ] {
+            confined.handle(&command).expect("crosses");
+        }
+        let events = confined.handle(&Command::Save).expect("a save crosses");
+        let save = events
+            .iter()
+            .find_map(Event::save)
+            .unwrap_or_else(|| panic!("no save among {} events", events.len()));
+        (confined, save)
+    };
+    let written = |confined: &mut Confined, save| {
+        confined
+            .handle(&Command::Written {
+                document: DOCUMENT,
+                save,
+            })
+            .expect("crosses")
+            .iter()
+            .any(|event| matches!(event, Event::Dirty { dirty: false, .. }))
+    };
+    let (dead, first) = edited();
+    drop(dead);
+    let (mut next, second) = edited();
+    assert_ne!(first, second);
+    assert!(!written(&mut next, first), "the dead worker's save");
+    assert!(written(&mut next, second), "its own");
+}

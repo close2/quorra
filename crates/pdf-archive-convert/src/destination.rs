@@ -29,6 +29,7 @@
 
 use std::sync::Arc;
 
+use pdf_archive::survey::DeviceFamily;
 use pdf_model::icc::{Identification, computed_id, stated_id};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
@@ -61,6 +62,11 @@ const LOOKUP_TABLE_TAGS: [[u8; 4]; 10] = [
 /// Why a destination profile whose stream does not decode is not restated.
 const UNREADABLE: &str = "the destination profile every output intent names does not decode, so \
      there is no header to restate and no tag to judge it by (doc/adr/2021)";
+
+/// Why a page's profile that cannot stay is not replaced either.
+const NO_FAMILY: &str = "a page of this file states an output intent whose destination profile is \
+     not one ISO 19005-4 section 6.2.3 admits, and neither its header nor its stream's N entry \
+     says whether it stands for grey, RGB or CMYK, so no profile can be written in its place";
 
 /// Why a profile short of a tag under its own edition is not restated.
 const SHORT_UNDER_ITS_EDITION: &str = "the destination profile this file's own output intent \
@@ -97,6 +103,94 @@ pub(super) fn restated(
         at,
         written: with_profile(&stream, &profile).ok_or(Because::NotBuiltYet(UNREADABLE))?,
     })
+}
+
+/// What becomes of the profile a page's own output intent names.
+#[derive(Debug)]
+pub(super) enum OnAPage {
+    /// Nothing: its header says what it is.
+    Kept,
+    /// The same profile, its header restated.
+    Restated(Object),
+    /// Another profile is written in its place, because its bytes are no profile the clause admits
+    /// and no header would make them one (`super::page_profiles`).
+    Replaced {
+        /// The colour family it is replaced in.
+        family: DeviceFamily,
+    },
+}
+
+/// The same reading of the profile `stream` a page's own output intent names.
+///
+/// ISO 19005-4 section 6.2.3 defines a PDF/A output intent once and lets it sit on a page, so the
+/// page's profile is held to its edition's tags and `Profile ID` as the catalog's is (ADR 10510).
+/// An edition before the fourth states no `Profile ID` to be held to.
+///
+/// `valid` is whether the clause asks for a valid profile of this entry: of a PDF/A output intent,
+/// and of every entry of an array that holds more than one. Of any other it asks the device class
+/// and the colour space alone.
+///
+/// A profile no restatement answers is replaced by one of its colour family.
+///
+/// # Errors
+///
+/// Neither the profile's header nor the stream's `/N` names a colour family to replace it in.
+pub(super) fn on_a_page(
+    document: &Document,
+    stream: &Stream,
+    valid: bool,
+) -> Result<OnAPage, Because> {
+    let data = document.decoded_stream_data(stream);
+    let stated = data.as_deref().and_then(Identification::read);
+    let admitted = stated.as_ref().is_some_and(|stated| {
+        matches!(&stated.class, b"prtr" | b"mntr")
+            && matches!(&stated.space, b"GRAY" | b"RGB " | b"CMYK")
+    });
+    if admitted && !valid {
+        return Ok(OnAPage::Kept);
+    }
+    if let Some(data) = data.as_deref().filter(|_| admitted) {
+        let numbered = stated.as_ref().is_some_and(|stated| stated.version.0 >= 4);
+        let stale =
+            numbered && stated_id(data).is_some_and(|stated| computed_id(data) != Some(stated));
+        if !stale && pdf_archive::icc_version_tag_shortfall(data).is_none() {
+            return Ok(OnAPage::Kept);
+        }
+        if let Some(written) = restated_profile(data)
+            .ok()
+            .and_then(|profile| with_profile(stream, &profile))
+        {
+            return Ok(OnAPage::Restated(written));
+        }
+    }
+    let components = match stated.as_ref().map(|stated| &stated.space) {
+        Some(b"GRAY") => Some(1),
+        Some(b"RGB ") => Some(3),
+        Some(b"CMYK") => Some(4),
+        _ => document.get_key(&stream.dict, "N").as_integral(),
+    };
+    let family = match components {
+        Some(1) => DeviceFamily::Gray,
+        Some(3) => DeviceFamily::Rgb,
+        Some(4) => DeviceFamily::Cmyk,
+        _ => return Err(Because::NotBuiltYet(NO_FAMILY)),
+    };
+    Ok(OnAPage::Replaced { family })
+}
+
+/// The profile's bytes with a stale `Profile ID` written as their digest, or as they are.
+pub(super) fn with_its_own_id(data: &[u8]) -> Vec<u8> {
+    let mut profile = data.to_vec();
+    let numbered = Identification::read(data).is_some_and(|stated| stated.version.0 >= 4);
+    if numbered
+        && let Some(stated) = stated_id(data)
+        && let Some(computed) = computed_id(data)
+        && stated != computed
+        && let Some(field) = profile.get_mut(PROFILE_ID)
+    {
+        field.copy_from_slice(&computed);
+    }
+    profile
 }
 
 /// The profile's bytes with the header saying what the profile is, or why it cannot.

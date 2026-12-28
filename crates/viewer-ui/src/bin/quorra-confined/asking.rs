@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use pdf_model::submission::Submission;
 use viewer_core::{Command, CopyProtection, DocumentId, Event, Purpose, QuestionNumber, Wanted};
+use viewer_host::question_queue::{ALREADY_ASKED, Kind, NOW_STOPPED, STOPPED, Turn};
 use viewer_ui::chrome::Chrome;
 use winit::keyboard::{Key, NamedKey};
 
@@ -93,6 +94,19 @@ pub(crate) enum Asked {
         /// The document the offer named, which the copy is of whichever is asked about later.
         document: DocumentId,
     },
+    /// §7.6.4.1's first prompt for a file, which has a card of its own: here only while it waits behind
+    /// [`Self::GoOn`] (ADR 10706).
+    Prompt {
+        /// Which attempt the prompt is.
+        attempt: u32,
+        /// Of how many.
+        of: u32,
+    },
+    /// Whether the document may go on asking, after three questions in a row (ADR 10445).
+    GoOn {
+        /// The question that waits for the answer, and is put on a yes.
+        next: Box<(Asked, viewer_host::Question)>,
+    },
 }
 
 impl Asked {
@@ -100,7 +114,7 @@ impl Asked {
     /// The processing §12.11.6 asks about is another file's, which has not opened; and a link and a
     /// composed request outlive a close, as `viewer_host::native_window::Asked::lost_its_asker`
     /// states it.
-    const fn goes_with_the_file(&self, event: &Event) -> bool {
+    fn goes_with_the_file(&self, event: &Event) -> bool {
         match self {
             Self::Restricted { operation, .. } => {
                 !matches!(operation, pdf_model::restriction::Operation::Process)
@@ -113,6 +127,9 @@ impl Asked {
             | Self::Media { .. }
             | Self::Fetch { .. }
             | Self::FreshCopy { .. } => true,
+            // The prompt's own card stays up too: it is about the file that was to come.
+            Self::Prompt { .. } => false,
+            Self::GoOn { next } => next.0.goes_with_the_file(event),
         }
     }
 }
@@ -139,7 +156,7 @@ impl Host {
     /// Takes down the card of a question nobody can answer any more, and says so.
     pub(crate) fn take_down_the_card(&mut self) {
         if self.asked.take().is_some() {
-            eprintln!("note: {}", viewer_host::asker::withdrawn(1));
+            viewer_host::say!("note: {}", viewer_host::asker::withdrawn(1));
             self.question.answered();
             self.card_changed();
         }
@@ -149,7 +166,7 @@ impl Host {
     pub(crate) fn open_uri(&mut self, uri: &str) {
         let uri = viewer_host::resolve_uri(Some(self.file.path()), uri);
         match viewer_host::link(&uri, self.links) {
-            viewer_host::Link::Say(note) => eprintln!("{note}"),
+            viewer_host::Link::Say(note) => viewer_host::say!("{note}"),
             viewer_host::Link::Ask(words) => self.put_the_question(Asked::Link { uri }, &words),
         }
     }
@@ -180,7 +197,7 @@ impl Host {
                 &question,
             ),
             viewer_host::Remote::Refuse(why) => {
-                eprintln!("note: {why}");
+                viewer_host::say!("note: {why}");
                 self.dispatch(wanted.supplied(None));
             }
         }
@@ -208,11 +225,25 @@ impl Host {
             }
         }
         if self.asked.is_some() {
-            self.decline(asked, "another question is already on the window");
+            self.decline(asked, ALREADY_ASKED);
             return;
         }
+        match self.in_a_row.next(Kind::Question) {
+            Turn::Put => self.put_on_the_card(asked, words),
+            Turn::Stopped => self.decline(asked, STOPPED),
+            Turn::AskFirst => {
+                let may_it = viewer_host::question_queue::may_go_on(&self.name());
+                let next = Box::new((asked, words.clone()));
+                self.put_on_the_card(Asked::GoOn { next }, &may_it);
+            }
+        }
+    }
+
+    /// Puts the question on the card, which is free.
+    fn put_on_the_card(&mut self, asked: Asked, words: &viewer_host::Question) {
         self.asked = Some(asked);
-        self.question.ask(words);
+        self.question
+            .ask(&viewer_host::question_queue::in_sight(words.clone()));
         self.cards.put_up();
         self.card_changed();
     }
@@ -220,9 +251,9 @@ impl Host {
     /// A question that was never put, said with the reason and answered as a `no`.
     fn decline(&mut self, asked: Asked, why: &str) {
         match asked {
-            Asked::Link { uri } => eprintln!("{}", viewer_host::uri_note(&uri, Some(why))),
+            Asked::Link { uri } => viewer_host::say!("{}", viewer_host::uri_note(&uri, Some(why))),
             Asked::Remote { wanted, name, .. } => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::remote_note(wanted.purpose, &name, Some(why))
                 );
@@ -234,27 +265,27 @@ impl Host {
                 document,
                 submission,
             } => {
-                eprintln!(
+                viewer_host::say!(
                     "{}",
                     viewer_host::policy::submission_note(&submission, Some(why))
                 );
                 self.dispatch(Command::Unanswered { document });
             }
             Asked::Reach { unreached } => {
-                eprintln!("{}", unreached.declined(why));
+                viewer_host::say!("{}", unreached.declined(why));
                 if let Some(command) = unreached.ended() {
                     self.dispatch(command);
                 }
             }
             Asked::Fetch { wanted, url } => {
-                eprintln!("{}", viewer_host::fetch_note(&url, Some(why)));
+                viewer_host::say!("{}", viewer_host::fetch_note(&url, Some(why)));
                 self.dispatch(wanted.supplied(None));
             }
-            Asked::Launched { name, .. } => eprintln!(
+            Asked::Launched { name, .. } => viewer_host::say!(
                 "note: {}",
                 viewer_host::remote_note(Purpose::LaunchDocument, &name, Some(why))
             ),
-            Asked::Media { document, handed } => eprintln!(
+            Asked::Media { document, handed } => viewer_host::say!(
                 "note: {}",
                 viewer_host::policy::media_note(&document, &handed.describe(), why)
             ),
@@ -263,17 +294,19 @@ impl Host {
                 operation,
                 number,
             } => {
-                eprintln!("note: {} ({why})", viewer_host::declined(operation));
+                viewer_host::say!("note: {} ({why})", viewer_host::declined(operation));
                 let answer = Command::Answer {
                     document,
                     proceed: false,
                 };
                 self.dispatch(answer.in_answer_to(number));
             }
-            Asked::FreshCopy { .. } => eprintln!(
+            Asked::FreshCopy { .. } => viewer_host::say!(
                 "note: no copy was offered — {why}; your changes are still unsaved, and the next \
                  save offers it again"
             ),
+            Asked::Prompt { .. } => self.the_prompt_is_not_put(why),
+            Asked::GoOn { next } => self.decline(next.0, why),
         }
     }
 
@@ -290,6 +323,52 @@ impl Host {
         }
     }
 
+    /// §7.6.4.1's prompt in its turn, counted among the questions the document has put in a row: a worker
+    /// that meets each declined prompt with the next would otherwise hold every key of the window
+    /// (ADR 10706). A password asked for again is the answer to the person, and has an end of its own.
+    pub(crate) fn put_the_prompt(&mut self, attempt: u32, of: u32) {
+        let turn = if attempt > 1 {
+            Turn::Put
+        } else {
+            self.in_a_row.next(Kind::Password)
+        };
+        match turn {
+            Turn::Put => {
+                self.cards.put_up();
+                self.password.ask(viewer_host::password::prompt(
+                    self.file.prompted_for(),
+                    attempt,
+                    of,
+                ));
+                self.card_changed();
+            }
+            Turn::Stopped => self.the_prompt_is_not_put(STOPPED),
+            // The question that is up is not taken from the person who reads it.
+            Turn::AskFirst if self.asked.is_some() => self.the_prompt_is_not_put(ALREADY_ASKED),
+            Turn::AskFirst => {
+                let may_it = viewer_host::question_queue::may_go_on(&self.name());
+                let next = Box::new((Asked::Prompt { attempt, of }, may_it.clone()));
+                self.put_on_the_card(Asked::GoOn { next }, &may_it);
+            }
+        }
+    }
+
+    /// Whether a prompt is up, or waits behind the question whether the document may go on.
+    pub(crate) fn a_prompt_stands(&self) -> bool {
+        self.password.shown
+            || matches!(&self.asked, Some(Asked::GoOn { next }) if matches!(next.0, Asked::Prompt { .. }))
+    }
+
+    /// The prompt is answered as if it had been cancelled, and `why` is said.
+    pub(crate) fn the_prompt_is_not_put(&mut self, why: &str) {
+        viewer_host::say!("note: {why}");
+        if self.decline_the_prompted() {
+            return;
+        }
+        self.heading = format!("{} — {why}", self.name());
+        self.retitle();
+    }
+
     /// The card was answered: the act carried out, or the sentence saying it was not.
     fn question_answered(&mut self, proceed: bool) {
         self.question.answered();
@@ -298,12 +377,12 @@ impl Host {
             return;
         };
         match asked {
-            Asked::Link { uri } => eprintln!("{}", viewer_host::answered(&uri, proceed)),
+            Asked::Link { uri } => viewer_host::say!("{}", viewer_host::answered(&uri, proceed)),
             Asked::Remote { wanted, name, path } if proceed => {
                 self.supply_remote(wanted, &name, path, None);
             }
             Asked::Remote { wanted, name, .. } => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::remote_declined(wanted.purpose, &name)
                 );
@@ -317,7 +396,7 @@ impl Host {
                 document,
                 submission,
             } => {
-                eprintln!(
+                viewer_host::say!(
                     "{}",
                     viewer_host::policy::submission_note(&submission, Some(&you_did_not()))
                 );
@@ -325,7 +404,7 @@ impl Host {
             }
             Asked::Reach { unreached } if proceed => self.resend(*unreached),
             Asked::Reach { unreached } => {
-                eprintln!("{}", unreached.declined(&you_did_not()));
+                viewer_host::say!("{}", unreached.declined(&you_did_not()));
                 if let Some(command) = unreached.ended() {
                     self.dispatch(command);
                 }
@@ -334,23 +413,23 @@ impl Host {
                 self.start_fetch(wanted, url, None);
             }
             Asked::Fetch { wanted, url } => {
-                eprintln!("{}", viewer_host::fetch_note(&url, Some(&you_did_not())));
+                viewer_host::say!("{}", viewer_host::fetch_note(&url, Some(&you_did_not())));
                 self.dispatch(wanted.supplied(None));
             }
             Asked::Launched { name, path } if proceed => {
                 hand_over(&name, &path, &viewer_host::policy::handed(&name));
             }
-            Asked::Launched { name, .. } => eprintln!(
+            Asked::Launched { name, .. } => viewer_host::say!(
                 "note: {}",
                 viewer_host::remote_declined(Purpose::LaunchDocument, &name)
             ),
             Asked::Media { document, handed } if proceed => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::hand_over_media(&document, &handed, None)
                 );
             }
-            Asked::Media { document, handed } => eprintln!(
+            Asked::Media { document, handed } => viewer_host::say!(
                 "note: {}",
                 viewer_host::policy::media_declined(&document, &handed)
             ),
@@ -360,19 +439,35 @@ impl Host {
                 number,
             } => {
                 if !proceed {
-                    eprintln!("note: {}", viewer_host::declined(operation));
+                    viewer_host::say!("note: {}", viewer_host::declined(operation));
                 }
                 self.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
             }
             Asked::FreshCopy { document } if proceed => {
-                self.owed.asked_for_a_copy();
                 self.dispatch(Command::SaveFreshCopy {
                     document,
                     protection: CopyProtection::Carried,
                 });
             }
             Asked::FreshCopy { .. } => {
-                eprintln!("note: no copy was written, and your changes are still unsaved");
+                viewer_host::say!("note: no copy was written, and your changes are still unsaved");
+            }
+            // Never on this card by itself.
+            Asked::Prompt { attempt, of } if proceed => self.put_the_prompt(attempt, of),
+            Asked::Prompt { .. } => self.the_prompt_is_not_put(viewer_host::password::CANCELLED),
+            Asked::GoOn { next } => {
+                self.in_a_row.answered(proceed);
+                let (asked, words) = *next;
+                if proceed {
+                    if let Asked::Prompt { attempt, of } = asked {
+                        self.put_the_prompt(attempt, of);
+                    } else {
+                        self.put_the_question(asked, &words);
+                    }
+                } else {
+                    self.decline(asked, STOPPED);
+                    viewer_host::say!("note: {NOW_STOPPED}");
+                }
             }
         }
     }
@@ -395,7 +490,7 @@ impl Host {
             self.media_files,
             viewer_host::policy::DESKTOP_PORTAL,
         ) {
-            viewer_host::Handing::Hand { handed, note } => eprintln!(
+            viewer_host::Handing::Hand { handed, note } => viewer_host::say!(
                 "note: {}",
                 viewer_host::hand_over_media(&label, &handed, note.as_ref())
             ),
@@ -406,7 +501,7 @@ impl Host {
                 },
                 &question,
             ),
-            viewer_host::Handing::Refuse(said) => eprintln!("note: {said}"),
+            viewer_host::Handing::Refuse(said) => viewer_host::say!("note: {said}"),
         }
     }
 
@@ -423,7 +518,7 @@ impl Host {
         ) {
             None => {}
             Some(viewer_host::Launched::Program(said) | viewer_host::Launched::Refuse(said)) => {
-                eprintln!("note: {said}");
+                viewer_host::say!("note: {said}");
             }
             Some(viewer_host::Launched::Hand { warning }) => hand_over(
                 name,
@@ -457,7 +552,7 @@ impl Host {
         let bytes = match viewer_host::policy::read_linked(purpose, &path) {
             Ok((file, bytes)) => {
                 if let Some(note) = note {
-                    eprintln!("note: {note}");
+                    viewer_host::say!("note: {note}");
                 }
                 if purpose == Purpose::LaunchDocument {
                     self.launched_elsewhere(name, &path, &bytes);
@@ -466,7 +561,7 @@ impl Host {
                 Some(bytes)
             }
             Err(error) => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::remote_note(purpose, name, Some(&error.to_string()))
                 );
@@ -502,7 +597,10 @@ fn you_did_not() -> String {
 /// where it could not be (ADR 2171).
 fn hand_over(name: &str, path: &Path, said: &str) {
     match viewer_host::policy::hand_over(path) {
-        Ok(()) => eprintln!("note: {said}"),
-        Err(error) => eprintln!("note: Launch: {name} could not be handed over — {error}"),
+        Ok(()) => viewer_host::say!("note: {said}"),
+        Err(error) => viewer_host::say!(
+            "note: {}",
+            viewer_host::policy::not_handed(name, &error.to_string())
+        ),
     }
 }

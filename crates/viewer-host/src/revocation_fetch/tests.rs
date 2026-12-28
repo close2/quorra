@@ -106,7 +106,7 @@ fn a_location_only_an_unverified_list_names_is_not_credited_to_the_certificates(
     assert!(
         plain
             .reasons
-            .starts_with("The certificates of this document's signers name 2 location(s)")
+            .contains("\nThe certificates of this document's signers name 2 location(s)")
             && !plain.reasons.contains("no certificate names"),
         "{}",
         plain.reasons

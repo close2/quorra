@@ -356,6 +356,8 @@ pub(crate) struct Open {
     /// The files this document asked its host for and has not been given, each with the action that
     /// waits for it.
     pub(crate) awaited: crate::awaited::Awaited,
+    /// The submissions this document had composed that have not ended.
+    pub(crate) submitted: crate::submitted::Submitted,
     /// Annex O's `fdf`, which the fragment named and the open asks for last.
     pub(crate) fragment_import: Option<ImportData>,
     /// The documents this one was taken out of by §12.6.4.4's embedded go-to, root first.
@@ -461,6 +463,12 @@ pub(crate) struct Open {
     /// this field records. The same shape [`Self::pending_views`] uses for §12.3.2.1's
     /// magnification, and for the same reason: it waits for the page.
     pub(crate) pending_selection: Option<Chosen>,
+    /// The page everything on which is to be selected once it has been read: a person asked while a
+    /// host read it on a thread of its own ([`Viewer::read_out`](crate::Viewer::read_out)).
+    ///
+    /// Apart from [`Self::pending_selection`], because that one brings its page's word into view and
+    /// this one moves nothing. The next selection of any kind, and the page's leaving the screen, end it.
+    pub(crate) selects_all_of: Option<usize>,
     /// The document-wide search in progress, if one is.
     ///
     /// Kept beside the selection rather than inside it because a search is a *plan* — which pages
@@ -1076,10 +1084,10 @@ impl Done {
 /// document *is* unsaved is [`Open::dirty`]'s, asked of the view state.
 #[derive(Debug, Default)]
 pub(crate) struct UnsavedMark {
-    /// The work the last save's bytes hold, from their making until the host says they are on
-    /// disk (`Command::Written`): the mark comes off only then, because a write the host could
-    /// not make leaves the reader's work unsaved (review 2470's V01, ADR 8415).
-    pub(crate) handed: Option<Box<pdf_model::view::Work>>,
+    /// The work each save's bytes hold, from their making until the host says they are on disk
+    /// (`Command::Written`): the mark comes off only then, because a write the host could not
+    /// make leaves the reader's work unsaved (review 2470's V01, ADRs 8415 and 10546).
+    pub(crate) waiting: crate::saves::Waiting,
     /// The mark as the host was last told it (`Event::Dirty`); a document opens without one.
     pub(crate) told: bool,
 }
@@ -1631,8 +1639,7 @@ impl Open {
                 let index = destination.page_index(&document, &pages)?;
                 (index < page_count).then_some((index, destination.view))
             });
-        let page_index = open_action.map_or(0, |(index, _)| index);
-        let open_view = open_action.map(|(_, view)| view);
+        let (page_index, open_view) = open_action.map_or((0, None), |(at, view)| (at, Some(view)));
         drop(pages);
         // Read here, unlike the outline, because the opening announcement names the opening page
         // by its §12.4.2 label — the caption beside it needs it — and by one descent of the
@@ -1691,6 +1698,7 @@ impl Open {
             hovered: None,
             focus: None,
             awaited: crate::awaited::Awaited::default(),
+            submitted: crate::submitted::Submitted::default(),
             fragment_import: None,
             parents: Vec::new(),
             reached: Reached::ByAPerson,
@@ -1708,6 +1716,7 @@ impl Open {
             mark: UnsavedMark::default(),
             selection: None,
             pending_selection: None,
+            selects_all_of: None,
             searching: None,
             opening_file: None,
             highlights: Vec::new(),

@@ -156,7 +156,7 @@ fn what_it_asked(said: &str, restricted: &str) {
 /// application note is five pages; RFC 0003 section 4's tree has six directories at its root.
 fn what_it_printed(said: &str) {
     for expected in [
-        "abi 2 (header 2), 14 errno kind(s) (header 14)",
+        "abi 2 (header 2), 16 errno kind(s) (header 16)",
         // The split is the face's own question and the only one that asks the file system.
         "and the rest is '/pages/0001.pdf'",
         "a path with no file in it: no part of this path is a file, so there is no document here",

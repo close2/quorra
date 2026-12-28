@@ -72,6 +72,11 @@ pub const EXHAUSTED: &str = "too many password attempts";
 /// screen has to say why it is not.
 pub const CANCELLED: &str = "the document is encrypted and no password was given";
 
+/// What a window of a confined worker says of a password asked for while its prompt is up: the
+/// prompt stays about the file it names, and the other is not opened.
+pub const ALREADY_ASKED: &str =
+    "another password was asked for while the prompt was up, and that file was not opened";
+
 /// What a host puts above its entry box, in the two parts every one of them draws separately.
 ///
 /// **One format string for three hosts** (ADR 0545), so a person cannot tell which build they
@@ -84,7 +89,10 @@ pub const CANCELLED: &str = "the document is encrypted and no password was given
 #[must_use]
 pub fn prompt(name: &str, attempt: u32, of: u32) -> Wording {
     Wording {
-        question: format!("{name} is encrypted (ISO 32000-2 §7.6.4.1) and needs a password."),
+        question: format!(
+            "{} is encrypted (ISO 32000-2 §7.6.4.1) and needs a password.",
+            pdf_model::quoting::quoted(name)
+        ),
         counted: format!("Attempt {attempt} of {of}."),
     }
 }

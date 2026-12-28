@@ -1568,3 +1568,206 @@ fn an_edit_of_a_page_two_nodes_list_is_refused() {
         );
     }
 }
+
+/// A file of `objects`, numbered from 1, the first its catalogue.
+fn assembled(objects: &[&str]) -> Vec<u8> {
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = bytes.len();
+    let size = objects.len() + 1;
+    bytes.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    bytes
+}
+
+/// **A page nobody chose does not come in through a link.** An inserted page's annotation may name
+/// a page its own file's tree no longer lists, and that page names its `/Parent`: what the update
+/// holds is the pages inserted and what they draw, and the report says which page's link went.
+#[test]
+fn a_link_to_a_page_left_out_brings_neither_the_page_nor_its_tree() {
+    let page = "/Type /Page /Parent 2 0 R /MediaBox [0 0 90 90]";
+    let holder = assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &format!("<< {page} >>"),
+    ]);
+    let first = format!("<< {page} >>");
+    let second = format!(
+        "<< {page} /Annots [6 0 R 7 0 R 8 0 R 9 0 R \
+         << /Type /Annot /Subtype /Link /Rect [1 1 9 9] /Dest [5 0 R /Fit] >>] >>"
+    );
+    let unlisted = format!("<< {page} /LeftOut true >>");
+    let incoming = assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        &first,
+        &second,
+        &unlisted,
+        // Two links to the page left out, one naming it through a reference to it.
+        "<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /Dest [10 0 R /Fit] >>",
+        "<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /A 11 0 R >>",
+        // One to a page carried, through a reference, and one whose /P is the page left out.
+        "<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /Dest [12 0 R /Fit] >>",
+        "<< /Type /Annot /Subtype /Square /Rect [1 1 9 9] /P 5 0 R >>",
+        "5 0 R",
+        "<< /S /GoTo /D [5 0 R /Fit] >>",
+        "3 0 R",
+    ]);
+    let (updated, warnings) = amend(
+        &holder,
+        Edit::InsertPages { from: 1, at: 2 },
+        Some(&incoming),
+    )
+    .expect("inserted");
+    let after = read(&updated);
+    let added = &updated[holder.len()..];
+    let count = |needle: &[u8]| {
+        added
+            .windows(needle.len())
+            .filter(|at| *at == needle)
+            .count()
+    };
+    assert_eq!(count(b"LeftOut"), 0, "the page nobody chose is in the file");
+    assert_eq!(count(b"/Pages"), 1, "only this document's own node");
+    assert_eq!(count(b"/GoTo"), 0, "nor the action that went there");
+    assert_eq!(Pages::new(&after).len(), 3);
+
+    let pages = Pages::new(&after);
+    let inserted = pages
+        .get(1)
+        .and_then(|page| page.id)
+        .expect("the first carried");
+    let annotations = pdf_model::page_annots(&after, &pages.get(2).expect("the second").dict);
+    let read: Vec<_> = annotations
+        .as_array()
+        .expect("its annotations")
+        .iter()
+        .map(|entry| {
+            after
+                .resolve(entry)
+                .as_dict()
+                .cloned()
+                .expect("a dictionary")
+        })
+        .collect();
+    let states = |at: usize, key: &str| read[at].get(key).is_some();
+    assert!(!states(0, "Dest") && !states(1, "A") && !states(4, "Dest"));
+    let kept = after.get_key(&read[2], "Dest");
+    assert_eq!(
+        kept.as_array().and_then(|dest| dest[0].as_reference()),
+        Some(inserted)
+    );
+    let said = |part: &str| warnings.iter().any(|warning| warning.contains(part));
+    assert!(said("3 link(s) on page 2 of source 1"), "{warnings:?}");
+    assert!(said("1 other reference(s)"), "{warnings:?}");
+}
+
+/// **An action is said to go by its `/D` only where that names a page that came** (Table 202, which
+/// ranks `/SD` above `/D` and does not say that they name one place): one that `/Next` or `/AA`
+/// reaches, and whose `/D` names a page the tree does not list, goes nowhere.
+#[test]
+fn an_action_that_lost_both_its_places_is_said_to_go_nowhere() {
+    let page = "/Type /Page /Parent 2 0 R /MediaBox [0 0 90 90]";
+    let of = |role: &str, extra: &str| {
+        assembled(&[
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R /MarkInfo << /Marked true >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            &format!("<< {page} {extra} >>"),
+            &format!("<< /Type /StructTreeRoot /K 5 0 R /RoleMap << /Mine {role} >> >>"),
+            "<< /Type /StructElem /S /Mine /P 4 0 R /Pg 3 0 R >>",
+            &format!("<< {page} >>"),
+        ])
+    };
+    let there = "/S /GoTo /D [3 0 R /Fit] /SD [5 0 R /Fit]";
+    let nowhere = "/S /GoTo /D [6 0 R /Fit] /SD [5 0 R /Fit]";
+    let annotation = "/Type /Annot /Subtype /Link /Rect [1 1 9 9]";
+    for entries in [
+        format!("/A << {there} /Next << {nowhere} >> >>"),
+        format!("/A << {there} >> /AA << /E << {nowhere} >> >>"),
+    ] {
+        let incoming = of("/H1", &format!("/Annots [<< {annotation} {entries} >>]"));
+        let edit = Edit::InsertPages { from: 1, at: 2 };
+        let (_, warnings) = amend(&of("/P", ""), edit, Some(&incoming)).expect("inserted");
+        let said = |part: &str| warnings.iter().filter(|said| said.contains(part)).count();
+        assert_eq!(
+            said("1 go-to action(s) on page 1 of source 1 named"),
+            1,
+            "{warnings:?}"
+        );
+        assert_eq!(
+            said("1 go-to action(s) on page 1 of source 1 go nowhere"),
+            1,
+            "{warnings:?}"
+        );
+    }
+}
+
+/// **A structure destination does not bring another file's structure tree in** (ISO 32000-2
+/// §12.6.4.2, Table 202). The two trees here cannot be made one, their `/RoleMap`s stating one role
+/// two ways, so the incoming one is not carried, and a link that names an element of it goes by its
+/// `/D` alone, whether the element states its `/Type` or not.
+#[test]
+fn a_structure_destination_does_not_bring_the_tree_in() {
+    let page = "/Type /Page /Parent 2 0 R /MediaBox [0 0 90 90]";
+    let tagged = |role: &str, element: &str, extra: &str| {
+        assembled(&[
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R /MarkInfo << /Marked true >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            &format!("<< {page} {extra} >>"),
+            &format!("<< /Type /StructTreeRoot /K 5 0 R /RoleMap << /Mine {role} >> >>"),
+            &format!("<< {element} /S /Mine /P 4 0 R /Pg 3 0 R /T (LEFTBEHIND) >>"),
+            "<< /S /GoTo /D [3 0 R /Fit] /SD [5 0 R /Fit] /Next << /S /GoTo /D [3 0 R /FitB] /SD \
+             [5 0 R /FitB] >> >>",
+        ])
+    };
+    let holder = tagged("/P", "/Type /StructElem", "");
+    for element in ["/Type /StructElem", ""] {
+        let incoming = tagged(
+            "/H1",
+            element,
+            "/Annots [<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /A 6 0 R >>]",
+        );
+        let (updated, warnings) = amend(
+            &holder,
+            Edit::InsertPages { from: 1, at: 2 },
+            Some(&incoming),
+        )
+        .expect("inserted");
+        let added = &updated[holder.len()..];
+        let count = |needle: &[u8]| {
+            added
+                .windows(needle.len())
+                .filter(|at| *at == needle)
+                .count()
+        };
+        assert_eq!(count(b"LEFTBEHIND"), 0, "an element came in: {warnings:?}");
+        assert_eq!(count(b"/SD"), 0, "{warnings:?}");
+        assert_eq!(count(b"/GoTo"), 2, "the action and its /Next are kept");
+        let after = read(&updated);
+        let inserted = Pages::new(&after).get(1).expect("the page inserted");
+        let annotations = pdf_model::page_annots(&after, &inserted.dict);
+        let link = after.resolve(&annotations.as_array().expect("its link")[0]);
+        let action = after.get_key(link.as_dict().expect("a dictionary"), "A");
+        let place = after.get_key(action.as_dict().expect("an action"), "D");
+        assert_eq!(
+            place.as_array().and_then(|place| place[0].as_reference()),
+            inserted.id,
+            "{element}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|said| said.contains("2 go-to action(s) on page 1 of source 1")),
+            "{warnings:?}"
+        );
+    }
+}

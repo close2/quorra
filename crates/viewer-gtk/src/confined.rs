@@ -186,9 +186,9 @@ fn wake() {
 }
 
 /// One page's marks on their way to the drawing thread: `quorra-confined`'s `Draw`, for the
-/// reason it gives — the `RenderToken` an in-process request carries is minted on the far side of
-/// the pipe, and nothing is owed to that viewer for these pixels, since the worker recorded the
-/// page as [`Rendered::Listed`] when it shipped the marks (ADR 0640).
+/// reason it gives — no viewer asked for these pixels, so there is nobody a `RenderToken` would
+/// answer to: the worker recorded the page as [`Rendered::Listed`] when it shipped the marks (ADR
+/// 0640).
 #[derive(Debug, Clone)]
 struct Draw {
     /// Which page, zero-based.
@@ -333,12 +333,37 @@ struct Worker {
     asks: Sender<Batch>,
     /// What comes back.
     told: Receiver<Told>,
+    /// Told where a page's answer was taken, for the next to be sent (ADR 10620).
+    read_waits: courier::ReadWaits,
     /// The kill the document cannot decline, from GTK's thread without waiting.
     canceller: Canceller,
     /// A batch is out and not yet answered.
     busy: bool,
     /// When the batch that is out went, which says how long the reader has waited for it.
     asked: Instant,
+    /// Since when the reader has waited for a page the worker still reads, whatever it has answered
+    /// meanwhile (ADR 10620).
+    reading_since: Option<Instant>,
+    /// The page the view was on then: another is waited for from its own turn.
+    reading_page: Option<usize>,
+    /// The note whose editor stands and whose window this worker is asked to open again, since the one
+    /// that had it open is gone (ADR 10619).
+    reopening: Option<pdf_syntax::ObjectId>,
+}
+
+impl Worker {
+    /// Since when the reader has waited for this worker: for the page it reads, or for its answer.
+    fn waits_since(&self) -> Option<Instant> {
+        self.reading_since.or(self.busy.then_some(self.asked))
+    }
+
+    /// The worker answered with the view on `page`, and says whether it still reads what is shown there.
+    /// The wait is the page's own: it begins anew where the page is another.
+    fn reads(&mut self, reading: bool, page: Option<usize>) {
+        let since = self.reading_since.filter(|_| self.reading_page == page);
+        self.reading_since = reading.then(|| since.unwrap_or(self.asked));
+        self.reading_page = page;
+    }
 }
 
 /// What the window is told at its start, besides the file.
@@ -445,8 +470,6 @@ pub struct ConfinedWindow {
     /// Whether the document's report and its open sequence are still owed, which its first frame on
     /// the screen asks for (ADRs 1044, 1602).
     report_due: viewer_host::report::Due,
-    /// The saves and the copies the worker was asked for and has not answered.
-    owed: viewer_host::saving::Owed,
     /// One picture per page shown, reused across frames.
     pictures: Vec<gtk4::Picture>,
     /// The textures those widgets show, each kept until its pixels change (ADR 10122).
@@ -468,6 +491,9 @@ pub struct ConfinedWindow {
     /// The fields the batch that is out gives a value to, whose answer is not heard yet: their
     /// controls show what the person did and `heard` what the field held before (ADR 9749).
     changed_in_the_batch: Vec<pdf_model::view::QualifiedName>,
+    /// The note the batch that is out gives words to, for the same reason (ADR 10546): one, since
+    /// a window has one editor.
+    note_in_the_batch: Option<pdf_syntax::ObjectId>,
     /// How many restarts in a row a breach is worth, and the view each goes back to.
     resuming: Resuming,
     /// Why the window takes no more commands, once it does not.
@@ -494,9 +520,11 @@ pub struct ConfinedWindow {
     find: (gtk4::SearchBar, gtk4::SearchEntry),
     /// What the find bar is looking for; the courier asks the page's places of it each exchange.
     needle: String,
-    /// How many pages the search still has to read; while it is above zero the window asks for
-    /// the next step after each one.
-    pages_left: usize,
+    /// The steps of the search that is running; while pages are left the window asks for the next
+    /// after each one.
+    steps: viewer_host::finding::Steps,
+    /// How many dialogues the document has put since the person last did something in it.
+    in_a_row: viewer_host::question_queue::InARow,
     /// The answers are owed again without a command — the needle changed while nothing was out.
     reask: bool,
     /// Where the pointer last was over the pages, in device pixels of the viewport: the point
@@ -633,9 +661,7 @@ impl ConfinedWindow {
         overlay.connect_get_child_position(move |_, child| filling::position_of(&placing, child));
         let find = crate::host::find_bar();
         let mut side = panels::Side::new();
-        let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        column.append(&find.0);
-        column.append(&side.beside(&overlay));
+        let column = one_under_the_other(&find.0, &side.beside(&overlay));
         let this = Rc::new_cyclic(|me| {
             RefCell::new(Self {
                 file: OpenFile::at(path.to_owned(), embedded),
@@ -663,7 +689,6 @@ impl ConfinedWindow {
                 edits: viewer_host::unsaved::Edits::default(),
                 kept: viewer_host::kept_edits::KeptEdits::default(),
                 report_due: viewer_host::report::Due::default(),
-                owed: viewer_host::saving::Owed::default(),
                 pictures: Vec::new(),
                 textures: crate::page::Textures::default(),
                 slots: Vec::new(),
@@ -673,6 +698,7 @@ impl ConfinedWindow {
                 worker: None,
                 held: Vec::new(),
                 changed_in_the_batch: Vec::new(),
+                note_in_the_batch: None,
                 resuming: Resuming::new(),
                 stopped: None,
                 viewport: None,
@@ -689,7 +715,8 @@ impl ConfinedWindow {
                 chrome_layer,
                 find,
                 needle: String::new(),
-                pages_left: 0,
+                steps: viewer_host::finding::Steps::default(),
+                in_a_row: viewer_host::question_queue::InARow::default(),
                 reask: false,
                 pointer: None,
                 arranging: arranging::Arranging::default(),
@@ -856,7 +883,7 @@ impl ConfinedWindow {
             .map_err(|problem| self.cannot_open(&problem))?;
         let supply = self.confining.reader.commands();
         for refusal in &supply.refused {
-            eprintln!("note: {refusal}");
+            viewer_host::say!("note: {refusal}");
         }
         let (width, height, scale) = self.viewport.unwrap_or((0, 0, 1.0));
         let mut opening = vec![Command::Resize {
@@ -893,33 +920,6 @@ impl ConfinedWindow {
     /// never to parse.
     fn cannot_open(&self, problem: &std::io::Error) -> String {
         format!("cannot open {}: {problem}", self.file.path().display())
-    }
-
-    /// §7.6.4.1: the file last sent is encrypted and the worker's viewer could not open it with
-    /// what it was given — the tab's own, or one a link named, which the prompt then names. The
-    /// prompt goes up while attempts are left, and the attempts' end is said and leaves the window
-    /// open — [`viewer_host::password`]'s rules, every window's (ADR 5103).
-    fn password_required(&mut self) {
-        self.file.locked();
-        match self.asking.required() {
-            viewer_host::password::Ask::Prompt { attempt, of } => {
-                let me = self.me.clone();
-                self.prompt = Some(crate::host::password_window(
-                    &self.window,
-                    self.file.prompted_for(),
-                    attempt,
-                    of,
-                    Rc::new(move |typed| {
-                        if let Some(this) = me.upgrade() {
-                            this.borrow_mut().password_supplied(typed);
-                        }
-                    }),
-                ));
-            }
-            viewer_host::password::Ask::Exhausted => {
-                self.password_declined(viewer_host::password::EXHAUSTED);
-            }
-        }
     }
 
     /// What the prompt was answered with: the file it was about opened again in the same worker
@@ -963,10 +963,7 @@ impl ConfinedWindow {
         self.say(why);
         if let Some(purpose) = self.file.declined() {
             self.asking = viewer_host::password::Asking::new();
-            self.dispatch(Command::Supply {
-                purpose,
-                bytes: None,
-            });
+            self.not_supplied(purpose);
         }
     }
 
@@ -995,7 +992,6 @@ impl ConfinedWindow {
             if handed.lost {
                 self.edits_lost();
             }
-            self.owed = viewer_host::saving::Owed::of_waiting(&self.held);
             // Ahead of the view, which may be of a page the opening scripts first ran without.
             let presented = self.report_due.reopening(handed.same);
             opening.extend(self.kept.reopened(DOCUMENT, presented));
@@ -1006,12 +1002,14 @@ impl ConfinedWindow {
             // again: what stands on the screen is about the file as that worker held it.
             self.follow_the_file(&Event::Closed(DOCUMENT));
         }
-        // A dead worker's batch is not sent again, so nothing answers the changes it carried and
-        // the controls go back to what the new worker reads.
+        // Nothing answers a dead worker's batch. The changes it carried are the kept list's to give the
+        // new one, and the controls wait for them there (`KeptEdits::fields_owed`).
         self.changed_in_the_batch.clear();
+        self.note_in_the_batch = None;
         let canceller = Canceller::new();
         let (asks, asked) = mpsc::channel();
         let (tell, told) = mpsc::channel();
+        let read_waits = courier::ReadWaits::default();
         self.screens_asked = self.screens_held_up();
         self.kept.sending(&opening);
         let opening = Batch {
@@ -1033,6 +1031,7 @@ impl ConfinedWindow {
             miniatures: Vec::new(),
             previews: Vec::new(),
         };
+        let tell = (tell, read_waits.clone());
         if let Err(problem) = courier::start(canceller.clone(), opening, asked, tell, wake) {
             self.stop(format!(
                 "cannot start the confined viewer's thread: {problem}"
@@ -1043,9 +1042,13 @@ impl ConfinedWindow {
         self.worker = Some(Worker {
             asks,
             told,
+            read_waits,
             canceller,
             busy: true,
             asked: Instant::now(),
+            reading_since: None,
+            reading_page: None,
+            reopening: None,
         });
         self.keep_polling();
     }
@@ -1081,8 +1084,14 @@ impl ConfinedWindow {
     /// is otherwise — the newest viewport only, since an older one is a size nobody will see.
     pub(crate) fn dispatch(&mut self, command: Command) {
         if let Some(stopped) = &self.stopped {
-            eprintln!("note: not sent, because {stopped}");
+            viewer_host::say!("note: not sent, because {stopped}");
             return;
+        }
+        // A key held down goes on being the one act it was, whatever it asks for each time.
+        if viewer_host::question_queue::is_the_persons(&command)
+            && !crate::host::pressed_at::repeats()
+        {
+            self.in_a_row.acted();
         }
         let Some(command) = self.kept.goes_first(command) else {
             self.send_held();
@@ -1151,6 +1160,7 @@ impl ConfinedWindow {
         } else {
             let commands = next_batch(&self.file, &mut self.held);
             self.kept.sending(&commands);
+            self.steps.sent(&commands);
             commands
         };
         if let Some(last) = commands.last() {
@@ -1168,6 +1178,10 @@ impl ConfinedWindow {
             .filter_map(viewer_host::loading::field_changed_by)
             .cloned()
             .collect();
+        self.note_in_the_batch = commands
+            .iter()
+            .rev()
+            .find_map(viewer_host::loading::note_changed_by);
         let batch = Batch {
             commands,
             needle: self.needle.clone(),
@@ -1203,6 +1217,9 @@ impl ConfinedWindow {
     /// key its own three rows do not take ([`tabs::Strip`]).
     fn pressed(&mut self, key: gtk4::gdk::Key, modifiers: gtk4::gdk::ModifierType) -> bool {
         use gtk4::gdk::Key;
+        if !crate::host::pressed_at::repeats() {
+            self.in_a_row.acted();
+        }
         // A print job holds every key but the one that stops it (ADR 4351, ADR 5261), and so does a
         // synchronous movie or sound (ADRs 3343, 3853, 5357).
         if let Some(held) = self.keys_held_by()
@@ -1335,14 +1352,16 @@ impl ConfinedWindow {
     }
 
     /// The sentence for a wait that has outlasted [`viewer_host::drawing::WARN`]: a page's marks
-    /// drawing on this side, or a batch the worker has not answered. It says what the abort costs
-    /// here, where the process it ends holds the document.
+    /// drawing on this side, a batch the worker has not answered, or a page it still reads. It says what
+    /// the abort costs here, where the process it ends holds the document.
     fn long_wait(&self) -> Option<String> {
         let page = self.drawing.overlong().map(Some).or_else(|| {
             self.worker
                 .as_ref()
                 .filter(|worker| {
-                    worker.busy && worker.asked.elapsed() >= viewer_host::drawing::WARN
+                    worker
+                        .waits_since()
+                        .is_some_and(|since| since.elapsed() >= viewer_host::drawing::WARN)
                 })
                 .map(|_| self.at.as_ref().map(|at| at.0))
         })?;
@@ -1481,8 +1500,7 @@ impl ConfinedWindow {
             viewer_host::Link::Ask(words) => {
                 let me = self.me.clone();
                 let asker = self.asker();
-                crate::host::question_window(
-                    &self.window,
+                self.put_the_question(
                     viewer_host::Subject::Link.title(),
                     &words,
                     Rc::new(move |proceed| {
@@ -1541,9 +1559,7 @@ impl ConfinedWindow {
         self.sounds.end();
         self.clips.end();
         crate::host::media_window::keep_the_media_window(self);
-        if let Some(prompt) = self.prompt.take() {
-            prompt.destroy();
-        }
+        self.withdraw_every_dialogue();
         self.worker = None;
     }
 
@@ -1554,10 +1570,30 @@ impl ConfinedWindow {
         }
     }
 
+    /// A step of a search has answered: said, in the words that search looks for, which the bar's may
+    /// have left since. One that belongs to no search is nothing to anybody: the last of a search the
+    /// person has since ended, or a worker's own.
+    fn searched(&mut self, found: Option<&viewer_core::Found>, remaining: usize, wrapped: bool) {
+        if let Some(needle) = self.steps.heard(remaining) {
+            let said = viewer_host::finding::searched(&needle, found, remaining, wrapped);
+            self.say(&said);
+        }
+    }
+
+    /// Asks for the next step of the search while pages are left — a page a step, as the in-process
+    /// window asks on idle. Not while another search waits to be sent, which takes this one's place.
+    fn search_on(&mut self) {
+        let one_waits = |held: &Command| matches!(held, Command::Find(_));
+        if self.steps.answered() && !self.held.iter().any(one_waits) {
+            self.dispatch(Command::Find(Find::Continue));
+        }
+    }
+
     /// The find bar closed: the search is forgotten and its places no longer drawn.
     fn stop_finding(&mut self) {
         self.needle.clear();
-        self.pages_left = 0;
+        self.steps.ends();
+        self.held.retain(|held| !matches!(held, Command::Find(_)));
         self.dispatch(Command::Find(Find::Stop));
         self.mark();
     }
@@ -1578,7 +1614,7 @@ impl ConfinedWindow {
     /// because a needle and a copy's count can carry what the reader typed or the document holds.
     fn say(&mut self, what: &str) {
         let said = of_the_worker(what.to_owned());
-        eprintln!("{said}");
+        viewer_host::say!("{said}");
         self.said = Some(said);
     }
 
@@ -1609,7 +1645,7 @@ impl ConfinedWindow {
     fn stop(&mut self, said: String) {
         self.print_lost(&said);
         let said = of_the_worker(said);
-        eprintln!("{said}");
+        viewer_host::say!("{said}");
         self.stopped = Some(said);
         self.worker_gone();
         if let Some(said) = self.kept.abandoned() {
@@ -1627,22 +1663,19 @@ impl ConfinedWindow {
     /// Takes what `goes` out of what waits for the worker, and says that it was not done, and `why`.
     fn waited_in_vain(&mut self, goes: viewer_host::kept_edits::Goes, why: &str) {
         let waited: Vec<Command> = self.held.extract_if(.., |held| goes.takes(held)).collect();
-        self.owed = viewer_host::saving::Owed::of_waiting(&self.held);
         if let Some(said) = viewer_host::kept_edits::not_done(&waited, why) {
             self.say(&said);
         }
     }
 
-    /// The worker is gone, whether another is started or not, and with it the saves it owed and a
-    /// file it held for a password.
+    /// The worker is gone, whether another is started or not, and with it a file it held for a
+    /// password.
     fn worker_gone(&mut self) {
         self.worker = None;
-        self.owed = viewer_host::saving::Owed::default();
-        if let Some(prompt) = self.prompt.take() {
-            // Destroyed rather than closed: a close is the reader's decline.
-            prompt.destroy();
-        }
-        if std::mem::take(&mut self.pages_left) > 0 && self.stopped.is_none() {
+        self.withdraw_the_prompt();
+        // Its script went with it, and the next worker's asks for itself; that the worker ended is said.
+        self.take_down_the_script();
+        if self.steps.ends() && self.stopped.is_none() {
             self.say(viewer_host::finding::CUT_SHORT);
         }
     }
@@ -1668,7 +1701,7 @@ impl ConfinedWindow {
         match self.resuming.after(problem) {
             Resume::Stop => self.stop(problem.to_string()),
             Resume::Reopen(reopen) => {
-                eprintln!(
+                viewer_host::say!(
                     "{problem}; starting another and returning to page {} at the magnification \
                      and position the reader was at — attempt {} of {}.",
                     reopen.view.page.saturating_add(1),
@@ -1718,8 +1751,18 @@ impl ConfinedWindow {
                     ),
                 ),
                 Told::Exchanged(exchanged) => {
-                    self.exchanged(*exchanged);
+                    self.exchanged(*exchanged, true);
                     self.send_held();
+                }
+                Told::Read(exchanged) => {
+                    if let Some(worker) = self.worker.as_ref() {
+                        worker.read_waits.taken();
+                    }
+                    self.exchanged(*exchanged, false);
+                    self.send_held();
+                    // One in a turn of the loop: the worker has the next ready as soon as it likes, and a
+                    // key is heard between two of them. The poll comes back while anything is waited for.
+                    break;
                 }
                 Told::Failed(problem) => {
                     self.died(&problem);
@@ -1731,17 +1774,34 @@ impl ConfinedWindow {
         self.keep_polling();
     }
 
-    /// One batch's answer: the events said or served, and the frame taken.
-    fn exchanged(&mut self, exchanged: Exchanged) {
+    /// One batch's answer, or the page a batch left being read: the events said or served, and the frame
+    /// taken. A page `answers_a_batch` not, and a batch may be out behind it: what waits for that one's
+    /// answer goes on waiting (ADR 10620).
+    fn exchanged(&mut self, exchanged: Exchanged, answers_a_batch: bool) {
         let Exchanged {
             events,
             frames,
             view,
             heard,
             printing,
+            reading,
         } = exchanged;
         self.heard = heard;
-        self.changed_in_the_batch.clear();
+        let mut a_batch_is_out = false;
+        if let Some(worker) = self.worker.as_mut() {
+            a_batch_is_out = !answers_a_batch && worker.busy;
+            worker.reads(reading, view.map(|view| view.page));
+        }
+        if answers_a_batch {
+            self.changed_in_the_batch.clear();
+            self.note_in_the_batch = None;
+            let opens = |held: &Command| matches!(held, Command::Activate(_));
+            if let Some(worker) = self.worker.as_mut()
+                && !self.held.iter().any(opens)
+            {
+                worker.reopening = None;
+            }
+        }
         if self.file.is_open()
             && events
                 .iter()
@@ -1749,26 +1809,44 @@ impl ConfinedWindow {
         {
             self.let_the_gestures_go();
         }
-        self.play_the_waiting_press();
-        self.after_the_answers();
+        if !a_batch_is_out {
+            self.play_the_waiting_press();
+            self.after_the_answers();
+        }
         // Before the events: `Event::Printing` opens the dialogue on what this carried.
         self.print_answered(printing);
         self.mark();
         self.show_what_is_under();
-        self.place_fields();
-        self.follow_the_walk();
-        self.place_popups();
+        let behind = self.kept.is_behind();
+        if !behind {
+            self.place_fields();
+            if !a_batch_is_out {
+                self.follow_the_walk();
+            }
+            self.place_popups();
+        }
         self.build_panels();
         self.hold_the_miniatures();
         self.hold_the_previews();
         self.take_the_presentation();
-        let kept = self.kept.answered(&events, self.heard.focused());
+        let kept = answers_a_batch
+            .then(|| self.kept.answered(&events, self.heard.focused()))
+            .flatten();
+        if behind && !self.kept.is_behind() {
+            // The worker has every change it was owed, so its answer is what the controls show.
+            self.place_fields();
+            self.open_the_note_again();
+            self.place_popups();
+        }
         for event in events {
             if self.kept.withholds(&event) {
                 self.say(viewer_host::kept_edits::WITHHELD);
             } else {
                 self.event(event);
             }
+        }
+        if !a_batch_is_out {
+            self.search_on();
         }
         if let Some(said) = kept {
             self.say(&said);
@@ -1778,14 +1856,19 @@ impl ConfinedWindow {
         }
         // The worker is free from here and not from the first event: what an event sends is held
         // until every one is read, since the events left are still about the batch before it.
-        self.file.answered();
-        if let Some(worker) = self.worker.as_mut() {
-            worker.busy = false;
+        if answers_a_batch {
+            self.file.answered();
+            if let Some(worker) = self.worker.as_mut() {
+                worker.busy = false;
+            }
         }
         if self.stopped.is_some() {
             return;
         }
         let shown = !frames.is_empty();
+        if let Some(view) = view {
+            self.looked(view, a_batch_is_out);
+        }
         if shown {
             // A frame crossed, so this is where a restart goes back to, and the restart budget
             // starts again: what it bounds is a recovery that is not working (ADR 0734).
@@ -1795,13 +1878,26 @@ impl ConfinedWindow {
                 && !self.kept.is_restoring()
             {
                 self.resuming.showing(view);
-                self.kept.looked(view);
             }
             self.take(frames);
+        } else if let Some(view) = view.filter(|_| reading) {
+            // What stands over the page is the page's the view has come to, so the page before does not
+            // stand under it.
+            self.slots.retain(|slot| slot.page == view.page);
+            self.present();
         }
         // Each placement carries the pictures with it, as the in-process window's does (ADR 5357).
         self.place_the_pictures();
         self.attend(shown);
+    }
+
+    /// The view is at `view`. What is done next is measured on the page there, whether that is drawn yet or
+    /// not, and so is what the batch that is out places: the worker's view came here before it.
+    fn looked(&mut self, view: viewer_core::Viewing, a_batch_is_out: bool) {
+        if a_batch_is_out {
+            self.kept.moved_meanwhile(view);
+        }
+        self.kept.looked(view);
     }
 
     /// `Event::Opened`: the prompt's attempts end, a file a link named is this tab's now, and the
@@ -1836,11 +1932,12 @@ impl ConfinedWindow {
             // Another file's objects are not the ones held, so its page starts with nothing held.
             self.let_go();
             self.edits = viewer_host::unsaved::Edits::Saved;
-            self.owed = viewer_host::saving::Owed::default();
-            // The worker's plan was of the file that was here before.
-            self.pages_left = 0;
             self.strip.rename(&self.column, self.file.name());
             self.retitle();
+        }
+        if afresh || !replaces {
+            // Annex O's `search`, which the address it was opened at may have begun.
+            self.steps.opens();
         }
         self.opening_is_due(afresh);
         self.report_due.opened();
@@ -1882,13 +1979,13 @@ impl ConfinedWindow {
             Event::Opened { .. } => self.document_opened(),
             asked @ Event::NeedsFile { .. } => self.asked_for_a_file(asked),
             Event::Refused { notes, .. } => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     of_the_worker(viewer_host::policy::refused(&notes))
                 );
             }
             Event::Warned { notes, .. } => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     of_the_worker(viewer_host::policy::warned(&notes))
                 );
@@ -1933,21 +2030,7 @@ impl ConfinedWindow {
                 remaining,
                 wrapped,
                 ..
-            } => {
-                self.pages_left = remaining;
-                let said = viewer_host::finding::searched(
-                    &self.needle,
-                    found.as_ref(),
-                    remaining,
-                    wrapped,
-                );
-                self.say(&said);
-                if remaining > 0 {
-                    // The search reads a page a step, and the next step is asked for once this
-                    // one is answered, as the in-process window asks on idle.
-                    self.dispatch(Command::Find(Find::Continue));
-                }
-            }
+            } => self.searched(found.as_ref(), remaining, wrapped),
             Event::OpenUri { uri, .. } => self.follow_the_link(&uri),
             // What the window needs nothing from: the count arrives with `PageChanged`, and a
             // damaged region is in the next frame the batch already asked for.
@@ -1998,7 +2081,7 @@ impl ConfinedWindow {
                 declined,
             } = framed;
             if declined {
-                eprintln!(
+                viewer_host::say!(
                     "note: page {} drew without a mark it could not draw",
                     page.saturating_add(1)
                 );
@@ -2119,7 +2202,7 @@ impl ConfinedWindow {
             self.trace.say(Topic::Frames, format_args!("{traced}"));
         }
         for said in &handed.said {
-            eprintln!("note: {said}");
+            viewer_host::say!("note: {said}");
         }
         for draw in handed.back {
             self.drawing.ask(draw);
@@ -2165,7 +2248,7 @@ impl ConfinedWindow {
                 continue;
             };
             for declined in &done.declined {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     of_the_worker(format!(
                         "page {}: {declined:?}",
@@ -2179,7 +2262,7 @@ impl ConfinedWindow {
                     Content::Pixels(Arc::new(raster.into()), (0.0, 0.0))
                 }
                 Some(Rendered::Failed(why)) => {
-                    eprintln!(
+                    viewer_host::say!(
                         "note: {}",
                         of_the_worker(format!(
                             "page {} could not be drawn: {why}",
@@ -2324,7 +2407,8 @@ impl ConfinedWindow {
             title.push_str(viewer_host::video::HOLDING);
         }
         if self.strip.is_front(self.column.upcast_ref()) {
-            self.window.set_title(Some(&title));
+            self.window
+                .set_title(Some(&viewer_host::terminal::line(format_args!("{title}"))));
         }
     }
 
@@ -2361,7 +2445,10 @@ impl ConfinedWindow {
     /// Keeps the poll alive while the courier or the drawing thread has work out, and lets it go
     /// once neither has.
     fn keep_polling(&mut self) {
-        let wanted = self.worker.as_ref().is_some_and(|worker| worker.busy)
+        let wanted = self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.waits_since().is_some())
             || self.drawing.interval().is_some()
             || self.drawing.inside().is_some()
             || self.portal_calls.interval().is_some()
@@ -2399,6 +2486,17 @@ impl ConfinedWindow {
     pub fn window(&self) -> &gtk4::ApplicationWindow {
         &self.window
     }
+}
+
+/// A column of `above` and `below`.
+fn one_under_the_other(
+    above: &impl IsA<gtk4::Widget>,
+    below: &impl IsA<gtk4::Widget>,
+) -> gtk4::Box {
+    let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    column.append(above);
+    column.append(below);
+    column
 }
 
 /// The page area with the layers over it, bottom to top: the pages and the pictures held up over
@@ -2439,7 +2537,7 @@ fn print_the_report(page: Option<usize>, notes: Vec<String>) {
             Some(page) => format!("page {}: {note}", page.saturating_add(1)),
             None => format!("document: {note}"),
         };
-        eprintln!("{}", of_the_worker(line));
+        viewer_host::say!("{}", of_the_worker(line));
     }
 }
 

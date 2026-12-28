@@ -57,6 +57,9 @@ pub(super) struct Piece<'a> {
     /// The font it is shown in, where its characters are this reader's assumption and not the file's
     /// to state.
     pub(super) assumed: Option<&'a ShownFont>,
+    /// Whether they are the ones it counted on to, past the last code a range of the font's
+    /// `/ToUnicode` defines.
+    pub(super) counted: bool,
     /// Where in the page's text it is.
     span: Range<usize>,
     /// What its box was read from.
@@ -219,6 +222,9 @@ fn of_glyphs<'a>(
             .first()
             .and_then(|(at, _)| ledger.assumed_text().get(at))
             .map(Arc::as_ref);
+        let counted = group
+            .first()
+            .is_some_and(|(at, _)| ledger.counted_text().contains(at));
         if text.is_empty() && assumed.is_none() {
             continue;
         }
@@ -266,6 +272,7 @@ fn of_glyphs<'a>(
             text,
             quad,
             assumed,
+            counted,
             span: first.span.clone(),
             stands,
         });
@@ -285,6 +292,7 @@ fn drawing(read: &Interpretation, span: Range<usize>, place: [f32; 4]) -> Option
             text,
             quad,
             assumed: None,
+            counted: false,
             span,
             stands: Stands::Drawn,
         },

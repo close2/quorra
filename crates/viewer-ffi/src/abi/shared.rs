@@ -176,6 +176,35 @@ pub(super) unsafe fn copy_floats(
     Status::Ok.code()
 }
 
+/// The two-call idiom over a file's bytes, which end in no terminator: `needed` is how many there
+/// are, and `out` takes them when `cap` holds that many.
+///
+/// A file of no bytes is [`Status::Ok`] whatever `out` is: a caller that allocates what it was
+/// told is given null by some `malloc(0)`, and a refusal would be the same one at every call after
+/// it (ADR 10549).
+///
+/// # Safety
+///
+/// `out` is null or writable for `cap` bytes; `needed` is null or writable.
+pub(super) unsafe fn copy_file_out(
+    bytes: &[u8],
+    out: *mut u8,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    if let Some(needed) = needed.as_mut() {
+        *needed = bytes.len();
+    }
+    if bytes.is_empty() {
+        return Status::Ok.code();
+    }
+    if out.is_null() || cap < bytes.len() {
+        return Status::BufferTooSmall.code();
+    }
+    core::slice::from_raw_parts_mut(out, bytes.len()).copy_from_slice(bytes);
+    Status::Ok.code()
+}
+
 /// Copies pixels or file bytes into a caller's buffer of `cap` bytes, and `*written` the count
 /// where that is not null.
 ///
@@ -210,7 +239,7 @@ pub(super) unsafe fn copy_bytes_into(
 /// C host reads at that point while `needed` counted the rest. One byte for one byte, so `needed`
 /// and every byte offset the header hands out into the same text — a search hit, a readback span
 /// — stay true; U+FFFD would have cost three bytes and moved them (ADR 9030).
-const SUBSTITUTE: u8 = 0x1A;
+const SUBSTITUTE: u8 = viewer_host::c_text::SUBSTITUTE_BYTE;
 
 /// Replaces each zero byte of UTF-8 text already in a caller's buffer with [`SUBSTITUTE`]. In
 /// UTF-8 a zero byte is only ever U+0000 itself, never part of another character's encoding, so

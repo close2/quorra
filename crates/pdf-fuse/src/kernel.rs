@@ -96,6 +96,8 @@ fn errno(errno: Errno) -> KernelErrno {
         Errno::NotImplemented => KernelErrno::ENOSYS,
         Errno::Stale => KernelErrno::ESTALE,
         Errno::Overflow => KernelErrno::EOVERFLOW,
+        Errno::Busy => KernelErrno::EBUSY,
+        Errno::TimedOut => KernelErrno::ETIMEDOUT,
     }
 }
 
@@ -530,6 +532,8 @@ mod tests {
             Errno::NotImplemented,
             Errno::Stale,
             Errno::Overflow,
+            Errno::Busy,
+            Errno::TimedOut,
         ];
         for one in every {
             assert_eq!(

@@ -183,6 +183,8 @@ pub struct Ledger {
     assumed_text: BTreeMap<usize, Arc<ShownFont>>,
     /// The fonts of `assumed_text`, each held once.
     assumed_fonts: BTreeSet<Arc<ShownFont>>,
+    /// Those of `assumed_text` this reader counted on to past the last code a range defines.
+    counted_text: BTreeSet<usize>,
     /// The entries whose text is a placeholder, with the characters the file states elsewhere.
     stated_text: BTreeMap<usize, String>,
     /// The entries of [`super::Interpretation::text_layer`] the clip in force left nothing of.
@@ -238,6 +240,15 @@ impl Ledger {
     #[must_use]
     pub const fn assumed_text(&self) -> &BTreeMap<usize, Arc<ShownFont>> {
         &self.assumed_text
+    }
+
+    /// Those of [`Self::assumed_text`] whose text is the character this reader counted on to, past the
+    /// last code ISO 32000-2 §9.10.3 defines of a range of the font's `/ToUnicode`
+    /// (`pdf_font::LoadedFont::counted_text`): a caller that writes a page's text may write it as this
+    /// reader's (ADR 10626).
+    #[must_use]
+    pub const fn counted_text(&self) -> &BTreeSet<usize> {
+        &self.counted_text
     }
 
     /// What the file states for the entry `at` of [`super::Interpretation::text_layer`], where that is
@@ -371,6 +382,11 @@ impl Ledger {
             .extend(at.into_iter().map(|at| (at, Arc::clone(&font))));
     }
 
+    /// Records the entries `at` as ones whose text this reader counted on to.
+    pub(super) fn counted(&mut self, at: impl IntoIterator<Item = usize>) {
+        self.counted_text.extend(at);
+    }
+
     /// Records `text` as what the file states for the entry `at` of the text layer.
     pub(super) fn stated(&mut self, at: usize, text: String) {
         self.stated_text.insert(at, text);
@@ -379,6 +395,7 @@ impl Ledger {
     /// The file states the text of every entry from `at` on, by a replacement written over them.
     pub(super) fn stated_from(&mut self, at: usize) {
         self.assumed_text.split_off(&at);
+        self.counted_text.split_off(&at);
         self.stated_text.split_off(&at);
     }
 

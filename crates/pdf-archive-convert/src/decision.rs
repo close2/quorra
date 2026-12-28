@@ -12,6 +12,7 @@
 use super::ArchivePlan;
 use super::prepare::{FlaglessAnnotations, Prepared};
 use super::rewrite::Rewrite;
+use super::to_unicode::unknown::losses_of;
 use pdf_archive::Judgement;
 use pdf_archive::survey::DeviceFamily;
 
@@ -430,6 +431,33 @@ pub enum Loss {
     /// left out there and loses nothing. The loss is asked at part 4 where this reader counted on to a
     /// character past the last code a range defines and the map written cannot (ADR 10279).
     UnknownCharacter,
+    /// ISO 32000-2 §9.10.3: a code past the last one a range of the font's `/ToUnicode` defines is
+    /// written with the character this reader counts on to for it.
+    ///
+    /// The clause calls the mapping undefined and §9.10.2 lets a processor choose, so the archive
+    /// reads as the source does here and the character is this reader's word, not the producer's: what
+    /// is lost is that the file can no longer be told from one that states it (ADR 10626,
+    /// `doc/questions/A2839`).
+    CountedCharacter,
+    /// ISO 19005-2 section 6.1.13 and section 6.1.8, ISO 19005-4 section 6.1.7: a name past the part's
+    /// 127 bytes, or a bound name that is no UTF-8, has a new spelling wherever the file states it, and
+    /// the file's history holds the old one whole (`super::limits`, ADR 10628).
+    NameRenamed,
+    /// ISO 19005-2 section 6.1.13: a name past 127 bytes is cut and the rest of it is kept nowhere. The
+    /// plain cut of `doc/questions/A2586`'s principles, named as the loss it is (ADR 10628).
+    NameCut,
+    /// ISO 19005-2 section 6.1.13: a string past 32 767 bytes is cut where a reader looks for it, and the
+    /// same dictionary holds the whole of it in a stream (ADR 10628).
+    StringMoved,
+    /// ISO 19005-2 section 6.1.13: a string past 32 767 bytes is cut and the rest of it is kept nowhere
+    /// (ADR 10628).
+    StringCut,
+    /// ISO 19005-2 section 6.1.13: a number no form of which the part admits is written as the nearest one
+    /// it does (ADR 10628).
+    NumberClamped,
+    /// ISO 19005-2 section 6.2.4.4 and ISO 19005-4 section 6.2.4.4: a second colourant under the name of
+    /// another has a name of its own (`super::remedies`, ADR 10630).
+    InkRenamed,
     /// ISO 32000-2 §9.6.2.1's Table 109, ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section
     /// 6.2.10.4.1: a simple font outside the standard 14 that states neither a descriptor nor
     /// `/Widths` is embedded with a shipped face and the widths this viewer lays it out by.
@@ -805,7 +833,7 @@ pub enum Loss {
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 67] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -831,6 +859,13 @@ impl Loss {
         Self::SubstituteStretch,
         Self::GlyphsFromToUnicode,
         Self::UnknownCharacter,
+        Self::CountedCharacter,
+        Self::NameRenamed,
+        Self::NameCut,
+        Self::StringMoved,
+        Self::StringCut,
+        Self::NumberClamped,
+        Self::InkRenamed,
         Self::LayoutFromThisViewer,
         Self::PressAssumed,
         Self::RecoveredStructure,
@@ -897,6 +932,13 @@ impl Loss {
             Self::SubstituteStretch => "substitute-stretch",
             Self::GlyphsFromToUnicode => "glyphs-from-to-unicode",
             Self::UnknownCharacter => "unknown-character",
+            Self::CountedCharacter => "counted-character",
+            Self::NameRenamed => "name-renamed",
+            Self::NameCut => "name-cut",
+            Self::StringMoved => "string-moved",
+            Self::StringCut => "string-cut",
+            Self::NumberClamped => "number-clamped",
+            Self::InkRenamed => "ink-renamed",
             Self::LayoutFromThisViewer => "layout-from-this-viewer",
             Self::PressAssumed => "press-assumed",
             Self::RecoveredStructure => "recovered-structure",
@@ -1133,6 +1175,55 @@ impl Loss {
                  nothing of text extraction and needs no such map. At PDF/A-4, which asks no \
                  character of a code, such a code is left out of the map instead, and is counted \
                  here only where this reader had read a character for it in the source"
+            }
+            Self::CountedCharacter => {
+                "a code past the last one a range of the font's ToUnicode map defines is written with \
+                 the character this reader counts on to for it: ISO 32000-2 9.10.3 leaves such a code \
+                 undefined, so the character is this reader's and not the producer's word. No mark on \
+                 any page moves, and searching, copying and reading aloud find in the archive what \
+                 they find here in the source. The report and the file's own history name each font \
+                 and how many of its codes these are. unknown-character without this loss writes \
+                 U+FFFD for each of them instead"
+            }
+            Self::NameRenamed => {
+                "a name longer than PDF/A-2 admits, or a font, colourant or structure type name that is \
+                 no UTF-8, is written with another spelling at every place the file states it, in objects \
+                 and in content alike. No two names become one, so every reference finds what it found and no \
+                 mark moves. Whoever looks for the old name, a program for its private key or a press for \
+                 its ink, does not find it. The file's own history and the report state each old name whole \
+                 beside the new one"
+            }
+            Self::NameCut => {
+                "a name longer than PDF/A-2 admits is cut to its first 127 bytes at every place the file \
+                 states it, a number standing for its last bytes where two names would become one. Every \
+                 reference finds what it found and no mark moves; the rest of the name is gone and nothing \
+                 in the archive holds it. name-renamed instead keeps each name whole in the file's history"
+            }
+            Self::StringMoved => {
+                "a string longer than the 32767 bytes PDF/A-2 admits is cut at that length, at a whole \
+                 character, and the whole of it stands in a stream beside it, under an entry named XXWhole and \
+                 the name of the entry it was cut at. Nothing leaves the file; a reader that does not know \
+                 the private entry shows the first 32767 bytes. The report names each place"
+            }
+            Self::StringCut => {
+                "a string longer than the 32767 bytes PDF/A-2 admits is cut at that length, at a whole \
+                 character, and nothing in the archive holds the rest of it. The report names each place. \
+                 string-moved instead keeps the whole of it in a stream beside the cut one"
+            }
+            Self::NumberClamped => {
+                "a number PDF/A-2 admits in no form is written as the nearest one it admits: an integer past \
+                 2147483647 where only an integer may stand, a real past 3.403e38, and a real nearer to zero \
+                 than 1.175e-38, which becomes 0. The report names each place with the number it held. An \
+                 integer where a real may stand is no loss and is written as the real of the same value"
+            }
+            Self::InkRenamed => {
+                "two Separation colour spaces that give one ink's name two different appearances are told \
+                 apart: the second has a name of its own, and both keep the alternate colour space and the \
+                 tint transform a screen draws them with. No mark changes on a screen or on a printer without \
+                 that ink. A press that has the ink prints the renamed one in its alternate colours or on a \
+                 plate of its own, and a viewer asked to simulate a press shows the two as two plates. The report names each ink and the name it was given. The other answer is \
+                 one definition for all, which repaints the marks of the others: supply, with winner = \
+                 \"first\" or \"most-used\""
             }
             Self::LayoutFromThisViewer => {
                 "a simple font outside the fourteen standard fonts that states no Widths, which \
@@ -1375,8 +1466,9 @@ impl Loss {
                  --output-intent-profile or by one this program ships, so device colours are \
                  drawn through another profile than before, or through one where this program \
                  could not read the file's own, and may look different; the report \
-                 and the file's history name the profile, and PDF/A-4f and PDF/A-4e keep it as a \
-                 file where the document states when it was last modified"
+                 and the file's history name the profile, and PDF/A-4f and PDF/A-4e keep the \
+                 document's as a file where the document states when it was last modified, and a \
+                 page's own not"
             }
             Self::ProgramRedrawn => {
                 "a font whose embedded program no rewrite brings to the archive's rules is written \
@@ -1422,10 +1514,10 @@ impl Loss {
 /// Indexed by a loss's position in [`Loss::ALL`], which is its declaration order; the set
 /// iterates in that order, so the report names the losses the same way every time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Losses(u64);
+pub struct Losses(u128);
 
 // Room for every loss in the bits of one word, checked where the word is chosen.
-const _: () = assert!(Loss::ALL.len() <= u64::BITS as usize);
+const _: () = assert!(Loss::ALL.len() <= u128::BITS as usize);
 
 impl Losses {
     /// The set holding one loss.
@@ -1550,6 +1642,20 @@ pub struct Authorisations {
     pub glyphs_from_to_unicode: bool,
     /// Whether [`Loss::UnknownCharacter`] was authorised.
     pub unknown_character: bool,
+    /// Whether [`Loss::CountedCharacter`] was authorised.
+    pub counted_character: bool,
+    /// Whether [`Loss::NameRenamed`] was authorised.
+    pub name_renamed: bool,
+    /// Whether [`Loss::NameCut`] was authorised.
+    pub name_cut: bool,
+    /// Whether [`Loss::StringMoved`] was authorised.
+    pub string_moved: bool,
+    /// Whether [`Loss::StringCut`] was authorised.
+    pub string_cut: bool,
+    /// Whether [`Loss::NumberClamped`] was authorised.
+    pub number_clamped: bool,
+    /// Whether [`Loss::InkRenamed`] was authorised.
+    pub ink_renamed: bool,
     /// Whether [`Loss::LayoutFromThisViewer`] was authorised.
     pub layout_from_this_viewer: bool,
     /// Whether [`Loss::PressAssumed`] was authorised.
@@ -1675,6 +1781,13 @@ impl Authorisations {
             Loss::SubstituteStretch => self.substitute_stretch,
             Loss::GlyphsFromToUnicode => self.glyphs_from_to_unicode,
             Loss::UnknownCharacter => self.unknown_character,
+            Loss::CountedCharacter => self.counted_character,
+            Loss::NameRenamed => self.name_renamed,
+            Loss::NameCut => self.name_cut,
+            Loss::StringMoved => self.string_moved,
+            Loss::StringCut => self.string_cut,
+            Loss::NumberClamped => self.number_clamped,
+            Loss::InkRenamed => self.ink_renamed,
             Loss::LayoutFromThisViewer => self.layout_from_this_viewer,
             Loss::PressAssumed => self.press_assumed,
             Loss::RecoveredStructure => self.recovered_structure,
@@ -1762,6 +1875,13 @@ impl Authorisations {
             Loss::SubstituteStretch => self.substitute_stretch = true,
             Loss::GlyphsFromToUnicode => self.glyphs_from_to_unicode = true,
             Loss::UnknownCharacter => self.unknown_character = true,
+            Loss::CountedCharacter => self.counted_character = true,
+            Loss::NameRenamed => self.name_renamed = true,
+            Loss::NameCut => self.name_cut = true,
+            Loss::StringMoved => self.string_moved = true,
+            Loss::StringCut => self.string_cut = true,
+            Loss::NumberClamped => self.number_clamped = true,
+            Loss::InkRenamed => self.ink_renamed = true,
             Loss::LayoutFromThisViewer => self.layout_from_this_viewer = true,
             Loss::PressAssumed => self.press_assumed = true,
             Loss::RecoveredStructure => self.recovered_structure = true,
@@ -2394,10 +2514,7 @@ const SERIALIZER_EMITS: &[&str] = &[
     //
     // **Where the objects are genuinely reachable this does not help**, and nothing would: the
     // count is then a fact about what the document holds, and `doc/adr/0947`'s third stage
-    // refuses the file rather than writing one wearing a claim it has not earned. The six other
-    // rows that bound the file's objects stay refused with `IMPLEMENTATION_LIMITS`, whose sentence
-    // says what this one no longer needs to — ask for PDF/A-4, which states no implementation
-    // limits.
+    // refuses the file rather than writing one wearing a claim it has not earned.
     "implementation-limits/indirect-object-count",
 ];
 
@@ -2975,6 +3092,18 @@ fn decide_by_the_table(
     if let Some(answered) = integer_reals_answer(judgement, (plan, authorised), prepared) {
         return answered;
     }
+    if let Some(answered) = limits_answer(judgement.id, authorised, prepared) {
+        return answered;
+    }
+    // No processor reads the definitions of `All` and `None`, and one for all loses nothing (ADR 10630).
+    if judgement.id == super::inks::ROW
+        && let Ok(inks) = &prepared.inks
+        && !inks.renames()
+    {
+        return prepared
+            .obstacle(Rewrite::InkRenamed)
+            .map_or(Decision::Mechanical(Rewrite::InkRenamed), Decision::Refused);
+    }
     let Some(remedy) = REMEDIES
         .iter()
         .find(|remedy| remedy.requirement == judgement.id)
@@ -3058,6 +3187,45 @@ fn integer_reals_answer(
             authorised,
             prepared,
         )
+    })
+}
+
+/// The rows `super::limits` answers, each at the losses of this document's own values (ADR 10628).
+///
+/// The row for a content stream's values is among them where one of its streams holds more than integers
+/// a period answers.
+fn limits_answer(row: &str, authorised: Authorisations, prepared: &Prepared) -> Option<Decision> {
+    use super::limits;
+    let rewrite = Rewrite::WithinTheLimits;
+    let losses = if limits::ROWS.contains(&row) {
+        match &prepared.limits {
+            Ok(limits) => limits.losses(row),
+            Err(because) => return Some(Decision::Refused(because.clone())),
+        }
+    } else if row == super::integer_reals::ROW {
+        let written = prepared.integer_reals.as_ref().ok()?.counted();
+        if !written.past_the_periods() {
+            return None;
+        }
+        let mut losses = Losses::default();
+        if written.names > 0
+            && let Ok(limits) = &prepared.limits
+        {
+            losses = losses.and(limits.name_losses());
+        }
+        if written.clamped > 0 {
+            losses = losses.with(Loss::NumberClamped);
+        }
+        losses
+    } else {
+        return None;
+    };
+    Some(if let Some(because) = prepared.obstacle(rewrite) {
+        Decision::Refused(because)
+    } else if losses.is_empty() {
+        Decision::Mechanical(rewrite)
+    } else {
+        losing(losses, rewrite, authorised)
     })
 }
 
@@ -3300,6 +3468,19 @@ pub(super) fn losing(losses: Losses, rewrite: Rewrite, authorised: Authorisation
     }
 }
 
+/// [`losing`], where the document can take the rewrite.
+fn losing_together(
+    losses: Losses,
+    rewrite: Rewrite,
+    authorised: Authorisations,
+    prepared: &Prepared,
+) -> Decision {
+    prepared.obstacle(rewrite).map_or_else(
+        || losing(losses, rewrite, authorised),
+        |because| Decision::Refused(because.clone()),
+    )
+}
+
 /// The blend-mode rows' answer where a `/BM` is a bare name the standard does not define: the
 /// `Normal` this reader draws it as, at the loss `content-as-drawn`, as `CONDITIONAL` says
 /// (`doc/adr/3643`).
@@ -3360,12 +3541,14 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         },
         // ISO 19005-2 section 6.2.11.7.2: a map of the characters the file states loses nothing,
         // and one that holds U+FFFD for a code nothing is stated for loses that code's character;
-        // which of the two a document's fonts take is what the derivation found (`doc/adr/10021`).
+        // which of the two a document's fonts take is what the derivation found (`doc/adr/10021`). A
+        // character this reader counted on to is a loss of its own (`doc/adr/10626`).
         Answer::Mechanical(Rewrite::ToUnicode) => match &prepared.to_unicode {
             Err(because) => Decision::Refused(because.clone()),
             Ok(maps) if maps.unknown.is_empty() => Decision::Mechanical(Rewrite::ToUnicode),
-            Ok(_) => answer_of(
-                Answer::Loses(Loss::UnknownCharacter, Rewrite::ToUnicode),
+            Ok(maps) => losing_together(
+                losses_of(maps.unknown.values()),
+                Rewrite::ToUnicode,
                 authorised,
                 prepared,
             ),
@@ -3380,8 +3563,13 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 .as_ref()
                 .is_ok_and(|encodings| !encodings.unknown.is_empty()) =>
         {
-            answer_of(
-                Answer::Loses(Loss::UnknownCharacter, Rewrite::StandardTrueTypeEncoding),
+            let encodings = prepared.owed.standard_encodings.as_ref();
+            losing_together(
+                encodings.map_or_else(
+                    |_| Losses::default(),
+                    |given| losses_of(given.unknown.values()),
+                ),
+                Rewrite::StandardTrueTypeEncoding,
                 authorised,
                 prepared,
             )
@@ -3395,8 +3583,13 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 .as_ref()
                 .is_ok_and(|refiled| !refiled.unknown.is_empty()) =>
         {
-            answer_of(
-                Answer::Loses(Loss::UnknownCharacter, Rewrite::FontProgramRefiled),
+            let refiled = prepared.owed.font_files.as_ref();
+            losing_together(
+                refiled.map_or_else(
+                    |_| Losses::default(),
+                    |refiled| losses_of(refiled.unknown.values()),
+                ),
+                Rewrite::FontProgramRefiled,
                 authorised,
                 prepared,
             )
@@ -3515,6 +3708,21 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 .is_ok_and(|followed| followed.removes_an_unshown_program);
             let rewrite = Rewrite::CompactFontLayoutFollowed;
             format_followed(rewrite, Losses::default(), removes, prepared, authorised)
+        }
+        // A page's destination profile no restatement answers is replaced, and the colours drawn
+        // through it with it (ADR 10510).
+        Answer::Mechanical(rewrite @ Rewrite::PageSharedDestinationProfile)
+            if prepared
+                .owed
+                .page_profiles
+                .as_ref()
+                .is_ok_and(|profiles| !profiles.losses().is_empty()) =>
+        {
+            losing(
+                Losses::one(Loss::DestinationProfileReplaced),
+                rewrite,
+                authorised,
+            )
         }
         Answer::Mechanical(rewrite) => prepared
             .obstacle(rewrite)

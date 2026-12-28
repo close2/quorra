@@ -425,7 +425,7 @@ fn transcode(
     };
     if document
         .decoded_stream_data(&replacement)
-        .is_none_or(|back| *back != *data)
+        .is_none_or(|back| !holds_the_samples(&back, bits, &samples))
     {
         return Err(Because::NotBuiltYet(NOT_PROVED));
     }
@@ -760,11 +760,7 @@ fn channel(data: &[u8], index: usize, count: usize, field: usize) -> Vec<u64> {
     let from = index.saturating_mul(field);
     data.chunks_exact(pixel.max(1))
         .filter_map(|pixel| pixel.get(from..from.saturating_add(field)))
-        .map(|bytes| {
-            bytes
-                .iter()
-                .fold(0u64, |value, byte| (value << 8) | u64::from(*byte))
-        })
+        .map(whole)
         .collect()
 }
 
@@ -896,7 +892,7 @@ fn soft_mask_image(
     };
     if document
         .decoded_stream_data(&written)
-        .is_none_or(|back| *back != *data)
+        .is_none_or(|back| !holds_the_samples(&back, bits, &plane))
     {
         return Err(Because::NotBuiltYet(NOT_PROVED));
     }
@@ -908,18 +904,30 @@ fn soft_mask_image(
 ///
 /// One depth Table 87 can state — 1, 2, 4, 8 or 16 — is written as it is, each row packed to a
 /// byte boundary as §8.9.5.2 lays samples out, and the dictionary's `/Decode` still describes
-/// them. Anything else goes in the field [`JpxSamples::precision`] sizes, eight bits or sixteen,
-/// with each component's pair widened from its own depth.
+/// them. Anything else goes in the field the widest of *these* channels needs, eight bits or
+/// sixteen, with each component's pair widened from its own depth.
+///
+/// The field the samples arrive in is [`JpxSamples::precision`]'s, the widest channel's of the
+/// whole codestream, and that channel may be one that is not here: an opacity channel deeper than
+/// the colour, or a colour deeper than the opacity. The entry written is ISO 32000-2 §8.9.5.1
+/// Table 87's `/BitsPerComponent` for these samples alone, so they are taken out of the wider
+/// field first ([`narrowed`], ADR 10508).
 fn laid_out(samples: &JpxSamples) -> (u8, Vec<u8>, Option<Vec<f32>>) {
+    let widest = samples.depths.iter().copied().max().unwrap_or(8);
+    let bits: u8 = if widest > 8 { 16 } else { 8 };
+    let colour = narrowed(
+        &samples.colour,
+        field_of(samples.precision),
+        field_of(widest),
+    );
     let depth = samples.depths.first().copied().unwrap_or(8);
     let uniform = samples.depths.iter().all(|each| *each == depth);
     if uniform && matches!(depth, 8 | 16) {
-        return (depth, samples.colour.clone(), None);
+        return (depth, colour, None);
     }
     if uniform && matches!(depth, 1 | 2 | 4) {
-        return (depth, packed(samples, depth), None);
+        return (depth, packed(samples, &colour, depth), None);
     }
-    let bits: u8 = if samples.precision > 8 { 16 } else { 8 };
     let decode = samples
         .decode
         .iter()
@@ -928,11 +936,81 @@ fn laid_out(samples: &JpxSamples) -> (u8, Vec<u8>, Option<Vec<f32>>) {
             pdf_transform::redact::widened_decode(&[*pair], *own, usize::from(bits))
         })
         .collect();
-    (bits, samples.colour.clone(), Some(decode))
+    (bits, colour, Some(decode))
 }
 
-/// One-byte samples of `depth` bits packed high bit first, each row to a byte boundary.
-fn packed(samples: &JpxSamples, depth: u8) -> Vec<u8> {
+/// The bytes the decoder gives each sample where the widest channel is `precision` bits deep
+/// ([`pdf_sandbox::Raster::field_bytes`]'s rule).
+fn field_of(precision: u8) -> usize {
+    usize::from(precision.div_ceil(8)).max(1)
+}
+
+/// Samples in big-endian fields of `from` bytes, in fields of `to`. The bytes left out are the
+/// high ones, zero in every sample whose depth fits `to`; [`holds_the_samples`] is what proves it.
+fn narrowed(samples: &[u8], from: usize, to: usize) -> Vec<u8> {
+    if from <= to {
+        return samples.to_vec();
+    }
+    samples
+        .chunks_exact(from)
+        .filter_map(|field| field.get(from.saturating_sub(to)..))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// Whether `written`, read as ISO 32000-2 §8.9.5.2 lays samples of `bits` bits out — each row
+/// padded to a byte boundary — holds exactly the integers the codestream decoded to.
+///
+/// The question is asked of the source's samples and not of the bytes that were deflated: those
+/// come back from their own filter whatever they mean, and a picture laid out at the wrong depth
+/// comes back as well as a right one (ADR 10508).
+fn holds_the_samples(written: &[u8], bits: u8, samples: &JpxSamples) -> bool {
+    let field = field_of(samples.precision);
+    let depth = usize::from(bits);
+    let per_row = usize::try_from(samples.width)
+        .unwrap_or(0)
+        .saturating_mul(samples.components);
+    let row_bytes = per_row.saturating_mul(depth).div_ceil(8);
+    let rows = usize::try_from(samples.height).unwrap_or(0);
+    if per_row == 0
+        || depth == 0
+        || samples.colour.len() != per_row.saturating_mul(rows).saturating_mul(field)
+        || written.len() != row_bytes.saturating_mul(rows)
+    {
+        return false;
+    }
+    let source = samples.colour.chunks_exact(per_row.saturating_mul(field));
+    written
+        .chunks_exact(row_bytes)
+        .zip(source)
+        .all(|(row, line)| {
+            line.chunks_exact(field)
+                .enumerate()
+                .all(|(index, sample)| sample_at(row, index, depth) == whole(sample))
+        })
+}
+
+/// The sample `index` of a row of samples `depth` bits deep, at most sixteen, high bit first.
+fn sample_at(row: &[u8], index: usize, depth: usize) -> u64 {
+    let bit = index.saturating_mul(depth);
+    let end = bit.saturating_add(depth);
+    let bytes = row.get(bit / 8..end.div_ceil(8)).unwrap_or_default();
+    let below = (8usize.saturating_sub(end % 8)) % 8;
+    let above = u32::try_from(64usize.saturating_sub(depth)).unwrap_or(0);
+    (whole(bytes) >> below) & u64::MAX.checked_shr(above).unwrap_or(0)
+}
+
+/// A big-endian field as an integer.
+fn whole(field: &[u8]) -> u64 {
+    field
+        .iter()
+        .fold(0u64, |value, byte| (value << 8) | u64::from(*byte))
+}
+
+/// One-byte samples of `depth` bits packed high bit first, each of `samples`' rows to a byte
+/// boundary.
+fn packed(samples: &JpxSamples, colour: &[u8], depth: u8) -> Vec<u8> {
     let per_row = usize::try_from(samples.width)
         .unwrap_or(0)
         .saturating_mul(samples.components);
@@ -943,7 +1021,7 @@ fn packed(samples: &JpxSamples, depth: u8) -> Vec<u8> {
         return out;
     }
     let mask = u8::MAX >> 8u8.saturating_sub(depth);
-    for (row, line) in samples.colour.chunks_exact(per_row).enumerate() {
+    for (row, line) in colour.chunks_exact(per_row).enumerate() {
         for (index, sample) in line.iter().enumerate() {
             let bit = index.saturating_mul(usize::from(depth));
             let shift = 8usize
@@ -1024,6 +1102,19 @@ mod tests {
         let (bits, data, _) = laid_out(&samples(3, &[4], vec![0xF, 0x1, 0x8]));
         assert_eq!(bits, 4);
         assert_eq!(data, vec![0xF1, 0x80]);
+    }
+
+    /// The proof is of the integers under the depth stated, so a layout that is not theirs fails it:
+    /// one left in the two-byte field a deeper opacity channel gave the samples, and one of the
+    /// right length holding others.
+    #[test]
+    fn a_layout_that_is_not_the_samples_is_not_proved() {
+        let mut deep = samples(2, &[8], vec![0, 7, 0, 9]);
+        deep.precision = 16;
+        assert!(holds_the_samples(&[7, 9], 8, &deep));
+        assert!(!holds_the_samples(&[0, 7, 0, 9], 8, &deep));
+        assert!(!holds_the_samples(&[0, 7], 8, &deep));
+        assert!(!holds_the_samples(&[9, 7], 8, &deep));
     }
 
     /// Depths that differ, or one Table 87 cannot state, go in the widest's field, each pair

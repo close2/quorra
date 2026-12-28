@@ -170,7 +170,7 @@ fn stated(output: &[u8], codes: &[u8]) -> Vec<Option<char>> {
 }
 
 /// A nonsymbolic subset with no `/Encoding` and the map `mapped`, showing `codes`.
-fn mapped(target: Target, mapped: &str, codes: &[u8]) -> Vec<u8> {
+pub(super) fn mapped(target: Target, mapped: &str, codes: &[u8]) -> Vec<u8> {
     let subset = Subset {
         carries_map: true,
         mapped,
@@ -239,12 +239,14 @@ fn at_level_u_a_counted_code_the_encoding_names_is_a_loss_that_is_said() {
         "1 beginbfrange\n<70> <8F> <00F0>\nendbfrange\n",
         &[0x21, 0x80],
     );
-    let losses = Losses::one(Loss::UnknownCharacter);
     let rewrite = Rewrite::StandardTrueTypeEncoding;
     let (report, output) = convert(&source, target, Authorisations::default());
     assert_eq!(
         decision(&report, ROW),
-        Decision::Unauthorised { losses, rewrite }
+        Decision::Unauthorised {
+            losses: Losses::one(Loss::CountedCharacter),
+            rewrite
+        }
     );
     assert!(output.is_none());
 
@@ -316,17 +318,17 @@ fn at_level_u_a_counted_code_no_encoding_names_is_a_loss_that_is_said() {
     assert!(output.is_none());
     assert!(matches!(
         decision(&report, ROW),
-        Decision::Unauthorised { losses, .. } if losses.contains(Loss::UnknownCharacter)
+        Decision::Unauthorised { losses, .. } if losses.contains(Loss::CountedCharacter)
     ));
     let (report, output) = convert_with_plan(&source, &shipped("as-shown", target));
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
-    assert_eq!(interpreted(&output).1, "\u{FFFD}\u{FFFD}");
+    assert_eq!(interpreted(&output).1, "\u{100}\u{FFFD}");
     assert_eq!(stated(&output, &[0x10]), [Some('\u{FF}')]);
     let [font] = conversion(&report).unknown_characters.as_slice() else {
         panic!("{:?}", conversion(&report).unknown_characters);
     };
-    assert_eq!((font.unknown, font.counted, font.codes), (1, 1, 2));
+    assert_eq!((font.unknown, font.written, font.codes), (0, 1, 2));
 }
 
 /// A symbolic font states no `/Encoding` (ISO 19005-2 section 6.2.11.6), and neither does one whose

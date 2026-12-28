@@ -46,7 +46,7 @@ use pdf_render::Image;
 use pdf_syntax::{Object, ObjectId};
 use viewer_core::{Answer, Layer, Query};
 
-use crate::answering::Answering;
+use crate::answering::{Answering, NotYet};
 
 /// Whether two lists of rows are the same list with its switches at other states, so that a window
 /// can move the switches it shows and leave the list where the person scrolled and opened it
@@ -1230,12 +1230,16 @@ pub fn whole_window(collection: &Collection) -> bool {
 /// **One attachment at a time and no cache here**, exactly as [`page_entry`] is shaped: a host
 /// holds the pictures of the rows it is showing, in its own toolkit's type, and [`Miniatures`] is
 /// the policy for how many.
-#[must_use]
-pub fn attachment_preview(viewer: &dyn Answering, name: &str) -> Option<Image> {
-    match viewer.query(Query::AttachmentPreview(name)) {
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said, which a host keeps nowhere: held as "this file has no
+/// picture", it would stay so for as long as the document is open ([`Previews::picture_heard`]).
+pub fn attachment_preview(viewer: &dyn Answering, name: &str) -> Result<Option<Image>, NotYet> {
+    Ok(match viewer.ask(Query::AttachmentPreview(name))? {
         Answer::Thumbnail(thumbnail) => Some(thumbnail.image),
         _ => None,
-    }
+    })
 }
 
 /// One of Table 160's names, as the table spells it.
@@ -1939,8 +1943,22 @@ impl<T> Previews<T> {
     /// `make` is called exactly once per file, whatever it answers, so an attachment that states
     /// no `/Thumb` is opened once and not once a frame.
     pub fn picture(&mut self, name: &str, make: impl FnOnce() -> Option<T>) -> Option<&T> {
+        self.picture_heard(name, || Ok(make())).unwrap_or(None)
+    }
+
+    /// [`Self::picture`] for a `make` that asks a viewer which may not have answered yet: what it has not
+    /// said is not held, so the file is asked about again (ADR 10459).
+    ///
+    /// # Errors
+    ///
+    /// [`NotYet`] where `make` answers it.
+    pub fn picture_heard(
+        &mut self,
+        name: &str,
+        make: impl FnOnce() -> Result<Option<T>, NotYet>,
+    ) -> Result<Option<&T>, NotYet> {
         if !self.held.contains_key(name) {
-            let picture = make();
+            let picture = make()?;
             // Dropped in key order rather than by distance, which is where this differs from
             // `Miniatures`: a collection's files have a stated order but no *position* a panel
             // scrolls through, so there is no "furthest" row to prefer. The bound is the same
@@ -1953,7 +1971,7 @@ impl<T> Previews<T> {
             }
             self.held.insert(name.to_owned(), picture);
         }
-        self.held.get(name).and_then(Option::as_ref)
+        Ok(self.held.get(name).and_then(Option::as_ref))
     }
 }
 

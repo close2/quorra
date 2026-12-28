@@ -68,6 +68,8 @@ mod commands;
 mod drawing;
 #[cfg(test)]
 mod early_zoom_tests;
+#[cfg(test)]
+mod note_editor_tests;
 mod observation;
 #[cfg(test)]
 mod opening_panel_tests;
@@ -484,6 +486,8 @@ pub struct Host {
     /// The page of a print job drawing on a thread of its own while GTK's print operation waits
     /// for it, until it is painted (review 2392-Q04, ADR 4127).
     print_sheet: Option<viewer_host::printing::PrintingPage>,
+    /// A print job waits for its pages to be counted, until they are or Escape ends it (ADR 10459).
+    print_uncounted: bool,
     /// A print job on the press's route, from the dialogue's close until the printer has answered
     /// (ADR 8958).
     press_print: Option<viewer_host::print_route::PressPrint>,
@@ -677,6 +681,7 @@ impl Host {
                 shown: pictures::HeldUp::default(),
                 drawing_armed: None,
                 print_sheet: None,
+                print_uncounted: false,
                 press_print: None,
                 script_dialogue: None,
                 ui,
@@ -740,6 +745,28 @@ impl NativeWindow for Host {
 
     fn say(&mut self, what: &str) {
         Self::say(self, what);
+    }
+
+    fn decide_the_press(&mut self, press: viewer_host::Press) {
+        use viewer_host::Press;
+        match press {
+            Press::Key(key, held) => {
+                self.decide_the_key(key, held, viewer_host::Keyboard::Page);
+            }
+            Press::Pointer(at, action) => {
+                let pointed = viewer_host::annotating::carry_out(self, at, action);
+                if !self.after_the_gesture(pointed) {
+                    self.dispatch(Command::Pointer { at, action });
+                }
+            }
+            Press::Click(at) => self.click_at(at),
+            Press::Measure(at) => self.measure_now(at),
+            Press::Act(act) => {
+                self.window_act(act);
+            }
+            // This window keeps none under a number.
+            Press::Own(_) => {}
+        }
     }
 
     fn dispatch(&mut self, command: Command) {
@@ -957,6 +984,6 @@ pub(crate) fn with(me: &Weak<RefCell<Host>>, what: impl FnOnce(&mut Host)) {
     };
     match host.try_borrow_mut() {
         Ok(mut host) => what(&mut host),
-        Err(_) => eprintln!("note: the host was busy and an action was dropped"),
+        Err(_) => viewer_host::say!("note: the host was busy and an action was dropped"),
     }
 }

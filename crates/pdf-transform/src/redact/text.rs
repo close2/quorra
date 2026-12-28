@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use super::{
     ArrayElement, Codes, CompositeCodes, Operand, Type3Marks, Walk, bbox_of_points, linear,
-    mapping, narrow, numbers, overlaps, plain_numbers, split_codes, write_number, write_pdf_string,
+    mapping, narrow, overlaps, plain_numbers, split_codes, write_number, write_pdf_string,
 };
 
 /// Which font a `Tf` selected, for [`Walk::fonts_read`]: its object where `/Resources /Font`
@@ -35,7 +35,7 @@ const STROKING_MODES: [f64; 4] = [1.0, 2.0, 5.0, 6.0];
 /// §9.3.6's modes in which a Type 3 font's glyph descriptions are not rendered.
 const UNSEEN_MODES: [f64; 2] = [3.0, 7.0];
 /// §9.3.6 Table 104's modes that add the glyphs to the path for clipping.
-pub(super) const CLIPPING_MODES: [f64; 4] = [4.0, 5.0, 6.0, 7.0];
+const CLIPPING_MODES: [f64; 4] = [4.0, 5.0, 6.0, 7.0];
 
 impl Walk<'_> {
     /// `Tf`: reads the font and settles how many bytes one of its codes is (§9.6, §9.7.5).
@@ -127,8 +127,10 @@ impl Walk<'_> {
         if let Some(font) = self.font {
             if inside {
                 self.fonts_inside.insert(font);
-            } else {
-                self.fonts_outside.insert(font);
+            } else if self.fonts_outside.insert(font) && matches!(self.codes, Some(Codes::Type3(_)))
+            {
+                // Its descriptions are streams of their own, and draw what its resources hold.
+                self.drawn_unread(&Object::Reference(font));
             }
         }
     }
@@ -156,6 +158,13 @@ impl Walk<'_> {
         }
         self.font_readings = self.font_readings.saturating_add(1);
         let codes = self.named_font_codes(name)?;
+        // One written in the resources has no object to be known by where a code is shown.
+        if entry.is_none()
+            && matches!(codes, Codes::Type3(_))
+            && let Some(font) = self.named_entry("Font", name)
+        {
+            self.drawn_unread(&font);
+        }
         self.fonts_read.insert(key, codes.clone());
         Ok(codes)
     }
@@ -239,21 +248,14 @@ impl Walk<'_> {
                     "§9.6.4: the Type 3 font /{shown} cannot be read ({error}); the page is refused"
                 )
             })?;
-        let font_box = numbers(self.document, font, "FontBBox")
-            .and_then(|values| match values.as_slice() {
-                [llx, lly, urx, ury] => Some([
-                    f64::from(*llx),
-                    f64::from(*lly),
-                    f64::from(*urx),
-                    f64::from(*ury),
-                ]),
-                _ => None,
-            })
+        let font_box = super::stated::leading_box(self.document, font, "FontBBox")
+            .map(|values| values.map(f64::from))
             .filter(|values| values.iter().any(|value| *value != 0.0))
             .map(|[llx, lly, urx, ury]| [llx.min(urx), lly.min(ury), llx.max(urx), lly.max(ury)]);
         Ok(Codes::Type3(Arc::new(Type3Marks {
             font: read,
             font_box,
+            known: std::sync::Mutex::default(),
         })))
     }
 
@@ -340,16 +342,21 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// `TJ` (§9.4.3): an array of strings and adjustments.
+    /// `TJ` (§9.4.3): an array of strings and adjustments, the last before the operator (§7.8.2).
     pub(super) fn show_array(
         &mut self,
         operands: &[(Operand, usize)],
         keyword_start: usize,
     ) -> Result<(), String> {
-        let Some((elements, start)) = operands.iter().find_map(|(operand, start)| match operand {
-            Operand::Array(elements) => Some((elements, *start)),
-            _ => None,
-        }) else {
+        let Some((elements, start)) =
+            operands
+                .iter()
+                .rev()
+                .find_map(|(operand, start)| match operand {
+                    Operand::Array(elements) => Some((elements, *start)),
+                    _ => None,
+                })
+        else {
             return Ok(());
         };
         if let Some(inner) = self.rewrite_show(elements)? {
@@ -358,6 +365,14 @@ impl Walk<'_> {
             self.edits.push((start, end, replacement));
         }
         Ok(())
+    }
+
+    /// Whether text shown now joins the clipping path its `ET` sets.
+    ///
+    /// §9.3.6 of a Type 3 font: "If text rendering mode is set to a value of 4, 5, 6 or 7, nothing
+    /// shall be added to the clipping path."
+    pub(super) fn adds_to_the_clip(&self) -> bool {
+        CLIPPING_MODES.contains(&self.text_mode) && !matches!(self.codes, Some(Codes::Type3(_)))
     }
 
     /// Rewrites a show operator's elements, deleting the codes that meet the region and
@@ -384,7 +399,7 @@ impl Walk<'_> {
                  page is refused"
                     .to_owned(),
             )
-        } else if CLIPPING_MODES.contains(&self.text_mode) {
+        } else if self.adds_to_the_clip() {
             // A removed code takes its outline out of the clipping path ET sets, and with every
             // one gone "no clipping shall occur": what the glyphs clipped away would be drawn.
             // Restating the clip without the glyphs would be a clip this program composes, so the
@@ -418,6 +433,7 @@ impl Walk<'_> {
                 ArrayElement::Str(bytes) => {
                     any |= self.rewrite_string(bytes, &codes, &mut out)?;
                 }
+                ArrayElement::Null | ArrayElement::Other => {}
             }
         }
         out.push(']');
@@ -453,6 +469,9 @@ impl Walk<'_> {
             let placed = self.code_index;
             self.code_index = self.code_index.saturating_add(1);
             self.shown_in_font(meets, marks);
+            if meets {
+                self.glyph_taken(codes, code);
+            }
             if meets {
                 removed_marks = Some(removed_marks.map_or(marks, |union| {
                     [
@@ -569,6 +588,9 @@ impl Walk<'_> {
             let marks = self.code_box(&quad, codes, code)?;
             let meets = self.regions.iter().any(|region| overlaps(*region, marks));
             self.shown_in_font(meets, marks);
+            if meets {
+                self.glyph_taken(codes, code);
+            }
             met |= meets;
         }
         Ok(met)
@@ -583,7 +605,12 @@ impl Walk<'_> {
     /// space to text space by `/FontMatrix`, then §9.4.4's text rendering matrix — whose
     /// translation is the placed quadrilateral's first corner, glyph space's origin, because a
     /// Type 3 box's descent is zero — and whose linear part the walk tracks (ADR 1351).
-    fn code_box(&self, quad: &[f32; 8], codes: &Codes, code: &[u8]) -> Result<[f32; 4], String> {
+    fn code_box(
+        &mut self,
+        quad: &[f32; 8],
+        codes: &Codes,
+        code: &[u8],
+    ) -> Result<[f32; 4], String> {
         let placed = bbox_of_points(quad);
         let Codes::Type3(marks) = codes else {
             return Ok(placed);
@@ -592,9 +619,10 @@ impl Walk<'_> {
             return Ok(placed);
         };
         let stroke = (self.graphics.width, self.graphics.miter_limit);
-        let Some([llx, lly, urx, ury]) =
-            marks.glyph_box(self.document, self.page, (stroke, self.form_entries), byte)?
-        else {
+        let (answer, work) =
+            marks.glyph_box(self.document, self.page, (stroke, self.form_entries), byte)?;
+        self.charge_work(work)?;
+        let Some([llx, lly, urx, ury]) = answer else {
             return Ok(placed);
         };
         let text = Transform::new(

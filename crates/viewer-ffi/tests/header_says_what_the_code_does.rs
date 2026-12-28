@@ -155,3 +155,98 @@ fn the_words_the_header_lists_are_the_words_a_settings_handle_takes() {
         with_a_value
     );
 }
+
+/// How many floats an array is said to take, in the words a comment uses.
+const COUNTED: [&str; 3] = ["three floats", "four floats", "eight floats"];
+
+/// The parameters of a declaration that are one float each, written through or read, by name: a
+/// pointer to anything else is to an array.
+const ONE_FLOAT: [&str; 21] = [
+    "by",
+    "seconds",
+    "degrees",
+    "scale",
+    "from_x",
+    "from_y",
+    "to_x",
+    "to_y",
+    "width",
+    "height",
+    "origin_x",
+    "origin_y",
+    "magnification",
+    "size",
+    "x",
+    "y",
+    "base",
+    "points",
+    "left",
+    "top",
+    "position",
+];
+
+/// The declarations of `header`, each with the comment that stands directly above it, or an empty
+/// one.
+fn declared(header: &str) -> Vec<(String, String)> {
+    let mut comment = String::new();
+    let mut found = Vec::new();
+    let mut rest = header;
+    while !rest.is_empty() {
+        let end;
+        if rest.starts_with("/*") {
+            end = rest
+                .find("*/")
+                .map_or(rest.len(), |at| at.saturating_add(2));
+            rest[..end].clone_into(&mut comment);
+        } else {
+            let ends = [
+                rest.find(';').map(|at| at.saturating_add(1)),
+                rest.find("/*"),
+            ];
+            end = ends.into_iter().flatten().min().unwrap_or(rest.len());
+            let code = rest[..end].trim();
+            if code.ends_with(';') {
+                found.push((code.to_owned(), std::mem::take(&mut comment)));
+            }
+        }
+        rest = &rest[end..];
+    }
+    found
+}
+
+/// A caller's array of floats is written to its whole length, so the header says that length above
+/// every function that takes one without a capacity.
+#[test]
+fn every_array_of_floats_without_a_capacity_has_its_length_stated() {
+    let header = header();
+    let mut arrays = 0_usize;
+    let mut unstated = Vec::new();
+    for (declaration, comment) in declared(&header) {
+        let Some((_, parameters)) = declaration.split_once('(') else {
+            continue;
+        };
+        if parameters.contains("size_t cap") || parameters.contains("size_t count") {
+            continue;
+        }
+        let takes_an_array = parameters.split(',').any(|parameter| {
+            parameter.split_once("float *").is_some_and(|(_, name)| {
+                let name = name.trim_end_matches([')', ';']).trim();
+                !ONE_FLOAT.contains(&name)
+            })
+        });
+        if takes_an_array {
+            arrays += 1;
+            let said = comment
+                .split_whitespace()
+                .filter(|word| *word != "*")
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            if !COUNTED.iter().any(|counted| said.contains(counted)) {
+                unstated.push(declaration);
+            }
+        }
+    }
+    assert!(arrays > 10, "the header's arrays are found: {arrays}");
+    assert!(unstated.is_empty(), "{unstated:#?}");
+}

@@ -87,7 +87,7 @@ pub(in crate::content) struct PatternInitial {
     /// state at its `Do` — its `/AIS` among the rest — rather than from §8.4's initial state,
     /// and [`crate::content::Interpreter::run_cell`] takes §11.6.7's resets off this. Shared rather than copied
     /// because a shading definition holds this struct too and never reads the field.
-    pub(super) stream: Rc<GraphicsState>,
+    pub(in crate::content) stream: Rc<GraphicsState>,
 }
 
 impl PatternInitial {

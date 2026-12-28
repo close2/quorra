@@ -132,7 +132,7 @@ fn main() -> std::process::ExitCode {
     let arguments = match arguments(std::env::args().skip(1)) {
         Ok(arguments) => arguments,
         Err(complaint) => {
-            eprintln!("{complaint}");
+            viewer_host::say!("{complaint}");
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -156,7 +156,7 @@ fn main() -> std::process::ExitCode {
     ) {
         Ok(host) => host,
         Err(error) => {
-            eprintln!("{error}");
+            viewer_host::say!("{error}");
             return std::process::ExitCode::FAILURE;
         }
     };

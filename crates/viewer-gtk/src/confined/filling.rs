@@ -249,13 +249,13 @@ impl ConfinedWindow {
             };
             let relisted = standing.lists_other_options_than(&made);
             let field = made.key.0.clone();
-            let was = std::mem::replace(standing, made).widget;
-            let now = &standing.widget;
+            let replaced = std::mem::replace(standing, made);
+            let (was, now) = (&replaced.widget, &standing.widget);
             self.overlay.add_overlay(now);
             // In the old one's turn of the drawing order, under the windows and the chrome.
-            now.insert_after(&self.overlay, Some(&was));
-            controls::takes_over(&was, now, focused.as_ref(), &self.suppress);
-            self.overlay.remove_overlay(&was);
+            now.insert_after(&self.overlay, Some(was));
+            controls::takes_over(&replaced, standing, focused.as_ref(), &self.suppress);
+            self.overlay.remove_overlay(was);
             if relisted && self.give_up_held_choices(&field) {
                 self.say(&format!(
                     "the options of {field} changed before the choice reached it, so nothing was \
@@ -283,12 +283,14 @@ impl ConfinedWindow {
     }
 
     /// The fields a person changed since what [`super::Heard`] holds was answered: those whose
-    /// change is in the batch that is out, and those whose change waits behind it (ADR 9749).
+    /// change is in the batch that is out, those whose change waits behind it (ADR 9749), and those a new
+    /// worker has yet to be given (ADR 10619).
     fn unanswered(&self) -> Vec<QualifiedName> {
         self.changed_in_the_batch
             .iter()
             .chain(self.held.iter().filter_map(field_changed_by))
             .cloned()
+            .chain(self.kept.fields_owed())
             .collect()
     }
 
@@ -299,7 +301,15 @@ impl ConfinedWindow {
     /// (ADR 1782); a window that closed or scrolled away takes its editor with it.
     pub(super) fn place_popups(&mut self) {
         let popups = viewer_host::popup::open(&self.heard);
-        if popups == self.popups_shown {
+        let waits = self.note_editor.as_ref().is_some_and(|editor| {
+            self.note_in_the_batch == Some(editor.note)
+                || self.kept.owes_words_to(editor.note)
+                || self.held.iter().any(|command| {
+                    viewer_host::loading::note_changed_by(command) == Some(editor.note)
+                })
+        });
+        let stands = |editor: &crate::host::NoteEditor| waits || editor.shows_what(&popups);
+        if popups == self.popups_shown && self.note_editor.as_ref().is_none_or(stands) {
             return;
         }
         for placed in self.popups_put.drain(..) {
@@ -314,7 +324,7 @@ impl ConfinedWindow {
                 .as_mut()
                 .filter(|editor| window.note == Some(editor.note))
             {
-                let at = editor.follow(window, scale);
+                let at = editor.follow(window, scale, waits);
                 let frame = editor.frame.clone().upcast();
                 self.put_the_editor(frame, at);
                 continue;
@@ -335,11 +345,36 @@ impl ConfinedWindow {
                 ),
             );
         }
-        let editor_kept = editing.is_none() || windows.iter().any(|window| window.note == editing);
+        let editor_kept = editing.is_none_or(|note| {
+            self.is_reopening(note) || windows.iter().any(|window| window.note == Some(note))
+        });
         self.popups_shown = popups;
         if !editor_kept {
             self.end_note();
         }
+    }
+
+    /// Asks for the window of the note being typed into where a new worker has it closed: the click that
+    /// opened it went to the dead one, and is not among what the new one is given. The editor stands
+    /// until that is answered.
+    pub(super) fn open_the_note_again(&mut self) {
+        let Some(note) = self.note_editor.as_ref().map(|editor| editor.note) else {
+            return;
+        };
+        let open = viewer_host::popup::open(&self.heard);
+        if !open.iter().any(|window| window.note == Some(note))
+            && let Some(worker) = self.worker.as_mut()
+        {
+            worker.reopening = Some(note);
+            self.dispatch(Command::Activate(note));
+        }
+    }
+
+    /// Whether [`Self::open_the_note_again`] asked for `note`'s window and has not been answered.
+    fn is_reopening(&self, note: pdf_syntax::ObjectId) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.reopening == Some(note))
     }
 
     /// The note's editor at `at`, in logical pixels of the overlay, among the controls' positions.
@@ -397,7 +432,7 @@ impl ConfinedWindow {
     /// window's editor ([`crate::host::NoteEditor`]), every change sent to the worker's viewer as
     /// `Edit::SetNoteText`, whose answer — the window's text and runs — comes back with the next
     /// exchange and is what the editor is drawn as (ADR 5165).
-    fn edit_note(&mut self, note: pdf_syntax::ObjectId, place: Option<usize>) {
+    pub(super) fn edit_note(&mut self, note: pdf_syntax::ObjectId, place: Option<usize>) {
         if self
             .note_editor
             .as_ref()

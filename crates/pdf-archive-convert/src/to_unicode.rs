@@ -107,8 +107,8 @@ pub(super) struct DerivedMaps {
     pub(super) at: BTreeMap<ObjectId, ObjectId>,
     /// The streams themselves, in the source's numbering, for the walk to add.
     pub(super) written: BTreeMap<ObjectId, Object>,
-    /// The fonts whose map holds a placeholder, or at part 4 leaves out a code this reader read a
-    /// character for, by the font object ([`unknown`]).
+    /// The fonts whose map holds a placeholder or a character this reader counted on to, or at part 4
+    /// leaves out a code this reader read a character for, by the font object ([`unknown`]).
     pub(super) unknown: BTreeMap<ObjectId, unknown::UnknownCharacters>,
     /// The fonts whose map is the producer's own without its placeholders: the others' hold only what
     /// this reader read.
@@ -144,31 +144,51 @@ impl DerivedMaps {
         true
     }
 
-    /// What the file's own `xmpMM:History` says of the maps that leave out a character this reader
-    /// read (ADR 10279); `None` where none does.
-    ///
-    /// A map that holds U+FFFD for a code says itself that the character is unknown, and takes no
-    /// entry (ADR 10021). One that leaves the code out says nothing, so the history does.
+    /// What the file's own `xmpMM:History` says of these maps ([`history_of`]).
     pub(super) fn history(&self) -> Option<String> {
-        let mut left = self.unknown.values().filter(|font| font.left_out);
-        let named: Vec<String> = left
+        history_of(&self.unknown.values())
+    }
+}
+
+/// What the file's own `xmpMM:History` says of the maps of `fonts` that leave out a character this
+/// reader read (ADR 10279), or state one it counted on to (ADR 10626); `None` where none does.
+///
+/// A map that holds U+FFFD for a code says itself that the character is unknown, and takes no entry (ADR
+/// 10021). One that leaves the code out says nothing, and one that states this reader's character says it
+/// as though the producer had, so the history tells them.
+pub(super) fn history_of<'a>(
+    fonts: &(impl Iterator<Item = &'a unknown::UnknownCharacters> + Clone),
+) -> Option<String> {
+    let of = |what: &str, loss: super::Loss, which: fn(&unknown::UnknownCharacters) -> bool| {
+        let mut fonts = fonts.clone().filter(|font| which(font));
+        let named: Vec<String> = fonts
             .by_ref()
             .take(MOST_NAMED)
             .map(unknown::UnknownCharacters::describe)
             .collect();
-        let more = match left.count() {
+        let more = match fonts.count() {
             0 => String::new(),
             more => format!("; and {more} more font(s)"),
         };
-        (!named.is_empty()).then(|| {
-            format!(
-                "ToUnicode maps written again leave out characters this converter read; loss {}: \
-                 {}{more}",
-                super::Loss::UnknownCharacter.word(),
-                named.join("; ")
-            )
-        })
-    }
+        (!named.is_empty())
+            .then(|| format!("{what}; loss {}: {}{more}", loss.word(), named.join("; ")))
+    };
+    let entries: Vec<String> = [
+        of(
+            "ToUnicode maps written again leave out characters this converter read",
+            super::Loss::UnknownCharacter,
+            |font| font.left_out,
+        ),
+        of(
+            "ToUnicode maps written hold characters this converter counted on to",
+            super::Loss::CountedCharacter,
+            |font| font.written > 0,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!entries.is_empty()).then(|| entries.join("; "))
 }
 
 /// Derives a `/ToUnicode` `CMap` for each of the fonts the validator named, or restates the
@@ -180,6 +200,8 @@ impl DerivedMaps {
 /// exemptions and reading them is `pdf_archive`'s job; a converter that decided for itself which
 /// fonts need a `CMap` would be re-deriving the reading, and would write one into a font the
 /// standard excuses.
+///
+/// `counting` is what becomes of a code this reader counted on to a character for (ADR 10626).
 ///
 /// `constructed` is the appearance streams the conversion will write, walked with the pages
 /// ([`Survey::with_appearances`]).
@@ -196,7 +218,7 @@ pub(super) fn derive(
     document: &Document,
     constructed: &BTreeMap<ObjectId, Object>,
     fonts: &[ObjectId],
-    target: Target,
+    (target, counting): (Target, unknown::Counting),
     as_read: bool,
     spare: &mut Spare,
 ) -> Result<DerivedMaps, Because> {
@@ -243,7 +265,8 @@ pub(super) fn derive(
             Err(why) => {
                 let unread = selected.contains(id) || survey.content_unread();
                 let written =
-                    restated_or_read(document, (*id, used), unread, target, as_read).ok_or(why)?;
+                    restated_or_read(document, (*id, used), unread, (target, counting), as_read)
+                        .ok_or(why)?;
                 maps.unknown.extend(written.left.map(|left| (*id, left)));
                 if written.the_producers {
                     maps.the_producers.insert(*id);
@@ -331,7 +354,7 @@ fn restated_or_read(
     document: &Document,
     (id, used): (ObjectId, Option<&pdf_archive::survey::SelectedFont>),
     unread: bool,
-    target: Target,
+    (target, counting): (Target, unknown::Counting),
     as_read: bool,
 ) -> Option<RestatedOrRead> {
     let four = target.part() == Part::Four;
@@ -346,7 +369,7 @@ fn restated_or_read(
         }
         own => own.filter(|_| four),
     };
-    let read = used.and_then(|used| unknown::map_of_every_code(document, used, target));
+    let read = used.and_then(|used| unknown::map_of_every_code(document, used, target, counting));
     let (stream, map, left, the_producers) = match (own, read) {
         (Some(own), Some(read)) if own.left_out.is_disjoint(&read.named) => {
             (own.stream, own.map, None, true)
@@ -355,11 +378,30 @@ fn restated_or_read(
         (Some(own), None) => (own.stream, own.map, None, true),
         (None, None) => return None,
     };
-    let left =
-        left.or_else(|| unknown::left_without(document, used.filter(|_| four)?, target, &map));
+    let left_without = used
+        .filter(|_| four)
+        .and_then(|used| unknown::left_without(document, used, target, &map));
+    let Some(lost) = left_without else {
+        return Some(RestatedOrRead {
+            stream,
+            left,
+            the_producers,
+        });
+    };
+    // Its own statements stay, and the characters this reader counted on to go in beside them.
+    let written = lost
+        .counted
+        .iter()
+        .all(|(_, text)| counting.writes(text, true))
+        .then(|| added::with_counted(document, &stream, &map, &lost.counted))
+        .flatten();
+    let (stream, left) = match written {
+        Some(with) => (with, lost.font.all_written()),
+        None => (stream, lost.font),
+    };
     Some(RestatedOrRead {
         stream,
-        left,
+        left: Some(left),
         the_producers,
     })
 }
@@ -802,7 +844,14 @@ pub(super) fn for_a_removed_encoding(
     let holds_more = producer.is_some_and(added::holds_more);
     let is_shown = |code: u32| u8::try_from(code).is_ok_and(|code| shown.contains(&code));
     let gathered = (!holds_more)
-        .then(|| by_code::gathered(producer.map(Stated::read), &said, |_| false, false))
+        .then(|| {
+            by_code::gathered(
+                producer.map(Stated::read),
+                &said,
+                (|_| false, false),
+                |_, _| false,
+            )
+        })
         .flatten()
         .filter(|written| !written.lost.iter().any(|(_, code)| is_shown(*code)))
         .and_then(|written| written.program)

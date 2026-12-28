@@ -117,7 +117,8 @@ impl Session {
     /// # Errors
     ///
     /// [`Status::WrongKind`] for a level that is none, and [`Status::NoAnswer`] where no print
-    /// operation is running or a page is not one of its document's; nothing is held then.
+    /// operation is running, a page is not one of its document's, or the viewer has not answered for
+    /// one yet; nothing is held then, and the print stands, so the caller may ask again.
     pub fn print_hold(&mut self, pages: &[usize], level: u32) -> Result<u32, Status> {
         let level = usize::try_from(level)
             .ok()
@@ -132,7 +133,8 @@ impl Session {
         }) {
             return Err(Status::NoAnswer);
         }
-        let held = viewer_host::printing::hold(&self.viewer, pages.iter().copied(), level);
+        let held = viewer_host::printing::hold(&self.viewer, pages.iter().copied(), level)
+            .map_err(|viewer_host::answering::NotYet| Status::NoAnswer)?;
         let verdict = match held {
             viewer_host::printing::Held::Print { .. } => PrintHoldKind::Print,
             viewer_host::printing::Held::Ask { .. } => PrintHoldKind::Ask,
@@ -156,6 +158,7 @@ impl Session {
             (PrintHeldKind::Reasons, Held::Ask { question, .. }) => Some(&question.reasons),
             (PrintHeldKind::Choice, Held::Ask { question, .. }) => Some(&question.choice),
             (PrintHeldKind::Declined, Held::Ask { declined, .. }) => Some(declined),
+            (PrintHeldKind::Each, Held::Ask { each, .. }) => Some(each),
             _ => None,
         }
     }

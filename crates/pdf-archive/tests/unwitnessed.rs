@@ -325,6 +325,148 @@ fn two_page_level_entries_naming_different_profiles_fail() {
     );
 }
 
+/// A page whose own PDF/A output intent names `profile`.
+fn a_page_intent_naming(profile: &[u8]) -> Document {
+    page(
+        "",
+        "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 /DestOutputProfile 5 0 R >>]",
+        "",
+        vec![stream(5, "/N 3", profile)],
+    )
+}
+
+/// The clause defines a PDF/A output intent once, with a valid ICC profile stream, and then lets
+/// it sit in the catalog or in a page. ICC.1:1998-09 clause 6.3 requires a copyright tag of every
+/// profile, so a page's profile without one is as invalid as the catalog's.
+#[test]
+fn a_page_level_profile_without_a_tag_its_class_requires_fails() {
+    let without_a_copyright = icc(
+        (2, 2, 0),
+        *b"mntr",
+        *b"RGB ",
+        &[*b"desc", *b"wtpt", *b"kTRC"],
+    );
+    fails(
+        &a_page_intent_naming(&without_a_copyright),
+        PART_FOUR,
+        "graphics/page-output-intents-have-the-same-shape",
+    );
+}
+
+/// The clause asks a valid profile of a PDF/A output intent and, where an array holds more than
+/// one entry, of all of them. A lone entry of another subtype is neither, in a page or in the
+/// catalog; the same entry beside a second one is.
+#[test]
+fn a_profile_no_pdfa_intent_names_is_asked_for_only_among_several_entries() {
+    let without_a_copyright = icc(
+        (2, 2, 0),
+        *b"mntr",
+        *b"RGB ",
+        &[*b"desc", *b"wtpt", *b"kTRC"],
+    );
+    let entry = "<< /Type /OutputIntent /S /GTS_PDFX /DestOutputProfile 5 0 R >>";
+    for (catalog, in_the_page, row) in [
+        (
+            false,
+            true,
+            "graphics/page-output-intents-have-the-same-shape",
+        ),
+        (
+            true,
+            false,
+            "graphics/destination-profile-carries-the-tags-its-class-requires",
+        ),
+    ] {
+        let stating = |count: usize| {
+            let array = format!("/OutputIntents [{}]", entry.repeat(count));
+            page(
+                if catalog { &array } else { "" },
+                if in_the_page { &array } else { "" },
+                "",
+                vec![stream(5, "/N 3", &without_a_copyright)],
+            )
+        };
+        passes(&stating(1), PART_FOUR, row);
+        fails(&stating(2), PART_FOUR, row);
+    }
+}
+
+/// ISO 15076-1 clause 7.2.18: the Profile ID field, bytes 84 to 99, is zero or the MD5 of the
+/// profile. The same profile with the field left at zero passes.
+#[test]
+fn a_page_level_profile_stating_a_wrong_profile_id_fails() {
+    let mut profile = icc(
+        (4, 3, 0),
+        *b"mntr",
+        *b"RGB ",
+        &[*b"desc", *b"cprt", *b"wtpt", *b"kTRC"],
+    );
+    passes(
+        &a_page_intent_naming(&profile),
+        PART_FOUR,
+        "graphics/page-output-intents-have-the-same-shape",
+    );
+    profile[84..100].fill(1);
+    fails(
+        &a_page_intent_naming(&profile),
+        PART_FOUR,
+        "graphics/page-output-intents-have-the-same-shape",
+    );
+}
+
+// -----------------------------------------------------------------------------------------
+// ISO 32000-2 sections 7.3.7 and 7.3.10 — an entry naming an object that is not there.
+// -----------------------------------------------------------------------------------------
+
+/// A page selecting a `DeviceN` space of one spot colour whose `Colorants` entry is `entry`.
+fn a_spot_colour_defined_by(entry: &str) -> Document {
+    let tint = "/FunctionType 2 /Domain [0 1] /N 1";
+    page(
+        "",
+        &format!(
+            "/Resources << /ColorSpace << /CS0 [/DeviceN [/Spot1] /DeviceGray << {tint} >> \
+             << /Subtype /DeviceN /Colorants << /Spot1 {entry} >> >>] >> >>"
+        ),
+        "/CS0 cs 1 sc 0 0 10 10 re f",
+        vec![object(
+            5,
+            &format!("[/Separation /Spot1 /DeviceGray << {tint} >>]"),
+        )],
+    )
+}
+
+/// §7.3.10 makes a reference to an undefined object the null object, and §7.3.7 makes an entry
+/// whose value is null the same as no entry, so the dictionary defines nothing for the colour.
+#[test]
+fn a_colorants_entry_naming_no_object_defines_no_colorant() {
+    let row = "graphics/spot-colourants-appear-in-the-colorants-dictionary";
+    for target in [PART_TWO, PART_FOUR] {
+        fails(&a_spot_colour_defined_by("99 0 R"), target, row);
+        fails(&a_spot_colour_defined_by("null"), target, row);
+        passes(&a_spot_colour_defined_by("5 0 R"), target, row);
+    }
+}
+
+/// The same two clauses the other way round: a `BM` naming no object is a dictionary that states
+/// no blend mode, so there is none to be undefined.
+#[test]
+fn a_blend_mode_entry_naming_no_object_states_no_blend_mode() {
+    let row = "graphics/graphics-state-blend-modes-are-defined";
+    let setting = |mode: &str| {
+        page(
+            "",
+            &format!("/Resources << /ExtGState << /GS0 << /BM {mode} >> >> >>"),
+            "/GS0 gs",
+            vec![object(5, "/Frobnicate")],
+        )
+    };
+    for target in [PART_TWO, PART_FOUR] {
+        passes(&setting("99 0 R"), target, row);
+        passes(&setting("null"), target, row);
+        fails(&setting("5 0 R"), target, row);
+    }
+}
+
 // -----------------------------------------------------------------------------------------
 // ISO 19005-2 section 6.2.4.2 — which ICC specifications a profile may claim.
 // -----------------------------------------------------------------------------------------

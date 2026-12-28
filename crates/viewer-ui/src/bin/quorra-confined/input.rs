@@ -62,19 +62,14 @@ impl Host {
         let secret = match viewer_host::password::supplied(typed) {
             Supplied::Open(secret) => secret,
             Supplied::Cancelled => {
-                eprintln!("note: {}", viewer_host::password::CANCELLED);
-                if self.decline_the_prompted() {
-                    return;
-                }
-                self.heading = format!("{} — {}", self.name(), viewer_host::password::CANCELLED);
-                self.retitle();
+                self.the_prompt_is_not_put(viewer_host::password::CANCELLED);
                 return;
             }
         };
         let bytes = match self.file.retried(&secret) {
             Ok(bytes) => bytes,
             Err(problem) => {
-                eprintln!(
+                viewer_host::say!(
                     "note: cannot reopen {}: {problem}",
                     self.file.prompted_for()
                 );
@@ -139,6 +134,9 @@ impl Host {
             return;
         }
         self.pressing = state == ElementState::Pressed;
+        if self.pressing {
+            self.in_a_row.acted();
+        }
         if self.must_hold() {
             self.hold(Held::Click {
                 cursor: self.cursor,
@@ -177,6 +175,8 @@ impl Host {
         }
         let sent = Instant::now();
         self.sent = Some(sent);
+        // Let go of over the box it was pressed on, the button turns it.
+        self.changing = released_on.is_some();
         self.start(move |confined| {
             let pressed = state == ElementState::Pressed;
             let under = if pressed || released_on.is_some() {
@@ -230,8 +230,19 @@ impl Host {
         if event.state != ElementState::Pressed {
             return;
         }
-        let at = self.cards.pressed(self.card_up(), event.repeat);
+        let at = self.pressed_where(event.repeat);
         self.press_at(&event.logical_key, at, false);
+    }
+
+    /// The card a key pressed now is pressed at, or none. A key that is no card's is the person's act in the
+    /// document, after which it may ask again ([`viewer_host::question_queue::InARow`]); a repeat is the
+    /// press it repeats.
+    fn pressed_where(&mut self, repeat: bool) -> Option<Standing> {
+        let at = self.cards.pressed(self.card_up(), repeat);
+        if at.is_none() && !repeat {
+            self.in_a_row.acted();
+        }
+        at
     }
 
     /// The card that is up and takes the keys, in the order the cards are drawn over each other.
@@ -251,7 +262,7 @@ impl Host {
     /// A key pressed now, at the card on the screen.
     #[cfg(test)]
     pub(crate) fn press(&mut self, key: &Key) {
-        let at = self.cards.pressed(self.card_up(), false);
+        let at = self.pressed_where(false);
         self.press_at(key, at, false);
     }
 
@@ -293,6 +304,10 @@ impl Host {
             });
             return;
         }
+        if card.is_none() && self.ends_the_wait(key) {
+            self.abort();
+            return;
+        }
         match card {
             Some(Card::Password) => {
                 self.password_key(&key.as_ref());
@@ -329,7 +344,7 @@ impl Host {
             }
             Key::Named(NamedKey::Escape) if !held.shift => {
                 if self.would_only_lose_work() {
-                    eprintln!("note: {NOTHING_TO_END}");
+                    viewer_host::say!("note: {NOTHING_TO_END}");
                 } else {
                     self.abort();
                 }
@@ -387,7 +402,7 @@ impl Host {
             WindowAct::StopArchive => self.stop_archiving(),
             WindowAct::Measure => {
                 let on = self.measuring.toggle();
-                eprintln!("note: {}", viewer_host::measuring::switched(on));
+                viewer_host::say!("note: {}", viewer_host::measuring::switched(on));
             }
             // `permissions_key` takes `r` before the table, for the menu's own keys; the row
             // means the same menu.
@@ -417,7 +432,7 @@ impl Host {
             | WindowAct::FetchRevocation
             | WindowAct::SaveRevocation
             | WindowAct::SignedRevision
-            | WindowAct::Files(_) => eprintln!("note: {NOT_IN_THIS_WINDOW}"),
+            | WindowAct::Files(_) => viewer_host::say!("note: {NOT_IN_THIS_WINDOW}"),
         }
     }
 
@@ -511,14 +526,18 @@ struct Under {
 }
 
 impl viewer_host::answering::Answering for Under {
-    fn query(&self, query: Query<'_>) -> viewer_core::Answer<'_> {
-        match query {
+    /// Always an answer: both were heard before this was built.
+    fn ask(
+        &self,
+        query: Query<'_>,
+    ) -> Result<viewer_core::Answer<'_>, viewer_host::answering::NotYet> {
+        Ok(match query {
             Query::FieldAt(_) => viewer_core::Answer::Field {
                 name: self.name.clone(),
                 value: None,
             },
             Query::Fields => viewer_core::Answer::Fields(self.fields.clone()),
             _ => viewer_core::Answer::None,
-        }
+        })
     }
 }

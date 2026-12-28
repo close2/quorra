@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use print_windows::job::{Output, PrintJob};
 
-use super::layouts::QUORRA_RESTRICT_INHERIT;
-use super::shared::{caller_array, copy_out, owned_text};
+use super::layouts::{QUORRA_DUPLEX_INHERIT, QUORRA_RESTRICT_INHERIT};
+use super::shared::{caller_array, copy_file_out, copy_out, owned_text};
 use crate::printing::{PrintLosses, duplex, level, stage_code};
 use crate::status::Status;
 
@@ -47,7 +47,7 @@ pub unsafe extern "C" fn quorra_print_job_open(
     let Some(job) = job.as_mut() else {
         return Status::NullArgument.code();
     };
-    if bytes.is_null() || name.is_null() {
+    if name.is_null() {
         return Status::NullArgument.code();
     }
     let (Ok(Some(name)), Ok(password)) = (owned_text(name), owned_text(password)) else {
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn quorra_print_job_open_in(
     let Some(job) = job.as_mut() else {
         return Status::NullArgument.code();
     };
-    if bytes.is_null() || name.is_null() {
+    if name.is_null() {
         return Status::NullArgument.code();
     }
     let (Ok(Some(name)), Ok(password), Ok(worker)) =
@@ -186,7 +186,9 @@ pub unsafe extern "C" fn quorra_print_job_set_copies(job: *mut PrintJob, copies:
     Status::Ok.code()
 }
 
-/// The sides, a `QUORRA_DUPLEX_*`; `QUORRA_OUT_OF_RANGE` for another number.
+/// The sides, a `QUORRA_DUPLEX_*`; [`QUORRA_DUPLEX_INHERIT`] gives the setting back to Table 147's
+/// `/Duplex`, else the queue (0 is a side, `QUORRA_DUPLEX_SIMPLEX`, and gives nothing back; ADR
+/// 10549). `QUORRA_OUT_OF_RANGE` for another number.
 ///
 /// # Safety
 ///
@@ -196,9 +198,14 @@ pub unsafe extern "C" fn quorra_print_job_set_duplex(job: *mut PrintJob, sides: 
     let Some(job) = job.as_mut() else {
         return Status::NullArgument.code();
     };
-    match duplex(sides) {
+    let stated = if sides == QUORRA_DUPLEX_INHERIT {
+        Ok(None)
+    } else {
+        duplex(sides).map(Some)
+    };
+    match stated {
         Ok(sides) => {
-            job.set_duplex(Some(sides));
+            job.set_duplex(sides);
             Status::Ok.code()
         }
         Err(status) => status.code(),
@@ -846,14 +853,7 @@ pub unsafe extern "C" fn quorra_print_job_package(
     let Some(bytes) = job.package().filter(|_| job.stop().is_none()) else {
         return Status::NoAnswer.code();
     };
-    if let Some(needed) = needed.as_mut() {
-        *needed = bytes.len();
-    }
-    if out.is_null() || cap < bytes.len() {
-        return Status::BufferTooSmall.code();
-    }
-    core::slice::from_raw_parts_mut(out, bytes.len()).copy_from_slice(bytes);
-    Status::Ok.code()
+    copy_file_out(bytes, out, cap, needed)
 }
 
 /// The job's losses and restrictions so far, as an owned batch the caller frees with

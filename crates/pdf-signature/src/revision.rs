@@ -51,6 +51,7 @@
 
 mod allowance;
 mod claim;
+mod data;
 mod dates;
 mod declared;
 mod defaults;
@@ -2002,6 +2003,9 @@ struct Evidence<'a> {
     /// The fields of the signed revision, and those of the current one.
     fields_before: filling::Fields<'a>,
     fields_after: filling::Fields<'a>,
+    /// The data a save of a blank XFA form gave it, where that is what an update did
+    /// ([`Self::given_data`]).
+    data: OnceCell<Option<data::GivenData>>,
 }
 
 impl<'a> Evidence<'a> {
@@ -2049,6 +2053,7 @@ impl<'a> Evidence<'a> {
             allowance: Allowance::default(),
             fields_before: filling::Fields::of(signed),
             fields_after: filling::Fields::of(current),
+            data: OnceCell::new(),
         };
         if !touched.is_empty() {
             evidence.of_the_document = reach::still_reached(
@@ -2453,6 +2458,7 @@ fn classify(
         &mut claims,
     );
     part::place_the_parts(&evidence, &mut claims);
+    data::place(&evidence, &mut claims);
     extend_instantiations(&evidence, &mut claims);
     let Containers {
         set_apart,
@@ -4363,10 +4369,12 @@ struct Registered {
     dated: Option<u32>,
     /// Whether the catalog declares a developer extension more ([`declared::only_gains`]).
     declares: bool,
+    /// Whether the form's `/XFA` array gained the data of what was filled in ([`data::GivenData`]).
+    data: bool,
 }
 
 /// Which members two states of one array disagree about.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Members {
     /// Those only the current state names.
     gained: BTreeSet<ObjectId>,
@@ -4492,6 +4500,7 @@ fn registered(evidence: &Evidence<'_>, number: u32) -> Option<Registered> {
             b"SigFlags" if is_the_form => {
                 found.flags = Some(gains_a_signatures_flags((signed, was), (current, now)));
             }
+            b"XFA" if is_the_form && evidence.gives_the_form_data() => found.data = true,
             b"DSS" if is_the_catalog && now.get("DSS").is_some() => found.store = true,
             b"Metadata" if is_the_catalog && evidence.dates.metadata.is_some() => {
                 found.dated = evidence.dates.metadata;
@@ -4520,6 +4529,7 @@ fn registered(evidence: &Evidence<'_>, number: u32) -> Option<Registered> {
                             found.flags =
                                 Some(gains_a_signatures_flags((signed, was), (current, now)));
                         }
+                        b"XFA" if evidence.gives_the_form_data() => found.data = true,
                         _ => return None,
                     }
                 }
@@ -4562,6 +4572,7 @@ impl Registered {
             annotations,
             fields,
             store,
+            data,
             flags,
             dated,
             declares,
@@ -4571,6 +4582,7 @@ impl Registered {
                 .iter()
                 .all(|members| members.gained.is_empty() && members.lost.is_empty())
             && !store
+            && !data
             && dated.is_none()
             && !declares
     }
@@ -4587,6 +4599,9 @@ impl Registered {
     /// is a timestamp's field, [`Kind::Signing`] where each of the others signs, and
     /// [`Kind::Annotation`] where each of the rest, gained or lost, is an annotation.
     fn kind(&self, evidence: &Evidence<'_>, claims: &Claims) -> Option<Kind> {
+        if self.data {
+            return self.kind_beside_the_data(evidence, claims);
+        }
         if !self.fields.lost.is_empty() {
             return None;
         }
@@ -4674,7 +4689,7 @@ impl Registered {
     /// What a page did in Table 258's words where its `/Annots` alone moved: what each member it
     /// gained or lost did, if they all did one thing. Creating an annotation places it on a page.
     fn exercise(&self, claims: &Claims) -> Option<Exercise> {
-        if self.store || self.flags.is_some() || !self.fields.gained.is_empty() {
+        if self.store || self.data || self.flags.is_some() || !self.fields.gained.is_empty() {
             return None;
         }
         let all = |members: &BTreeSet<ObjectId>, did: Exercise| {
@@ -4713,8 +4728,10 @@ impl Registered {
                 .is_some_and(|kind| matches!(kind, Kind::Signing | Kind::Annotation))
                 && update(member.number).is_some_and(|other| other < own)
         };
-        self.dated
-            .is_none_or(|stream| update(stream).is_some_and(|other| other < own))
+        !self.data
+            && self
+                .dated
+                .is_none_or(|stream| update(stream).is_some_and(|other| other < own))
             && self.annotations.lost.is_empty()
             && self
                 .annotations

@@ -2448,6 +2448,10 @@ pub(super) struct Recording<'a> {
     /// Which streams whose data decodes only in part were written as the bytes decoded, where
     /// any were (ADR 3522).
     pub(super) damaged_data: Option<&'a str>,
+    /// The names, strings and numbers written within the part's bounds (`super::super::limits`).
+    pub(super) limits: Option<&'a str>,
+    /// The inks given a second name for a second definition (`super::super::inks`).
+    pub(super) inks: Option<&'a str>,
     /// What the source's header was, where it stated no version (`doc/adr/2558`).
     pub(super) header: Option<&'a str>,
     /// Which TrueType fonts had their program's `cmap` restated, where any did (`doc/adr/2520`).
@@ -2589,7 +2593,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         .edited
         .described
         .and_then(|described| described.history.as_deref());
-    let actions: [(&'a str, Option<&'a str>); 36] = [
+    let actions: [(&'a str, Option<&'a str>); 38] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
@@ -2619,6 +2623,8 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (SMOOTHING_OFF_ACTION, recording.undecodable),
         (SMOOTHING_OFF_ACTION, recording.ascii_data),
         (SMOOTHING_OFF_ACTION, recording.damaged_data),
+        (SMOOTHING_OFF_ACTION, recording.limits),
+        (SMOOTHING_OFF_ACTION, recording.inks),
         (HEADER_ACTION, recording.header),
         (CMAP_RESTATED_ACTION, recording.cmap),
         (CID_TO_GID_IDENTITY_ACTION, recording.cid_to_gid),

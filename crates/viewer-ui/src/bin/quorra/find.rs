@@ -92,7 +92,7 @@ impl App {
             parked.search = viewer_host::finding::Search::default();
         }
         self.behind_the_turn
-            .retain(|waiting| !matches!(waiting.command(), Command::Find(_)));
+            .retain(|waiting| !matches!(waiting.command(), Some(Command::Find(_))));
         self.dispatch(Command::Find(Find::Stop));
     }
 
@@ -128,7 +128,7 @@ impl App {
             None => format!("{remaining} page(s) left"),
         };
         if found.is_some() || remaining == 0 {
-            println!(
+            viewer_host::tell!(
                 "note: {}",
                 viewer_host::finding::searched(self.search.needle(), found, remaining, wrapped)
             );

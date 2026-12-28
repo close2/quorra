@@ -473,3 +473,65 @@ fn a_table_after_an_uncounted_one_keeps_its_own_numbers() {
         "the first table's rows are not numbered"
     );
 }
+
+/// How many bytes `page`'s elements say of themselves between them.
+fn stated(page: &PageStructure) -> usize {
+    page.nodes
+        .iter()
+        .chain(&page.widgets)
+        .map(|node| {
+            // A name the element does not state is its own text, which the page draws once.
+            [&node.summary, &node.short, &node.language]
+                .into_iter()
+                .flatten()
+                .chain(node.substituted.then_some(&node.name))
+                .map(String::len)
+                .fold(0, usize::saturating_add)
+        })
+        .fold(0, usize::saturating_add)
+}
+
+/// Many elements may state one string through one reference, so what a page would say is their
+/// product: a bounded number of bytes is published, and the page says it left some out.
+#[test]
+fn the_strings_many_elements_share_are_published_to_a_bound() {
+    let figures = |count: usize, entry: &str| -> Vec<String> {
+        let kids: Vec<String> = (0..count)
+            .map(|mcid| {
+                format!("<< /Type /StructElem /S /Figure /Pg 3 0 R /K {mcid} {entry} 8 0 R >>")
+            })
+            .collect();
+        vec![
+            format!(
+                "<< /Type /StructElem /S /Sect /P 6 0 R /Pg 3 0 R /K [{}] >>",
+                kids.join(" ")
+            ),
+            format!("({})", "o".repeat(1 << 16)),
+        ]
+    };
+    for entry in ["/Alt", "/E", "/Lang"] {
+        let page = answered(tagged(
+            &sequences(200),
+            false,
+            "[7 0 R]",
+            &figures(200, entry),
+        ));
+        let kept = page.nodes.iter().filter(|node| node.role == "Figure");
+        assert_eq!(kept.count(), 200, "{entry}: every element is there");
+        assert!(
+            stated(&page) <= StructureCut::STATED_TEXT,
+            "{entry}: {}",
+            stated(&page)
+        );
+        assert!(page.cut.stated_text, "{entry}: {:?}", page.cut);
+
+        let page = answered(tagged(
+            &sequences(20),
+            false,
+            "[7 0 R]",
+            &figures(20, entry),
+        ));
+        assert!(stated(&page) >= 20 << 16, "{entry}: {}", stated(&page));
+        assert!(page.cut.is_whole(), "{entry}: {:?}", page.cut);
+    }
+}

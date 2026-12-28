@@ -1,5 +1,5 @@
-//! The Windows calls a confined worker needs and the crates that start one cannot make
-//! themselves, each behind a safe function (ADR 5285).
+//! The Windows calls that crates which forbid `unsafe` need and cannot make themselves, each
+//! behind a safe function (ADR 5285): a confined worker's, and those of a document's replacement.
 //!
 //! **Why a crate of its own.** `pdf-sandbox` decodes untrusted images and is
 //! `#![forbid(unsafe_code)]`, which `CLAUDE.md`'s third principle makes a compiler fact for every
@@ -29,6 +29,8 @@
 //! - `SharedSection` and `SharedView`: a stream's ring on Windows, an unnamed section the host
 //!   makes and reads and hands the worker with the rights to map it and no other (ADR 5390).
 //!
+//! - `Guarded` and `stream_names`: what a file carries besides its bytes, for `pdf-vfs` to give to
+//!   the file it replaces a document with (ADR 10486).
 //! - [`spawn_apart`]: an ordinary program started while no worker's pipe ends are inheritable (ADR
 //!   9740).
 //!
@@ -49,11 +51,11 @@ mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    Ceilings, Job, Layers, NotStarted, SharedSection, SharedView, Started, allow_processor_time,
-    container_may_run, enables_privilege, exit, exited, in_app_container,
+    Ceilings, Guard, Guarded, Job, Layers, NotStarted, SharedSection, SharedView, Started,
+    allow_processor_time, container_may_run, enables_privilege, exit, exited, in_app_container,
     job_admits_no_other_process, job_memory_ceiling, job_processor_time, module_path,
     opens_device_context, own_processor_time, peak, process_id, processor_time, start,
-    token_is_elevated, token_is_restricted, win32k_refused,
+    stream_names, token_is_elevated, token_is_restricted, win32k_refused,
 };
 
 /// Starts `command`'s program, at a moment when it can inherit nothing of a worker's.

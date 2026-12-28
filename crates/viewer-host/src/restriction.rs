@@ -499,6 +499,43 @@ pub struct Question {
     pub choice: String,
 }
 
+/// What a question says under its first line where what it counts is listed one by one under it, since the
+/// list may begin where a person has not scrolled to.
+pub const EACH_BELOW: &str = "Every one of them is listed further down, with its page.";
+
+/// The same where the list does not hold every one of them, which its first line says
+/// ([`SOME_OF_THEM`]).
+pub const SOME_BELOW: &str =
+    "They are too many to list. As many as fit are further down, each with its page.";
+
+/// How the first line of a list begins that does not hold all of what it lists.
+pub const SOME_OF_THEM: &str = "Not all of them:";
+
+impl Question {
+    /// The same question with every one of what it counts below it, for a window that scrolls what a
+    /// document wants and so keeps the answers in sight ([`crate::printing::Held::Ask`]'s `each`). The
+    /// question itself where nothing is listed.
+    #[must_use]
+    pub fn with_each(&self, each: &str) -> Self {
+        if each.is_empty() {
+            return self.clone();
+        }
+        let (first, rest) = self
+            .reasons
+            .split_once('\n')
+            .unwrap_or((self.reasons.as_str(), ""));
+        let below = if each.starts_with(SOME_OF_THEM) {
+            SOME_BELOW
+        } else {
+            EACH_BELOW
+        };
+        Self {
+            reasons: format!("{first}\n{below}\n{rest}\n\n{each}"),
+            choice: self.choice.clone(),
+        }
+    }
+}
+
 /// What a window puts in front of a person when [`viewer_core::Event::Asking`] arrives.
 ///
 /// The notes are the document's own reason and the operation's word is in them already; what this
@@ -506,10 +543,14 @@ pub struct Question {
 /// answering does not change it. A person who wanted the question to stop being asked has
 /// [`Restrictions`]'s menu for that, and saying so here is what keeps a prompt from being read as
 /// a program that has made up its mind.
+///
+/// The notes reach a confined window through its worker's hands, so they are written as every
+/// sentence of a worker's is: escaped, on one line, and cut at one sentence's length, which leaves
+/// this program's own words and the two answers in sight below them. No act is read out of them.
 #[must_use]
 pub fn asked(operation: Operation, notes: &[String]) -> Question {
     Question {
-        reasons: notes.join("; "),
+        reasons: crate::untrusted::said(&notes.join("; "), crate::untrusted::SENTENCE_BYTES),
         choice: format!(
             "You have set this reader to ask before {operation}. \"{GO_AHEAD}\" does it this once \
              and leaves the level where it is; \"{DO_NOT}\" leaves it undone (CLAUDE.md: a \
@@ -1293,6 +1334,18 @@ mod tests {
         assert!(question.choice.contains("extracting from the document"));
         assert!(question.choice.contains("leaves the level where it is"));
         assert!(declined(Operation::Extract).contains("was not done"));
+    }
+
+    /// The notes come from a worker that may have been taken over: no character of theirs starts a
+    /// line or turns the text round, and none pushes the two answers off the screen.
+    #[test]
+    fn a_question_s_reasons_are_escaped_and_bounded() {
+        let question = asked(
+            Operation::Print,
+            &["a\u{202e}b\nc".to_owned(), "x".repeat(100_000)],
+        );
+        assert!(question.reasons.starts_with(r"a\u{202e}b\nc; x"));
+        assert!(question.reasons.len() <= crate::untrusted::SENTENCE_BYTES);
     }
 
     /// RFC 0008 section 6.3's four levels sit under the machine's acts, `off` ticked by default,

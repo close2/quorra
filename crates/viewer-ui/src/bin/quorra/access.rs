@@ -7,6 +7,7 @@
 
 use viewer_accessibility::Act;
 use viewer_core::{Answer, Command, PointerAction, Query};
+use viewer_host::card_keys::Card;
 
 use crate::app::App;
 use crate::trace::Topic;
@@ -75,6 +76,9 @@ impl App {
             self.attended = true;
             self.place_window();
         }
+        if self.attend_to_the_card(attended) {
+            return;
+        }
         let Some((width, height, _)) = self.window() else {
             return;
         };
@@ -90,6 +94,52 @@ impl App {
         }
         self.spoken = Some(showing);
         self.speak();
+    }
+
+    /// Says the card that is up in place of the page, and the page again once it is gone (ADR 10705).
+    /// Answers whether a card is up.
+    ///
+    /// Compared as the page is, so that a frame that changes nothing on the card says nothing: what does
+    /// change it is a key, and each key draws a frame.
+    pub(crate) fn attend_to_the_card(&mut self, attended: bool) -> bool {
+        let asked = self.card_aloud();
+        if !attended || asked == self.card_spoken {
+            return asked.is_some();
+        }
+        self.card_spoken = asked;
+        if let Some(asked) = &self.card_spoken {
+            let window = self.window_named();
+            if let Some(bridge) = self.accessibility.as_mut() {
+                bridge.ask(&window, asked);
+            }
+            self.trace.say(
+                Topic::Access,
+                format_args!("accessibility: a card of {} part(s)", asked.parts.len()),
+            );
+            return true;
+        }
+        // Said even where no document is open, since the card would stand in the tree otherwise.
+        self.spoken = None;
+        self.speak();
+        false
+    }
+
+    /// The card that is up, as it is read out: the one that has the keys. The archive card is not said yet.
+    fn card_aloud(&self) -> Option<viewer_accessibility::Asked> {
+        match self.card_up()? {
+            Card::Question => self.question.aloud(),
+            Card::Password => self.password.aloud(),
+            Card::Print(_) => self
+                .print_panel
+                .as_ref()
+                .map(viewer_ui::chrome::panel_aloud),
+            Card::Archive => None,
+        }
+    }
+
+    /// What the window is called.
+    fn window_named(&self) -> String {
+        format!("{} — {}", self.named(), self.caption)
     }
 
     /// Carries out whatever an assistive technology has asked for since this was last called.
@@ -116,10 +166,11 @@ impl App {
         let asked = bridge.requested();
         for one in asked {
             let Some(means) = one.means else {
-                println!(
+                viewer_host::tell!(
                     "note: an assistive technology asked for {:?} on node {:?}, which this host \
                      does not carry out",
-                    one.action, one.node
+                    one.action,
+                    one.node
                 );
                 continue;
             };
@@ -287,7 +338,7 @@ impl App {
             return;
         }
         let document = self.named();
-        let window = format!("{document} — {}", self.caption);
+        let window = self.window_named();
         #[expect(
             clippy::cast_precision_loss,
             reason = "a viewport in device pixels; f32 is exact to 2^24 and no display is"

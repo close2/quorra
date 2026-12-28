@@ -24,8 +24,8 @@ use pdf_model::view::{Resumed, ScriptEdit, ScriptEvent, ScriptResult, ScriptRunn
 use viewer_core::{
     AlertButton, AlertButtons, AlertIcon, Answer, Answered, Command, Committing, DocumentId, Edit,
     Entered, Event, PageTarget, PointerAction, Printing, Purpose, Query, RestrictionLevel,
-    RestrictionPolicy, RestrictionScope, ScriptAnswer, ScriptAsks, ScriptQuestion, ScriptRunners,
-    Scripting, Sheet, Viewer,
+    RestrictionPolicy, RestrictionScope, SaveNumber, ScriptAnswer, ScriptAsks, ScriptQuestion,
+    ScriptRunners, Scripting, Sheet, Viewer,
 };
 
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -89,6 +89,8 @@ fn written(bodies: &[&str]) -> Vec<u8> {
 struct Watched {
     viewer: Viewer,
     mark: bool,
+    /// The last save handed over.
+    save: SaveNumber,
 }
 
 impl Watched {
@@ -104,6 +106,7 @@ impl Watched {
         let mut watched = Self {
             viewer: Viewer::new(400, 400, 1.0),
             mark: false,
+            save: SaveNumber::new(0),
         };
         watched.send(Command::Scripts(scripting));
         watched.send(Command::Open {
@@ -173,20 +176,27 @@ impl Watched {
         )
     }
 
-    /// A save whose bytes the host is handed.
-    fn save(&mut self) {
+    /// A save whose bytes the host is handed, by its number.
+    fn save(&mut self) -> SaveNumber {
         let events = self.send(Command::Save);
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, Event::Saved { .. })),
-            "{events:?}"
-        );
+        self.save = events
+            .iter()
+            .find_map(Event::save)
+            .unwrap_or_else(|| panic!("the save is handed over: {events:?}"));
+        self.save
     }
 
-    /// The host's word that those bytes are on disk.
+    /// The host's word that the bytes of the last save are on disk.
     fn written(&mut self) {
-        self.send(Command::Written { document: DOCUMENT });
+        self.is_on_disk(self.save);
+    }
+
+    /// The host's word that the bytes of `save` are.
+    fn is_on_disk(&mut self, save: SaveNumber) {
+        self.send(Command::Written {
+            document: DOCUMENT,
+            save,
+        });
     }
 
     fn import(&mut self, fdf: &str) {
@@ -349,6 +359,91 @@ fn a_save_the_host_could_not_write_leaves_the_mark() {
     open.is(false, "the second save is on disk");
     open.written();
     open.is(false, "a second word about one save says nothing new");
+}
+
+/// Two saves on their way at once, and every way the host's words about them can come: the mark is
+/// off only where the newest file on disk holds what the document does (ADR 10548).
+#[test]
+fn each_of_two_saves_in_flight_answers_for_its_own_work() {
+    let two = || {
+        let mut open = Watched::open();
+        open.fill("name", "first");
+        let first = open.save();
+        open.fill("name", "second");
+        let second = open.save();
+        assert_ne!(first, second);
+        open.is(true, "neither is on disk");
+        (open, first, second)
+    };
+
+    let (mut open, first, second) = two();
+    open.is_on_disk(first);
+    open.is(true, "the second is not on disk, and its write may fail");
+    open.is_on_disk(second);
+    open.is(false, "both are");
+
+    let (mut open, first, second) = two();
+    open.is_on_disk(second);
+    open.is(false, "the first failed, and the second holds its work too");
+    open.is_on_disk(first);
+    open.is(false, "a late word about the older file takes nothing back");
+
+    let (mut open, first, second) = two();
+    open.fill("name", "third");
+    open.is_on_disk(first);
+    open.is_on_disk(second);
+    open.is(true, "an edit since both");
+
+    let (mut open, first, _) = two();
+    open.is_on_disk(first);
+    open.send(Command::Undo);
+    open.is(false, "back at what the first holds");
+}
+
+/// A number no save of this document waits under changes nothing: one made up, one from before the
+/// document was closed and another opened under its name, and one of another viewer's.
+#[test]
+fn a_number_of_no_save_that_waits_clears_no_mark() {
+    let mut open = Watched::open();
+    open.fill("name", "first");
+    let before = open.save();
+    for made_up in [0, before.get().wrapping_add(1), u64::MAX] {
+        open.is_on_disk(SaveNumber::new(made_up));
+        open.is(true, "no save has that number");
+    }
+    open.send(Command::Close(DOCUMENT));
+    open.mark = false;
+    open.send(Command::Open {
+        id: DOCUMENT,
+        bytes: form("", "", "/S /ResetForm").into(),
+        password: None,
+        fragment: None,
+    });
+    open.fill("name", "first");
+    open.is_on_disk(before);
+    open.is(true, "that save was of the document that stood here before");
+
+    let mut other = Watched::open();
+    other.fill("name", "first");
+    let theirs = other.save();
+    open.save();
+    open.is_on_disk(theirs);
+    open.is(true, "that save was another viewer's");
+    open.written();
+    open.is(false, "this one's own");
+}
+
+/// The host's word that everything is on disk is newer than any save it has not spoken of.
+#[test]
+fn a_save_from_before_everything_was_on_disk_takes_nothing_back() {
+    let mut open = Watched::open();
+    open.fill("name", "first");
+    let before = open.save();
+    open.fill("name", "second");
+    open.send(Command::OnDisk { document: DOCUMENT });
+    open.is(false, "the host says so");
+    open.is_on_disk(before);
+    open.is(false, "the older file is not the newest");
 }
 
 /// A field typed into, committed and abandoned: the mark is about the value a save would write,

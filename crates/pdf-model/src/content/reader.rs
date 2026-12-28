@@ -260,8 +260,9 @@ impl NestedContent {
     /// share a first byte only where the file places both at the same bytes, which makes them
     /// one stream's content (ADR 4593). That makes the address an identity for the lifetime of the
     /// document without a reference being threaded through the five callers, each of which
-    /// reached its stream by a different path. Only the interpreter's nesting bound asks it,
-    /// and only for its sentence (ADR 1411).
+    /// reached its stream by a different path. The interpreter asks it whether a stream is inside
+    /// itself, to cut the chain where it closes (ADR 10506) and for the sentence of its nesting
+    /// bound (ADR 1411).
     #[must_use]
     pub fn identity(&self) -> Option<usize> {
         self.identity

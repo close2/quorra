@@ -14,7 +14,8 @@
 //! file, and serves them again without asking. RFC 0003 section 5.4 makes a generation served
 //! after the document changed a wrong answer given silently, so the binary watches the document's
 //! generation, as the FUSE face's invalidation thread does, and has Windows forget every name it
-//! was told when the generation moves.
+//! was told when the generation moves ([`Projected::catch_up`]). A name Windows would not forget,
+//! because a program has the file open, is said once and asked for again until it goes (ADR 10483).
 //!
 //! # A file's size is generated when it is opened, and not to list its folder
 //!
@@ -54,6 +55,13 @@
 //! replacement the core refuses only at its close is discarded from the folder at once, so the
 //! name reads the document's page again rather than the file it did not take (ADR 6829).
 //!
+//! **A file is closed as often as it is opened, and every close that wrote is answered.** The file a
+//! copy or a replacement left in the folder is a full file until the next
+//! [`Projected::catch_up`] discards it, and Windows asks nothing before a second write into it. So
+//! the write it was stays with it ([`pdf_vfs::Vfs::rest`]), and a second close replaces what the
+//! first one put into the document, or is refused in a sentence. A close of a file the face knows
+//! nothing of is a sentence too (ADR 10482).
+//!
 //! Every other operation Windows asks about is refused before it happens, with a sentence: a
 //! rename or a link by RFC 0003 section 5.3, and a write into any projected file but a page and
 //! the information dictionary — an embedded file's name among them, which no verb replaces.
@@ -61,8 +69,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{Mutex, PoisonError};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use pdf_vfs::generation::Generation;
 use pdf_vfs::layout::{Kind, Write};
@@ -79,20 +87,72 @@ pub type Sink = Box<dyn Fn(&str) + Send + Sync>;
 pub struct Projected {
     vfs: Vfs,
     sink: Sink,
-    /// Every name Windows was told about, in the core's form (`/pages/0001.pdf`).
-    told: Mutex<BTreeSet<String>>,
+    /// Every name Windows was told about, in the core's form (`/pages/0001.pdf`), with the
+    /// document's key when it was asked, which is the oldest the answer can be.
+    told: Mutex<BTreeMap<String, Option<Generation>>>,
+    /// The names whose answers are out of date and that Windows still holds, each with whether
+    /// that has been said.
+    owed: Mutex<BTreeMap<String, bool>>,
     /// The last file opened under each name, which the reads after a placeholder are served
     /// from while its generation is the document's and no listing has renumbered the names.
     open: Mutex<HashMap<String, Handle>>,
     /// Files a person made in the root, in the projection's form: Windows reports a new file
     /// after creating it, so it cannot be refused, and [`Projected::clear`] removes it.
     created: Mutex<BTreeSet<String>>,
-    /// Files a person copied in whose bytes the document has taken, in the projection's form,
-    /// which [`Projected::forget_all`] discards from the root.
-    committed: Mutex<BTreeSet<String>>,
+    /// Files in the root that hold what a program wrote and whose names are the document's to
+    /// answer, in the projection's form, which [`Projected::forget_all`] discards from the root.
+    written: Mutex<HashMap<String, Written>>,
+    /// Held over the whole of one close, so that two programs closing one file are answered one
+    /// after the other and the second finds what the first filed.
+    closing: Mutex<()>,
     /// Projected files a program was allowed to write into, in the projection's form, each with
     /// the replacement the core staged when Windows asked, which their close writes.
     replacing: Mutex<HashMap<String, StagedId>>,
+}
+
+/// A file that is still in the root after its close, though its name is the document's.
+#[derive(Debug, Clone, Copy)]
+struct Written {
+    /// The write it was, which another close of the file goes on with ([`Vfs::rest`]).
+    id: StagedId,
+    /// Whether the document took what a close brought, so that a later close is a second write.
+    taken: bool,
+    /// Which close this was, so that a discard that ended while another close was answered does
+    /// not strike the newer one out.
+    close: u64,
+    /// Whether another close of it is being answered now, whose bytes are still in the file.
+    filling: bool,
+    /// Whether it has been said that Windows would not let the file go.
+    said: bool,
+}
+
+/// What Windows holds and can be told to let go of: the running [`Projection`].
+///
+/// A trait so that a Windows that refuses can be stood in for on every platform.
+pub trait Placeholders {
+    /// [`Projection::forget`].
+    ///
+    /// # Errors
+    ///
+    /// As there.
+    fn forget(&self, path: &str) -> Result<(), ProjectionError>;
+
+    /// [`Projection::discard`].
+    ///
+    /// # Errors
+    ///
+    /// As there.
+    fn discard(&self, path: &str) -> Result<(), ProjectionError>;
+}
+
+impl Placeholders for Projection {
+    fn forget(&self, path: &str) -> Result<(), ProjectionError> {
+        Projection::forget(self, path)
+    }
+
+    fn discard(&self, path: &str) -> Result<(), ProjectionError> {
+        Projection::discard(self, path)
+    }
 }
 
 impl std::fmt::Debug for Projected {
@@ -116,10 +176,12 @@ impl Projected {
             sink: Box::new(move |line: &str| {
                 sink(&untrusted::said(line, untrusted::SENTENCE_BYTES));
             }),
-            told: Mutex::new(BTreeSet::new()),
+            told: Mutex::new(BTreeMap::new()),
+            owed: Mutex::new(BTreeMap::new()),
             open: Mutex::new(HashMap::new()),
             created: Mutex::new(BTreeSet::new()),
-            committed: Mutex::new(BTreeSet::new()),
+            written: Mutex::new(HashMap::new()),
+            closing: Mutex::new(()),
             replacing: Mutex::new(HashMap::new()),
         }
     }
@@ -130,14 +192,43 @@ impl Projected {
         &self.vfs
     }
 
-    /// The document's generation, or `None` where it cannot be read.
+    /// The document's generation as its file states it now, or `None` where it cannot be read.
+    ///
+    /// Asked of the file alone, so that it is answered while a question to the worker or a commit
+    /// is under way ([`Vfs::key`]).
     #[must_use]
     pub fn generation(&self) -> Option<Generation> {
-        self.vfs.generation().ok()
+        self.vfs.key().ok()
     }
 
-    /// Has `projection` forget every name it was told about, the deepest first, and forgets the
-    /// open files: what the next question asks is answered from the document as it is now.
+    /// Has Windows let go of every answer that is not the document's any more, and of every file
+    /// whose bytes a close has brought: what a watcher calls each time it looks.
+    ///
+    /// **Nothing is marked as done before it is.** A name is owed from the moment the document
+    /// has moved past the answer Windows holds until Windows has let it go, however many calls
+    /// that takes, and the first refusal of each is said (review 3208's B12).
+    pub fn catch_up(&self, windows: &dyn Placeholders) {
+        let now = self.generation();
+        let told = std::mem::take(&mut *lock(&self.told));
+        let (current, stale): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            told.into_iter().partition(|(_, asked)| *asked == now);
+        {
+            // What was told while the two were sorted stays as it was told.
+            let mut told = lock(&self.told);
+            for (name, asked) in current {
+                told.entry(name).or_insert(asked);
+            }
+        }
+        if !stale.is_empty() {
+            lock(&self.open).retain(|_, handle| Some(handle.generation()) == now);
+        }
+        self.owe(stale.into_keys());
+        // Every refusal is said where it is met.
+        drop(self.let_go(windows));
+    }
+
+    /// Has Windows forget every name it was told about, the deepest first, and forgets the open
+    /// files: what the next question asks is answered from the document as it is now.
     ///
     /// A file a person copied in whose bytes the document took is discarded first, since its name
     /// is now the core's to answer; a directory holding a file a person made is kept, and so is
@@ -145,33 +236,95 @@ impl Projected {
     ///
     /// # Errors
     ///
-    /// The first name Windows refused to forget; the rest are still tried.
-    pub fn forget_all(&self, projection: &Projection) -> Result<(), ProjectionError> {
-        let committed = std::mem::take(
-            &mut *self
-                .committed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        let told = std::mem::take(&mut *self.told.lock().unwrap_or_else(PoisonError::into_inner));
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+    /// The first name Windows refused to forget; the rest are still tried, and each that was
+    /// refused is tried again by the next call.
+    pub fn forget_all(&self, windows: &dyn Placeholders) -> Result<(), ProjectionError> {
+        let told = std::mem::take(&mut *lock(&self.told));
+        lock(&self.open).clear();
+        self.owe(told.into_keys());
+        self.let_go(windows)
+    }
+
+    /// Notes that Windows is to forget `names`.
+    fn owe(&self, names: impl Iterator<Item = String>) {
+        let mut owed = lock(&self.owed);
+        for name in names {
+            owed.entry(name).or_insert(false);
+        }
+    }
+
+    /// Asks Windows to let go of everything owed, and keeps what it refuses.
+    ///
+    /// No lock is held across a call to Windows, which waits for its own threads and they for
+    /// this face's answers.
+    fn let_go(&self, windows: &dyn Placeholders) -> Result<(), ProjectionError> {
         let mut first = None;
-        for name in committed {
-            if let Err(error) = projection.discard(&name) {
-                first.get_or_insert(error);
+        let written: Vec<(String, u64)> = lock(&self.written)
+            .iter()
+            .filter(|(_, written)| !written.filling)
+            .map(|(name, written)| (name.clone(), written.close))
+            .collect();
+        for (name, close) in written {
+            // Struck out after the file is gone and not before: a program that has it open closes
+            // it whenever it likes, and that close is answered by what is noted here.
+            let discarded = windows.discard(&name);
+            let mut noted = lock(&self.written);
+            let Some(found) = noted
+                .get_mut(&name)
+                .filter(|found| found.close == close && !found.filling)
+            else {
+                continue;
+            };
+            match discarded {
+                Ok(()) => {
+                    let id = found.id;
+                    noted.remove(&name);
+                    drop(noted);
+                    // Nothing is in flight under it, so there is nothing to say.
+                    drop(self.vfs.release(id));
+                }
+                Err(error) => {
+                    let unsaid = !std::mem::replace(&mut found.said, true);
+                    drop(noted);
+                    if unsaid {
+                        self.not_let_go(&core_path(&name), &error);
+                    }
+                    first.get_or_insert(error);
+                }
             }
         }
-        let mut names: Vec<String> = told.into_iter().collect();
-        names.sort_by_key(|name| std::cmp::Reverse(name.matches('/').count()));
-        for name in names {
-            if let Err(error) = projection.forget(&windows_path(&name)) {
+        let mut names: Vec<(String, bool)> =
+            std::mem::take(&mut *lock(&self.owed)).into_iter().collect();
+        names.sort_by_key(|(name, _)| std::cmp::Reverse(name.matches('/').count()));
+        // A folder that still holds a refused name cannot go before it, and Windows calls such a
+        // folder kept rather than refused.
+        let mut held: BTreeSet<String> = BTreeSet::new();
+        for (name, said) in names {
+            if held.contains(&name) {
+                lock(&self.owed).insert(name.clone(), true);
+            }
+            if let Err(error) = windows.forget(&windows_path(&name)) {
+                if !said {
+                    self.not_let_go(&name, &error);
+                }
+                held.extend(
+                    name.match_indices('/')
+                        .filter_map(|(at, _)| name.get(..at))
+                        .map(str::to_owned),
+                );
+                lock(&self.owed).insert(name, true);
                 first.get_or_insert(error);
             }
         }
         first.map_or(Ok(()), Err)
+    }
+
+    /// Says that Windows keeps an answer the document has moved past.
+    fn not_let_go(&self, path: &str, error: &ProjectionError) {
+        (self.sink)(&format!(
+            "{path}: Windows still holds this file as it was before the document changed, and \
+             would not let it go — {error}; it is asked again until it does"
+        ));
     }
 
     /// Empties the projection under `root` while it runs: the files a person made, then every
@@ -185,20 +338,14 @@ impl Projected {
     pub fn clear(
         &self,
         root: &std::path::Path,
-        projection: &Projection,
+        windows: &dyn Placeholders,
     ) -> Result<(), ProjectionError> {
         // A write allowed and never closed stages nothing further: its replacement is released.
-        let replacing = std::mem::take(
-            &mut *self
-                .replacing
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        let replacing = std::mem::take(&mut *lock(&self.replacing));
         for id in replacing.into_values() {
             drop(self.vfs.release(id));
         }
-        let created =
-            std::mem::take(&mut *self.created.lock().unwrap_or_else(PoisonError::into_inner));
+        let created = std::mem::take(&mut *lock(&self.created));
         for name in created {
             // This process's own delete: Windows asks the provider nothing about it.
             match std::fs::remove_file(root.join(&name)) {
@@ -212,7 +359,12 @@ impl Projected {
                 }
             }
         }
-        self.forget_all(projection)
+        let let_go = self.forget_all(windows);
+        // A file that would not go is the root's now; the write it was is nobody's.
+        for (_, written) in std::mem::take(&mut *lock(&self.written)) {
+            drop(self.vfs.release(written.id));
+        }
+        let_go
     }
 
     /// The core's path for a projection's, resolving each name without regard to case.
@@ -257,10 +409,7 @@ impl Projected {
     /// The open file at the core's `path`, of the document's current generation.
     fn handle(&self, path: &str) -> Result<Handle, Refusal> {
         let now = self.generation();
-        if let Some(handle) = self
-            .open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        if let Some(handle) = lock(&self.open)
             .get(path)
             .filter(|handle| Some(handle.generation()) == now)
         {
@@ -270,20 +419,15 @@ impl Projected {
             .vfs
             .open(path)
             .map_err(|error| self.refusal(path, &error))?;
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path.to_owned(), handle.clone());
+        lock(&self.open).insert(path.to_owned(), handle.clone());
         Ok(handle)
     }
 
-    /// Notes that Windows was told about the core's `path`.
-    fn told(&self, path: &str) {
+    /// Notes that Windows was told about the core's `path`, in an answer asked for when the
+    /// document's key was `asked`.
+    fn told(&self, path: &str, asked: Option<Generation>) {
         if path != "/" {
-            self.told
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(path.to_owned());
+            lock(&self.told).insert(path.to_owned(), asked);
         }
     }
 
@@ -300,6 +444,9 @@ impl Projected {
 
 impl Provider for Projected {
     fn list(&self, path: &str, listing: Listing) -> Result<Vec<Entry>, Refusal> {
+        // Read before the answer is made, so that a document that changes while it is made leaves
+        // an answer that is known to be old.
+        let asked = self.generation();
         let directory = self.resolve(path)?;
         let listed = match listing {
             // A listing of `pages/` renumbers its names without moving the generation (A1404),
@@ -307,10 +454,7 @@ impl Provider for Projected {
             // next is opened again.
             Listing::Whole => {
                 let listed = self.vfs.list(&directory);
-                self.open
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clear();
+                lock(&self.open).clear();
                 listed
             }
             // A lookup of one name is not a listing anybody saw, and renumbers nothing.
@@ -320,7 +464,7 @@ impl Provider for Projected {
         listed
             .into_iter()
             .map(|entry| {
-                self.told(&join(&directory, &entry.name));
+                self.told(&join(&directory, &entry.name), asked);
                 Ok(Entry {
                     directory: entry.kind == Kind::Directory,
                     name: entry.name,
@@ -331,10 +475,11 @@ impl Provider for Projected {
     }
 
     fn entry(&self, path: &str) -> Result<Entry, Refusal> {
+        let asked = self.generation();
         let resolved = self.resolve(path)?;
         let name = resolved.rsplit('/').next().unwrap_or_default().to_owned();
         let entry = self.entry_at(&resolved, &name)?;
-        self.told(&resolved);
+        self.told(&resolved, asked);
         Ok(entry)
     }
 
@@ -376,10 +521,26 @@ impl Provider for Projected {
     }
 
     fn written(&self, path: &str, file: &std::path::Path) -> Result<(), Unwritten> {
+        let _one_at_a_time = lock(&self.closing);
         if let Some((name, id)) = self.take_replacing(path) {
-            return self.replaced(&name, id, file).map_err(Unwritten::Discarded);
+            return self
+                .filled(&name, id, file, Fate::Discarded)
+                .map_err(Unwritten::Discarded);
         }
-        self.copied(path, file).map_err(Unwritten::Kept)
+        if let Some((name, written)) = self.written_as(path) {
+            if let Some(noted) = lock(&self.written).get_mut(&name) {
+                noted.filling = true;
+            }
+            let fate = if written.taken {
+                Fate::Superseded
+            } else {
+                Fate::Discarded
+            };
+            return self
+                .filled(&name, written.id, file, fate)
+                .map_err(Unwritten::Discarded);
+        }
+        self.copied(path, file)
     }
 }
 
@@ -387,33 +548,62 @@ impl Projected {
     /// The close of a file a person made: its bytes copied into the document, and the name then
     /// the core's to answer once [`Projected::forget_all`] discards the file. A refusal leaves it
     /// the person's, removed by [`Projected::clear`].
-    fn copied(&self, path: &str, file: &std::path::Path) -> Result<(), Refusal> {
-        let made = self
-            .created
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .find(|name| windows_projection::same_name(name, path))
-            .cloned();
-        // A projected file is written in only where its first write was allowed above, and a
-        // file neither made nor allowed was never open for writing.
-        let Some(name) = made else {
-            return Ok(());
+    fn copied(&self, path: &str, file: &std::path::Path) -> Result<(), Unwritten> {
+        let Some(name) = self.made_as(path) else {
+            return Err(self.unasked(path));
         };
         let core = core_path(&name);
-        let committed = self.copy_in(&core, file)?;
+        let id = self
+            .vfs
+            .create(&core)
+            .map_err(|error| Unwritten::Kept(self.refused_copy(&core, &error, Fate::Kept)))?;
+        let committed = match self.write_staged(id, &core, file, Fate::Kept) {
+            Ok(committed) => committed,
+            Err(refusal) => {
+                // The refusal has already said why nothing was committed.
+                drop(self.vfs.release(id));
+                return Err(Unwritten::Kept(refusal));
+            }
+        };
+        lock(&self.created).remove(&name);
+        self.keep(name, id, true);
         for warning in &committed.warnings {
             (self.sink)(&format!("{core}: {warning}"));
         }
-        self.created
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&name);
-        self.committed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(name);
         Ok(())
+    }
+
+    /// The spelling under which a person made the file at the projection's `path`, if one did.
+    fn made_as(&self, path: &str) -> Option<String> {
+        lock(&self.created)
+            .iter()
+            .find(|name| windows_projection::same_name(name, path))
+            .cloned()
+    }
+
+    /// The close of a file this face was never asked about: written into, and nothing here knows
+    /// what it was to become. It is a sentence rather than an `Ok`, because the bytes have reached
+    /// nobody. Where the document has the name the file goes, so that it is not read as the
+    /// document's; where it has none the file is the person's.
+    fn unasked(&self, path: &str) -> Unwritten {
+        let core = core_path(path);
+        let held = self.vfs.stat(&core).is_ok();
+        let after = if held {
+            Fate::Discarded
+        } else {
+            lock(&self.created).insert(path.to_owned());
+            Fate::Kept
+        };
+        (self.sink)(&format!(
+            "{core}: what was written was not written into the document — no write of this name \
+             was asked for, or its file had been let go; {}",
+            after.sentence()
+        ));
+        if held {
+            Unwritten::Discarded(Refusal::Failed)
+        } else {
+            Unwritten::Kept(Refusal::Failed)
+        }
     }
 }
 
@@ -424,13 +614,8 @@ impl Projected {
         {
             // A file a person made is not the document's, and deleting it changes nothing the
             // core serves.
-            let mut created = self.created.lock().unwrap_or_else(PoisonError::into_inner);
-            let made = created
-                .iter()
-                .find(|name| windows_projection::same_name(name, path))
-                .cloned();
-            if let Some(name) = made {
-                created.remove(&name);
+            if let Some(name) = self.made_as(path) {
+                lock(&self.created).remove(&name);
                 return Ok(());
             }
         }
@@ -455,6 +640,9 @@ impl Projected {
         for warning in &committed.warnings {
             (self.sink)(&format!("{resolved}: {warning}"));
         }
+        // The file goes with the delete. Were it still noted as one to discard, a file made under
+        // the name before the next look would be discarded in its place.
+        self.let_go_of_written(path);
         Ok(())
     }
 
@@ -462,10 +650,8 @@ impl Projected {
     /// [`Vfs::create`] so that a name it would refuse is refused now, in its words, rather than
     /// after the bytes are written.
     fn create(&self, path: &str) {
-        self.created
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path.to_owned());
+        self.let_go_of_written(path);
+        lock(&self.created).insert(path.to_owned());
         let core = core_path(path);
         match self.vfs.create(&core) {
             // Released unwritten: the write the close brings is staged again then, against the
@@ -509,11 +695,9 @@ impl Projected {
             .vfs
             .create_replacing(&resolved)
             .map_err(|error| self.refused_write(&resolved, &error))?;
-        let earlier = self
-            .replacing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path.to_owned(), id);
+        // Windows asks this of a placeholder alone, so the file an earlier close left is gone.
+        self.let_go_of_written(path);
+        let earlier = lock(&self.replacing).insert(path.to_owned(), id);
         // Windows asks once per placeholder; a second question for one spelling replaces the
         // first, whose staging nothing will write.
         if let Some(earlier) = earlier {
@@ -531,10 +715,7 @@ impl Projected {
 
     /// The staged replacement for the projection's `path`, under the spelling it was asked in.
     fn take_replacing(&self, path: &str) -> Option<(String, StagedId)> {
-        let mut replacing = self
-            .replacing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut replacing = lock(&self.replacing);
         let name = replacing
             .keys()
             .find(|name| windows_projection::same_name(name, path))
@@ -542,40 +723,72 @@ impl Projected {
         replacing.remove(&name).map(|id| (name, id))
     }
 
-    /// The close of a projected file whose write was allowed: its bytes into the replacement
-    /// staged for it, committed, and the file discarded by the next [`Projected::forget_all`].
+    /// What is noted of the file an earlier close left under the projection's `path`, and the
+    /// spelling it is noted in.
+    fn written_as(&self, path: &str) -> Option<(String, Written)> {
+        lock(&self.written)
+            .iter()
+            .find(|(name, _)| windows_projection::same_name(name, path))
+            .map(|(name, written)| (name.clone(), *written))
+    }
+
+    /// Strikes out what an earlier close left under the projection's `path`: the file is gone, and
+    /// the name belongs to whatever comes next.
+    fn let_go_of_written(&self, path: &str) {
+        if let Some((name, written)) = self.written_as(path) {
+            lock(&self.written).remove(&name);
+            // Nothing is in flight under it, so there is nothing to say.
+            drop(self.vfs.release(written.id));
+        }
+    }
+
+    /// Notes that the file at the projection's `name` holds what a close brought, as the write
+    /// `id`, until Windows has let it go.
+    fn keep(&self, name: String, id: StagedId, taken: bool) {
+        // The token is this face's own and is released nowhere before it is struck out.
+        if self.vfs.rest(id).is_ok() {
+            let mut written = lock(&self.written);
+            let close = written
+                .get(&name)
+                .map_or(0, |earlier| earlier.close.saturating_add(1));
+            written.insert(
+                name,
+                Written {
+                    id,
+                    taken,
+                    close,
+                    filling: false,
+                    said: false,
+                },
+            );
+        }
+    }
+
+    /// The close of a file whose name is the document's: a projected file whose write was allowed,
+    /// or one an earlier close brought the bytes of. Its bytes go into the write `id`, which is
+    /// committed, and the file is discarded by the next [`Projected::forget_all`].
     ///
     /// A refusal is discarded at once by the projection, whose caller this answer reaches as
-    /// [`Unwritten::Discarded`]: the name held the document's page before the write, and a file
-    /// the document did not take would otherwise be served in that page's place until the
-    /// projection stops. The core's sentence is in the log, and the bytes are still wherever the
-    /// person copied them from (ADR 6829).
-    fn replaced(&self, name: &str, id: StagedId, file: &std::path::Path) -> Result<(), Refusal> {
+    /// [`Unwritten::Discarded`]: the name holds the document's page, and a file the document did
+    /// not take would otherwise be served in that page's place until the projection stops. The
+    /// core's sentence is in the log, and the bytes are still wherever the person copied them from
+    /// (ADR 6829). It is noted all the same, so that a discard Windows refuses is asked for again,
+    /// and so that a program that has the file open still can close it with better bytes.
+    fn filled(
+        &self,
+        name: &str,
+        id: StagedId,
+        file: &std::path::Path,
+        fate: Fate,
+    ) -> Result<(), Refusal> {
         let core = core_path(name);
-        let committed = self.write_staged(id, &core, file, Fate::Discarded);
-        drop(self.vfs.release(id));
-        let committed = committed?;
-        self.committed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(name.to_owned());
-        for warning in &committed.warnings {
+        let committed = self.write_staged(id, &core, file, fate);
+        let taken = committed.is_ok() || matches!(fate, Fate::Superseded);
+        self.keep(name.to_owned(), id, taken);
+        for warning in &committed?.warnings {
             (self.sink)(&format!("{core}: {warning}"));
         }
         Ok(())
-    }
-
-    /// The bytes of the file at `file`, written to the core's `path` as one transaction: the
-    /// FUSE face's `create`, `write`, `flush` and `release`, in that order.
-    fn copy_in(&self, path: &str, file: &std::path::Path) -> Result<Committed, Refusal> {
-        let id = self
-            .vfs
-            .create(path)
-            .map_err(|error| self.refused_copy(path, &error, Fate::Kept))?;
-        let committed = self.write_staged(id, path, file, Fate::Kept);
-        // `None` is the ordinary case, a commit; a refusal above has already said why.
-        drop(self.vfs.release(id));
-        committed
     }
 
     /// The bytes of the file at `file` into the staged write `id` for the core's `path`, then
@@ -609,6 +822,10 @@ impl Projected {
     ) -> Result<Committed, Refusal> {
         use std::io::Read as _;
 
+        // The file is what the name is to hold, all of it: an empty one is a write too.
+        self.vfs
+            .truncate(id, 0)
+            .map_err(|error| self.refused_copy(path, &error, fate))?;
         let mut chunk = vec![0_u8; COPY_CHUNK];
         let mut offset = 0_u64;
         loop {
@@ -636,18 +853,9 @@ impl Projected {
     /// The refusal a core error is for a copy, whose sentence is always logged: nobody else will
     /// ever see it, because Windows reported the copy after it was made.
     fn refused_copy(&self, path: &str, error: &VfsError, fate: Fate) -> Refusal {
-        let after = match fate {
-            Fate::Kept => {
-                "the file is in the projection's folder only, and is removed when the projection \
-                 stops"
-            }
-            Fate::Discarded => {
-                "the file is removed from the projection's folder, and the name reads what the \
-                 document holds"
-            }
-        };
         (self.sink)(&format!(
-            "{path}: the copy was not written into the document — {error}; {after}"
+            "{path}: the copy was not written into the document — {error}; {}",
+            fate.sentence()
         ));
         refusal_for(error.errno())
     }
@@ -660,6 +868,34 @@ enum Fate {
     Kept,
     /// A write into a projected file: removed at once, so the name is the document's again.
     Discarded,
+    /// The same, of a file whose earlier write the document did take.
+    Superseded,
+}
+
+impl Fate {
+    /// The end of the refusal's sentence.
+    fn sentence(self) -> &'static str {
+        match self {
+            Self::Kept => {
+                "the file is in the projection's folder only, and is removed when the projection \
+                 stops"
+            }
+            Self::Discarded => {
+                "the file is removed from the projection's folder, and the name reads what the \
+                 document holds"
+            }
+            Self::Superseded => {
+                "the document holds what an earlier write of this file brought, the file is removed \
+                 from the projection's folder, and the name reads what the document holds"
+            }
+        }
+    }
+}
+
+/// `mutex`'s value, whatever a panic elsewhere left of the lock: every value here is whole between
+/// two statements.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What Windows is told for a core refusal's number.

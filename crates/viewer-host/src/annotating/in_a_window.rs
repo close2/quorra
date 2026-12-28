@@ -3,14 +3,16 @@
 //!
 //! **The answer a press is made out of is the document's that is shown.** While a page's read is out
 //! the viewer answers as it stood before what waits — for another document, where a tab was chosen
-//! meanwhile — and an annotation's number means something in both. So an event the gesture takes has
-//! what waits done first, and is passed over, and said, where the page under it has gone.
+//! meanwhile — and an annotation's number means something in both. So an event the gesture takes is kept
+//! behind what waits ([`Press::Pointer`]) and carried out in its turn, or passed over, and said, where the
+//! page under it has gone or was not read in time (ADR 10734).
 
 use pdf_syntax::ObjectId;
 use viewer_core::PointerAction;
 
 use super::{NO_FREE_TEXT, NOTHING_HELD, Placed, free_text_at};
-use crate::in_order::NOT_THERE_ANY_MORE;
+use crate::WindowAct;
+use crate::in_order::{Given, NOT_THERE_ANY_MORE, Press};
 use crate::native_window::{NativeWindow, WindowState};
 use crate::opened_for::OpenedOver;
 
@@ -34,14 +36,38 @@ pub fn pointed<W: NativeWindow + ?Sized>(
     at: (f32, f32),
     action: PointerAction,
 ) -> Pointed {
-    if crate::loading::holds_an_edit_up(&window.state().behind_the_turn) {
-        let state = window.state();
-        let place = state.showing.annotating.takes(&state.viewer, at, action);
-        if place.is_some_and(|place| !window.ready_for_the_click(place)) {
-            window.state_mut().showing.annotating.pass_over(action);
-            return Pointed::Arranged;
-        }
+    let state = window.state();
+    let begun = crate::in_order::the_button_waits(&state.behind_the_turn);
+    let waits = crate::loading::holds_an_edit_up(&state.behind_the_turn);
+    // A gesture whose press waits goes on behind it, whatever the state it will find is now.
+    let annotating = &state.showing.annotating;
+    if begun.is_some() && action != PointerAction::Moved
+        || waits && annotating.may_take(&state.viewer, at, action)
+    {
+        // What a drag is of stands where it began; the pointer's way there is about no place.
+        let place = match action {
+            PointerAction::Pressed => Some(at),
+            PointerAction::Released => {
+                begun.or_else(|| annotating.takes(&state.viewer, at, action))
+            }
+            PointerAction::Dragged | PointerAction::Moved => None,
+        };
+        let given = match place {
+            Some(place) => Given::to_a_click(&state.viewer, place),
+            None => Given::of_the_tab(&state.viewer, state.documents.focused()),
+        };
+        window.keep_a_press(Press::Pointer(at, action), given);
+        return Pointed::Taken;
     }
+    carry_out(window, at, action)
+}
+
+/// [`pointed`], for an event whose turn has come.
+pub fn carry_out<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    at: (f32, f32),
+    action: PointerAction,
+) -> Pointed {
     let state = window.state_mut();
     let placed = state.showing.annotating.pointer(&state.viewer, at, action);
     match placed {
@@ -75,7 +101,8 @@ pub fn pointed<W: NativeWindow + ?Sized>(
 /// Delete: the annotation held in the document shown, or the sentence that says why nothing went.
 ///
 /// What is held in a tab that still waits for a page's read has no outline on the screen, so the key
-/// deletes nothing there; and what waits is done first, since it may be what takes the held one away.
+/// deletes nothing there; and the key keeps its turn among what waits, which may be what takes the held one
+/// away.
 pub fn delete_the_held<W: NativeWindow + ?Sized>(window: &mut W) {
     if window.state().showing.annotating.held().is_none() {
         window.say(NOTHING_HELD);
@@ -85,12 +112,12 @@ pub fn delete_the_held<W: NativeWindow + ?Sized>(window: &mut W) {
         window.say(NOT_THERE_ANY_MORE);
         return;
     }
-    let held = OpenedOver::now(window, |_| ());
-    window.catch_up();
-    if held.take(window, NOT_THERE_ANY_MORE).is_none() {
+    let state = window.state_mut();
+    if !state.behind_the_turn.is_empty() {
+        let given = Given::of_the_tab(&state.viewer, state.documents.focused());
+        window.keep_a_press(Press::Act(WindowAct::DeleteHeld), given);
         return;
     }
-    let state = window.state_mut();
     match state.showing.annotating.delete_held(&state.viewer) {
         Some(command) => window.dispatch(command),
         None => window.say(NOTHING_HELD),

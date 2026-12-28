@@ -29,7 +29,7 @@ impl Host {
             // Said once, when the bar goes up: the label moves every tick and the terminal is not
             // a label.
             if !std::mem::replace(&mut self.bar_said, true) {
-                println!("note: {sentence}");
+                viewer_host::tell!("note: {sentence}");
             }
             self.message = sentence;
             self.update.status = true;

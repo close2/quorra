@@ -202,7 +202,8 @@ fn answered(url: &str, status: u16, body: Vec<u8>) -> Returned {
 #[test]
 fn a_fetched_crl_leaves_nothing_wanted() {
     let mut viewer = viewer();
-    let locations = viewer_host::revocation_fetch::revocation_locations(&viewer);
+    let locations = viewer_host::revocation_fetch::revocation_locations(&viewer)
+        .expect("a viewer in this process knows");
     let named = locations
         .urls
         .iter()

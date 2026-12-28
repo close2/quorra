@@ -1,4 +1,4 @@
-//! Fuzzes the four decoders of `viewer-confined`'s transport — the boundary's untrusted side.
+//! Fuzzes the five decoders of `viewer-confined`'s transport — the boundary's untrusted side.
 //!
 //! **Why this target exists.** `pdf-view-worker` interprets hostile documents behind seccomp-BPF
 //! and Landlock, and then writes its answers down a pipe to a host that is *not* confined. So the
@@ -15,7 +15,7 @@
 //!
 //! Four properties are under test.
 //!
-//! **Nothing panics**, over any byte sequence, in any of the four. A panic here is the confined
+//! **Nothing panics**, over any byte sequence, in any of the five. A panic here is the confined
 //! process reaching into the host: the one thing the boundary exists to prevent.
 //!
 //! **Nothing allocates from a claim.** The fuzz profile keeps overflow checks on, and a decoder
@@ -146,6 +146,15 @@ fuzz_target!(|data: &[u8]| {
     let events = wire::events(data);
     let command = wire::command(data);
     let query = wire::query(data);
+    assert_eq!(
+        wire::read_on(data).ok(),
+        match data {
+            [0] => Some(false),
+            [1] => Some(true),
+            _ => None,
+        },
+        "how long a page is read on is one of two bytes and nothing else"
+    );
 
     if let Ok(reply) = &answer {
         check(reply);

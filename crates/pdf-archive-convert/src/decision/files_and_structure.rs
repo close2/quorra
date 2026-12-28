@@ -231,14 +231,36 @@ pub(super) const REMEDIES: &[Remedy] = &[
     // the part's bound written as the real of the same value, a period after its last digit,
     // where every value the row failed at is such an integer and a direct operand of an operator
     // whose operands are numbers (ISO 32000-2 §7.3.3; `super::super::integer_reals`, `doc/adr/3533`).
-    // Anywhere else the preparation keeps `IMPLEMENTATION_LIMITS`, the refusal the row had.
+    // A name, a number with no such form and a string a page shows are written by
+    // `super::super::limits` (ADR 10628); anywhere else the preparation keeps its refusal.
     Remedy {
         requirement: crate::integer_reals::ROW,
         answer: Answer::Mechanical(Rewrite::IntegerWrittenAsReal),
     },
+    // The same subclause for the file's objects, and section 6.1.8 with ISO 19005-4 section 6.1.7 for the
+    // names bound to UTF-8 (`super::super::limits`, ADR 10628).
+    Remedy {
+        requirement: crate::limits::NAMES,
+        answer: Answer::Mechanical(Rewrite::WithinTheLimits),
+    },
+    Remedy {
+        requirement: crate::limits::STRINGS,
+        answer: Answer::Mechanical(Rewrite::WithinTheLimits),
+    },
+    Remedy {
+        requirement: crate::limits::INTEGERS,
+        answer: Answer::Mechanical(Rewrite::WithinTheLimits),
+    },
+    Remedy {
+        requirement: crate::limits::REALS,
+        answer: Answer::Mechanical(Rewrite::WithinTheLimits),
+    },
+    Remedy {
+        requirement: crate::limits::BOUND_NAMES,
+        answer: Answer::Mechanical(Rewrite::WithinTheLimits),
+    },
     // ISO 19005-2 section 6.1.13's last limit: every page boundary between 3 and 14 400 units.
-    // Nine of that subclause's ten limits are `IMPLEMENTATION_LIMITS` refusals and this one is
-    // not, because §7.7.3.3's Table 31 makes four of §14.11.2's five boxes **optional** and
+    // It has an answer of its own, because §7.7.3.3's Table 31 makes four of §14.11.2's five boxes **optional** and
     // §14.11.2.1 gives each optional one a default that is another box in the same file. So the
     // removal is the page saying itself the way the table admits rather than an edit to what it
     // says, and whether a reader computes anything different is the second question
@@ -266,6 +288,37 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     (
         "implementation-limits/page-boundary-sizes",
         Conditional::PerDocument(Losses::one(Loss::PageBoundary)),
+    ),
+    // A name is kept whole in the history or cut, a string stands whole as a text stream, whole beside the
+    // cut one or cut, and a number has a form the part admits or is the nearest that has one: which is
+    // the value's own matter and the entry's (ADR 10628).
+    (
+        crate::limits::NAMES,
+        Conditional::PerDocument(Losses::one(Loss::NameRenamed).with(Loss::NameCut)),
+    ),
+    (
+        crate::limits::BOUND_NAMES,
+        Conditional::PerDocument(Losses::one(Loss::NameRenamed).with(Loss::NameCut)),
+    ),
+    (
+        crate::limits::STRINGS,
+        Conditional::PerDocument(Losses::one(Loss::StringMoved).with(Loss::StringCut)),
+    ),
+    (
+        crate::limits::INTEGERS,
+        Conditional::PerDocument(Losses::one(Loss::NumberClamped)),
+    ),
+    (
+        crate::limits::REALS,
+        Conditional::PerDocument(Losses::one(Loss::NumberClamped)),
+    ),
+    (
+        crate::integer_reals::ROW,
+        Conditional::PerDocument(
+            Losses::one(Loss::NumberClamped)
+                .with(Loss::NameRenamed)
+                .with(Loss::NameCut),
+        ),
     ),
     // An abbreviation is spelled out and loses nothing; a name that is no abbreviation leaves a
     // stream no reader of the standard decodes, written as this reader drew it, absent, at the
@@ -356,13 +409,6 @@ pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[
         "logical-structure/role-map-terminates-at-a-standard-type",
         Because::NotBuiltYet(ROLE_MAP_NEEDS_A_JUDGEMENT),
     ),
-    // ISO 19005-2 section 6.1.8 and ISO 19005-4 section 6.1.7. A row of this table rather
-    // than a branch of [`decide`] (ADR 0954): a refusal `census` cannot see is a
-    // refusal that counts as a gap, and this one is an argument rather than a gap.
-    (
-        "file-structure/bound-names-are-valid-utf8",
-        Because::TheFence(UTF8_NAMES),
-    ),
     // ---------------------------------------------------------------------------------------
     // The requirements the census found with no considered answer at all (ADR 0955). Each is
     // one of four things and the sentence says which — a fence nothing closes, a target that
@@ -375,31 +421,15 @@ pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[
     // at all, which is what makes every one of these a target question rather than a gap.
     (
         "implementation-limits/character-identifiers",
-        Because::NotThisTarget(IMPLEMENTATION_LIMITS),
+        Because::NotThisTarget(CHARACTER_IDENTIFIERS),
     ),
     (
         "implementation-limits/devicen-colourants",
-        Because::NotThisTarget(IMPLEMENTATION_LIMITS),
+        Because::NotThisTarget(DEVICEN_COLOURANTS),
     ),
     (
         "implementation-limits/graphics-state-nesting",
         Because::NotThisTarget(LIMITS_IN_A_CONTENT_STREAM),
-    ),
-    (
-        "implementation-limits/integer-values",
-        Because::NotThisTarget(IMPLEMENTATION_LIMITS),
-    ),
-    (
-        "implementation-limits/name-lengths",
-        Because::NotThisTarget(IMPLEMENTATION_LIMITS),
-    ),
-    (
-        "implementation-limits/real-values",
-        Because::NotThisTarget(IMPLEMENTATION_LIMITS),
-    ),
-    (
-        "implementation-limits/string-lengths",
-        Because::NotThisTarget(IMPLEMENTATION_LIMITS),
     ),
     // ISO 19005-2 section 6.9, ISO 19005-4 section 6.10: the one of section 3.8's three rules
     // still refused. The `/Order` rule and the `/AS` rule are both rows of `REMEDIES`.
@@ -445,30 +475,33 @@ const ROLE_MAP_NEEDS_A_JUDGEMENT: &str = "mapping a non-standard structure type 
      neither names, an element in a namespace of its own, or a chain the producer's map already \
      ends elsewhere stays refused";
 
-/// Why a document outside ISO 19005-2's implementation limits is a PDF/A-4 document.
-///
-/// `doc/pdf-a-conversion-limits.md` section 2.5. Ten requirements share this: every one of them
-/// is a limit on what the file may contain rather than on what it may say, so every fix is an
-/// edit to the document's own values — and part 4 states no implementation-limits subclause at
-/// all, which turns the whole family into a question about the target.
-pub(crate) const IMPLEMENTATION_LIMITS: &str = "ISO 19005-2 section 6.1.13 sets a hard limit this document \
-     exceeds, and every way of meeting one is an edit to what the document says: re-nesting q \
-     and Q, rescaling a page, re-encoding a colour space, renaming an object, or dropping \
-     objects until the count falls. ISO 19005-4 states no implementation-limits subclause at all \
-     — its section 6.1 runs to 6.1.12 — so a large-format drawing, a deeply nested content \
-     stream or a 40-colourant DeviceN space can be PDF/A-4 and cannot be PDF/A-2. Ask for \
-     PDF/A-4";
+/// Why a `CMap` that selects a character identifier past 65535 is refused where the font was not drawn again.
+const CHARACTER_IDENTIFIERS: &str = "ISO 19005-2 section 6.1.13 admits no character identifier greater than \
+     65535, and a CMap this document embeds selects one. A profile that grants program-redrawn writes the font \
+     from the outlines the window draws, with identifiers counted from the first; page-as-image keeps the page \
+     as its picture. ISO 19005-4 states no implementation-limits subclause at all, so the document can be \
+     PDF/A-4 as it is. Ask for PDF/A-4";
 
-/// Why a limit a content stream exceeds is refused where no photograph took its page (A1176).
+/// Why a `DeviceN` space of more than 32 colourants is refused where no picture took its page (ADR 10631).
+const DEVICEN_COLOURANTS: &str = "ISO 19005-2 section 6.1.13 admits no DeviceN colour space of more than 32 \
+     colourants, and this document states one. Painting its marks in the space's alternate colours would show \
+     the same on a screen and is not built; page-as-image keeps each page that paints with it as its picture. \
+     ISO 19005-4 states no implementation-limits subclause at all, so the document can be PDF/A-4 as it is. \
+     Ask for PDF/A-4";
+
+/// Why a limit a content stream exceeds is refused where nothing brought it within (A1176, ADRs 10628 and
+/// 10629).
 pub(crate) const LIMITS_IN_A_CONTENT_STREAM: &str = "ISO 19005-2 section 6.1.13 sets a hard limit a content \
-     stream of this document exceeds — its q and Q nesting, or a number, string or name written \
-     in it — and meeting it inside the stream is an edit to what the page says, except for an \
-     integer where a real may stand, which is written as the real of its value. A profile \
-     granting page-as-image photographs every page holding such a stream, which leaves the \
-     stream out of the output (doc/questions/A1176), at PDF/A-2b, and at PDF/A-2u where every \
-     character shown has a Unicode value (doc/adr/9981); PDF/A-2a asks for the structure of what a \
-     page shows and keeps this refusal. ISO 19005-4 states no implementation-limits \
-     subclause at all, so the document can be PDF/A-4 as it is. Ask for PDF/A-4";
+     stream of this document exceeds. Its q and Q nest past 28 levels, and the part past them does not stand by \
+     itself, so no form XObject can hold it: it begins or ends a marked sequence or a text object of the part \
+     around it, the structure tree names content inside it, it stands in a form that states no resources, or a \
+     pattern in it could not begin as it did; or the file asks for more than the 4096 forms, or the 256 MB of \
+     content, this program writes for one. Or a number, a string or a name in it has no \
+     form the part admits that the profile accepts. A profile granting page-as-image keeps every page holding \
+     such a stream as its picture (doc/questions/A1176), at PDF/A-2b, and at PDF/A-2u where every character \
+     shown has a Unicode value (doc/adr/9981); PDF/A-2a asks for the structure of what a page shows and keeps \
+     this refusal. ISO 19005-4 states no implementation-limits subclause at all, so the document can be PDF/A-4 \
+     as it is. Ask for PDF/A-4";
 
 /// What an operator is told when `/Info` moves into the XMP packet.
 ///
@@ -499,16 +532,3 @@ const CONFIGURATION_NAME_NOT_WRITTEN: &str = "an optional content configuration 
      numbered past every name the file uses, into each configuration that states none \
      (doc/adr/1952); a name two configurations share stays refused, because choosing which one \
      keeps it would be renaming the producer's text";
-
-/// The document does not conform and cannot be made to without editing what it says.
-///
-/// The font names this conversion writes anew answer the row before this sentence is reached:
-/// a font whose program it embeds takes the program's own name, and a Type 0 font above it the
-/// name ISO 32000-2 Table 119 composes from that one (`super::super::fonts::names`, ADR 2846).
-const UTF8_NAMES: &str = "ISO 19005 binds these names to valid UTF-8, and renaming one would \
-     break every reference that uses it: a colourant name is what a press and every other colour \
-     space naming the ink find it by, a structure type name is what the role map and the elements \
-     are keyed by, and a font whose program the file embeds is named by that program. A font name \
-     is written anew only where this conversion embeds the program it names — \
-     doc/pdf-a-conversion-limits.md section 4.7 records the rest of this row as a refusal rather \
-     than a rewrite";

@@ -123,20 +123,27 @@ fn a_row_no_picture_answered_says_why_and_not_that_its_page_is_one() {
 }
 
 /// The marks of a Sound are drawn into the picture of its page, which answers the row they held, while
-/// a number past the part's bound in the page's own dictionary stays: the picture was taken and did
+/// a space of more inks than the part admits in the page's own dictionary stays: the picture was taken and did
 /// not answer that row, and the report says so of it.
 #[test]
 fn a_row_the_picture_of_the_marks_leaves_is_given_the_reason() {
-    const INTEGERS: &str = "implementation-limits/integer-values";
+    const COLOURANTS: &str = "implementation-limits/devicen-colourants";
     let target = Target::Two(Level::B);
-    let source = inverted_beside(target, (1, true), "/Private 99999999999", b"");
+    let inks: String = (0..33)
+        .map(|at| format!("/Ink{at}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let private = format!(
+        "/Private [/DeviceN [{inks}] /DeviceGray << /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 0 >>]"
+    );
+    let source = inverted_beside(target, (1, true), &private, b"");
     let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
     let text = conversion(&report).render();
     assert!(output.is_none(), "{text}");
     let said: Vec<_> = conversion(&report)
         .tried
         .iter()
-        .filter(|tried| tried.site == INTEGERS)
+        .filter(|tried| tried.site == COLOURANTS)
         .collect();
     assert!(!said.is_empty(), "{text}");
     assert!(said.iter().all(|tried| tried.step.is_some()), "{text}");

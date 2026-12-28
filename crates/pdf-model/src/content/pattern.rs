@@ -34,6 +34,7 @@ pub(super) use initial::PatternInitial;
 use joined::Sites;
 use lattice::{as_f32, bounds_of, spans};
 use tiling::Tiling;
+pub(super) use tiling::TintSource;
 
 /// The selected tint and the parameters of the mark using it, separate from cell state.
 ///
@@ -43,12 +44,23 @@ use tiling::Tiling;
 /// mark. `black_generation_order --pattern-cost` runs the four populations.
 #[derive(Debug)]
 pub(super) struct TintBinding {
-    source: Rc<tiling::TintSource>,
+    source: Rc<TintSource>,
     rendering: crate::icc::Rendering,
     generation: Option<Arc<crate::black_generation::BlackGeneration>>,
 }
 
 impl TintBinding {
+    /// Whether the two are one tint, converted alike wherever a cell's marks are painted.
+    pub(super) fn is_that_of(&self, other: &Self) -> bool {
+        self.rendering == other.rendering
+            && match (&self.generation, &other.generation) {
+                (None, None) => true,
+                (Some(one), Some(two)) => Arc::ptr_eq(one, two),
+                _ => false,
+            }
+            && self.source.is_that_of(&other.source)
+    }
+
     /// The mark's conversion parameters combined with the current target.
     fn conversion(&self, interpreter: &Interpreter<'_>) -> crate::colour::Conversion {
         interpreter
@@ -158,6 +170,17 @@ pub(super) struct ShadingDefinition {
 }
 
 impl ShadingPattern {
+    /// Whether `other` is this pattern selected again: one shading, placed alike, under one resource
+    /// dictionary. What the state a stream began with adds is asked of that state.
+    pub(super) fn is_that_of(&self, other: &Self) -> bool {
+        self.definition.object == other.definition.object
+            && self.definition.transform == other.definition.transform
+            && self
+                .definition
+                .resources
+                .is_the_same_map(&other.definition.resources)
+    }
+
     /// Table 75's `/Shading` and the resources its `/ColorSpace` name resolves through: what a
     /// mark painting the pattern asks for the colourants it paints (ADR 8038).
     pub(super) fn stated_space(&self) -> (&Object, &Dictionary) {

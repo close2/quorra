@@ -23,9 +23,10 @@
 //! [`crate::native_window::NativeWindow`] and names its subjects itself; the rule is one either
 //! way.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
-use viewer_core::DocumentId;
+use viewer_core::{Command, Committing, DocumentId, Edit, PointerAction};
 
 use crate::native_window::Asked;
 
@@ -83,6 +84,173 @@ pub const PASSWORD_WAITS: &str = "the password prompt waits until the presentati
 /// is one they never knew was waiting.
 pub const BEHIND: &str = "another question waits until the one on the screen is answered";
 
+/// How many questions wait behind the one on the screen, for a window whose documents are read by a
+/// confined worker: what it raises is no document's necessarily, and a person faced with a flood of
+/// questions reads none of them. A choice, past what a chain of actions asks.
+pub const MOST_WAITING: usize = 16;
+/// What a reader is told where a question found that many waiting.
+pub const TOO_MANY: &str = "a question was answered no, because too many were waiting already";
+/// The longest question a window puts, in bytes of what it says. One that is longer is put all the same,
+/// its middle left out and said to be ([`in_sight`]): a length is no answer (ADR 10555). A choice: twice
+/// what the longest path and a long address take together.
+pub const LONGEST_ASKED: usize = 16 * 1024;
+/// How many dialogues one document puts, each after the answer to the one before, until the window asks
+/// whether it may go on ([`InARow`]). A choice: a chain of actions that asks about a link, a form and a
+/// file fits in it, and a person who has met three knows whether they want a fourth.
+pub const MOST_IN_A_ROW: usize = 3;
+/// The title of the window that question is put in.
+pub const IN_A_ROW_TITLE: &str = "This document keeps asking";
+/// What a reader is told of a dialogue that came after they had the document's stopped.
+pub const STOPPED: &str =
+    "a question was answered no, because you stopped this document's questions";
+/// What a reader is told as they stop them.
+pub const NOW_STOPPED: &str = "this document's questions are stopped: its scripts' until its tab is closed, \
+                               the others until you next do something in it";
+/// What a reader is told where one more question came to a window that keeps none waiting, or a
+/// script's while another script's is on the screen.
+pub const ALREADY_ASKED: &str = "another question is already on the window";
+
+/// `text` as a dialogue shows it: whole where it is at most `most` bytes, and otherwise its two ends with
+/// a line between them that says how much is left out. The larger part of the room is the beginning's,
+/// where a question says what it is about and whose address it names.
+#[must_use]
+pub fn readable(text: &str, most: usize) -> Cow<'_, str> {
+    /// Room for the line that says so.
+    const SAID: usize = 160;
+    if text.len() <= most {
+        return Cow::Borrowed(text);
+    }
+    let end = most.saturating_sub(SAID) / 3;
+    let head = &text[..text.floor_char_boundary(end.saturating_mul(2))];
+    let from = text.ceil_char_boundary(text.len().saturating_sub(end));
+    let (middle, tail) = (&text[head.len()..from], &text[from..]);
+    // A document's string stands in an isolate (`crate::policy::shown_in_a_question`), which the line
+    // is not part of.
+    let (isolates, ends_it) = ('\u{2068}', '\u{2069}');
+    let more = |text: &str, one: char, other: char| {
+        text.matches(one).count() > text.matches(other).count()
+    };
+    let closed = if more(head, isolates, ends_it) {
+        "\u{2069}"
+    } else {
+        ""
+    };
+    let opened = if more(tail, ends_it, isolates) {
+        "\u{2068}"
+    } else {
+        ""
+    };
+    Cow::Owned(format!(
+        "{head}{closed}\n… {} characters are left out here, because the whole is too long to read …\n\
+         {opened}{tail}",
+        middle.chars().count()
+    ))
+}
+
+/// `words` as a window puts them: this program's own whole, and what the document wants [`readable`] in
+/// what [`LONGEST_ASKED`] leaves.
+#[must_use]
+pub fn in_sight(words: crate::Question) -> crate::Question {
+    let room = LONGEST_ASKED.saturating_sub(words.choice.len());
+    crate::Question {
+        reasons: readable(&words.reasons, room).into_owned(),
+        choice: words.choice,
+    }
+}
+
+/// How many dialogues one document has put since the person last did something in it, for a window whose
+/// tabs share one row of them: a worker that meets each answer with the next question would otherwise keep
+/// every tab's Save out of reach (ADR 10445).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InARow {
+    /// The dialogues put.
+    put: usize,
+    /// Whether the person had them stopped.
+    stopped: bool,
+    /// Whether they had a script's stopped, which nothing they do in the document starts again: what a
+    /// script asks is the document's act and not an answer to theirs.
+    scripts_stopped: bool,
+}
+
+/// What becomes of a dialogue that is next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// It is put.
+    Put,
+    /// It waits, and the person is asked first whether the document may go on ([`may_go_on`]).
+    AskFirst,
+    /// It is answered no, as the person said.
+    Stopped,
+}
+
+impl InARow {
+    /// A dialogue of `kind` is next.
+    pub const fn next(&mut self, kind: Kind) -> Turn {
+        if self.stopped || (self.scripts_stopped && matches!(kind, Kind::Script)) {
+            return Turn::Stopped;
+        }
+        if self.put >= MOST_IN_A_ROW {
+            return Turn::AskFirst;
+        }
+        self.put = self.put.saturating_add(1);
+        Turn::Put
+    }
+
+    /// The person did something in the document: what it asks now may be about that.
+    pub const fn acted(&mut self) {
+        self.put = 0;
+        self.stopped = false;
+    }
+
+    /// The person was asked whether the document may go on, and said so or not.
+    pub const fn answered(&mut self, go_on: bool) {
+        self.put = 0;
+        if !go_on {
+            self.stopped = true;
+            self.scripts_stopped = true;
+        }
+    }
+}
+
+/// Whether `command` is something a person does by hand and nothing else causes: a press on the page,
+/// words typed, Enter in a field, a row of the side panel. The keys a window reads are its own to count
+/// ([`InARow::acted`]).
+///
+/// **A field left is none.** A control says that it lost the keyboard, and a dialogue takes the keyboard
+/// from it, so each dialogue would give the next its turn (ADR 10654). The file chosen for a field is
+/// read as the field is left, and is none for the same reason; the path typed before it was one.
+#[must_use]
+pub const fn is_the_persons(command: &Command) -> bool {
+    match command {
+        Command::Pointer { action, .. } => matches!(action, PointerAction::Pressed),
+        Command::Edit(edit) => !matches!(edit, Edit::ChooseFile { .. }),
+        Command::CommitField { by, .. } => matches!(by, Committing::Enter),
+        Command::Activate(_)
+        | Command::SetGroup { .. }
+        | Command::GoTo(_)
+        | Command::Extract { .. } => true,
+        _ => false,
+    }
+}
+
+/// The question whether a document may go on asking ([`Turn::AskFirst`]).
+#[must_use]
+pub fn may_go_on(document: &str) -> crate::Question {
+    crate::Question {
+        reasons: format!(
+            "{} has put {MOST_IN_A_ROW} questions one after another, and has another. May it go on?",
+            crate::policy::named_in_a_question(document)
+        ),
+        choice: format!(
+            "\"{}\" shows you the next one. \"{}\" answers it and those behind it no: you hear nothing more \
+             from the document's scripts until you close its tab, and no other question of its until you \
+             next do something in it. Nothing you have typed is lost either way.",
+            crate::restriction::GO_AHEAD,
+            crate::restriction::DO_NOT
+        ),
+    }
+}
+
 impl<A> Held<A> {
     /// Which dialogue it is.
     #[must_use]
@@ -128,13 +296,20 @@ impl<A> QuestionQueue<A> {
     /// a dialogue of a kind is up that another of it would take the place of.
     ///
     /// The window takes it with [`Self::take_next`] straight after, which is the one way out of the
-    /// queue whether the dialogue waited or not.
+    /// queue whether the dialogue waited or not. A question comes out as it is put ([`in_sight`]).
     pub fn raise(
         &mut self,
         dialogue: Held<A>,
         presenting: bool,
         standing: impl Fn(Kind) -> bool,
     ) -> Option<&'static str> {
+        let dialogue = match dialogue {
+            Held::Question { about, words } => Held::Question {
+                about,
+                words: in_sight(words),
+            },
+            other => other,
+        };
         let kind = dialogue.kind();
         let waits = if presenting {
             Some(kind.waiting())
@@ -198,8 +373,11 @@ impl<A> QuestionQueue<A> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BEHIND, Held, Kind, QUESTION_WAITS, QuestionQueue};
-    use viewer_core::DocumentId;
+    use super::{
+        BEHIND, Held, InARow, Kind, LONGEST_ASKED, MOST_IN_A_ROW, QUESTION_WAITS, QuestionQueue,
+        Turn, in_sight, is_the_persons, readable,
+    };
+    use viewer_core::{Command, Committing, DocumentId, Edit, PageTarget, PointerAction};
 
     /// A question about `about`.
     fn question(about: &'static str) -> Held<&'static str> {
@@ -245,6 +423,133 @@ mod tests {
             Some("the form")
         );
         assert!(queue.is_empty());
+    }
+
+    /// Finding 3404-C01: a question of any length is put, its two ends and its own words whole, and what is
+    /// left out of it is said. The line that says so stands outside the document's string.
+    #[test]
+    fn a_long_question_is_cut_and_said_to_be() {
+        let words = |reasons: String| crate::Question {
+            reasons,
+            choice: "yes or no".to_owned(),
+        };
+        let short = words("short".to_owned());
+        assert_eq!(in_sight(short.clone()), short);
+        let long = words(format!(
+            "The head \u{2068}https://a.example/{}/the-end\u{2069} the tail",
+            "é".repeat(100_000)
+        ));
+        let mut queue = QuestionQueue::default();
+        let _ = queue.raise(
+            Held::Question {
+                about: "it",
+                words: long,
+            },
+            false,
+            |_| false,
+        );
+        let Some(Held::Question { words, .. }) = queue.take_next(false, |_| false) else {
+            panic!("it is put");
+        };
+        assert!(words.reasons.len() + words.choice.len() <= LONGEST_ASKED);
+        assert!(
+            words
+                .reasons
+                .starts_with("The head \u{2068}https://a.example/é")
+        );
+        assert!(words.reasons.ends_with("é/the-end\u{2069} the tail"));
+        assert_eq!(words.choice, "yes or no");
+        let line = words
+            .reasons
+            .lines()
+            .find(|line| line.starts_with('…'))
+            .expect("the cut is said");
+        let kept = words.reasons.matches('é').count();
+        assert!(line.contains(&(100_000 - kept).to_string()), "{line}");
+        assert!(words.reasons.contains("é\u{2069}\n…") && words.reasons.contains("…\n\u{2068}é"));
+        assert_eq!(readable("as it is", 8), "as it is");
+    }
+
+    /// Finding 3404-C04: after three in a row the person is asked first. A yes gives the document three
+    /// more; a no stops them until the person does something in it, and a script's for good.
+    #[test]
+    fn a_document_that_keeps_asking_is_asked_about() {
+        let mut row = InARow::default();
+        for _ in 0..MOST_IN_A_ROW {
+            assert_eq!(row.next(Kind::Question), Turn::Put);
+        }
+        assert_eq!(row.next(Kind::Password), Turn::AskFirst);
+        row.answered(true);
+        for _ in 0..MOST_IN_A_ROW {
+            assert_eq!(row.next(Kind::Script), Turn::Put);
+        }
+        assert_eq!(row.next(Kind::Script), Turn::AskFirst);
+        row.answered(false);
+        assert_eq!(row.next(Kind::Script), Turn::Stopped);
+        assert_eq!(row.next(Kind::Question), Turn::Stopped);
+        row.acted();
+        assert_eq!(
+            row.next(Kind::Question),
+            Turn::Put,
+            "it may be about the act"
+        );
+        assert_eq!(row.next(Kind::Script), Turn::Stopped);
+    }
+
+    /// Findings 3423-C01 and C05: what a dialogue, a worker or a timer causes is no act of the person's,
+    /// and a click in the side panel is one.
+    #[test]
+    fn an_act_is_what_only_a_person_causes() {
+        let object = pdf_syntax::ObjectId {
+            number: 4,
+            generation: 0,
+        };
+        let pointer = |action| Command::Pointer {
+            at: (1.0, 1.0),
+            action,
+        };
+        let commit = |by| Command::CommitField {
+            field: "A".into(),
+            by,
+        };
+        for act in [
+            pointer(PointerAction::Pressed),
+            commit(Committing::Enter),
+            Command::Edit(Edit::SetField {
+                field: "A".into(),
+                value: viewer_core::Entered::Text("1".to_owned()),
+            }),
+            Command::Activate(object),
+            Command::SetGroup {
+                group: object,
+                on: true,
+            },
+            Command::GoTo(PageTarget::Next),
+            Command::Extract {
+                name: "a.txt".to_owned(),
+            },
+        ] {
+            assert!(is_the_persons(&act), "{act:?}");
+        }
+        for caused in [
+            commit(Committing::Unstated),
+            Command::Edit(Edit::ChooseFile {
+                field: "A".into(),
+                pathname: "a.txt".to_owned(),
+                bytes: Vec::<u8>::new().into(),
+                mime: None,
+            }),
+            pointer(PointerAction::Moved),
+            pointer(PointerAction::Released),
+            Command::Tick { millis: 0 },
+            Command::Presented,
+            Command::Answer {
+                document: DocumentId(1),
+                proceed: true,
+            },
+        ] {
+            assert!(!is_the_persons(&caused), "{caused:?}");
+        }
     }
 
     /// A question raised while an earlier one waits goes behind it, whatever is up.

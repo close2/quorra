@@ -36,6 +36,7 @@
 #include <QAccessible>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QMimeData>
@@ -76,7 +77,10 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QAbstractTextDocumentLayout>
+#include <QScrollBar>
 #include <QTextBlock>
+#include <QTextEdit>
+#include <QTextOption>
 #include <QTextLayout>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -207,6 +211,40 @@ QLabel* plainLabel(const QString& said, QWidget* parent)
     return label;
 }
 
+/// `said`, a document's words in a question, as tall as they are up to a height that leaves what stands
+/// under them on any screen, and scrolled past it: what an answer does and the buttons are this program's,
+/// and no document may push them out of sight (ADR 10555). A word of any length is broken, since an address
+/// is one. It can take the keyboard, so that Page Down reads on; a dialogue puts the keyboard on its answer.
+///
+/// A person who hears the dialogue is told the first line as the dialogue itself goes up, which is where a
+/// question says what it is about, and finds the rest under a name: a label's words are its name, and a
+/// text edit has none of its own.
+QTextEdit* scrolledWords(const QString& said, QWidget* parent)
+{
+    constexpr int kWide = 420;
+    constexpr int kTallest = 320;
+    auto* words = new QTextEdit(parent);
+    words->setReadOnly(true);
+    words->setTabChangesFocus(true);
+    words->setAcceptRichText(false);
+    words->setFrameStyle(QFrame::NoFrame);
+    words->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    words->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // A label's ground, as the words of every other dialogue stand on.
+    words->viewport()->setAutoFillBackground(false);
+    words->setPlainText(said);
+    words->setAccessibleName(QStringLiteral("What is asked"));
+    if (parent != nullptr && parent->accessibleDescription().isEmpty()) {
+        parent->setAccessibleDescription(said.section(QLatin1Char('\n'), 0, 0));
+    }
+    words->setMinimumWidth(kWide);
+    words->document()->setTextWidth(kWide - words->verticalScrollBar()->sizeHint().width());
+    const int tall = static_cast<int>(std::ceil(words->document()->size().height()));
+    words->setMinimumHeight(std::min(tall, kTallest));
+    words->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    return words;
+}
+
 /// `said` as a tooltip, which shows it as the characters it is.
 ///
 /// A tooltip has no format setting and is always read as `Qt::AutoText`, so plain text reaches it
@@ -285,19 +323,27 @@ void writeTheLine(QLineEdit* entry, const QString& text)
     entry->setText(text);
 }
 
-/// `held` as a text editor holding it answers it.
+/// `held` with every break between its lines a line feed, which is how `typedIn` spells them.
 ///
-/// `QTextDocument::toPlainText` spells every line break a line feed and a no-break space a space,
-/// and a value keeps the ones its file states, so the two are compared in the editor's spelling: a
+/// A value keeps the breaks its file states, so the two are compared in the editor's spelling: a
 /// value written back because it differs takes the caret, the selection and the scrolling with it.
 QString asPlainText(QString held)
 {
     held.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-    for (const QChar ends : {QChar(u'\r'), QChar(QChar::LineSeparator), QChar(QChar::ParagraphSeparator)}) {
+    for (const QChar ends : {QChar(u'\r'), QChar(QChar::LineSeparator), QChar(QChar::ParagraphSeparator),
+                             QChar(u'\uFDD0'), QChar(u'\uFDD1')}) {
         held.replace(ends, QChar(u'\n'));
     }
-    held.replace(QChar(QChar::Nbsp), QChar(u' '));
     return held;
+}
+
+/// What a text editor holds, its lines ended by line feeds.
+///
+/// Not `toPlainText`, which answers a no-break space as a space: a key pressed anywhere in a value
+/// would then write every one of the file's over (ADR 10547).
+QString typedIn(const QPlainTextEdit* editor)
+{
+    return asPlainText(editor->document()->toRawText());
 }
 
 /// The line of text a control is typed into: the line edit itself, or an editable combo box's.
@@ -398,18 +444,29 @@ static QWidget* newDocumentPage(QWidget* view)
 /// of a key held down since before are no press of their own. An Enter typed into a form would otherwise
 /// answer the question the form had just raised. `viewer_host::card_keys` states the rule for the windows
 /// that draw their own cards.
+///
+/// **The second press of a double click is the first one's** (ADR 10658): made at the dialogue before, or
+/// at the page, it answers nothing in the one that has gone up under the pointer since. The rule is
+/// `viewer_host::card_keys::Presses`', kept here because every press reaches Qt's filter first.
 class PressedAt final : public QObject {
 public:
     explicit PressedAt(const QDialog& dialog)
-        : dialog_(dialog)
+        : dialog_(dialog), number_(++guarded_)
     {
         qApp->installEventFilter(this);
     }
 
+    /// Notes a press on a window that is no dialogue of these.
+    static void elsewhere(const QMouseEvent& press) { isOf(press, 0); }
+
     bool eventFilter(QObject* watched, QEvent* event) override
     {
         const auto* widget = qobject_cast<const QWidget*>(watched);
-        if (widget == nullptr || widget->window() != &dialog_) {
+        if (widget == nullptr || !isTheDialogues(*widget)) {
+            return false;
+        }
+        // What a list opened from the dialogue paints is not the dialogue's picture.
+        if (event->type() == QEvent::Paint && widget->window() != &dialog_) {
             return false;
         }
         switch (event->type()) {
@@ -417,7 +474,15 @@ public:
             painted_ = true;
             return false;
         case QEvent::MouseButtonPress:
-            return !painted_;
+        case QEvent::MouseButtonDblClick: {
+            // A run that began before there was anything to see is nobody's answer, nor is its second press.
+            const bool own = isOf(*static_cast<const QMouseEvent*>(event), painted_ ? number_ : 0);
+            if (painted_ && !own) {
+                // Heard, so that a button that does nothing is not taken for one that is broken.
+                QApplication::beep();
+            }
+            return !own || !painted_;
+        }
         case QEvent::ShortcutOverride:
         case QEvent::KeyPress: {
             const auto* key = static_cast<const QKeyEvent*>(event);
@@ -436,9 +501,63 @@ public:
     }
 
 private:
+    /// Whether `widget` is in the dialogue or in a list one of its boxes opened, which is a window of its
+    /// own and has the box for a parent.
+    bool isTheDialogues(const QWidget& widget) const
+    {
+        const QWidget* window = widget.window();
+        while (window != &dialog_ && window->windowType() == Qt::Popup && window->parentWidget() != nullptr) {
+            window = window->parentWidget()->window();
+        }
+        return window == &dialog_;
+    }
+
+    /// Whether `press` is of the window `whose`: it is, unless it goes on with a run of presses, each
+    /// within a double click's time of the one before, that began at another. One that is not does not
+    /// lengthen the run, so a person who presses again is not put off again. A press reaches the filter once
+    /// for each widget it is offered to, and is told the same each time.
+    static bool isOf(const QMouseEvent& press, quint64 whose)
+    {
+        const quint64 at = press.timestamp();
+        const auto within = static_cast<quint64>(QApplication::doubleClickInterval());
+        const bool goesOn = pressed_ && at >= lastPress_ && at - lastPress_ <= within;
+        if (goesOn && runBeganAt_ != whose) {
+            return false;
+        }
+        pressed_ = true;
+        runBeganAt_ = whose;
+        lastPress_ = at;
+        return true;
+    }
+
+    static inline quint64 guarded_ = 0;
+    static inline bool pressed_ = false;
+    static inline quint64 lastPress_ = 0;
+    static inline quint64 runBeganAt_ = 0;
+
     const QDialog& dialog_;
+    const quint64 number_;
     bool painted_ = false;
     QSet<int> pressedHere_;
+};
+
+/// Tells [`PressedAt`] of every press no dialogue has taken, for as long as the program runs: a link
+/// clicked twice raises its question with the first press and would answer it with the second. A dialogue's
+/// own filter was installed later, so it is asked first, and the press it has noted is not another's.
+class PressesOnTheWindow final : public QObject {
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        const auto type = event->type();
+        if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick) {
+            if (watched->isWidgetType()) {
+                PressedAt::elsewhere(*static_cast<const QMouseEvent*>(event));
+            }
+        }
+        return false;
+    }
 };
 
 /// Refuses a call into the host that arrives while another one is running.
@@ -618,11 +737,14 @@ QPixmap PanelModel::pictureFor(const QtRow& row) const
                 picture = QPixmap::fromImage(image.copy());
             }
             // A file with no picture is held as one, so the same embedded document is not opened
-            // again on the next paint; the bound is the bridge's, not a second number here.
-            if (previews_.size() >= static_cast<int>(host_->kept_miniatures())) {
-                previews_.clear();
+            // again on the next paint; the bound is the bridge's, not a second number here. One the
+            // viewer has not said yet is not held, and is asked again on that paint (ADR 10459).
+            if (!preview.waiting) {
+                if (previews_.size() >= static_cast<int>(host_->kept_miniatures())) {
+                    previews_.clear();
+                }
+                previews_.insert(key, picture);
             }
-            previews_.insert(key, picture);
             if (!picture.isNull()) {
                 return picture;
             }
@@ -1856,6 +1978,7 @@ MainWindow::MainWindow(rust::Box<Host> host)
     // A dropped file opens beside the document in front, as a chosen one does (ADR 4149).
     setAcceptDrops(true);
     QAccessible::installActivationObserver(this);
+    qApp->installEventFilter(new PressesOnTheWindow(qApp));
 
     // The ground the pages are laid on. **Not ISO 32000-2 §11.4.7's 𝑊**, which is the page's own
     // colour and is composited by the rasteriser inside §14.11.2.1's crop box; what lies outside
@@ -2657,6 +2780,8 @@ namespace {
 /// How long the print loop waits for a page's draw before it turns the window's loop once more:
 /// `viewer_host::printing::POLL`'s figure, short enough that a cancel is read within a frame or two.
 constexpr int kPrintPoll = 20;
+/// `QtPrintHold::verdict` of a job whose pages the viewer has not answered for yet.
+constexpr std::uint8_t kPrintUncounted = 3;
 /// How long a job draws before its progress dialogue is put up: a page that draws in less is
 /// printed without one flashing over the window.
 constexpr int kPrintProgressAfter = 400;
@@ -2902,17 +3027,35 @@ void MainWindow::runThePrintDialogue()
     // would leave out are counted and the reader's level applied on the Rust side, by the one
     // decision every print route asks (viewer_host::printing::hold, ADR 4797). A question is put
     // here; a job declined or refused spools nothing, and print_finish's last word names its marks.
-    const QtPrintHold hold = host_->print_hold(printed);
+    QtPrintHold hold = host_->print_hold(printed);
+    if (hold.verdict == kPrintUncounted) {
+        // The pages are answered for inside this print and nowhere else, so it stands while the loop
+        // turns and brings the answers, and the count is asked again (ADR 10459).
+        QProgressDialog counting(text(hold.reasons), QStringLiteral("Cancel"), 0, 0, this);
+        counting.setWindowModality(Qt::WindowModal);
+        counting.setMinimumDuration(kPrintProgressAfter);
+        while (hold.verdict == kPrintUncounted && !counting.wasCanceled()) {
+            QEventLoop turn;
+            QTimer::singleShot(kPrintPoll, &turn, &QEventLoop::quit);
+            turn.exec();
+            hold = host_->print_hold(printed);
+        }
+        if (hold.verdict == kPrintUncounted) {
+            host_->print_stop_uncounted();
+            host_->print_finish();
+            applyUpdates();
+            return;
+        }
+    }
     if (hold.verdict == 1) {
         QDialog question(this);
         question.setWindowTitle(text(hold.title));
         question.setModal(true);
         auto* column = new QVBoxLayout(&question);
-        for (const rust::String* words : {&hold.reasons, &hold.choice}) {
-            auto* said = plainLabel(text(*words), &question);
-            said->setWordWrap(true);
-            column->addWidget(said);
-        }
+        column->addWidget(scrolledWords(text(hold.reasons), &question), 1);
+        auto* choice = plainLabel(text(hold.choice), &question);
+        choice->setWordWrap(true);
+        column->addWidget(choice);
         auto* buttons = new QDialogButtonBox(&question);
         buttons->addButton(text(host_->go_ahead()), QDialogButtonBox::AcceptRole);
         // The default is the one that prints nothing: a page missing a mark is what the question
@@ -2920,6 +3063,7 @@ void MainWindow::runThePrintDialogue()
         QPushButton* decline =
             buttons->addButton(text(host_->do_not()), QDialogButtonBox::RejectRole);
         decline->setDefault(true);
+        decline->setFocus();
         connect(buttons, &QDialogButtonBox::accepted, &question, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &question, &QDialog::reject);
         column->addWidget(buttons);
@@ -4351,7 +4495,7 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
         const auto held = std::make_shared<qsizetype>(0);
         connect(entry, &QPlainTextEdit::textChanged, this, [this, index, entry, cap, held] {
             if (busy_ || writing_) {
-                *held = cap >= 0 ? entry->toPlainText().toUcs4().size() : 0;
+                *held = cap >= 0 ? typedIn(entry).toUcs4().size() : 0;
                 return;
             }
             Busy guard(busy_);
@@ -4366,7 +4510,7 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
                 const qsizetype most = std::max<qsizetype>(cap, *held);
                 QTextCursor cursor = entry->textCursor();
                 for (int pass = 0; pass < 2; ++pass) {
-                    const qsizetype excess = entry->toPlainText().toUcs4().size() - most;
+                    const qsizetype excess = typedIn(entry).toUcs4().size() - most;
                     if (excess <= 0) {
                         break;
                     }
@@ -4379,9 +4523,9 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
                     cursor.removeSelectedText();
                 }
                 entry->setTextCursor(cursor);
-                *held = entry->toPlainText().toUcs4().size();
+                *held = typedIn(entry).toUcs4().size();
             }
-            const QByteArray utf8 = entry->toPlainText().toUtf8();
+            const QByteArray utf8 = typedIn(entry).toUtf8();
             host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
             applyUpdates();
         });
@@ -4624,7 +4768,7 @@ void MainWindow::makeControlsAgain(const rust::Vec<std::uint32_t>& places)
         }
         if (auto *from = qobject_cast<QPlainTextEdit*>(was), *into = qobject_cast<QPlainTextEdit*>(now);
             from != nullptr && into != nullptr) {
-            into->setPlainText(from->toPlainText());
+            into->setPlainText(typedIn(from));
             QTextCursor caret = into->textCursor();
             caret.setPosition(from->textCursor().position());
             into->setTextCursor(caret);
@@ -4752,7 +4896,7 @@ void MainWindow::editNote(const QtPopup& window, int position)
     noteEditor_ = editor;
     noteSaid_ = said;
     noteFaces_ = new NoteFaces(editor->document());
-    noteSent_ = editor->toPlainText();
+    noteSent_ = typedIn(editor);
     styleNote(window);
     // The character the press was on in the note's document, as a place in the editor's: a
     // rich note's is a place in `/Contents` the host finds (ADR 1770), and a plain note's document
@@ -4778,7 +4922,7 @@ void MainWindow::editNote(const QtPopup& window, int position)
             return;
         }
         // A format set over the text changes the document and no character of it.
-        const QString typed = editor->toPlainText();
+        const QString typed = typedIn(editor);
         if (typed == noteSent_) {
             return;
         }
@@ -4809,7 +4953,20 @@ void MainWindow::styleNote(const QtPopup& window)
     // text; and the faces are the window's, sized at the resolution it draws them at.
     std::vector<NoteFaces::Span> spans;
     const QString answered = asPlainText(text(window.text));
-    const bool same = noteEditor_->toPlainText() == answered;
+    // The window's text is the note's: an undo, a redo, a script's words or a refusal is what the
+    // editor shows next, or the next key would write the old words back. Not while something typed
+    // here waits, when the window still says what the note held before it (ADR 10546). As the text
+    // sent, so that the change is not one to send.
+    if (typedIn(noteEditor_) != answered && !host_->note_waits(noteNumber_, noteGeneration_)) {
+        const int caret = noteEditor_->textCursor().position();
+        noteSent_ = answered;
+        noteEditor_->setPlainText(answered);
+        QTextCursor put = noteEditor_->textCursor();
+        put.movePosition(QTextCursor::End);
+        put.setPosition(std::min(caret, put.position()));
+        noteEditor_->setTextCursor(put);
+    }
+    const bool same = typedIn(noteEditor_) == answered;
     const qreal pixelsPerPoint = noteEditor_->logicalDpiX() / 72.0;
     for (const QtNoteSpan& span : window.spans) {
         if (!same || span.paragraph >= window.rich.size()) {
@@ -4913,7 +5070,7 @@ void MainWindow::placeControls()
             break;
         case 1:
             if (auto* entry = qobject_cast<QPlainTextEdit*>(widget);
-                entry != nullptr && entry->toPlainText() != asPlainText(shows)) {
+                entry != nullptr && typedIn(entry) != asPlainText(shows)) {
                 const int caret = entry->textCursor().position();
                 entry->setPlainText(shows);
                 QTextCursor put = entry->textCursor();
@@ -4978,10 +5135,10 @@ void MainWindow::askAQuestion()
     dialog.setWindowTitle(text(host_->question_title()));
     dialog.setModal(true);
     auto* column = new QVBoxLayout(&dialog);
-    const rust::String prompt = host_->question_prompt();
-    auto* said = plainLabel(text(prompt), &dialog);
-    said->setWordWrap(true);
-    column->addWidget(said);
+    column->addWidget(scrolledWords(text(host_->question_prompt()), &dialog), 1);
+    auto* choice = plainLabel(text(host_->question_choice()), &dialog);
+    choice->setWordWrap(true);
+    column->addWidget(choice);
     // The words on the buttons are `viewer_host::restriction`'s, not Qt's standard Ok and Cancel:
     // three windows put one question and a person reading a status bar afterwards is told which
     // word they pressed.
@@ -4990,6 +5147,7 @@ void MainWindow::askAQuestion()
         buttons->addButton(text(host_->go_ahead()), QDialogButtonBox::AcceptRole);
     buttons->addButton(text(host_->do_not()), QDialogButtonBox::RejectRole);
     proceed->setDefault(true);
+    proceed->setFocus();
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     column->addWidget(buttons);
@@ -5093,12 +5251,10 @@ void MainWindow::askForAScript()
     dialog.setWindowTitle(text(host_->script_question_title()));
     dialog.setModal(true);
     auto* column = new QVBoxLayout(&dialog);
-    auto* said = plainLabel(text(host_->script_question_text()), &dialog);
-    said->setWordWrap(true);
-    column->addWidget(said);
+    column->addWidget(scrolledWords(text(host_->script_question_text()), &dialog), 1);
     const QString detail = text(host_->script_question_detail());
     if (!detail.isEmpty()) {
-        column->addWidget(plainLabel(detail, &dialog));
+        column->addWidget(scrolledWords(detail, &dialog));
     }
     const QtScriptEntry asked = host_->script_question_entry();
     QLineEdit* entry = nullptr;
@@ -5116,6 +5272,7 @@ void MainWindow::askForAScript()
         QPushButton* button = buttons->addButton(text(labels[index]), QDialogButtonBox::ActionRole);
         if (index + 1 == labels.size()) {
             button->setDefault(true);
+            button->setFocus();
         }
         const int at = static_cast<int>(index);
         connect(button, &QPushButton::clicked, &dialog, [&dialog, &pressed, at] {
@@ -5271,8 +5428,10 @@ void MainWindow::askForAPassword()
     // question for three hosts, and a sentence written here would be this host's alone.
     const rust::String prompt = host_->password_prompt();
     column->addWidget(plainLabel(text(prompt), &dialog));
+    dialog.setAccessibleDescription(text(prompt).section(QLatin1Char('\n'), 0, 0));
     auto* entry = new QLineEdit(&dialog);
     entry->setEchoMode(QLineEdit::Password);
+    entry->setAccessibleName(QStringLiteral("Password"));
     column->addWidget(entry);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     column->addWidget(buttons);
@@ -5634,6 +5793,118 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
                 fail(QStringLiteral("a question was not answered by a key pressed at it"));
             }
         }
+        // **The second press of a double click answers nothing in a dialogue that has gone up since the
+        // first** (ADR 10658), and one made there after that does.
+        {
+            bool painted = false;
+            bool second = false;
+            bool later = false;
+            const auto press = [](QWidget* at, QEvent::Type type, quint64 when) {
+                const QPointF where(2, 2);
+                const auto held = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+                QMouseEvent hand(type, where, at->mapToGlobal(where), Qt::LeftButton, held, Qt::NoModifier);
+                hand.setTimestamp(when);
+                QCoreApplication::sendEvent(at, &hand);
+            };
+            press(&window, QEvent::MouseButtonPress, 100000);
+            QTimer hand;
+            hand.setInterval(0);
+            QObject::connect(&hand, &QTimer::timeout, &window, [&] {
+                auto* asked = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (asked == nullptr) {
+                    return;
+                }
+                // Painted first, and pressed at the next turn of the loop.
+                if (!painted) {
+                    asked->repaint();
+                    painted = true;
+                    return;
+                }
+                hand.stop();
+                const QPointer<QPushButton> button = asked->findChild<QPushButton*>();
+                press(button, QEvent::MouseButtonDblClick, 100050);
+                press(button, QEvent::MouseButtonRelease, 100060);
+                second = !asked->isVisible();
+                if (!second) {
+                    press(button, QEvent::MouseButtonPress, 200000);
+                    press(button, QEvent::MouseButtonRelease, 200010);
+                    later = !asked->isVisible();
+                    asked->reject();
+                }
+            });
+            hand.start();
+            window.askAQuestion();
+            if (second) {
+                fail(QStringLiteral("a question was answered by the second press of a double click"));
+            } else if (!later) {
+                fail(QStringLiteral("a question was not answered by a click made at it"));
+            }
+        }
+        // A press in the list a box of the dialogue opened is the dialogue's, so the button pressed soon after
+        // it is heard (3442-C09); and a press that is not taken puts off none after it (3442-C08).
+        {
+            QDialog dialog;
+            QVBoxLayout column(&dialog);
+            QComboBox box;
+            box.addItems({QStringLiteral("1"), QStringLiteral("2")});
+            QPushButton button(QStringLiteral("Print"));
+            column.addWidget(&box);
+            column.addWidget(&button);
+            const PressedAt only(dialog);
+            dialog.show();
+            // Painted at a turn of the loop, as a dialogue somebody sees is: before that it takes no press.
+            QCoreApplication::processEvents();
+            dialog.repaint();
+            int clicks = 0;
+            QObject::connect(&button, &QPushButton::clicked, &dialog, [&clicks] { ++clicks; });
+            const auto press = [](QWidget* at, quint64 when) {
+                const QPointF where(2, 2);
+                for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                    const auto held =
+                        type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+                    QMouseEvent hand(type, where, at->mapToGlobal(where), Qt::LeftButton, held,
+                                     Qt::NoModifier);
+                    hand.setTimestamp(when);
+                    QCoreApplication::sendEvent(at, &hand);
+                }
+            };
+            box.showPopup();
+            press(box.view()->viewport(), 300000);
+            box.hidePopup();
+            press(&button, 300100);
+            if (clicks != 1) {
+                fail(QStringLiteral("a button was not heard after a choice from a list"));
+            }
+            const auto within = static_cast<quint64>(QApplication::doubleClickInterval());
+            clicks = 0;
+            press(&window, 400000);
+            press(&button, 400000 + within * 2 / 3);
+            if (clicks != 0) {
+                fail(QStringLiteral("a button took the second press of a double click"));
+            }
+            press(&button, 400000 + within * 4 / 3);
+            if (clicks != 1) {
+                fail(QStringLiteral("a press that was not taken put off the next"));
+            }
+        }
+        // A person who hears the dialogue is told what it asks, and its words have a name (3442-C10).
+        {
+            QDialog dialog;
+            const auto* words =
+                scrolledWords(QStringLiteral("The host this goes to: a.example\nmore"), &dialog);
+            if (words->accessibleName().isEmpty() ||
+                dialog.accessibleDescription() != QStringLiteral("The host this goes to: a.example")) {
+                fail(QStringLiteral("a question's words are not told: %1").arg(dialog.accessibleDescription()));
+            }
+        }
+        // A document's words of any length leave what stands under them on the screen (ADR 10555).
+        {
+            const std::unique_ptr<QTextEdit> words(
+                scrolledWords(QStringLiteral("word ").repeated(20000), nullptr));
+            if (words->minimumSizeHint().height() > 400 || words->minimumHeight() > 400) {
+                fail(QStringLiteral("a long question asks for a height of %1").arg(words->minimumHeight()));
+            }
+        }
         if (!wentUp(&MainWindow::askForAPassword)) {
             fail(QStringLiteral("a password asked for while the host was in use never went up"));
         }
@@ -5710,7 +5981,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     MainWindow window(std::move(host));
     window.show();
     window.activateWindow();
-    constexpr std::size_t fields = 10;
+    constexpr std::size_t fields = 11;
     for (int look = 0; look < 250 && window.controls_.size() != fields; ++look) {
         turn(20);
     }
@@ -5891,7 +6162,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
         }
     };
     over(7, code->text(), QStringLiteral("as opened"));
-    over(8, note->toPlainText(), QStringLiteral("as opened"));
+    over(8, typedIn(note), QStringLiteral("as opened"));
     code->setFocus();
     turn(20);
     code->setCursorPosition(2);
@@ -5901,7 +6172,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     inside.setPosition(2);
     note->setTextCursor(inside);
     note->insertPlainText(QStringLiteral("x"));
-    over(8, note->toPlainText(), QStringLiteral("after a refused character"));
+    over(8, typedIn(note), QStringLiteral("after a refused character"));
 
     // 3224-S05: a drop-down says a value that is none of its options, and chooses none.
     auto* size = qobject_cast<QComboBox*>(window.controls_[9]);
@@ -5911,6 +6182,75 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
                  .arg(size == nullptr ? QString() : size->placeholderText())
                  .arg(size == nullptr ? -2 : size->currentIndex()));
     }
+
+    // 3174-H24: a note's editor shows what the note says after an undo and after a redo, and the
+    // next key adds to that; a no-break space of the file's is still one after a key.
+    const auto says = [&window] {
+        for (const QtPopup& popup : window.host_->popups(9.0F)) {
+            if (popup.retypes) {
+                return asPlainText(text(popup.text));
+            }
+        }
+        return QString();
+    };
+    for (const QtPopup& popup : window.host_->popups(9.0F)) {
+        if (popup.retypes) {
+            window.editNote(popup, -1);
+            break;
+        }
+    }
+    if (window.noteEditor_ == nullptr) {
+        fail(QStringLiteral("the note's window opened no editor"));
+        return failed;
+    }
+    const auto both = [&](const QString& expected, const QString& after) {
+        const QString shows = window.noteEditor_ == nullptr ? QStringLiteral("(no editor)")
+                                                            : typedIn(window.noteEditor_);
+        if (shows != expected || says() != expected) {
+            fail(QStringLiteral("%1, the note's editor shows \"%2\" and the note says \"%3\"")
+                     .arg(after, shows, says()));
+        }
+    };
+    const QString opened = QStringLiteral("a\u00A0b\nc");
+    both(opened, QStringLiteral("as opened"));
+    window.noteEditor_->insertPlainText(QStringLiteral("d"));
+    both(opened + QStringLiteral("d"), QStringLiteral("after a key"));
+    undo();
+    both(opened, QStringLiteral("after the undo"));
+    window.noteEditor_->moveCursor(QTextCursor::End);
+    window.noteEditor_->insertPlainText(QStringLiteral("e"));
+    both(opened + QStringLiteral("e"), QStringLiteral("after a key that follows an undo"));
+
+    // 3419-C03: a key changes the characters it touches, so a line separator and a paragraph
+    // separator of the file's are still themselves after one, in a note and in a field.
+    const auto keeps = [&fail](const QString& what, const QString& holds, const QString& expected) {
+        if (holds != expected) {
+            fail(QStringLiteral("after a key, %1 holds \"%2\"")
+                     .arg(what, QString::fromLatin1(holds.toUtf8().toPercentEncoding())));
+        }
+    };
+    for (const QtPopup& popup : window.host_->popups(9.0F)) {
+        if (popup.retypes && popup.note_number != window.noteNumber_) {
+            window.editNote(popup, -1);
+            break;
+        }
+    }
+    window.noteEditor_->moveCursor(QTextCursor::End);
+    window.noteEditor_->insertPlainText(QStringLiteral("d"));
+    for (const QtPopup& popup : window.host_->popups(9.0F)) {
+        if (popup.note_number == window.noteNumber_) {
+            keeps(QStringLiteral("the note"), text(popup.text),
+                  QStringLiteral("a\u2028b\u2029cd"));
+        }
+    }
+    auto* breaks = qobject_cast<QPlainTextEdit*>(window.controls_[10]);
+    if (breaks == nullptr) {
+        fail(QStringLiteral("the last field's control is not a QPlainTextEdit"));
+        return failed;
+    }
+    breaks->moveCursor(QTextCursor::End);
+    breaks->insertPlainText(QStringLiteral("d"));
+    keeps(QStringLiteral("the field"), held(10), QStringLiteral("a\u2028b\u2029c\u2028d"));
     return failed;
 }
 

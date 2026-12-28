@@ -72,7 +72,7 @@ impl Host {
             viewer_host::PrintKey::End(said) => {
                 self.dispatch(Command::Print(Printing::Finish));
                 self.print.standing = false;
-                println!("note: {said}");
+                viewer_host::tell!("note: {said}");
             }
         }
     }
@@ -133,7 +133,7 @@ impl Host {
                 Look::Same => {}
                 Look::Changed => {
                     if let Some(said) = panel.said() {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                     self.card_changed();
                 }
@@ -218,7 +218,7 @@ impl Host {
         };
         let start = panel.held(route, held, sizes);
         if let Some(said) = panel.said() {
-            println!("note: {said}");
+            viewer_host::tell!("note: {said}");
         }
         if let Some(route) = start {
             self.start_the_press_print(route);
@@ -233,7 +233,7 @@ impl Host {
         };
         let (grant, pages, template) = (panel.grant(), panel.pages().to_vec(), panel.template());
         let title = panel.title().to_owned();
-        println!(
+        viewer_host::tell!(
             "note: printing to {} in the press's colourants, over IPP",
             route.queue()
         );
@@ -273,14 +273,14 @@ impl Host {
                 self.print.job = None;
                 self.print.panel = None;
                 for note in &notes {
-                    println!("note: {note}");
+                    viewer_host::tell!("note: {note}");
                 }
                 // A worker gone took its print operation with it; there is nothing to end.
                 if self.print.standing {
                     self.dispatch(Command::Print(Printing::Finish));
                     self.print.standing = false;
                 }
-                println!("note: {ending}");
+                viewer_host::tell!("note: {ending}");
                 self.card_changed();
                 false
             }
@@ -350,11 +350,11 @@ impl Host {
                 [],
             );
             if let Some(said) = panel.said() {
-                println!("note: {said}");
+                viewer_host::tell!("note: {said}");
             }
         }
         if self.print.panel.take().is_some() {
-            println!(
+            viewer_host::tell!(
                 "note: the print panel is closed: the confined viewer that granted the print is \
                  gone ({why})"
             );
@@ -365,17 +365,23 @@ impl Host {
     /// A key while the panel is up, taken whatever it is because the card is modal. Answers
     /// whether the card is up.
     pub(crate) fn print_card_key(&mut self, key: &Key) -> bool {
+        let a_page = match key {
+            Key::Named(NamedKey::PageDown) => self.a_page_of_the_card(true),
+            Key::Named(NamedKey::PageUp) => self.a_page_of_the_card(false),
+            _ => 0,
+        };
         let Some(panel) = self.print.panel.as_mut() else {
             return false;
         };
         let changed = match key {
             Key::Named(NamedKey::ArrowUp) => panel.move_by(-1),
             Key::Named(NamedKey::ArrowDown) => panel.move_by(1),
+            Key::Named(NamedKey::PageUp | NamedKey::PageDown) => panel.move_by(a_page),
             Key::Named(NamedKey::Enter) => match panel.enter() {
                 Enter::Nothing => false,
                 Enter::Asked => {
                     if let Some(said) = panel.said() {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                     true
                 }
@@ -387,14 +393,14 @@ impl Host {
             Key::Named(NamedKey::Escape) => match panel.escape() {
                 Escape::Close => {
                     self.print.panel = None;
-                    println!(
+                    viewer_host::tell!(
                         "note: the print panel is closed; the window shows what would print until \
                          the print key ends it"
                     );
                     true
                 }
                 Escape::Declined(said) => {
-                    println!("note: {said}");
+                    viewer_host::tell!("note: {said}");
                     true
                 }
                 Escape::StopJob => {
@@ -419,6 +425,23 @@ impl Host {
             .panel
             .as_ref()
             .map_or_else(Vec::new, Panel::lines)
+    }
+
+    /// How many lines a page of the panel's card is in this window ([`viewer_ui::chrome::a_page`]).
+    fn a_page_of_the_card(&self, down: bool) -> isize {
+        let (Some(panel), Some(chrome), Some(window)) = (
+            self.print.panel.as_ref(),
+            self.chrome.as_ref(),
+            self.window.as_ref(),
+        ) else {
+            return 0;
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a display's scale factor is a small ratio"
+        )]
+        let scale = window.scale_factor() as f32;
+        viewer_ui::chrome::a_page(chrome, panel, window.inner_size().height, scale, down)
     }
 
     /// The panel's card, where it is up.

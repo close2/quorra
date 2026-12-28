@@ -30,7 +30,7 @@ mod keys;
 #[path = "typing/obscured.rs"]
 mod obscured;
 
-pub(crate) use in_order::Keyboard;
+pub(crate) use in_order::{Keeping, Keyboard};
 pub(crate) use obscured::Obscured;
 
 // The colour §12.5.6.6's text is written in when this host creates one: the three windows' one

@@ -274,8 +274,9 @@ pub(super) const REMEDIES: &[Remedy] = &[
     },
     // ISO 19005-4 section 6.2.3: a page's own `OutputIntents` array, held to the catalog's
     // rules. Mechanical on the same proof — an entry is pointed at another's object only where the
-    // two carry the same profile — and every other way a page's array fails is refused in
-    // `super::super::sites` by its own sentence (`doc/adr/5573`).
+    // two carry the same profile (`doc/adr/5573`) — and where a profile's header is restated as what
+    // its bytes are; a profile that is not one the clause admits is replaced, as `CONDITIONAL` says
+    // (ADR 10510).
     Remedy {
         requirement: "graphics/page-output-intents-have-the-same-shape",
         answer: Answer::Mechanical(Rewrite::PageSharedDestinationProfile),
@@ -289,6 +290,12 @@ pub(super) const REMEDIES: &[Remedy] = &[
     Remedy {
         requirement: "graphics/spot-colourants-appear-in-the-colorants-dictionary",
         answer: Answer::Mechanical(Rewrite::SpotColorantEntry),
+    },
+    // ISO 19005-2 section 6.2.4.4, ISO 19005-4 section 6.2.4.4: each definition of an ink keeps its
+    // colours under a name of its own (ADR 10630). An operator's `winner` is asked first.
+    Remedy {
+        requirement: crate::inks::ROW,
+        answer: Answer::Loses(Loss::InkRenamed, Rewrite::InkRenamed),
     },
     // ISO 19005-2 section 6.2.4.3, ISO 19005-4 section 6.2.4.3, and the two transparency
     // subclauses that turn on the same sentence — ISO 19005-2 section 6.2.10 and ISO 19005-4
@@ -628,6 +635,12 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
         super::super::rejected_destination::SITE,
         Conditional::PerDocument(Losses::one(Loss::DestinationProfileReplaced)),
     ),
+    // A page's own destination profile is restated where its header alone is wrong, and otherwise
+    // that page's default colour space or replaced, on the same terms (ADR 10510, ADR 10695).
+    (
+        "graphics/page-output-intents-have-the-same-shape",
+        Conditional::PerDocument(Losses::one(Loss::DestinationProfileReplaced)),
+    ),
     // A bare blend mode name the standard does not define is restated as the `Normal` this
     // reader draws it as, at the loss `content-as-drawn`; an array is the standard's own answer
     // and loses nothing (`doc/adr/3643`).
@@ -849,11 +862,6 @@ pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[
         "graphics/jpeg2000-uses-the-baseline-feature-set",
         Because::NotBuiltYet(JPEG2000_BASELINE_NOT_REACHED),
     ),
-    // ISO 19005-2 section 6.2.4.4, ISO 19005-4 section 6.2.4.4: section 4.5's two rows.
-    (
-        "graphics/separations-of-one-name-agree",
-        Because::NotBuiltYet(SEPARATIONS_NOT_RECONCILED),
-    ),
     // ISO 19005-2 section 6.2.9.2, ISO 19005-4 section 6.2.8.2: section 2.3's one workaround.
     (
         "graphics/no-reference-xobjects",
@@ -1001,16 +1009,6 @@ const PROFILE_ALTERNATE_REINTERPRETS: &str = "an ICCBased colour space in this f
      every colour is stated as this reader showed it. What changes is for a processor that could \
      read the profile: its colours there were managed, and now they are the alternate's. The \
      report counts every array rewritten";
-
-/// Why two `Separation` arrays of one name are not reconciled by default.
-const SEPARATIONS_NOT_RECONCILED: &str = "two Separation arrays here name the same colourant and \
-     define it differently. doc/pdf-a-conversion-limits.md section 4.5: making them agree means \
-     choosing one definition and rewriting the others, and the two may genuinely render \
-     differently, so nothing in the file says which one its producer meant. A configuration that \
-     answers this site with remedy = \"supply\" and winner = \"first\" or \"most-used\" names \
-     which of the file's own definitions the archive means, and every other array naming the \
-     colourant is restated to it; a document assembled from several producers routinely lands \
-     here";
 
 /// Why a reference `XObject`'s `/Ref` is not dropped in favour of its proxy.
 const REFERENCE_XOBJECT_NOT_PROXIED: &str = "doc/pdf-a-conversion-limits.md section 2.3's one \

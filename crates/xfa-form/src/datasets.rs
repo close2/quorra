@@ -207,7 +207,85 @@ fn settle(nodes: &mut [Node], place: &[Option<usize>]) {
     }
 }
 
+/// The `datasets` packet of a form that states none: XFA 3.3 page 138's `xfa:data` with nothing
+/// in it, inside the packet's element.
+const EMPTY_PACKET: &str = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
+                            <xfa:data/></xfa:datasets>";
+
+/// The `xfa:data` of a packet that states none, its prefix declared on itself because the packet
+/// may bind the namespace to another.
+const EMPTY_DATA: &str = "<xfa:data xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"/>";
+
+/// `text` with `inner` as the last child of `element`.
+fn with_child(text: &str, element: &xml::Element, inner: &str) -> String {
+    let (before, after) = match &element.content {
+        Some(content) => (text.get(..content.end), text.get(content.end..)),
+        None => (
+            text.get(..element.start_end.start),
+            text.get(element.start_end.end..),
+        ),
+    };
+    // not a repair: the ranges are the parser's own, over the text it read.
+    let (before, after) = (before.unwrap_or(text), after.unwrap_or_default());
+    if element.content.is_some() {
+        format!("{before}{inner}{after}")
+    } else {
+        format!("{before}>{inner}</{}>{after}", element.qualified)
+    }
+}
+
 impl Datasets {
+    /// The packet of a resource that holds none: an `xfa:data` with nothing in it, which a merge
+    /// reads as page 172's empty merge and [`Self::keep`] writes the first record into (ADR
+    /// 10535).
+    ///
+    /// # Errors
+    ///
+    /// None in practice: what is parsed is this module's own text.
+    pub fn empty() -> Result<Self, xml::XmlError> {
+        Self::within(
+            EMPTY_PACKET.to_owned(),
+            xml::parse(EMPTY_PACKET.as_bytes())?,
+        )
+    }
+
+    /// The packet inside `text`, whose parse `tree` is: the packet alone, or a whole resource.
+    ///
+    /// Where the text holds no `datasets` element, or one without its `xfa:data`, it is read with
+    /// the empty one put in, so that [`Self::text`] is the text a save writes the data into. A blank
+    /// form is written without either, and the values a person fills in are owed a place in its data
+    /// all the same (ADR 10535).
+    ///
+    /// # Errors
+    ///
+    /// [`xml::XmlError`] where the text with the empty element in it passes one of the parser's
+    /// bounds.
+    pub fn within(text: String, tree: Tree) -> Result<Self, xml::XmlError> {
+        let (parent, missing) = match tree.first("datasets") {
+            Some(datasets) if tree.child(datasets, "data").is_some() => {
+                return Ok(Self::new(text, tree, datasets));
+            }
+            Some(datasets) => (datasets, EMPTY_DATA),
+            None => (0, EMPTY_PACKET),
+        };
+        // A packet stands in the `xdp:xdp` root (XFA 3.3 page 1041); a text of another root is no
+        // resource to put one in.
+        let holds_it = |element: &&xml::Element| element.local == "xdp" || missing == EMPTY_DATA;
+        let Some(parent) = tree.get(parent).filter(holds_it) else {
+            return Ok(Self {
+                text,
+                tree,
+                data: None,
+            });
+        };
+        let text = with_child(&text, parent, missing);
+        let tree = xml::parse(text.as_bytes())?;
+        let data = tree
+            .first("datasets")
+            .and_then(|datasets| tree.child(datasets, "data"));
+        Ok(Self { text, tree, data })
+    }
+
     /// Reads the packet whose text is `text`, `datasets` being the element index of its
     /// `xfa:datasets` element in `tree`.
     #[must_use]
@@ -1640,6 +1718,46 @@ mod tests {
         <exclGroup name=\"size\"><field><ui><checkButton/></ui><items><text>S</text></items></field>\
         <field><ui><checkButton/></ui><items><text>L</text></items></field></exclGroup>\
         </subform></template>";
+
+    /// A resource without a packet, or a packet without its data, is read with the empty one put
+    /// in, and one that states both is read as it stands (ADR 10535).
+    #[test]
+    fn a_resource_without_data_is_read_with_an_empty_one() {
+        let within = |text: &str| {
+            let tree = parse(text.as_bytes()).expect("well formed");
+            Datasets::within(text.to_owned(), tree).expect("still well formed")
+        };
+        let whole = "<d:datasets xmlns:d=\"x\"><d:data/></d:datasets>";
+        assert_eq!(within(whole).text(), whole);
+        for (text, start, end) in [
+            (
+                "<d:datasets xmlns:d=\"x\" />",
+                "<d:datasets xmlns:d=\"x\" ><xfa:data ",
+                "/></d:datasets>",
+            ),
+            (
+                "<datasets><dataDescription/></datasets>",
+                "<datasets><dataDescription/><xfa:data ",
+                "/></datasets>",
+            ),
+            (
+                "<xdp:xdp xmlns:xdp=\"y\"><template/></xdp:xdp>",
+                "<xdp:xdp xmlns:xdp=\"y\"><template/><xfa:datasets ",
+                "</xfa:datasets></xdp:xdp>",
+            ),
+        ] {
+            let read = within(text);
+            assert!(
+                read.text().starts_with(start) && read.text().ends_with(end),
+                "{}",
+                read.text()
+            );
+            assert!(read.data.is_some(), "{text}");
+        }
+        assert!(Datasets::empty().expect("its own text").data.is_some());
+        // A text whose root holds no packets is given none.
+        assert_eq!(within("<template/>").text(), "<template/>");
+    }
 
     /// Only the changed value's content is replaced; the packet written is the merge's Data DOM,
     /// so the values re-normalisation made for `total` and `size`, which the data lacks, are

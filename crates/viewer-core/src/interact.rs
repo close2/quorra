@@ -23,6 +23,7 @@ use pdf_syntax::{Dictionary, Document, ObjectId};
 use crate::awaited::{Requested, purpose_of};
 use crate::command::Purpose;
 use crate::open::{Open, Reached};
+use crate::submitted::Submitted;
 
 mod deprecated_media;
 mod rich_media;
@@ -953,6 +954,7 @@ fn resolve(
                 submit,
                 click.as_ref(),
                 subject,
+                &mut open.submitted,
                 &mut outcome,
             ),
             Request::Import(request) => imports.push(request),
@@ -1060,6 +1062,7 @@ fn submitted(
     submit: &pdf_model::action::SubmitForm,
     click: Option<&Click>,
     subject: &str,
+    waiting: &mut Submitted,
     outcome: &mut Outcome,
 ) {
     let origin = Raiser::Widget(click.and_then(|click| click.widget));
@@ -1069,6 +1072,7 @@ fn submitted(
         Composing::Action(submit, click),
         origin,
         subject,
+        waiting,
         outcome,
     );
 }
@@ -1080,6 +1084,7 @@ pub(crate) fn script_submitted(
     document: &Document,
     view: &mut pdf_model::view::ViewState,
     submit: &pdf_model::action::SubmitForm,
+    waiting: &mut Submitted,
     outcome: &mut Outcome,
 ) {
     submitted(
@@ -1088,6 +1093,7 @@ pub(crate) fn script_submitted(
         submit,
         None,
         "a script's this.submitForm",
+        waiting,
         outcome,
     );
 }
@@ -1102,6 +1108,7 @@ pub(crate) fn form_submitted(
     document: &Document,
     view: &mut pdf_model::view::ViewState,
     submit: &pdf_model::xfa::FormSubmit,
+    waiting: &mut Submitted,
     outcome: &mut Outcome,
 ) {
     let subject = format!("the XFA form: {}", submit.label);
@@ -1116,7 +1123,9 @@ pub(crate) fn form_submitted(
         pdf_model::xfa::FormBody::Action(action) => Composing::Action(action, None),
         pdf_model::xfa::FormBody::Packaged(packaged) => Composing::Packaged(packaged),
     };
-    carry_out(document, view, composing, origin, &subject, outcome);
+    carry_out(
+        document, view, composing, origin, &subject, waiting, outcome,
+    );
 }
 
 /// What a submit composes its body from.
@@ -1166,8 +1175,13 @@ fn carry_out(
     composing: Composing<'_>,
     origin: Raiser<'_>,
     subject: &str,
+    waiting: &mut Submitted,
     outcome: &mut Outcome,
 ) {
+    if waiting.is_full() {
+        outcome.notes.extend(waiting.declined(subject));
+        return;
+    }
     if origin.before(document, view) {
         outcome.notes.push(format!(
             "{subject} declines — the XFA form's preSubmit script set $event.cancelAction, which \
@@ -1195,6 +1209,7 @@ fn carry_out(
                     .iter()
                     .map(|owed| format!("{subject} submits — {owed}")),
             );
+            waiting.composed(&submission);
             outcome.submissions.push(submission);
         }
         Err(why) => {

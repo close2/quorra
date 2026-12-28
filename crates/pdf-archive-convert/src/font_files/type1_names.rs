@@ -51,6 +51,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use super::super::decision::Because;
 use super::super::to_unicode::beside_encoding::{Beside, Otherwise, map_beside};
+use super::super::to_unicode::unknown::Counting;
 
 /// What a `TrueType` dictionary is given to be the `Type1` font drawing the same glyphs.
 #[derive(Debug, Clone)]
@@ -74,7 +75,7 @@ impl AsType1 {
 /// The map that has the font `dict`, written as `written`, say of each code `used` shows what the
 /// source says of it; `None` where it does without one.
 pub(super) fn characters(
-    (document, target): (&Document, Target),
+    (document, target, counting): (&Document, Target, Counting),
     dict: &Dictionary,
     written: &AsType1,
     used: &SelectedFont,
@@ -84,7 +85,7 @@ pub(super) fn characters(
     as_type1(&mut retyped, written.clone());
     let (before, after) = (loaded(document, dict)?, loaded(document, &retyped)?);
     Ok(map_beside(
-        (document, target),
+        (document, target, counting),
         dict,
         (&before, &after),
         used,

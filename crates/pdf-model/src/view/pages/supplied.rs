@@ -999,7 +999,8 @@ impl<'a> Supplying<'a> {
             .trailer()
             .get("Root")
             .and_then(Object::as_reference)?;
-        let mut catalog = target.get(root).as_dict()?.clone();
+        let (root, held) = target.place_of(root);
+        let mut catalog = held.as_dict()?.clone();
         // not a repair: a document with no form is given Table 224's dictionary.
         let mut form = self.target_form.clone().unwrap_or_default();
         let joined = |key: &str, more: &[ObjectId]| {

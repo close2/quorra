@@ -665,12 +665,13 @@ fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path,
         "the C program failed on the held job:\n{}",
         String::from_utf8_lossy(&ran.stderr)
     );
+    // A part may be several lines, as the question's reasons are: it ends where the next one is said.
     let line = |level: &str, part: &str| -> String {
-        let start = format!("held {level} {part}: ");
-        said.lines()
-            .find_map(|line| line.strip_prefix(&start))
-            .expect("the program says each part of the decision at each level")
-            .to_owned()
+        let (_, from) = said
+            .split_once(&format!("held {level} {part}: "))
+            .expect("the program says each part of the decision at each level");
+        let part = from.split_once("\nheld ").map_or(from, |(part, _)| part);
+        part.trim_end().to_owned()
     };
     for (level, verdict) in [("refuse", 2), ("ask", 1), ("warn", 0), ("print", 0)] {
         let verdict = if lossy { verdict } else { 0 };
@@ -691,6 +692,7 @@ fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path,
         named(line("ask", "reasons"));
         assert!(line("ask", "choice").contains("--print-losses=ask"));
         named(line("ask", "declined"));
+        named(line("ask", "each"));
         named(line("warn", "said"));
         assert_eq!(line("print", "said"), NO_ANSWER);
     } else {
@@ -844,7 +846,7 @@ fn what_the_window_owed(said: &str) {
         "owed kinds 25 (header 25), unknown is unknown",
         // The host's opener refused an OPEN_URI record's URL; the window says it, and a null
         // argument is refused by status (ADRs 3217, 3219).
-        "window open failed: https://example.org/clip.mp4 was handed to the program hosting this \
+        "window open failed: \"https://example.org/clip.mp4\" was handed to the program hosting this \
          window, for the platform's own opener, which did not open it: no player; null is 1",
         // `viewer_host::Tab`'s six, in the order and the words every window shows them.
         "panels offered 6 (header 6): Contents Pages Layers Files Read About",
@@ -918,11 +920,12 @@ fn what_the_window_owed(said: &str) {
         // Tab reaches the push-button and Space presses it: the submission's owed sentence, then
         // the reader's default level for a form leaving this machine, which asks.
         "said: page 1: this annotation submits — Table 240 bit 11's ExclNonUserAnnots",
-        // `viewer_host::may_submit`'s question, its reasons and its choice as one record.
-        "window question: This document asks to send its form from this mach | You have set this \
+        // `viewer_host::may_submit`'s question, its reasons and its choice as one record; the
+        // host stands on its first line (ADR 10555).
+        "window question: The host this goes to: \u{2068}example.org\u{2069}\nThis docu | You have set this \
          reader to ask before a form is sent",
         "window answered no: submit-form: declined — you answered \"Do not\". It would have been \
-         POST https://example.org/submit",
+         POST \"https://example.org/submit\"",
         // And the question was taken by the answer, so a dialogue closed twice answers once.
         "a second answer: there is nothing to answer with",
         // And a password for a document no prompt is out for opens nothing.

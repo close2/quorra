@@ -43,7 +43,7 @@ impl App {
         };
         self.typing = self.typing_in_the_field_at(at, offset);
         if was && self.typing.is_none() {
-            println!("note: the keyboard is back on the page");
+            viewer_host::tell!("note: the keyboard is back on the page");
         }
     }
 
@@ -69,7 +69,7 @@ impl App {
         // Table 231 bit 14: the value answers as bullets, so the characters are this window's to
         // hold while it has the keyboard (`obscured`, ADR 9520).
         if shown.obscured {
-            println!("note: typing into the password field {said}, which shows bullets");
+            viewer_host::tell!("note: typing into the password field {said}, which shows bullets");
             return Some(self.aimed_at_password(typing, &name.qualified, &shown.text));
         }
         // **Table 233 bit 19's other half.** `Answer::Field` answers a combo box with characters
@@ -80,16 +80,18 @@ impl App {
         // sentence lives for all three hosts (ADR 0596).
         if !pressed.kind.takes_typed_characters() {
             if matches!(pressed.kind, ControlKind::List { .. }) {
-                println!("note: {said} is a list box — the arrows select one of its options");
+                viewer_host::tell!(
+                    "note: {said} is a list box — the arrows select one of its options"
+                );
             } else {
-                println!(
+                viewer_host::tell!(
                     "note: {said} states Table 233 bit 19 clear, so it shall include only a \
                      drop-down list — the arrows select one of its options, and Space shows them"
                 );
             }
             return None;
         }
-        println!("note: typing into the field {said}");
+        viewer_host::tell!("note: typing into the field {said}");
         Some(typing)
     }
 
@@ -155,7 +157,7 @@ impl App {
         }
         self.typing = None;
         self.obscured = None;
-        println!("note: the field being typed into has lost the focus, which commits it");
+        viewer_host::tell!("note: the field being typed into has lost the focus, which commits it");
         if let Some((current, aim)) = self.aimed(typing)
             && let Aim::Field(field) = &aim
         {
@@ -235,7 +237,7 @@ impl App {
         } else {
             Command::CancelField { field }
         });
-        println!("note: the keyboard is back on the page");
+        viewer_host::tell!("note: the keyboard is back on the page");
         self.redraw();
         true
     }
@@ -294,9 +296,9 @@ impl App {
             self.dispatch(Command::CancelField {
                 field: field.clone(),
             });
-            println!("note: the typing is abandoned");
+            viewer_host::tell!("note: the typing is abandoned");
         }
-        println!("note: the keyboard is back on the page");
+        viewer_host::tell!("note: the keyboard is back on the page");
         // The caret goes with the keyboard, and the window is what has to be told: an annotation's
         // Escape changes nothing about the *document*, so no command is sent and nothing else
         // would ask for the frame that takes the caret off the screen.
@@ -335,9 +337,10 @@ impl App {
         else {
             return None;
         };
-        println!(
+        viewer_host::tell!(
             "note: typing into the free text annotation {} {}",
-            annotation.number, annotation.generation
+            annotation.number,
+            annotation.generation
         );
         let caret = match self.viewer.query(Query::Offset { at, point: at }) {
             Answer::Offset(offset) => offset,
@@ -396,7 +399,7 @@ impl App {
         // `false`: this host draws the page's own widget appearances, so a click on a text or
         // choice field is one it aims a caret or a list at rather than one it cannot reach.
         if let Some(said) = clicked.note() {
-            println!("note: {said}");
+            viewer_host::tell!("note: {said}");
         }
         match clicked {
             Clicked::Toggles {
@@ -405,7 +408,7 @@ impl App {
                 entered,
                 annotation,
             } => {
-                println!("note: setting the field {} to {value}", name.shown());
+                viewer_host::tell!("note: setting the field {} to {value}", name.shown());
                 if whole {
                     self.dispatch(viewer_host::form::turned(
                         annotation,
@@ -508,7 +511,7 @@ impl App {
                     .is_some_and(|there| there.annotation == focused)
             });
         if place.is_none() {
-            println!(
+            viewer_host::tell!(
                 "note: no place was found where the focused field is not under another, so the \
                  keyboard stays on the page"
             );

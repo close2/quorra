@@ -128,7 +128,7 @@ impl Host {
                 bytes,
             }),
             Err(error) => {
-                eprintln!("note: {error}");
+                viewer_host::say!("note: {error}");
                 None
             }
         }

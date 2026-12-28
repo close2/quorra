@@ -957,6 +957,22 @@ pub fn retypable(document: &Document, view: &crate::view::ViewState, annotation:
     })
 }
 
+/// What a text note says, whichever page it is on: what a person or a script retyped it to, and else
+/// the text its window would show. `None` where `note` names nothing with a text.
+#[must_use]
+pub fn note_says(
+    document: &Document,
+    view: &crate::view::ViewState,
+    note: ObjectId,
+) -> Option<String> {
+    if let Some(retyped) = view.note_text(note) {
+        return Some(retyped.to_owned());
+    }
+    let resolved = Seen::of(document, view).get(note);
+    let note = resolved.as_dict()?;
+    text(document, note, "Contents").or_else(|| rich_text(document, note))
+}
+
 /// The objects a window is read through: the annotations this viewing session added, then the
 /// file's (ADR 7990, review 2379-N04).
 ///

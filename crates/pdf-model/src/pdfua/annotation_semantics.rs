@@ -354,7 +354,7 @@ fn in_artifact(document: &Document, tree: &Tree, element: &Dictionary) -> bool {
 
 /// Whether the annotation's `/Rect` has zero height and zero width (section 8.9.2.4.13).
 fn zero_sized(document: &Document, annot: &Dictionary) -> bool {
-    super::rect(document, annot).is_some_and(|[x0, y0, x1, y1]| {
+    crate::annotation::rectangle(document, annot, "Rect").is_some_and(|[x0, y0, x1, y1]| {
         (x1 - x0).abs() <= f32::EPSILON && (y1 - y0).abs() <= f32::EPSILON
     })
 }

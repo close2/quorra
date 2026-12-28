@@ -293,8 +293,14 @@ fn drawn_twice(
     (after, is): (&Document, &Page),
     pixels_left: &mut u64,
 ) -> WithoutTheFunction {
-    let was = pdf_model::content::interpret(before, was);
-    let is = pdf_model::content::interpret(after, is);
+    // Nobody watches a conversion, so a page that fans out past the allowance is not compared (ADR
+    // 10507).
+    let (Ok(was), Ok(is)) = (
+        pdf_model::content::interpret_unwatched(before, was),
+        pdf_model::content::interpret_unwatched(after, is),
+    ) else {
+        return WithoutTheFunction::NotDrawn(NOT_DRAWN_WHOLE);
+    };
     if stopped_early(&was) || stopped_early(&is) {
         return WithoutTheFunction::NotDrawn(NOT_DRAWN_WHOLE);
     }
@@ -329,7 +335,6 @@ fn stopped_early(page: &Interpretation) -> bool {
         matches!(
             report,
             Unsupported::LimitReached { .. }
-                | Unsupported::FormEntryAllowance(_)
                 | Unsupported::NestingCycle { .. }
                 | Unsupported::ListBytes { .. }
                 | Unsupported::ResidentBytes { .. }

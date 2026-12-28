@@ -1,0 +1,123 @@
+[
+ {
+  "id": "3421-C01",
+  "kind": "marks the page showed are cut away",
+  "severity": "high",
+  "principle": "ISO 32000-2 \u00a78.10.1: a form \"produces the same results each time, subject only to the graphics state at the time it is invoked\"; its `Do` \"[c]oncatenates the matrix from the form dictionary's Matrix entry with the current transformation matrix (CTM)\" and \"[c]lips according to the form dictionary's BBox entry\". No clause forbids a form to invoke itself (ADR 0793).",
+  "summary": "A form that invokes itself moved or made smaller is cut at the first round, because matrix and clip are left out of what is compared. Both are parameters of the graphics state, so the form was not begun as before, and both can end a chain. Each level's /BBox is intersected with the levels above it: a form that draws a square, moves right and draws itself has ten squares and then an empty clip, after which nothing marks. The base drew all ten; this change draws one. A form that halves itself has a picture too: every round is smaller, and past a pixel nothing more is seen. issue19800.pdf is that file. By the clause its page shows the line at 24, 12, 6, 3, 1.5 points and on; it now shows three. That it is three comes from `shows`: the first round begins before any Tf, with a text size of 0, so the second round of the same form counts as another state. The number of lines kept follows from this reader's key and from nothing the file states. A chain with one invocation in each stream was at most 64 readings, so nothing had to be cut to end it in time.",
+  "code": "crates/pdf-model/src/content/closed_chain.rs:21-40 (module text), :62-77 (`Begun`), :148-163 (`begun`); crates/pdf-model/src/content/run.rs:98-107; crates/pdf-model/tests/closed_chains.rs (`a smaller copy each time`); crates/pdf-model/tests/raster_golden.tsv, issue19800.pdf; ADR 10506 `What is left out`; ledger rows 8.10.1 and 11.6.5.1",
+  "source": "Tried to refute. ADR 10506 states the shrinking chain as a choice, but rests it on `What is left out is what cannot end a chain`, which is false of the clip: xobject.rs:349-363 itself leaves a form unread where the clip admits nothing. The base reported NestingCycle at depth 64 on these pages, so the report is not new; the lost marks are. The ADR's argument from the clause holds only where CTM and clip come back the same. Mend: compare the CTM and the clip too, and give rounds begun in another state a count for each page (some thousands), named when it is spent. One self-invocation then reaches the depth bound as before, two of them end quickly, and the golden line goes back. C05 is ended by the same count.",
+  "failing_test": "closed_chains.rs: a form with /BBox [0 0 95 100] and content `0 0 9 9 re f 1 0 0 1 10 0 cm /F Do`, drawn once by the page. Expected ten squares at x = 0, 10 \u2026 90; there is one. And issue19800.pdf's golden line as it stood at 05c8b43e7.",
+  "fix_group": "G1, where a chain is cut: crates/pdf-model/src/content/closed_chain.rs, crates/pdf-model/src/content/run.rs, crates/pdf-model/src/content/markless.rs, crates/pdf-model/tests/closed_chains.rs, crates/pdf-model/tests/raster_golden.tsv, ADR 10506, doc/conformance/ledger.toml"
+ },
+ {
+  "id": "3421-C02",
+  "kind": "a file refused that was archived rightly",
+  "severity": "medium",
+  "principle": "ISO 19005-4 section 6.2.2: a named resource \"whose name is not referenced from the associated content stream, is not used for rendering and therefore shall be exempt\" (section 6.2.2 of ISO 19005-2 says the same); converter principles: refusing a whole document is the worst outcome",
+  "summary": "Two readings decide which pages a form without /Resources is on, and they differ. `keep_the_pages_defaults` asks `Reaching`, which follows every name in a page's XObject table, drawn or not. `torn_forms` asks the survey, which has only what a `Do` opened. A form that page 1 draws and page 2 only lists, where the two pages' default colour spaces differ, is torn for the first and whole for the second. It is taken out of `unresourced`, so it is given no dictionary, and no copy is made. The output then fails the device colour row and nothing is handed over. Before this change the form was given an empty dictionary and the default. Where the page that draws it states no default of its own, that was right. Producers commonly give every page one list of all forms.",
+  "code": "crates/pdf-archive-convert/src/rewrite.rs:3634-3673 (`keep_the_pages_defaults`); crates/pdf-archive-convert/src/fenced/reaching.rs:84-134 and fenced.rs:1251-1271 (`resource_entries`); crates/pdf-archive-convert/src/reader_resources.rs:605-639 (`torn_forms`)",
+  "source": "Tried to refute: `From::Drawn` is described as every stream the reader draws the page from, but it takes the page's whole table and only adds /Contents and appearances. The survey opens a form at its `Do` (survey/xobjects.rs:30-60). Mend: one answer for both, from the survey's opened streams.",
+  "failing_test": "a_pages_own_colours_kept.rs, the two-page fixture: page 1 states no default and draws /F; page 2 states DefaultRGB, lists /F and draws `0 0 1 1 re f` in DeviceGray. Expected an output at part 2 level B whose page 1 draws as the source; now none is written.",
+  "fix_group": "G2, a form's page colours: crates/pdf-archive-convert/src/reader_resources.rs, crates/pdf-archive-convert/src/rewrite.rs, crates/pdf-archive-convert/src/rewrite/reader_resources.rs, crates/pdf-archive-convert/tests/archive/a_pages_own_colours_kept.rs"
+ },
+ {
+  "id": "3421-C03",
+  "kind": "copies counted by the page and not by the colour",
+  "severity": "medium",
+  "principle": "ADR 10509 (\"written once for each page's dictionary\"); ISO 32000-2 \u00a78.6.5.6; converter principles",
+  "summary": "Whether two pages colour a form differently is asked of the entries as they are written, and the copies are made for each page's whole resource dictionary. Two pages naming equal DefaultRGB arrays under two object numbers count as different, which is how a merged file looks. And once one page differs, every page with a dictionary of its own gets its own copy, though only two sets of default spaces exist. Past 256 copies `assign` fails with TOO_MANY_COPIES, and that one Result also carries the forms that name resources, so a file whose PageResources repair would have worked is refused with it. A logo form without /Resources on 300 pages, one of them without the default, is refused; two dictionaries would have answered it.",
+  "code": "crates/pdf-archive-convert/src/reader_resources.rs:86-95, :380-412 (`copy_for_page`), :509-585 (`assign`), :605-639; crates/pdf-archive-convert/src/rewrite.rs:3648-3664 (`other != first`); crates/pdf-archive-convert/src/prepare.rs:1198-1219, :3819-3826",
+  "source": "Tried to refute: `share` makes one object of equal direct dictionaries, but pages differ in their fonts and images, so theirs are not equal. These forms name nothing, so a dictionary holding the page's default spaces alone is enough and is what `keep_the_pages_defaults` writes for a form that is not torn. Mend: key the copies of a torn form on the resolved default spaces, and keep the two populations' errors apart.",
+  "failing_test": "a_pages_own_colours_kept.rs: 300 pages, each with its own direct /Resources holding a differently named ExtGState and /F, 299 of them with DefaultRGB and one without. Expected an output with one copy of the form; now a refusal. And two pages naming equal DefaultRGB arrays as objects 10 and 11: expected one form and no copy.",
+  "fix_group": "G2, a form's page colours: crates/pdf-archive-convert/src/reader_resources.rs, crates/pdf-archive-convert/src/rewrite.rs, crates/pdf-archive-convert/src/rewrite/reader_resources.rs, crates/pdf-archive-convert/tests/archive/a_pages_own_colours_kept.rs"
+ },
+ {
+  "id": "3421-C04",
+  "kind": "a stop with no mitigation",
+  "severity": "medium",
+  "principle": "Converter principles, the owner's second message: \"IMO there are very few cases, where there shouldn't be a possible mitigation\"; \"A `stop` with no mitigation available needs its own argument\"",
+  "summary": "A form without /Resources that pages colour differently is refused in every profile where the page's own XObject table is not what names it: a form inside a form with resources of its own, an annotation's appearance stream shared by widgets on several pages, or a page inheriting a dictionary written in the page tree. Before, one page was recoloured in silence, which was wrong; now the whole document is lost. ADR 10509 lists three options and stops there, without an argument for the stop. At least four ways keep more. The outer form can be copied with the inner, up to the table that names it. An appearance can be copied for each annotation, whose /AP is what names it. An inherited dictionary can be written on the page, as ADR 8381 does for forms that name resources. As the last resort the page is archived as its picture, or one page's colours change as a named loss.",
+  "code": "crates/pdf-archive-convert/src/reader_resources.rs:612-637 (`unreachable`); crates/pdf-archive-convert/src/rewrite.rs:3669-3672; ADR 10509 `Decision` and `Consequences`; crates/pdf-archive-convert/src/fenced.rs:69-140 (no device colour row is one a picture is taken for)",
+  "source": "Tried to refute: `through_page_table` stays true for a form inside a form that itself states no /Resources, because its names are then the page's, and that nesting is handled. The other three routes end in a refusal. It is no owner question: the owner's words decide it.",
+  "failing_test": "a_pages_own_colours_kept.rs: the two-page fixture with /F inside a form /G that states /Resources << /XObject << /F 8 0 R >> >>. Expected an output whose two pages draw as the source's; now none.",
+  "fix_group": "G2, a form's page colours: crates/pdf-archive-convert/src/reader_resources.rs, crates/pdf-archive-convert/src/rewrite.rs, crates/pdf-archive-convert/src/rewrite/reader_resources.rs, crates/pdf-archive-convert/tests/archive/a_pages_own_colours_kept.rs"
+ },
+ {
+  "id": "3421-C05",
+  "kind": "a stream that invokes itself and does not end",
+  "severity": "medium",
+  "principle": "Finding 3364-N01, filed as held; ADR 10506's title; ADR 1809",
+  "summary": "One form can still be read without end in the window. The key holds the tiling pattern of each current colour and what its cell begins with, and a form can change that before each `Do`. A form of about 200 bytes that selects six patterns in turn and draws itself after each never meets the same key soon: a path may use each ordered pair of patterns once, so it runs to some 37 levels with up to six branches at each. Nothing in the window stops it, and an unwatched reader spends its million streams and refuses the page. ADR 10506 lists only fan-outs of different forms as not covered, and says of a stream coming back in another state no more than that MAX_FORM_DEPTH bounds it, which bounds the depth and not the paths.",
+  "code": "crates/pdf-model/src/content/closed_chain.rs:79-127 (`Selected`), :129-143 (`is_like`); crates/pdf-model/src/content/run.rs:98-131",
+  "source": "Tried to refute: markless.rs does not decide such a form, since it sets a colour, and it is not culled where its box is visible. The base was no better, so this is not a regression; the finding is not held. The count proposed in C01 ends it.",
+  "failing_test": "closed_chains.rs: form 5 with six tiling patterns P1 to P6 (each cell `0 0 1 1 re f`), content `/Pattern cs /P1 scn /F Do /P2 scn /F Do \u2026 /P6 scn /F Do 0 0 9 9 re f`. Expected `form_entries` under the file's ALLOWANCE of 20 000 and the cycle named; now the allowance is spent.",
+  "fix_group": "G1, where a chain is cut: crates/pdf-model/src/content/closed_chain.rs, crates/pdf-model/src/content/run.rs, crates/pdf-model/src/content/markless.rs, crates/pdf-model/tests/closed_chains.rs, crates/pdf-model/tests/raster_golden.tsv, ADR 10506, doc/conformance/ledger.toml"
+ },
+ {
+  "id": "3421-C06",
+  "kind": "a rule asked of what the clause does not bind",
+  "severity": "medium",
+  "principle": "ISO 19005-4 section 6.2.3: \"A PDF/A OutputIntent is defined as an output intent dictionary [\u2026] which shall contain an S key whose value shall be GTS_PDFA1 and a DestOutputProfile key whose value shall be a valid ICC profile stream\"; for other entries, \"[i]f any OutputIntents array contains more than one entry\"",
+  "summary": "The two new questions, required tags and Profile ID, are put to every entry of a page's array whatever its /S. The clause wants a valid profile of a PDF/A output intent, and of every entry only where the array holds more than one. A page with a single /GTS_PDFX intent whose profile lacks a tag, or states a stale Profile ID, breaks neither sentence and now fails the row. The converter reads it the same way and refuses the document where the tag is missing. Such a file passed and was archived before.",
+  "code": "crates/pdf-archive/src/table/graphics.rs:1766-1790 (`for_each_destination_profile`), :2551-2560; crates/pdf-archive-convert/src/sites.rs:3605-3615",
+  "source": "Tried to refute: the paragraph on device class and colour space speaks of \"[t]he profile stream that is the value of the DestOutputProfile key\" without naming the intent, so `check_destination_profiles` may stand; it says nothing of validity. The catalog's two rows have the same reach and are older than this change; they are mended with it.",
+  "failing_test": "unwitnessed.rs: `a_page_intent_naming` with /S /GTS_PDFX and the profile without a copyright tag passes the row at part 4, with a catalog PDF/A intent for the page's colours; the same entry beside a second one fails.",
+  "fix_group": "G3, a page's output intent: crates/pdf-archive/src/table/graphics.rs, crates/pdf-archive/tests/unwitnessed.rs, crates/pdf-archive-convert/src/sites.rs, crates/pdf-archive-convert/src/destination.rs, crates/pdf-archive-convert/src/decision/colour_and_graphics.rs (tests shared with G2: a_pages_own_colours_kept.rs)"
+ },
+ {
+  "id": "3421-C07",
+  "kind": "a stop with no mitigation",
+  "severity": "medium",
+  "principle": "Converter principles (as C04); ADR 10510: \"refused, as the catalog's is\"",
+  "summary": "A page whose PDF/A profile is short of a tag under its own edition now refuses the whole document in every profile. The row was blind to it before, so the file was written. The requirement is right; what is missing is a way on. Where the catalog's intent, or another profile, draws the page's device colours as this reader draws them, the page's array can go or name that one. Where it does not, the page's profile can become the page's default colour space beside an admitted intent, which is what ADR 9816 does for a catalog profile of a class the part does not admit. A replaced profile at a named loss is the last way. The ADR compares with the catalog and argues neither stop.",
+  "code": "crates/pdf-archive-convert/src/sites.rs:3604-3615 (the `?` leaves the whole plan); crates/pdf-archive-convert/src/destination.rs:108-125, :153-161; crates/pdf-archive-convert/src/decision/colour_and_graphics.rs:275-282 (one answer, `Mechanical`); crates/pdf-archive-convert/tests/archive/a_pages_own_colours_kept.rs, `a_page_profile_short_of_a_tag_under_its_own_edition_stays_refused`",
+  "source": "Tried to refute: rejected_destination.rs's ROWS name the tag row, but its replacement answers the class row's failure and only the catalog's intent, so no profile file can choose anything for a page. The catalog's own refusal is older and is not filed here.",
+  "failing_test": "The named test, turned round: under as-if-printed and as-shown the document is written, conforms at part 4, and draws as the source or names the loss.",
+  "fix_group": "G3, a page's output intent: crates/pdf-archive/src/table/graphics.rs, crates/pdf-archive/tests/unwitnessed.rs, crates/pdf-archive-convert/src/sites.rs, crates/pdf-archive-convert/src/destination.rs, crates/pdf-archive-convert/src/decision/colour_and_graphics.rs (tests shared with G2: a_pages_own_colours_kept.rs)"
+ },
+ {
+  "id": "3421-C08",
+  "kind": "a claim kept on what was not read",
+  "severity": "medium",
+  "principle": "ADR 10507: a survey stopped by the allowance \"says that it stopped short, which every consumer of a survey already asks\"; ISO 14289-1 section 7.1",
+  "summary": "The one consumer of the interpreter's survey is the PDF/UA check, and it does not say that it stopped. Where the survey was cut it returns before the font rules, for every page of the document, and adds no finding. What lies past the allowance is judged by no rule: neither the untagged marks nor the forms. `check` then returns an empty list, which its callers read as a claim that is met, and the converter keeps the claim in the output. One page past a million nested streams, or a file made to be, carries its PDF/UA claim through. Before this change the marks were all read, though a crafted file never ended.",
+  "code": "crates/pdf-model/src/pdfua/content.rs:68-118 (`truncated`); crates/pdf-model/src/content.rs:689-707 (`survey`); crates/pdf-model/src/pdfua.rs:1239; crates/pdf-archive-convert/src/lib.rs:3204",
+  "source": "Tried to refute: `Unmet` has no kind for a page not read. The silence over fonts at MAX_SHOWN_BYTES is older; the marks and forms are new with the allowance. The archive's own rows use another survey (pdf-archive/src/survey.rs), which records its bounds as repairs, and are not touched.",
+  "failing_test": "pdf-model's PDF/UA tests: a tagged document claiming part 1, whose page draws the 2^40 fan-out of closed_chains.rs inside an artifact and then `0 0 9 9 re f` outside any sequence. Expected a finding from `check`; now none.",
+  "fix_group": "G4, a survey that stopped: crates/pdf-model/src/pdfua/content.rs, crates/pdf-model/src/pdfua.rs"
+ },
+ {
+  "id": "3421-C09",
+  "kind": "marks the page showed are cut away",
+  "severity": "low",
+  "principle": "ISO 32000-2 \u00a78.7.3.1, the cell begins in the state \"in effect at the beginning of the pattern's parent content stream\"; ADR 0793",
+  "summary": "The key looks two patterns down, and a finite file can differ only below that. A form filled in the colour in force, under pattern P begun under Q begun under P begun under Q begun in black, with both cells drawing the form, ends in a black square. The third form on the chain is under P begun under Q, as the first was, and is cut there. The page is blank, with a cycle named that is none. `What is left out is what cannot end a chain` does not hold here either.",
+  "code": "crates/pdf-model/src/content/closed_chain.rs:85-127; ADR 10506, `Two levels of pattern memory and no more`",
+  "source": "Tried to refute from the state each cell begins in: tiling.rs:254 takes it at the `scn`, and cell.rs:75-84 clones it with its patterns, so the nesting is as described. The file is made for the purpose, hence low. With C01's count the comparison may go as deep as the memory does.",
+  "failing_test": "closed_chains.rs: page `/Pattern cs /Q scn /A Do`; forms A `/P scn /B Do`, B `/Q scn /C Do`, C `/P scn /F Do`, F `0 0 10 10 re f`; cells of P and Q `/F Do`. Expected black squares and no report; now nothing is drawn.",
+  "fix_group": "G1, where a chain is cut: crates/pdf-model/src/content/closed_chain.rs, crates/pdf-model/src/content/run.rs, crates/pdf-model/src/content/markless.rs, crates/pdf-model/tests/closed_chains.rs, crates/pdf-model/tests/raster_golden.tsv, ADR 10506, doc/conformance/ledger.toml"
+ },
+ {
+  "id": "3421-C10",
+  "kind": "integers proved and their meaning not",
+  "severity": "low",
+  "principle": "ISO 32000-2 \u00a78.9.5.2, Table 88: an Indexed image's default /Decode is [0 2^n \u2212 1], so indices pass unchanged; ADR 10508",
+  "summary": "An Indexed JPEG 2000 image whose indices have a depth Table 87 cannot state (3, 5, 6 or 7 bits) beside a deeper opacity channel is archived with wrong colours. `samples.decode` is Table 88's default at the depth of the widest channel, opacity included. `laid_out` widens it as if it were at the index's own depth. Five-bit indices beside eight-bit opacity get [0 2097.6], and index 3 is read as 25. The proof compares integers and not the /Decode written beside them, so it holds. ADR 10508 says a proof must not read what the rewrite misread; this is what it still misses.",
+  "code": "crates/pdf-model/src/image/jpx.rs:324-329, :352-391; crates/pdf-archive-convert/src/transcode.rs:915-940 (`laid_out`), :968-993 (`holds_the_samples`)",
+  "source": "Tried to refute: 1, 2, 4, 8 and 16 bits return no /Decode and are right, and a device space's pair does not depend on the depth. An index without opacity has the widest depth itself. SMaskInData 2 over Indexed is refused, 1 is not. The base wrote the same wrong pair, so this is a rest of 3168-R08 and no regression. Subsampled and signed channels, premultiplied colour and 1-bit opacity beside 8-bit colour were traced and hold on this side of the decoder.",
+  "failing_test": "deep_jpx.rs: one 5-bit channel under [/Indexed /DeviceRGB 31 \u2026] with an 8-bit opacity and /SMaskInData 1; the archived page's drawing equals the source's.",
+  "fix_group": "G5, a JPEG 2000 index: crates/pdf-archive-convert/src/transcode.rs, crates/pdf-archive-convert/tests/archive/deep_jpx.rs"
+ },
+ {
+  "id": "3421-C11",
+  "kind": "tests that pass with their fix taken out",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1; doc/habits/every-round.md",
+  "summary": "Three parts of the change have no test that fails without them. `a_page_whose_form_invokes_itself_twice_ends_and_is_never_a_wait` asks for a conforming output with one picture; with the cut removed the allowance ends the page and the picture is taken all the same. The proof of ADR 10508 is never shown a wrong layout: with `holds_the_samples` answering true, `deep_jpx` stays green, because `laid_out` is right. The allowance in `as_drawn.rs`, `drawn_twice.rs`, `survey` and `quorra-draw` is asked by nothing; only `interpret_unwatched` and `interpret_ledgered` are.",
+  "code": "crates/pdf-archive-convert/tests/archive/photographed.rs:1755-1767; crates/pdf-archive-convert/tests/archive/deep_jpx.rs:439-486; crates/pdf-model/tests/closed_chains.rs:340-365",
+  "source": "By reading. The first would take longer without the cut, but no assertion holds the time. The other new tests are red without their fix, or are controls that say they are.",
+  "failing_test": "The first asserts that the report names NestingCycle and not FormEntryAllowance. A unit test of `holds_the_samples` gives it a two-byte layout under 8 bits and expects false. The fan-out of forty forms is given to `survey` and to a conversion that proves by drawing both files.",
+  "fix_group": "G6, tests alone: crates/pdf-archive-convert/tests/archive/photographed.rs, crates/pdf-archive-convert/tests/archive/deep_jpx.rs (with G5)"
+ }
+]

@@ -161,6 +161,9 @@ What follows is why each later addition passed the test.
   screen's own read where the view reaches the page first (ADR 10247). A page that ended a worker is
   left out by `Viewer::read_nothing_ahead_of`; the worker says which page it reads as a notice, and
   `viewer_confined::Resuming::memory` carries that from one worker to the next (ADR 10406).
+- `Confined` believes an event that acts outside the window only in the answer to the command that asked for it, and once: a copy, a save,
+  an embedded file, a conversion, a print. The rest it takes out and says (ADR 10442). It refuses a message whose lists would take
+  more than a gibibyte (ADR 10444).
 - Page one's interpretation before a viewport, `Viewer::anticipate`, crosses as a frame kind of the
   same sort, `FRAME_ANTICIPATE`, asked for after the open so that the open's answer does not wait
   for the page and the page asks its host for anything inside an exchange (ADR 4271).
@@ -172,11 +175,17 @@ What follows is why each later addition passed the test.
   An XFA form's script is a call of the same frame whose run asks the form's three questions back
   while it runs: `FRAME_FORM_QUESTION` from the host, answered from the worker's form with
   `FRAME_FORM_ANSWER` (ADR 5501).
+- A command may be sent as `FRAME_COMMAND_BESIDE`, whose answer does not wait for a page the command
+  brings onto the screen: a `FRAME_EVENTS_READING` says that one is still being read, and the host asks
+  for its end with `FRAME_READ_ON` when it has nothing else to say (ADR 10620).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF40`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
-`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when the
-message that says the window rests began to carry the pages not to be read ahead (ADR 10406); it moved before that when a page
+does: it is `PDFVCF44`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
+the worker began to say whether the read of a page the view has left has ended (ADR 10620), and before that when
+that number began to take the bytes it needs in place of eight (ADR 10618), and before that when a
+save gained its number, which the three events that hand its bytes over carry and the word that it is on
+disk names (ADR 10548); it moved before that when the message that says the window rests began to carry the pages not to be read ahead (ADR 10406), and before that when a page
 that is the one last sent began to be named in place of being sent (ADR 10210), and before that when a
 button turned without a pointer became one edit with its activation (ADR 10147), and before that when a save
 of a document on disk began to cross as the bytes its update appends, with the length and the digest of the

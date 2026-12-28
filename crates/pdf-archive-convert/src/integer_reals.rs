@@ -25,10 +25,17 @@
 //! the path, matrix, text-position, colour and line-width operators of §8.2's Table 50. An
 //! operator that expects an *integer* — `J`, `j`, `Tr` — would be handed a real where §7.3.3 says
 //! "\[a] real number shall not be present when an integer is expected", and an integer inside an
-//! array or a dictionary is a value whose type this walk does not know. Either keeps the row's
-//! refusal for the whole document, as does a value whose magnitude is past the real bound too,
-//! and any other value of the row (a real, a string or a name past its bound), which no period
-//! answers. A requirement half answered is a requirement refused.
+//! array or a dictionary is a value whose type this walk does not know.
+//!
+//! # The other values of the row
+//!
+//! A string a text-showing operator shows is written as the elements of a `TJ` array, whose strings
+//! §9.4.3 shows one after another as if they were one: nothing is lost and nothing moves
+//! ([`Showing`]). A name past its bound has the spelling the whole file has for it, and a number no form
+//! of which the part admits is written as the nearest one, each at the loss of `super::limits` (ADR
+//! 10628). What is left — an integer where a real may not stand, a long string in a property list or
+//! under an encoding whose codes this walk cannot count — keeps the row's refusal for the whole
+//! document. A requirement half answered is a requirement refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,6 +47,7 @@ use pdf_syntax::{Document, Lexer, Token};
 use super::content_edits::{ContentEdits, Edit, applied};
 use super::decision::Because;
 use super::hexadecimal;
+use super::limits::Limits;
 
 /// The requirement this answers.
 pub(super) const ROW: &str = "implementation-limits/values-written-in-content-streams";
@@ -60,13 +68,13 @@ const LARGEST_INTEGER: i128 = 2_147_483_647;
 /// ISO 19005-2 section 6.1.13's smallest integer.
 const SMALLEST_INTEGER: i128 = -2_147_483_648;
 /// ISO 19005-2 section 6.1.13's largest real magnitude.
-const LARGEST_REAL: f64 = 3.403e38;
+const LARGEST_REAL: f64 = super::limits::LARGEST_REAL;
 /// ISO 19005-2 section 6.1.13's smallest non-zero real magnitude.
-const SMALLEST_REAL: f64 = 1.175e-38;
+const SMALLEST_REAL: f64 = super::limits::SMALLEST_REAL;
 /// ISO 19005-2 section 6.1.13's longest string, in bytes.
-const LONGEST_STRING: usize = 32_767;
+const LONGEST_STRING: usize = super::limits::LONGEST_STRING;
 /// ISO 19005-2 section 6.1.13's longest name, in bytes.
-const LONGEST_NAME: usize = 127;
+const LONGEST_NAME: usize = super::limits::LONGEST_NAME;
 
 /// The operators of ISO 32000-2 §8.2's Table 50 every one of whose direct operands is a number,
 /// so that a real stands wherever an integer does (§7.3.3). `d`'s array is not a direct operand,
@@ -85,10 +93,12 @@ const STREAM_WILL_NOT_RE_ENCODE: &str = "a content stream stating an integer pas
 /// What the walk of every content stream found, before the photographs are known.
 #[derive(Debug, Default)]
 pub(super) struct Walked {
-    /// The offsets just past each integer to be followed by a period, by stream.
-    periods: BTreeMap<ObjectId, Vec<usize>>,
-    /// The streams stating a value past one of the row's bounds that no period answers.
+    /// What is written in each stream stating a value past a bound.
+    answered: BTreeMap<ObjectId, Answers>,
+    /// The streams stating a value past one of the row's bounds that nothing here answers.
     unanswered: BTreeSet<ObjectId>,
+    /// Whether the row failed, and not only a name of the file's objects is written anew.
+    row_failed: bool,
 }
 
 /// The content streams written with each integer past the bound as the real of its value.
@@ -96,8 +106,11 @@ pub(super) struct Walked {
 pub(super) struct Restated {
     /// The stream each object is to carry.
     pub(super) at: BTreeMap<ObjectId, Object>,
-    /// How many integers each stream of `at` had restated.
-    written_at: BTreeMap<ObjectId, usize>,
+    /// How many values of each kind were written, over every stream of `at`.
+    counted: Counted,
+    /// The numbers written as the nearest one, each with the stream it stands in, as far as
+    /// [`super::limits::MOST_NAMED`].
+    clamped: Vec<String>,
     /// The pages whose content this answers — one of their streams is in `at`, or a photograph
     /// took their content off — and whose own dictionary states no value the reader could have
     /// lexed from an integer too wide for 64 bits.
@@ -106,8 +119,36 @@ pub(super) struct Restated {
 
 impl Restated {
     /// How many integers were written as reals, over every stream.
-    pub(super) fn integers(&self) -> usize {
-        self.written_at.values().sum()
+    pub(super) const fn integers(&self) -> usize {
+        self.counted.periods
+    }
+
+    /// How many values of each kind were written, over every stream.
+    pub(super) const fn counted(&self) -> Counted {
+        self.counted
+    }
+
+    /// What was written in content streams past the periods, for the report.
+    pub(super) fn said(&self) -> Vec<String> {
+        let mut out = self.counted.said();
+        out.extend(self.clamped_said());
+        out
+    }
+
+    /// The numbers written as the nearest one the part admits, what each was and where, for the report and the
+    /// file's history: a number of a page changed is said in the file itself.
+    pub(super) fn clamped_said(&self) -> Option<String> {
+        let count = self.counted.clamped;
+        (count > 0).then(|| {
+            let more = match count.saturating_sub(self.clamped.len()) {
+                0 => String::new(),
+                more => format!("; and {more} more"),
+            };
+            format!(
+                "{count} numbers of content streams written as the nearest one this part admits: {}{more}",
+                self.clamped.join("; ")
+            )
+        })
     }
 
     /// Whether the photographs answer the row alone: every stream stating a value past a bound
@@ -141,15 +182,74 @@ impl Restated {
     }
 }
 
+/// How many values of each kind were written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Counted {
+    /// Integers written as the real of their value.
+    pub(super) periods: usize,
+    /// Names written in the file's new spelling of them.
+    pub(super) names: usize,
+    /// Numbers written as the nearest one the part admits.
+    pub(super) clamped: usize,
+    /// Strings written as several of a `TJ` array.
+    pub(super) strings: usize,
+}
+
+impl Counted {
+    /// Whether anything but the periods was written, which is `super::limits`' to answer for.
+    pub(super) const fn past_the_periods(self) -> bool {
+        self.names > 0 || self.clamped > 0 || self.strings > 0
+    }
+
+    /// The names and the strings written in content streams, for the report.
+    fn said(self) -> Vec<String> {
+        [
+            (
+                self.names,
+                "names written with that spelling in content streams",
+            ),
+            (
+                self.strings,
+                "strings of content streams shown as several of one TJ array, which draws the same",
+            ),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| format!("{count} {what}"))
+        .collect()
+    }
+
+    /// Both counts together.
+    const fn and(self, other: Self) -> Self {
+        Self {
+            periods: self.periods.saturating_add(other.periods),
+            names: self.names.saturating_add(other.names),
+            clamped: self.clamped.saturating_add(other.clamped),
+            strings: self.strings.saturating_add(other.strings),
+        }
+    }
+}
+
+/// What is written in one stream.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Answers {
+    /// The edits, in stream order.
+    edits: Vec<Edit>,
+    /// What they are.
+    counted: Counted,
+    /// The first numbers written as the nearest one, each with what it was.
+    clamped: Vec<String>,
+}
+
 /// What one stream's walk found.
 #[derive(Debug, PartialEq, Eq)]
 enum Found {
-    /// The offset just past each integer to be followed by a period, in stream order.
-    Periods(Vec<usize>),
-    /// A value past one of the row's bounds that no period answers: a real, a string or a name
-    /// past its own, a string the stream ends inside, or an integer inside an array or a
-    /// dictionary, an operand of an operator outside [`NUMERIC_OPERATORS`] or of none, or past
-    /// the real bound as well.
+    /// Every value past a bound has an answer.
+    Answered(Answers),
+    /// A value past one of the row's bounds has none: a real or a name past its own where
+    /// `super::limits` does not write it, a string past its own outside [`Showing`], a string the stream
+    /// ends inside, an integer inside an array or a dictionary, an operand of an operator outside
+    /// [`NUMERIC_OPERATORS`] or of none, or an integer past the real bound as well.
     Unanswered,
 }
 
@@ -163,6 +263,7 @@ pub(super) fn walk(
     document: &Document,
     survey: Option<&Survey>,
     edits: &ContentEdits,
+    limits: Option<&Limits>,
     refused: Because,
 ) -> Result<Walked, Because> {
     let survey = survey.ok_or(refused)?;
@@ -176,7 +277,10 @@ pub(super) fn walk(
             continued.extend(before.iter().copied());
         }
     }
-    let mut out = Walked::default();
+    let mut out = Walked {
+        row_failed: true,
+        ..Walked::default()
+    };
     for (id, resources) in hexadecimal::streams(document, &pages, Some(survey)) {
         let object = edits.stream(document, id);
         let Some(stream) = object.as_stream() else {
@@ -185,13 +289,32 @@ pub(super) fn walk(
         let Some(data) = document.decoded_stream_data(stream) else {
             continue;
         };
-        match values_past_a_bound(document, &data, &resources, continued.contains(&id)) {
+        match values_past_a_bound(document, &data, &resources, continued.contains(&id), limits) {
             Found::Unanswered => {
                 out.unanswered.insert(id);
             }
-            Found::Periods(periods) if periods.is_empty() => {}
-            Found::Periods(periods) => {
-                out.periods.insert(id, periods);
+            Found::Answered(answers) if answers.edits.is_empty() => {}
+            Found::Answered(answers) => {
+                out.answered.insert(id, answers);
+            }
+        }
+    }
+    // An icon follows the names of its resources, and a value past a bound in one that no page shows was never
+    // the row's to refuse.
+    if let Some(limits) = limits.filter(|limits| limits.renames()) {
+        for (id, resources) in hexadecimal::icons(document, &pages) {
+            let object = edits.stream(document, id);
+            let data = object
+                .as_stream()
+                .and_then(|stream| document.decoded_stream_data(stream));
+            if let Some(data) = data
+                && !out.answered.contains_key(&id)
+                && !out.unanswered.contains(&id)
+                && let Found::Answered(answers) =
+                    values_past_a_bound(document, &data, &resources, false, Some(limits))
+                && !answers.edits.is_empty()
+            {
+                out.answered.insert(id, answers);
             }
         }
     }
@@ -199,13 +322,19 @@ pub(super) fn walk(
 }
 
 impl Walked {
-    /// The streams stating a value past one of the row's bounds that no period answers, which only
+    /// Whether the row this answers failed. Where it did not, no stream has to state a value past a bound.
+    pub(super) const fn asked_for(mut self, row_failed: bool) -> Self {
+        self.row_failed = row_failed;
+        self
+    }
+
+    /// The streams stating a value past one of the row's bounds that nothing here answers, which only
     /// a photograph of every page drawing them takes out of the output (`super::fenced`).
     pub(super) const fn unanswered(&self) -> &BTreeSet<ObjectId> {
         &self.unanswered
     }
 
-    /// Writes every integer the walk found as the real of its value, leaving out every stream of
+    /// Writes every value the walk answered, leaving out every stream of
     /// `taken_off` — the streams a photograph of each page of `photographed` takes off its page
     /// (`super::hexadecimal::taken_off_by`), whose values the output no longer states. `edits` is
     /// what [`walk`] read, so that the offsets hold.
@@ -228,10 +357,11 @@ impl Walked {
         let answered_by_photographs = self
             .unanswered
             .iter()
-            .chain(self.periods.keys())
+            .chain(self.answered.keys())
             .any(|id| taken_off.contains(id));
         let mut out = Restated::default();
-        for (id, periods) in self.periods {
+        let mut clamped: Vec<(ObjectId, Vec<String>)> = Vec::new();
+        for (id, answers) in self.answered {
             if taken_off.contains(&id) {
                 continue;
             }
@@ -244,17 +374,28 @@ impl Walked {
             let Some((stream, data)) = data else {
                 return Err(refused);
             };
-            let added: Vec<Edit> = periods.iter().map(|at| Edit::added(*at, b".")).collect();
-            let written = applied(&data, &added);
+            let written = applied(&data, &answers.edits);
             let replacement = hexadecimal::repaired(stream, &written)
                 .ok_or(Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE))?;
-            out.written_at.insert(id, periods.len());
+            out.counted = out.counted.and(answers.counted);
+            if !answers.clamped.is_empty() {
+                clamped.push((id, answers.clamped));
+            }
             out.at.insert(id, replacement);
         }
-        if out.at.is_empty() && !answered_by_photographs {
+        if self.row_failed && out.at.is_empty() && !answered_by_photographs {
             return Err(refused);
         }
-        for page in Pages::new(document).every().into_iter().flatten() {
+        let mut on_page: BTreeMap<ObjectId, usize> = BTreeMap::new();
+        for (index, page) in Pages::new(document).every().into_iter().enumerate() {
+            let Some(page) = page else {
+                continue;
+            };
+            if !clamped.is_empty() {
+                for stream in hexadecimal::contents_of(document, &page.dict) {
+                    on_page.entry(stream).or_insert(index.saturating_add(1));
+                }
+            }
             let Some(id) = page.id else {
                 continue;
             };
@@ -271,6 +412,21 @@ impl Walked {
                 out.pages.insert(id);
             }
         }
+        out.clamped = clamped
+            .into_iter()
+            .flat_map(|(id, numbers)| {
+                let place = on_page
+                    .get(&id)
+                    .map_or_else(String::new, |page| format!(" of page {page}"));
+                numbers.into_iter().map(move |number| {
+                    format!(
+                        "{number}, in the content stream {} {} R{place}",
+                        id.number, id.generation
+                    )
+                })
+            })
+            .take(super::limits::MOST_NAMED)
+            .collect();
         Ok(out)
     }
 }
@@ -296,6 +452,194 @@ fn states_a_wide_value(value: &Object, depth: usize) -> bool {
     }
 }
 
+/// How the strings of a font are cut where one is longer than the part admits.
+///
+/// ISO 32000-2 §9.4.3 has `TJ` "Show one or more text strings", with nothing between two that stand
+/// side by side, so a string is the same as its parts in an array as long as no code is cut in two. The
+/// codes of a simple font are a byte each and those of `Identity-H` and `Identity-V` two (§9.7.5.2);
+/// every other encoding may mix lengths, and its strings are left alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Showing {
+    /// Every code is one byte or two.
+    Even,
+    /// The codes' lengths are not known here.
+    Unknown,
+}
+
+impl Showing {
+    /// The font the resource name `font` selects.
+    fn of(document: &Document, resources: &Dictionary, font: &[u8]) -> Self {
+        let Object::Dictionary(fonts) = document.get_key(resources, "Font") else {
+            return Self::Unknown;
+        };
+        let font = fonts
+            .get_bytes(font)
+            .map_or(Object::Null, |font| document.resolve(font));
+        let Some(font) = font.as_dict() else {
+            return Self::Unknown;
+        };
+        let subtype = document.get_key(font, "Subtype");
+        match subtype.as_name().map(pdf_syntax::object::Name::as_bytes) {
+            Some(b"Type0") => match document.get_key(font, "Encoding") {
+                Object::Name(name) if matches!(name.as_bytes(), b"Identity-H" | b"Identity-V") => {
+                    Self::Even
+                }
+                _ => Self::Unknown,
+            },
+            Some(_) => Self::Even,
+            None => Self::Unknown,
+        }
+    }
+}
+
+/// The parts of `string`, each within the bound and of an even length but the last, as §7.3.4.3 has them
+/// written.
+fn parts(string: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(string.len().saturating_mul(2).saturating_add(8));
+    for part in string.chunks(LONGEST_STRING.saturating_sub(1)) {
+        out.push(b'<');
+        for byte in part {
+            for digit in [byte >> 4, byte & 0xF] {
+                out.push(char::from_digit(u32::from(digit), 16).map_or(b'0', |digit| digit as u8));
+            }
+        }
+        out.push(b'>');
+    }
+    out
+}
+
+/// The walk of one stream for [`values_past_a_bound`].
+struct Reading<'a> {
+    /// The document, for the fonts the stream selects.
+    document: &'a Document,
+    /// The stream's resources.
+    resources: &'a Dictionary,
+    /// The new spellings and whether a number may be clamped.
+    limits: Option<&'a Limits>,
+    /// What is written so far.
+    answers: Answers,
+    /// The offsets just past each integer that waits for the operator it is an operand of.
+    pending: Vec<usize>,
+    /// The long strings that wait for their operator, with where each stands.
+    strings: Vec<(usize, usize, Vec<u8>)>,
+    /// The last name read, which `Tf` takes for a font.
+    named: Vec<u8>,
+    /// How the current font's strings are cut, and what `q` put aside.
+    showing: (Showing, Vec<Showing>),
+}
+
+impl Reading<'_> {
+    /// Takes an edit and the kind it is counted as.
+    fn write(&mut self, start: usize, end: usize, with: Vec<u8>, counted: Counted) {
+        self.answers.edits.push(Edit { start, end, with });
+        self.answers.counted = self.answers.counted.and(counted);
+    }
+
+    /// The operator at `start..end`, outside every array and dictionary; `None` where an operand that
+    /// waits for it has no answer under it.
+    fn operator(&mut self, operator: &[u8], start: usize, end: usize) -> Option<()> {
+        if !self.pending.is_empty() {
+            if !NUMERIC_OPERATORS.contains(&operator) {
+                return None;
+            }
+            for at in std::mem::take(&mut self.pending) {
+                self.write(
+                    at,
+                    at,
+                    b".".to_vec(),
+                    Counted {
+                        periods: 1,
+                        ..Counted::default()
+                    },
+                );
+            }
+        }
+        for (from, to, string) in std::mem::take(&mut self.strings) {
+            if self.showing.0 == Showing::Unknown {
+                return None;
+            }
+            let one = Counted {
+                strings: 1,
+                ..Counted::default()
+            };
+            let mut with = parts(&string);
+            if operator == b"TJ" {
+                self.write(from, to, with, one);
+                continue;
+            }
+            with.insert(0, b'[');
+            with.push(b']');
+            match operator {
+                b"Tj" => {}
+                // Table 107 gives `'` as `T*` and `Tj`.
+                b"'" => {
+                    with.splice(0..0, b"T* ".iter().copied());
+                }
+                _ => return None,
+            }
+            self.write(from, to, with, one);
+            self.write(start, end, b"TJ".to_vec(), Counted::default());
+        }
+        match operator {
+            b"Tf" => {
+                self.showing.0 = Showing::of(self.document, self.resources, &self.named);
+            }
+            // Table 57's `/Font` may select another one.
+            b"gs" => self.showing.0 = Showing::Unknown,
+            b"q" => self.showing.1.push(self.showing.0),
+            b"Q" => self.showing.0 = self.showing.1.pop().unwrap_or(Showing::Unknown),
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// The name `bytes` at `start..end`; `None` where it is past the bound and has no new spelling.
+    fn name(&mut self, bytes: Vec<u8>, start: usize, end: usize) -> Option<()> {
+        match self.limits.and_then(|limits| limits.content_name(&bytes)) {
+            Some(new) => self.write(
+                start,
+                end,
+                new,
+                Counted {
+                    names: 1,
+                    ..Counted::default()
+                },
+            ),
+            None if bytes.len() > LONGEST_NAME => return None,
+            None => {}
+        }
+        self.named = bytes;
+        Some(())
+    }
+
+    /// The number `value` at `start..end`, past every form the part admits; `None` where it stays.
+    fn clamp(&mut self, value: f64, start: usize, end: usize) -> Option<()> {
+        self.limits.filter(|limits| limits.clamps_content())?;
+        let nearest = super::limits::within_the_reals(value)?;
+        let mut with = pdf_syntax::write::real_number(nearest).ok()?.into_bytes();
+        if nearest != 0.0 && !with.contains(&b'.') {
+            with.push(b'.');
+        }
+        if self.answers.clamped.len() < super::limits::MOST_NAMED {
+            self.answers.clamped.push(format!(
+                "{} is {}",
+                super::limits::spelled(&Object::Real(value)),
+                super::limits::spelled(&Object::Real(nearest))
+            ));
+        }
+        self.write(
+            start,
+            end,
+            with,
+            Counted {
+                clamped: 1,
+                ..Counted::default()
+            },
+        );
+        Some(())
+    }
+}
+
 /// The values past one of the row's bounds in one decoded content stream, as [`Found`] says.
 ///
 /// **The lexer decides where a token ends**, as in `super::hexadecimal`: a run is an integer by
@@ -307,58 +651,84 @@ fn values_past_a_bound(
     data: &[u8],
     resources: &Dictionary,
     continued: bool,
+    limits: Option<&Limits>,
 ) -> Found {
+    let mut reading = Reading {
+        document,
+        resources,
+        limits,
+        answers: Answers::default(),
+        pending: Vec::new(),
+        strings: Vec::new(),
+        named: Vec::new(),
+        showing: (Showing::Unknown, Vec::new()),
+    };
+    match read(&mut reading, data, continued) {
+        Some(()) if reading.pending.is_empty() && reading.strings.is_empty() => {
+            // An integer waits for its operator while a name after it is written at once.
+            reading.answers.edits.sort_by_key(|edit| edit.start);
+            Found::Answered(reading.answers)
+        }
+        _ => Found::Unanswered,
+    }
+}
+
+/// Reads `data` to its end; `None` at the first value that has no answer.
+fn read(reading: &mut Reading<'_>, data: &[u8], continued: bool) -> Option<()> {
     let mut lexer = Lexer::new(data);
-    let mut periods = Vec::new();
-    let mut pending: Vec<usize> = Vec::new();
     let mut depth = 0_usize;
+    // Whether the tokens are those of an inline image's dictionary, and where it began.
+    let mut image: Option<usize> = None;
     loop {
         lexer.skip_whitespace();
         let start = lexer.position();
         let Some(token) = lexer.next_token() else {
-            break;
+            return Some(());
         };
         let end = lexer.position();
         match token {
-            Token::Keyword(b"BI") => {
-                // §8.9.7's inline image data is not a program, and its dictionary's values are
-                // integers where §8.9.7's Table 91 expects them: neither is an operand here, and
-                // a value past a bound there is not one this writes.
-                if !pending.is_empty() {
-                    return Found::Unanswered;
+            Token::Keyword(b"BI") if image.is_none() => {
+                if !reading.pending.is_empty() || !reading.strings.is_empty() {
+                    return None;
                 }
+                image = Some(end);
+            }
+            // §8.9.7's inline image data is not a program: what follows it is found by the reader
+            // of such images, from where its dictionary began.
+            Token::Keyword(b"ID") if image.is_some() => {
                 let scan = pdf_model::inline_image::scan(
-                    document,
+                    reading.document,
                     data,
-                    lexer.position(),
-                    resources,
+                    image.take().unwrap_or(end),
+                    reading.resources,
                     true,
                 );
-                lexer.seek(scan.resume);
+                lexer.seek(scan.resume.max(end));
             }
-            Token::Keyword(operator) => {
-                if !pending.is_empty() {
-                    if depth > 0 || !NUMERIC_OPERATORS.contains(&operator) {
-                        return Found::Unanswered;
-                    }
-                    periods.append(&mut pending);
-                }
-            }
+            // Its dictionary's values are integers where Table 91 expects them: none is an operand
+            // here, and one past a bound there is not one this writes.
+            Token::Integer(_) | Token::Real(_) | Token::Keyword(_) | Token::String(_)
+                if image.is_some() => {}
+            Token::Keyword(operator) if depth == 0 => reading.operator(operator, start, end)?,
+            Token::Keyword(_) => {}
             Token::ArrayOpen | Token::DictOpen => depth = depth.saturating_add(1),
             Token::ArrayClose | Token::DictClose => depth = depth.saturating_sub(1),
             Token::Integer(_) | Token::Real(_) => {
                 let spelling = data.get(start..end).unwrap_or_default();
                 match (spelled(spelling), token) {
-                    (Some(Spelled::PastEither), _) => return Found::Unanswered,
-                    (Some(Spelled::Restatable), _) if depth > 0 => return Found::Unanswered,
-                    (Some(Spelled::Restatable), _) => pending.push(end),
+                    (Some(Spelled::PastEither), Token::Real(value)) if depth == 0 => {
+                        reading.clamp(value, start, end)?;
+                    }
+                    (Some(Spelled::PastEither), _) => return None,
+                    (Some(Spelled::Restatable), _) if depth > 0 => return None,
+                    (Some(Spelled::Restatable), _) => reading.pending.push(end),
                     // A real is past its bound as the lexer read it, `±f64::MAX` included
                     // (ADR 0733), and zero is no magnitude the lower bound speaks of.
                     (None, Token::Real(value))
                         if value.abs() > LARGEST_REAL
                             || (value != 0.0 && value.abs() < SMALLEST_REAL) =>
                     {
-                        return Found::Unanswered;
+                        reading.clamp(value, start, end)?;
                     }
                     (Some(Spelled::Within) | None, _) => {}
                 }
@@ -367,18 +737,15 @@ fn values_past_a_bound(
                 // A string the stream ends inside runs to the stream's last byte, and where the
                 // page's `/Contents` goes on, §7.7.3.3's concatenation may continue it into the
                 // next stream, past what this walk reads.
-                if bytes.len() > LONGEST_STRING || (continued && end >= data.len()) {
-                    return Found::Unanswered;
+                if continued && end >= data.len() {
+                    return None;
+                }
+                if bytes.len() > LONGEST_STRING {
+                    reading.strings.push((start, end, bytes));
                 }
             }
-            Token::Name(bytes) if bytes.len() > LONGEST_NAME => return Found::Unanswered,
-            Token::Name(_) => {}
+            Token::Name(bytes) => reading.name(bytes, start, end)?,
         }
-    }
-    if pending.is_empty() {
-        Found::Periods(periods)
-    } else {
-        Found::Unanswered
     }
 }
 
@@ -451,7 +818,7 @@ mod tests {
     }
 
     fn found(data: &[u8]) -> Found {
-        values_past_a_bound(&document(), data, &Dictionary::new(), true)
+        values_past_a_bound(&document(), data, &Dictionary::new(), true, None)
     }
 
     /// `475121`'s own shape: thirty-four digits as `m` and `l` operands, which §7.3.3 makes the
@@ -461,12 +828,12 @@ mod tests {
         let data: &[u8] =
             b"q -2366213136885537460660416106463232 2366454844678207931159090160467968\n\
                             m 2147483647 -2147483648 l 0.5 1 l\nS Q";
-        let Found::Periods(periods) = found(data) else {
+        let Found::Answered(answers) = found(data) else {
             panic!("both wide operands are answered");
         };
+        let periods: Vec<usize> = answers.edits.iter().map(|edit| edit.start).collect();
         assert_eq!(periods.len(), 2, "the bound itself is within the bound");
-        let added: Vec<Edit> = periods.iter().map(|at| Edit::added(*at, b".")).collect();
-        let written = applied(data, &added);
+        let written = applied(data, &answers.edits);
         assert_eq!(written.len(), data.len().saturating_add(2));
         let without: Vec<u8> = written
             .iter()
@@ -525,7 +892,10 @@ mod tests {
         assert_eq!(spelled(b"1e40"), None);
         assert_eq!(spelled(b"+2147483648"), Some(Spelled::Restatable));
         assert_eq!(spelled(b"-2147483648"), Some(Spelled::Within));
-        assert_eq!(found(b"1 0 0 1 0 0 cm 0 0 m"), Found::Periods(Vec::new()));
+        assert_eq!(
+            found(b"1 0 0 1 0 0 cm 0 0 m"),
+            Found::Answered(Answers::default())
+        );
     }
 
     /// The other values the row bounds, which no period answers: each keeps the refusal for its
@@ -544,7 +914,7 @@ mod tests {
         );
         assert_eq!(
             found(b"0 w 0.0 0 m"),
-            Found::Periods(Vec::new()),
+            Found::Answered(Answers::default()),
             "zero is within"
         );
         let mut long = b"/".to_vec();
@@ -552,11 +922,20 @@ mod tests {
         long.extend_from_slice(b" gs");
         assert_eq!(found(&long), Found::Unanswered);
         assert_eq!(found(b"BT (abc) Tj ET (unclosed"), Found::Unanswered);
-        assert_eq!(found(b"BT (abc) Tj ET"), Found::Periods(Vec::new()));
+        assert_eq!(
+            found(b"BT (abc) Tj ET"),
+            Found::Answered(Answers::default())
+        );
         // The last stream of its page has nothing to continue a cut string into.
         assert_eq!(
-            values_past_a_bound(&document(), b"BT (unclosed", &Dictionary::new(), false),
-            Found::Periods(Vec::new())
+            values_past_a_bound(
+                &document(),
+                b"BT (unclosed",
+                &Dictionary::new(),
+                false,
+                None
+            ),
+            Found::Answered(Answers::default())
         );
     }
 }

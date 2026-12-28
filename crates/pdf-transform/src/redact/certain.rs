@@ -69,7 +69,7 @@ fn upright(corners: &[Point], transform: Transform) -> Option<[f32; 4]> {
 }
 
 /// The box `bounds`, stated in a space `transform` maps to the display list's.
-fn placed(bounds: [f32; 4], transform: Transform) -> Option<[f32; 4]> {
+pub(super) fn placed(bounds: [f32; 4], transform: Transform) -> Option<[f32; 4]> {
     let [x0, y0, x1, y1] = bounds;
     let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| Point::new(x, y));
     upright(&corners, transform)
@@ -203,11 +203,7 @@ fn largest_first<T>(items: &mut Vec<T>, of: impl Fn(&T) -> [f32; 4]) {
 impl GraphicsState {
     /// Narrows what the clip is certain to let through to `path`, where that is one rectangle.
     pub(super) fn narrow_certain_clip(&mut self, path: &PathObject) {
-        let one = match path.subpaths.as_slice() {
-            [only] => corners(only).and_then(|corners| upright(&corners, path.ctm)),
-            _ => None,
-        };
-        self.certain_clip_to(one);
+        self.certain_clip_to(one_rectangle(path));
     }
 
     /// Narrows what the clip is certain to let through to `area`, or to nothing where the clip is
@@ -215,6 +211,14 @@ impl GraphicsState {
     pub(super) fn certain_clip_to(&mut self, area: Option<[f32; 4]>) {
         let area = area.unwrap_or(NOTHING);
         self.certain_clip = Some(self.certain_clip.map_or(area, |clip| shared(clip, area)));
+    }
+}
+
+/// The rectangle `path` is, where it is one alone with its sides parallel to the page's.
+pub(super) fn one_rectangle(path: &PathObject) -> Option<[f32; 4]> {
+    match path.subpaths.as_slice() {
+        [only] => corners(only).and_then(|corners| upright(&corners, path.ctm)),
+        _ => None,
     }
 }
 
@@ -227,20 +231,9 @@ impl Walk<'_> {
         self.stream_graphics.certain_clip = self.graphics.certain_clip;
     }
 
-    /// Whether all of a form, `bounds` being its `/BBox` in the space `transform` maps to the display
-    /// list's, is certain to be shown where the state in force places it.
-    pub(super) fn is_shown_whole(&self, bounds: Option<[f32; 4]>, transform: Transform) -> bool {
-        let Some(area) = bounds.and_then(|bounds| placed(bounds, transform)) else {
-            return false;
-        };
-        self.on_the_page(vec![area], 1.0)
-            .iter()
-            .any(|seen| shows(*seen, area))
-    }
-
     /// Those of `areas` that are certain to be shown on the page: each narrowed to the clip and to
     /// the page's own box, and none where a soft mask or an alpha of 0 may hide them.
-    fn on_the_page(&self, areas: Vec<[f32; 4]>, alpha: f64) -> Vec<[f32; 4]> {
+    pub(super) fn on_the_page(&self, areas: Vec<[f32; 4]>, alpha: f64) -> Vec<[f32; 4]> {
         if self.graphics.soft_masked || alpha <= 0.0 {
             return Vec::new();
         }

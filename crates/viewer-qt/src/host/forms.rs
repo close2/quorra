@@ -2,10 +2,10 @@
 //! §12.5.1's focus among them (ADRs 0630, 1357; filed here by ADR 1908).
 
 use viewer_core::{Answer, Command, Entered, FormField, PointerAction, Query};
-use viewer_host::ControlFit;
 use viewer_host::form::{Built, ControlKind, control_kind};
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::trace::Topic;
+use viewer_host::{ControlFit, c_text};
 
 use crate::bridge::ffi::{QtControl, QtMeasure, QtQuad};
 
@@ -165,15 +165,23 @@ impl Host {
             return;
         }
         let field = placed.name.qualified.clone();
+        let value = match self
+            .widgets()
+            .nth(index)
+            .and_then(|(field, _)| field.value.as_ref())
+        {
+            Some(held) if !held.obscured => c_text::with_its_breaks(&held.text, value),
+            _ => value.to_owned(),
+        };
         // §12.7.5.3's file-select control takes a *file* where every other text field takes text,
         // and it takes it at `commit_control` rather than here: a read per keystroke is the one
         // ADR 1216 rules out (ADR 3041).
         let kind = placed.kind.clone();
-        let edit = self.state.showing.typed_paths.typed(
-            Some(&kind),
-            &field,
-            Entered::Text(value.to_owned()),
-        );
+        let edit = self
+            .state
+            .showing
+            .typed_paths
+            .typed(Some(&kind), &field, Entered::Text(value));
         self.dispatch(Command::Edit(edit));
     }
 
@@ -351,10 +359,7 @@ impl Host {
                 .trace
                 .say(Topic::Access, format_args!("refused: {said}"));
             // The name is the document's, and a terminal reads control sequences (ADR 4040).
-            eprintln!(
-                "note: {}",
-                viewer_host::untrusted::said(&said, viewer_host::untrusted::SENTENCE_BYTES)
-            );
+            viewer_host::say!("note: {said}");
         }
         found.unwrap_or(-1)
     }
@@ -402,7 +407,7 @@ impl Host {
     /// Every control the page's form wants.
     pub(crate) fn controls(&self) -> Vec<QtControl> {
         let mut controls = Vec::with_capacity(self.placed.len());
-        let unanswered = viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn);
+        let unanswered = self.state.fields_waiting();
         for (placed, (field, widget)) in self.placed.iter().zip(self.widgets()) {
             let (x, y, width, height) = viewer_host::bounds(widget.quad);
             let (kind, max_len, multi, editable) = describe_kind(&placed.kind);

@@ -16,8 +16,9 @@
 //!   the count.
 //!
 //! **A counted code the encoding names has no count left**: the name is a method of the clause's and
-//! the count is a reader's choice where the methods fail, so the name would answer. The character is
-//! then lost, which [`Beside::lost`] says, unless the font can do without the encoding.
+//! the count is a reader's choice where the methods fail, so the name would answer. The map then states
+//! the character as this reader's, or U+FFFD ([`Counting`]), which [`Beside::lost`] says, unless the font
+//! can do without the encoding.
 //!
 //! **A producer's map this reader did not read whole is no reason to write none** (ADR 10514). Without a
 //! map the encoding's names would speak for every code that map is not known to state. Where it goes on
@@ -38,7 +39,7 @@ use super::added::{beside_the_producers, holds_more};
 use super::by_code::{Gathered, gathered, key};
 use super::chain::Stated;
 use super::said::{Said, Source};
-use super::unknown::{UNKNOWN, UnknownCharacters, what_was_not_read};
+use super::unknown::{Counting, UNKNOWN, UnknownCharacters, what_was_not_read};
 use super::{characters_for, stream_object};
 
 /// The map [`map_beside`] writes.
@@ -50,13 +51,28 @@ pub(in super::super) struct Beside {
     pub(in super::super) unknown: usize,
     /// How many different codes are shown.
     pub(in super::super) shown: usize,
-    /// The codes whose counted character the archive does not give; `None` where it gives each.
+    /// The codes whose counted character the archive does not give, or states as this reader's; `None`
+    /// where the count itself is kept for each.
     pub(in super::super) lost: Option<UnknownCharacters>,
     /// Whether the encoding's name for a code is what loses one of them, and not the count alone.
     pub(in super::super) lost_to_a_name: bool,
     /// What this reader did not read of the producer's map, to stand after a line on the codes that
     /// read as unknown; empty where there is nothing to say of it.
     pub(in super::super) unread: String,
+}
+
+impl Beside {
+    /// The codes the map holds this reader's own character for, to stand in a line after those that
+    /// read as unknown; empty where there are none.
+    pub(in super::super) fn counted_on_to(&self) -> String {
+        match self.lost.as_ref().map_or(0, |lost| lost.written) {
+            0 => String::new(),
+            written => format!(
+                ", {written} as the character this reader counted on to, past the last code a range \
+                 of the font's ToUnicode map defines"
+            ),
+        }
+    }
 }
 
 /// What stands in the font's `/ToUnicode` where [`map_beside`] writes none.
@@ -77,7 +93,7 @@ pub(in super::super) enum Otherwise {
 /// The map holds every code the source states a character for, shown or not, so that nothing a
 /// `/ToUnicode` of the producer's says is lost by standing in its place.
 pub(in super::super) fn map_beside(
-    (document, target): (&Document, Target),
+    (document, target, counting): (&Document, Target, Counting),
     dict: &Dictionary,
     (before, after): (&LoadedFont, &LoadedFont),
     used: &SelectedFont,
@@ -124,26 +140,33 @@ pub(in super::super) fn map_beside(
             && (named_by_the_encoding(code)
                 || (owes_a_character && after.glyph_needed_a_reader_chosen_mapping(code)))
     };
+    let read_back =
+        |code: Code| u8::try_from(code.value()).is_ok_and(|code| shown.get(&code) == Some(&true));
+    let writes = |code: Code, text: &str| counting.writes(text, read_back(code));
     let kept = producer
         .filter(|map| matches!(otherwise, Otherwise::TheProducers { .. }) && holds_more(map))
-        .and_then(|map| in_the_producers((document, dict, map), &said, is_unknown));
+        .and_then(|map| in_the_producers((document, dict, map), &said, (is_unknown, writes)));
     let map_kept = kept.is_some();
     let written = match kept {
         Some(written) => written,
         None => Written::of(gathered(
             producer.map(Stated::read),
             &said,
-            is_unknown,
-            true,
+            (is_unknown, true),
+            writes,
         )?)?,
     };
-    let lost: Vec<Code> = said
+    let not_kept: Vec<Code> = said
         .iter()
         .map(|(code, _)| *code)
-        .filter(|code| written.lost.contains(&key(*code)))
-        .filter(|code| u8::try_from(code.value()).is_ok_and(|code| shown.get(&code) == Some(&true)))
+        .filter(|code| written.lost.contains(&key(*code)) || written.counted.contains(&key(*code)))
+        .filter(|code| read_back(*code))
         .collect();
-    let count = lost.len();
+    let ours = not_kept
+        .iter()
+        .filter(|code| written.counted.contains(&key(**code)))
+        .count();
+    let lost = not_kept.len().saturating_sub(ours);
     let unknown = written
         .unknown
         .iter()
@@ -174,15 +197,16 @@ pub(in super::super) fn map_beside(
         stream: written.stream,
         unknown,
         shown: shown.len(),
-        lost: (count > 0).then(|| {
+        lost: (!not_kept.is_empty()).then(|| {
             UnknownCharacters::of(
                 document,
                 (dict, &used.name),
                 producer,
-                (count, count, shown.len()),
+                (lost, lost, shown.len()),
             )
+            .with_written(ours)
         }),
-        lost_to_a_name: lost.into_iter().any(named_by_the_encoding),
+        lost_to_a_name: not_kept.into_iter().any(named_by_the_encoding),
         unread,
     })
 }
@@ -192,6 +216,8 @@ struct Written {
     stream: Object,
     /// The codes, by length and value, whose counted character it does not give.
     lost: BTreeSet<(u8, u32)>,
+    /// The codes, by length and value, whose counted character it states as a mapping of its own.
+    counted: BTreeSet<(u8, u32)>,
     /// The codes, by length and value, it says are unknown.
     unknown: BTreeSet<(u8, u32)>,
 }
@@ -202,6 +228,7 @@ impl Written {
         Some(Self {
             stream: stream_object(gathered.program?),
             lost: gathered.lost,
+            counted: gathered.counted,
             unknown: gathered.unknown,
         })
     }
@@ -210,21 +237,27 @@ impl Written {
 /// The producer's map with what `said` has and it is not known to state, U+FFFD for each code
 /// `is_unknown` names that has no character; `None` where it does not take the entries.
 ///
-/// Every count of the producer's stays with its map. One for a code `is_unknown` names is lost as it is
-/// from a map gathered again: the encoding's name would answer before it.
+/// Every count of the producer's stays with its map. One for a code `is_unknown` names is not kept, as in
+/// a map gathered again: the encoding's name would answer before it. Its character is written where
+/// `writes` has it, and is lost elsewhere.
 fn in_the_producers(
     (document, dict, producer): (&Document, &Dictionary, &Stated),
     said: &[(Code, Said)],
-    is_unknown: impl Fn(Code) -> bool,
+    (is_unknown, writes): (impl Fn(Code) -> bool, impl Fn(Code, &str) -> bool),
 ) -> Option<Written> {
     let mut lost = BTreeSet::new();
+    let mut counted = BTreeSet::new();
     let said: Vec<(Code, Said)> = said
         .iter()
         .map(|(code, said)| {
             if said.stated().is_some() || !is_unknown(*code) {
                 return (*code, said.clone());
             }
-            if matches!(said, Said::Counted(_)) {
+            if let Said::Counted(text) = said {
+                if writes(*code, text) {
+                    counted.insert(key(*code));
+                    return (*code, Said::Stated(text.clone()));
+                }
                 lost.insert(key(*code));
             }
             (*code, Said::Stated(UNKNOWN.to_owned()))
@@ -238,6 +271,7 @@ fn in_the_producers(
     Some(Written {
         stream: beside_the_producers(document, dict, producer.read(), &said)?,
         lost,
+        counted,
         unknown,
     })
 }

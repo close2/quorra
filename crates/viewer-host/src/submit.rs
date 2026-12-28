@@ -276,7 +276,7 @@ pub fn check_url(url: &str) -> Result<(), UrlRefusal> {
 
 /// [`check_url`]'s checks, answering the host as written (an IPv6 literal with its brackets) and
 /// the port where one is written.
-fn checked_authority(url: &str) -> Result<(&str, Option<u16>), UrlRefusal> {
+pub(crate) fn checked_authority(url: &str) -> Result<(&str, Option<u16>), UrlRefusal> {
     let after_scheme = url
         .split_once(':')
         .map_or("", |(_, after_scheme)| after_scheme);
@@ -789,13 +789,16 @@ impl Unreached {
     pub fn question(&self) -> crate::restriction::Question {
         if let Some(proxy) = &self.through {
             return crate::restriction::Question {
-                reasons: format!(
-                    "{} {} through the proxy at {} — the address this program reaches. The proxy \
+                reasons: crate::policy::under_its_host(
+                    &self.request.url,
+                    &format!(
+                        "{} {} through the proxy at {} — the address this program reaches. The proxy \
                      looks up the host on its own network, so this program cannot tell whether it \
                      leads to the public internet or to a service near the proxy.",
-                    self.act(),
-                    crate::shown_in_a_question(&self.request.url),
-                    proxy.reached(),
+                        self.act(),
+                        crate::shown_in_a_question(&self.request.url),
+                        proxy.reached(),
+                    ),
                 ),
                 choice: format!(
                     "This is asked whatever the level for sending to a server is, unless it is {}. \
@@ -808,13 +811,16 @@ impl Unreached {
             };
         }
         crate::restriction::Question {
-            reasons: format!(
-                "{} {}, whose host is {} — on this machine or the network it is on, not on the \
+            reasons: crate::policy::under_its_host(
+                &self.request.url,
+                &format!(
+                    "{} {}, whose host is {} — on this machine or the network it is on, not on the \
                  public internet. A document that reaches such an address can reach a service \
                  that trusts it because it is local.",
-                self.act(),
-                crate::shown_in_a_question(&self.request.url),
-                said(&self.found),
+                    self.act(),
+                    crate::shown_in_a_question(&self.request.url),
+                    said(&self.found),
+                ),
             ),
             choice: format!(
                 "This is asked whatever the level for sending to a server is, unless it is {}. \

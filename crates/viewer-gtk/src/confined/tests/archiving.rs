@@ -235,7 +235,7 @@ fn an_update_that_does_not_extend_the_document_is_not_written() {
     let _ = std::fs::remove_file(&edited);
     let window = a_window(&document);
     window.borrow_mut().saved(
-        crate::confined::DOCUMENT,
+        (crate::confined::DOCUMENT, viewer_core::SaveNumber::new(1)),
         b"%PDF-1.7\nnot the document's bytes\n",
     );
     assert!(!edited.exists(), "nothing was written");

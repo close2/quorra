@@ -142,15 +142,29 @@ impl Viewer {
     /// stepping the plan needs `&mut`, and doing both in one function would mean holding the
     /// first across the second.
     fn find_step(&mut self, id: DocumentId, events: &mut Vec<Event>) {
-        let Some(page) = self
+        let Some(searching) = self
             .documents
             .get(&id)
             .and_then(|open| open.searching.as_ref())
             .filter(|searching| !searching.is_done())
-            .map(crate::search::Searching::page)
         else {
             return;
         };
+        let page = searching.page();
+        let is_read = self
+            .out
+            .as_ref()
+            .zip(self.documents.get(&id))
+            .is_some_and(|(out, open)| out.reads(id, open, page));
+        if self.searches_beside && is_read {
+            events.push(Event::Searched {
+                document: id,
+                found: None,
+                remaining: searching.remaining,
+                wrapped: searching.wrapped,
+            });
+            return;
+        }
         let text = self.readback(id, page);
         let Some(open) = self.documents.get_mut(&id) else {
             return;
@@ -185,6 +199,7 @@ impl Viewer {
         // crate has exactly one thing that means: the range a host draws its selection over. It
         // waits for the page because the turn below ends the selection that was on the old one.
         open.pending_selection = Some(Chosen::in_page(page, range));
+        open.selects_all_of = None;
         let viewport = self.viewport;
         self.act(Command::GoTo(PageTarget::Index(page)), events);
         events.push(Event::Searched {

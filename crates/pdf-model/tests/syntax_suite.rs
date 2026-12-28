@@ -23,6 +23,7 @@ mod counting_allocator;
 #[path = "../../../tools/conformance/test-support/hostile_shapes.rs"]
 mod hostile_shapes;
 
+mod closed_chains;
 mod contents_entry;
 mod damaged_char_procs;
 mod damaged_colour_spaces;

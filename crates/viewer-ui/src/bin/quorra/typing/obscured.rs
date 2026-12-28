@@ -216,7 +216,7 @@ impl App {
         } else if let Some(cut) = cut.filter(|cut| cut.characters() == taken) {
             cut
         } else {
-            println!(
+            viewer_host::tell!(
                 "note: {} took something other than what was typed, and shows it as bullets, so \
                  the next key replaces it whole",
                 crate::said(&field.to_string())

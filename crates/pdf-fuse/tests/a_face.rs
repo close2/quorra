@@ -728,3 +728,29 @@ fn a_logged_line_writes_no_escape_and_forges_no_line() {
         assert!(line.len() <= SENTENCE_BYTES, "{} bytes", line.len());
     }
 }
+
+/// Two programs write one name at once. The truncation the kernel sends after the second one's
+/// open carries no handle, and it is the second one's: the first program's bytes stay, and the
+/// file it files is whole.
+#[test]
+fn a_second_openers_truncation_does_not_cut_the_first_ones_write() {
+    let (_, face, _) = mounted(FIVE_PAGES);
+    let attachments = face.lookup(ROOT, "attachments").expect("a directory").ino;
+    let (node, first) = face.create(attachments, "note.txt").expect("created");
+    face.write(first, 0, b"the first half, ").expect("staged");
+    let second = face
+        .open(node.ino, true)
+        .expect("opened by another program");
+    face.truncate_at(node.ino, 0).expect("the kernel's O_TRUNC");
+    face.write(first, 16, b"and the second").expect("staged");
+    face.flush(first).expect("filed");
+    let held = face.vfs().open("/attachments/note.txt").expect("filed");
+    assert_eq!(held.bytes(), b"the first half, and the second");
+    face.release(first);
+    // The second program's own write is answered at its own close, never in silence.
+    face.write(second, 0, b"another file").expect("staged");
+    assert_eq!(
+        face.flush(second).expect_err("the name is filed"),
+        Errno::Exists
+    );
+}

@@ -1,6 +1,7 @@
 # 10220 — A map written again defines no code the clause leaves undefined, and no private value a requirement waits for
 
 > **Amended by ADR 10278**: a split range keeps the producer's last code, and is not cut at the bound.
+> **Amended by ADR 10626**: a code past a range's last byte is given the character counted on to, under `counted-character`.
 
 Status: accepted, 2026-12-25. Context: ISO 32000-2 §9.10.3, ISO 19005-2 sections 6.2.11.7.2 and 6.2.11.7.3; ADRs 2294, 8799, 10001;
 review 3330, findings C03 and C04. Code: `crates/pdf-archive-convert/src/to_unicode.rs`, `to_unicode/placeholders.rs`,

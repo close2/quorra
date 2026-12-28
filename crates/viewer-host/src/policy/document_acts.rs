@@ -153,16 +153,17 @@ pub fn importing(purpose: viewer_core::Purpose, name: &str, level: ImportedData)
     if purpose != viewer_core::Purpose::ImportData {
         return Importing::Read(None);
     }
+    let named = super::quoted(name);
     match level {
         ImportedData::Refuse => Importing::Refuse(format!(
-            "ImportData: this document asks to read {name} into its form (ISO 32000-2 §12.7.6.4); \
+            "ImportData: this document asks to read {named} into its form (ISO 32000-2 §12.7.6.4); \
              not read, because this reader is set to {IMPORT_DATA}{} — {IMPORT_DATA}{} asks first",
             ImportedData::Refuse.as_str(),
             ImportedData::Ask.as_str()
         )),
         ImportedData::Ask => Importing::Ask(asked_to_import(name)),
         ImportedData::Warn => Importing::Read(Some(format!(
-            "ImportData: this document read {name} into its form without asking (ISO 32000-2 \
+            "ImportData: this document read {named} into its form without asking (ISO 32000-2 \
              §12.7.6.4), because this reader is set to {IMPORT_DATA}{}",
             ImportedData::Warn.as_str()
         ))),
@@ -198,7 +199,8 @@ pub fn asked_to_import(name: &str) -> crate::restriction::Question {
 #[must_use]
 pub fn import_declined(name: &str) -> String {
     format!(
-        "ImportData: {name} was not read into the form — you answered \"{}\"",
+        "ImportData: {} was not read into the form — you answered \"{}\"",
+        super::quoted(name),
         crate::restriction::DO_NOT
     )
 }
@@ -207,7 +209,10 @@ pub fn import_declined(name: &str) -> String {
 /// question waited: there is no form left to fill and no link left to follow (ADR 9742).
 #[must_use]
 pub fn asker_closed(name: &str) -> String {
-    format!("{name} was not read: the document that asked for it was closed before you answered")
+    format!(
+        "{} was not read: the document that asked for it was closed before you answered",
+        super::quoted(name)
+    )
 }
 
 /// What a window says after a yes to presenting a document that closed while the question waited.

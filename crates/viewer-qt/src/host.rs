@@ -187,7 +187,7 @@ pub struct Host {
     ///
     /// One at a time — the next is put up once this one is answered (ADR 9741) — and `None` while
     /// nothing is outstanding, so that a dialogue closed twice answers once.
-    question: Option<(Asked, String)>,
+    question: Option<(Asked, viewer_host::Question)>,
     /// RFC 0008 section 4.2's `app.alert` or `app.response` a script is waiting on: which
     /// document's, what that document is called, and what it asks — taken once, by the answer,
     /// so that a dialogue closed twice answers once (ADR 1628).
@@ -219,6 +219,10 @@ pub struct Host {
     popups_shown: Vec<viewer_core::PopupWindow>,
     /// The file those are of: a copy's are equal to them, and are other notes (ADR 10348).
     popups_in: Option<viewer_host::native_window::Sitting>,
+    /// The note something was typed into since its window was last handed over: the next answer
+    /// that holds the typing is handed over even where it is what was shown before, since the
+    /// editor shows the typing, which may have been undone or refused (ADR 10546).
+    note_typed: Option<pdf_syntax::ObjectId>,
     /// What the pointer was last over: §12.5.6.5's activation region, the page's text, or neither.
     ///
     /// Kept so that the cursor is changed when the answer changes rather than on every motion
@@ -476,6 +480,7 @@ impl Host {
             placed_in: None,
             popups_shown: Vec::new(),
             popups_in: None,
+            note_typed: None,
             under: viewer_host::Under::Nothing,
             pointer_at: None,
             on_a_box: false,
@@ -522,6 +527,26 @@ impl NativeWindow for Host {
 
     fn say(&mut self, what: &str) {
         Self::say(self, what);
+    }
+
+    fn decide_the_press(&mut self, press: viewer_host::Press) {
+        use viewer_host::Press;
+        match press {
+            Press::Key(key, held) => {
+                self.decide_the_key(key, held);
+            }
+            Press::Pointer(at, action) => {
+                let pointed = viewer_host::annotating::carry_out(self, at, action);
+                if !self.after_the_gesture(pointed) {
+                    self.dispatch(Command::Pointer { at, action });
+                }
+            }
+            Press::Click(at) => self.click_at(at),
+            Press::Measure(at) => self.measure_now(at),
+            Press::Act(act) => self.window_act(act),
+            // This window keeps none under a number.
+            Press::Own(_) => {}
+        }
     }
 
     fn dispatch(&mut self, command: Command) {

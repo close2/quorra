@@ -189,10 +189,12 @@ fn every_carried_event_round_trips() {
         },
         Event::Saved {
             document,
+            save: viewer_core::SaveNumber::new(0x0102_0304_0506_0708),
             bytes: b"%PDF-2.0 ...".to_vec(),
         },
         Event::Appended {
             document,
+            save: viewer_core::SaveNumber::new(0x0102_0304_0506_0708),
             update: viewer_core::Appended {
                 prefix: viewer_core::Prefix {
                     length: 67_109_609,
@@ -224,6 +226,7 @@ fn every_carried_event_round_trips() {
         },
         Event::FreshCopy {
             document,
+            save: viewer_core::SaveNumber::new(0x0102_0304_0506_0708),
             bytes: b"%PDF-1.4 ...".to_vec(),
         },
         // §13.2.4.2's three places a clip's data can be, each on the wire.
@@ -534,9 +537,8 @@ fn a_conversion_s_grant_crosses_without_the_document_s_bytes() {
 /// indistinguishable from a viewer that did nothing.
 #[test]
 fn the_two_messages_that_stay_where_they_are_say_so() {
-    // A real render request, because a `RenderToken` cannot be constructed outside
-    // `viewer-core` — which is itself the point: the token is the confined process's own
-    // bookkeeping, and there is no way for a host to make one up.
+    // A real render request, with the token the viewer gave it: that is the confined process's own
+    // bookkeeping, which has no business on the wire.
     let bytes = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf"),
     )

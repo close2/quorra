@@ -529,9 +529,6 @@ pub unsafe extern "C" fn quorra_trust_anchors(
     for index in 0..count {
         let pointer = *certificates.add(index);
         let length = *lengths.add(index);
-        if pointer.is_null() {
-            return Status::NullArgument.code();
-        }
         let octets = match caller_array(pointer, length) {
             Ok(octets) => octets,
             Err(status) => return status.code(),
@@ -631,7 +628,7 @@ pub unsafe extern "C" fn quorra_trusted_lists(
         let pointer = *lists.add(index);
         let name = *names.add(index);
         let length = *lengths.add(index);
-        if pointer.is_null() || name.is_null() {
+        if name.is_null() {
             return Status::NullArgument.code();
         }
         let octets = match caller_array(pointer, length) {
@@ -724,9 +721,6 @@ pub unsafe extern "C" fn quorra_reference_files(
     for index in 0..count {
         let pointer = *files.add(index);
         let length = *lengths.add(index);
-        if pointer.is_null() {
-            return Status::NullArgument.code();
-        }
         let octets = match caller_array(pointer, length) {
             Ok(octets) => octets,
             Err(status) => return status.code(),
@@ -1198,12 +1192,8 @@ pub unsafe extern "C" fn quorra_respond(
     len: usize,
     events: *mut *mut Events,
 ) -> c_int {
-    let (Some(viewer), Some(events), false, false) = (
-        viewer.as_mut(),
-        events.as_mut(),
-        source.is_null(),
-        bytes.is_null(),
-    ) else {
+    let (Some(viewer), Some(events), false) = (viewer.as_mut(), events.as_mut(), source.is_null())
+    else {
         return Status::NullArgument.code();
     };
     let (Some(answers), Some(format)) = (

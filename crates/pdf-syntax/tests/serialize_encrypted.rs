@@ -860,3 +860,34 @@ fn a_file_encrypted_another_way_is_not_opened_by_this_ones_key() {
         Err(SyntaxError::PasswordRequired)
     ));
 }
+
+/// A new password RFC 4013's `SASLprep` prohibits is refused as one that cannot be given, and never
+/// as [`pdf_syntax::SyntaxError::PasswordRequired`], which asks a person for the password of the
+/// file (§7.6.4.1): they have just chosen it.
+#[test]
+fn a_new_password_that_cannot_be_prepared_is_not_asked_for_again() {
+    let source = open(source_bytes());
+    for (user, owner, whose) in [("\u{7}", "keeper", "user"), ("reader", "\u{7}", "owner")] {
+        let mut assembly = Assembly::new(vec![&source]);
+        copy_whole(&mut assembly, OBJECTS);
+        let refused = serialize_encrypted(
+            &assembly,
+            Version { major: 1, minor: 7 },
+            Options::new(Form::Table),
+            &Protection {
+                user_password: user,
+                owner_password: owner,
+                access: Access::ALL,
+                encrypt_metadata: true,
+            },
+            &mut Counter(0),
+            &mut Vec::new(),
+        )
+        .expect_err("SASLprep prohibits a control character")
+        .to_string();
+        assert!(
+            refused.contains(&format!("the {whose} password chosen")),
+            "{refused}"
+        );
+    }
+}

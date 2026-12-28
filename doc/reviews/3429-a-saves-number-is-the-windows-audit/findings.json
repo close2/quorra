@@ -1,0 +1,57 @@
+[
+ {
+  "id": "3429-C01",
+  "kind": "a promise kept for the text and not for its control",
+  "severity": "medium",
+  "principle": "ADR 10619: \"What was typed stands in its control until the new worker has it\"",
+  "summary": "The patch keeps the file's words out of a control. It does not keep the control. (a) A note's window that a click opened, and that the file does not open itself, is open in the dead worker only: presses are never kept. The new worker's first answer has no such window, so `place_popups` ends the editor although `waits` is true, and gives the keyboard to the page. The list does not open the window again, so the editor does not come back. (b) `place_fields` makes every control anew where the answer names other fields than those that stand. That is so where a button or a script of the document had shown a field, which is not done again. It is so too between two exchanges of the list: 64 commands go at once, and an exchange that ends at a note placed on page 1 answers with page 1, while the person types on page 2. The focused control is taken away, its field is committed early (`commit_gone`, and the commit on leaving), and the new control is built with the value of that answer. In both cases the letters typed next go to the page as its shortcuts and into no field. What was typed before is in the list and is not lost.",
+  "code": "crates/viewer-gtk/src/confined/filling.rs:120-215 (place_fields_by), 301-361 (place_popups); crates/viewer-gtk/src/confined.rs:1735-1769; crates/viewer-host/src/kept_edits.rs:20-24, 78, 1625-1720; crates/viewer-host/src/form/built.rs:106; crates/viewer-core/src/open/edits.rs:779-806",
+  "source": "Tried to refute: `waits` guards the text only (`NoteEditor::follow`); `editor_kept` asks nothing but whether the window is among the answer's. `toggle_popup` writes the view state, and `KeptEdits` sends no press or activation again, by its own module comment. `controls::place` skips an owed field, but `build_all` before it has read `field.value`. quorra-confined holds keys as keys until the list is given and keeps letters from the page (ADRs 10318, 10371), so it is not touched. Older than the patch, which mends the case where the file itself opens the note and the fields are the same. Not high: it needs a worker to die while somebody types, and the list keeps what was typed before.",
+  "failing_test": "confined/tests/losing.rs, beside `a_restart_writes_the_files_words_over_nothing_that_was_typed`: the same file without `/Open true`, the window opened by `Command::Activate` on the note, `hello` typed, the worker killed; when the list has been given the editor still stands, and `x` typed at the first answer is in the note. Second: a two-page form, a free text drawn on page 1, then 70 letters one at a time into a field of page 2, the worker killed; the same entry widget stands and has the keyboard at every answer. Mend: place no controls and no windows while the list is owed, only once at its end; and have the list open the window of the note being typed into.",
+  "fix_group": "G1, a control that stands while a worker is replaced: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/filling.rs, crates/viewer-host/src/kept_edits.rs, crates/viewer-gtk/src/confined/tests/losing.rs"
+ },
+ {
+  "id": "3429-C02",
+  "kind": "a mend that reached one host of two",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.9.2.2.1: \"UTF-16BE and UTF-8 can encode all Unicode characters.\"",
+  "summary": "Review 3419's C03 is mended for Qt and stands in the Windows host. A field of several lines is shown with `ReplaceLineEndings(\"\\r\")`, which by .NET's documentation takes U+2028, U+2029, U+0085 and U+000C for line ends as well as CR and LF. A key then sends the whole text by `quorra_window_set_field_text`. `Window::set_field_text` lays it over the value with `typed_over`, which returns the text as it is where the value has no U+0000. So one letter typed anywhere writes a carriage return for every separator of the value.",
+  "code": "hosts/windows/Quorra.App/Controls.cs:373-388, 483-523; crates/viewer-ffi/src/window/shown.rs:119-141; crates/viewer-host/src/c_text.rs:43-68, 76-102",
+  "source": "Tried to refute: `with_its_breaks` is called from viewer-qt alone. It would not serve as it is, since it gives a separator back for a line feed and this control has a carriage return. The Windows note has no editor (ADR 10546). `ReplaceLineEndings`' list is from .NET's documentation as remembered; the host was not run. Older than the patch.",
+  "failing_test": "viewer-ffi, window/in_order_tests.rs: a multi-line field whose /V is <FEFF0061202800622029>; `set_field_text(\"t\", \"a\\rb\\rc\")` leaves `a U+2028 b U+2029 c`. Mend: give the separators back in `set_field_text`, for a carriage return and a line feed alike, so that every C caller has it.",
+  "fix_group": "G2, separators in the hosts: crates/viewer-host/src/c_text.rs, crates/viewer-ffi/src/window/shown.rs, crates/viewer-ffi/src/window/in_order_tests.rs, crates/viewer-qt/cpp/window.cpp, crates/viewer-qt/src/host/annotating.rs, crates/viewer-qt/src/host/forms.rs, crates/viewer-qt/src/host/notes.rs, crates/viewer-qt/src/host/tests/window_checks.rs"
+ },
+ {
+  "id": "3429-C03",
+  "kind": "a mend that reached one editor of three",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.9.2.2.1: \"UTF-16BE and UTF-8 can encode all Unicode characters.\"; ADR 10547: \"Qt's editors are read with `toRawText`\"",
+  "summary": "A free text annotation is edited in `QInputDialog::getMultiLineText`. Its text comes back through `toPlainText`, which answers a no-break space as a space and U+2028 and U+2029 as line feeds. `set_free_text` sends that on as it is. OK pressed with one letter added, or with nothing changed, so rewrites each of them in the annotation's /Contents. The note's and the field's editors were mended by ADRs 10547 and 10619; this one was not.",
+  "code": "crates/viewer-qt/cpp/window.cpp:3864-3880; crates/viewer-qt/src/host/annotating.rs:157-163",
+  "source": "Tried to refute: GTK's and the C interface's free text lay the answer over the text they gave; `Host::set_free_text` drops the text it held (`Some((annotation, _))`). That the dialog reads with `toPlainText` is Qt's source as remembered; it was not run. Older than the patch.",
+  "failing_test": "window_checks.rs: a free text whose /Contents is <FEFF006100A0006220280063>, its editor accepted with `d` added; `Query::FreeTextAt` answers `a U+00A0 b U+2028 cd`. Mend: a dialogue of this program's own with a QPlainTextEdit read by `typedIn`, and `with_its_breaks` against the text held in `free_text`.",
+  "fix_group": "G2, separators in the hosts: crates/viewer-host/src/c_text.rs, crates/viewer-ffi/src/window/shown.rs, crates/viewer-ffi/src/window/in_order_tests.rs, crates/viewer-qt/cpp/window.cpp, crates/viewer-qt/src/host/annotating.rs, crates/viewer-qt/src/host/forms.rs, crates/viewer-qt/src/host/notes.rs, crates/viewer-qt/src/host/tests/window_checks.rs"
+ },
+ {
+  "id": "3429-C04",
+  "kind": "a comparison with an old text",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.9.2.2.1: \"UTF-16BE and UTF-8 can encode all Unicode characters.\"; ADR 10619: \"Those before and behind what the person changed are the document's own characters\"",
+  "summary": "Qt and the C window compare what was typed with the viewer's last answer and not with what they sent last. While a change waits, behind a page's read or a print job, that answer is the value before it. A letter at the beginning and then one at the end differ from it at both ends, so nothing is given back: every separator between them is sent as a line feed (Qt), and every U+0000 as U+001A (C). GTK keeps the text its control stands for and moves it at each key, so it has no such gap.",
+  "code": "crates/viewer-qt/src/host/forms.rs:168-175; crates/viewer-qt/src/host/notes.rs:22-30; crates/viewer-ffi/src/window/shown.rs:128-135",
+  "source": "Tried to refute: an edit passes what only moves the view (`works_on_the_document`), so it waits behind a click, a turn that may act, or a print job. A print job can stand for minutes, and C04 of review 3419 is about just that wait. With the first change answered before the second key the result is right.",
+  "failing_test": "viewer-ffi, window/in_order_tests.rs, after `something_waits`: value `A U+0000 B U+0000 C`; `set_field_text` with `xA U+001A B U+001A C`, then with `xA U+001A B U+001A Cy`; when both are carried out both U+0000 are there. The same in viewer-qt with U+2028. Mend: compare with the last text sent for that field or note while its change waits, as GTK's `Held::text` does.",
+  "fix_group": "G2, separators in the hosts: crates/viewer-host/src/c_text.rs, crates/viewer-ffi/src/window/shown.rs, crates/viewer-ffi/src/window/in_order_tests.rs, crates/viewer-qt/cpp/window.cpp, crates/viewer-qt/src/host/annotating.rs, crates/viewer-qt/src/host/forms.rs, crates/viewer-qt/src/host/notes.rs, crates/viewer-qt/src/host/tests/window_checks.rs"
+ },
+ {
+  "id": "3429-C05",
+  "kind": "one event heard by one of two",
+  "severity": "low",
+  "principle": "ADR 10554: \"The yes goes when that document closes or another opens in its place.\"",
+  "summary": "There are two `ScriptLevel`s: one in `asked`, which stops events, and one in `scripts`, which stops runs. `caused` tells both of each event. `anticipate` tells only `asked`, through `admit_unprompted`. A worker that says there that a document closed or another opened loses the yes in one and keeps it in the other: its runs go on, and what they show is refused. Saves need no number there, since none is let through.",
+  "code": "crates/viewer-confined/src/lib.rs:1182-1200, 1372-1383; crates/viewer-confined/src/asked.rs:242-244; crates/viewer-confined/src/window_runners.rs:90-95",
+  "source": "Tried to refute: an honest worker only reads a page in that exchange, so it says neither. Only quorra-confined calls it, once behind each open; at a restart the yes is given before it, by `Reopened`. Low, since a hostile worker gains only that scripts run which the person had allowed. From round 3405 and not from this patch.",
+  "failing_test": "viewer-confined, a scripted worker as in asked/tests.rs: at `Ask`, a yes for ONE, then `Closed(ONE)` in the answer to `anticipate`; both levels answer `runs(ONE)` false. Mend: one function for every frame of events, which does the three steps `caused` does.",
+  "fix_group": "G3, one level for scripts: crates/viewer-confined/src/lib.rs"
+ }
+]

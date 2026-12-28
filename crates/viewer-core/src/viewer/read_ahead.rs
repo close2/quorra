@@ -347,7 +347,14 @@ impl AheadRead {
     /// once [`Viewer::read_ahead_arrived`] has answered.
     #[must_use]
     pub fn arrived(self) -> Anticipated {
-        Anticipated::of_a_read_ahead(self.id, self.page, self.document, self.read, self.under)
+        let stopped = self.speculation.is_cancelled();
+        Anticipated::of_a_read_ahead(
+            self.id,
+            self.page,
+            self.document,
+            (self.read, stopped),
+            self.under,
+        )
     }
 }
 
@@ -496,7 +503,7 @@ impl Viewer {
             return None;
         }
         let budget = self.raster_budget();
-        let (page, foreseen) = {
+        let (page, foreseen, of) = {
             let ahead = self.ahead.as_ref()?;
             let open = self.focused()?;
             if open.on(ahead.page).is_none()
@@ -507,10 +514,16 @@ impl Viewer {
             (
                 ahead.page,
                 Foreseen::of(open, ahead.page, (viewport, scale), budget),
+                Arc::clone(&open.document),
             )
         };
         let ahead = self.ahead.take()?;
-        self.out = Some(Out::of(ahead.id, vec![page], ahead.under));
+        self.out = Some(Out::of(
+            (ahead.id, of),
+            vec![page],
+            ahead.under,
+            ahead.speculation,
+        ));
         Some(Arrived {
             page,
             foreseen,

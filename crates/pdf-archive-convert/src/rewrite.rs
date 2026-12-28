@@ -42,6 +42,8 @@ use pdf_transform::Refusal;
 
 use super::fonts::{Metrics, Substitutes};
 use super::jpeg2000::Specifications;
+use super::page_colours::PageColours;
+use super::page_profiles::PageProfiles;
 use super::prepare::{
     Appearances, Cleaned, DefaultCmyk, ExtraAppearanceStates, FieldAppearances, FieldsDescribed,
     ForbiddenAnnotations, Fresh, Headers, HiddenAnnotations, Intent, Metadata, Prepared, Respelled,
@@ -52,8 +54,8 @@ use super::reader_resources::ReaderResources;
 use super::removed_structure::RemovedStructure;
 use super::signatures::{ForeignHandlers, Signatures, Site};
 use super::sites::{
-    self, AppearanceStates, ColorantEntries, CompletedOrders, DescriptorSets, PageProfiles,
-    PageResources, SharedProfile, StandardEncodings, StandardRouteNames, Type3Renames,
+    self, AppearanceStates, ColorantEntries, CompletedOrders, DescriptorSets, PageResources,
+    SharedProfile, StandardEncodings, StandardRouteNames, Type3Renames,
 };
 use super::to_unicode::DerivedMaps;
 
@@ -130,6 +132,9 @@ pub enum Rewrite {
     /// tightly than the real one. Written only as an operand of an operator whose operands are
     /// numbers, so nothing a reader computes changes (`super::integer_reals`, `doc/adr/3533`).
     IntegerWrittenAsReal,
+    /// A name, a string or a number past ISO 19005-2 section 6.1.13's bounds, or a name ISO 19005 binds
+    /// to UTF-8 that is none, is written so that the part admits it (`super::limits`, ADR 10628).
+    WithinTheLimits,
     /// `/Alternates` and `/OPI` are removed from every image `XObject`.
     ImageAlternatesAndOpi,
     /// `/OPI` is removed from every form `XObject`.
@@ -1090,7 +1095,8 @@ pub enum Rewrite {
     /// ISO 19005-4 section 6.2.3 holds a page's array to the rules the catalog's is held to, and
     /// the proof is [`Self::SharedDestinationProfile`]'s: an entry is pointed at another entry's
     /// object only where the two hold the same profile bytes under the same stream dictionary
-    /// (`super::sites::page_destination_profiles`).
+    /// (`super::sites::page_destination_profiles`). A profile whose header alone misstates it is
+    /// written with the header its own bytes give (`super::destination`, ADR 10510).
     PageSharedDestinationProfile,
     /// A `DeviceN` colour space's `/Colorants` gains the entry a spot colourant it uses is
     /// missing, written from the `Separation` array this file already states for that colourant.
@@ -1259,6 +1265,11 @@ pub enum Rewrite {
     /// `Separation` "never applies a process colourant directly; it always reverts to the
     /// alternate colour space".
     SeparationAgreed,
+    /// Each definition of an ink after the first is given a name of its own.
+    ///
+    /// ISO 19005-2 section 6.2.4.4 and ISO 19005-4 section 6.2.4.4, by the arrays' own names rather than
+    /// by one definition for all of them, so no mark changes the colour it is drawn in (ADR 10630).
+    InkRenamed,
     /// The document's encryption is not carried into the output.
     ///
     /// ISO 19005-2 section 6.1.3 and ISO 19005-4 section 6.1.3 forbid an `/Encrypt` key in the
@@ -1645,6 +1656,11 @@ impl Rewrite {
             Self::IntegerWrittenAsReal => {
                 "a content stream's integer past ISO 19005-2 section 6.1.13's bound is written as \
                  the real of the same value, a period after its last digit, every other byte kept"
+            }
+            Self::WithinTheLimits => {
+                "a name, a string or a number past ISO 19005-2 section 6.1.13's bounds, or a font, \
+                 colourant or structure type name that is no UTF-8, is written so that the part admits it, \
+                 the same at every place the file states it"
             }
             Self::ImageAlternatesAndOpi => "an image's /Alternates and /OPI are removed",
             Self::FormOpi => "a form XObject's /OPI is removed",
@@ -2128,7 +2144,11 @@ impl Rewrite {
             Self::PageSharedDestinationProfile => {
                 "an output intent of a page's own OutputIntents array naming a second copy of the \
                  destination profile another entry of that array names is pointed at that one \
-                 object, which is the same profile byte for byte"
+                 object, which is the same profile byte for byte; or the profile such an entry \
+                 names has its header restated as what its own bytes are, every tag and colour in \
+                 it unchanged; or, where the profile is not one ISO 19005 admits under any header, \
+                 the entry names another of its colour family, and where this reader drew through \
+                 it the producer's is that page's default colour space wherever it can be"
             }
             Self::SpotColorantEntry => {
                 "a DeviceN colour space's Colorants dictionary gains the entry a spot colourant \
@@ -2183,6 +2203,10 @@ impl Rewrite {
             Self::WidgetActionEntryRemoved => {
                 "a widget annotation's or field dictionary's /A entry is removed, with the \
                  action chain behind it"
+            }
+            Self::InkRenamed => {
+                "each definition of an ink after the first is given an ink's name of its own, at every \
+                 colour space that states it, with the alternate colour space and tint transform it had"
             }
             Self::SeparationAgreed => {
                 "every Separation array naming one colourant states the definition of it the \
@@ -2412,6 +2436,7 @@ impl Rewrite {
             Self::InlineInterpolationOff => "inline-interpolation-off",
             Self::InlineFlateInsteadOfLzw => "inline-flate-instead-of-lzw",
             Self::IntegerWrittenAsReal => "integer-written-as-real",
+            Self::WithinTheLimits => "within-the-limits",
             Self::ImageAlternatesAndOpi => "image-alternates-and-opi",
             Self::FormOpi => "form-opi",
             Self::FormPostScript => "form-postscript",
@@ -2515,6 +2540,7 @@ impl Rewrite {
             Self::WidgetActionEntryRemoved => "widget-action-entry-removed",
             Self::HexadecimalDigitCompleted => "hexadecimal-digit-completed",
             Self::RunWrittenAsDrawn => "run-written-as-drawn",
+            Self::InkRenamed => "ink-renamed",
             Self::SeparationAgreed => "separation-agreed",
             Self::EncryptionRemoved => "encryption-removed",
             Self::ExternalDataEmbedded => "external-data-embedded",
@@ -2660,10 +2686,11 @@ pub(super) fn convert(
     remedies: &super::remedies::Remedies,
 ) -> Result<Serialized, Refusal> {
     let root = pdf_transform::optimize::catalog_of(document)?;
-    let sites = Sites::of(document, root, wanted);
+    let sites = Sites::of(document, root, wanted, prepared.owed.page_colours.as_ref());
     let mut rewriter = Rewriter::of(document, target, wanted, sites, remedies, prepared);
     rewriter.removed_structure = removed_structure(document, wanted, prepared)?;
     rewriter.claim_cut = claim_cut(document, target, wanted, prepared);
+    rewriter.held_items = rewriter.pages_of_held_items();
     let mut applied = Applied::default();
 
     let mut assembly = Assembly::new(vec![document]);
@@ -2881,6 +2908,8 @@ impl<'a> Rewriter<'a> {
             page_resources: prepared.owed.page_resources.as_ref().ok(),
             parent_tree: prepared.parent_tree.as_ref().ok(),
             form_resources: prepared.owed.form_resources.as_ref().ok(),
+            page_colours: prepared.owed.page_colours.as_ref(),
+            held_items: BTreeMap::new(),
             defined_resources: prepared.owed.defined_resources.as_ref().ok(),
             undecodable: prepared.undecodable(),
             page_counts: prepared
@@ -2936,6 +2965,8 @@ impl<'a> Rewriter<'a> {
             inline_smoothing: prepared.inline_smoothing.as_ref().ok(),
             inline_filters: prepared.inline_filters.as_ref().ok(),
             integer_reals: prepared.integer_reals.as_ref().ok(),
+            limits: prepared.limits.as_ref().ok(),
+            inks: prepared.inks.as_ref().ok(),
         }
     }
 }
@@ -3218,10 +3249,9 @@ fn enter(
         {
             count(&mut applied.places, Rewrite::SfntFontFormatFollowed);
         }
-        replaced.insert(
-            id,
-            rewriter.define_in_added(id, added.clone(), &mut applied.places),
-        );
+        let added = rewriter.define_in_added(id, added.clone(), &mut applied.places);
+        let within = rewriter.names_and_values(id, &added, &mut applied.places);
+        replaced.insert(id, within.unwrap_or(added));
         queue.push_back(id);
         return Ok(Some(placed));
     }
@@ -3246,6 +3276,16 @@ fn enter(
     }
     let mut here = BTreeMap::new();
     let rewritten = rewriter.rewrite(id, &value, &mut here);
+    let rewritten = match rewriter.naming_the_copies(id, &value, rewritten) {
+        Rewritten::Carried => rewriter
+            .names_and_values(id, &value, &mut here)
+            .map_or(Rewritten::Carried, Rewritten::Changed),
+        Rewritten::Changed(changed) => Rewritten::Changed(
+            rewriter
+                .names_and_values(id, &changed, &mut here)
+                .unwrap_or(changed),
+        ),
+    };
     applied.take(id, here);
     match rewritten {
         Rewritten::Carried if pruned.is_some() => {
@@ -3385,7 +3425,12 @@ struct Sites {
 
 impl Sites {
     /// The positions, read off the document.
-    fn of(document: &Document, catalog: ObjectId, wanted: &BTreeSet<Rewrite>) -> Self {
+    fn of(
+        document: &Document,
+        catalog: ObjectId,
+        wanted: &BTreeSet<Rewrite>,
+        colours: Option<&PageColours>,
+    ) -> Self {
         let names = document
             .get(catalog)
             .as_dict()
@@ -3402,7 +3447,7 @@ impl Sites {
             || wanted.contains(&Rewrite::SuppliedDefaultCmyk)
             || wanted.contains(&Rewrite::DestinationProfileReplaced)
         {
-            DefaultSites::of(document, &tree)
+            DefaultSites::of(document, &tree, colours)
         } else {
             // Nothing is walked that no failed requirement asked for, which is `doc/adr/0947`'s
             // first rule applied to a *reading* rather than to a rewrite.
@@ -3519,7 +3564,7 @@ const PRINT: i64 = 4;
 /// worse file than the one that came in. Adding the entry where nothing selects `DeviceCMYK`
 /// changes no mark at all: §8.6.5.6's remapping happens when a device space is *used*.
 #[derive(Debug, Default)]
-struct DefaultSites {
+pub(super) struct DefaultSites {
     /// `/ColorSpace` subdictionaries reached by reference, which receive the entry themselves.
     spaces: BTreeSet<ObjectId>,
     /// Resource dictionaries reached by reference whose `/ColorSpace` is direct or absent.
@@ -3536,8 +3581,8 @@ struct DefaultSites {
     /// by reference, and a copy of the dictionary otherwise. Neither changes what any name on
     /// that page resolves to.
     pages: BTreeMap<ObjectId, Object>,
-    /// Form `XObject`s stating no `/Resources` whose content names no resource, each to be given
-    /// an empty dictionary of its own that the default is then written into (ADR 2804).
+    /// Form `XObject`s stating no `/Resources` whose content references no resource, each to be
+    /// given a dictionary of its own that the default is then written into (ADR 2804).
     ///
     /// ISO 32000-2 §7.8.3 asks a writer to "include a Resources entry in the stream's dictionary
     /// specifying the resource dictionary which contains all the resources used by that content
@@ -3545,7 +3590,33 @@ struct DefaultSites {
     /// nothing, the empty dictionary is that entry exactly, and no name in the form resolves
     /// differently: a form that names a resource still looks it up on the page (§7.8.3's
     /// earlier-versions rule), so it is not given one.
-    unresourced: BTreeSet<ObjectId>,
+    ///
+    /// The value is that dictionary. It is empty but for the default colour spaces of the page
+    /// the form is drawn on, which the form was drawn through and which a dictionary of its own
+    /// would otherwise hide ([`Self::keep_the_pages_defaults`], ADR 10509).
+    unresourced: BTreeMap<ObjectId, Dictionary>,
+    /// Whether a pattern or a Type 3 font that states no `/Resources` was met, which no default is
+    /// written for.
+    unwritten: bool,
+    /// How many objects the walk visited.
+    pub(super) visited: usize,
+    /// Whether [`MAX_RESOURCE_SITES`] stopped it.
+    pub(super) cut: bool,
+}
+
+/// The default colour spaces ISO 32000-2 §8.6.5.6 finds on `page`, under their own names, each as
+/// the page states it. An entry that resolves to null states nothing (§7.3.7).
+pub(super) fn defaults_of(document: &Document, page: &pdf_model::Page) -> Dictionary {
+    let spaces = document.get_key(&page.resources, "ColorSpace");
+    let mut found = Dictionary::new();
+    for key in ["DefaultGray", "DefaultRGB", "DefaultCMYK"] {
+        if let Some(stated) = spaces.as_dict().and_then(|spaces| spaces.get(key))
+            && !document.resolve(stated).is_null()
+        {
+            found.insert(Name::new(key.as_bytes()), stated.clone());
+        }
+    }
+    found
 }
 
 /// How many objects [`DefaultSites`] visits before it stops.
@@ -3558,11 +3629,23 @@ const MAX_RESOURCE_SITES: usize = 65_536;
 
 impl DefaultSites {
     /// The four dictionaries A003 names, reached from every page.
-    fn of(document: &Document, tree: &Pages<'_>) -> Self {
+    fn of(document: &Document, tree: &Pages<'_>, colours: Option<&PageColours>) -> Self {
+        let pages = tree.every();
+        let mut found = Self::over(document, pages.iter().flatten());
+        found.keep_the_pages_defaults(document, colours);
+        found
+    }
+
+    /// The same reached from `pages` alone, the forms that state no `/Resources` noted and given
+    /// nothing.
+    pub(super) fn over<'p>(
+        document: &Document,
+        pages: impl Iterator<Item = &'p pdf_model::Page>,
+    ) -> Self {
         let mut found = Self::default();
         let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
         let mut queue: VecDeque<Object> = VecDeque::new();
-        for page in tree.every().into_iter().flatten() {
+        for page in pages {
             if let Some(id) = page.id {
                 found.holder(
                     document,
@@ -3579,6 +3662,7 @@ impl DefaultSites {
         }
         while let Some(object) = queue.pop_front() {
             if seen.len() >= MAX_RESOURCE_SITES {
+                found.cut = true;
                 break;
             }
             let Some(id) = object.as_reference() else {
@@ -3595,7 +3679,53 @@ impl DefaultSites {
             };
             found.holder(document, id, dict, None, &mut seen, &mut queue);
         }
+        found.visited = seen.len();
         found
+    }
+
+    /// The objects a default is written in.
+    pub(super) fn holders(&self) -> BTreeSet<ObjectId> {
+        let mut held = self.spaces.clone();
+        held.extend(&self.resources);
+        held.extend(&self.direct);
+        held.extend(self.pages.keys());
+        held
+    }
+
+    /// Whether a default written in [`Self::holders`] answers for every stream the pages draw. A
+    /// form that states no resources is drawn through the page's, unless this conversion
+    /// `gives_resources` that would stand before them.
+    pub(super) fn reach_every_stream(&self, gives_resources: bool) -> bool {
+        !self.cut && !self.unwritten && (self.unresourced.is_empty() || !gives_resources)
+    }
+
+    /// Gives each form that states no `/Resources` and references none a dictionary holding the
+    /// default colour spaces it is drawn through (`super::page_colours`).
+    ///
+    /// Where one dictionary would recolour the form on some page, it is given none, and the
+    /// requirement stays failed rather than a page being recoloured in silence (ADR 10509).
+    fn keep_the_pages_defaults(&mut self, document: &Document, colours: Option<&PageColours>) {
+        let read;
+        let colours = if let Some(colours) = colours {
+            colours
+        } else {
+            read = PageColours::stated(document);
+            &read
+        };
+        for form in std::mem::take(&mut self.unresourced).into_keys() {
+            if !colours.references_nothing(form) && !names_no_resource(document, form) {
+                continue;
+            }
+            let Some(stated) = colours.colours(form) else {
+                continue;
+            };
+            let mut own = Dictionary::new();
+            if !stated.is_empty() {
+                own.insert(Name::new(&b"ColorSpace"[..]), Object::Dictionary(stated));
+            }
+            self.unresourced.insert(form, own);
+            self.direct.insert(form);
+        }
     }
 
     /// One dictionary that carries an explicitly associated resources dictionary, or could.
@@ -3627,11 +3757,10 @@ impl DefaultSites {
             _ => {
                 if let Some(page) = page {
                     self.inherited(document, (id, page), seen, queue);
-                } else if Wanted::Form.matches(document, &Object::Reference(id))
-                    && names_no_resource(document, id)
-                {
-                    self.unresourced.insert(id);
-                    self.direct.insert(id);
+                } else if Wanted::Form.matches(document, &Object::Reference(id)) {
+                    self.unresourced.insert(id, Dictionary::new());
+                } else {
+                    self.unwritten = true;
                 }
             }
         }
@@ -4012,6 +4141,12 @@ struct Rewriter<'a> {
     parent_tree: Option<&'a super::parent_tree::Rebuilt>,
     /// The dictionary each form, pattern or appearance that states none is given.
     form_resources: Option<&'a ReaderResources>,
+    /// The colours of the forms that state no resources, and the copies of those that pages colour
+    /// differently.
+    page_colours: Option<&'a PageColours>,
+    /// The page each content item of the structure tree held as an object is on by the element
+    /// around it ([`Rewriter::pages_of_held_items`]).
+    held_items: BTreeMap<ObjectId, Option<ObjectId>>,
     /// The empty resources that define the names nothing defined.
     defined_resources: Option<&'a ReaderResources>,
     /// The streams no reader of the standard decodes, written absent by their role
@@ -4126,6 +4261,10 @@ struct Rewriter<'a> {
     /// The content streams written with each integer past section 6.1.13's bound as a real
     /// (`super::integer_reals`).
     integer_reals: Option<&'a super::integer_reals::Restated>,
+    /// The new spelling of each value past a bound (`super::limits`).
+    limits: Option<&'a super::limits::Limits>,
+    /// The inks of more than one definition (`super::inks`).
+    inks: Option<&'a super::inks::Inks>,
 }
 
 impl Rewriter<'_> {
@@ -4141,6 +4280,41 @@ impl Rewriter<'_> {
             Some((at, because)) if *at == id => self.without_the_claim(value, rewritten, because),
             _ => rewritten,
         }
+    }
+
+    /// `value` with its inks' names and then its values past a bound as they are written, last of all
+    /// rewrites; `None` where neither changes it.
+    fn names_and_values(
+        &self,
+        id: ObjectId,
+        value: &Object,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Object> {
+        let named = self
+            .inks
+            .filter(|_| self.wants(Rewrite::InkRenamed))
+            .and_then(|inks| inks.written(self.document, value));
+        if named.is_some() {
+            count(applied, Rewrite::InkRenamed);
+        }
+        self.within_the_limits(id, named.as_ref().unwrap_or(value), applied)
+            .or(named)
+    }
+
+    /// `value` with every name, string and number past a bound written so that the part admits it, last
+    /// of all rewrites because each of them states names of the source; `None` where nothing changes.
+    fn within_the_limits(
+        &self,
+        id: ObjectId,
+        value: &Object,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Object> {
+        let limits = self
+            .limits
+            .filter(|_| self.wants(Rewrite::WithinTheLimits))?;
+        let written = limits.written(self.document, id, value)?;
+        count(applied, Rewrite::WithinTheLimits);
+        Some(written)
     }
 
     /// Whether the object under `id` that this conversion adds is an element of the source's
@@ -4866,6 +5040,7 @@ impl Rewriter<'_> {
         changed |= self.remove_rekeyed_map(id, out, applied);
         changed |= self.remove_cid_to_gid_map(id, out, applied);
         changed |= self.restate_truetype_encoding(id, out, applied);
+        changed |= self.name_the_replacement(id, out, applied);
         changed |= self.share_destination_profile(id, out, applied);
         changed |= self.share_page_destination_profiles(id, out, applied);
         changed |= self.write_colorants(id, out, applied);

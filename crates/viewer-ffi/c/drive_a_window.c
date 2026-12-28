@@ -1682,7 +1682,7 @@ static int held_at(const char *path, uint32_t level, const char *name)
     } parts[] = {
         {QUORRA_PRINT_HELD_TITLE, "title"},       {QUORRA_PRINT_HELD_SAID, "said"},
         {QUORRA_PRINT_HELD_REASONS, "reasons"},   {QUORRA_PRINT_HELD_CHOICE, "choice"},
-        {QUORRA_PRINT_HELD_DECLINED, "declined"},
+        {QUORRA_PRINT_HELD_DECLINED, "declined"}, {QUORRA_PRINT_HELD_EACH, "each"},
     };
     for (size_t at = 0; at < sizeof parts / sizeof parts[0]; ++at) {
         char words[2048];

@@ -29,7 +29,31 @@ enum Held {
 
 /// How the object at an offset is read: whole ([`Document::parse_at`]), or for its value
 /// ([`Document::parse_value_at`]).
-pub(super) type ParseAt = fn(&Document, usize) -> Option<(ObjectId, Object)>;
+pub(super) type ParseAt = fn(&Document, usize) -> Option<Placed>;
+
+/// The indirect object that stands at an offset, as its own header names it.
+#[derive(Debug, Clone)]
+pub(super) struct Placed {
+    /// The two numbers of its header.
+    pub(super) id: ObjectId,
+    /// Whether the header defines an object at all ([`crate::parser::Parser::defines_no_object`]).
+    pub(super) is_defined: bool,
+    /// What stands under the header.
+    pub(super) object: Object,
+}
+
+impl Placed {
+    /// The generation a reference reaches the number at, and what it reaches there: §7.3.10's null
+    /// for one whose header defines no object (ADR 10533).
+    fn into_referred_to(self) -> (u16, Object) {
+        let object = if self.is_defined {
+            self.object
+        } else {
+            Object::Null
+        };
+        (self.id.generation, object)
+    }
+}
 
 /// The cut of a chain of references, or of object streams that need each other, given up at `at`.
 pub(super) fn chain_cut(at: ObjectId) -> repair::Cut {
@@ -491,7 +515,8 @@ impl Document {
                 .xref
                 .declared_and_unread(id.number)
                 .then(|| self.load_by_header(id, parse_at))
-                .flatten();
+                .flatten()
+                .map(Placed::into_referred_to);
         };
         match location {
             Location::Offset(offset) => {
@@ -500,10 +525,10 @@ impl Document {
                 // graph silently, so what is at the offset is used only when it says it is
                 // this object — and where it does not, the file's own headers are asked.
                 match parse_at(self, offset) {
-                    Some((found, object)) if found.number == id.number => {
-                        Some((found.generation, object))
-                    }
-                    _ => self.load_by_header(id, parse_at),
+                    Some(found) if found.id.number == id.number => Some(found.into_referred_to()),
+                    _ => self
+                        .load_by_header(id, parse_at)
+                        .map(Placed::into_referred_to),
                 }
             }
             Location::InStream { stream, .. } => {

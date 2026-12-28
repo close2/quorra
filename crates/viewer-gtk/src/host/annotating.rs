@@ -19,9 +19,10 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use pdf_syntax::ObjectId;
 use viewer_core::PointerAction;
+use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
 use viewer_host::native_window::NativeWindow;
-use viewer_host::{OpenedOver, Pointed, Topic, annotating};
+use viewer_host::{OpenedOver, Pointed, Topic, annotating, c_text};
 
 use super::questions::closes_on_escape;
 use super::{Host, with};
@@ -35,11 +36,16 @@ impl Host {
                 self.choose_a_file_to_attach(files == Files::AttachToPage);
             }
             Files::Detach => {
+                if self.keep_for_its_document(viewer_host::WindowAct::Files(files)) {
+                    return;
+                }
                 let names = OpenedOver::now(self, |host| attaching::detachable(&host.state.viewer));
-                if names.what().is_empty() {
-                    self.say(attaching::NOTHING_TO_DETACH);
-                } else {
-                    self.choose_a_file_to_remove(names);
+                match names.known() {
+                    None => self.say(NOT_ANSWERED_YET),
+                    Some(names) if names.what().is_empty() => {
+                        self.say(attaching::NOTHING_TO_DETACH);
+                    }
+                    Some(names) => self.choose_a_file_to_remove(names),
                 }
             }
         }
@@ -93,7 +99,7 @@ impl Host {
                     .take(host, attaching::OFFERED_BY_ANOTHER)
                     .is_some()
                 {
-                    host.dispatch(attaching::detach(&name));
+                    host.dispatch_to_the_shown(attaching::detach(&name));
                 }
             });
         });
@@ -102,7 +108,13 @@ impl Host {
     /// One pointer event at `at`, in device pixels, offered to the gesture first: answers whether
     /// the gesture took it.
     pub(super) fn annotating_pointer(&mut self, at: (f32, f32), action: PointerAction) -> bool {
-        match annotating::pointed(self, at, action) {
+        let pointed = annotating::pointed(self, at, action);
+        self.after_the_gesture(pointed)
+    }
+
+    /// What the gesture made of an event of the pointer, shown; whether it took it.
+    pub(super) fn after_the_gesture(&mut self, pointed: Pointed) -> bool {
+        match pointed {
             Pointed::Page => return false,
             Pointed::Taken => {}
             Pointed::Arranged => self.refresh_chrome(),
@@ -129,7 +141,7 @@ impl Host {
                 if let Some(annotation) =
                     annotation.clone().take(host, annotating::TYPED_FOR_ANOTHER)
                 {
-                    host.dispatch(annotating::set_free_text(annotation, &typed));
+                    host.dispatch_to_the_shown(annotating::set_free_text(annotation, &typed));
                 }
             });
         });
@@ -273,13 +285,14 @@ pub(crate) fn free_text_editor(
     column.append(&prompt(&view, "What the annotation says:"));
     view.set_wrap_mode(gtk4::WrapMode::WordChar);
     view.set_vexpand(true);
-    view.buffer().set_text(text);
+    view.buffer().set_text(&c_text::shown(text));
+    let held = text.to_owned();
     column.append(&view);
     let accept = gtk4::Button::with_label("OK");
     let (dialogue, typed) = (dialog.clone(), view.buffer());
     accept.connect_clicked(move |_| {
         let (start, end) = typed.bounds();
-        accepted(typed.text(&start, &end, false).into());
+        accepted(c_text::typed_over(&held, &typed.text(&start, &end, false)));
         dialogue.close();
     });
     column.append(&buttons(&dialog, &accept));

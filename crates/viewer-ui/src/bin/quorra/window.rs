@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use viewer_core::{Answer, Command, Find, PointerAction, Query};
+use viewer_host::{say, tell};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
@@ -31,17 +32,13 @@ impl App {
     /// One pointer event of `e`'s mode at `at`, through `viewer_host::Annotating`: the edit it
     /// ends with sent, and the outline redrawn (ADR 8389).
     pub(crate) fn arrange(&mut self, at: (f32, f32), action: PointerAction) {
-        // A press comes here with what waits done; the release of a drag is of the page the drag began
-        // on, or of none.
-        if action == PointerAction::Released
-            && viewer_host::loading::holds_an_edit_up(&self.behind_the_turn)
-            && let Some(began) = self.arranging.takes(&self.viewer, at, action)
-            && !self.ready_for_the_press(began)
-        {
-            self.arranging.pass_over(action);
-            self.redraw();
-            return;
+        if !self.keeps_the_arranging(at, action) {
+            self.arrange_now(at, action);
         }
+    }
+
+    /// [`Self::arrange`], for an event whose turn has come.
+    pub(crate) fn arrange_now(&mut self, at: (f32, f32), action: PointerAction) {
         if let viewer_host::Placed::Arranged(Some(command)) =
             self.arranging.pointer(&self.viewer, at, action)
         {
@@ -62,7 +59,7 @@ impl App {
         if matches!(act, viewer_host::WindowAct::DeleteHeld) {
             self.delete_the_held();
         } else {
-            println!("note: {}", self.arranging.toggle_arranging());
+            tell!("note: {}", self.arranging.toggle_arranging());
             self.drawing = None;
         }
         self.redraw();
@@ -70,23 +67,21 @@ impl App {
 
     /// Delete: `viewer_host::annotating::delete_the_held` in a window that is no such window. What is
     /// held in a tab that still waits for a page's read is not outlined, and is not deleted.
-    fn delete_the_held(&mut self) {
+    pub(crate) fn delete_the_held(&mut self) {
         if self.arranging.held().is_none() {
-            println!("note: {}", viewer_host::annotating::NOTHING_HELD);
+            tell!("note: {}", viewer_host::annotating::NOTHING_HELD);
             return;
         }
-        let file = self.viewer.in_front();
-        let shown = !self.waits_for_its_document();
-        if shown {
-            self.catch_up();
+        if !self.waits_for_its_document() && self.keeps_the_delete() {
+            return;
         }
-        if !shown || self.viewer.in_front() != file {
-            println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
+        if self.waits_for_its_document() {
+            tell!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
             return;
         }
         match self.arranging.delete_held(&self.viewer) {
             Some(command) => self.dispatch(command),
-            None => println!("note: {}", viewer_host::annotating::NOTHING_HELD),
+            None => tell!("note: {}", viewer_host::annotating::NOTHING_HELD),
         }
     }
 
@@ -94,7 +89,7 @@ impl App {
     fn let_go_of_annotations(&mut self) -> bool {
         let arranging = self.arranging.let_go();
         if arranging {
-            println!("note: the page's annotations are let go");
+            tell!("note: the page's annotations are let go");
             self.redraw();
         }
         arranging
@@ -142,11 +137,16 @@ impl App {
 
     /// [`Self::click_page`], `whole` where both ends are one act and no button is held between.
     fn click(&mut self, at: (f32, f32), element: ElementState, whole: bool) {
-        // Everything below makes a command out of what stands under the point.
-        if element == ElementState::Pressed && !self.ready_for_the_press(at) {
-            self.dragging = false;
-            return;
+        // Everything a click comes to is made out of what stands under the point; each mode of the
+        // pointer keeps its own presses.
+        let moded = self.arranging.is_arranging() || self.measuring.is_on();
+        if moded || !self.keeps_the_click(at, element, whole) {
+            self.click_now(at, element, whole);
         }
+    }
+
+    /// [`Self::click`], for one whose turn has come.
+    pub(crate) fn click_now(&mut self, at: (f32, f32), element: ElementState, whole: bool) {
         // `e`'s mode takes the press as §12.9's does: a person holding annotations has not said
         // "follow the link underneath" (ADR 8389).
         if self.arranging.is_arranging() {
@@ -222,6 +222,13 @@ impl App {
     /// document's, which is the split [`viewer_core::Query::Measure`] exists for: Table 267's
     /// conversions and §12.9.2's formatting are a reading of the file, and no host holds either.
     fn measure(&mut self, at: (f32, f32)) {
+        if !self.keeps_the_point(at) {
+            self.measure_now(at);
+        }
+    }
+
+    /// [`Self::measure`], for a point whose turn has come.
+    pub(crate) fn measure_now(&mut self, at: (f32, f32)) {
         if !self.measuring.point(at) {
             return;
         }
@@ -232,7 +239,7 @@ impl App {
         };
         self.measured =
             viewer_host::measuring::said(points.len(), traced.as_ref(), located.as_ref());
-        println!("note: {}", self.measured);
+        tell!("note: {}", self.measured);
         self.retitle();
     }
 }
@@ -286,6 +293,15 @@ impl ApplicationHandler for App {
         self.answer_what_waited_for_the_print();
         self.come_to_rest(event_loop);
         self.hand_out_what_was_put_off();
+        // A press that waits is given up in its time, whatever else the loop rests on (ADR 10734).
+        if let Some(due) = self.give_up_the_presses() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         if let Some(due) = printing
             .then(|| std::time::Instant::now().checked_add(viewer_host::printing::POLL))
             .flatten()
@@ -788,7 +804,24 @@ impl App {
         // `window/headless.rs` holds the order to that: `a_typed_path_is_read_once_at_enter`
         // types a path holding `o` and `/` and reads every character back, and
         // `question_mark_and_escape_go_to_the_field_being_typed_into` presses the other two.
-        self.ready_for_what_is_typed();
+        if !self.keeps_the_key(key) {
+            self.key_under_no_question(key, card);
+        }
+    }
+
+    /// Whether something over the page takes every key that no field being typed into takes: a card, a
+    /// menu, the find bar or a typed line.
+    pub(crate) fn chrome_takes_the_keys(&self) -> bool {
+        self.card_up().is_some()
+            || self.menu.shown
+            || self.find.shown
+            || self.about.shown
+            || self.typed_line_is_up()
+    }
+
+    /// [`Self::pressed_at`], for a key that no question and no print panel takes and whose turn has come,
+    /// `card` being the one that was up as it was pressed.
+    pub(crate) fn key_under_no_question(&mut self, key: &Key<&str>, card: Option<Card>) {
         // An editable combo box is the one field with both a caret and a list: its characters are
         // typed and its arrows select, as a native one's do (ADR 10053).
         if self.typing.is_some() && (self.arrow_in_a_combo(key) || self.typed(key)) {
@@ -828,7 +861,7 @@ impl App {
         // **A synchronous sound or movie holds the reader** until it ends: every other key is
         // refused and said (Table 212's `/Synchronous`, ADR 3343; Table 307's, ADR 3853).
         if let Some(held) = self.held() {
-            println!("note: {held}");
+            tell!("note: {held}");
             return;
         }
         // **And the up and down arrows, which move its selection** (ADR 1786): the keys a native
@@ -939,7 +972,7 @@ impl App {
             shift: self.shift,
             ctrl: self.control,
         };
-        if !self.ready_for_the_key(stated, held) {
+        if self.is_typed_astray(stated, held) {
             return;
         }
         let mode = viewer_host::Mode::of(&self.presenting);
@@ -951,7 +984,10 @@ impl App {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
-            viewer_host::Decided::Say(said) => println!("note: {said}"),
+            viewer_host::Decided::Say(said) => tell!("note: {said}"),
+            viewer_host::Decided::NotYet => {
+                tell!("note: {}", viewer_host::answering::NOT_ANSWERED_YET);
+            }
             viewer_host::Decided::Send(command) => self.send(command),
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
@@ -1030,7 +1066,7 @@ impl App {
             viewer_host::WindowAct::Measure => {
                 let on = self.measuring.toggle();
                 self.measured = viewer_host::measuring::switched(on);
-                println!("note: {}", self.measured);
+                tell!("note: {}", self.measured);
                 self.retitle();
             }
             // The rows are taken as the menu goes up, because what it says is a function of two
@@ -1051,7 +1087,7 @@ impl App {
             // sends no `Command::Delegate` and places no toolkit control: what it draws is the
             // widget's own appearance stream, which is inside that rectangle by construction. So
             // the answer is the same one the native hosts give for a page whose controls all fit.
-            viewer_host::WindowAct::FitControls => println!(
+            viewer_host::WindowAct::FitControls => tell!(
                 "note: every §12.7 control on this page already fits its /Rect — this host draws \
                  the widget's own appearance rather than placing a toolkit control, so there is \
                  no minimum size to magnify for"
@@ -1068,7 +1104,7 @@ impl App {
                     viewer_host::PrintKey::Ask(command) => self.dispatch(command),
                     viewer_host::PrintKey::End(said) => {
                         self.finish_the_print();
-                        println!("note: {said}");
+                        tell!("note: {said}");
                     }
                 }
             }
@@ -1088,20 +1124,20 @@ impl App {
             // This window draws its own chrome and has no text entry to put a dialogue in, so the
             // key says where the two preferences are set instead (ADR 4191).
             viewer_host::WindowAct::Preferences => {
-                println!("note: {}", viewer_host::preferences::IN_WORDS_ONLY);
+                tell!("note: {}", viewer_host::preferences::IN_WORDS_ONLY);
             }
             // §10.8.3: the state is this window's, because it is a preference a person toggles
             // and `viewer-core` holds none; what crosses is the answer (ADR 1228).
             viewer_host::WindowAct::Separations => {
                 self.separations = !self.separations;
                 self.dispatch(Command::Separations(self.separations));
-                println!("note: {}", viewer_host::separations_note(self.separations));
+                tell!("note: {}", viewer_host::separations_note(self.separations));
             }
             // §14.11.2.2, for `Separations`' reason (ADR 2440).
             viewer_host::WindowAct::Guidelines => {
                 self.guidelines = !self.guidelines;
                 self.dispatch(Command::Guidelines(self.guidelines));
-                println!("note: {}", viewer_host::guidelines_note(self.guidelines));
+                tell!("note: {}", viewer_host::guidelines_note(self.guidelines));
             }
             // The trusted lists' fetch, under the level the menu holds (ADR 2886).
             viewer_host::WindowAct::TrustedLists => self.fetch_trusted_lists(),
@@ -1115,10 +1151,10 @@ impl App {
             }
             viewer_host::WindowAct::FreeText => {
                 self.drawing = if self.drawing.is_some() {
-                    println!("note: not drawing a free text annotation after all");
+                    tell!("note: not drawing a free text annotation after all");
                     None
                 } else {
-                    println!("note: drag out a rectangle for a free text annotation (§12.5.6.6)");
+                    tell!("note: drag out a rectangle for a free text annotation (§12.5.6.6)");
                     Some(Drawing::Armed)
                 };
             }
@@ -1129,7 +1165,7 @@ impl App {
     fn show_the_archive_card(&mut self, choosing: viewer_host::archiving::Choosing) {
         self.cards.put_up();
         self.archive_card.show(choosing);
-        println!(
+        tell!(
             "note: {}: {}",
             viewer_host::archiving::CHOOSING_TITLE,
             viewer_host::archiving::CHOOSING
@@ -1304,7 +1340,7 @@ impl App {
             }
         }
         if self.loading.take().is_some() {
-            println!("note: {}", viewer_host::loading::READ);
+            tell!("note: {}", viewer_host::loading::READ);
         }
         // **What page one does not need is read beside it** (ADR 1543): the outline and the
         // placed page tree, which the open no longer reads, on a thread of their own while
@@ -1337,7 +1373,7 @@ impl App {
         self.loading = None;
         self.ahead = None;
         let said = viewer_host::cannot_open(&self.title, OPENING_STOPPED);
-        eprintln!("{said}");
+        say!("{said}");
         self.refused.say(said);
     }
 
@@ -1441,7 +1477,7 @@ impl App {
             return;
         }
         if self.loading.is_none() {
-            println!("note: {sentence}");
+            tell!("note: {sentence}");
         }
         self.loading = Some(said);
         self.retitle();

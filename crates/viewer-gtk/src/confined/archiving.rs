@@ -20,7 +20,9 @@
 //! the document, and this window's process parses none (`quorra-confined`'s answer, ADR 4444).
 
 use gtk4::prelude::*;
-use viewer_core::{Archiving, Command, CopyProtection, DocumentId, HandlerCipher, Secret};
+use viewer_core::{
+    Archiving, Command, CopyProtection, DocumentId, HandlerCipher, SaveNumber, Secret,
+};
 use viewer_host::archiving::{
     Arrived, CHOOSING, CHOOSING_TITLE, Choosing, NOT_CHOSEN, NotStarted, Pressed,
 };
@@ -147,7 +149,6 @@ impl ConfinedWindow {
         refusal: &str,
         carried: Option<HandlerCipher>,
     ) {
-        self.owed.answered_with_an_offer();
         let question = viewer_host::saving::fresh_copy_question(refusal, carried);
         self.say(&question.words);
         let (me, me_too) = (self.me.clone(), self.me.clone());
@@ -186,7 +187,6 @@ impl ConfinedWindow {
         if !self.still_asks(asker) {
             return;
         }
-        self.owed.asked_for_a_copy();
         self.dispatch(Command::SaveFreshCopy {
             document,
             protection,
@@ -196,15 +196,11 @@ impl ConfinedWindow {
     /// `Event::FreshCopy`: the whole copy the worker's viewer wrote, written beside the document by
     /// [`viewer_host::saving::fresh_copy`] on this side, where the person chose one.
     /// The worker is told once the copy is on disk, which takes its unsaved mark off (ADR 8415).
-    pub(super) fn fresh_copy(&mut self, document: DocumentId, bytes: &[u8]) {
-        if let Err(refusal) = self.owed.answered_with_a_copy(bytes.len()) {
-            self.say(&refusal);
-            return;
-        }
+    pub(super) fn fresh_copy(&mut self, (document, save): (DocumentId, SaveNumber), bytes: &[u8]) {
         let said = viewer_host::saving::fresh_copy(self.file.path(), bytes);
         if said.is_ok() {
-            self.kept.saved();
-            self.dispatch(Command::Written { document });
+            self.kept.saved(save);
+            self.dispatch(Command::Written { document, save });
         }
         self.say(&said.unwrap_or_else(|refusal| refusal));
     }

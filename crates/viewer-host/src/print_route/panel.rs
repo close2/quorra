@@ -55,7 +55,17 @@ pub const NOT_SENT: &str = "so this window sends it nothing: it has no print pat
 const CHOOSING_KEYS: &str = "↑ ↓ queue   ·   Enter to print   ·   Escape to close";
 
 /// The keys while the reader's level asks about the marks a job leaves out.
-const HOLDING_KEYS: &str = "Enter — print   ·   Escape — do not print";
+const HOLDING_KEYS: &str =
+    "Enter — print   ·   Escape — do not print   ·   ↓ ↑ Page Down Page Up — the list";
+
+/// How many queues Page Down and Page Up move by ([`Panel::move_by`]): as many as the card shows. A
+/// question's lines are of any length, so how many of them make a page is the window's to say
+/// ([`Panel::above`]).
+pub const A_PAGE: isize = SHOWN.cast_signed();
+
+/// The longest line of a question the card scrolls by, in bytes; a longer one is cut into several, so that
+/// each can be brought into a low window whole.
+const LONGEST_LINE: usize = 600;
 
 /// The keys while the job is under way.
 const PRINTING_KEYS: &str = "Escape to stop the job; nothing is sent until its last page is in";
@@ -162,6 +172,9 @@ pub enum LineLook {
     Title,
     /// What the card says.
     Body,
+    /// What a question says of the job, from the line the person has scrolled to: the card shows as many
+    /// of these as leave its other lines in the window, and says how many it does not.
+    Scrolled,
     /// What the card says less loudly: the job, the keys.
     Quiet,
     /// The queue the keys act on.
@@ -237,12 +250,19 @@ enum Phase {
     Asking(Receiver<Result<PressRoute, String>>),
     /// The press's route is the chosen queue's, and the window is holding its losses.
     Routed,
+    /// The viewer has not answered for the job's pages yet, so the window asks again at its next look
+    /// ([`Panel::uncounted`]).
+    Uncounted(Box<PressRoute>),
     /// The reader's level asks about the marks the job leaves out.
     Holding {
         /// The route the job takes on *print*.
         route: Box<PressRoute>,
-        /// The question, as `crate::printing::hold` worded it.
-        question: crate::Question,
+        /// What it says of the job, a line each, every mark listed at its end.
+        says: Vec<String>,
+        /// The first of those lines the card shows.
+        from: usize,
+        /// What the two answers do.
+        choice: String,
         /// What is said on *do not print*.
         declined: String,
     },
@@ -425,15 +445,41 @@ impl Panel {
     #[must_use]
     pub fn stage(&self) -> Stage {
         match self.phase {
-            Phase::Listing(_) | Phase::Asking(_) | Phase::Routed | Phase::Nothing => Stage::Waiting,
+            Phase::Listing(_)
+            | Phase::Asking(_)
+            | Phase::Routed
+            | Phase::Uncounted(_)
+            | Phase::Nothing => Stage::Waiting,
             Phase::Choosing => Stage::Choosing,
             Phase::Holding { .. } => Stage::Asking,
             Phase::Printing { .. } => Stage::Printing,
         }
     }
 
+    /// The job on `route` cannot be counted yet, because the viewer has not answered for its pages
+    /// ([`crate::answering::NotYet`]): the route is kept, and [`Self::look`] hands it out again, so the
+    /// window asks once more. The print stands meanwhile, since the pages are answered for inside it and
+    /// nowhere else (ADR 10459). Answers whether this is news, which the window then says.
+    pub fn uncounted(&mut self, route: PressRoute) -> bool {
+        let news = self.said.as_deref() != Some(crate::printing::NOT_COUNTED_YET);
+        self.said = Some(crate::printing::NOT_COUNTED_YET.to_owned());
+        self.phase = Phase::Uncounted(Box::new(route));
+        news
+    }
+
+    /// Whether the job waits for its count, in which case nobody wakes the window for it and it looks
+    /// again by itself.
+    #[must_use]
+    pub fn is_uncounted(&self) -> bool {
+        matches!(self.phase, Phase::Uncounted(_))
+    }
+
     /// Takes an answer that has arrived, without waiting for one that has not.
     pub fn look(&mut self) -> Look {
+        self.phase = match std::mem::replace(&mut self.phase, Phase::Routed) {
+            Phase::Uncounted(route) => return Look::Press(*route),
+            other => other,
+        };
         match &self.phase {
             Phase::Listing(answer) => match answer.try_recv() {
                 Err(TryRecvError::Empty) => Look::Same,
@@ -504,6 +550,19 @@ impl Panel {
     ) -> Option<PressRoute> {
         let paper = route.pages_paper(sizes);
         self.job.template.paper = paper.paper;
+        // The list is announced under the line it is about, so it goes in before the paper's sentence does.
+        let held = match held {
+            Held::Ask {
+                question,
+                each,
+                declined,
+            } => Held::Ask {
+                question: question.with_each(&each),
+                each: String::new(),
+                declined,
+            },
+            other => other,
+        };
         let held = match paper.owed {
             None => held,
             Some(why) => asked_of_the_paper(held, &why, route.queue()),
@@ -517,10 +576,14 @@ impl Panel {
                 };
                 Some(route)
             }
-            Held::Ask { question, declined } => {
+            Held::Ask {
+                question, declined, ..
+            } => {
                 self.phase = Phase::Holding {
                     route: Box::new(route),
-                    question,
+                    says: question.reasons.lines().flat_map(pieces).collect(),
+                    from: 0,
+                    choice: question.choice,
                     declined,
                 };
                 None
@@ -533,8 +596,24 @@ impl Panel {
         }
     }
 
-    /// Moves the choice `by` queues, within the list. Answers whether it moved.
+    /// The question's lines above the first that is shown, for a window that goes back by a page: empty where
+    /// no question is on the card.
+    #[must_use]
+    pub fn above(&self) -> &[String] {
+        match &self.phase {
+            Phase::Holding { says, from, .. } => says.get(..*from).unwrap_or_default(),
+            _ => &[],
+        }
+    }
+
+    /// Moves the choice `by` queues within the list, or the question `by` lines. Answers whether it moved.
     pub fn move_by(&mut self, by: isize) -> bool {
+        if let Phase::Holding { says, from, .. } = &mut self.phase {
+            let to = from
+                .saturating_add_signed(by)
+                .min(says.len().saturating_sub(1));
+            return std::mem::replace(from, to) != to;
+        }
         if !matches!(self.phase, Phase::Choosing) || self.queues.is_empty() {
             return false;
         }
@@ -620,6 +699,21 @@ impl Panel {
     /// The card's lines, title first and keys last.
     #[must_use]
     pub fn lines(&self) -> Vec<Line> {
+        self.lines_after(match &self.phase {
+            Phase::Holding { from, .. } => *from,
+            _ => 0,
+        })
+    }
+
+    /// [`Self::lines`] with a question's whole text, for whoever is read the card and does not see how far it
+    /// is scrolled (ADR 10705).
+    #[must_use]
+    pub fn whole(&self) -> Vec<Line> {
+        self.lines_after(0)
+    }
+
+    /// The card's lines with a question's from its line `from` on.
+    fn lines_after(&self, from: usize) -> Vec<Line> {
         let line = |text: &str, look| Line {
             text: text.to_owned(),
             look,
@@ -633,13 +727,18 @@ impl Panel {
                 lines.push(line(LISTING, LineLook::Body));
                 CLOSE_KEYS
             }
-            Phase::Choosing | Phase::Asking(_) | Phase::Routed => {
+            Phase::Choosing | Phase::Asking(_) | Phase::Routed | Phase::Uncounted(_) => {
                 lines.extend(self.shown_queues());
                 CHOOSING_KEYS
             }
-            Phase::Holding { question, .. } => {
-                lines.push(line(&question.reasons, LineLook::Body));
-                lines.push(line(&question.choice, LineLook::Quiet));
+            Phase::Holding { says, choice, .. } => {
+                if from > 0 {
+                    let above = format!("… {from} above: Page Up shows them …");
+                    lines.push(line(&above, LineLook::Quiet));
+                }
+                let shown = says.get(from..).unwrap_or_default();
+                lines.extend(shown.iter().map(|said| line(said, LineLook::Scrolled)));
+                lines.push(line(choice, LineLook::Quiet));
                 HOLDING_KEYS
             }
             Phase::Printing { queue, page } => {
@@ -688,24 +787,49 @@ impl Panel {
     }
 }
 
-/// `held`, with what a job that asks for no paper comes to, `why`, put to the person beside
-/// whatever the reader's level puts there. A job refused already is refused.
+/// `said`, one line of a question, in pieces of at most [`LONGEST_LINE`] bytes, each ending at a space
+/// where it has one.
+fn pieces(said: &str) -> Vec<String> {
+    let mut rest = said.trim();
+    let mut pieces = Vec::new();
+    while !rest.is_empty() {
+        let mut end = rest.floor_char_boundary(LONGEST_LINE);
+        if end < rest.len()
+            && let Some(space) = rest[..end].rfind(' ')
+        {
+            end = space;
+        }
+        let (piece, after) = rest.split_at(end);
+        pieces.push(piece.to_owned());
+        rest = after.trim_start();
+    }
+    pieces
+}
+
+/// `held`, with what a job that asks for no paper comes to, `why`, put to the person ahead of
+/// whatever the reader's level puts there, which may be long. A job refused already is refused.
 fn asked_of_the_paper(held: Held, why: &str, queue: &str) -> Held {
     let choice = "Printing sends the job all the same; not printing sends nothing, and the list of \
                   queues stands.";
     match held {
         Held::Print { said } => Held::Ask {
             question: crate::Question {
-                reasons: said.map_or_else(|| why.to_owned(), |said| format!("{said}; {why}")),
+                reasons: said.map_or_else(|| why.to_owned(), |said| format!("{why}\n{said}")),
                 choice: choice.to_owned(),
             },
+            each: String::new(),
             declined: format!("nothing was sent to {queue}: the job was not printed"),
         },
-        Held::Ask { question, declined } => Held::Ask {
+        Held::Ask {
+            question,
+            each,
+            declined,
+        } => Held::Ask {
             question: crate::Question {
-                reasons: format!("{}; {why}", question.reasons),
+                reasons: format!("{why}\n{}", question.reasons),
                 ..question
             },
+            each,
             declined,
         },
         refused @ Held::Refuse(_) => refused,

@@ -1,5 +1,7 @@
 # 10278 — A map written again keeps the count a range goes on with
 
+> **Amended by ADR 10626**: a character counted on to is a loss of its own, `counted-character`.
+
 Status: accepted, 2026-12-26. Context: ISO 32000-2 §9.10.3, ISO 19005-4 section 6.2.10.7; ADRs 2294, 3570, 8799, 10218, 10220; review
 3340, finding C01. Amends ADR 10220, point 1. Code: `crates/pdf-font/src/tounicode.rs`, `crates/pdf-archive-convert/src/to_unicode.rs`,
 `to_unicode/placeholders.rs`, `to_unicode/by_code.rs`, `font_maps/to_unicode.rs`, `redrawn/written.rs`. Tests:

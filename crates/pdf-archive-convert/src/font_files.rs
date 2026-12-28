@@ -93,7 +93,7 @@ use super::decision::Because;
 use super::prepare::Spare;
 use super::shown_fonts::ShownByObject;
 use super::to_unicode::DerivedMaps;
-use super::to_unicode::unknown::{UnknownCharacters, font_name};
+use super::to_unicode::unknown::{Counting, UnknownCharacters, font_name};
 
 /// The requirement a refiled program answers.
 pub(super) const REQUIREMENT: &str = "fonts/font-programs-filed-by-their-format";
@@ -195,7 +195,7 @@ pub(super) struct Refiled {
     /// For each `Type0` font whose `/Encoding` is re-keyed, the `CMap` stream it names now.
     pub(super) encodings: BTreeMap<ObjectId, ObjectId>,
     /// The fonts written as `Type1` whose encoding's names answer for a code this reader counted on to a
-    /// character for, which the archive then does not give.
+    /// character for, which the archive then does not give, or states as this reader's.
     pub(super) unknown: BTreeMap<ObjectId, UnknownCharacters>,
     /// The program streams that held a font collection, each now the one face its descriptor
     /// names, as a whole stream (ADR 2343).
@@ -219,7 +219,7 @@ impl Refiled {
     /// A refusal where a font does not load again, or where no object number is left for a map.
     pub(super) fn keep_the_characters(
         &mut self,
-        (document, target): (&Document, Target),
+        (document, target, counting): (&Document, Target, Counting),
         survey: Option<&Survey>,
         (maps, as_read): (Option<&DerivedMaps>, bool),
         spare: &mut Spare,
@@ -245,8 +245,13 @@ impl Refiled {
             else {
                 continue;
             };
-            let Some(map) =
-                type1_names::characters((document, target), &dict, written, used, as_read)?
+            let Some(map) = type1_names::characters(
+                (document, target, counting),
+                &dict,
+                written,
+                used,
+                as_read,
+            )?
             else {
                 continue;
             };
@@ -256,12 +261,13 @@ impl Refiled {
             self.said.push(format!(
                 "font object {} {} ({}): a ToUnicode map beside the encoding of the Type1 font written, \
                  whose names are the program's and not the file's word for a character; of the {} codes \
-                 shown, {} read as unknown (U+FFFD) and the others as they do in the source{}",
+                 shown, {} read as unknown (U+FFFD){} and the others as they do in the source{}",
                 font.number,
                 font.generation,
                 font_name(document, &dict, "no BaseFont"),
                 map.shown,
                 map.unknown,
+                map.counted_on_to(),
                 map.unread,
             ));
             self.unknown.extend(map.lost.map(|lost| (*font, lost)));

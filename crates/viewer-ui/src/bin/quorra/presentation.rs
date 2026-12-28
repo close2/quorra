@@ -63,7 +63,7 @@ impl End {
         match shaped.draw(viewport, &self.faces) {
             Ok(list) => Some(list),
             Err(problem) => {
-                println!("note: transition: its last frame would not draw: {problem}");
+                viewer_host::tell!("note: transition: its last frame would not draw: {problem}");
                 None
             }
         }
@@ -96,7 +96,7 @@ impl App {
             .held
             .raise(card, self.presenting.full_screen(), |_| standing);
         if let Some(waits) = waits {
-            println!("note: {waits}");
+            viewer_host::tell!("note: {waits}");
         }
         self.put_up_what_was_held();
     }
@@ -125,7 +125,7 @@ impl App {
             // What waited behind a page's read was given for the file that stood here (ADR 9993).
             let waited = kept_edits::take_what_waits_for_the_last_file(queue, document);
             if let Some(said) = kept_edits::not_done(&waited, kept_edits::ANOTHER_OPENED) {
-                println!("note: {said}");
+                viewer_host::tell!("note: {said}");
             }
         }
         let waiting = self.held.withdraw(|card| match card {
@@ -151,7 +151,7 @@ impl App {
             .saturating_add(usize::from(up))
             .saturating_add(answered);
         if withdrawn > 0 {
-            println!("note: {}", viewer_host::asker::withdrawn(withdrawn));
+            viewer_host::tell!("note: {}", viewer_host::asker::withdrawn(withdrawn));
         }
     }
 
@@ -227,7 +227,7 @@ impl App {
             wake: now,
             end: None,
         });
-        println!(
+        viewer_host::tell!(
             "presentation: running full screen (§7.7.2's FullScreen page mode) — §12.4.4's /Dur \
              advances the page, its /Trans is drawn, the arrow keys walk §12.4.4.2's states \
              before they turn the page, and Escape comes back"
@@ -280,10 +280,12 @@ impl App {
         // to open full screen — and then what goes back is what the reader had, which is a choice
         // rather than a reading (ADR 0470).
         if let Some(mode) = self.presenting.on_exit() {
-            println!("presentation: stopped — §12.2's /NonFullScreenPageMode asks for {mode:?}");
+            viewer_host::tell!(
+                "presentation: stopped — §12.2's /NonFullScreenPageMode asks for {mode:?}"
+            );
             self.show_page_mode(mode);
         } else {
-            println!("presentation: stopped — no clock is being driven");
+            viewer_host::tell!("presentation: stopped — no clock is being driven");
         }
         self.apply_chrome();
         true
@@ -341,7 +343,7 @@ impl App {
         .filter_map(|(stated, name)| stated.then_some(name))
         .collect();
         if !asked.is_empty() {
-            println!(
+            viewer_host::tell!(
                 "note: this document asks for {} (§12.2) — this window has no menu bar, tool bar \
                  or scroll bars of its own to hide",
                 asked.join(", ")
@@ -403,13 +405,13 @@ impl App {
             return;
         }
         if !positions(&state.window) {
-            println!("note: {}", viewer_host::native_window::NOT_CENTRED);
+            viewer_host::tell!("note: {}", viewer_host::native_window::NOT_CENTRED);
             self.uncentred = true;
             self.retitle();
             return;
         }
         let Some(monitor) = monitor else {
-            println!(
+            viewer_host::tell!(
                 "note: this document asks for its window in the centre of the screen (§12.2's \
                  /CenterWindow), and this window cannot tell which screen it is on"
             );
@@ -600,7 +602,7 @@ impl App {
             viewer_host::face(&list, target),
             viewer_host::face(&request.list, arriving),
         ) else {
-            println!(
+            viewer_host::tell!(
                 "note: transition: {:?} was named but the pages behind it would not rasterise, \
                  so the page is shown at once",
                 transition.style
@@ -660,7 +662,7 @@ impl App {
             Err(problem) => {
                 // Not reachable from a frame — the largest one adds four clips — and said rather
                 // than swallowed for the reason every refusal in this tree is.
-                println!("note: transition: this frame would not draw: {problem}");
+                viewer_host::tell!("note: transition: this frame would not draw: {problem}");
                 None
             }
         }

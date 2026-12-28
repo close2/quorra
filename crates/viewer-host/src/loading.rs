@@ -882,7 +882,7 @@ pub fn waits(command: &Command, viewer: &Viewer, behind: &VecDeque<Behind>) -> b
         let moves = uncovers(command) || matches!(command, Command::Edit(Edit::Turn { .. }));
         return may_turn(command) && !(moves && viewer.view_moves_beside_the_read());
     }
-    !(works_on_the_document(command) && behind.iter().map(Behind::command).all(moves_only_the_view))
+    !(works_on_the_document(command) && behind.iter().all(only_moves_the_view))
 }
 
 /// Whether a command is work on the document that says for itself what it is about, so that it does the
@@ -934,18 +934,31 @@ fn moves_only_the_view(command: &Command) -> bool {
         )
 }
 
+/// [`moves_only_the_view`] of what waits. What a press comes to is not known, so it is none.
+fn only_moves_the_view(waiting: &Behind) -> bool {
+    waiting.command().is_some_and(moves_only_the_view)
+}
+
 /// The documents work waits for among `behind`: an edit or an undo the viewer has not been given, for
 /// which it has raised no [`Event::Dirty`]. A window that is to be closed asks this beside whether each
 /// document is dirty, or it would end that work without a word (ADRs 10054, 10181).
 ///
 /// The document in front is the viewer's and not the window's: a tab chosen while something waits is in
 /// front in the window at once, and in the viewer when its `Command::Focus` is carried out. So the
-/// queue is walked with the document each of its commands will meet (ADR 10262).
+/// queue is walked with the document each of its commands will meet (ADR 10262). A press that is kept and
+/// may come to an edit counts as one: asked about for nothing is better than lost (ADR 10734).
 #[must_use]
 pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Viewer) -> BTreeSet<DocumentId> {
     let mut front = viewer.in_front().map(|front| front.document());
     let mut worked_on = BTreeSet::new();
-    for command in behind.iter().map(Behind::command) {
+    for waiting in behind {
+        // A press that is kept comes to an edit or to none, and nobody knows yet.
+        let Some(command) = waiting.command() else {
+            if waiting.press().is_some_and(crate::Press::may_edit) {
+                worked_on.extend(front);
+            }
+            continue;
+        };
         match command.bare() {
             Command::Focus(id) | Command::Open { id, .. } => front = Some(*id),
             Command::Close(id) => {
@@ -967,9 +980,15 @@ pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Viewer) -> BTr
 /// what its widget does, or a file chosen for it.
 #[must_use]
 pub fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
-    let Command::Edit(edit) = command.bare() else {
-        return None;
-    };
+    match command.bare() {
+        Command::Edit(edit) => field_changed(edit),
+        _ => None,
+    }
+}
+
+/// [`field_changed_by`] of an edit.
+#[must_use]
+pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
     // Every edit is named, so that one added to the vocabulary is placed here.
     match edit {
         Edit::SetField { field, .. }
@@ -996,12 +1015,23 @@ pub fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
 /// character is added to what the control shows, and the next click turns what it shows, so an older
 /// value written there would lose the one and undo the other (ADRs 10192, 10262).
 #[must_use]
-pub fn fields_changed_behind(behind: &VecDeque<Behind>) -> Vec<QualifiedName> {
+pub fn fields_changed_behind<'a>(
+    behind: impl IntoIterator<Item = &'a Behind>,
+) -> Vec<QualifiedName> {
     behind
-        .iter()
-        .filter_map(|waiting| field_changed_by(waiting.command()))
+        .into_iter()
+        .filter_map(|waiting| waiting.command().and_then(field_changed_by))
         .cloned()
         .collect()
+}
+
+/// The text note whose words `command` changes, where that is what it does.
+#[must_use]
+pub fn note_changed_by(command: &Command) -> Option<pdf_syntax::ObjectId> {
+    match command.bare() {
+        Command::Edit(Edit::SetNoteText { annotation, .. }) => Some(*annotation),
+        _ => None,
+    }
 }
 
 /// Whether an edit sent now would wait behind one of `behind` ([`waits`]). A window that makes an edit
@@ -1010,7 +1040,7 @@ pub fn fields_changed_behind(behind: &VecDeque<Behind>) -> Vec<QualifiedName> {
 /// edit made from it would undo that (ADR 10181).
 #[must_use]
 pub fn holds_an_edit_up(behind: &VecDeque<Behind>) -> bool {
-    !behind.iter().map(Behind::command).all(moves_only_the_view)
+    !behind.iter().all(only_moves_the_view)
 }
 
 /// Whether a window may put up a frame of the pages it holds, `held` naming them, while a read is out

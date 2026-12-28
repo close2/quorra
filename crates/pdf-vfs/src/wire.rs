@@ -827,9 +827,9 @@ pub(crate) fn encode_refusal(error: &WorkerError) -> Vec<u8> {
         WorkerError::NotPresent(detail) => {
             writer.u8(k::NOT_PRESENT).text(detail);
         }
-        // A worker cannot produce either of the last two — a mismatch is what the *broker* says
-        // about an answer's shape, and a transport failure is what the broker says about the
-        // worker being gone — so both cross as what they are from the worker's side: a refusal
+        // A worker cannot produce any of the last four — a mismatch is what the *broker* says
+        // about an answer's shape, and the others are what the broker says about the worker being
+        // gone — so each crosses as what it is from the worker's side: a refusal
         // in its own words.
         WorkerError::Refused(detail) => {
             writer.u8(k::REFUSED).text(detail);
@@ -840,7 +840,10 @@ pub(crate) fn encode_refusal(error: &WorkerError) -> Vec<u8> {
         WorkerError::Unanswerable(detail) => {
             writer.u8(k::UNANSWERABLE).text(detail);
         }
-        other @ (WorkerError::Mismatched { .. } | WorkerError::Transport(_)) => {
+        other @ (WorkerError::Mismatched { .. }
+        | WorkerError::Transport(_)
+        | WorkerError::Overran { .. }
+        | WorkerError::NotAsked) => {
             writer.u8(k::REFUSED).text(&other.to_string());
         }
     }

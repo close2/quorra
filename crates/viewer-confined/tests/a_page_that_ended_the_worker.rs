@@ -25,6 +25,11 @@ use pdf_model::progress::Progress;
 use viewer_confined::{Ahead, Confined, ConfinedError, Reopen, Reply, Resume, Resuming};
 use viewer_core::{Command, DocumentId, PageTarget, Query, Viewing, Zoom};
 
+#[path = "support/worker_process.rs"]
+mod worker_process;
+
+use worker_process::{kill, the_worker};
+
 const DOCUMENT: DocumentId = DocumentId(1);
 
 /// One test at a time: see the module's comment.
@@ -65,33 +70,6 @@ fn a_long_second_page() -> Vec<u8> {
         "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
     );
     out.into_bytes()
-}
-
-/// The process id of this process's worker.
-fn the_worker() -> u32 {
-    let me = std::process::id();
-    std::fs::read_dir("/proc")
-        .expect("/proc lists the processes")
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .find(|pid| {
-            // `pid (name) state parent …`.
-            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-                let mut after = stat.rsplit(')').next().unwrap_or_default().split(' ');
-                stat.contains("(pdf-view-worker)")
-                    && !matches!(after.nth(1), Some("Z"))
-                    && after.next() == Some(&me.to_string())
-            })
-        })
-        .expect("a worker is running")
-}
-
-/// Ends it as a ceiling or a panic would: with no answer.
-fn kill(pid: u32) {
-    let killed = std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .status()
-        .expect("kill runs");
-    assert!(killed.success());
 }
 
 /// A worker started for the document as a host starts one, remembered where `resuming` says so.

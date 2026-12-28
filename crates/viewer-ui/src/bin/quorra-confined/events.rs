@@ -13,25 +13,10 @@ use crate::arguments::brief;
 use crate::exchange::Held;
 use crate::{DOCUMENT, Host};
 
-/// A line this window prints of an event, as the reader's terminal is given it: escaped and
-/// bounded by [`viewer_host::untrusted::said`].
-///
-/// **Every line, not only the ones known to carry a worker's string**: an event's strings are the
-/// worker's whole — a refusal, a restriction's note, a file's name, a script's console line — and
-/// a note an honest worker passes on can be text the document wrote. A compromised worker that
-/// chose them could otherwise write an escape sequence (OSC 52 sets the clipboard) or a
-/// bidirectional override onto the reader's terminal (review 2466 B03, review 2385 W02, ADR 4040).
-/// The window's own words pass through unchanged, because they hold no character it escapes.
+/// What a worker chose the words of, as the reader is shown it: escaped and bounded, because an
+/// event's strings are the worker's whole and may be the document's (ADR 4040).
 pub(crate) fn said_of_the_worker(line: &str) -> String {
     viewer_host::untrusted::said(line, viewer_host::untrusted::SENTENCE_BYTES)
-}
-
-/// Prints one line on the reader's terminal as [`said_of_the_worker`] gives it: the one way this
-/// file's event arms print.
-macro_rules! say {
-    ($($line:tt)*) => {
-        eprintln!("{}", said_of_the_worker(&format!($($line)*)))
-    };
 }
 
 impl Host {
@@ -57,7 +42,7 @@ impl Host {
     /// Puts the unsaved mark on or takes it off, and says it where it goes on.
     pub(crate) fn marked(&mut self, dirty: bool) {
         if let Some(said) = self.edits.told(dirty) {
-            say!("note: {said}");
+            viewer_host::say!("note: {said}");
         }
         self.retitle();
     }
@@ -92,9 +77,8 @@ impl Host {
                     .kept
                     .opened(viewer_host::kept_edits::Shown::of(replaces, supplied));
                 if supplied {
-                    // Another document, of which nothing is unsaved and no save is owed.
+                    // Another document, of which nothing is unsaved.
                     self.edits = viewer_host::unsaved::Edits::default();
-                    self.owed = viewer_host::saving::Owed::default();
                 }
                 // The next document's attempts start from nothing (`Asking::opened`'s rule).
                 self.asking.opened();
@@ -127,9 +111,9 @@ impl Host {
                 let grant = viewer_host::print_submission::PrintGrant::of(&event);
                 // §7.6.4.2's Table 22 bit 12, said for the reason every window says it (ADR 1203).
                 if let Some(note) = viewer_host::printing::destination_refused(fidelity) {
-                    println!("note: {note}");
+                    viewer_host::tell!("note: {note}");
                 }
-                println!(
+                viewer_host::tell!(
                     "note: showing what would print, over {pages} page(s); press the key again to \
                      stop"
                 );
@@ -139,9 +123,10 @@ impl Host {
             // being a choice of rows it does not offer and an editable one a text box, so it
             // sends no `Command::OpeningList` and the grant never arrives (ADR 2791).
             Event::ListOpens { field, .. } => {
-                say!(
-                    "note: the confined viewer granted the drop-down list of field {field:?}, \
-                     which this window never asked for and does not draw"
+                viewer_host::say!(
+                    "note: the confined viewer granted the drop-down list of field {}, \
+                     which this window never asked for and does not draw",
+                    pdf_model::quoting::quoted(&field)
                 );
             }
             // A conversion's grant: the conversion runs in `quorra-transform-worker` over the file
@@ -158,6 +143,17 @@ impl Host {
             }
             Event::PasswordRequired { .. } => {
                 // The file a document named, where it is the one that asks (ADR 1332).
+                if self.a_prompt_stands() {
+                    // The card stays about the file it names, with what is typed into it.
+                    viewer_host::say!("note: {}", viewer_host::password::ALREADY_ASKED);
+                    if let Some(purpose) = self.file.locked_behind_the_prompt() {
+                        self.dispatch(Command::Supply {
+                            purpose,
+                            bytes: None,
+                        });
+                    }
+                    return;
+                }
                 self.file.locked();
                 self.password_required();
             }
@@ -209,7 +205,7 @@ impl Host {
             // (`viewer_confined`'s module documentation). Arriving here would mean the protocol
             // changed under this window, which is worth a sentence and not a crash.
             Event::NeedsRender(_) => {
-                say!("note: a render request crossed the confined boundary; ignored");
+                viewer_host::say!("note: a render request crossed the confined boundary; ignored");
             }
             Event::Damage(_) => {
                 self.ask_frame();
@@ -261,9 +257,10 @@ impl Host {
                 }
                 let why = format!(
                     "this window supplies no file a document names, and has no dialogue to ask \
-                     you about one. The document asked for {name}"
+                     you about one. The document asked for {}",
+                    pdf_model::quoting::quoted(&name)
                 );
-                say!("{}", viewer_host::policy::supply_note(purpose, &why));
+                viewer_host::say!("{}", viewer_host::policy::supply_note(purpose, &why));
                 self.dispatch(wanted.supplied(None));
             }
             // §12.8.3.4.4's policy, whose published copy is a server's: declined at every level
@@ -271,7 +268,7 @@ impl Host {
             // named it, and this window holds one (ADRs 1738, 2076).
             Event::SignaturePoliciesPublished { policies, .. } => {
                 for policy in &policies {
-                    say!(
+                    viewer_host::say!(
                         "{}",
                         viewer_host::policy::signature_policy_declined(
                             policy,
@@ -304,11 +301,21 @@ impl Host {
                         )
                     }
                 };
-                say!("note: {why}");
+                viewer_host::say!("note: {why}");
             }
-            Event::Saved { document, bytes } => say!("{}", self.write_saved(document, &bytes)),
-            Event::Appended { document, update } => {
-                say!("{}", self.write_appended(document, &update));
+            Event::Saved {
+                document,
+                save,
+                bytes,
+            } => {
+                viewer_host::say!("{}", self.write_saved((document, save), &bytes));
+            }
+            Event::Appended {
+                document,
+                save,
+                update,
+            } => {
+                viewer_host::say!("{}", self.write_appended((document, save), &update));
             }
             // ADR 4219's offer answers the save this window asked for, and is put on the card with
             // the one answer the card can give: the copy under the document's own handler, since
@@ -318,27 +325,32 @@ impl Host {
                 refusal,
                 carried,
             } => {
-                self.owed.answered_with_an_offer();
                 let refusal = said_of_the_worker(&refusal);
                 let words = viewer_host::saving::fresh_copy_question(&refusal, carried).on_a_card();
                 self.put_the_question(crate::asking::Asked::FreshCopy { document }, &words);
             }
-            Event::FreshCopy { document, bytes } => {
-                say!("{}", self.write_fresh_copy(document, &bytes));
+            Event::FreshCopy {
+                document,
+                save,
+                bytes,
+            } => {
+                viewer_host::say!("{}", self.write_fresh_copy((document, save), &bytes));
             }
             Event::Extracted { .. } => {
-                say!("note: the confined viewer sent bytes this window never asked for");
+                viewer_host::say!(
+                    "note: the confined viewer sent bytes this window never asked for"
+                );
             }
             Event::Refused { notes, .. } => {
                 for note in notes {
-                    say!("refused by the document's restrictions: {note}");
+                    viewer_host::say!("refused by the document's restrictions: {note}");
                 }
             }
             // The other two of `CLAUDE.md`'s four levels (ADR 0814), at the levels
             // `--restrictions=` set (ADR 3042): a refusal is said, and a warning is said after the
             // operation it was about.
             Event::Warned { notes, .. } => {
-                say!("note: {}", viewer_host::warned(&notes));
+                viewer_host::say!("note: {}", viewer_host::warned(&notes));
             }
             // This window has no copy gesture, so nothing here sends `Command::Copy` and this
             // cannot arrive; the arm exists because `doc/ui-boundary.md`'s rule is that a message
@@ -349,7 +361,7 @@ impl Host {
                 ..
             } => {
                 if let Some(copied) = viewer_host::copied(logical, &page_order) {
-                    say!(
+                    viewer_host::say!(
                         "note: copied {} characters in {}",
                         copied.text.chars().count(),
                         copied.order
@@ -380,7 +392,7 @@ impl Host {
             Event::AskingToRunScripts {
                 document, number, ..
             } => {
-                say!(
+                viewer_host::say!(
                     "note: {SCRIPTS_PINNED}",
                     SCRIPTS_PINNED = viewer_host::SCRIPTS_PINNED
                 );
@@ -397,7 +409,7 @@ impl Host {
             Event::ScriptAsking {
                 document, number, ..
             } => {
-                say!("note: {}", viewer_host::script_asks::UNANSWERABLE);
+                viewer_host::say!("note: {}", viewer_host::script_asks::UNANSWERABLE);
                 let answer = Command::AnswerScript {
                     document,
                     answer: viewer_core::ScriptAnswer::Unanswerable,
@@ -410,7 +422,7 @@ impl Host {
             // Pinned to `off`, this window's worker runs no script that could ask for a sound; the
             // arm says so rather than receiving a newer worker's event in silence (ADR 1702).
             Event::Beep { document, sound } => {
-                say!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::script_timers::unplayed(
                         &format!("document {}", document.0),
@@ -435,7 +447,7 @@ impl Host {
                 document,
                 annotation,
                 operation,
-            } => say!(
+            } => viewer_host::say!(
                 "note: document {}: {}",
                 document.0,
                 viewer_host::sound::unassociated(annotation, operation)
@@ -443,7 +455,7 @@ impl Host {
             // Pinned to `off` as for a sound; the arm says so rather than receiving a newer
             // worker's event in silence (ADR 1771).
             Event::Console { document, request } => {
-                say!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::script_timers::console(
                         &format!("document {}", document.0),
@@ -452,7 +464,7 @@ impl Host {
                 );
             }
             Event::ScriptQuestionWithdrawn { .. } => {
-                say!(
+                viewer_host::say!(
                     "note: a script's question was withdrawn, and this window had answered it \
                      already: it has no dialogue for a document's script"
                 );
@@ -463,9 +475,9 @@ impl Host {
                 for note in notes {
                     match page {
                         Some(page) => {
-                            say!("page {}: {note}", page.saturating_add(1));
+                            viewer_host::say!("page {}: {note}", page.saturating_add(1));
                         }
-                        None => say!("document: {note}"),
+                        None => viewer_host::say!("document: {note}"),
                     }
                 }
             }
@@ -495,7 +507,7 @@ impl Host {
         let named = self.file.answered_about();
         if self.file.is_open() {
             let named = viewer_host::documents::label(named);
-            say!("note: {}", viewer_host::cannot_open(&named, reason));
+            viewer_host::say!("note: {}", viewer_host::cannot_open(&named, reason));
         } else {
             self.stop(format!("cannot open {}: {reason}", named.display()));
         }
@@ -517,10 +529,10 @@ impl Host {
                     let said = format!(
                         "{} is encrypted and this build cannot draw the prompt ({said}); open \
                          it in quorra, quorra-gtk or quorra-qt",
-                        self.file.prompted_for()
+                        pdf_model::quoting::quoted(self.file.prompted_for())
                     );
                     if self.decline_the_prompted() {
-                        say!("note: {said}");
+                        viewer_host::say!("note: {said}");
                     } else {
                         self.stop(said);
                     }
@@ -529,25 +541,12 @@ impl Host {
             }
         }
         match self.asking.required() {
-            Ask::Prompt { attempt, of } => {
-                self.cards.put_up();
-                self.password.ask(viewer_host::password::prompt(
-                    self.file.prompted_for(),
-                    attempt,
-                    of,
-                ));
-                self.card_changed();
-            }
+            Ask::Prompt { attempt, of } => self.put_the_prompt(attempt, of),
             Ask::Exhausted => {
                 // Stop asking and leave the window open — `viewer_host::password`'s rule: no
                 // host may make `Exhausted` mean the window closes. A file a document named is
                 // declined to the worker that holds it, and the window's own stays.
-                say!("note: {}", viewer_host::password::EXHAUSTED);
-                if self.decline_the_prompted() {
-                    return;
-                }
-                self.heading = format!("{} — {}", self.name(), viewer_host::password::EXHAUSTED);
-                self.retitle();
+                self.the_prompt_is_not_put(viewer_host::password::EXHAUSTED);
             }
         }
     }

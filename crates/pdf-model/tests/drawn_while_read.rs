@@ -423,6 +423,37 @@ fn a_mesh_painted_by_later_pieces_is_held_once_as_the_whole_reading_holds_it() {
     }
 }
 
+/// A page has one number of rounds for the streams it runs inside themselves (ADR 10506), and each
+/// piece counts from nothing. Three placings of a form that places itself twice, a step along each
+/// time until its box is left, are 4 094 rounds each: two are fewer than a page may ask for, and the
+/// three are more, so the page read whole is cut in the third and its pieces are not taken.
+#[test]
+fn pieces_that_run_more_rounds_together_than_a_page_may_are_not_taken() {
+    let drawn = "0 0 2 2 re f 1 0 0 1 9 0 cm /F Do /F Do";
+    let objects = format!(
+        "5 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+         /Resources << /XObject << /F 5 0 R >> >> /Length {} >>\nstream\n{drawn}\nendstream\nendobj\n",
+        drawn.len()
+    );
+    let mut content = String::new();
+    for _ in 0..3 {
+        content.push_str("q /F Do Q\n");
+        content.push_str(&marks(2_000));
+    }
+    let document = Document::open(page_with_catalog(
+        200,
+        "",
+        "<< /XObject << /F 5 0 R >> >>",
+        &content,
+        &objects,
+    ))
+    .expect("the fixture opens");
+    let (declined, same) = divided_against_whole(&document, 2).expect("page one reads");
+    let said = declined.expect("the pieces are not taken");
+    assert!(said.contains("as often as a page may"), "{said}");
+    assert!(same, "and the page is the page read whole");
+}
+
 /// §8.4.2's `Q` restores the state "to its former value", and a piece is begun in the value the
 /// statements before it left. A statement whose operands its operator does not take leaves the
 /// value before it in force, so that earlier one is what a later piece has to be given.

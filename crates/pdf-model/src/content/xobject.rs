@@ -345,17 +345,15 @@ impl Interpreter<'_> {
         // and each set of the forms it reaches that are on the chain above it (ADR 4167). So is a
         // culled form whose reading reaches the bound, since the refusal there is a report and not
         // a mark (ADR 4204).
-        let culled = inner
-            .clip
-            .is_some_and(|clip| self.clip_extent(clip).is_none());
+        let culled = self.is_clipped_away(&inner);
         let culled_reading = if culled {
-            self.culled_reading(stream, named)
+            self.culled_reading(stream, named, &inner)
         } else {
             None
         };
         let reading = match (culled_reading, &group) {
             (Some(reading), _) => reading,
-            (None, None) => self.form_reading(stream, named),
+            (None, None) => self.form_reading(stream, named, &inner),
             (None, Some(_)) => super::markless::Reading::Read,
         };
         if reading == super::markless::Reading::Unread {

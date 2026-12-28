@@ -148,31 +148,6 @@ impl App {
         }
     }
 
-    /// Carries out whatever waits that an edit would wait behind, by taking in the reads that hold it
-    /// up here and now ([`viewer_host::loading::holds_an_edit_up`]).
-    ///
-    /// **This window keeps no text of its own**: a key or a choice is made into an edit out of the
-    /// value the viewer answers with (ADR 0197), so an edit made while another waits would be made out
-    /// of the value before it and undo it (ADR 10181). It costs a person who followed a link or
-    /// clicked behind a turn, and then types, the rest of the reads: the window stands still for as
-    /// long as they take. An edit behind a turn or a scroll waits for nothing and never comes here.
-    pub(crate) fn catch_up_before_an_edit(&mut self) {
-        while self.turning.is_some()
-            && viewer_host::loading::holds_an_edit_up(&self.behind_the_turn)
-        {
-            self.land_the_turn();
-        }
-    }
-
-    /// Carries out everything that waits behind a read, by taking the reads in here and now: for a press
-    /// or a key that is made into a command out of what the viewer holds and what stands on the page
-    /// ([`viewer_host::in_order`]).
-    pub(crate) fn catch_up(&mut self) {
-        while self.turning.is_some() && !self.behind_the_turn.is_empty() {
-            self.land_the_turn();
-        }
-    }
-
     /// Hands out the read [`Self::land_the_turn`] put off, now that the loop has done one round of its
     /// other work: a step of a search, a script's timer, a question's deadline, the next document (ADR
     /// 10192).
@@ -209,7 +184,7 @@ impl App {
         let (page, read) = (turning.page(), turning.since());
         let (mut events, ahead) = turning.land(&mut self.viewer);
         let window = self.window_now();
-        let waiting = self.behind_the_turn.front().map(Behind::command);
+        let waiting = self.behind_the_turn.front().and_then(Behind::command);
         // This loop always has other work: it does nothing but frames while a read is out.
         let (asked, next) = viewer_host::loading::read_on(&mut self.viewer, window, waiting, true);
         events.extend(asked);
@@ -316,7 +291,7 @@ impl App {
         if kept.is_none() {
             // Said in the terminal this program prints to, as the other hosts' windows say it
             // (review 2470-V13, ADR 8634); only an unwinding build reaches this arm.
-            println!("note: {}", viewer_host::loading::read_ahead_stopped(page));
+            viewer_host::tell!("note: {}", viewer_host::loading::read_ahead_stopped(page));
         }
     }
 
@@ -394,39 +369,12 @@ impl App {
         self.pump_what_waited(queue, VecDeque::new());
     }
 
-    /// The next command to carry out: one off `queue`, and where that is empty one of `due`, which
-    /// waited behind a read — `viewer_host::native_window::NativeWindow::next_command` in a window that
-    /// is no such window. One whose document or page has gone is said and not carried out (ADR 10262), and
-    /// a tab chosen comes to the window's front with it (ADR 10372).
-    fn next_command(
-        &mut self,
-        queue: &mut VecDeque<Command>,
-        due: &mut VecDeque<Behind>,
-        arrived: &mut VecDeque<Behind>,
-    ) -> Option<Command> {
-        let read_out = self.turning.is_some();
-        let turn = self.order.next(
-            queue,
-            due,
-            arrived,
-            &self.viewer,
-            read_out.then_some(&mut self.behind_the_turn),
-            viewer_host::in_order::Window {
-                front: self.documents.focused(),
-                printing: self.printing,
-            },
-        );
-        if turn.gone {
-            println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
-        }
-        if let Some(chosen) = turn.front {
-            self.bring_to_front(chosen, queue);
-        }
-        turn.command
-    }
-
     /// [`Self::pump`], with the commands that waited behind a read just taken in, `arrived`.
-    fn pump_what_waited(&mut self, mut queue: VecDeque<Command>, mut arrived: VecDeque<Behind>) {
+    pub(crate) fn pump_what_waited(
+        &mut self,
+        mut queue: VecDeque<Command>,
+        mut arrived: VecDeque<Behind>,
+    ) {
         let mut due = VecDeque::new();
         while let Some(command) = self.next_command(&mut queue, &mut due, &mut arrived) {
             // **A second turn waits for the first turn's read, and every command after it**, in
@@ -482,7 +430,7 @@ impl App {
                 )
             });
             if let Some(said) = said {
-                println!("note: {said}");
+                viewer_host::tell!("note: {said}");
             }
             if let Some(language) = language {
                 self.pump(VecDeque::from([language]));
@@ -588,7 +536,7 @@ impl App {
             // A submit not sent is a cancelled one, whose `postSubmit` the form still runs
             // (XFA 3.3 page 389, ADR 2764).
             viewer_host::Sending::Refuse(why) => {
-                println!(
+                viewer_host::tell!(
                     "{}",
                     viewer_host::policy::submission_note(&submission, Some(&why))
                 );
@@ -622,7 +570,7 @@ impl App {
         // The copy goes beside the document it is of, which may not be the one in front by the time
         // its question is answered (ADR 9789).
         let Some(path) = self.path_of(document) else {
-            println!("note: {}", viewer_host::asker::ASKER_GONE);
+            viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return;
         };
         let password = self.kept.lend(document);
@@ -631,14 +579,14 @@ impl App {
             .start(document, path, bytes, asked, password, wake)
         {
             Ok(said) | Err(NotStarted::Busy(said) | NotStarted::NoThread(said)) => {
-                println!("note: {said}");
+                viewer_host::tell!("note: {said}");
             }
             Err(NotStarted::Refused(lines)) => {
                 for line in lines {
-                    println!("note: {line}");
+                    viewer_host::tell!("note: {line}");
                 }
             }
-            Err(NotStarted::WorkerMissing(question)) if self.asked.is_some() => println!(
+            Err(NotStarted::WorkerMissing(question)) if self.asked.is_some() => viewer_host::tell!(
                 "note: nothing was converted: {} — and another question was already waiting \
                  for your answer",
                 question.reasons
@@ -653,7 +601,7 @@ impl App {
     /// key is Escape's own, the selection cleared (ADR 4442).
     pub(crate) fn stop_archiving(&mut self) {
         match self.converter.stop() {
-            Some(said) => println!("note: {said}"),
+            Some(said) => viewer_host::tell!("note: {said}"),
             None => self.dispatch(Command::Select(viewer_core::Selection::None)),
         }
     }
@@ -668,7 +616,7 @@ impl App {
         submission: pdf_model::submission::Submission,
         warned: Option<viewer_host::Warning>,
     ) {
-        println!(
+        viewer_host::tell!(
             "{}",
             viewer_host::policy::submission_note(&submission, None)
         );
@@ -680,7 +628,7 @@ impl App {
             })
         });
         if let Err(sentence) = self.submitter.send(document, submission, warned, wake) {
-            println!("note: {sentence}");
+            viewer_host::tell!("note: {sentence}");
             self.dispatch(Command::Unanswered { document });
         }
     }
@@ -702,7 +650,7 @@ impl App {
                 self.put_a_question(crate::app::Pending::Fetch { wanted, url }, &words);
             }
             viewer_host::Sending::Refuse(why) => {
-                println!("{}", viewer_host::fetch_note(&url, Some(&why)));
+                viewer_host::tell!("{}", viewer_host::fetch_note(&url, Some(&why)));
                 queue.push_back(wanted.supplied(None));
             }
         }
@@ -719,7 +667,7 @@ impl App {
         if proceed {
             self.start_policy_fetch(document, policy, None);
         } else {
-            println!(
+            viewer_host::tell!(
                 "{}",
                 viewer_host::policy::signature_policy_declined(
                     &policy,
@@ -748,7 +696,7 @@ impl App {
             viewer_host::Sending::Warn(note) => {
                 self.start_policy_fetch(document, policy, Some(note));
             }
-            viewer_host::Sending::Ask(_) if self.asked.is_some() => println!(
+            viewer_host::Sending::Ask(_) if self.asked.is_some() => viewer_host::tell!(
                 "{}",
                 signature_policy_declined(
                     &policy,
@@ -766,7 +714,7 @@ impl App {
                 );
             }
             viewer_host::Sending::Refuse(why) => {
-                println!("{}", signature_policy_declined(&policy, &why));
+                viewer_host::tell!("{}", signature_policy_declined(&policy, &why));
             }
         }
     }
@@ -779,7 +727,7 @@ impl App {
         policy: viewer_host::PublishedPolicy,
         warned: Option<viewer_host::Warning>,
     ) {
-        println!("{}", viewer_host::policy::policy_fetch_note(&policy));
+        viewer_host::tell!("{}", viewer_host::policy::policy_fetch_note(&policy));
         let wake = self.waker.clone().map(|waker| -> Box<dyn Fn() + Send> {
             Box::new(move || {
                 // A loop that has already exited has nobody to wake.
@@ -787,7 +735,7 @@ impl App {
             })
         });
         if let Err(sentence) = self.submitter.fetch_policy(document, policy, warned, wake) {
-            println!("note: {sentence}");
+            viewer_host::tell!("note: {sentence}");
         }
     }
 
@@ -801,11 +749,13 @@ impl App {
     /// (`doc/questions/A1198`, ADR 3992) — the other three windows' `show_signed_revision`.
     pub(crate) fn show_signed_revision(&mut self) {
         let Answer::Signatures(signatures) = self.viewer.query(Query::Signatures) else {
-            println!("note: no document is open, so there is no signature to show as signed");
+            viewer_host::tell!(
+                "note: no document is open, so there is no signature to show as signed"
+            );
             return;
         };
         if signatures.is_empty() {
-            println!(
+            viewer_host::tell!(
                 "note: this document carries no signature, so there is no revision to show as \
                  signed"
             );
@@ -818,7 +768,7 @@ impl App {
         };
         let of = self.documents.focused();
         let named = viewer_host::Named::signed_revision(&self.path, signature);
-        println!(
+        viewer_host::tell!(
             "note: opening the document as {signature} signed it, read-only (ISO 32000-2 §12.8.1)"
         );
         self.arrivals.wait_signed(named, None, of, index);
@@ -830,7 +780,13 @@ impl App {
     pub(crate) fn fetch_revocation(&mut self) {
         use viewer_host::revocation_fetch::{may_fetch_revocation, revocation_locations};
         let document = self.documents.focused();
-        let locations = revocation_locations(&self.viewer);
+        let Ok(locations) = revocation_locations(&self.viewer) else {
+            viewer_host::tell!(
+                "note: revocation: not fetched — {}",
+                viewer_host::answering::NOT_ANSWERED_YET
+            );
+            return;
+        };
         let sending = may_fetch_revocation(&locations, self.restrictions.submissions());
         // The question names what the bound left out itself; a fetch that asks nothing says it
         // here (ADR 8367).
@@ -839,7 +795,7 @@ impl App {
             viewer_host::Sending::Send | viewer_host::Sending::Warn(_)
         ) && let Some(left_out) = locations.left_out()
         {
-            println!("note: {left_out}");
+            viewer_host::tell!("note: {left_out}");
         }
         let locations = locations.urls;
         match sending {
@@ -847,7 +803,7 @@ impl App {
             viewer_host::Sending::Warn(note) => {
                 self.start_revocation_fetch(document, locations, Some(&note));
             }
-            viewer_host::Sending::Ask(_) if self.asked.is_some() => println!(
+            viewer_host::Sending::Ask(_) if self.asked.is_some() => viewer_host::tell!(
                 "note: revocation: not fetched — another question was already waiting for your \
                  answer"
             ),
@@ -859,7 +815,7 @@ impl App {
                 &words,
             ),
             viewer_host::Sending::Refuse(why) => {
-                println!("note: revocation: not fetched — {why}");
+                viewer_host::tell!("note: revocation: not fetched — {why}");
             }
         }
     }
@@ -872,7 +828,7 @@ impl App {
         locations: Vec<String>,
         warned: Option<&viewer_host::Warning>,
     ) {
-        println!(
+        viewer_host::tell!(
             "note: revocation: fetching {} location(s): {}",
             locations.len(),
             locations.join(", ")
@@ -886,7 +842,7 @@ impl App {
             });
             let warned = if index == 0 { warned.cloned() } else { None };
             if let Err(sentence) = self.submitter.fetch_revocation(document, url, warned, wake) {
-                println!("note: {sentence}");
+                viewer_host::tell!("note: {sentence}");
             }
         }
     }
@@ -896,7 +852,13 @@ impl App {
             may_fetch_trusted_lists, referenced_lists, trusted_lists_declined,
         };
         let directory = self.trusting.trusted_lists.clone();
-        let references = referenced_lists(&self.viewer);
+        let Ok(references) = referenced_lists(&self.viewer) else {
+            viewer_host::tell!(
+                "{}",
+                trusted_lists_declined(viewer_host::answering::NOT_ANSWERED_YET)
+            );
+            return;
+        };
         match may_fetch_trusted_lists(
             directory.as_deref(),
             &references,
@@ -904,14 +866,16 @@ impl App {
         ) {
             viewer_host::Sending::Send => self.start_refresh(references, None),
             viewer_host::Sending::Warn(note) => self.start_refresh(references, Some(note)),
-            viewer_host::Sending::Ask(_) if self.asked.is_some() => println!(
+            viewer_host::Sending::Ask(_) if self.asked.is_some() => viewer_host::tell!(
                 "{}",
                 trusted_lists_declined("another question was already waiting for your answer")
             ),
             viewer_host::Sending::Ask(words) => {
                 self.put_a_question(crate::app::Pending::TrustedLists { references }, &words);
             }
-            viewer_host::Sending::Refuse(why) => println!("{}", trusted_lists_declined(&why)),
+            viewer_host::Sending::Refuse(why) => {
+                viewer_host::tell!("{}", trusted_lists_declined(&why));
+            }
         }
     }
 
@@ -921,7 +885,7 @@ impl App {
         if proceed {
             self.start_refresh(references, None);
         } else {
-            println!(
+            viewer_host::tell!(
                 "{}",
                 viewer_host::trusted_list_fetch::trusted_lists_declined(&format!(
                     "you answered \"{}\"",
@@ -935,7 +899,7 @@ impl App {
     /// submission is, at this machine's clock.
     fn start_refresh(&mut self, references: Vec<String>, warned: Option<viewer_host::Warning>) {
         if let Some(directory) = &self.trusting.trusted_lists {
-            println!(
+            viewer_host::tell!(
                 "{}",
                 viewer_host::trusted_list_fetch::refresh_note(directory, &references)
             );
@@ -953,7 +917,7 @@ impl App {
             warned,
             wake,
         ) {
-            println!("{sentence}");
+            viewer_host::tell!("{sentence}");
         }
     }
 
@@ -964,7 +928,7 @@ impl App {
         url: String,
         warned: Option<viewer_host::Warning>,
     ) {
-        println!("{}", viewer_host::fetch_note(&url, None));
+        viewer_host::tell!("{}", viewer_host::fetch_note(&url, None));
         let wake = self.waker.clone().map(|waker| -> Box<dyn Fn() + Send> {
             Box::new(move || {
                 // A loop that has already exited has nobody to wake.
@@ -972,7 +936,7 @@ impl App {
             })
         });
         if let Err(sentence) = self.submitter.fetch(wanted, url, warned, wake) {
-            println!("note: {sentence}");
+            viewer_host::tell!("note: {sentence}");
         }
     }
 
@@ -991,9 +955,9 @@ impl App {
             let Err(sentence) = self.submitter.resend(unreached, wake) else {
                 return;
             };
-            println!("note: {sentence}");
+            viewer_host::tell!("note: {sentence}");
         } else {
-            println!(
+            viewer_host::tell!(
                 "{}",
                 unreached.declined(&format!(
                     "you answered \"{}\"",
@@ -1014,11 +978,15 @@ impl App {
             match arrived {
                 viewer_host::archiving::Arrived::Started(_) => {}
                 viewer_host::archiving::Arrived::Said(line)
-                | viewer_host::archiving::Arrived::Stopped(line) => println!("note: {line}"),
-                viewer_host::archiving::Arrived::Finished { path, converted } => println!(
-                    "note: {}",
-                    viewer_host::archiving::write_beside(&path, &converted)
-                ),
+                | viewer_host::archiving::Arrived::Stopped(line) => {
+                    viewer_host::tell!("note: {line}");
+                }
+                viewer_host::archiving::Arrived::Finished { path, converted } => {
+                    viewer_host::tell!(
+                        "note: {}",
+                        viewer_host::archiving::write_beside(&path, &converted)
+                    );
+                }
             }
         }
         for returned in self.submitter.collect() {
@@ -1034,20 +1002,20 @@ impl App {
                     bytes,
                     note,
                 } => {
-                    println!("{note}");
+                    viewer_host::tell!("{note}");
                     self.dispatch(answers.respond(document, url, format, bytes));
                 }
                 viewer_host::submit::Reply::Document { bytes, note } => {
                     match viewer_host::submit::keep_answer(&bytes) {
                         Ok(path) => {
-                            println!("{note}; kept at {}", path.display());
+                            viewer_host::tell!("{note}; kept at {}", path.display());
                             self.arrivals.wait(viewer_host::Named::file(path), false);
                             self.open_the_next();
                         }
-                        Err(sentence) => println!("{note}; {sentence}"),
+                        Err(sentence) => viewer_host::tell!("{note}; {sentence}"),
                     }
                 }
-                viewer_host::submit::Reply::Say(note) => println!("{note}"),
+                viewer_host::submit::Reply::Say(note) => viewer_host::tell!("{note}"),
                 viewer_host::submit::Reply::Ask(unreached) => {
                     let words = unreached.question();
                     self.put_a_question(crate::app::Pending::Reach { unreached }, &words);
@@ -1061,7 +1029,7 @@ impl App {
         // to the core, which words every verdict from it afresh (ADR 2886).
         if let Some(refreshed) = self.refresher.collect() {
             for line in &refreshed.said {
-                println!("{line}");
+                viewer_host::tell!("{line}");
             }
             self.dispatch(Command::Trust(refreshed.trust));
         }
@@ -1092,7 +1060,7 @@ answers in two places"
                 // `/NewWindow true` is a *second* document rather than this one reopened, so it
                 // gets a tab of its own before anything else is said about it (ADR 1263).
                 if self.opened_in_a_tab_behind(document) {
-                    println!("{}: {pages} page(s)", self.documents.label_of(document));
+                    viewer_host::tell!("{}: {pages} page(s)", self.documents.label_of(document));
                     self.arrival_due = true;
                     return;
                 }
@@ -1103,10 +1071,10 @@ answers in two places"
                     self.put_the_keyboard_away();
                 }
                 self.let_go_of_the_document();
-                println!("{}: {pages} page(s)", self.title);
+                viewer_host::tell!("{}: {pages} page(s)", self.title);
                 if pages == 0 {
                     let said = viewer_host::no_pages(&self.title);
-                    eprintln!("{said}");
+                    viewer_host::say!("{said}");
                     self.refused.say(said);
                     self.redraw();
                     // No first frame is coming to start the command line's later documents.
@@ -1143,7 +1111,7 @@ answers in two places"
                     ),
                     None => viewer_host::cannot_open(&self.title, &reason),
                 };
-                eprintln!("{said}");
+                viewer_host::say!("{said}");
                 self.refused.say(said);
                 self.redraw();
                 self.arrival_due = true;
@@ -1156,7 +1124,7 @@ answers in two places"
                     ),
                     None => viewer_host::cannot_open(&self.title, &reason),
                 };
-                eprintln!("{said}");
+                viewer_host::say!("{said}");
                 self.refused.say(said);
                 self.redraw();
                 self.arrival_due = true;
@@ -1233,7 +1201,7 @@ answers in two places"
             Event::OpenUri { document, uri } => {
                 let uri = viewer_host::resolve_uri(Some(&self.path), &uri);
                 match viewer_host::link(&uri, self.restrictions.links()) {
-                    viewer_host::Link::Say(note) => println!("{}", crate::said(&note)),
+                    viewer_host::Link::Say(note) => viewer_host::tell!("{}", crate::said(&note)),
                     viewer_host::Link::Ask(words) => {
                         self.put_a_question(crate::app::Pending::Link { document, uri }, &words);
                     }
@@ -1282,7 +1250,7 @@ answers in two places"
                 ) {
                     viewer_host::Importing::Read(warned) => {
                         if let Some(warned) = warned {
-                            println!("note: {warned}");
+                            viewer_host::tell!("note: {warned}");
                         }
                         let bytes = self.supply(document, purpose, &name);
                         queue.push_back(wanted.supplied(bytes));
@@ -1295,7 +1263,7 @@ answers in two places"
                         &question,
                     ),
                     viewer_host::Importing::Refuse(why) => {
-                        println!("note: {why}");
+                        viewer_host::tell!("note: {why}");
                         queue.push_back(wanted.supplied(None));
                     }
                 }
@@ -1323,14 +1291,22 @@ answers in two places"
                 fragment,
             } => self.extracted(document, asked, &name, bytes, fragment),
             // The mark comes off when the bytes are on disk, which only this side knows (ADR 8415).
-            Event::Saved { document, bytes } => {
+            Event::Saved {
+                document,
+                save,
+                bytes,
+            } => {
                 if self.write_saved(document, &bytes) {
-                    queue.push_back(Command::Written { document });
+                    queue.push_back(Command::Written { document, save });
                 }
             }
-            Event::Appended { document, update } => {
+            Event::Appended {
+                document,
+                save,
+                update,
+            } => {
                 if self.write_appended(document, &update) {
-                    queue.push_back(Command::Written { document });
+                    queue.push_back(Command::Written { document, save });
                 }
             }
             // ADR 4219's offer, put on the question card: its default answer, the copy under the
@@ -1341,9 +1317,13 @@ answers in two places"
                 refusal,
                 carried,
             } => self.offer_fresh_copy(document, &refusal, carried),
-            Event::FreshCopy { document, bytes } => {
+            Event::FreshCopy {
+                document,
+                save,
+                bytes,
+            } => {
                 if self.write_fresh_copy(document, &bytes) {
-                    queue.push_back(Command::Written { document });
+                    queue.push_back(Command::Written { document, save });
                 }
             }
             // The title is marked, and a close asks first (`App::may_close`).
@@ -1356,12 +1336,12 @@ answers in two places"
                 self.dirty = dirty;
                 self.retitle();
                 if dirty {
-                    println!("note: this document has unsaved changes");
+                    viewer_host::tell!("note: this document has unsaved changes");
                 }
             }
             Event::Reported { notes, .. } => {
                 for note in &notes {
-                    println!("note: {}", crate::said(note));
+                    viewer_host::tell!("note: {}", crate::said(note));
                 }
                 self.retitle();
             }
@@ -1369,7 +1349,9 @@ answers in two places"
             // The other two of `CLAUDE.md`'s four levels (ADR 0814). *Warn* is a sentence after an
             // edit that went ahead. *Ask* is the question this window puts, on a card of its own
             // (ADR 1145).
-            Event::Warned { notes, .. } => println!("note: {}", viewer_host::warned(&notes)),
+            Event::Warned { notes, .. } => {
+                viewer_host::tell!("note: {}", viewer_host::warned(&notes));
+            }
             Event::ListOpens {
                 document, field, ..
             } => {
@@ -1399,9 +1381,9 @@ answers in two places"
                 // *show* (ADR 1190), and a reader looking at a preview of a job the document
                 // wants degraded should be told so here too (ADR 1203).
                 if let Some(note) = viewer_host::printing::destination_refused(fidelity) {
-                    println!("note: {note}");
+                    viewer_host::tell!("note: {note}");
                 }
-                println!(
+                viewer_host::tell!(
                     "note: showing what would print, over {pages} page(s); press the key again to \
                      stop"
                 );
@@ -1469,7 +1451,7 @@ answers in two places"
             // 1643).
             // `app.beep`: winit has no sound, so the window says which was asked for and that none
             // was played — never silence (ADR 1702).
-            Event::Beep { document, sound } => println!(
+            Event::Beep { document, sound } => viewer_host::tell!(
                 "note: {}",
                 viewer_host::script_timers::unplayed(
                     &self.documents.label_of(document),
@@ -1479,7 +1461,7 @@ answers in two places"
             ),
             // `console.show`, `hide` and `clear`: this window's console is its log, so the request
             // is said by name (ADR 1771).
-            Event::Console { document, request } => println!(
+            Event::Console { document, request } => viewer_host::tell!(
                 "note: {}",
                 viewer_host::script_timers::console(&self.documents.label_of(document), request)
             ),
@@ -1530,7 +1512,7 @@ answers in two places"
                     self.question.answered();
                     self.redraw();
                 }
-                println!(
+                viewer_host::tell!(
                     "note: {}",
                     viewer_host::script_asks::withdrawn(&self.documents.label_of(document))
                 );
@@ -1595,7 +1577,7 @@ impl App {
     /// what to say when they are used up, and that an empty entry is a decline.
     pub(crate) fn ask_again(&mut self, document: viewer_core::DocumentId) {
         if !viewer_host::documents::may_ask_about(&mut self.arrivals, document, crate::DOCUMENT) {
-            println!("note: {}", viewer_host::documents::not_asked(document));
+            viewer_host::tell!("note: {}", viewer_host::documents::not_asked(document));
             return;
         }
         self.locked = Some(document);
@@ -1618,7 +1600,7 @@ impl App {
                 self.redraw();
             }
             viewer_host::Ask::Exhausted => {
-                println!("note: {}", viewer_host::password::EXHAUSTED);
+                viewer_host::tell!("note: {}", viewer_host::password::EXHAUSTED);
                 self.cancelled(document);
                 self.redraw();
             }
@@ -1697,7 +1679,7 @@ impl App {
         // The preview standing is one document's, so an act that would bring another to the front
         // waits for it to end (ADRs 4363, 9789).
         if self.printing && about.takes_the_front(proceed) {
-            println!("note: {}", viewer_host::printing::HELD);
+            viewer_host::tell!("note: {}", viewer_host::printing::HELD);
             self.answered_during_the_print.push_back((about, proceed));
             return;
         }
@@ -1734,7 +1716,7 @@ impl App {
                 if proceed {
                     self.open_embedded(document, &name, bytes, fragment);
                 } else {
-                    println!("note: {}", viewer_host::embedded_declined(&name));
+                    viewer_host::tell!("note: {}", viewer_host::embedded_declined(&name));
                 }
             }
             crate::app::Pending::Restricted {
@@ -1743,7 +1725,7 @@ impl App {
                 number,
             } => {
                 if !proceed {
-                    println!("note: {}", viewer_host::declined(operation));
+                    viewer_host::tell!("note: {}", viewer_host::declined(operation));
                 }
                 // A print's preview and its job are of the document in front, so the one whose
                 // print this may grant is there before it does (ADR 9789).
@@ -1763,12 +1745,12 @@ impl App {
             // §12.6.4.8: the act is this host's own rather than an edit the core is holding, so
             // what the answer decides is whether the URI reaches `xdg-open` (ADR 1155).
             crate::app::Pending::Link { uri, .. } => {
-                println!("{}", viewer_host::answered(&uri, proceed));
+                viewer_host::tell!("{}", viewer_host::answered(&uri, proceed));
             }
             // RFC 0008 section 6.3: the viewer holds the document's scripts, so the answer goes to
             // it whichever document is in front (ADR 1616).
             crate::app::Pending::Scripts { document, number } => {
-                println!("note: {}", viewer_host::scripts_answered(proceed));
+                viewer_host::tell!("note: {}", viewer_host::scripts_answered(proceed));
                 let answer = Command::AnswerScripts { document, proceed };
                 self.dispatch(answer.in_answer_to(number));
             }
@@ -1791,7 +1773,7 @@ impl App {
                 if proceed {
                     self.send_form(document, *submission, None);
                 } else {
-                    println!(
+                    viewer_host::tell!(
                         "{}",
                         viewer_host::policy::submission_note(
                             &submission,
@@ -1821,7 +1803,7 @@ impl App {
                         protection: viewer_core::CopyProtection::Carried,
                     });
                 } else {
-                    println!(
+                    viewer_host::tell!(
                         "note: no copy was written, and the document's changes are not saved — \
                          you answered \"{}\"",
                         viewer_host::restriction::DO_NOT
@@ -1835,7 +1817,7 @@ impl App {
                 if proceed {
                     self.start_revocation_fetch(document, locations, None);
                 } else {
-                    println!(
+                    viewer_host::tell!(
                         "note: revocation: not fetched — you answered \"{}\"",
                         viewer_host::restriction::DO_NOT
                     );
@@ -1847,7 +1829,7 @@ impl App {
                 if proceed {
                     self.start_fetch(wanted, url, None);
                 } else {
-                    println!(
+                    viewer_host::tell!(
                         "{}",
                         viewer_host::fetch_note(
                             &url,
@@ -1873,7 +1855,7 @@ impl App {
             }
             crate::app::Pending::Unconfined => {
                 let wake = self.conversion_waker();
-                println!("note: {}", self.converter.answer_unconfined(proceed, wake));
+                viewer_host::tell!("note: {}", self.converter.answer_unconfined(proceed, wake));
             }
             // §12.7.6.4's file and Table 29's full screen, the two acts ADR 3991 gave levels to.
             about @ (crate::app::Pending::Import { .. }
@@ -1896,12 +1878,12 @@ impl App {
             // §12.7.6.4: a `no` reads nothing and the core says the import declined.
             crate::app::Pending::Import { wanted, name } => {
                 let bytes = if !proceed {
-                    println!("note: {}", viewer_host::policy::import_declined(&name));
+                    viewer_host::tell!("note: {}", viewer_host::policy::import_declined(&name));
                     None
                 } else if self.is_open(wanted.document) {
                     self.supply(wanted.document, wanted.purpose, &name)
                 } else {
-                    println!("note: {}", viewer_host::policy::asker_closed(&name));
+                    viewer_host::tell!("note: {}", viewer_host::policy::asker_closed(&name));
                     None
                 };
                 self.dispatch(wanted.supplied(bytes));
@@ -1910,13 +1892,13 @@ impl App {
             // because it is the page being looked at (ADR 9742).
             crate::app::Pending::FullScreen { document } => {
                 if !proceed {
-                    println!("note: {}", viewer_host::policy::full_screen_declined());
+                    viewer_host::tell!("note: {}", viewer_host::policy::full_screen_declined());
                 } else if self.is_open(document) {
                     self.show_document(document);
                     self.presenting.enter();
                     self.begin_presentation();
                 } else {
-                    println!("note: {}", viewer_host::policy::PRESENTED_DOCUMENT_CLOSED);
+                    viewer_host::tell!("note: {}", viewer_host::policy::PRESENTED_DOCUMENT_CLOSED);
                 }
             }
             _ => {}
@@ -1933,7 +1915,7 @@ impl App {
         proceed: bool,
     ) {
         if !proceed {
-            println!(
+            viewer_host::tell!(
                 "note: {}",
                 viewer_host::policy::media_declined(document, &handed)
             );
@@ -1943,7 +1925,7 @@ impl App {
             viewer_host::Handed::Here { name, sound } => {
                 self.play(id, document, &name, sound, None);
             }
-            handed => println!(
+            handed => viewer_host::tell!(
                 "note: {}",
                 viewer_host::hand_over_media(document, &handed, None)
             ),
@@ -1962,10 +1944,11 @@ impl App {
         note: Option<&viewer_host::Said>,
     ) {
         self.handed_on = false;
+        let named = pdf_model::quoting::quoted(name);
         // A clip with pictures shows them here and sounds its sound through the same player as
         // any other (ADR 3538); its sound and its pictures start together.
         let shown =
-            viewer_host::video::Shown::of(id, format!("{document}: the clip {name:?}"), &sound);
+            viewer_host::video::Shown::of(id, format!("{document}: the clip {named}"), &sound);
         let player = self.player.get_or_insert_with(|| {
             let waker = self.waker.clone();
             viewer_host::sound::Player::new(
@@ -1979,11 +1962,11 @@ impl App {
         });
         player.play(viewer_host::sound::Played {
             document: id,
-            label: format!("{document}: the sound {name:?}"),
+            label: format!("{document}: the sound {named}"),
             sound,
         });
         if let Some(note) = note {
-            println!("note: {document}: the sound {name:?} {note}");
+            viewer_host::tell!("note: {document}: the sound {named} {note}");
         }
         if let Some(shown) = shown {
             // The pictures follow the sound just handed over (ADR 3555).
@@ -2015,7 +1998,7 @@ impl App {
         match self.player.as_mut() {
             Some(player) => player.operate(document, annotation, operation),
             None if pictures => {}
-            None => println!(
+            None => viewer_host::tell!(
                 "note: {}: {}",
                 self.documents.label_of(document),
                 viewer_host::sound::unassociated(annotation, operation)
@@ -2035,7 +2018,7 @@ impl App {
         }
         let repainted = player.repainted();
         for said in heard {
-            println!("note: {}", said.sentence());
+            viewer_host::tell!("note: {}", said.sentence());
             match said {
                 viewer_host::sound::Heard::Ended(_) | viewer_host::sound::Heard::Stopped(_) => {
                     self.sounding = None;
@@ -2109,7 +2092,7 @@ impl App {
     pub(crate) fn refused_while_held(&self, said: bool) -> bool {
         let held = self.held();
         if let (Some(sentence), true) = (held, said) {
-            println!("note: {sentence}");
+            viewer_host::tell!("note: {sentence}");
         }
         held.is_some()
     }
@@ -2160,7 +2143,7 @@ impl App {
                 note,
             } => self.play(document, &label, &name, sound, note.as_ref()),
             viewer_host::Handing::Hand { handed, note } => {
-                println!(
+                viewer_host::tell!(
                     "note: {}",
                     viewer_host::hand_over_media(&label, &handed, note.as_ref())
                 );
@@ -2177,7 +2160,7 @@ impl App {
                 },
                 &question,
             ),
-            viewer_host::Handing::Refuse(said) => println!("note: {said}"),
+            viewer_host::Handing::Refuse(said) => viewer_host::tell!("note: {said}"),
         }
     }
 
@@ -2198,7 +2181,7 @@ impl App {
             } else {
                 viewer_host::remote_declined(wanted.purpose, name)
             };
-            println!("note: {said}");
+            viewer_host::tell!("note: {said}");
             self.dispatch(wanted.supplied(None));
         }
     }
@@ -2209,7 +2192,7 @@ impl App {
         if proceed {
             Self::hand_over(name, path, &viewer_host::policy::handed(name));
         } else {
-            println!(
+            viewer_host::tell!(
                 "note: {}",
                 viewer_host::remote_declined(Purpose::LaunchDocument, name)
             );
@@ -2235,7 +2218,7 @@ impl App {
         ) {
             None => {}
             Some(viewer_host::Launched::Program(said) | viewer_host::Launched::Refuse(said)) => {
-                println!("note: {said}");
+                viewer_host::tell!("note: {said}");
             }
             Some(viewer_host::Launched::Hand { warning }) => Self::hand_over(
                 name,
@@ -2258,11 +2241,10 @@ impl App {
     /// reason where it could not be.
     fn hand_over(name: &str, path: &Path, said: &str) {
         match viewer_host::policy::hand_over(path) {
-            Ok(()) => println!("note: {}", crate::said(said)),
-            Err(error) => println!(
-                "note: Launch: {} could not be handed over — {}",
-                crate::said(name),
-                crate::said(&error.to_string())
+            Ok(()) => viewer_host::tell!("note: {}", crate::said(said)),
+            Err(error) => viewer_host::tell!(
+                "note: {}",
+                viewer_host::policy::not_handed(name, &error.to_string())
             ),
         }
     }
@@ -2294,7 +2276,7 @@ impl App {
                 let bytes = App::read_remote(purpose, name, &path);
                 if bytes.is_some() {
                     if let Some(note) = note {
-                        println!("note: {note}");
+                        viewer_host::tell!("note: {note}");
                     }
                     if purpose == Purpose::LaunchDocument {
                         self.launched_elsewhere(
@@ -2326,7 +2308,7 @@ impl App {
                 );
             }
             viewer_host::Remote::Refuse(why) => {
-                println!("note: {why}");
+                viewer_host::tell!("note: {why}");
                 queue.push_back(wanted.supplied(None));
             }
         }
@@ -2372,7 +2354,7 @@ impl App {
     ) {
         use viewer_host::script_asks;
         let name = self.documents.label_of(document);
-        println!("note: {}", script_asks::put(&name, &question));
+        viewer_host::tell!("note: {}", script_asks::put(&name, &question));
         let (label, entry) = match &question {
             viewer_core::ScriptQuestion::Alert { icon, .. } => (Some(icon.word()), None),
             viewer_core::ScriptQuestion::Response {
@@ -2385,7 +2367,7 @@ impl App {
         self.cards.put_up();
         self.question.ask_script(
             &script_asks::title(&name, &question),
-            script_asks::text(&question),
+            &script_asks::text(&question),
             label,
             &script_asks::keys_line(&question),
             entry,
@@ -2421,7 +2403,7 @@ impl App {
             (_, false) => ScriptAnswer::dismissed(question),
         };
         let password = matches!(question, ScriptQuestion::Response { password: true, .. });
-        println!(
+        viewer_host::tell!(
             "note: {}",
             viewer_host::script_asks::answered(&answer, password)
         );
@@ -2491,7 +2473,7 @@ impl App {
         self.script_wait = None;
         self.question.answered();
         self.redraw();
-        println!("note: {}", script_asks::answered(&answer, password));
+        viewer_host::tell!("note: {}", script_asks::answered(&answer, password));
         self.dispatch(Command::AnswerScript { document, answer }.in_answer_to(number));
     }
 
@@ -2506,7 +2488,7 @@ impl App {
         carried: Option<viewer_core::HandlerCipher>,
     ) {
         if self.asked.is_some() {
-            println!(
+            viewer_host::tell!(
                 "note: {refusal}; no copy was offered — another question was already waiting for \
                  your answer, and the next save offers it again"
             );
@@ -2521,7 +2503,7 @@ impl App {
     /// disk.
     fn write_fresh_copy(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) -> bool {
         let Some(path) = self.path_of(document) else {
-            println!(
+            viewer_host::tell!(
                 "note: a copy of {} bytes arrived for a document that is no longer open, and \
                  nothing was written",
                 bytes.len()
@@ -2530,11 +2512,11 @@ impl App {
         };
         match viewer_host::saving::fresh_copy(&path, bytes) {
             Ok(said) => {
-                println!("{said}");
+                viewer_host::tell!("{said}");
                 true
             }
             Err(refusal) => {
-                println!("note: {refusal}");
+                viewer_host::tell!("note: {refusal}");
                 false
             }
         }
@@ -2636,7 +2618,7 @@ impl App {
         let moved = match key {
             Key::Named(NamedKey::Escape) => {
                 self.archive_card.take();
-                println!("note: {}", viewer_host::archiving::NOT_CHOSEN);
+                viewer_host::tell!("note: {}", viewer_host::archiving::NOT_CHOSEN);
                 true
             }
             Key::Named(NamedKey::ArrowLeft) => self.archive_card.move_target(-1),
@@ -2646,7 +2628,7 @@ impl App {
             Key::Named(NamedKey::Enter) => {
                 if let Some(choosing) = self.archive_card.take() {
                     let asked = choosing.chosen();
-                    println!("note: {}", viewer_host::archiving::remembered(&asked));
+                    viewer_host::tell!("note: {}", viewer_host::archiving::remembered(&asked));
                     self.archive = Some(asked.clone());
                     self.dispatch(Command::Archive(asked));
                 }
@@ -2672,7 +2654,7 @@ impl App {
             if let Some(command) = viewer_host::told(level) {
                 self.dispatch(command);
             }
-            println!("note: {}", viewer_host::act_chosen(level));
+            viewer_host::tell!("note: {}", viewer_host::act_chosen(level));
             let rows = self.restrictions.rows();
             self.menu.refill(rows);
             self.redraw();
@@ -2683,7 +2665,7 @@ impl App {
         };
         let command = self.restrictions.chose(chose);
         self.dispatch(command);
-        println!("note: {}", viewer_host::chosen(chose));
+        viewer_host::tell!("note: {}", viewer_host::chosen(chose));
         let rows = self.restrictions.rows();
         self.menu.refill(rows);
         self.redraw();
@@ -2704,7 +2686,7 @@ impl App {
         let secret = match viewer_host::password::supplied(typed) {
             viewer_host::Supplied::Open(secret) => secret,
             viewer_host::Supplied::Cancelled => {
-                println!("note: {}", viewer_host::password::CANCELLED);
+                viewer_host::tell!("note: {}", viewer_host::password::CANCELLED);
                 self.cancelled(document);
                 return;
             }
@@ -2717,7 +2699,7 @@ impl App {
             return;
         }
         if document != crate::DOCUMENT {
-            println!("note: {}", viewer_host::documents::not_asked(document));
+            viewer_host::tell!("note: {}", viewer_host::documents::not_asked(document));
             return;
         }
         self.kept.keep(document, &secret);
@@ -2729,7 +2711,7 @@ impl App {
         let bytes = match pdf_syntax::FileBytes::on_disk(&self.path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                println!("note: cannot re-open {}: {error}", self.title);
+                viewer_host::tell!("note: cannot re-open {}: {error}", self.title);
                 return;
             }
         };

@@ -40,6 +40,11 @@ impl Vfs {
     /// [`VfsError::NoSuchPath`] for a path the layout does not name, and the worker's own where
     /// the document cannot be opened at all.
     pub fn consult(&self, path: &str, verb: Verb) -> Result<Consulted, VfsError> {
+        Self::asked(|| self.consulted(path, verb))
+    }
+
+    /// [`Vfs::consult`], once.
+    fn consulted(&self, path: &str, verb: Verb) -> Result<Consulted, VfsError> {
         // A write is asked about *before* the file exists — `cp new.pdf pages/0004.pdf` names a
         // position rather than an entry — so the write side is located the way `Vfs::create`
         // locates it and the other two the way a read does. Getting this wrong would make every
@@ -123,6 +128,11 @@ impl Vfs {
     /// the content cannot be produced — a codec the confined worker does not have, a page the
     /// rasteriser declined. Loud in every case (trap 5).
     pub fn open(&self, path: &str) -> Result<Handle, VfsError> {
+        Self::asked(|| self.opened(path))
+    }
+
+    /// [`Vfs::open`], once.
+    fn opened(&self, path: &str) -> Result<Handle, VfsError> {
         // **The document's file first, and a write in flight only where the document has none.**
         // An insertion is staged at an existing page's name, and a reader of that name is asking
         // for the page, not for somebody's half-copied file (review 2395's F10); a new embedded

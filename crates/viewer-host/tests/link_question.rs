@@ -28,7 +28,8 @@ fn a_line_break_in_a_link_is_shown_as_its_escape() {
         "https://example.org/\nhttps://bank.example/",
         viewer_host::URI_HANDLER,
     );
-    assert!(!asked.reasons.contains('\n'), "{}", asked.reasons);
+    // The one break is the question's, after the line that names the host.
+    assert_eq!(asked.reasons.matches('\n').count(), 1, "{}", asked.reasons);
     assert!(
         asked.reasons.contains("example.org/\\nhttps"),
         "{}",
@@ -36,15 +37,32 @@ fn a_line_break_in_a_link_is_shown_as_its_escape() {
     );
 }
 
+/// Finding 3404-C05: a link whose user information looks like a bank's address, and which goes on for many
+/// lines, begins with the host it goes to, and still does where a window cuts it.
+#[test]
+fn a_link_says_first_which_host_it_goes_to() {
+    let uri = format!(
+        "https://www.bank.example:{}@evil.example/{}",
+        "a".repeat(20_000),
+        "a".repeat(20_000)
+    );
+    let first = "The host this goes to: \u{2068}evil.example\u{2069}\n";
+    let asked = asked_to_open(&uri, viewer_host::URI_HANDLER);
+    assert!(asked.reasons.starts_with(first));
+    let put = viewer_host::question_queue::in_sight(asked);
+    assert!(put.reasons.starts_with(first));
+    assert!(put.reasons.contains("are left out here"));
+}
+
 /// A URI a valid document can hold — ASCII, per Table 210 — is shown as written, whole and
-/// uncut however long, inside the isolate that keeps it from reordering the sentence (UAX #9's
+/// uncut however long, between marks and inside the isolate that keeps it from reordering the sentence (UAX #9's
 /// explicit directional isolates).
 #[test]
 fn a_valid_uri_is_shown_whole_and_as_written() {
     let long = format!("https://example.org/{}", "a".repeat(10_000));
     assert_eq!(
         shown_in_a_question(&long),
-        format!("\u{2068}{long}\u{2069}")
+        format!("\"\u{2068}{long}\u{2069}\"")
     );
 }
 

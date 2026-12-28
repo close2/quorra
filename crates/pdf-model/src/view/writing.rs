@@ -514,9 +514,11 @@ impl ViewState {
                 (&resource.locales, &resource.config),
                 &changes,
             );
-            if let Some(text) = kept.text {
-                let stream = replaced_stream(document, resource.datasets_stream, text.into_bytes());
-                update.put(resource.datasets_stream, stream);
+            if let Some(text) = kept.text
+                && let Err(why) = update.state_datasets(document, &resource, text.into_bytes())
+            {
+                changes.retain(|(name, _)| kept.unkept.iter().all(|(named, _)| named != name));
+                unkept.extend(changes.into_iter().map(|(name, _)| (name, why.to_owned())));
             }
             unkept.extend(kept.unkept);
         }
@@ -2139,6 +2141,64 @@ impl<'a> Update<'a> {
         }
     }
 
+    /// Writes `text` as the XFA resource's data: in the stream that holds it, or, where §K.2's
+    /// array names no `datasets` packet, in a new stream the array then names (ADR 10535).
+    ///
+    /// The array is written back where it stands: under its own number, inside the interactive form
+    /// dictionary, or inside the catalog that holds that dictionary directly. A form that has no
+    /// place for it is left as it is, and no stream is written that nothing names.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written, as the rest of a sentence after "because".
+    fn state_datasets(
+        &mut self,
+        document: &Document,
+        resource: &crate::xfa::Resource,
+        text: Vec<u8>,
+    ) -> Result<(), &'static str> {
+        use crate::xfa::{DatasetsStated, with_datasets_packet};
+        if resource.datasets_stated != DatasetsStated::NoPacket {
+            let id = resource.datasets_stream;
+            let stream = replaced_stream(document, id, text);
+            self.put(id, stream);
+            return Ok(());
+        }
+        let root = document
+            .trailer()
+            .get("Root")
+            .and_then(Object::as_reference)
+            .ok_or("the document's catalog is no object of its own, so no update can change it")?;
+        let gone = "the document's interactive form dictionary does not read";
+        let mut catalog = self.current(root).ok_or(gone)?;
+        let (held_at, form) = self.held(catalog.get("AcroForm"));
+        let mut form = form.ok_or(gone)?;
+        let id = self.allocate();
+        match form.get("XFA").cloned() {
+            Some(Object::Reference(array)) => {
+                let Object::Array(packets) = self.current_object(array) else {
+                    return Err(gone);
+                };
+                self.put(array, with_datasets_packet(document, &packets, id)?);
+            }
+            Some(Object::Array(packets)) => {
+                form.insert(
+                    Name::new(&b"XFA"[..]),
+                    with_datasets_packet(document, &packets, id)?,
+                );
+                if let Some(held_at) = held_at {
+                    self.put(held_at, Object::Dictionary(form));
+                } else {
+                    catalog.insert(Name::new(&b"AcroForm"[..]), Object::Dictionary(form));
+                    self.put(root, Object::Dictionary(catalog));
+                }
+            }
+            _ => return Err(gone),
+        }
+        self.put(id, plain_stream(Dictionary::new(), text));
+        Ok(())
+    }
+
     /// Records the value a reference to `id` now leads to, replacing anything already recorded for
     /// it.
     ///
@@ -3245,6 +3305,11 @@ fn replaced_stream(document: &Document, id: ObjectId, data: Vec<u8>) -> Object {
         .map_or_default(|stream| stream.dict.clone());
     dict.remove("Filter");
     dict.remove("DecodeParms");
+    plain_stream(dict, data)
+}
+
+/// A stream of `data` as it stands, under `dict` with its `/Length`.
+fn plain_stream(mut dict: Dictionary, data: Vec<u8>) -> Object {
     dict.insert(
         Name::new(&b"Length"[..]),
         Object::Integer(i64::try_from(data.len()).unwrap_or(i64::MAX)),

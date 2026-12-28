@@ -211,6 +211,24 @@ impl LoadedFont {
         self.text_by(Answer::Stated, code, out) || self.text_by(Answer::StatedUnknown, code, out)
     }
 
+    /// The characters [`Self::text`] reads for `code` by counting on past the last code ISO 32000-2
+    /// §9.10.3 defines of a range of the `/ToUnicode` (ADR 10218), appended to `out`; `false` where what
+    /// it reads for the code is not that count.
+    ///
+    /// They are this reader's choice and none of [`Self::stated_text`]'s. An archive that writes them
+    /// names them as that (ADR 10626).
+    pub fn counted_text(&self, code: Code, out: &mut String) -> bool {
+        let start = out.len();
+        let mut read = String::new();
+        let counted = self.to_unicode.append_carried(code, out)
+            && self.text(code, &mut read)
+            && out.get(start..) == Some(read.as_str());
+        if !counted {
+            out.truncate(start);
+        }
+        counted
+    }
+
     /// Whether `text`, which the `/ToUnicode` gave for `code`, settles `answer`.
     ///
     /// A U+FFFD that the map has from one of Adobe's tables is no more the file's word than one the

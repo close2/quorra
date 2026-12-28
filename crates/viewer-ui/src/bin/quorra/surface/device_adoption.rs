@@ -67,7 +67,9 @@ impl App {
         }
         if grounds != self.function_refusals.as_slice() {
             for ground in grounds {
-                println!("note: a function shading was drawn on the processor's grid: {ground}");
+                viewer_host::tell!(
+                    "note: a function shading was drawn on the processor's grid: {ground}"
+                );
             }
             grounds.clone_into(&mut self.function_refusals);
             self.retitle();
@@ -167,21 +169,21 @@ impl App {
         );
         if on_the_processor != self.on_the_processor {
             if let Some(problem) = &landed.refused {
-                eprintln!("note: {}: {problem}", crate::title::NOT_DRAWN);
+                viewer_host::say!("note: {}: {problem}", crate::title::NOT_DRAWN);
             } else if let Some(problem) = &landed.fell_back {
                 // The adapter's words last, so that a refusal of several lines ends the sentence
                 // rather than splitting it (ADR 1962).
-                println!(
+                viewer_host::tell!(
                     "note: the page was drawn on the processor instead, because the graphics \
                      device {problem}"
                 );
             } else if let Some(chose) = &landed.chose {
-                println!(
+                viewer_host::tell!(
                     "note: the page was drawn on the processor, the faster of the two here: {}",
                     predicted(chose)
                 );
             } else if landed.finished_ahead {
-                println!("note: the page was drawn on the processor while it was read");
+                viewer_host::tell!("note: the page was drawn on the processor while it was read");
             }
             self.on_the_processor = on_the_processor;
             self.retitle();
@@ -282,7 +284,7 @@ impl App {
         // Loud rather than traced: nothing refused, so no other line will mention this at all,
         // and an error the device raised on its own is exactly the thing that goes unnoticed
         // until a window stops updating.
-        println!(
+        viewer_host::tell!(
             "note: the graphics device reported {} error(s) that no call returned; the frame was \
              presented anyway, so this is being carried on past deliberately",
             said.since
@@ -301,8 +303,8 @@ impl App {
             return;
         }
         self.frames.refused_swapchain = true;
-        eprintln!("{why}");
-        eprintln!(
+        viewer_host::say!("{why}");
+        viewer_host::say!(
             "This window cannot present again until it is restarted. --cpu opens no graphics \
              driver at all and draws every page on the processor."
         );

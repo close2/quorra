@@ -25,11 +25,10 @@ impl Host {
 
     /// `CLAUDE.md`'s *ask* level: holds the question and asks C++ for a window to put it in.
     ///
-    /// The two paragraphs are joined here because this bridge carries one string per dialogue and
-    /// the C++ side wraps it in one `QLabel`; `viewer-gtk` draws them as two labels, which is the
-    /// difference `viewer_host::Question` keeps them apart for.
+    /// The two paragraphs cross apart: the document's scroll past a height, and this program's own stand
+    /// under them with the buttons (ADR 10555).
     pub(super) fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
-        self.question = Some((about, format!("{}\n\n{}", words.reasons, words.choice)));
+        self.question = Some((about, words.clone()));
         self.update.question = true;
     }
 
@@ -58,11 +57,18 @@ impl Host {
         subject.title().to_owned()
     }
 
-    /// `CLAUDE.md`'s *ask* level: what the question says, worded by [`viewer_host`].
+    /// `CLAUDE.md`'s *ask* level: what the document wants, worded by [`viewer_host`].
     pub(crate) fn question_prompt(&self) -> String {
         self.question
             .as_ref()
-            .map_or_default(|(_, words)| words.clone())
+            .map_or_default(|(_, words)| words.reasons.clone())
+    }
+
+    /// What this reader set, and what the two answers do.
+    pub(crate) fn question_choice(&self) -> String {
+        self.question
+            .as_ref()
+            .map_or_default(|(_, words)| words.choice.clone())
     }
 
     /// What the person answered, carried out as every window carries it out (ADR 2105). Taking
@@ -85,7 +91,9 @@ impl Host {
     pub(crate) fn script_question_text(&self) -> String {
         self.script_question
             .as_ref()
-            .map_or_default(|(_, _, question)| viewer_host::script_asks::text(question).to_owned())
+            .map_or_default(|(_, _, question)| {
+                viewer_host::script_asks::text(question).into_owned()
+            })
     }
 
     /// The line under the text: an alert's icon as a word, or a response's label.

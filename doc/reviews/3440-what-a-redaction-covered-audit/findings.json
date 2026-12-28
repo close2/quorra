@@ -1,0 +1,156 @@
+[
+ {
+  "id": "3440-C01",
+  "kind": "words kept and unsaid, because only the whole marked stretch is looked for",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\"); ISO 32000-2 §12.5.6.23 (\"shall also be diligent in their consideration of all content that can exist in a PDF document\"); ADR 10679 decision 2.",
+  "summary": "`removed_runs` makes one run of all that was taken in a row on a line, and `holds` answers yes only where a text contains the whole run. A person who marks `SECRET.` with its full stop has the run `SECRET.`, and a bookmark `SECRET` does not contain it. Mark the heading `3.2 Contract with SECRET` and the bookmark `Contract with SECRET` gives no line. Marking a whole line is the usual way to redact, and bookmarks usually repeat a part of a heading. The patch builds two new things on the same question. In a stream it writes, `/Span << /ActualText (SECRET) >> DP` and `(SECRET) foo` go only where `words_hold` says yes, so beside a marked `The SECRET plan` they stay in that very stream, and `still_says` asks the same question and is silent. ADR 10679 decision 2 says they lose \"the strings that hold a removed word\", which the code does not do.",
+  "code": "crates/pdf-transform/src/redact/traces.rs:2393-2424 (`removed_runs`), 2432-2442 (`holds`), 2472-2477 (`words_hold`); crates/pdf-transform/src/redact/unread.rs:249-283.",
+  "source": "Tried to refute from ADR 3725: it decides \"the readback of each run of removed codes, one run per line\", searched \"as whole words\". It gives no reason for refusing a text that is a part of the run, and does not list the cost. The search among bookmarks is older than this patch; the two rules for the stream that is written are new. Mend: also say yes where the text, trimmed of punctuation, stands as whole words inside a run. To keep it quiet, ask that of a text with a letter in it and at least four letters or digits, and for left-over strings of a written stream ask nothing at all but that it shares such a word.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: the page shows `(Contract with SECRET.) Tj` under the region. Rows: an outline item titled `SECRET`, an outline item titled `Contract with SECRET`, `/Dests << /SECRET .. >>`, and in the content `/Span << /ActualText (SECRET) >> DP`. For the first three a line names the place; for the last the output does not hold SECRET.",
+  "fix_group": "G1 the search for the words: crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/unread.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10679, doc/adr/10682"
+ },
+ {
+  "id": "3440-C02",
+  "kind": "a drawing kept and no longer said",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\"); ADR 10538 (\"There is silence only where what was marked is nowhere in the written file\").",
+  "summary": "`is_table` is new. It drops the count of rectangles where every column of them meets every row in one. A bar code has one row, but the same code printed on two labels, one above the other, has two rows of the same columns: 12 bars make 24 places, 12 columns times 2 rows. So do bars each written as an upper and a lower piece. Every bar can be read back from the clips or picture places that stay, and the report says nothing. On the base the same page gave the line \"the places of 24 rectangles\". ADR 10636 argues that a drawing \"leaves some of them out, which is what draws it\". That is true of a drawing made of equal cells and false of bars, whose widths and gaps are the drawing.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:128-142 (`is_table`, `says_nothing`), 160-172 (`rectangles`).",
+  "source": "Tried to refute through `is_grid`: it asks that the places fill the box round them, which bars do not. `is_table` never asks about the gaps. Nor does `clip_filled` leave them out: each clip is filled from side to side. Such pages are rare; the finding is high because what was covered can be read back, no line says so, and this patch took the line away. Mend: ask that neighbouring columns touch, or that all gaps between them are alike, and the same of rows. The table of the test keeps its silence.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: the twelve clips of `a_drawing_made_of_rectangles_is_named`, once at y 15 with height 30 and once at y 55, all under REGION: one line with \"the places of 24 rectangles\". A second row with one-sample pictures instead of clips.",
+  "fix_group": "G2 lines that are true and few: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/proxies.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10636, doc/adr/10678"
+ },
+ {
+  "id": "3440-C03",
+  "kind": "an attachment that reads as text in another spelling is passed as searched",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"shall also be diligent in their consideration of all content that can exist in a PDF document\"); ADR 10682 decision 1.",
+  "summary": "`reads_as_text` answers yes for any data without control characters, and then the report is silent if the words are not found byte for byte. Many text formats spell words in another way: a mail message in base64 or quoted-printable, with whole documents inside it; RTF; HTML and XML with character references; JSON with `\\u00fc`; an EPS or SVG file with encoded data. A mail attached to a PDF portfolio is an ordinary case. The silence then says that the file was searched and holds nothing, which is what review 3428-C05 was about.",
+  "code": "crates/pdf-transform/src/redact/traces.rs:2446-2469 (`readings`), 2639-2663 (`searched`), 2689-2696 (`reads_as_text`).",
+  "source": "Tried to refute through `readings`: it knows five character encodings and no escapes. `referred` reads character references, but only for rich text values. Mend without a reader for each format: a text counts as searched only where it holds no sign of another spelling (a MIME header `Content-Transfer-Encoding`, `{\\rtf`, `%!PS`, `;base64,`, a character reference, a `\\u` escape); otherwise its name joins the line.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: beside the rows of `an_attachment_nothing_can_be_read_in_is_named`, `mail.eml` with `Content-Transfer-Encoding: base64` and the body `U0VDUkVU`, and `a.html` with `&#83;ECRET`: each is named as not searched. Plain text without the word still gives no line.",
+  "fix_group": "G1 the search for the words: crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/unread.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10679, doc/adr/10682"
+ },
+ {
+  "id": "3440-C04",
+  "kind": "work without a bound",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (\"Explicit memory and time budgets\"); principle 2.",
+  "summary": "`words_hold` builds five readings of a string and asks each about each run, and `holds` puts both text and run in small letters again every time. The patch asks this of every loose string, comment and property-list string of every content stream in the file (`searched`), and once more of each page it wrote, always with the runs of all pages (`look_outside`). 1 000 pages with 100 regions give up to 100 000 runs. With 50 such strings a page, which `/Lang` in marked content gives, that is 1 000 x 50 x 5 x 100 000 = 25 thousand million questions, each with two new strings: by arithmetic, not measured, of the order of an hour or more. Nothing counts this work and nothing stops it.",
+  "code": "crates/pdf-transform/src/redact/traces.rs:2432-2477, 2639-2663; crates/pdf-transform/src/redact.rs:5184-5232 (`look_outside`); crates/pdf-transform/src/redact/unread.rs:249-283.",
+  "source": "Tried to refute through the walk's bound: `MAX_WALKED` counts one page's walk and ends before the search. The product is older than the patch for bookmarks and structure elements; the content streams are new. Mend: one search object made once from all runs, small letters done once, that looks for all of them in one pass (a map from first word to runs is enough); each page it wrote is asked about its own runs only where that says the same.",
+  "failing_test": "A unit test in crates/pdf-transform/src/redact/traces.rs that counts how often a run is compared: 1 000 strings and 1 000 runs that share no word, fewer than 10 000 comparisons.",
+  "fix_group": "G1 the search for the words: crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/unread.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10679, doc/adr/10682"
+ },
+ {
+  "id": "3440-C05",
+  "kind": "work without a bound",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (\"Explicit memory and time budgets guard against decompression bombs\"); ADR 10539.",
+  "summary": "A cut picture is written with up to 2^20 samples, whatever its own size. The walk is charged for the picture as it was and for the block of samples under the region, and not for the grid that is written. A picture of one sample, placed 2 048 points a side so that it reaches the full 2^20, with a small region costs a few units of 268 million. Copies of one picture are held to 64, but different pictures are not counted. 10 000 pictures of one sample, a file of about 2 MB, ask for ten thousand million samples to be written and compressed; at 32 components of 16 bits the same file asks for 64 MB each. When all that is done, the read-back does charge the whole written grid, and from about 4 096 full-size grey pictures on it refuses the whole file and not the page.",
+  "code": "crates/pdf-transform/src/redact/images.rs:176-190 (`clears_here`); crates/pdf-transform/src/redact/split.rs:64-86 (`cut`), 187-213 (`split_for`); crates/pdf-transform/src/redact.rs:1503-1557 (`clear_images`); crates/pdf-transform/src/redact/inline.rs:115-135.",
+  "source": "Tried to refute through `MAX_WRITTEN` and `MAX_COPIES`: the first bounds one picture, the second the copies on one page. `MAX_WRITTEN` counts samples and not bytes. Mend: charge the bytes of the grid that is written, in `clears_here` and in `spliced_inline_image`, so that the page is refused by name before the work and by the same count that the read-back uses.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: a page of different pictures of one sample, each placed 2 048 points a side, as many as pass `MAX_WALKED` / 2^16, one region of 10 points: the page is refused by name (`redact/walked-content`) and no other page is. As a unit test: the charge of one cut picture is at least the bytes of its written grid.",
+  "fix_group": "G3 pictures, their cost and what they carry: crates/pdf-transform/src/redact.rs (clear_images, image_grid), crates/pdf-transform/src/redact/split.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10680, doc/adr/10683"
+ },
+ {
+  "id": "3440-C06",
+  "kind": "a picture is decoded again for each time it is drawn",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 2 and principle 3; ADR 10539.",
+  "summary": "`clear_image` now asks `is_plain` at every `Do` under a region, also where the placement was seen before and its clears are shared. For a picture without a codec that calls `image_stream`, which runs the whole filter chain. The memo behind it holds 4 MiB, so any larger picture is decoded anew each time: a grey page at 300 dpi has 8 MB. An ordinary scan is decoded once more in each walk and in the read-back. A page that draws one large, well compressed picture a thousand times in one place asks for a thousand decodes, and none is charged. ADR 10539 had one image read once. For a picture of more than 65 536 samples the answer is no without any data.",
+  "code": "crates/pdf-transform/src/redact/images.rs:58-66 (`clear_image`), 101-111 (`is_plain`); crates/pdf-syntax/src/document.rs:92 (`DECODED_BUDGET`).",
+  "source": "Tried to refute through the memo: it is there and is too small for the pictures that matter. The bound on samples is asked in `split::is_plain`, after the decode. Mend: ask the grid first, and keep the answer in `Read` beside the clears.",
+  "failing_test": "A test that reads `Document::decoded_streams` before and after a redaction of a page that draws a picture of 3000 by 3000 samples fifty times at one place: the number of misses does not grow with the number of `Do`.",
+  "fix_group": "G3 pictures, their cost and what they carry: crates/pdf-transform/src/redact.rs (clear_images, image_grid), crates/pdf-transform/src/redact/split.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10680, doc/adr/10683"
+ },
+ {
+  "id": "3440-C07",
+  "kind": "a change outside the region that no line tells",
+  "severity": "low",
+  "principle": "ISO 32000-2 §8.9.5.3 (\"an attempt to produce a smooth transition between adjacent sample values\"); principle 5: what the annotation did not identify is not its to change.",
+  "summary": "A picture with `/Interpolate true` is smoothed between its samples. Written with each sample as many, it is smoothed only between the small pieces. A gradient made of two by two samples behind a page, a known trick, turns into four flat fields on the whole page, also far from the mark. ADR 10680 writes that down as a cost. The person who redacts is not told: `is_spilled` is about samples lost.",
+  "code": "crates/pdf-transform/src/redact/split.rs:241-249 (`cut_samples`); crates/pdf-transform/src/redact.rs:618-628 (the line).",
+  "source": "Tried to refute from the clause: smoothing \"is only a hint, and a PDF processor may ignore it\". So the file stays right, which is why this is low. But this program does follow the hint when it draws, so its own page changes. Mend: one line where a picture with the entry was cut.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: a DeviceGray picture of 2 by 2 samples with `/Interpolate true` over the page, a small region: a line says that the picture is less smooth. The same without the entry gives none.",
+  "fix_group": "G3 pictures, their cost and what they carry: crates/pdf-transform/src/redact.rs (clear_images, image_grid), crates/pdf-transform/src/redact/split.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10680, doc/adr/10683"
+ },
+ {
+  "id": "3440-C08",
+  "kind": "words spelled as names, and in an inline picture's dictionary, unsaid",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\"); ISO 32000-2 §7.8.2.",
+  "summary": "`settle` passes over every name before `BMC`, `BDC`, `DP` and `MP`, so `/SECRET BMC` stays in a stream that was cut, and a resource called `/SECRET` stays in the resources and in its `Do`. `skip_image` steps over a whole inline picture, so `BI /W 1 .. /Note (SECRET) ID` is not read either; where the picture is cut, `build_inline_image` copies the entry. No line says any of this. The draft names the first two as a doubt.",
+  "code": "crates/pdf-transform/src/redact/unread.rs:158-159, 184-189; crates/pdf-transform/src/redact.rs:4576-4615 (`build_inline_image`).",
+  "source": "Tried to refute through `strings_hold`: it reads strings and the names of destinations, and no other name or key. Producers name tags and resources by kind and number, so it is rare. Mend: ask names with `words_hold` for the line alone, and leave them; drop from a cut inline picture what Table 91 does not list.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs, rows of `words_nothing_shows_go_too`: `/SECRET BMC EMC`, `/XObject << /SECRET 7 0 R >>` with `/SECRET Do` clear of the region, `BI /W 1 /H 1 /BPC 8 /CS /G /Note (SECRET) ID x EI`: each is gone or a line names page 1.",
+  "fix_group": "G1 the search for the words: crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/unread.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10679, doc/adr/10682"
+ },
+ {
+  "id": "3440-C09",
+  "kind": "what a glyph leads to is unsaid",
+  "severity": "low",
+  "principle": "ISO 32000-2 §8.10.4; §12.5.6.23; ADR 10678 decision 2.",
+  "summary": "A Type 3 glyph's description may draw a form with `/Ref`. The removal takes the code and does not rewrite the description, and the line on glyphs says that the drawing stays. It does not say that the form in it leads to a page of another file, which may be embedded here: `cut` lists the forms and pictures the page wrote again and those of annotations, and none that a glyph draws.",
+  "code": "crates/pdf-transform/src/redact/proxies.rs:47-64 (`cut`); crates/pdf-transform/src/redact/kept.rs:222-234 (`glyph_taken`).",
+  "source": "The other half of the draft's doubt 3 is refuted: `cell_draws` refuses the page for any form drawn by a tiling cell under a region (\"its cell draws a form\"), a nested cell included. The rest is a drawing no producer is known to make. Mend: add what the taken descriptions reach to `cut`.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: a Type 3 font whose glyph draws a form with `/Ref` to an embedded file, the glyph under the region: a line names the file.",
+  "fix_group": "G2 lines that are true and few: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/proxies.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10636, doc/adr/10678"
+ },
+ {
+  "id": "3440-C10",
+  "kind": "the other plates of a page are unsaid",
+  "severity": "low",
+  "principle": "ISO 32000-2 §14.11.4 (\"the separations for a page shall be described as separate page objects\"); ISO 32000-2 §12.5.6.23 (\"shall also be diligent in their consideration of all content that can exist in a PDF document\").",
+  "summary": "In a preseparated file one page of a document is several page objects, one for each ink, and `/SeparationInfo` names them all. A word printed in black and in a spot colour, marked on one plate, stays on the others. ADR 10678 says that the entry \"is not read here\"; the report does not.",
+  "code": "crates/pdf-transform/src/redact/proxies.rs:128-159 (`sources_of_the_page`).",
+  "source": "Tried to refute: the plates are pages that everybody sees, and a person who redacts the file pages through it. So it is low. Mend: a line that names the plates that have no mark.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: two pages with `/SeparationInfo << /Pages [3 0 R 9 0 R] /DeviceColorant /Black >>`, a region on the first: a line names page 2. With a region on both, none.",
+  "fix_group": "G2 lines that are true and few: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/proxies.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10636, doc/adr/10678"
+ },
+ {
+  "id": "3440-C11",
+  "kind": "one line for each page",
+  "severity": "low",
+  "principle": "ADR 10538 (\"What a redaction keeps is always named, once and in few words\").",
+  "summary": "`sources_of_the_page` is asked for each redacted page and says a whole sentence each time. A form filled from a template on 100 pages, or a captured site, gives 100 lines that differ in a number, before the lines that need an answer. ADR 10538 has what is true of many pages said once, and `kept::pages` writes `3 to 7` for that.",
+  "code": "crates/pdf-transform/src/redact/proxies.rs:128-159; crates/pdf-transform/src/redact.rs:597-601, 797.",
+  "source": "Tried to refute through a later join: `stays.extend(sources..)` takes them as they are.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: three redacted pages with one `/TemplateInstantiated /form`: one line that names pages 1 to 3.",
+  "fix_group": "G2 lines that are true and few: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/proxies.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10636, doc/adr/10678"
+ },
+ {
+  "id": "3440-C12",
+  "kind": "point data kept, unsaid",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.10.5 (\"extended data associated with points in the 2D space\"); §12.5.6.23; ADR 10683.",
+  "summary": "A viewport loses its `/PtData` where its box meets a region. A form loses it only where it is written again, which asks that one of its marks was cut. A form whose box meets the region, with the place under the region empty, keeps the values of the points there. The same patch cuts a stand-in by its box for the same reason.",
+  "code": "crates/pdf-transform/src/redact/frames.rs:218-228; crates/pdf-transform/src/redact.rs:347-348 (`STALE_FORM_ENTRIES`).",
+  "source": "Tried to refute: `is_proxy` asks for `/Ref` and `/OPI` alone. ADR 10683 decision 1 says \"A form that is cut\", so the code does what it says; decision 2 gives the reason why that is too little.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs, in `the_data_of_points_go`: the form with content `150 150 9 9 re f`: 40.125 is gone.",
+  "fix_group": "G3 pictures, their cost and what they carry: crates/pdf-transform/src/redact.rs (clear_images, image_grid), crates/pdf-transform/src/redact/split.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10680, doc/adr/10683"
+ },
+ {
+  "id": "3440-C13",
+  "kind": "data past the picture's end, unsaid",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\").",
+  "summary": "`image_grid` asks that there are enough samples and takes all the bytes there are. A picture whose `/Height` was lowered to crop it still has the rows below, and the cleared picture is written with them. The new cut drops them, so whether they stay depends on how large the samples are. An inline picture is the same.",
+  "code": "crates/pdf-transform/src/redact.rs:4044-4122 (`image_grid`); crates/pdf-transform/src/redact/inline.rs:91-125.",
+  "source": "Tried to refute: nobody sees those rows, so they were not under the mark, and a picture never marked keeps them too. That is why this is low. Mend: shorten the samples to rows times row bytes before they are cleared.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: a picture of 8 by 1 samples whose data are `LLLLRRRRSECRET`, partly under the region: the output does not hold SECRET.",
+  "fix_group": "G3 pictures, their cost and what they carry: crates/pdf-transform/src/redact.rs (clear_images, image_grid), crates/pdf-transform/src/redact/split.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10680, doc/adr/10683"
+ },
+ {
+  "id": "3440-C14",
+  "kind": "rules that no test would miss",
+  "severity": "low",
+  "principle": "A test must fail with its rule taken out.",
+  "summary": "Read, not run. (a) No test reaches the line for a picture that lost more than was marked: neither a JPEG 2000 picture nor one past 2^20 samples. (b) The row of two placements in `a_large_sample_is_cut_and_not_lost` asserts that one picture was cleared; pictures are counted by their object, so it is 1 whether or not there are two copies, and whatever is in them. (c) Nothing asks that a read-back finding a stand-in refuses the file (ADR 10678 decision 4). (d) A string before a word that is no operator is tested only with no words removed; the half that removes it has no test. (e) Cutting is tested at 1, 8 and 16 bits, and not at 2 and 4, nor with a `/Mask` picture on a grid of its own.",
+  "code": "crates/pdf-transform/tests/redaction_says_what_stays.rs (`a_large_sample_is_cut_and_not_lost`, `words_nothing_shows_go_too`); crates/pdf-transform/src/redact/split.rs:266-280; crates/pdf-transform/src/redact/unread.rs:310-343.",
+  "source": "Each was looked for by word in the redaction tests. The two older tests of tiling cells were judged as well: they are stricter now, since every written sample is asked by its place, those the region only touches must be gone, and no piece may be wider than two points.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: (a) a signed or 24-bit JPXDecode picture of one sample over the page: the line; (b) read both pictures and ask (15, 15) and (150, 150) of each; (d) `(SECRET) foo` beside the marked word: gone; (e) rows of 2 and 4 bits, and a picture of 1 sample with a `/Mask` of 2 by 2.",
+  "fix_group": "G4 tests: crates/pdf-transform/tests/redaction_says_what_stays.rs, crates/pdf-transform/src/redact/split.rs (its tests)"
+ }
+]

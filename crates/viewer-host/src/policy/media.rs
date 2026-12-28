@@ -37,6 +37,8 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use pdf_model::quoting;
+
 use super::{PortalError, resolve_import};
 
 mod calls;
@@ -151,21 +153,11 @@ pub enum Handed {
 }
 
 impl Handed {
-    /// What is handed over, in a phrase for a sentence: every string the document chose escaped
-    /// and bounded (ADR 10413), and a name in quotation marks.
+    /// What is handed over, in a phrase for a sentence: every string the document chose as a note says it
+    /// (ADRs 10413, 10704).
     #[must_use]
     pub fn describe(&self) -> String {
-        match self {
-            Self::File { name, path } => format!(
-                "the file \"{}\" ({})",
-                super::said(name),
-                super::said(&path.display().to_string())
-            ),
-            Self::Url(url) => super::said(url),
-            Self::Written { .. } | Self::Here { .. } => {
-                self.described(|name| format!("\"{}\"", super::said(name)))
-            }
-        }
+        self.described(super::quoted)
     }
 
     /// [`Self::describe`] with every string the document chose written by `shown`.
@@ -255,8 +247,8 @@ pub fn handing(
             Err(refusal) => {
                 return Handing::Refuse(declined(
                     document,
-                    &super::said(&name),
-                    &super::said(&refusal.to_string()),
+                    &super::quoted(&name),
+                    &refusal.to_string(),
                 ));
             }
         },
@@ -266,7 +258,7 @@ pub fn handing(
             {
                 return Handing::Refuse(declined(
                     document,
-                    &super::said(&url),
+                    &super::quoted(&url),
                     &format!(
                         "it names no scheme this reader hands a player ({}), and a document does \
                          not get to choose which of this machine's handlers runs",
@@ -437,12 +429,14 @@ fn leveled(
 /// The sentence a window says where a sound is not played here.
 #[must_use]
 pub fn not_played(document: &str, what: &str, why: &str) -> String {
+    let document = quoting::quoted(document);
     format!("{document} plays a sound — {what} (ISO 32000-2 §13.3); not played: {why}")
 }
 
 /// The sentence a window says where a clip is not handed over.
 #[must_use]
 pub fn declined(document: &str, what: &str, why: &str) -> String {
+    let document = quoting::quoted(document);
     format!(
         "{document} hands a media clip to this machine's player — {what} (ISO 32000-2 §13.2.4.2, \
          §13.3, §13.4); declined: {why}"
@@ -461,9 +455,9 @@ pub fn asked_to_play(
     opener: &str,
 ) -> crate::restriction::Question {
     let kind = content_type.map_or_else(String::new, |kind| {
-        format!(" ({})", super::shown_in_a_question(kind))
+        format!(" ({})", super::named_in_a_question(kind))
     });
-    let document = super::shown_in_a_question(document);
+    let document = super::named_in_a_question(document);
     let what = handed.described(super::shown_in_a_question);
     let how = match handed {
         Handed::Written { .. } => {
@@ -507,11 +501,15 @@ pub fn asked_to_play(
             };
         }
     };
+    let reasons = format!(
+        "{document} asks to play a media clip{kind}: {what}. This reader plays no audio or video \
+         itself (ISO 32000-2 §13.2.4.2, §13.3, §13.4). {how}"
+    );
     crate::restriction::Question {
-        reasons: format!(
-            "{document} asks to play a media clip{kind}: {what}. This reader plays no audio or video \
-             itself (ISO 32000-2 §13.2.4.2, §13.3, §13.4). {how}"
-        ),
+        reasons: match handed {
+            Handed::Url(url) => super::under_its_host(url, &reasons),
+            _ => reasons,
+        },
         choice: format!(
             "You have set this reader to ask before handing a media file to a player \
              ({MEDIA_FILES}{}). \"{}\" hands this one over and leaves the level where it is; \"{}\" \
@@ -670,7 +668,7 @@ impl Portal {
                     Some(told) => told.finished(failure),
                     None => {
                         if let Some(failure) = failure {
-                            eprintln!("note: {failure}");
+                            crate::say!("note: {failure}");
                         }
                     }
                 }
@@ -800,8 +798,9 @@ pub fn hand_media(
         }
     }
     let mut said = format!(
-        "{document}: the media clip {} was handed to {}, which starts this machine's player \
+        "{}: the media clip {} was handed to {}, which starts this machine's player \
          (ISO 32000-2 §13.2.4.2)",
+        quoting::quoted(document),
         handed.describe(),
         opener.name()
     );
@@ -818,7 +817,8 @@ pub fn hand_media(
 #[must_use]
 pub fn not_opened(opener: &str, handled: &str, why: &str) -> String {
     // `handled` is a URI or a path the document chose, and `why` another program's words.
-    let (handled, why) = (super::said(handled), super::said(why));
+    let handled = super::quoted(handled);
+    let why = crate::untrusted::said(why, crate::untrusted::SENTENCE_BYTES);
     format!("{handled} was handed to {opener}, which did not open it: {why}")
 }
 

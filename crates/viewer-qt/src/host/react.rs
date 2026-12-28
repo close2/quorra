@@ -288,7 +288,11 @@ impl Host {
             Answer::Popups(windows) => windows,
             _ => Vec::new(),
         };
-        if popups != self.popups_shown || sitting != self.popups_in {
+        let typed = self.note_typed.is_some_and(|note| !self.waits(note));
+        if typed {
+            self.note_typed = None;
+        }
+        if typed || popups != self.popups_shown || sitting != self.popups_in {
             self.popups_in = sitting;
             self.update.popups = true;
             if !popups.is_empty() || !self.popups_shown.is_empty() {

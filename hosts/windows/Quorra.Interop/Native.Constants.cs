@@ -332,6 +332,7 @@ internal static partial class Native
     internal const uint QUORRA_DUPLEX_SIMPLEX = 0;
     internal const uint QUORRA_DUPLEX_FLIP_SHORT_EDGE = 1;
     internal const uint QUORRA_DUPLEX_FLIP_LONG_EDGE = 2;
+    internal const uint QUORRA_DUPLEX_INHERIT = 3;
 
     internal const uint QUORRA_SHORTFALL_EMPTY_MAPPING = 0;
     internal const uint QUORRA_SHORTFALL_INCOMPLETE_TO_UNICODE = 1;
@@ -410,6 +411,7 @@ internal static partial class Native
     internal const uint QUORRA_STRUCTURE_CUT_TABLE_ROWS = 64;
     internal const uint QUORRA_STRUCTURE_CUT_FIELD_TEXT = 128;
     internal const uint QUORRA_STRUCTURE_CUT_CELL_HEADERS = 256;
+    internal const uint QUORRA_STRUCTURE_CUT_STATED_TEXT = 512;
 
     internal const int QUORRA_DRAWN_NONE = 0;
     internal const int QUORRA_DRAWN_PAGE_CONTENT = 1;
@@ -556,6 +558,7 @@ internal static partial class Native
     internal const uint QUORRA_PRINT_HELD_CHOICE = 2;
     internal const uint QUORRA_PRINT_HELD_DECLINED = 3;
     internal const uint QUORRA_PRINT_HELD_TITLE = 4;
+    internal const uint QUORRA_PRINT_HELD_EACH = 5;
     internal const uint QUORRA_QUESTION_LABEL_TITLE = 0;
     internal const uint QUORRA_QUESTION_LABEL_GO_AHEAD = 1;
     internal const uint QUORRA_QUESTION_LABEL_DO_NOT = 2;

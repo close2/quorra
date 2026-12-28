@@ -7,10 +7,10 @@
 //! cover at the other: written one way, it either leaves "traces of the specified content" at the
 //! first placement or removes content the annotation did not identify at the second.
 //!
-//! So each placement is given the stream it asks for. The first walk of a page records, for every
+//! So each placement is given the stream it asks for. A walk of the page records, for every
 //! placement of every form that is an object, the edited stream it asked for or that it asked for
-//! nothing; a form whose placements disagree is **split** ([`split`]), and a second walk writes
-//! each placement's own. A placement the region missed keeps drawing the producer's form under the
+//! nothing; a form whose placements disagree is **split** ([`split`]), and the next walk writes
+//! each placement's own ([`super::placements`]). A placement the region missed keeps drawing the producer's form under the
 //! producer's name. An edited placement draws a **copy** — a form with the producer's dictionary
 //! and the placement's own edited stream — named by a fresh resource entry its enclosing stream's
 //! resources gain, and its `Do`'s operand is rewritten to that name; two placements asking for the
@@ -26,13 +26,14 @@
 //! draws a hundred times is copied only as often as the region cuts it differently, and a page
 //! asking for more is refused by name rather than grown without bound (principle 3).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use pdf_syntax::object::{Name, ObjectId};
+use pdf_syntax::object::{Dictionary, Name, ObjectId};
 
-use super::{Entered, FormEdit, Walk};
+use super::{AddedForms, AddedImages, AddedMasks, Entered, FormEdit, Overrides, Walk};
 
-/// The most copies of forms one page's redaction writes before the page is refused.
+/// The most copies of forms one page's redaction writes before the page is refused, and as many of
+/// images and of shadings.
 ///
 /// Each copy is a whole content stream, so the bound is on the output's growth: a form placed on
 /// a lattice that the region cuts at every placement differently would otherwise write one stream
@@ -50,64 +51,99 @@ pub(super) enum Slot {
     Copy(usize),
 }
 
-/// Which forms the first walk found drawn more than once and met differently, and how each of
-/// their placements is written — an empty map where every form's placements agree.
+/// What one placement asked of a form: the edited stream, and what its names stand for. Two of one
+/// stream are not one edit where a name in it stands for two things.
+#[derive(Clone, PartialEq)]
+pub(super) struct Asked {
+    content: Vec<u8>,
+    states: Vec<(Vec<u8>, Dictionary)>,
+    forms: AddedForms,
+    images: AddedImages,
+    overrides: Overrides,
+    masks: AddedMasks,
+}
+
+impl Asked {
+    /// What `edit` asks.
+    pub(super) fn of(edit: &FormEdit) -> Self {
+        Self {
+            content: edit.content.clone(),
+            states: edit.states.clone(),
+            forms: edit.forms.clone(),
+            images: edit.images.clone(),
+            overrides: edit.overrides.clone(),
+            masks: edit.masks.clone(),
+        }
+    }
+}
+
+/// How a placement is written that asked for the `index`th of its object's distinct edits, in the
+/// order first asked, or for none. The first takes the object's own place where no placement was
+/// missed, so that the producer's is not left in the file behind the copies.
+pub(super) fn slot(index: Option<usize>, missed: bool) -> Slot {
+    match index {
+        Some(index) if missed || index > 0 => Slot::Copy(index),
+        _ => Slot::Original,
+    }
+}
+
+/// Holds one page's copies of `what` to [`MAX_COPIES`].
+///
+/// # Errors
+///
+/// The refusal by name past it.
+pub(super) fn within_bound(copies: usize, what: &str) -> Result<(), String> {
+    if copies <= MAX_COPIES {
+        return Ok(());
+    }
+    Err(format!(
+        "§8.10.1: the region meets the placements of this page's {what} in more different ways than \
+         this build's bound of {MAX_COPIES} copies; the page is refused rather than grown without \
+         bound"
+    ))
+}
+
+/// Which forms a walk found drawn more than once and met differently, and how each of their
+/// placements is written — an empty map where every form's placements agree. A form in `unread` is
+/// drawn by a stream no walk enters as well, which is a placement the region missed.
 ///
 /// # Errors
 ///
 /// A refusal by name where the copies would pass [`MAX_COPIES`].
-pub(super) fn split(
-    outcomes: &[(ObjectId, Option<Vec<u8>>)],
+pub(super) fn split<T: PartialEq>(
+    outcomes: &[(ObjectId, Option<T>)],
+    unread: &HashSet<ObjectId>,
 ) -> Result<HashMap<ObjectId, Vec<Slot>>, String> {
-    let mut by_form: HashMap<ObjectId, Vec<Option<&[u8]>>> = HashMap::new();
+    let mut by_form: HashMap<ObjectId, Vec<Option<&T>>> = HashMap::new();
     for (id, outcome) in outcomes {
-        by_form.entry(*id).or_default().push(outcome.as_deref());
+        by_form.entry(*id).or_default().push(outcome.as_ref());
     }
     let mut out = HashMap::new();
     let mut copies = 0usize;
     for (id, placements) in by_form {
-        let mut distinct: Vec<Option<&[u8]>> = Vec::new();
-        for placement in &placements {
-            if !distinct.contains(placement) {
-                distinct.push(*placement);
+        let missed = unread.contains(&id) || placements.iter().any(Option::is_none);
+        // The edits in the order first asked for.
+        let mut edits: Vec<&T> = Vec::new();
+        let mut indices: Vec<Option<usize>> = Vec::with_capacity(placements.len());
+        for placement in placements {
+            let Some(edit) = placement else {
+                indices.push(None);
+                continue;
+            };
+            let known = edits.iter().position(|known| *known == edit);
+            if known.is_none() {
+                edits.push(edit);
+                let named = edits.len().saturating_sub(usize::from(!missed));
+                within_bound(copies.saturating_add(named), "forms")?;
             }
+            indices.push(known.or(edits.len().checked_sub(1)));
         }
-        if distinct.len() < 2 {
+        if edits.is_empty() || (edits.len() < 2 && !missed) {
             continue;
         }
-        let missed = distinct.contains(&None);
-        // The edits in the order first asked for; where no placement was missed, the first of
-        // them takes the form's own place and the rest are copies.
-        let edits: Vec<&[u8]> = distinct.iter().filter_map(|edit| *edit).collect();
-        let slots: Vec<Slot> = placements
-            .iter()
-            .map(|placement| match placement {
-                None => Slot::Original,
-                Some(edit) => {
-                    let index = edits.iter().position(|known| known == edit).unwrap_or(0);
-                    if missed {
-                        Slot::Copy(index)
-                    } else if index == 0 {
-                        Slot::Original
-                    } else {
-                        Slot::Copy(index)
-                    }
-                }
-            })
-            .collect();
-        copies = copies.saturating_add(if missed {
-            edits.len()
-        } else {
-            edits.len().saturating_sub(1)
-        });
-        out.insert(id, slots);
-    }
-    if copies > MAX_COPIES {
-        return Err(format!(
-            "§8.10.1: the region meets the placements of this page's forms in {copies} different \
-             ways, and writing each its own copy passes this build's bound of {MAX_COPIES}; the \
-             page is refused rather than grown without bound"
-        ));
+        copies = copies.saturating_add(edits.len());
+        let slots = indices.into_iter().map(|index| slot(index, missed));
+        out.insert(id, slots.collect());
     }
     Ok(out)
 }
@@ -121,49 +157,37 @@ impl Walk<'_> {
         id: ObjectId,
         edit: Option<FormEdit>,
         (entered, reached_from): (Entered, usize),
-    ) -> Result<(), String> {
+    ) {
         let reached = self.placements.entry(id).or_insert(0);
         let at = *reached;
         *reached = reached.saturating_add(1);
-        let slot = self.split.get(&id).and_then(|slots| slots.get(at)).copied();
-        let inconsistent = || {
-            format!(
-                "§8.10.1: the second walk of the page met form object {} where the first did not; \
-                 the page is refused rather than written from two readings",
-                id.number
-            )
+        let slots = self.plan.forms.get(&id);
+        let slot = slots.and_then(|slots| slots.get(at)).copied();
+        // Where the plan is not this walk's own, its notes give another and the page is walked
+        // again, so a placement that does not fit it is written any way at all.
+        let (Some(slot), Some(mut edit)) = (slot, edit) else {
+            return;
         };
-        match (slot, edit) {
-            (Some(Slot::Original), None) => Ok(()),
-            (Some(Slot::Original), Some(edit)) => self.record_form_edit(edit, reached_from),
-            (Some(Slot::Copy(copy)), Some(mut edit)) => {
-                edit.private = true;
-                edit.placement_copy = true;
-                let index = if let Some(index) = self.copies.get(&(id, copy)).copied() {
-                    if self
-                        .form_edits
-                        .get(index)
-                        .is_none_or(|earlier| earlier.content != edit.content)
-                    {
-                        return Err(inconsistent());
-                    }
-                    index
-                } else {
-                    self.form_edits.push(edit);
-                    let index = self.form_edits.len().saturating_sub(1);
-                    self.copies.insert((id, copy), index);
-                    index
-                };
-                self.name_copy(entered, index);
-                // The sequences this placement's walk reached are in the copy's stream.
-                for reached in self.reached.iter_mut().skip(reached_from) {
-                    if reached.stream == Some(id) && reached.copy.is_none() {
-                        reached.copy = Some(index);
-                    }
-                }
-                Ok(())
+        let Slot::Copy(copy) = slot else {
+            self.record_form_edit(edit, reached_from);
+            return;
+        };
+        edit.private = true;
+        edit.placement_copy = true;
+        let index = if let Some(index) = self.copies.get(&(id, copy)).copied() {
+            index
+        } else {
+            self.form_edits.push(edit);
+            let index = self.form_edits.len().saturating_sub(1);
+            self.copies.insert((id, copy), index);
+            index
+        };
+        self.name_copy(entered, index);
+        // The sequences this placement's walk reached are in the copy's stream.
+        for reached in self.reached.iter_mut().skip(reached_from) {
+            if reached.stream == Some(id) && reached.copy.is_none() {
+                reached.copy = Some(index);
             }
-            _ => Err(inconsistent()),
         }
     }
 
@@ -241,7 +265,11 @@ mod tests {
     fn agreeing_placements_are_not_split() {
         let edit = Some(b"a".to_vec());
         let outcomes = vec![(form(5), edit.clone()), (form(5), edit), (form(6), None)];
-        assert!(split(&outcomes).expect("within the bound").is_empty());
+        assert!(
+            split(&outcomes, &HashSet::new())
+                .expect("within the bound")
+                .is_empty()
+        );
     }
 
     /// A placement the region missed keeps the form's own place, so every edited placement is a
@@ -253,7 +281,7 @@ mod tests {
             (form(5), None),
             (form(5), Some(b"a".to_vec())),
         ];
-        let slots = split(&outcomes).expect("within the bound");
+        let slots = split(&outcomes, &HashSet::new()).expect("within the bound");
         assert_eq!(
             slots.get(&form(5)).map(Vec::as_slice),
             Some([Slot::Copy(0), Slot::Original, Slot::Copy(0)].as_slice())
@@ -267,7 +295,7 @@ mod tests {
             (form(5), Some(b"a".to_vec())),
             (form(5), Some(b"b".to_vec())),
         ];
-        let slots = split(&outcomes).expect("within the bound");
+        let slots = split(&outcomes, &HashSet::new()).expect("within the bound");
         assert_eq!(
             slots.get(&form(5)).map(Vec::as_slice),
             Some([Slot::Original, Slot::Copy(1)].as_slice())
@@ -281,7 +309,7 @@ mod tests {
             .map(|index| (form(5), Some(index.to_le_bytes().to_vec())))
             .chain(std::iter::once((form(5), None)))
             .collect();
-        let refusal = split(&outcomes).expect_err("over the bound");
+        let refusal = split(&outcomes, &HashSet::new()).expect_err("over the bound");
         assert!(refusal.contains("bound"), "{refusal}");
     }
 }

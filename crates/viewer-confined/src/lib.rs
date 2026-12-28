@@ -107,12 +107,15 @@
 // Landlock through safe wrappers, and everything else in this crate is bytes and pipes.
 
 mod answering;
+mod asked;
 mod memory;
 mod notice;
 mod printing;
 mod protocol;
 mod relay;
 mod resume;
+mod saves_named;
+mod script_level;
 mod window_runners;
 mod worker;
 
@@ -157,6 +160,15 @@ pub mod wire {
     use viewer_core::{Command, Event, Query};
 
     use crate::{Crossing, ProtocolError, Reply, Uncodable, protocol};
+
+    /// Decodes how long a page is to be read on, which the worker reads from its host.
+    ///
+    /// # Errors
+    ///
+    /// [`ProtocolError`] where the bytes are not one of the two.
+    pub fn read_on(bytes: &[u8]) -> Result<bool, ProtocolError> {
+        protocol::decode_read_on(bytes)
+    }
 
     /// A question read from the wire, holding whatever its answer needs to outlive the message.
     ///
@@ -979,6 +991,13 @@ pub struct Confined {
     memory: Memory,
     /// Whether this worker has been sent a document, so that another is another's pages.
     opened: bool,
+    /// What [`Self::is_reading`] answers.
+    reading: bool,
+    /// What the person asked for that has an effect outside the window, which the worker's events
+    /// are held against (ADR 10442).
+    asked: asked::Asked,
+    /// What the saves this worker hands over are called here.
+    saves: saves_named::SavesNamed,
 }
 
 impl Confined {
@@ -1026,6 +1045,9 @@ impl Confined {
             progress: None,
             memory: Memory::default(),
             opened: false,
+            reading: false,
+            asked: asked::Asked::default(),
+            saves: saves_named::SavesNamed::default(),
         })
     }
 
@@ -1091,7 +1113,6 @@ impl Confined {
     /// What is noted of `command` on this side before it is sent.
     fn told(&mut self, command: &Command) {
         self.held.told(command);
-        self.scripts.told(command);
         if matches!(command, Command::Open { .. }) && std::mem::replace(&mut self.opened, true) {
             self.memory.another_document();
         }
@@ -1139,23 +1160,144 @@ impl Confined {
     /// The render round trip happens on the other side, so a command that changes the page comes
     /// back with the page already drawn: [`Query::Frame`] has the pixels.
     ///
+    /// **An event that acts outside the window is here only where `command` asked for it**, and once:
+    /// text for the clipboard, a saved or extracted file, the grant of a conversion or of a print. One
+    /// that nobody asked for is taken out, and an [`Event::Reported`] at the end says so (ADR 10442).
+    ///
     /// # Errors
     ///
     /// See [`ConfinedError`]. [`ConfinedError::Uncarried`] for
     /// [`viewer_core::Command::RenderReady`], which the confined process answers itself.
     pub fn handle(&mut self, command: &Command) -> Result<Vec<Event>, ConfinedError> {
-        let payload = protocol::encode_command(command)?;
+        self.carry_out(command, Page::Whole)
+    }
+
+    /// [`Self::handle`] without waiting for a page the command brings onto the screen (ADR 10620):
+    /// where [`Self::is_reading`] answers true afterwards, the page is still being read, everything
+    /// else this viewer is asked is answered meanwhile, and [`Self::read_on`] brings it.
+    ///
+    /// A second command that takes the view elsewhere lets the page go: the worker stops reading it and
+    /// nothing of it arrives. Two commands do wait: an open for page one, and a scroll or a zoom for a
+    /// page whose own contents say where the view stands on it.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::handle`].
+    pub fn handle_beside(&mut self, command: &Command) -> Result<Vec<Event>, ConfinedError> {
+        self.carry_out(command, Page::Beside)
+    }
+
+    /// Whether the worker said with its last answer to a command that a page of the screen is still
+    /// being read.
+    ///
+    /// The worker's word, which a document may have subverted (ADR 10442): a host that goes on asking
+    /// while it says so asks for the person's sake, never without taking what they do between.
+    #[must_use]
+    pub const fn is_reading(&self) -> bool {
+        self.reading
+    }
+
+    /// Gives the worker a few milliseconds to end the page it is reading, and returns what that caused:
+    /// the page, drawn, where [`Self::is_reading`] answers false afterwards. Nothing is asked where
+    /// nothing is being read.
+    ///
+    /// A host calls it again and again while nobody asks for anything else.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::handle`].
+    pub fn read_on(&mut self) -> Result<Vec<Event>, ConfinedError> {
+        self.go_on(false)
+    }
+
+    /// [`Self::read_on`] for as long as the page takes, for a host with nobody at it.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::handle`].
+    pub fn read_to_the_end(&mut self) -> Result<Vec<Event>, ConfinedError> {
+        self.go_on(true)
+    }
+
+    /// One [`protocol::FRAME_READ_ON`], where a page is being read.
+    fn go_on(&mut self, to_its_end: bool) -> Result<Vec<Event>, ConfinedError> {
+        if !self.reading {
+            return Ok(Vec::new());
+        }
+        let payload = protocol::encode_read_on(to_its_end);
+        let (kind, payload) = self.exchange(protocol::FRAME_READ_ON, &payload, None)?;
+        let page = if to_its_end {
+            Page::Whole
+        } else {
+            Page::Beside
+        };
+        let events = self.events(page, kind, &payload)?;
+        self.scripts.heard(&events);
+        let mut events = self.asked.admit_unprompted(events);
+        self.saves.arrived(&mut events);
+        Ok(events)
+    }
+
+    /// Sends `command`, with a page it brings on the screen answered as `page` says, and reads what it
+    /// caused.
+    fn carry_out(&mut self, command: &Command, page: Page) -> Result<Vec<Event>, ConfinedError> {
+        let payload = self.encoded(command)?;
         self.told(command);
+        self.scripts.told(command);
         let (kind, payload) = self.exchange(
-            protocol::FRAME_COMMAND,
+            page.frame(),
             &payload,
             protocol::command_descriptor(command),
         )?;
-        match kind {
-            protocol::FRAME_EVENTS => protocol::decode_events(&payload).map_err(Into::into),
-            protocol::FRAME_REFUSAL => Err(refusal(&payload)),
-            _ => Err(ConfinedError::UnrecognisedFrame),
+        self.caused(command, page, kind, &payload)
+    }
+
+    /// The events of an answer to a command or to [`Self::read_on`], and whether a page is still being
+    /// read behind it, which only an answer that did not wait for one may say.
+    fn events(
+        &mut self,
+        page: Page,
+        kind: u8,
+        payload: &[u8],
+    ) -> Result<Vec<Event>, ConfinedError> {
+        let was_reading = self.reading;
+        self.reading = match (kind, page) {
+            (protocol::FRAME_EVENTS, _) => false,
+            (protocol::FRAME_EVENTS_READING, Page::Beside) => true,
+            // A refused message changed nothing of what the worker reads.
+            (protocol::FRAME_REFUSAL, _) => return Err(refusal(payload)),
+            _ => return Err(ConfinedError::UnrecognisedFrame),
+        };
+        // Where nothing was being read, the answer's arrival has cleared it already.
+        if was_reading && !self.reading {
+            self.memory.answered();
         }
+        Ok(protocol::decode_events(payload)?)
+    }
+
+    /// `command` as it goes down the wire: a save is named there by the worker's own number for it.
+    fn encoded(&self, command: &Command) -> Result<Vec<u8>, Uncarried> {
+        protocol::encode_command(
+            self.saves
+                .as_the_worker_says(command)
+                .as_ref()
+                .unwrap_or(command),
+        )
+    }
+
+    /// The events of a frame that answers `command`, as far as `command` asked for them.
+    fn caused(
+        &mut self,
+        command: &Command,
+        page: Page,
+        kind: u8,
+        payload: &[u8],
+    ) -> Result<Vec<Event>, ConfinedError> {
+        let events = self.events(page, kind, payload)?;
+        self.scripts.heard(&events);
+        let mut events = self.asked.admit(command, events);
+        self.saves.arrived(&mut events);
+        Ok(events)
     }
 
     /// Performs `commands` in the confined process, in order, and returns everything they caused:
@@ -1181,6 +1323,24 @@ impl Confined {
     ///
     /// See [`Self::handle`]. A command that cannot be encoded is refused before any is sent.
     pub fn handle_all(&mut self, commands: &[Command]) -> Result<Vec<Event>, ConfinedError> {
+        self.carry_out_all(commands, Page::Whole)
+    }
+
+    /// [`Self::handle_all`], each command as [`Self::handle_beside`] performs it.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::handle_all`].
+    pub fn handle_all_beside(&mut self, commands: &[Command]) -> Result<Vec<Event>, ConfinedError> {
+        self.carry_out_all(commands, Page::Beside)
+    }
+
+    /// [`Self::handle_all`], with a page the commands bring on the screen answered as `page` says.
+    fn carry_out_all(
+        &mut self,
+        commands: &[Command],
+        page: Page,
+    ) -> Result<Vec<Event>, ConfinedError> {
         // **At once even where a script may call this window** (ADR 5486): a relay's call is
         // answered on the socket the commands went down, behind the commands already sent, and
         // the worker's link holds those for its reader while the relay reads its answer. **One at
@@ -1188,30 +1348,25 @@ impl Confined {
         // the level last told, and a call from a command before the change would be answered by
         // the level after it.
         if commands.iter().any(sets_the_level) {
-            return self.handle_each(commands);
+            return self.handle_each(commands, page);
         }
         let encoded = commands
             .iter()
-            .map(protocol::encode_command)
+            .map(|command| self.encoded(command))
             .collect::<Result<Vec<_>, _>>()?;
         for (command, payload) in commands.iter().zip(&encoded) {
             self.told(command);
-            self.host.send(
-                protocol::FRAME_COMMAND,
-                payload,
-                protocol::command_descriptor(command),
-            )?;
+            self.host
+                .send(page.frame(), payload, protocol::command_descriptor(command))?;
         }
         let mut events = Vec::new();
         let mut first_error = None;
-        for _ in commands {
+        for command in commands {
+            // Now and not as it was sent: the calls read up to its answer are its own, and the events of
+            // the commands before it have been heard.
+            self.scripts.told(command);
             let (kind, payload) = self.receive()?;
-            let answered = match kind {
-                protocol::FRAME_EVENTS => protocol::decode_events(&payload).map_err(Into::into),
-                protocol::FRAME_REFUSAL => Err(refusal(&payload)),
-                _ => Err(ConfinedError::UnrecognisedFrame),
-            };
-            match answered {
+            match self.caused(command, page, kind, &payload) {
                 Ok(caused) => events.extend(caused),
                 Err(error) => {
                     first_error.get_or_insert(error);
@@ -1223,11 +1378,15 @@ impl Confined {
 
     /// [`Self::handle`] for each of `commands` in turn, with [`Self::handle_all`]'s answer: every
     /// command performed, the events they caused, and the first refusal the error.
-    fn handle_each(&mut self, commands: &[Command]) -> Result<Vec<Event>, ConfinedError> {
+    fn handle_each(
+        &mut self,
+        commands: &[Command],
+        page: Page,
+    ) -> Result<Vec<Event>, ConfinedError> {
         let mut events = Vec::new();
         let mut first_error = None;
         for command in commands {
-            match self.handle(command) {
+            match self.carry_out(command, page) {
                 Ok(caused) => events.extend(caused),
                 Err(error) => {
                     first_error.get_or_insert(error);
@@ -1263,7 +1422,10 @@ impl Confined {
         loop {
             let (kind, payload) = self.host.receive()?;
             if kind != protocol::FRAME_SCRIPT {
-                self.memory.answered();
+                // While a page is being read the worker may yet end of it, whatever it answers.
+                if !self.reading && kind != protocol::FRAME_EVENTS_READING {
+                    self.memory.answered();
+                }
                 return Ok((kind, payload));
             }
             let mut form = window_runners::AskedForm::over(&mut self.host);
@@ -1334,7 +1496,12 @@ impl Confined {
     pub fn anticipate(&mut self) -> Result<Vec<Event>, ConfinedError> {
         let (kind, payload) = self.exchange(protocol::FRAME_ANTICIPATE, &[], None)?;
         match kind {
-            protocol::FRAME_EVENTS => Ok(protocol::decode_events(&payload)?),
+            protocol::FRAME_EVENTS => {
+                let events = protocol::decode_events(&payload)?;
+                // As in every answer: both that keep the person's yes hear which document went.
+                self.scripts.heard(&events);
+                Ok(self.asked.admit_unprompted(events))
+            }
             protocol::FRAME_REFUSAL => Err(refusal(&payload)),
             _ => Err(ConfinedError::UnrecognisedFrame),
         }
@@ -1404,6 +1571,25 @@ impl Confined {
             }
             protocol::FRAME_REFUSAL => Err(refusal(&payload)),
             _ => Err(ConfinedError::UnrecognisedFrame),
+        }
+    }
+}
+
+/// Whether an answer waits for a page of the screen that is being read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    /// It has the page, whatever that takes.
+    Whole,
+    /// It does not wait for it (ADR 10620).
+    Beside,
+}
+
+impl Page {
+    /// The frame a command crosses in.
+    const fn frame(self) -> u8 {
+        match self {
+            Self::Whole => protocol::FRAME_COMMAND,
+            Self::Beside => protocol::FRAME_COMMAND_BESIDE,
         }
     }
 }

@@ -137,7 +137,7 @@
 use pdf_model::view::{FieldName, Markup};
 use pdf_syntax::ObjectId;
 
-use crate::answering::{Answering, NOT_ANSWERED_YET, NotYet};
+use crate::answering::{Answering, NotYet};
 use crate::attaching::Files;
 use viewer_core::{Command, Edit, FocusMove, PageTarget, Retrace, Selection, Zoom};
 
@@ -235,6 +235,27 @@ pub enum Key {
 }
 
 impl Key {
+    /// Whether the key writes a character where a field has the keyboard: a letter, a digit or a sign.
+    #[must_use]
+    pub const fn writes(self) -> bool {
+        !matches!(
+            self,
+            Self::Escape
+                | Self::Delete
+                | Self::Tab
+                | Self::Enter
+                | Self::Space
+                | Self::Home
+                | Self::End
+                | Self::Left
+                | Self::Right
+                | Self::Up
+                | Self::Down
+                | Self::PageUp
+                | Self::PageDown
+        )
+    }
+
     /// Every key this program binds, so that a host can be held to translating all of them.
     ///
     /// The list is checked against the enumeration by
@@ -876,6 +897,13 @@ pub enum Decided {
     Window(WindowAct),
     /// A sentence the person is owed instead of an effect.
     Say(String),
+    /// Nobody knows yet what the press comes to: it is made out of an answer the viewer has not given
+    /// ([`crate::answering::NotYet`]), and nothing is done.
+    ///
+    /// **Its own variant rather than a [`Decided::Say`]**, because this press is still owed: a host whose
+    /// viewer is behind a pipe keeps it, in its turn among the commands, and decides it again when the
+    /// answer has come. A host that keeps none says [`crate::answering::NOT_ANSWERED_YET`] (ADR 10459).
+    NotYet,
     /// Nothing: the key has no meaning here.
     Nothing,
 }
@@ -893,8 +921,8 @@ pub enum Decided {
 /// each made these decisions beside the one [`meaning`] they shared, worded the markup's sentence
 /// four times and ordered the focused button four times; the fourth copy is where two of them would
 /// have stopped agreeing. **Where the viewer has not answered yet** what the focus is on or what is
-/// selected, [`NOT_ANSWERED_YET`] is said and nothing is done: Space on a check box nobody has heard
-/// of yet would otherwise turn the page (ADR 10459). What a host keeps is what its toolkit must do with the answer: give the
+/// selected, this is [`Decided::NotYet`]: Space on a check box nobody has heard of yet would otherwise
+/// turn the page (ADR 10459). What a host keeps is what its toolkit must do with the answer: give the
 /// keyboard to where a tab walk landed, scroll its own view, present.
 #[must_use]
 pub fn decide(
@@ -912,7 +940,7 @@ pub fn decide(
     match focused {
         Ok(Some(pressed)) => return operated(pressed),
         Ok(None) => {}
-        Err(NotYet) => return Decided::Say(NOT_ANSWERED_YET.to_owned()),
+        Err(NotYet) => return Decided::NotYet,
     }
     match meaning(key, held, mode, waiting) {
         None => Decided::Nothing,

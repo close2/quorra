@@ -273,7 +273,7 @@ pub(crate) fn output_intent_entries(document: &Document, catalog: &Dictionary) -
 }
 
 /// The colour family a profile's header names, where it is one of ISO 19005's three.
-fn family_of(stated: &Identification) -> Option<DeviceFamily> {
+pub(crate) fn admitted_family(stated: &Identification) -> Option<DeviceFamily> {
     // ISO 19005-2 section 6.2.3 and ISO 19005-4 section 6.2.3 admit an output or a monitor
     // profile and no other class, and grey, RGB or CMYK and no other space. `pdf_archive` judges
     // both of a file's own profile; this asks the same question of one about to be written, so
@@ -313,7 +313,7 @@ pub(super) fn prepare_intent(
         };
         let data = document.decoded_stream_data(&stream).ok_or(wrong.clone())?;
         let stated = Identification::read(&data).ok_or(wrong.clone())?;
-        let family = family_of(&stated).ok_or(wrong)?;
+        let family = admitted_family(&stated).ok_or(wrong)?;
         return Ok(Intent {
             destination,
             written: None,
@@ -337,7 +337,7 @@ pub(super) fn prepare_intent(
     );
     let assumed_inks = source == ProfileSource::Shipped && bytes == ASSUMED_INKS;
     let stated = Identification::read(&bytes).ok_or(wrong.clone())?;
-    let family = family_of(&stated).ok_or(wrong)?;
+    let family = admitted_family(&stated).ok_or(wrong)?;
     let destination = spare
         .take(document)
         .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
@@ -361,8 +361,8 @@ pub(super) fn prepare_intent(
 /// RGB or CMYK. §14.11.5 makes an output intent "for informational purposes only" and leaves a
 /// processor "free to disregard it", and this reader disregards one whose profile it cannot parse
 /// (`pdf_model`'s selection takes the first *usable* entry): such a page was drawn as though the
-/// file stated no intent. Writing the profile a file stating none would be given, at the object
-/// every entry names, therefore states the page as it was shown — the same statement the
+/// file stated no intent. Writing the profile a file stating none would be given, for every entry to
+/// name, therefore states the page as it was shown — the same statement the
 /// `OutputIntent` rewrite makes for a file with no array at all (`doc/adr/0948`, `doc/adr/2007`).
 /// [`family_of_the_unread`] says which family it answers for. A grey one takes the shipped sRGB
 /// profile, which draws `DeviceGray` as this reader did; a CMYK one takes that of the inks this
@@ -375,9 +375,17 @@ pub(super) fn prepare_intent(
 #[derive(Debug)]
 pub(crate) struct ReplacedDestination {
     /// The profile stream every entry of the catalog's array names, in the source's numbering.
+    ///
+    /// Its object keeps the producer's bytes, because a colour space of a page or another profile's
+    /// `/Alternate` may name it as well, and those colours are not the intent's to move (ADR
+    /// 10694). Where nothing else names it, it is not carried.
     pub(crate) at: ObjectId,
+    /// The object the entries name instead.
+    pub(crate) to: ObjectId,
     /// The stream written there.
     pub(crate) written: Object,
+    /// The entries that are objects of their own.
+    pub(crate) intents: BTreeSet<ObjectId>,
     /// The family of the profile written.
     family: DeviceFamily,
     /// Whether the profile written is that of this renderer's own assumed inks.
@@ -392,7 +400,8 @@ impl ReplacedDestination {
     /// The output intent this replacement leaves the document with.
     pub(super) fn intent(&self) -> Intent {
         Intent {
-            destination: self.at,
+            destination: self.to,
+            // `Prepared::added` writes it with the profile it replaces.
             written: None,
             family: self.family,
             reported: self.reported.clone(),
@@ -553,7 +562,7 @@ pub(super) fn replaced_destination(
     };
     let wrong = Because::NotBuiltYet(NO_USABLE_PROFILE);
     let stated = Identification::read(&bytes).ok_or(wrong.clone())?;
-    let family = family_of(&stated).ok_or(wrong)?;
+    let family = admitted_family(&stated).ok_or(wrong)?;
     // Each part licenses `DeviceGray` through an intent of any family. A grey profile this reader
     // drew through is not answered with a CMYK one, which would take a transparent page's blending
     // from it too.
@@ -567,8 +576,17 @@ pub(super) fn replaced_destination(
         Rejected::never_drawn_through(at, data.unwrap_or_default(), family, shipped)
             .for_what_is_painted(by_the_marks.then_some(slot))
     });
+    let to = spare
+        .take(document)
+        .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+    let intents = output_intent_entries(document, catalog)
+        .iter()
+        .filter_map(Object::as_reference)
+        .collect();
     Ok(ReplacedDestination {
         at,
+        to,
+        intents,
         written: profile_stream(&bytes, family),
         family,
         assumed_inks: source == ProfileSource::Shipped && slot == DeviceFamily::Cmyk,

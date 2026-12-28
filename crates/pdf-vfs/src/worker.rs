@@ -404,6 +404,28 @@ pub enum WorkerError {
     /// [`InProcess`] cannot produce it.
     #[error("{0}")]
     Transport(#[from] confined_transport::TransportError),
+    /// The worker had not answered this question within what a question may take, and was ended.
+    ///
+    /// The document chooses how long a question takes, so the host does not wait for as long as it
+    /// likes ([`crate::AnswerWithin`], ADR 10485). The next question starts another worker.
+    #[error(
+        "the generator had not answered after {} seconds{}, so it was ended; the next question \
+         starts another",
+        after.as_secs(),
+        if *working { " in which it used all the processor time a question may have" } else { "" }
+    )]
+    Overran {
+        /// How long the question had been waited for.
+        after: std::time::Duration,
+        /// Whether what ran out was the worker's processor time rather than the clock.
+        working: bool,
+    },
+    /// The worker ended before this question reached it, under somebody else's question.
+    ///
+    /// Not the answer to anything: [`crate::Vfs`] asks a new worker, and a face meets this only
+    /// where every worker started for the question ended the same way.
+    #[error("the generator ended under other questions before this one reached it; ask it again")]
+    NotAsked,
 }
 
 impl WorkerError {

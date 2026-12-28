@@ -206,6 +206,9 @@ pub(super) struct ReaderResources {
     /// The copy made of each form for each resources object, so that pages sharing one object
     /// share one copy.
     copied_for: BTreeMap<(ObjectId, ObjectId), ObjectId>,
+    /// The copy each page reaches for a form, by the page and the form, which is what a structure
+    /// element that names the form on that page is to name (ISO 32000-2 §14.7.5.3).
+    pub(super) on_page: BTreeMap<(ObjectId, ObjectId), ObjectId>,
     /// The holders whose table is made to name a copy of each form, so that one is filed once.
     retargeted: BTreeSet<(ObjectId, ObjectId)>,
     /// The stored bytes of the forms copied so far.
@@ -216,7 +219,7 @@ pub(super) struct ReaderResources {
     /// dictionary's text, so that pages stating equal dictionaries share one object.
     shared_by_content: BTreeMap<String, ObjectId>,
     /// The object a page's direct dictionary was written as, by page index.
-    shared_by_page: BTreeMap<usize, ObjectId>,
+    pub(super) shared_by_page: BTreeMap<usize, ObjectId>,
     /// Whether a colour space, pattern or shading name was defined as what this reader drew for
     /// it, and not as anything its producer stated, so the row costs `content-as-drawn` (ADR 8733,
     /// ADR 8773).
@@ -420,6 +423,19 @@ impl ReaderResources {
         };
         self.retargeted.insert((at, form));
         for name in names {
+            // The object written for a page's direct dictionary is what the page's forms read their
+            // names against, so a form in one of them is the page's copy as well.
+            if resources != at {
+                self.file(
+                    resources,
+                    Edit::Retarget {
+                        place: Place::Itself,
+                        name: name.clone(),
+                        from: form,
+                        to: copy,
+                    },
+                );
+            }
             self.file(
                 at,
                 Edit::Retarget {
@@ -553,6 +569,15 @@ pub(super) fn assign(
                     &holder,
                     &stated_by_streams,
                 )?;
+                let (CopyHolder::Object(resources)
+                | CopyHolder::InPage {
+                    shared: resources, ..
+                }) = holder;
+                if let Some(copy) = found.copied_for.get(&(object, resources)).copied()
+                    && let Some(page) = pages.get(opened.page).and_then(|page| page.id)
+                {
+                    found.on_page.insert((page, object), copy);
+                }
             }
             Some(_) => {}
             None => {
@@ -587,10 +612,10 @@ fn written_on_page(
 }
 
 /// What the survey calls a Type 3 glyph procedure.
-const GLYPH: &str = "a Type 3 glyph procedure";
+pub(super) const GLYPH: &str = "a Type 3 glyph procedure";
 
 /// What the survey calls a tiling pattern's cell.
-const TILING_PATTERN: &str = "a tiling pattern";
+pub(super) const TILING_PATTERN: &str = "a tiling pattern";
 
 /// Gives each Type 3 font stating no `/Resources` the dictionary its glyph procedures were read
 /// against (`doc/adr/2746`).

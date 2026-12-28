@@ -7,13 +7,14 @@
 //! something was not done again.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::commit::{OwnKey, Provenance};
 use crate::consent::{Consenting, Questions};
 use crate::error::VfsError;
 use crate::generation::{Generation, Snapshot, Witness};
 use crate::worker::{Answer, Query, Worker, WorkerError};
-use crate::{Current, Serving, Vfs, mismatch};
+use crate::{Current, Serving, Unopened, Vfs, mismatch};
 
 /// The most pages a worker can honestly count.
 ///
@@ -22,6 +23,12 @@ use crate::{Current, Serving, Vfs, mismatch};
 /// restates it), so no document read by this build has more pages than that; a worker that says
 /// otherwise is not describing a document.
 pub(crate) const MAX_PAGES: usize = 1 << 20;
+
+/// How many times an operation is begun again because its worker ended under another question.
+///
+/// A choice: a face has a handful of threads, and one of them needs this at most once for each
+/// question the others are stuck in.
+const REASKED: usize = 8;
 
 impl Vfs {
     /// Which generation is being served, building it where nothing has been read yet.
@@ -69,6 +76,18 @@ impl Vfs {
         {
             return Ok(Arc::clone(current));
         }
+        if let Some(Unopened {
+            generation: refused,
+            ended,
+            after,
+            working,
+        }) = held.unopened
+        {
+            if refused == generation && ended.elapsed() < after {
+                return Err(WorkerError::Overran { after, working }.into());
+            }
+            held.unopened = None;
+        }
         // The key just read decided that a generation is to be built; the key the generation is
         // *labelled* with is the one read with its bytes, from one open, so that a replacement
         // landing in between cannot label new bytes with the old key (review 2395's F17).
@@ -80,18 +99,29 @@ impl Vfs {
             document: self.backing.describe(),
             error,
         })?;
-        let worker = Consenting::new(
-            self.workers.spawn(
+        let opened = self
+            .workers
+            .spawn(
                 bytes,
                 self.password.as_ref(),
                 self.config.policy,
                 self.config.budget,
-            )?,
-            Arc::clone(&self.questions),
-        );
-        let pages = match settled(&witness, generation, worker.ask(&Query::PageCount), || {
-            self.backing.describe()
-        })? {
+            )
+            .map(|worker| Consenting::new(worker, Arc::clone(&self.questions)))
+            .and_then(|worker| {
+                let counted = worker.ask(&Query::PageCount)?;
+                Ok((worker, counted))
+            });
+        if let Err(WorkerError::Overran { after, working }) = opened {
+            held.unopened = Some(Unopened {
+                generation,
+                ended: Instant::now(),
+                after,
+                working,
+            });
+        }
+        let (worker, counted) = settled(&witness, generation, opened, || self.backing.describe())?;
+        let pages = match counted {
             Answer::Count(pages) => pages,
             other => return Err(VfsError::Worker(mismatch(&other, "count"))),
         };
@@ -140,6 +170,43 @@ impl Vfs {
         });
         held.current = Some(Arc::clone(&current));
         Ok(current)
+    }
+
+    /// The document's generation key as the file states it now, for a face that watches for a
+    /// change.
+    ///
+    /// It asks the file and nothing else: no worker is started and the mount's lock is not taken,
+    /// so a watcher sees a change while a commit or a slow question is under way, and never makes
+    /// anybody wait. [`Vfs::generation`] is the one being served.
+    ///
+    /// # Errors
+    ///
+    /// [`VfsError::Backing`] where the file cannot be stat'd or read.
+    pub fn key(&self) -> Result<Generation, VfsError> {
+        self.backing
+            .generation()
+            .map_err(|error| VfsError::Backing {
+                document: self.backing.describe(),
+                error,
+            })
+    }
+
+    /// `operation`, done again where a question of it was never asked because the worker ended
+    /// under another one ([`WorkerError::NotAsked`]).
+    ///
+    /// The operation begins again at [`Vfs::current`], which starts a new worker. As many times
+    /// as [`REASKED`] and then the refusal is the answer: each time some other question has had
+    /// all its time in between.
+    pub(crate) fn asked<T>(
+        mut operation: impl FnMut() -> Result<T, VfsError>,
+    ) -> Result<T, VfsError> {
+        for _ in 0..REASKED {
+            match operation() {
+                Err(VfsError::Worker(WorkerError::NotAsked)) => {}
+                answered => return answered,
+            }
+        }
+        operation()
     }
 
     /// How many virtual files this tree has produced the bytes of, since it opened.
@@ -238,12 +305,12 @@ impl Current {
 ///
 /// Asked whether the answer is an error or not: a worker that failed because the bytes changed
 /// under it has failed *because of* the rewrite, and the rewrite is the true answer.
-fn settled(
+fn settled<T>(
     witness: &Witness,
     generation: Generation,
-    answer: Result<Answer, WorkerError>,
+    answer: Result<T, WorkerError>,
     document: impl FnOnce() -> String,
-) -> Result<Answer, VfsError> {
+) -> Result<T, VfsError> {
     match witness.still(&generation) {
         Ok(true) => Ok(answer?),
         Ok(false) => Err(VfsError::Rewritten {

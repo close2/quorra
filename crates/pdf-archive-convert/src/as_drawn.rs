@@ -717,8 +717,14 @@ fn drawn_the_same(
         else {
             return false;
         };
-        let was = pdf_model::content::interpret(document, &before);
-        let is = pdf_model::content::interpret(&after, &written);
+        // Nobody watches a conversion, and a page read no further than the allowance is not a page
+        // to compare (ADR 10507).
+        let (Ok(was), Ok(is)) = (
+            pdf_model::content::interpret_unwatched(document, &before),
+            pdf_model::content::interpret_unwatched(&after, &written),
+        ) else {
+            return false;
+        };
         was.display_list == is.display_list && was.text == is.text
     });
     if same { still_repaired(&after) } else { None }

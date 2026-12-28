@@ -848,8 +848,8 @@ pub enum Command {
         /// Which handler the copy is encrypted under.
         protection: CopyProtection,
     },
-    /// The host's word that the bytes of the last [`crate::Event::Saved`] or
-    /// [`crate::Event::FreshCopy`] for `document` are on disk.
+    /// The host's word that the bytes of one [`crate::Event::Saved`], [`crate::Event::Appended`]
+    /// or [`crate::Event::FreshCopy`] of `document` are on disk.
     ///
     /// **The unsaved mark comes off here, not when the bytes are handed over**: rule 2 makes the
     /// host the writer, and a write it could not make — a directory not writable, a disk full at
@@ -857,9 +857,15 @@ pub enum Command {
     /// the window closed without asking. Answered with [`crate::Event::Dirty`] where the mark
     /// changed; a host whose write failed sends nothing and says why itself. A host that never
     /// sends it keeps the mark on after every save (review 2470's V01, ADR 8415).
+    ///
+    /// **It names the save**, because another may have been handed over since: the work counted as
+    /// written is the work of that save's bytes. A number of no save that waits changes nothing
+    /// (ADR 10548).
     Written {
         /// The document whose bytes were written.
         document: DocumentId,
+        /// The save, as the event that handed over its bytes named it.
+        save: crate::SaveNumber,
     },
     /// The host's word that `document` as it now stands is what a file on disk already holds.
     ///
@@ -1157,6 +1163,10 @@ pub enum Command {
     /// end of every other submission, which only the host can see. Named by document
     /// for [`Self::Respond`]'s reason, and a document no longer open takes nothing. The events
     /// have lost the click that raised the submit, as [`Self::Respond`]'s have (ADR 2764).
+    ///
+    /// **It is also how the viewer learns that a request is held no longer.** What one document's
+    /// unended submissions hold is bounded, so a host that ends one with neither command has its
+    /// document compose no more once 64 MiB of them stand (ADR 10534).
     Unanswered {
         /// The document whose submission ended.
         document: DocumentId,

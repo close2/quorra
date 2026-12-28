@@ -924,6 +924,8 @@ pub enum Refusal {
         sentence: String,
         /// How many pages the file states, where it states any: none of them was found.
         stated: Option<usize>,
+        /// Whether its page tree was read, so that it is the file that says it has no page.
+        list_read: bool,
     },
     /// `refusal`, of a document whose caller asked for an envelope in its place (`doc/adr/10022`),
     /// and why there is none. It is about the same source and has the same status.

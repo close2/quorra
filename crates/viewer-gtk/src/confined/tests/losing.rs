@@ -568,74 +568,6 @@ fn an_import_says_the_edits_are_no_longer_kept() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// **A save nobody asked for is not written** (review 3170's C20): the bytes extend the file the
-/// worker was handed, so only the count of saves asked for refuses them.
-#[gtk4::test]
-fn a_saved_document_nobody_asked_for_is_refused() {
-    let path = written("unasked-save", &a_form());
-    let window = a_window(&path);
-    turn_until(&window, "showed page one", |window| shown(window, 0));
-    settled(&window);
-    let mut bytes = a_form();
-    bytes.extend_from_slice(b"% a worker's own idea\n");
-    window.borrow_mut().event(Event::Saved {
-        document: DOCUMENT,
-        bytes: bytes.clone(),
-    });
-    let beside = path.with_extension("edited.pdf");
-    let written = beside.exists();
-    let _ = std::fs::remove_file(&beside);
-    assert!(!written, "nothing is written");
-    assert!(
-        said(&window).is_some_and(|said| said.contains("never asked for")),
-        "{:?}",
-        said(&window)
-    );
-    // The same for the whole copy §7.6's re-encryption writes, which nobody chose either.
-    window.borrow_mut().said = None;
-    window.borrow_mut().event(Event::FreshCopy {
-        document: DOCUMENT,
-        bytes,
-    });
-    let written = beside.exists();
-    let _ = std::fs::remove_file(&beside);
-    assert!(!written, "nor is a copy");
-    assert!(
-        said(&window).is_some_and(|said| said.contains("never asked for")),
-        "{:?}",
-        said(&window)
-    );
-    let _ = std::fs::remove_file(&path);
-}
-
-/// **An embedded file nobody took out is not written** (ADR 9568): the worker says who asked, and
-/// saying it was the person does not make it so.
-#[gtk4::test]
-fn an_embedded_file_nobody_took_out_is_refused() {
-    let path = written("unasked-extraction", &a_form());
-    let window = a_window(&path);
-    turn_until(&window, "showed page one", |window| shown(window, 0));
-    settled(&window);
-    let name = format!("viewer-gtk-confined-{}-unasked.txt", std::process::id());
-    let target = path.with_file_name(&name);
-    window.borrow_mut().event(Event::Extracted {
-        document: DOCUMENT,
-        asked: viewer_core::Extraction::Asked,
-        name,
-        bytes: b"a worker's own idea".to_vec(),
-        fragment: None,
-    });
-    let written = target.exists();
-    let _ = std::fs::remove_file(&target);
-    assert!(!written, "nothing is written");
-    assert!(
-        said(&window).is_some_and(|said| said.contains("never asked for")),
-        "{:?}",
-        said(&window)
-    );
-    let _ = std::fs::remove_file(&path);
-}
-
 /// A window whose print job has page one deferred, and the sheet that records what became of it.
 fn a_deferred_page(stem: &str) -> (Rc<RefCell<ConfinedWindow>>, Rc<Recorded>) {
     let (window, side) = granted(stem, viewer_host::printing::PrintLosses::Print);
@@ -669,4 +601,208 @@ fn a_close_over_a_print_job_ends_the_job() {
     toplevel.close();
     assert_eq!(sheet.done(), ["defer", "cancel", "finish"]);
     let _ = std::fs::remove_file(&path);
+}
+
+/// One page with a §12.5.6.4 text note, `old`, that the file opens (Table 175's `/Open`), and the text
+/// field `name`, `old` as well.
+fn a_note_and_a_field(open: bool) -> Vec<u8> {
+    let note = format!(
+        "<< /Type /Annot /Subtype /Text /P 3 0 R /Rect [20 250 40 270] /Open {open} /Contents (old) >>"
+    );
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DR << /Font << /F1 6 0 R >> \
+         >> /DA (/F1 12 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R 5 0 R] >>",
+        note.as_str(),
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (name) /V (old) /F 4 \
+         /DA (/F1 12 Tf 0 g) /Rect [20 20 160 50] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ];
+    let mut out = b"%PDF-2.0\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(
+            format!("{} 0 obj\n{body}\nendobj\n", index.saturating_add(1)).as_bytes(),
+        );
+    }
+    let (xref, size) = (out.len(), objects.len().saturating_add(1));
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    out
+}
+
+/// What the note says, as the worker last answered.
+fn note_says(window: &ConfinedWindow) -> Option<String> {
+    viewer_host::popup::open(&window.heard)
+        .into_iter()
+        .find(|popup| popup.note.is_some())
+        .and_then(|popup| popup.text)
+}
+
+/// **What was typed stays in its editor while another worker takes a dead one's place** (review 3419's
+/// C01): the new worker's first answers are the file's own words, the changes come behind them, and a key
+/// pressed meanwhile adds to what the person sees. In a note's editor and in a field's control.
+#[gtk4::test]
+fn a_restart_writes_the_files_words_over_nothing_that_was_typed() {
+    typed_over_a_restart(true);
+}
+
+/// **And the editor itself stands where a click opened its window** (review 3429's C01): the new worker
+/// has the window closed, as the file states it, and is asked to open it before the editor goes by what
+/// is open. The control of the field is the one the person types into throughout.
+#[gtk4::test]
+fn a_restart_takes_no_editor_whose_window_a_click_opened() {
+    typed_over_a_restart(false);
+}
+
+/// Types into a note and a field, ends the worker, types on at the next one's first answer, and judges what
+/// the controls showed and the document holds; the note's window open as the file states, or by a click.
+fn typed_over_a_restart(open: bool) {
+    let path = written(
+        &format!("typed-over-a-restart-{open}"),
+        &a_note_and_a_field(open),
+    );
+    let window = a_window(&path);
+    if !open {
+        turn_until(&window, "showed the page", |window| shown(window, 0));
+        settled(&window);
+        window
+            .borrow_mut()
+            .dispatch(Command::Activate(pdf_syntax::ObjectId::new(4, 0)));
+    }
+    let entry = super::filling::control::<gtk4::Entry>(&window, "name");
+    turn_until(&window, "opened the note", |window| {
+        note_says(window).as_deref() == Some("old")
+    });
+    let note = window
+        .borrow()
+        .popups_shown
+        .iter()
+        .find_map(|popup| popup.note)
+        .expect("the note can be retyped");
+    window.borrow_mut().edit_note(note, None);
+    let buffer = window
+        .borrow()
+        .note_editor
+        .as_ref()
+        .expect("it has an editor")
+        .buffer();
+    settled(&window);
+    buffer.set_text("hello");
+    settled(&window);
+    entry.set_text("hello");
+    settled(&window);
+    assert_eq!(note_says(&window.borrow()).as_deref(), Some("hello"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("hello"));
+
+    // Everything either control shows from here on.
+    let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = Rc::clone(&seen);
+    buffer.connect_changed(move |buffer| {
+        let (start, end) = buffer.bounds();
+        log.borrow_mut()
+            .push(format!("note {}", buffer.text(&start, &end, true)));
+    });
+    let log = Rc::clone(&seen);
+    entry.connect_changed(move |entry| log.borrow_mut().push(format!("field {}", entry.text())));
+    let pid = the_workers_process(&window.borrow()).expect("it has a worker");
+    let next = window.borrow().workers.saturating_add(1);
+    let kill = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(kill.success());
+    turn_until(&window, "saw the killed worker end", |_| ended(pid));
+    window.borrow_mut().dispatch(Command::Report);
+    turn_until(&window, "heard the new worker's first answer", |window| {
+        window.workers == next && window.file.is_open()
+    });
+    buffer.insert(&mut buffer.end_iter(), "x");
+    entry.insert_text("x", &mut -1);
+    turn_until(&window, "sent the list", |window| {
+        !window.kept.is_restoring()
+    });
+    settled(&window);
+    assert!(
+        window
+            .borrow()
+            .note_editor
+            .as_ref()
+            .is_some_and(|editor| editor.buffer() == buffer),
+        "the editor typed into is gone"
+    );
+    assert!(entry.parent().is_some(), "or the control");
+    assert_eq!(note_says(&window.borrow()).as_deref(), Some("hellox"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("hellox"));
+    let seen = seen.borrow();
+    assert!(
+        seen.iter()
+            .all(|shown| shown.contains("hello") || shown.ends_with(' ')),
+        "the file's words came back: {seen:?}"
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **A box drawn on a page still being read is that page's in the next worker too** (review 3453's
+/// C01): the turn was answered with no frame, and the list the window keeps states the page it was made
+/// on all the same.
+#[gtk4::test]
+fn a_box_on_a_page_still_being_read_is_made_again_on_that_page() {
+    use super::three_pages::three_pages;
+
+    let document = three_pages(true);
+    let path = typing_question::claiming_document("unsaved-unread", &document);
+    let window = a_window(&path);
+    turn_until(&window, "showed page one", |window| shown(window, 0));
+    settled(&window);
+    window
+        .borrow_mut()
+        .pressed(Key::Page_Down, ModifierType::empty());
+    // Page two has no end, so nothing here waits for it.
+    let answered = |window: &ConfinedWindow| {
+        window.held.is_empty()
+            && !window.kept.is_behind()
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| !worker.busy && worker.reading_since.is_some())
+            && window.at.as_ref().is_some_and(|at| at.0 == 1)
+    };
+    turn_until(&window, "answered the turn", answered);
+    window.borrow_mut().dispatch(Command::Edit(Edit::FreeText {
+        from: (100.0, 100.0),
+        to: (200.0, 200.0),
+        colour: [0.0; 3],
+    }));
+    turn_until(&window, "made the box", |window| {
+        answered(window) && window.edits.unsaved()
+    });
+    let pid = the_workers_process(&window.borrow()).expect("it has a worker");
+    let kill = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(kill.success());
+    turn_until(&window, "gave another worker the box", |window| {
+        window.workers == 2 && answered(window) && window.edits.unsaved()
+    });
+    let strip = Rc::clone(&window.borrow().strip);
+    assert!(strip.pressed(Key::s, ModifierType::CONTROL_MASK));
+    turn_until(&window, "wrote the update", |_| {
+        typing_question::updates(&path).len() == 1
+    });
+    // The document, and the update behind it.
+    let update = typing_question::updates(&path)
+        .remove(0)
+        .split_off(document.len());
+    let states = |page: &[u8]| update.windows(page.len()).any(|there| there == page);
+    assert!(states(b"\n5 0 obj"), "page two has the box");
+    assert!(!states(b"\n3 0 obj"), "and page one has not");
 }

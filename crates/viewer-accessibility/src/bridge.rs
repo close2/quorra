@@ -120,6 +120,8 @@ pub struct Bridge {
     /// Where a click on each annotation element of [`Self::current`] lands
     /// ([`crate::tree::click_places`]), on the host's thread because only it asks.
     clicks: Vec<(NodeId, [f32; 4])>,
+    /// The card a window drew for itself, where it put one up ([`Self::ask`]).
+    cards: crate::asked::Cards,
     /// What clients have asked for and the host has not yet drained.
     asked: mpsc::Receiver<Asked>,
     /// Whether an assistive technology has ever asked this program for its tree.
@@ -271,6 +273,7 @@ impl Bridge {
             Self {
                 current,
                 clicks: Vec::new(),
+                cards: crate::asked::Cards::default(),
                 asked,
                 attended,
                 adapter,
@@ -293,6 +296,7 @@ impl Bridge {
             Self {
                 current,
                 clicks: Vec::new(),
+                cards: crate::asked::Cards::default(),
                 asked,
                 attended,
                 _asking: asking,
@@ -441,8 +445,24 @@ impl Bridge {
             }
             return;
         }
-        let update = crate::tree::build_noted(view, notes);
+        self.cards.gone();
         self.clicks = crate::tree::click_places(view);
+        self.put_out(crate::tree::build_noted(view, notes));
+    }
+
+    /// Publishes a card the window drew for itself, in place of the page it is over, until the next page is
+    /// published (ADR 10705). Builds nothing while nobody has attached, as [`Self::publish`] does not.
+    pub fn ask(&mut self, window: &str, asked: &crate::Asked) {
+        if !self.attended() {
+            return;
+        }
+        self.clicks.clear();
+        let update = self.cards.tree(window, asked);
+        self.put_out(update);
+    }
+
+    /// Holds `update` for a client that arrives and hands it to the one that is there.
+    fn put_out(&mut self, update: TreeUpdate) {
         if let Ok(mut held) = self.current.lock() {
             *held = Some(update.clone());
         }

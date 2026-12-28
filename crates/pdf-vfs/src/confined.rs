@@ -32,15 +32,20 @@
 //! the worker's own last words in it. [`Confined::is_alive`] then answers `false` for ever, and
 //! `crate::Vfs` throws the generation away rather than asking a corpse — so the *next* operation
 //! on the mount starts a fresh worker over the same file.
+//!
+//! A worker that neither answers nor dies is ended by [`crate::AnswerWithin`]'s clocks, and the
+//! questions that were waiting behind the one it was ended for are asked of the next worker
+//! ([`WorkerError::NotAsked`]).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use confined_transport::{Canceller, Host, Provided, TransportError};
+use confined_transport::{Canceller, Host, Provided};
 use pdf_font::provider::MachineFaces;
 use pdf_syntax::FileBytes;
 use pdf_transform::{Budget, Policy, Secret};
 
+use crate::deadline::{AnswerWithin, Watch};
 use crate::serve::{WORKER_PATH_VARIABLE, WORKER_PROGRAM};
 use crate::wire::{self, Document};
 use crate::worker::{Answer, Query, Worker, WorkerError, Workers};
@@ -59,6 +64,11 @@ pub struct ConfinedWorkers {
     /// behalf — and pays for it by parsing them in *this* process, which is the trade ADR 0880
     /// writes down.
     pub faces: MachineFaces,
+    /// How long a worker has to answer one question before it is ended.
+    ///
+    /// A field with a default rather than an argument, so that a face that says nothing has the
+    /// limit every other face has.
+    pub answer_within: AnswerWithin,
 }
 
 impl ConfinedWorkers {
@@ -79,6 +89,7 @@ impl ConfinedWorkers {
         policy: Policy,
         budget: Budget,
         faces: MachineFaces,
+        answer_within: AnswerWithin,
     ) -> Result<Confined, WorkerError> {
         let program = confined_transport::program_beside_executable(
             WORKER_PROGRAM,
@@ -93,12 +104,23 @@ impl ConfinedWorkers {
         // The profile the worker applies itself on Unix (`serve::confine`); on Windows the starter
         // lays its layers and ceiling on before it runs, which a Windows face would inherit (ADR
         // 5389). Off Windows `start_under` is `start`.
-        let mut host = Host::start_under(
-            &program,
-            &wire::IDENTITY,
-            pdf_sandbox::lockdown::Profile::Interpreter,
-            &Canceller::new(),
-        )?;
+        // Watched from before it exists: a program that starts and never greets is as stuck as one
+        // that never answers.
+        let canceller = Canceller::new();
+        let watch = Watch::start(&canceller, answer_within).map_err(|error| {
+            WorkerError::Refused(format!(
+                "the thread that ends a generator that does not answer could not be started \
+                 ({error}), and no generator is started without it"
+            ))
+        })?;
+        let mut host = watch.over(|| {
+            Ok(Host::start_under(
+                &program,
+                &wire::IDENTITY,
+                pdf_sandbox::lockdown::Profile::Interpreter,
+                &canceller,
+            )?)
+        })?;
         // The resource port, before the first frame, because the worker may ask during any of
         // them. A host that says nothing here answers *nothing offered* and its worker draws the
         // page from the compiled-in faces — see [`MachineFaces`].
@@ -136,15 +158,17 @@ impl ConfinedWorkers {
                 None => Document::Bytes(&whole),
             },
         );
-        let (kind, answer) = host.exchange(wire::FRAME_OPEN, &payload, descriptor)?;
+        let (kind, answer) =
+            watch.over(|| Ok(host.exchange(wire::FRAME_OPEN, &payload, descriptor)?))?;
         drop(payload);
         drop(whole);
         match kind {
             wire::FRAME_READY => Ok(Confined {
-                canceller: host.canceller(),
+                canceller,
                 confinement: host.confinement(),
                 host: Mutex::new(host),
                 alive: AtomicBool::new(true),
+                watch,
             }),
             wire::FRAME_REFUSAL => Err(refusal(&answer)),
             _ => Err(WorkerError::Mismatched {
@@ -164,7 +188,12 @@ impl Workers for ConfinedWorkers {
         budget: Budget,
     ) -> Result<Box<dyn Worker>, WorkerError> {
         Ok(Box::new(Self::start(
-            &bytes, password, policy, budget, self.faces,
+            &bytes,
+            password,
+            policy,
+            budget,
+            self.faces,
+            self.answer_within,
         )?))
     }
 }
@@ -176,13 +205,15 @@ pub struct Confined {
     /// a face's threads — and one worker answers one question at a time.
     host: Mutex<Host>,
     /// The handle that ends the worker, taken once beside the wire rather than through its lock:
-    /// the lock is held for a whole exchange, which has no deadline, and the canceller is what
+    /// the lock is held for a whole exchange, and the canceller is what
     /// ends one (review 2317's C03, ADR 3944).
     canceller: Canceller,
     /// What the worker reported in its greeting, kept for the same reason.
     confinement: pdf_sandbox::lockdown::Confinement,
     /// Whether it can still be asked anything. Set once, never cleared.
     alive: AtomicBool,
+    /// What ends it where a question takes too long.
+    watch: Watch,
 }
 
 impl Confined {
@@ -235,17 +266,26 @@ impl Worker for Confined {
 impl Confined {
     /// One encoded question across the wire, and the answer or the refusal that came back.
     fn exchange(&self, payload: &[u8]) -> Result<Answer, WorkerError> {
-        if !self.alive.load(Ordering::SeqCst) {
-            return Err(WorkerError::Transport(TransportError::WorkerDied {
-                detail: String::from("it had already stopped when this question was asked"),
-            }));
-        }
         let exchanged = {
             let mut host = self
                 .host
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            host.exchange(wire::FRAME_QUERY, payload, None)
+            // Asked once the lock is held, because this question may have waited for it behind the
+            // one that ended the worker: nothing is known about this one then, and it is asked
+            // again of the next worker rather than answered with somebody else's failure.
+            if !self.alive.load(Ordering::SeqCst) || self.watch.has_ended_it() {
+                self.alive.store(false, Ordering::SeqCst);
+                return Err(WorkerError::NotAsked);
+            }
+            let exchanged = self
+                .watch
+                .over(|| Ok(host.exchange(wire::FRAME_QUERY, payload, None)?));
+            if exchanged.is_err() {
+                // While the lock is still held, so that the next in line finds it.
+                self.alive.store(false, Ordering::SeqCst);
+            }
+            exchanged
         };
         let (kind, answer) = match exchanged {
             Ok(answered) => answered,
@@ -254,8 +294,7 @@ impl Confined {
                 // pipe error and was asked again would produce a second, stranger error about a
                 // closed descriptor; a face that showed the first and tried again gets a *new*
                 // worker instead, which is `Vfs`'s doing and this flag's.
-                self.alive.store(false, Ordering::SeqCst);
-                return Err(error.into());
+                return Err(error);
             }
         };
         match kind {
@@ -311,15 +350,18 @@ mod tests {
     use pdf_sandbox::lockdown::{Confinement, LandlockLevel, SystemCalls};
 
     use super::Confined;
+    use crate::deadline::{AnswerWithin, Watch};
     use crate::wire;
     use crate::worker::WorkerError;
 
     /// A worker that greets as this mount's worker does and then answers nothing: a script that
     /// writes the greeting and becomes `sleep`, holding its output open. It confines nothing and
     /// says so, because the host's half is what is under test.
-    fn a_worker_that_never_answers() -> std::path::PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("pdf-vfs-never-answers-{}", std::process::id()));
+    fn a_worker_that_never_answers(test: &str) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "pdf-vfs-never-answers-{test}-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&directory).expect("a directory for the script");
         let said = directory.join("greeting");
         let unconfined = Confinement {
@@ -337,18 +379,60 @@ mod tests {
         script
     }
 
+    /// The mount's half over that worker, with these limits on a question.
+    fn stuck(script: &std::path::Path, within: AnswerWithin) -> Confined {
+        let host = Host::start(script, &wire::IDENTITY, &Canceller::new()).expect("it greets");
+        let canceller = host.canceller();
+        Confined {
+            watch: Watch::start(&canceller, within).expect("a thread"),
+            canceller,
+            confinement: host.confinement(),
+            host: Mutex::new(host),
+            alive: AtomicBool::new(true),
+        }
+    }
+
+    /// A question that is never answered ends by the mount's own clock, with nobody holding a
+    /// canceller, and the sentence says how long it was waited for. The question behind it is told
+    /// that it was never asked, which is what has it asked again (review 2387's Y34).
+    #[test]
+    fn a_question_nobody_answers_ends_by_the_clock_and_the_next_one_was_not_asked() {
+        let script = a_worker_that_never_answers("clock");
+        let within = AnswerWithin {
+            wall: Duration::from_millis(500),
+            ..AnswerWithin::default()
+        };
+        let confined = Arc::new(stuck(&script, within));
+        let (answered, answers) = mpsc::channel();
+        for _ in 0..2 {
+            let (asking, answered) = (Arc::clone(&confined), answered.clone());
+            std::thread::spawn(move || {
+                let _ = answered.send(asking.exchange(&[0]));
+            });
+        }
+        let mut said = [(); 2].map(|()| {
+            answers
+                .recv_timeout(Duration::from_secs(30))
+                .expect("both questions are answered")
+                .expect_err("neither by the worker")
+        });
+        said.sort_by_key(|error| matches!(error, WorkerError::NotAsked));
+        assert!(
+            matches!(&said[0], WorkerError::Overran { after, working: false }
+                if *after >= within.wall),
+            "{said:?}"
+        );
+        assert!(matches!(said[1], WorkerError::NotAsked), "{said:?}");
+        assert!(!crate::worker::Worker::is_alive(&*confined));
+        let _ = std::fs::remove_dir_all(script.parent().expect("the script's directory"));
+    }
+
     /// The canceller is there while a question is in flight, and it ends the question (review
     /// 2317's C03): what `Confined::canceller` documents a face holding it for.
     #[test]
     fn the_canceller_is_reached_while_a_question_is_in_flight() {
-        let script = a_worker_that_never_answers();
-        let host = Host::start(&script, &wire::IDENTITY, &Canceller::new()).expect("it greets");
-        let confined = Arc::new(Confined {
-            canceller: host.canceller(),
-            confinement: host.confinement(),
-            host: Mutex::new(host),
-            alive: AtomicBool::new(true),
-        });
+        let script = a_worker_that_never_answers("cancelled");
+        let confined = Arc::new(stuck(&script, AnswerWithin::default()));
         let (answered, answer) = mpsc::channel();
         let asking = Arc::clone(&confined);
         std::thread::spawn(move || {

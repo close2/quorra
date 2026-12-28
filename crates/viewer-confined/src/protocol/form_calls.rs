@@ -13,6 +13,7 @@
 
 use pdf_model::xfa::{FormError, FormLanguage, Occurrence, Ran, Scalar, Step};
 
+use super::wire::Element;
 use super::{ProtocolError, Reader, Writer};
 
 mod refusal;
@@ -174,23 +175,23 @@ pub(crate) fn decode_form_question(bytes: &[u8]) -> Result<FormQuestion, Protoco
                     value: u32::try_from(steps).unwrap_or(u32::MAX),
                 });
             }
-            let mut path = Vec::with_capacity(steps);
-            for _ in 0..steps {
-                let name = reader.string("a step's name")?;
-                let occurrence = match reader.u8("a step's occurrence")? {
-                    0 => Occurrence::Same,
-                    1 => Occurrence::Every,
-                    2 => Occurrence::At(reader.i64("a step's index")?),
-                    3 => Occurrence::Relative(reader.i64("a step's offset")?),
-                    value => {
-                        return Err(ProtocolError::Unrecognised {
-                            what: "a step's occurrence",
-                            value: u32::from(value),
-                        });
-                    }
-                };
-                path.push(Step { name, occurrence });
-            }
+            let path =
+                reader.collected("a path's steps", steps, Element::of::<Step>(), |reader| {
+                    let name = reader.string("a step's name")?;
+                    let occurrence = match reader.u8("a step's occurrence")? {
+                        0 => Occurrence::Same,
+                        1 => Occurrence::Every,
+                        2 => Occurrence::At(reader.i64("a step's index")?),
+                        3 => Occurrence::Relative(reader.i64("a step's offset")?),
+                        value => {
+                            return Err(ProtocolError::Unrecognised {
+                                what: "a step's occurrence",
+                                value: u32::from(value),
+                            });
+                        }
+                    };
+                    Ok(Step { name, occurrence })
+                })?;
             FormQuestion::Resolve { here, path }
         }
         tag::VALUE => FormQuestion::Value(reader.u64("a container")?),
@@ -241,17 +242,11 @@ pub(crate) fn decode_form_answer(
     }
     let answer = match question {
         FormQuestion::Resolve { .. } => FormAnswer::Nodes(read_refused(&mut reader, |reader| {
-            let count = reader.usize("the containers a path names")?;
+            let what = "the containers a path names";
             // Eight bytes a number: a count past what remains is a frame that lies about itself.
-            if count > reader.remaining() / 8 {
-                return Err(ProtocolError::Unrecognised {
-                    what: "a count of containers past the frame's bytes",
-                    value: u32::try_from(count).unwrap_or(u32::MAX),
-                });
-            }
-            (0..count)
-                .map(|_| reader.u64("a container a path names"))
-                .collect()
+            reader.table(what, Element::of::<u64>().at_least(8), |reader| {
+                reader.u64("a container a path names")
+            })
         })?),
         FormQuestion::Value(_) => FormAnswer::Value(read_refused(&mut reader, read_scalar)?),
         FormQuestion::Set(..) => FormAnswer::Set(read_refused(&mut reader, |_| Ok(()))?),

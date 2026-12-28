@@ -24,7 +24,15 @@ use pdf_syntax::{Document, ObjectId};
 use crate::content::{AnnotationMarks, Interpretation};
 use crate::form::{Control, FormField};
 use crate::page::Page;
+use crate::quoting::{quoted, quoted_apart};
 use crate::view::{QualifiedName, ViewState};
+
+/// How the sentence of a field begins that prints something else than its value
+/// ([`FieldOnPaper::sentence`]).
+pub const PRINTS_ANOTHER_VALUE: &str = "a field prints";
+
+/// How the sentence of a field begins that prints nothing of its value.
+pub const PRINTS_NO_VALUE: &str = "a field would print without its value";
 
 /// One widget's value against what its appearance put on the page.
 #[derive(Debug, Clone, PartialEq)]
@@ -147,28 +155,43 @@ pub enum Verdict {
 impl FieldOnPaper {
     /// The sentence a print job says for this field, with the page (`page_index`, zero-based) and
     /// the widget's object number, or `None` for a field printed with its value.
+    ///
+    /// **It begins with what happened, in this program's words**, [`PRINTS_ANOTHER_VALUE`] or
+    /// [`PRINTS_NO_VALUE`], then the values, and the field's name last. The name and the values are the
+    /// document's and stand as [`crate::quoting`] writes them, so no name begins the sentence, ends it
+    /// early, or takes the values' place (ADR 10704).
     #[must_use]
     pub fn sentence(&self, page_index: usize) -> Option<String> {
-        let at = format!(
-            "field {} (object {}, page {})",
-            self.field,
-            self.widget.number,
-            page_index.saturating_add(1)
-        );
+        let at = || {
+            format!(
+                "field {} (object {}, page {})",
+                quoted(&self.field),
+                self.widget.number,
+                page_index.saturating_add(1)
+            )
+        };
         match self.verdict {
             Verdict::Printed => None,
             Verdict::Missing => Some(format!(
-                "{at} would print without its value: its appearance put none of {:?} on the page",
-                self.expected
+                "{PRINTS_NO_VALUE}, {}: {}; its appearance put none of it on the page",
+                quoted(&self.expected),
+                at()
             )),
-            Verdict::Clipped => Some(format!(
-                "{at} prints {:?} of its value {:?}: the field's own rectangle cuts the rest",
-                self.printed, self.expected
-            )),
-            Verdict::Different => Some(format!(
-                "{at} prints {:?} where its value is {:?}",
-                self.printed, self.expected
-            )),
+            Verdict::Clipped => {
+                let (printed, expected) = quoted_apart(&self.printed, &self.expected);
+                Some(format!(
+                    "{PRINTS_ANOTHER_VALUE} {printed} of its value {expected}: {}; the field's own rectangle \
+                     cuts the rest",
+                    at()
+                ))
+            }
+            Verdict::Different => {
+                let (printed, expected) = quoted_apart(&self.printed, &self.expected);
+                Some(format!(
+                    "{PRINTS_ANOTHER_VALUE} {printed} where its value is {expected}: {}",
+                    at()
+                ))
+            }
         }
     }
 

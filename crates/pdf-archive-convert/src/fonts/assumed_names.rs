@@ -39,7 +39,7 @@ pub(super) fn said_unknown(
     spare: &mut Spare,
     substitutes: &mut Substitutes,
 ) -> Result<(), Because> {
-    let Some(target) = substitutes.target else {
+    let Some((target, counting)) = substitutes.target else {
         return Ok(());
     };
     if entries.get("ToUnicode").is_some()
@@ -63,18 +63,19 @@ pub(super) fn said_unknown(
         return Ok(());
     };
     let Some(map) = map_beside(
-        (document, target),
+        (document, target, counting),
         &used.dict,
         (&before, &after),
         used,
         Otherwise::TheProducers { as_read: false },
     )
-    .filter(|map| map.unknown > 0) else {
+    .filter(|map| map.unknown > 0 || map.lost.is_some()) else {
         return Ok(());
     };
     let at = spare
         .take(document)
         .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+    let ours = map.counted_on_to();
     substitutes.written.insert(at, map.stream);
     entries.insert(Name::new(b"ToUnicode".as_slice()), Object::Reference(at));
     substitutes
@@ -85,7 +86,7 @@ pub(super) fn said_unknown(
         format!(
             "font {}: a ToUnicode map beside its embedded face, whose glyphs are selected by names this \
              viewer chose; of the {} codes shown, {} read as unknown (U+FFFD), because {} no character \
-             for them, and the others as they do in the source{}",
+             for them{}, and the others as they do in the source{}",
             font_name(document, &used.dict, &used.name),
             map.shown,
             map.unknown,
@@ -94,6 +95,7 @@ pub(super) fn said_unknown(
             } else {
                 "this converter found"
             },
+            ours,
             map.unread,
         ),
     ));

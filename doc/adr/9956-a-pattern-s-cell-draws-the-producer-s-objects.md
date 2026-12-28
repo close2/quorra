@@ -1,7 +1,7 @@
 # 9956 — A pattern's cell draws the producer's objects
 
 Status: accepted. Sessions 3268 and 3271. Audit 3266 finding C11, audit 3270 finding C06. Amends ADR 3861. Clauses:
-ISO 32000-2 §12.5.6.23, §8.7.3.1.
+ISO 32000-2 §12.5.6.23, §8.7.3.1. What the report names is ADR 10538's.
 
 ## Context
 

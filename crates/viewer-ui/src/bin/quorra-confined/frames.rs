@@ -144,13 +144,13 @@ impl Host {
                     // Said once the worker took the route, so that a route refused below is
                     // never named as the one that drew the page (ADR 1831).
                     if let Some(line) = self.spoken.took(forecast) {
-                        println!("{line}");
+                        viewer_host::tell!("{line}");
                     }
                     self.retitle();
                 }
                 // The page keeps the route it had, which draws it; the sentence says why the
                 // quicker one was not taken.
-                Err(problem) => eprintln!(
+                Err(problem) => viewer_host::say!(
                     "page {}: the worker did not take the {chosen} route: {problem}",
                     forecast.page.saturating_add(1)
                 ),
@@ -162,7 +162,7 @@ impl Host {
     pub(crate) fn frame_landed(&mut self, landed: device::Landed) {
         if let Some(why) = landed.refused {
             let asked = self.screen.fall_back(&mut self.drawing);
-            eprintln!(
+            viewer_host::say!(
                 "the graphics device refused the frame ({why}); {asked} page(s) fall back to \
                  the processor"
             );
@@ -194,7 +194,9 @@ impl Host {
         // finding V04).
         if landed.function_refusals != self.function_refusals {
             for ground in &landed.function_refusals {
-                println!("note: a function shading was drawn on the processor's grid: {ground}");
+                viewer_host::tell!(
+                    "note: a function shading was drawn on the processor's grid: {ground}"
+                );
             }
             self.function_refusals = landed.function_refusals;
             self.retitle();
@@ -280,14 +282,14 @@ impl Host {
                 Presented::Nothing | Presented::Waited => {}
                 Presented::AskAgain => self.redraw(),
                 Presented::Refused(why) => {
-                    eprintln!("the frame could not be presented: {why}");
+                    viewer_host::say!("the frame could not be presented: {why}");
                 }
             },
             Some(Presentation::Software(_)) => self.present_software(),
             None => return,
         }
         for (page, words) in self.screen.refusals() {
-            eprintln!(
+            viewer_host::say!(
                 "page {} could not be drawn: {words}",
                 page.saturating_add(1)
             );
@@ -331,7 +333,7 @@ impl Host {
                 self.cards.shown(self.cards.standing(self.card_up()));
                 self.shown(extent);
             }
-            Err(problem) => eprintln!("the frame could not be presented: {problem}"),
+            Err(problem) => viewer_host::say!("the frame could not be presented: {problem}"),
         }
     }
 }

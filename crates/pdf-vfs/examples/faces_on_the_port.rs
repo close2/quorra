@@ -97,14 +97,24 @@ impl Workers for OneColumn {
                 budget,
                 Some(1),
             ))),
-            Column::Withheld => {
-                ConfinedWorkers::start(&bytes, None, policy, budget, MachineFaces::Withheld)
-                    .map(|worker| Box::new(worker) as Box<dyn Worker>)
-            }
-            Column::Offered => {
-                ConfinedWorkers::start(&bytes, None, policy, budget, MachineFaces::Offered)
-                    .map(|worker| Box::new(worker) as Box<dyn Worker>)
-            }
+            Column::Withheld => ConfinedWorkers::start(
+                &bytes,
+                None,
+                policy,
+                budget,
+                MachineFaces::Withheld,
+                pdf_vfs::AnswerWithin::default(),
+            )
+            .map(|worker| Box::new(worker) as Box<dyn Worker>),
+            Column::Offered => ConfinedWorkers::start(
+                &bytes,
+                None,
+                policy,
+                budget,
+                MachineFaces::Offered,
+                pdf_vfs::AnswerWithin::default(),
+            )
+            .map(|worker| Box::new(worker) as Box<dyn Worker>),
         }
     }
 }

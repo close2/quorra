@@ -137,6 +137,8 @@ pub struct Parser<'a> {
     short_of_data: bool,
     /// Whether the object [`Self::short_of_data`] asked about turned out to be a stream.
     stopped_at_data: bool,
+    /// See [`Self::defines_no_object`].
+    defines_no_object: bool,
     /// The bytes read past the cursor: where a stated `/Length` ends, to see whether `endstream`
     /// stands there, and the data of a stream refused for its length.
     checked: usize,
@@ -207,6 +209,7 @@ impl<'a> Parser<'a> {
             delimiting: None,
             short_of_data: false,
             stopped_at_data: false,
+            defines_no_object: false,
             checked: 0,
         }
     }
@@ -224,6 +227,7 @@ impl<'a> Parser<'a> {
             delimiting: None,
             short_of_data: false,
             stopped_at_data: false,
+            defines_no_object: false,
             checked: 0,
         }
     }
@@ -879,6 +883,17 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Whether the header last read states a generation no object has: a negative one, or one past
+    /// §7.5.4's "maximum generation number", 65,535.
+    ///
+    /// ISO 32000-2 §7.3.10 defines an object by its two numbers together, so what stands under such
+    /// a header is no object any reference names. It is read all the same, under generation 0, for a
+    /// reader that found it by where it is rather than by its name: a cross-reference stream, or an
+    /// object stream an entry places (ADR 10533).
+    pub(crate) const fn defines_no_object(&self) -> bool {
+        self.defines_no_object
+    }
+
     /// Reads `<number> <generation> obj` at the cursor, leaving it on the object's value.
     ///
     /// ISO 32000-2 §7.3.10 is where the three tokens come from:
@@ -921,13 +936,15 @@ impl<'a> Parser<'a> {
 
         // A count: `try_from` refuses a number past the type and nothing else, which the
         // refusal and the repair class each name (ADR 6901).
+        let generation = u16::try_from(generation).ok();
+        self.defines_no_object = generation.is_none();
         Ok(ObjectId::new(
             u32::try_from(number).map_err(|_| SyntaxError::Unexpected {
                 at,
                 found: format!("object number {number}"),
                 expected: "a number within range",
             })?,
-            u16::try_from(generation).unwrap_or_else(|_| {
+            generation.unwrap_or_else(|| {
                 self.lexer.note(&repair::GENERATION_OUT_OF_RANGE, at);
                 0
             }),

@@ -145,7 +145,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        println!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
+        viewer_host::tell!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
     }
 
     /// A continuation of the line above: indented under the message column, and carrying no
@@ -154,7 +154,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        println!("trace: {:9}   {what}", "");
+        viewer_host::tell!("trace: {:9}   {what}", "");
     }
 }
 
@@ -228,7 +228,9 @@ impl log::Log for Speak {
 
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
-            eprintln!("{}: {}: {}", record.level(), record.target(), record.args());
+            let said = format!("{}: {}: {}", record.level(), record.target(), record.args());
+            // A driver's message is a paragraph with its shader in it, and is kept one.
+            eprintln!("{}", viewer_host::untrusted::lines(said.as_bytes()));
         }
     }
 
@@ -473,7 +475,9 @@ pub(crate) fn describe_command(command: &Command) -> String {
             document,
             protection,
         } => format!("save a fresh copy of {document:?} ({protection:?})"),
-        Command::Written { document } => format!("the save of {document:?} is on disk"),
+        Command::Written { document, save } => {
+            format!("save {} of {document:?} is on disk", save.get())
+        }
         Command::OnDisk { document } => format!("{document:?} as it stands is on disk"),
         Command::Reopened { document, .. } => format!("{document:?} is open again"),
         Command::OpenSignedRevision { id, of, signature } => {

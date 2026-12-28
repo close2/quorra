@@ -134,10 +134,26 @@ pub struct Resource {
     /// The `config` packet's extended mapping rules and validation options (XFA 3.3 chapter 15,
     /// pages 386 and 1340; ADR 2450); its defaults where the resource holds no `config`.
     pub config: Config,
-    /// The stream whose text [`Datasets::keep`] splices: the `datasets` packet's in the array
+    /// The stream whose text [`Datasets::keep`] splices: the `datasets` packet's in §K.2's array
     /// form, the whole resource's in the stream form. A save replaces this one object, which is
-    /// §7.5.6's "objects that have been changed, replaced, or deleted".
+    /// §7.5.6's "objects that have been changed, replaced, or deleted". Object 0, the head of
+    /// §7.5.4's free list and so no object at all, where [`Self::datasets_stated`] is
+    /// [`DatasetsStated::NoPacket`].
     pub datasets_stream: ObjectId,
+    /// Whether the file states that packet.
+    pub datasets_stated: DatasetsStated,
+}
+
+/// How much of its `datasets` packet a resource states, and so what a save has to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatasetsStated {
+    /// The packet is in the file.
+    Packet,
+    /// The stream form's whole resource holds no `datasets` element: the text read is the
+    /// stream's with an empty one put in ([`Datasets::within`]).
+    NotInTheStream,
+    /// The array form names no `datasets` packet, and a save gives the array one (ADR 10535).
+    NoPacket,
 }
 
 impl Resource {
@@ -201,9 +217,11 @@ impl Resource {
     fn from_stream(document: &Document, id: ObjectId) -> Result<Self, PacketError> {
         let (text, tree) = packet(document, id, "XDP")?;
         let template = stream_template(&tree).ok_or(PacketError::Missing("template"))?;
-        let datasets = tree
-            .first("datasets")
-            .ok_or(PacketError::Missing("datasets"))?;
+        let datasets_stated = if tree.first("datasets").is_some() {
+            DatasetsStated::Packet
+        } else {
+            DatasetsStated::NotInTheStream
+        };
         let locale_set = tree.first("localeSet").map(|at| (&tree, at));
         let config = tree.first("config").is_some().then_some(&tree);
         let locales = noted(document, id, LocaleSet::read(locale_set, config));
@@ -213,8 +231,9 @@ impl Resource {
             template,
             locales,
             config,
-            datasets: Datasets::new(text, tree, datasets),
+            datasets: with_its_data(text, tree, "XDP")?,
             datasets_stream: id,
+            datasets_stated,
         })
     }
 
@@ -223,7 +242,6 @@ impl Resource {
     fn from_packets(document: &Document, packets: &[Object]) -> Result<Self, PacketError> {
         let named = |wanted: &str| named_packet(packets, wanted);
         let template_id = named("template").ok_or(PacketError::Missing("template"))?;
-        let datasets_id = named("datasets").ok_or(PacketError::Missing("datasets"))?;
         // Read first, for the views the template is read in (XFA 3.3 pages 69 and 170).
         let config = config_tree(document, named("config"));
         let settings = config.as_ref().map_or_default(Config::read);
@@ -236,16 +254,29 @@ impl Resource {
             tree.first("template")
                 .map(|root| Template::read_in_views(&tree, root, settings.views()))
         };
-        let (text, tree) = packet(document, datasets_id, "datasets")?;
+        let (datasets, datasets_stream, datasets_stated) = if let Some(id) = named("datasets") {
+            let (text, tree) = packet(document, id, "datasets")?;
+            tree.first("datasets")
+                .ok_or(PacketError::Missing("datasets"))?;
+            (
+                with_its_data(text, tree, "datasets")?,
+                id,
+                DatasetsStated::Packet,
+            )
+        } else {
+            let empty = Datasets::empty().map_err(|error| PacketError::Xml {
+                packet: "datasets",
+                error,
+            })?;
+            (empty, ObjectId::new(0, u16::MAX), DatasetsStated::NoPacket)
+        };
         let (template, noted) = read.ok_or(PacketError::Missing("template"))?;
-        let datasets = tree
-            .first("datasets")
-            .ok_or(PacketError::Missing("datasets"))?;
         record_template_repairs(document, template_id, noted);
         Ok(Self {
             template,
-            datasets: Datasets::new(text, tree, datasets),
-            datasets_stream: datasets_id,
+            datasets,
+            datasets_stream,
+            datasets_stated,
             locales: Self::locales(document, named("localeSet"), config.as_ref()),
             config: settings,
         })
@@ -272,6 +303,81 @@ impl Resource {
             Err(error) => LocaleSet::unreadable(error.to_string()),
         }
     }
+}
+
+/// The `datasets` packet of `text`, whose parse `tree` is, with an empty `xfa:data` where it states
+/// none.
+fn with_its_data(
+    text: String,
+    tree: xml::Tree,
+    packet: &'static str,
+) -> Result<Datasets, PacketError> {
+    Datasets::within(text, tree).map_err(|error| PacketError::Xml { packet, error })
+}
+
+/// The array §K.2 states a resource's packets in, with a `datasets` packet in stream `id`.
+///
+/// > Each packet represents a complete XML element, with the exception of the first and last
+/// > packet, which specify begin and end tags for the xdp:xdp element
+///
+/// so the new element goes before the last packet, whatever that packet is called: the clause
+/// makes it the end tag by its position, and its EXAMPLE 1 alone names it `/xdp:xdp`. An array
+/// whose first and last packets are not those two tags is not the array the sentence describes, and
+/// no place in it is known to be inside the element, so it gets none (ADR 10535).
+///
+/// # Errors
+///
+/// Why the array has no place for the packet, as the rest of a sentence after "because".
+pub(crate) fn with_datasets_packet(
+    document: &Document,
+    packets: &[Object],
+    id: ObjectId,
+) -> Result<Object, &'static str> {
+    if packets.as_chunks::<2>().0.iter().any(
+        |[name, _]| matches!(name, Object::String(name) if pdf_syntax::text_string(name) == "datasets"),
+    ) {
+        return Err("the XFA resource's array names a datasets packet that is no stream");
+    }
+    if !enclosed(document, packets) {
+        return Err(
+            "the first and last packets of the XFA resource's array are not the begin and end \
+             tags of its xdp:xdp element, so no place in it is known to be inside that element",
+        );
+    }
+    let mut packets = packets.to_vec();
+    let at = packets.len().saturating_sub(2);
+    packets.splice(
+        at..at,
+        [
+            Object::String(b"datasets"[..].into()),
+            Object::Reference(id),
+        ],
+    );
+    Ok(Object::Array(packets.into()))
+}
+
+/// Whether the first and last packets of `packets` "specify begin and end tags for the xdp:xdp
+/// element" (§K.2), read from their texts: an element put between the two is a child of that
+/// root. Their names say nothing about it.
+fn enclosed(document: &Document, packets: &[Object]) -> bool {
+    let (pairs, odd) = packets.as_chunks::<2>();
+    let [
+        [Object::String(_), Object::Reference(first)],
+        ..,
+        [Object::String(_), Object::Reference(last)],
+    ] = pairs
+    else {
+        return false;
+    };
+    let text = |id: ObjectId| {
+        let object = document.value_of(id);
+        // not a repair: a tag that does not decode is no tag, and the caller says what is owed.
+        decoded_within_bound(document, object.as_stream()?, MAX_PACKET_BYTES, "XDP").ok()
+    };
+    let (Some(first), Some(last)) = (text(*first), text(*last)) else {
+        return false;
+    };
+    odd.is_empty() && xfa_form::encloses(&first, &last)
 }
 
 /// What XFA 3.3's validations before a print found (page 1340's `prePrint`; ADR 7182).
@@ -538,8 +644,8 @@ fn noted(document: &Document, id: ObjectId, locales: LocaleSet) -> LocaleSet {
 /// The whole resource as one XDP document (§K.2: "\[t]he format of an XFA resource is described in
 /// the XML Data Package (XDP) Specification"): the stream of the first form, or the packets of the
 /// second in the array's order, whose first and last "specify begin and end tags for the xdp:xdp
-/// element", so that their texts together are the document. An array whose first packet is not
-/// that begin tag still names the packets the resource is made of, and they are read inside the
+/// element", so that their texts together are the document. An array whose first packet is neither
+/// that begin tag ([`enclosed`]) nor named as it still names the packets the resource is made of, and they are read inside the
 /// root page 1041 of XFA 3.3 names, declared as its page 1035 asks — a reading of a file §K.2's
 /// sentence does not describe, so that its form is still submitted whole. `None` where the form
 /// dictionary states no resource. The whole is held to [`MAX_PACKET_BYTES`].
@@ -548,7 +654,8 @@ fn resource_text(document: &Document) -> Option<Result<(String, xml::Tree), Pack
         Entry::Stream(id) => return Some(packet(document, id, "XDP")),
         Entry::Packets(packets) => packets,
     };
-    let rooted = matches!(packets.first(), Some(Object::String(name)) if pdf_syntax::text_string(name) == "xdp:xdp");
+    let rooted = matches!(packets.first(), Some(Object::String(name)) if pdf_syntax::text_string(name) == "xdp:xdp")
+        || enclosed(document, &packets);
     let mut whole = Vec::new();
     if !rooted {
         whole.extend_from_slice(b"<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\">");

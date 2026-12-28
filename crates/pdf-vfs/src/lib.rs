@@ -11,7 +11,7 @@
 //! side of the worker protocol here, and says why: "\[t]he faces contain *no* layout knowledge —
 //! adding `fonts/` one day is a core change that both faces grow simultaneously".
 //!
-//! # The five pieces, and where each lives
+//! # The six pieces, and where each lives
 //!
 //! - [`layout`] is the tree, as one declarative table: path pattern → generator → write mapping.
 //!   It is the whole design, and it is data rather than control flow so that a reviewer can read
@@ -21,6 +21,7 @@
 //! - [`generation`] is the key, and section 5.4's consistency rule, which is a **correctness**
 //!   requirement — a generation served after the document changed is a wrong answer given
 //!   silently.
+//! - `deadline` is how long one question to a worker may take, for every face alike.
 //! - [`cache`] is what makes section 5.5's "no virtual file is stat'd before it is generated"
 //!   affordable, since every `cp` is a `stat` and then a `read`.
 //! - [`commit`] is the transaction: a POSIX write is `create`, `write` several times, `flush` and
@@ -74,6 +75,7 @@ pub mod cache;
 pub mod commit;
 mod confined;
 mod consent;
+mod deadline;
 mod directory;
 mod error;
 pub mod generation;
@@ -108,6 +110,7 @@ pub use confined_transport::untrusted;
 pub use crate::commit::{Abandoned, Committed, Errno, Pending, Provenance, StagedId};
 pub use crate::confined::{Confined, ConfinedWorkers};
 pub use crate::consent::Questions;
+pub use crate::deadline::AnswerWithin;
 pub use crate::error::{Refused, VfsError};
 pub use crate::generation::{FileBacking, MemoryBacking};
 pub use crate::serve::{
@@ -181,6 +184,12 @@ pub struct Config {
     /// manager survives. Past this the listing is refused by name rather than truncated, because
     /// a truncated directory is a wrong answer that looks like a right one.
     pub max_entries: usize,
+    /// How long a write waits for another program to let go of the document's lock before it is
+    /// refused ([`VfsError::Held`]).
+    ///
+    /// Another mount of the same document holds it for one replacement of the file, so this is far
+    /// longer than any honest wait. The rest of the mount goes on meanwhile (ADR 10484).
+    pub lock_wait: std::time::Duration,
     /// The language the person types in, as the host knows it: a BCP 47 language tag such as
     /// `en-US`, or `None` where the host has no such setting.
     ///
@@ -194,8 +203,8 @@ pub struct Config {
 
 impl Default for Config {
     /// 64 MiB of cache, the transform seam's own budget, restrictions off, both resolutions,
-    /// 512 MiB of one write in flight and 1 GiB of all of them, 65 536 entries a directory, and
-    /// no language stated.
+    /// 512 MiB of one write in flight and 1 GiB of all of them, 65 536 entries a directory, ten
+    /// seconds for a lock, and no language stated.
     ///
     /// The cache figure is a stated choice rather than a measurement: it is a few pages of a
     /// large document at 300 dpi, which is the working set a `cp -r` of one directory has. A
@@ -209,6 +218,7 @@ impl Default for Config {
             max_staged_bytes: 512 << 20,
             max_staged_total: 1 << 30,
             max_entries: 1 << 16,
+            lock_wait: std::time::Duration::from_secs(10),
             language: None,
         }
     }
@@ -384,6 +394,25 @@ struct Serving {
     /// How many bytes the writes in [`Serving::staged`] hold together, which
     /// [`Config::max_staged_total`] bounds.
     staged_bytes: usize,
+    /// The generation no worker could open in time, where the last one tried was such a one.
+    unopened: Option<Unopened>,
+}
+
+/// A generation whose worker was ended before it had said how many pages there are.
+///
+/// Every operation needs that answer and waits for it under the mount's lock, so asking again at
+/// once would leave the mount standing still for ever. The document is refused in the same words
+/// until as long again has passed, and it takes at most half of the mount's time (ADR 10485).
+#[derive(Debug, Clone, Copy)]
+struct Unopened {
+    /// Which one.
+    generation: Generation,
+    /// When the worker was ended.
+    ended: std::time::Instant,
+    /// How long it had been waited for.
+    after: std::time::Duration,
+    /// Whether what ran out was its processor time.
+    working: bool,
 }
 
 /// One generation of the document, and what has been read of it so far.

@@ -276,9 +276,10 @@ impl OpenFile {
         }
     }
 
-    /// Whether `command` answers something the last worker asked, or opens a file in it, and so is
-    /// nothing to a worker that replaces it: what is held of these goes with the worker they were
-    /// for. What a server answered is such an answer: the request was the last worker's.
+    /// Whether `command` answers something the last worker asked, opens a file in it, or speaks of a
+    /// save it made, and so is nothing to a worker that replaces it: what is held of these goes with
+    /// the worker they were for. What a server answered is such an answer: the request was the last
+    /// worker's.
     #[must_use]
     pub fn is_for_the_last_worker(command: &Command) -> bool {
         matches!(
@@ -294,6 +295,7 @@ impl OpenFile {
                 | Command::Unanswered { .. }
                 | Command::PolicyCopy { .. }
                 | Command::RevocationMaterial { .. }
+                | Command::Written { .. }
         )
     }
 
@@ -349,6 +351,13 @@ impl OpenFile {
     /// `Event::PasswordRequired`: the prompt is about the file carried, where there is one.
     pub fn locked(&mut self) {
         self.prompting = self.carried.take();
+    }
+
+    /// A `PasswordRequired` that came while a prompt was up: the prompt stays about its own file, and
+    /// the file carried is not asked about. `Some` where there was one, which the worker holds for
+    /// its password until it is told that none comes, as [`Self::declined`] says.
+    pub fn locked_behind_the_prompt(&mut self) -> Option<Purpose> {
+        self.carried.take().map(|offer| offer.purpose)
     }
 
     /// Whether the prompt is about a file a document named rather than the window's own.

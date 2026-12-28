@@ -223,10 +223,11 @@ impl Host {
         };
         for one in bridge.requested() {
             let Some(means) = one.means else {
-                eprintln!(
+                viewer_host::say!(
                     "note: an assistive technology asked for {:?} on node {:?}, which this host \
                      does not carry out",
-                    one.action, one.node
+                    one.action,
+                    one.node
                 );
                 continue;
             };
@@ -240,15 +241,8 @@ impl Host {
                 // `Edit::Turn` `Host::toggle_control` sends, decided by the same function (ADRs 0630,
                 // 10147).
                 Act::Click { at } => {
-                    if self.ready_for_the_click(at) && !self.click_page(at) {
-                        self.dispatch(Command::Pointer {
-                            at,
-                            action: PointerAction::Pressed,
-                        });
-                        self.dispatch(Command::Pointer {
-                            at,
-                            action: PointerAction::Released,
-                        });
+                    if !self.keep_what_is_at(at, viewer_host::Press::Click(at)) {
+                        self.click_at(at);
                     }
                 }
                 // A press puts the anchor down and a drag carries it to the other end. A caret is
@@ -277,6 +271,16 @@ impl Host {
         }
     }
 
+    /// A client's click at `at`: what [`Self::click_page`] turns, or the press and the release it is.
+    pub(crate) fn click_at(&mut self, at: (f32, f32)) {
+        if self.click_page(at) {
+            return;
+        }
+        for action in [PointerAction::Pressed, PointerAction::Released] {
+            self.dispatch(Command::Pointer { at, action });
+        }
+    }
+
     /// §12.7.5.2's half of a click, at a point of the page's own viewport.
     ///
     /// **The other half of the delegated click, and it needed no message and no C++** (ADR 0630).
@@ -300,10 +304,7 @@ impl Host {
                 .trace
                 .say(Topic::Access, format_args!("refused: {said}"));
             // A link's or a field's words are the document's (ADR 4040).
-            eprintln!(
-                "note: {}",
-                viewer_host::untrusted::said(&said, viewer_host::untrusted::SENTENCE_BYTES)
-            );
+            viewer_host::say!("note: {said}");
         }
         match clicked {
             viewer_host::Clicked::Toggles {

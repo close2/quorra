@@ -76,14 +76,26 @@ impl Host {
         // no toolkit button stands over one to take them (ADR 1357). A key a placed control had
         // the keyboard for never arrives: `MainWindow::keyPressEvent` keeps Enter from one.
         let page = viewer_host::Keyboard::Page;
-        if let Some(gone) = self.ready_for_the_key(stated, held, page) {
-            self.act_on(gone);
-            return;
+        if !self.keep_the_key(stated, held, page) {
+            self.decide_the_key(stated, held);
         }
+    }
+
+    /// What `key`, which reached the page, comes to as the viewer stands, done.
+    pub(super) fn decide_the_key(
+        &mut self,
+        stated: viewer_host::Key,
+        held: viewer_host::Modifiers,
+    ) {
+        let page = viewer_host::Keyboard::Page;
         let mode = viewer_host::Mode::of(&self.state.presenting);
         let waiting = self.waiting();
         let decided = viewer_host::decide(&self.state.viewer, stated, held, mode, waiting, page);
-        self.act_on(decided);
+        if matches!(decided, viewer_host::Decided::NotYet) {
+            self.keep_the_undecided(stated, held);
+        } else {
+            self.act_on(decided);
+        }
     }
 
     /// What a key or a menu entry decided, done.
@@ -93,6 +105,7 @@ impl Host {
                 self.dispatch(Command::Activate(annotation));
             }
             viewer_host::Decided::Say(said) => self.say(&said),
+            viewer_host::Decided::NotYet => self.say(viewer_host::answering::NOT_ANSWERED_YET),
             viewer_host::Decided::Send(command) => self.dispatch(command),
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
@@ -187,7 +200,7 @@ impl Host {
     /// one hand-written `unsafe` token. So showing a find bar, a panel or a card of notices is a
     /// [`QtUpdate`](crate::bridge::ffi::QtUpdate) field the window reads back — the shape `window`
     /// has had since ADR 0470 and `clipboard` since ADR 0519.
-    fn window_act(&mut self, act: viewer_host::WindowAct) {
+    pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // Qt places widgets in logical pixels and `Command::Scroll` speaks device ones, which
             // is why the table states a distance rather than building the message itself.
@@ -350,7 +363,7 @@ impl Host {
         let (x, y) = travel.distance();
         let (dx, dy) = (-x * self.scale, -y * self.scale);
         if zoom_probe_enabled() {
-            eprintln!(
+            viewer_host::say!(
                 "zoom-record {{\"v\":1,\"host\":\"qt\",\"pid\":{},\"kind\":\"scroll-dispatch\",\"unit\":\"{}\",\"dx_device\":{dx},\"dy_device\":{dy}}}",
                 std::process::id(),
                 if pixels { "pixels" } else { "notches" },
@@ -392,7 +405,7 @@ impl Host {
             viewer_host::ZoomTravel::Factor(factor) => (0, factor),
         };
         if zoom_probe_enabled() {
-            eprintln!(
+            viewer_host::say!(
                 "zoom-record {{\"v\":1,\"host\":\"qt\",\"pid\":{},\"kind\":\"zoom-accumulator\",\"amount\":{amount},\"unit\":\"{}\",\"steps\":{steps},\"factor\":{factor},\"core_x\":{x},\"core_y\":{y}}}",
                 std::process::id(),
                 if pixels { "pixels" } else { "notches" },
@@ -407,7 +420,9 @@ impl Host {
             && zoom_probe_enabled()
             && let Some(placed) = viewer_host::placement_receipt(&self.state.viewer)
         {
-            eprintln!("zoom-probe qt zoom-geometry {{\"anchor_x\":{x},\"anchor_y\":{y},{placed}}}");
+            viewer_host::say!(
+                "zoom-probe qt zoom-geometry {{\"anchor_x\":{x},\"anchor_y\":{y},{placed}}}"
+            );
         }
     }
 

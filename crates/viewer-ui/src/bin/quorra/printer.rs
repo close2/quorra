@@ -59,36 +59,45 @@ impl App {
 
     /// The panel and its job looked at once: an answer taken where one has arrived, the next page
     /// started, the job ended on its sentence. Answers whether a page of the job is still to
-    /// come, so that the loop comes round again at [`viewer_host::printing::POLL`] — the job's
-    /// threads wake nobody.
+    /// come, or the job still to be counted, so that the loop comes round again at
+    /// [`viewer_host::printing::POLL`] — the job's threads wake nobody.
     pub(crate) fn look_at_the_printing(&mut self) -> bool {
         if let Some(panel) = self.print_panel.as_mut() {
             match panel.look() {
                 Look::Same => {}
                 Look::Changed => {
                     if let Some(said) = panel.said() {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                     self.redraw();
                 }
                 Look::Press(route) => self.hold_the_press_job(route),
             }
         }
-        self.mind_the_press_print()
+        let uncounted = self.print_panel.as_ref().is_some_and(Panel::is_uncounted);
+        self.mind_the_press_print() || uncounted
     }
 
     /// ADR 4337 point 5 for the panel's job: its pages' losses counted and the reader's
     /// `--print-losses=` applied by the one decision every print route asks, and the paper they
-    /// need settled, before anything is drawn for the printer (ADRs 4797, 9680).
+    /// need settled, before anything is drawn for the printer (ADRs 4797, 9680). Where the pages have
+    /// not been answered for yet the panel keeps the job and this is asked again at the next look
+    /// (ADR 10459).
     pub(crate) fn hold_the_press_job(&mut self, route: PressRoute) {
         let Some(panel) = self.print_panel.as_mut() else {
             return;
         };
-        let held = viewer_host::printing::hold(
+        let Ok(held) = viewer_host::printing::hold(
             &self.viewer,
             panel.pages().to_vec(),
             self.restrictions.print_losses(),
-        );
+        ) else {
+            if panel.uncounted(route) {
+                viewer_host::tell!("note: {}", viewer_host::printing::NOT_COUNTED_YET);
+                self.redraw();
+            }
+            return;
+        };
         let sizes = panel.pages().to_vec().into_iter().filter_map(|page| {
             match self.viewer.query(Query::PrintSize(page)) {
                 Answer::PrintSize(size) => Some(size),
@@ -97,7 +106,7 @@ impl App {
         });
         let start = panel.held(route, held, sizes);
         if let Some(said) = panel.said() {
-            println!("note: {said}");
+            viewer_host::tell!("note: {said}");
         }
         if let Some(route) = start {
             self.start_the_press_print(route);
@@ -115,7 +124,7 @@ impl App {
         let (grant, template) = (panel.grant(), panel.template());
         let title = panel.title().to_owned();
         let queue = route.queue().to_owned();
-        println!("note: printing to {queue} in the press's colourants, over IPP");
+        viewer_host::tell!("note: printing to {queue} in the press's colourants, over IPP");
         // The job spools in the press's colourants, so its pages are drawn for that press
         // (§11.4.7's output device, ADR 9174).
         self.dispatch(Command::Print(Printing::OntoPress));
@@ -155,10 +164,10 @@ impl App {
                 self.press_print = None;
                 self.print_panel = None;
                 for note in &notes {
-                    println!("note: {note}");
+                    viewer_host::tell!("note: {note}");
                 }
                 self.finish_the_print();
-                println!("note: {ending}");
+                viewer_host::tell!("note: {ending}");
                 self.redraw();
                 false
             }
@@ -177,17 +186,23 @@ impl App {
     /// A key while the panel is up, which is modal for the archive card's reason: the arrows that
     /// move between queues are the arrows that move between pages.
     pub(crate) fn print_key(&mut self, key: &Key<&str>) {
+        let a_page = match key {
+            Key::Named(NamedKey::PageDown) => self.a_page_of_the_card(true),
+            Key::Named(NamedKey::PageUp) => self.a_page_of_the_card(false),
+            _ => 0,
+        };
         let Some(panel) = self.print_panel.as_mut() else {
             return;
         };
         let changed = match key {
             Key::Named(NamedKey::ArrowUp) => panel.move_by(-1),
             Key::Named(NamedKey::ArrowDown) => panel.move_by(1),
+            Key::Named(NamedKey::PageUp | NamedKey::PageDown) => panel.move_by(a_page),
             Key::Named(NamedKey::Enter) => match panel.enter() {
                 Enter::Nothing => false,
                 Enter::Asked => {
                     if let Some(said) = panel.said() {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                     true
                 }
@@ -199,14 +214,14 @@ impl App {
             Key::Named(NamedKey::Escape) => match panel.escape() {
                 Escape::Close => {
                     self.print_panel = None;
-                    println!(
+                    viewer_host::tell!(
                         "note: the print panel is closed; the window shows what would print until \
                          the print key ends it"
                     );
                     true
                 }
                 Escape::Declined(said) => {
-                    println!("note: {said}");
+                    viewer_host::tell!("note: {said}");
                     true
                 }
                 Escape::StopJob => {
@@ -222,6 +237,18 @@ impl App {
         if changed {
             self.redraw();
         }
+    }
+
+    /// How many lines a page of the panel's card is in this window ([`viewer_ui::chrome::a_page`]).
+    fn a_page_of_the_card(&self, down: bool) -> isize {
+        let (Some(panel), Some(chrome), Some((_, tall, scale))) = (
+            self.print_panel.as_ref(),
+            self.chrome.as_ref(),
+            self.window(),
+        ) else {
+            return 0;
+        };
+        viewer_ui::chrome::a_page(chrome, panel, tall, scale, down)
     }
 
     /// The panel's card, where it is up.

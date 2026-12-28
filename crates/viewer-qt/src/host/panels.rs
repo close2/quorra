@@ -160,12 +160,14 @@ impl Host {
     /// [`Self::page_row`]'s shape and every one of its reasons: one file at a time, the pixels
     /// copied out because the C++ side keeps a `QPixmap` of them, and a zero width for a file
     /// that states no §12.3.4 `/Thumb` on its first page — which is most files, and is a document
-    /// being quiet rather than a failure (ADR 1251).
+    /// being quiet rather than a failure (ADR 1251). What the viewer has not said yet is
+    /// [`QtPage::waiting`], which the C++ side does not keep.
     pub(crate) fn attachment_preview(&self, name: &str) -> QtPage {
-        qt_page(
-            String::new(),
-            viewer_host::panel::attachment_preview(&self.state.viewer, name).as_ref(),
-        )
+        let preview = viewer_host::panel::attachment_preview(&self.state.viewer, name);
+        QtPage {
+            waiting: preview.is_err(),
+            ..qt_page(String::new(), preview.unwrap_or(None).as_ref())
+        }
     }
 
     /// Where §12.3.6's `FreeForm` puts one file's thumbnail, from the one place all three windows
@@ -404,12 +406,14 @@ fn qt_page(label: String, image: Option<&pdf_render::Image>) -> QtPage {
             width: image.width,
             height: image.height,
             pixels: image.rgba_samples().into_owned(),
+            waiting: false,
         },
         None => QtPage {
             label,
             width: 0,
             height: 0,
             pixels: Vec::new(),
+            waiting: false,
         },
     }
 }

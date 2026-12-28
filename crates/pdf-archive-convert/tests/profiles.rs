@@ -725,20 +725,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
         "-",
         GREY,
     ),
-    (
-        "site.\"graphics/separations-of-one-name-agree\"",
-        "remedy",
-        "supply",
-        "stop",
-        ONE_INK,
-    ),
-    (
-        "site.\"graphics/separations-of-one-name-agree\"",
-        "winner",
-        "first",
-        "-",
-        ONE_INK,
-    ),
 ];
 
 /// Why `as-shown` keeps the refusal of a mark no step keeps at 2a (ADR 9871).
@@ -763,10 +749,6 @@ const PICTURES: &str = "a page kept as a picture loses the text a reader could s
 /// Why `as-shown` does not take the loss `grey-as-the-press-black`.
 const GREY: &str = "a grey composited in four components moves to the press's black ink, a colour the \
      window did not show (ADR 4146, ADR 9846)";
-
-/// Why `as-shown` does not settle one ink's two definitions.
-const ONE_INK: &str = "settling on one definition repaints the marks of the other in a colour the \
-     window did not show (ADR 9555)";
 
 /// Every `key = value` of a profile file under its table's header, comments and the two keys that
 /// say who the profile is left out.

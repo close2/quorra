@@ -84,6 +84,16 @@ pub(super) struct TransferState {
 }
 
 impl TransferState {
+    /// Whether the two are one selection, or none: a function has no equality to ask, so one stated
+    /// by two `gs` operators is two.
+    pub(super) fn is_that_of(&self, other: &Self) -> bool {
+        match (&self.effective, &other.effective) {
+            (None, None) => true,
+            (Some(one), Some(two)) => Arc::ptr_eq(one, two),
+            _ => false,
+        }
+    }
+
     /// What the file has stated, for the one caller entitled to ask.
     ///
     /// **That caller is [`super::Interpreter::transfer_for_mark`] and no other**, because what a

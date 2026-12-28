@@ -2595,3 +2595,40 @@ fn a_header_of_headers_is_said_no_longer_than_one() {
     assert!(outer.len() <= 1024 + 64, "{} bytes", outer.len());
     assert_eq!(inner, "twelve bytes twelve bytes, twelve bytes");
 }
+
+/// However many reports a page's answer holds, no two nodes have one identifier: a platform's
+/// adapter panics on a child named twice. The ones past the first are said as a number.
+#[test]
+fn a_flood_of_reports_leaves_every_identifier_its_own() {
+    let reports = vec!["not drawn".to_owned(); 1_000_100];
+    let nodes = [typed("words", (0.0, 0.0), 10.0)];
+    let update = built(view(&nodes, &reports));
+    let mut ids: Vec<u64> = update.nodes.iter().map(|(id, _)| id.0).collect();
+    ids.sort_unstable();
+    let all = ids.len();
+    ids.dedup();
+    assert_eq!(ids.len(), all);
+    let said = node(&update, NodeId(3)).children().len();
+    assert_eq!(said, 1001);
+    assert_eq!(
+        node(&update, NodeId(1_001_000)).value(),
+        Some("and 999100 more like these")
+    );
+}
+
+/// The most a page answers with, elements and annotations each: every identifier is one node's.
+#[test]
+fn the_fullest_page_leaves_every_identifier_its_own() {
+    let most = viewer_core::StructureCut::NODES;
+    let nodes = vec![typed("words", (0.0, 0.0), 10.0); most];
+    let widgets = vec![form(None); most];
+    let update = built(PageView {
+        widgets: &widgets,
+        ..view(&nodes, &["not drawn".to_owned()])
+    });
+    let mut ids: Vec<u64> = update.nodes.iter().map(|(id, _)| id.0).collect();
+    ids.sort_unstable();
+    let all = ids.len();
+    ids.dedup();
+    assert_eq!(ids.len(), all);
+}

@@ -427,9 +427,11 @@ classes! {
     /// An indirect object with no `endobj` keyword.
     ENDOBJ_MISSING = "syntax/endobj-missing", "ISO 32000-2 §7.3.10",
         "an indirect object with no endobj keyword was read without one";
-    /// A generation number in an object header too large for 16 bits.
+    /// A generation number in an object header that no object has: a negative one, or one past
+    /// §7.5.4's largest.
     GENERATION_OUT_OF_RANGE = "syntax/generation-out-of-range", "ISO 32000-2 §7.3.10",
-        "an object header's generation number past 65 535 was read as 0";
+        "what stands under an object header whose generation number is negative or past 65 535 was \
+         read as no object a reference names";
 
     // ---- objects, §7.3.10 and §7.5 -----------------------------------------------------------
 

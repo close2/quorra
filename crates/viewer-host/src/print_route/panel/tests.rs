@@ -191,6 +191,17 @@ fn a_queue_that_takes_pdf_in_colour_is_the_press_s_and_its_job_starts() {
         panic!("the press's route: {:?}", panel.said());
     };
     assert_eq!(route.queue(), "test");
+    // Pages nobody has answered for yet: the job is neither sent nor refused, and the next look hands
+    // the route out again, so that the window asks once more (ADR 10459).
+    assert!(panel.uncounted(route), "the wait is said");
+    assert!(panel.is_uncounted() && !panel.printing());
+    let Look::Press(route) = panel.look() else {
+        panic!("the job still waits for its count");
+    };
+    assert!(!panel.uncounted(route), "and said once");
+    let Look::Press(route) = panel.look() else {
+        panic!("the job still waits for its count");
+    };
     let route = panel
         .held(route, Held::Print { said: None }, [LETTER, LETTER])
         .expect("the level lets it print");
@@ -261,6 +272,10 @@ fn a_queue_that_is_not_the_press_s_is_said_and_a_declined_job_is_said() {
                 route,
                 Held::Ask {
                     question,
+                    each: format!(
+                        "Each of them:\npage 1: a mark (object 4)\npage 2: {}",
+                        "a word ".repeat(200)
+                    ),
                     declined: "nothing was printed".to_owned(),
                 },
                 [LETTER],
@@ -273,6 +288,35 @@ fn a_queue_that_is_not_the_press_s_is_said_and_a_declined_job_is_said() {
             .iter()
             .any(|line| line.text == "this job leaves out 2 marks")
     );
+    // Every mark is on the card, by scrolling, in lines a low window can show; the paper's notice comes
+    // first and the answers stay (findings 3423-C03 and C07).
+    let scrolled = |panel: &Panel| -> Vec<String> {
+        let lines = panel.lines();
+        let shown = lines.iter().filter(|line| line.look == LineLook::Scrolled);
+        shown.map(|line| line.text.clone()).collect()
+    };
+    let whole = scrolled(&panel);
+    assert_eq!(
+        whole[..4],
+        [
+            "this job leaves out 2 marks",
+            crate::restriction::EACH_BELOW,
+            "Each of them:",
+            "page 1: a mark (object 4)"
+        ]
+    );
+    assert_eq!(whole.len(), 7, "the long one is in three pieces");
+    assert!(whole.iter().all(|line| line.len() <= 600));
+    assert!(!panel.move_by(-1), "it is at its top");
+    assert!(panel.move_by(3));
+    assert_eq!(scrolled(&panel), whole[3..]);
+    let lines = panel.lines();
+    assert!(lines.iter().any(|line| line.text.starts_with("… 3 above")));
+    assert!(lines.iter().any(|line| line.text == "your level asks"));
+    assert_eq!(panel.above(), &whole[..3]);
+    assert!(panel.move_by(super::A_PAGE));
+    assert_eq!(scrolled(&panel), whole[6..], "its last line stays");
+    assert!(!panel.move_by(1));
     assert_eq!(
         panel.escape(),
         Escape::Declined("nothing was printed".to_owned())
@@ -331,6 +375,54 @@ fn a_job_whose_paper_cannot_be_asked_for_is_a_question_before_it_is_sent() {
             );
         }
     }
+    served.join().expect("the endpoint");
+}
+
+/// Finding 3442-C03. Where a job owes the paper's sentence and leaves out marks, the line that says every
+/// one of them is listed stands under the one that says how many they are, and not under the paper's.
+#[test]
+fn the_list_is_announced_under_what_it_lists() {
+    let (address, served) = endpoint_at(vec!["/", "/printers/test"], |request| {
+        if u16::from_be_bytes([request[2], request[3]]) == CUPS_GET_PRINTERS {
+            listing(request, &[("test", None)])
+        } else {
+            takes(request, "application/pdf")
+        }
+    });
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let mut panel = open(&address, &wakes);
+    assert!(matches!(answered(&mut panel), Look::Changed));
+    assert!(matches!(panel.enter(), Enter::Asked));
+    let Look::Press(route) = answered(&mut panel) else {
+        panic!("the press's route: {:?}", panel.said());
+    };
+    let held = Held::Ask {
+        question: crate::Question {
+            reasons: "this job leaves out 2 marks\nof two kinds".to_owned(),
+            choice: "your level asks".to_owned(),
+        },
+        each: "Each of them:\npage 1: a mark (object 4)".to_owned(),
+        declined: "nothing was printed".to_owned(),
+    };
+    let tabloid = pdf_render::Size::new(792.0, 1224.0);
+    assert!(panel.held(route, held, [LETTER, tabloid]).is_none());
+    let lines = panel.lines();
+    let says: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.look == LineLook::Scrolled)
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(says[0].starts_with("no paper is asked of test"), "{says:?}");
+    assert_eq!(
+        says[1..],
+        [
+            "this job leaves out 2 marks",
+            crate::restriction::EACH_BELOW,
+            "of two kinds",
+            "Each of them:",
+            "page 1: a mark (object 4)",
+        ]
+    );
     served.join().expect("the endpoint");
 }
 

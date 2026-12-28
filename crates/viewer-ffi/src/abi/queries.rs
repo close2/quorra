@@ -3,7 +3,7 @@
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
 use super::layouts::{PdfvFrame, PdfvGeometry, PdfvViewing};
-use super::shared::{caller_array, copy_bytes_into, copy_out, owned_text};
+use super::shared::{caller_array, copy_bytes_into, copy_out, finite, owned_text};
 use crate::answers::Matches;
 use crate::events::Events;
 use crate::kinds::{ControlKind, PageModeKind, PixelFormat, PreferenceKey, RowKind, ZoomKind};
@@ -97,7 +97,9 @@ pub unsafe extern "C" fn quorra_view(viewer: *const Session, view: *mut PdfvView
 /// Puts the reader back at a view `quorra_view` answered with.
 ///
 /// [`Status::WrongKind`] for a magnification code this build does not define, which is what every
-/// other entry point taking a kind answers.
+/// other entry point taking a kind answers. `QUORRA_NUMBER_OUT_OF_RANGE` for a scroll that is not
+/// finite, and for such a `scale` where the code is the one that reads it; the view is then as it
+/// was (ADR 10549).
 ///
 /// # Safety
 ///
@@ -114,6 +116,11 @@ pub unsafe extern "C" fn quorra_set_view(
     let Some(kind) = ZoomKind::from_code(view.zoom) else {
         return Status::WrongKind.code();
     };
+    if !finite(&[view.scroll_x, view.scroll_y])
+        || (matches!(kind, ZoomKind::Scale) && !finite(&[view.scale]))
+    {
+        return Status::OutOfRange64.code();
+    }
     *events = Box::into_raw(Box::new(viewer.set_view(viewer_core::Viewing {
         page: view.page,
         layout: None,

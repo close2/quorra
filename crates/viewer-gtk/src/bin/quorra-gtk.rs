@@ -129,7 +129,7 @@ fn main() -> glib::ExitCode {
     let arguments = match arguments(std::env::args().skip(1)) {
         Ok(arguments) => arguments,
         Err(complaint) => {
-            eprintln!("{complaint}");
+            viewer_host::say!("{complaint}");
             return glib::ExitCode::FAILURE;
         }
     };
@@ -155,7 +155,7 @@ fn main() -> glib::ExitCode {
     ) {
         Ok(opening) => std::cell::Cell::new(Some(opening)),
         Err(error) => {
-            eprintln!("{error}");
+            viewer_host::say!("{error}");
             return glib::ExitCode::FAILURE;
         }
     };

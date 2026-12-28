@@ -135,10 +135,7 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_window() {
     // §12.5.6.15's file is the annotation's rather than §7.7.4's tree's, so the press is seen in
     // the edit log and on the page rather than in `Query::Attachments`' list.
     assert!(dirty(&window), "the press placed the file");
-    assert_eq!(
-        viewer_host::attaching::detachable(&window.state.viewer),
-        Vec::<String>::new()
-    );
+    assert_eq!(names(&window.state.viewer), Vec::<String>::new());
     let placed = [(4.0, 4.0), (4.0, -4.0), (-4.0, 4.0), (-4.0, -4.0)]
         .into_iter()
         .any(|(dx, dy)| {
@@ -163,7 +160,7 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_window() {
         .map(|name| name.to_string_lossy().into_owned())
         .expect("the test's file has a name");
     assert_eq!(
-        viewer_host::attaching::detachable(&window.state.viewer),
+        names(&window.state.viewer),
         vec![name],
         "a file for the document is filed in its tree at once"
     );
@@ -197,7 +194,7 @@ fn a_file_chosen_for_one_document_goes_into_no_other_through_the_window() {
     }
     let filed_in = |window: &mut Window, tab| {
         window.choose_document(tab).expect("a tab");
-        viewer_host::attaching::detachable(&window.state.viewer).len()
+        names(&window.state.viewer).len()
     };
     assert_eq!((filed_in(&mut window, 1), filed_in(&mut window, 0)), (0, 0));
     assert_eq!(
@@ -239,7 +236,7 @@ fn a_removal_offered_for_one_document_takes_nothing_out_of_another() {
     for tab in [1, 0] {
         window.choose_document(tab).expect("a tab");
         assert_eq!(
-            viewer_host::attaching::detachable(&window.state.viewer).len(),
+            names(&window.state.viewer).len(),
             1,
             "tab {tab} keeps its file"
         );
@@ -267,7 +264,7 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
     let _ = in_process
         .handle(chosen.into_command(viewer_core::AttachHome::Document))
         .count();
-    let expected = viewer_host::attaching::detachable(in_process);
+    let expected = names(in_process);
     assert_eq!(expected.len(), 1, "the in-process tree holds the file");
 
     assert_eq!(window.offer_detach(), expected.len());
@@ -291,10 +288,7 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
             }))
             .count();
     }
-    assert_eq!(
-        viewer_host::attaching::detachable(&window.state.viewer),
-        viewer_host::attaching::detachable(in_process),
-    );
+    assert_eq!(names(&window.state.viewer), names(in_process));
     assert_eq!(
         window.detach_offered(0),
         Err(Status::NoAnswer),
@@ -388,7 +382,7 @@ fn says(window: &Window) -> Option<String> {
 fn both_say(window: &mut Window) -> [Option<String>; 2] {
     [0, 1].map(|tab| {
         window.choose_document(tab).expect("a tab");
-        window.catch_up();
+        window.reads_end();
         says(window)
     })
 }
@@ -405,7 +399,7 @@ fn a_press_while_the_chosen_tab_waits_opens_no_editor_on_it() {
     assert!(window.state.waits_for_its_document());
     window.pointer(at, PointerAction::Pressed);
     window.pointer(at, PointerAction::Released);
-    window.catch_up();
+    window.reads_end();
     let editor = window.free_text_typed(Some("typed over the first"));
     let expected = Some("the file's".to_owned());
     assert_eq!(both_say(&mut window), [expected.clone(), expected]);
@@ -429,7 +423,7 @@ fn a_press_while_the_chosen_tab_waits_holds_nothing_in_it() {
         window.state.showing.annotating.is_arranging(),
         "the mode stays"
     );
-    window.catch_up();
+    window.reads_end();
     window.press(Key::Delete, Modifiers::NONE);
     let expected = Some("the file's".to_owned());
     assert_eq!(both_say(&mut window), [expected.clone(), expected]);
@@ -451,7 +445,7 @@ fn what_is_held_in_a_tab_that_waits_is_neither_shown_nor_deleted() {
     window.choose_document(1).expect("the copy is chosen");
     assert_eq!(window.held_annotation(), Err(Status::NoAnswer));
     window.press(Key::Delete, Modifiers::NONE);
-    window.catch_up();
+    window.reads_end();
     assert!(window.held_annotation().is_ok(), "held as it was");
     let expected = Some("the file's".to_owned());
     assert_eq!(both_say(&mut window), [expected.clone(), expected]);
@@ -471,6 +465,7 @@ fn a_rectangle_drawn_while_something_waits_is_typed_into() {
     window.pointer(from, PointerAction::Pressed);
     window.pointer(to, PointerAction::Dragged);
     window.pointer(to, PointerAction::Released);
+    window.reads_end();
     assert_ne!(window.status(), viewer_host::annotating::NO_FREE_TEXT);
     assert_eq!(editor_owed(&mut window).as_deref(), Some(""));
     window
@@ -527,11 +522,11 @@ fn a_drag_outlives_a_document_opened_behind() {
         .wait(viewer_host::Named::file(third.clone()), true);
     window.later_open_the_next();
     window.tick();
-    window.catch_up();
+    window.reads_end();
     std::fs::remove_file(third).expect("the third is removed");
     assert_eq!(window.state.documents.len(), 3, "the control: it opened");
     window.pointer(to, PointerAction::Released);
-    window.catch_up();
+    window.reads_end();
     assert_ne!(window.held_annotation().map(|(_, quad)| quad), Ok(held));
 }
 
@@ -561,4 +556,9 @@ fn a_removal_offered_while_the_chosen_tab_waits_lists_its_own_files() {
     something_waits(&mut window, 20.0);
     window.choose_document(1).expect("the copy is chosen");
     assert_eq!(window.offer_detach(), 0, "the copy holds none");
+}
+
+/// The names a removal is chosen from in `viewer`.
+fn names(viewer: &viewer_core::Viewer) -> Vec<String> {
+    viewer_host::attaching::detachable(viewer).expect("a viewer in this process knows")
 }

@@ -144,6 +144,12 @@ impl Open {
         self.on(page)?.readback(self)
     }
 
+    /// Everything `page` reads back as a selection, where it has been interpreted.
+    pub(crate) fn everything_on(&self, page: usize) -> Option<crate::open::Chosen> {
+        self.readback(page)
+            .map(|readback| crate::open::Chosen::in_page(page, (0, readback.text.len())))
+    }
+
     /// The stored order of `text`, a readback of this document's whose codes `placed` places,
     /// with the document's §14.8.1 claim beside it ([`crate::select::Order`]).
     pub(crate) fn order_of(

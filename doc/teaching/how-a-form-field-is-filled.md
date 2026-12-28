@@ -733,9 +733,9 @@ would leave out something the person did is refused whole and nothing is written
    before it answers. The copy is refused where another program has written to the file since it was opened, or
    where its bytes are not the ones the digest was taken of (`write.rs::Prefix::copy`). A document held in memory has
    no file to copy: its save is `Event::Saved`, the file whole, and `saving.rs::saved` writes it. A
-   confined window's worker is not believed: its bytes are written only while a
-   save the person asked for is owed, and only after the file it was handed
-   (`saving.rs::Owed`, ADR 9568; `saved_update` for a whole file). Only then does the window send `Command::Written`, and only that takes the
+   confined window's worker is not believed: its bytes are written only in the
+   answer to a save the person asked for, once (`crates/viewer-confined/src/asked.rs`, ADR 10442), and only
+   after the file it was handed (`saved_update` for a whole file). Only then does the window send `Command::Written`, and only that takes the
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
    reader's work marked unsaved (ADR 8415). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those

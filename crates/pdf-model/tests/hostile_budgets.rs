@@ -1900,29 +1900,43 @@ fn a_form_that_reenters_itself_under_another_colour_draws_whole() {
     assert!(commands(&document) > 0, "and the black square is drawn");
 }
 
-/// A cycle through a tiling cell that marks the page at every level stays inside the list's
-/// budget.
+/// Tiling cells that each mark the page and fill with the next stay inside the list's budget.
 ///
-/// The corpus's `ContentStreamCycleType3insideType3.pdf` shape with the marks kept: each level
-/// paints a square and then fills the whole cell with the same pattern, so the span takes the
-/// neighbouring cells and every level is nine copies of the one below it. With the copy charged
-/// after it was made, the innermost tiling stopped at its budget and every enclosing one copied
-/// that list nine times over — 25 GB and a minute for a document of a few kilobytes on the day
-/// the nesting bound was raised past sixteen (ADR 0793). The budgets are asked before the copy, so
-/// the list is at most a budget plus one cell. Each tiling of the chain has a budget of its own,
-/// `MAX_TILE_COPIES`, which the ninefold growth reaches long before the page's `MAX_LIST_BYTES`
-/// — so which of the two names the refusal is the tighter one at each level, and the assertion
-/// admits either; what it holds is that the list is bounded by the page's.
+/// Every cell paints a square and then fills the whole cell with the next pattern, so the span
+/// takes the neighbouring cells and every level is nine copies of the one below it. With the copy
+/// charged after it was made, the innermost tiling stopped at its budget and every enclosing one
+/// copied that list nine times over — 25 GB and a minute for a document of a few kilobytes (ADR
+/// 0793). The budgets are asked before the copy, so the list is at most a budget plus one cell.
+/// Each tiling of the chain has a budget of its own, `MAX_TILE_COPIES`, which the ninefold growth
+/// reaches long before the page's `MAX_LIST_BYTES` — so which of the two names the refusal is the
+/// tighter one at each level, and the assertion admits either; what it holds is that the list is
+/// bounded by the page's. The cells are twenty and not one that fills with itself, which is cut
+/// where it closes (ADR 10506) and reaches no budget.
 #[test]
-fn a_marking_cycle_through_a_tiling_cell_stays_inside_the_list_budget() {
-    let pattern = "5 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 612 792] \
-                   /XStep 612 /YStep 792 /Resources << /Pattern << /P 5 0 R >> >> \
-                   /Length 59 >>\nstream\n\
-                   0 0 0 rg 0 0 10 10 re f /Pattern cs /P scn 0 0 612 792 re f\nendstream\nendobj\n";
+fn marking_tiling_cells_nested_deep_stay_inside_the_list_budget() {
+    let mut objects = String::new();
+    for level in 0..20 {
+        let (next, cell) = if level == 19 {
+            (24, "0 0 0 rg 0 0 10 10 re f")
+        } else {
+            (
+                level + 6,
+                "0 0 0 rg 0 0 10 10 re f /Pattern cs /P scn 0 0 612 792 re f",
+            )
+        };
+        let _ = write!(
+            objects,
+            "{} 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 612 792] \
+             /XStep 612 /YStep 792 /Resources << /Pattern << /P {next} 0 R >> >> \
+             /Length {} >>\nstream\n{cell}\nendstream\nendobj\n",
+            level + 5,
+            cell.len()
+        );
+    }
     let document = page(
         "/Pattern cs /P scn 0 0 612 792 re f",
         "<< /Pattern << /P 5 0 R >> >>",
-        pattern,
+        &objects,
     );
     let page = pdf_model::Pages::new(&document)
         .get(0)
@@ -1930,9 +1944,12 @@ fn a_marking_cycle_through_a_tiling_cell_stays_inside_the_list_budget() {
     let interpretation = pdf_model::interpret(&document, &page);
     let reported = format!("{:?}", interpretation.unsupported);
     assert!(
-        reported.contains("NestingCycle")
-            && (reported.contains("ListBytes") || reported.contains("MAX_TILE_COPIES")),
-        "the cycle reaches the nesting bound and the copies reach a budget by name: {reported}"
+        reported.contains("ListBytes") || reported.contains("MAX_TILE_COPIES"),
+        "the copies reach a budget by name: {reported}"
+    );
+    assert!(
+        !reported.contains("NestingCycle"),
+        "no cell of the twenty is inside itself: {reported}"
     );
     assert!(
         interpretation.list_bytes <= pdf_model::MAX_LIST_BYTES + pdf_model::MAX_LIST_BYTES / 16,
@@ -2020,34 +2037,42 @@ fn a_type3_cycle_through_a_tiling_cell_is_refused_at_its_reentry() {
     );
 }
 
-/// A form filling with a tiling pattern whose cell draws the form, shown as text that fills and
-/// strokes, is refused by the bytes its list holds, inside that bound, and says so with both
-/// numbers.
+/// Forms that each fill with a tiling pattern whose cell draws the next form, shown as text that
+/// fills and strokes, are refused by the bytes their list holds, inside that bound, and the refusal
+/// says so with both numbers.
 ///
-/// The fuzz target's 3.16 GiB was a cycle of this kind: four million operators admitted, 3.93
+/// The fuzz target's 3.16 GiB was a chain of this kind: four million operators admitted, 3.93
 /// million commands and 2.05 million clips built, 1.15 GiB of list for one interpretation, and the
 /// target keeps two alive to compare them. A count of operators cannot see a clip, and a tiling
 /// copy carries one per site — so the bound that stops it is in bytes (ADR 1507), and no count
-/// stops it now (ADR 1809). The input was a Type 3
-/// cycle, which is now refused at its re-entry (ADR 1792); a form's re-entry is not (ADR 0793), so
-/// a form is what still reaches this bound, and Helvetica's outlines are what give each copy its
-/// clips. Asserted as the bound states it: the charge passes `MAX_LIST_BYTES` by no more than a
-/// sixteenth, which is one tiling copy at most, and the run stops there.
+/// stops it (ADR 1809). Ten distinct forms and ten patterns, because one form drawing itself
+/// through its own pattern is cut where it closes (ADR 10506); Helvetica's outlines are what give
+/// each copy its clips. Asserted as the bound states it: the charge passes `MAX_LIST_BYTES` by no
+/// more than a sixteenth, which is one tiling copy at most, and the run stops there.
 #[test]
-fn a_form_cycle_through_a_tiling_cell_is_refused_by_its_list_bytes() {
+fn forms_and_tiling_cells_nested_deep_are_refused_by_their_list_bytes() {
     let form = "2 Tr /Pattern cs /P scn BT /H 50 Tf (ccc) Tj ET";
     let cell = "1 0 0 1 1 1 cm /F Do";
-    let objects = format!(
-        "5 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
-         /Resources << /Pattern << /P 6 0 R >> /Font << /H 7 0 R >> >> /Length {} >>\nstream\n\
-         {form}\nendstream\nendobj\n\
-         6 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 2 /Matrix [0.9 0 0 0.9 0 0] \
-         /BBox [0 0 60 60] /XStep 55 /YStep 32 /Resources << /XObject << /F 5 0 R >> >> \
-         /Length {} >>\nstream\n{cell}\nendstream\nendobj\n\
-         7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-        form.len(),
-        cell.len()
-    );
+    let mut objects =
+        "7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_owned();
+    for pair in 0..10 {
+        // The last cell draws the font object, which is no form, so the chain ends.
+        let next = if pair == 9 { 7 } else { 10 + pair * 2 };
+        let first = if pair == 0 { 5 } else { 8 + pair * 2 };
+        let _ = write!(
+            objects,
+            "{first} 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+             /Resources << /Pattern << /P {pattern} 0 R >> /Font << /H 7 0 R >> >> \
+             /Length {} >>\nstream\n{form}\nendstream\nendobj\n\
+             {pattern} 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 2 \
+             /Matrix [0.9 0 0 0.9 0 0] /BBox [0 0 60 60] /XStep 55 /YStep 32 \
+             /Resources << /XObject << /F {next} 0 R >> >> /Length {} >>\nstream\n\
+             {cell}\nendstream\nendobj\n",
+            form.len(),
+            cell.len(),
+            pattern = 9 + pair * 2,
+        );
+    }
     let document = page("/F Do", "<< /XObject << /F 5 0 R >> >>", &objects);
     let page = pdf_model::Pages::new(&document)
         .get(0)
@@ -2062,7 +2087,7 @@ fn a_form_cycle_through_a_tiling_cell_is_refused_by_its_list_bytes() {
         });
     let Some((charged, bound)) = refused else {
         panic!(
-            "the cycle must be refused by MAX_LIST_BYTES: {:?}",
+            "the chain must be refused by MAX_LIST_BYTES: {:?}",
             interpretation.unsupported
         );
     };

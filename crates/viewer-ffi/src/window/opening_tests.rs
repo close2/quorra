@@ -184,7 +184,8 @@ fn a_launched_document_is_owed_to_the_host() {
     );
     assert!(
         records.iter().any(|(kind, text)| *kind == OwedKind::Said
-            && text.contains("Launch: letter.txt was handed to the program hosting this window")),
+            && text
+                .contains("Launch: \"letter.txt\" was handed to the program hosting this window")),
         "{records:?}"
     );
     let _ = std::fs::remove_file(letter);
@@ -213,10 +214,8 @@ fn a_link_is_owed_to_the_host_and_a_scheme_not_handed_over_is_refused() {
         "{records:?}"
     );
     assert!(
-        records
-            .iter()
-            .any(|(kind, text)| *kind == OwedKind::Said
-                && text == "link: https://example.org/a%20page"),
+        records.iter().any(|(kind, text)| *kind == OwedKind::Said
+            && text == "link: \"https://example.org/a%20page\""),
         "{records:?}"
     );
     window.follow_the_link(window.state.documents.focused(), "ftp://example.org/file");

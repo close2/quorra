@@ -1,5 +1,7 @@
 # 3127 — A page reaching a font whose own name is not UTF-8 is photographed under `as-if-printed`
 
+> **Amended by ADR 10628**: a name that is no UTF-8 is written as one that is, before any picture.
+
 Session 2106, an archive round in the `lane3` worktree, on `doc/pdfa-blocking-issues.md`'s R03 row
 ("left: a name the file's own program carries"). Status: accepted and built. In `pdf-transform`:
 `archive/fenced.rs` (`bound_name_pages`, `is_a_font_part`, `with_font_parts`). Test:

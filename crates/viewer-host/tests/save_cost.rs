@@ -111,7 +111,9 @@ fn one_field_saved_holds_the_section_and_not_the_file() {
         let events: Vec<Event> = viewer.handle(Command::Save).collect();
         for event in events {
             match event {
-                Event::Appended { document, update } => {
+                Event::Appended {
+                    document, update, ..
+                } => {
                     let file = viewer.file_of(document).expect("the document is open");
                     viewer_host::saving::appended(&asked, &file, &update).expect("written");
                 }

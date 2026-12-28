@@ -1,6 +1,7 @@
 # 10022 — A file nobody can open may be archived inside a page that says so
 
 > **Amended by ADRs 10104 and 10287**: a file whose stated pages are missing has a sentence of its own, and a name past 255 units of UTF-16 is cut and not refused; the file inside is dated by its file system.
+> **Amended by ADR 10627**: an envelope is also written for a file encrypted for a certificate, for one encrypted by a method this program does not know, and for one whose list of pages cannot be read.
 
 Status: accepted, 2026-12-24. Context: ISO 19005-4 sections 6.9 and Annex A (level F); ISO 32000-2 §7.6.4, §7.7.3.2 and §7.11.4;
 the owner's `doc/questions/A2750`. Code: `crates/pdf-archive-convert/src/envelope.rs`, `config.rs`, `crates/pdf-transform/src/lib.rs`.

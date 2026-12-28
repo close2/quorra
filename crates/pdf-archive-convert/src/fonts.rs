@@ -134,6 +134,7 @@ use super::COMPRESSION_LEVEL;
 use super::decision::{Because, Loss, Losses};
 use super::prepare::Spare;
 use super::shown_fonts::{self, distinct_codes};
+use super::to_unicode::unknown::{Counting, UnknownCharacters, losses_of};
 
 /// The tolerance both parts allow between a dictionary's width and its program's, in ems.
 ///
@@ -749,13 +750,13 @@ fn digest_of(font: &Dictionary) -> u64 {
 pub(super) struct Substitutes {
     /// The target the conversion is for, which decides what a map beside an encoding holds; `None`
     /// where nothing is embedded yet.
-    target: Option<pdf_archive::Target>,
+    target: Option<(pdf_archive::Target, Counting)>,
     /// The report's line for each map written beside an encoding whose names this reader assumed
     /// ([`assumed_names`]), by the font it is for.
     pub(super) said: Vec<(Outcome, String)>,
     /// The fonts where such a name answers for a code this reader counted on to a character for, which
     /// the archive then does not give.
-    pub(super) unknown: Vec<(Outcome, super::to_unicode::unknown::UnknownCharacters)>,
+    pub(super) unknown: Vec<(Outcome, UnknownCharacters)>,
     /// The annotations the photographs were drawn with, whose marks are in them and which no page
     /// of the output lists (`super::fenced::TakenAlong`).
     pub(super) along: BTreeSet<ObjectId>,
@@ -935,11 +936,7 @@ impl Substitutes {
 
     /// What the names this reader gave the codes of a face cost ([`assumed_names`]).
     fn losses_of_assumed_names(&self) -> Losses {
-        if self.unknown.is_empty() {
-            Losses::default()
-        } else {
-            Losses::one(Loss::UnknownCharacter)
-        }
+        losses_of(self.unknown.iter().map(|(_, lost)| lost))
     }
 
     /// The losses the fonts themselves incur: those of every face embedded, and of each page only a
@@ -1832,6 +1829,8 @@ pub(super) struct Routes<'a> {
     pub(super) lgc: Option<&'a LgcPack>,
     /// The target the conversion is for.
     pub(super) target: pdf_archive::Target,
+    /// What becomes of a code this reader counted on to a character for ([`super::ArchivePlan::counting`]).
+    pub(super) counting: Counting,
     /// What decides whether pages are photographed.
     pub(super) gate: Gate<'a>,
     /// The standard-fourteen definitions the conversion itself added, by name.
@@ -1886,7 +1885,7 @@ fn embed_pass(
         ..
     } = *routes;
     let mut substitutes = Substitutes {
-        target: Some(routes.target),
+        target: Some((routes.target, routes.counting)),
         ..Substitutes::default()
     };
     let mut drawn_whole = false;

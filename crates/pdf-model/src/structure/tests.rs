@@ -3057,7 +3057,8 @@ fn a_pages_annotations_state_what_language_they_are_in() {
     ]);
     let page = doc.get(pdf_syntax::ObjectId::new(3, 0));
     let page = page.as_dict().expect("a page");
-    let languages = annotation_languages(&doc, page);
+    let languages: std::collections::BTreeMap<_, _> =
+        annotation_languages(&doc, page).items.into_iter().collect();
 
     assert_eq!(
         languages
@@ -3367,7 +3368,11 @@ fn a_cell_past_the_bound_on_the_search_is_unread_and_not_without_a_header() {
     let many = long_steps(1101);
     assert!(!many.truncated());
     let cells = many.cells_with_a_header();
-    assert_ne!(cells.unread, [], "the bound falls inside the last column");
+    assert_ne!(
+        cells.unread,
+        [] as [usize; 0],
+        "the bound falls inside the last column"
+    );
     assert_eq!(cells.headed.len() + cells.unread.len(), 4094 + 1100);
     let headers = many.headers();
     assert!(headers.cut);
@@ -3719,4 +3724,55 @@ fn a_fan_out_past_the_bound_is_said_rather_than_dropped() {
     let root = tree.identified_children_reading(&doc, None);
     assert_eq!(root.items.len(), 1);
     assert!(!root.truncated);
+}
+
+/// Many cells may state one list of identifiers, and one list one identifier many times, each
+/// through a reference: what the cells keep and what one reading of a list copies are held to a
+/// number of bytes, and the stack says that it was cut (ADR 10487).
+#[test]
+fn the_identifiers_many_cells_share_are_kept_to_a_bound() {
+    let long = vec![b'o'; super::MAX_IDENTIFIERS / 4];
+    let stack_of = |cells: usize| {
+        let mut stack = TableStack::new();
+        stack.enter(0, Some(&StandardType::Table), 0, cell);
+        for token in 1..=cells {
+            stack.enter(1, Some(&StandardType::TableRow), 0, cell);
+            let facts = || CellFacts {
+                headers: Some(vec![long.clone()]),
+                ..cell()
+            };
+            stack.enter(2, Some(&StandardType::TableData), token, facts);
+        }
+        stack
+    };
+    assert!(!stack_of(4).truncated());
+    let cut = stack_of(5);
+    assert!(cut.truncated());
+    assert_eq!(
+        cut.cells.last().map(|cell| cell.stated.clone()),
+        Some(Some(Vec::new())),
+        "the cell states headers and names none that is read"
+    );
+
+    let list = "8 0 R ".repeat(64);
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+        "<< /Type /StructTreeRoot /K 5 0 R >>",
+        &format!("<< /Type /StructElem /S /TD /A << /O /Table /Headers [{list}] >> >>"),
+        "null",
+        "null",
+        &format!("({})", "o".repeat(super::MAX_IDENTIFIERS / 4)),
+    ]);
+    let tree = Tree::of(&doc).expect("a structure tree");
+    let element = doc.get(pdf_syntax::ObjectId::new(5, 0));
+    let headers = tree
+        .cell_headers(&doc, element.as_dict().expect("the cell"))
+        .expect("it states the list");
+    assert_eq!(
+        headers.len(),
+        5,
+        "the one past the bound is what says there was more"
+    );
 }

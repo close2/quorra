@@ -83,6 +83,10 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_event_save(nint events, nuint index, ulong* save);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_event_appended(nint events, nuint index, nuint* after);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

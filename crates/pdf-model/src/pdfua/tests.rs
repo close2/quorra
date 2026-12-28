@@ -412,6 +412,46 @@ fn content_is_tagged_or_an_artifact_and_never_both() {
     );
 }
 
+/// 3421-C08: a page past the allowance of nested streams is not read to its end, and what lies
+/// there — here an unmarked path — is judged by no rule, so the check does not answer that the part
+/// is met.
+#[test]
+fn a_page_not_read_to_its_end_keeps_no_claim() {
+    let forms: Vec<String> = (0..40)
+        .map(|level| {
+            let (resources, content) = if level == 39 {
+                (String::new(), "0 0 9 9 re f")
+            } else {
+                (
+                    format!("/XObject << /F {} 0 R >>", level + 11),
+                    "0 g /F Do /F Do",
+                )
+            };
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << {resources} >> \
+                 /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            )
+        })
+        .collect();
+    let forms: Vec<&str> = forms.iter().map(String::as_str).collect();
+    let document = part_1_drawing(
+        "/P <</MCID 0>> BDC EMC /Artifact BMC /F Do EMC 0 0 9 9 re f",
+        "/XObject << /F 10 0 R >>",
+        &forms,
+    );
+    let found = unmet_in(&document);
+    assert!(
+        found.contains(&Unmet::ContentUnread { part: 1, page: 1 }),
+        "{found:?}"
+    );
+    let survey = crate::content::survey(
+        &document,
+        &crate::Pages::new(&document).get(0).expect("a page"),
+    );
+    assert!(survey.truncated(), "the survey says that it stopped");
+}
+
 /// Part 2 section 8.3.1 makes ISO 32000-2's "should" of an explicit artifact a requirement, so
 /// unmarked content is a breach under part 2 too, cited there.
 #[test]

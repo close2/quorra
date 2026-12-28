@@ -1,5 +1,7 @@
 # 2846 — A font name that is not UTF-8 goes with the program the conversion embeds
 
+> **Amended by ADR 10628**: a name no route's program replaces is written as the UTF-8 of its bytes read as Latin-1, under `name-renamed`.
+
 Session 2014, a single archive round.
 Status: **accepted and built** in `pdf-transform` (`archive/fonts/names.rs`, the branch at the head
 of `archive/decision.rs`'s `decide`, `UTF8_NAMES`'s sentence).

@@ -136,15 +136,20 @@ impl Carry {
                     let items = host
                         .source(element.at)
                         .map(|document| document.resolve(value));
-                    let kept: Vec<Object> = match items {
-                        Some(Object::Array(items)) => items
-                            .iter()
-                            .filter_map(|item| element_named(&*host, element.at, item))
-                            .filter_map(|id| self.placed.get(&(element.at, id)).copied())
-                            .map(Object::Reference)
-                            .collect(),
+                    let named = match &items {
+                        Some(Object::Array(items)) => items.to_vec(),
                         _ => Vec::new(),
                     };
+                    let kept: Vec<Object> = named
+                        .iter()
+                        .filter_map(|item| element_named(&*host, element.at, item))
+                        .filter_map(|id| self.placed.get(&(element.at, id)).copied())
+                        .map(Object::Reference)
+                        .collect();
+                    let dropped = named.len().saturating_sub(kept.len());
+                    self.dropped_references = self
+                        .dropped_references
+                        .saturating_add(u64::try_from(dropped).unwrap_or(u64::MAX));
                     if !kept.is_empty() {
                         out.insert(key.clone(), Object::Array(kept.into()));
                     }

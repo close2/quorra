@@ -20,7 +20,9 @@
 //!   document before a byte is written, and one that cannot be carried refuses the commit by
 //!   name ([`Unkept`]) rather than replacing the document with a file that has quietly lost it.
 //!   The owner is the one thing not carried: a process that may change a file's owner is
-//!   privileged, and a privileged process has no business serving a mount.
+//!   privileged, and a privileged process has no business serving a mount. On Windows the same
+//!   place is held by the access list, the integrity label, the attributes and the named streams,
+//!   among them the one that says a file came from the Internet (ADR 10486).
 
 use std::fs::File;
 use std::io::{self, Write as _};
@@ -50,10 +52,10 @@ pub struct Unkept {
 pub(crate) enum Failed {
     /// An attribute the document carries could not be carried.
     #[cfg_attr(
-        not(unix),
+        not(any(unix, windows)),
         expect(
             dead_code,
-            reason = "off Unix no attribute is carried but the mode, whose refusal is `Io`"
+            reason = "elsewhere no attribute is carried but the mode, whose refusal is `Io`"
         )
     )]
     Unkept(Unkept),
@@ -176,6 +178,10 @@ pub(crate) fn replace(target: &Path, original: &File, bytes: &[u8]) -> Result<()
     };
     let written = (|| -> Result<(), Failed> {
         carry(&place, original, &file)?;
+        #[cfg(windows)]
+        if let Some(temporary) = &named {
+            carry_streams(&place, target, temporary)?;
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
         let source = if let Some(temporary) = &named {
@@ -214,10 +220,45 @@ fn new_named(temporary: &Path, carried: &std::fs::Metadata) -> io::Result<File> 
         use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
         options.mode(carried.permissions().mode() & 0o7777);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+        // Held only by what creates the file, so asked for here: a list or a label may be given
+        // through this handle whatever the list then says about opening another.
+        options
+            .access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER)
+            .attributes(carried.file_attributes() & CREATED_WITH);
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = carried;
     options.open(temporary)
 }
+
+/// `winnt.h`'s `GENERIC_READ`.
+#[cfg(windows)]
+const GENERIC_READ: u32 = 0x8000_0000;
+
+/// `winnt.h`'s `GENERIC_WRITE`.
+#[cfg(windows)]
+const GENERIC_WRITE: u32 = 0x4000_0000;
+
+/// `winnt.h`'s `WRITE_DAC`: the access list may be set.
+#[cfg(windows)]
+const WRITE_DAC: u32 = 0x0004_0000;
+
+/// `winnt.h`'s `WRITE_OWNER`, which setting an integrity label takes.
+#[cfg(windows)]
+const WRITE_OWNER: u32 = 0x0008_0000;
+
+/// `winnt.h`'s `FILE_ATTRIBUTE_ENCRYPTED`.
+#[cfg(windows)]
+const ENCRYPTED: u32 = 0x4000;
+
+/// The attributes the replacement is created with where the document has them: hidden (0x2),
+/// system (0x4), archive (0x20), not indexed (0x2000) and encrypted, the last of which can be given
+/// at no later moment. Read-only is not among them, and is given by [`carry`].
+#[cfg(windows)]
+const CREATED_WITH: u32 = 0x2 | 0x4 | 0x20 | 0x2000 | ENCRYPTED;
 
 /// A file with no name in the document's directory, where Linux can make one and can later name
 /// it.
@@ -284,11 +325,81 @@ fn carry(place: &Place<'_>, original: &File, file: &File) -> Result<(), Failed> 
     }
     #[cfg(target_os = "linux")]
     carry_extended(place, original, file)?;
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    carry_guards(place, original, file)?;
+    #[cfg(not(any(unix, windows)))]
     let _ = place;
     // Set again after the open, because the open's mode passed through the umask: what is
     // carried is the document's mode, not the process's idea of a default.
     file.set_permissions(had.permissions())?;
+    Ok(())
+}
+
+/// Gives `file` the access list and the integrity label of `original`, each read back, and holds it
+/// to the document's encryption, which it was created with or never will have.
+#[cfg(windows)]
+fn carry_guards(place: &Place<'_>, original: &File, file: &File) -> Result<(), Failed> {
+    use std::os::windows::fs::MetadataExt as _;
+    use windows_sandbox::{Guard, Guarded};
+
+    let had = original.metadata()?.file_attributes() & ENCRYPTED;
+    if had & !file.metadata()?.file_attributes() != 0 {
+        return Err(unkept(
+            place,
+            String::from("the encryption"),
+            io::Error::other("the file system made the new file without it"),
+        ));
+    }
+    for (guard, words) in [
+        (Guard::AccessList, "the access list"),
+        (Guard::IntegrityLabel, "the integrity label"),
+    ] {
+        let given = Guarded::of(original, guard)
+            .and_then(|guarded| guarded.give(file))
+            .map_err(|error| unkept(place, String::from(words), io::Error::other(error)))?;
+        if !given {
+            return Err(unkept(
+                place,
+                String::from(words),
+                io::Error::other("the file system answered another one when it was read back"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Copies every named stream of the document at `target` onto the file at `temporary`, once that
+/// has the document's access list.
+#[cfg(windows)]
+fn carry_streams(place: &Place<'_>, target: &Path, temporary: &Path) -> Result<(), Failed> {
+    /// The stream `name` of the file at `path`, as a path spells it.
+    fn stream(path: &Path, name: &std::ffi::OsStr) -> PathBuf {
+        let mut spelled = path.as_os_str().to_owned();
+        spelled.push(name);
+        PathBuf::from(spelled)
+    }
+
+    let names = windows_sandbox::stream_names(target).map_err(|error| {
+        unkept(
+            place,
+            String::from("the named streams"),
+            io::Error::other(error),
+        )
+    })?;
+    for name in names {
+        let copied = File::open(stream(target, &name)).and_then(|mut from| {
+            let mut to = File::create(stream(temporary, &name))?;
+            io::copy(&mut from, &mut to)?;
+            to.sync_all()
+        });
+        copied.map_err(|error| {
+            unkept(
+                place,
+                format!("the named stream `{}`", name.to_string_lossy()),
+                error,
+            )
+        })?;
+    }
     Ok(())
 }
 
@@ -372,10 +483,10 @@ fn value_of(file: &File, attribute: &std::ffi::CStr) -> Result<Vec<u8>, rustix::
 
 /// The refusal for `attribute`.
 #[cfg_attr(
-    not(unix),
+    not(any(unix, windows)),
     expect(
         dead_code,
-        reason = "off Unix no attribute is carried but the mode, whose refusal is `Io`"
+        reason = "elsewhere no attribute is carried but the mode, whose refusal is `Io`"
     )
 )]
 fn unkept(place: &Place<'_>, attribute: String, error: io::Error) -> Failed {
@@ -399,5 +510,46 @@ mod tests {
         assert!(!place.made(".a.pdf.pdfvfs-1-2.pdfvfs-3-4"));
         assert!(!place.made("a.pdf"));
         assert!(!place.made(".b.pdf.pdfvfs-12-0"));
+    }
+
+    /// A document whose access list is its own and which says it came from the Internet keeps
+    /// both through a replacement (review 3208's B13).
+    #[cfg(windows)]
+    #[test]
+    fn a_replacement_keeps_the_access_list_and_the_streams() {
+        use windows_sandbox::{Guard, Guarded};
+
+        let directory =
+            std::env::temp_dir().join(format!("pdf-vfs-carried-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a directory");
+        let document = directory.join("d.pdf");
+        std::fs::write(&document, b"old").expect("written");
+        let zone = directory.join("d.pdf:Zone.Identifier");
+        std::fs::write(&zone, b"[ZoneTransfer]\r\nZoneId=3\r\n").expect("a named stream");
+        // The folder's entries are taken off, and everybody may read: a list no new file here has.
+        let restricted = std::process::Command::new("icacls")
+            .arg(&document)
+            .args(["/inheritance:d", "/grant", "*S-1-1-0:(R)"])
+            .output()
+            .expect("icacls runs");
+        assert!(restricted.status.success(), "{restricted:?}");
+
+        let original = std::fs::File::open(&document).expect("opened");
+        let had = Guarded::of(&original, Guard::AccessList).expect("read");
+        super::replace(&document, &original, b"new").expect("replaced");
+        drop(original);
+        assert_eq!(std::fs::read(&document).expect("read"), b"new");
+        let now = Guarded::of(
+            &std::fs::File::open(&document).expect("opened"),
+            Guard::AccessList,
+        )
+        .expect("read");
+        assert!(had.says_as(&now).expect("compared"));
+        assert_eq!(
+            std::fs::read(&zone).expect("the stream is there"),
+            b"[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

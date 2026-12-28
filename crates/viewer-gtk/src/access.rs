@@ -254,15 +254,8 @@ impl Host {
                 // therefore given to the field directly, by the same `Edit::Turn` the control's own
                 // callback sends, decided by the same function (ADRs 0630, 10147).
                 Act::Click { at } => {
-                    if self.ready_for_the_click(at) && !self.click_page(at) {
-                        self.dispatch(Command::Pointer {
-                            at,
-                            action: PointerAction::Pressed,
-                        });
-                        self.dispatch(Command::Pointer {
-                            at,
-                            action: PointerAction::Released,
-                        });
+                    if !self.keep_what_is_at(at, viewer_host::Press::Click(at)) {
+                        self.click_at(at);
                     }
                 }
                 // A press puts the anchor down and a drag carries it to the other end, which is
@@ -289,6 +282,16 @@ impl Host {
             self.state
                 .trace
                 .say(Topic::Access, format_args!("carried out {:?}", one.action));
+        }
+    }
+
+    /// A client's click at `at`: what [`Self::click_page`] turns, or the press and the release it is.
+    pub(crate) fn click_at(&mut self, at: (f32, f32)) {
+        if self.click_page(at) {
+            return;
+        }
+        for action in [PointerAction::Pressed, PointerAction::Released] {
+            self.dispatch(Command::Pointer { at, action });
         }
     }
 

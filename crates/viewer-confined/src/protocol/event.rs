@@ -229,13 +229,26 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
             }
             writer.usize(*remaining).bool(*wrapped);
         }
-        Event::Saved { document, bytes } => {
-            writer.u8(k::SAVED).document(*document).bytes(bytes);
+        Event::Saved {
+            document,
+            save,
+            bytes,
+        } => {
+            writer
+                .u8(k::SAVED)
+                .document(*document)
+                .save(*save)
+                .bytes(bytes);
         }
-        Event::Appended { document, update } => {
+        Event::Appended {
+            document,
+            save,
+            update,
+        } => {
             writer
                 .u8(k::APPENDED)
                 .document(*document)
+                .save(*save)
                 .usize(update.prefix.length)
                 .bytes(&update.prefix.digest)
                 .bytes(&update.section);
@@ -259,8 +272,16 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
                 Some(viewer_core::HandlerCipher::Aes256) => writer.u8(3),
             };
         }
-        Event::FreshCopy { document, bytes } => {
-            writer.u8(k::FRESH_COPY).document(*document).bytes(bytes);
+        Event::FreshCopy {
+            document,
+            save,
+            bytes,
+        } => {
+            writer
+                .u8(k::FRESH_COPY)
+                .document(*document)
+                .save(*save)
+                .bytes(bytes);
         }
         Event::Extracted {
             document,
@@ -521,10 +542,9 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
     clippy::too_many_lines,
     reason = "one arm per variant of a `viewer-core` enum, and the count is that enum's. Splitting it would put half the vocabulary in another function and lose the property the whole module rests on: the compiler naming the variant nobody handled"
 )]
-pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
+fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
     use event_kind as k;
 
-    let mut reader = Reader::new(bytes);
     let what = "an event";
     let event = match reader.u8(what)? {
         k::OPENED => Event::Opened {
@@ -613,7 +633,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::TRANSITION => Event::Transition {
             document: reader.document(what)?,
-            transition: decode_transition(&mut reader)?,
+            transition: decode_transition(reader)?,
         },
         k::SEARCHED => Event::Searched {
             document: reader.document("a document")?,
@@ -642,14 +662,17 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::SAVED => Event::Saved {
             document: reader.document(what)?,
+            save: reader.save()?,
             bytes: reader.owned_bytes("a saved file")?,
         },
         k::APPENDED => {
             let document = reader.document(what)?;
+            let save = reader.save()?;
             let length = reader.usize("the length of the file an update follows")?;
             let digest = reader.bytes("the digest of the file an update follows")?;
             Event::Appended {
                 document,
+                save,
                 update: viewer_core::Appended {
                     prefix: viewer_core::Prefix {
                         length,
@@ -700,6 +723,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::FRESH_COPY => Event::FreshCopy {
             document: reader.document(what)?,
+            save: reader.save()?,
             bytes: reader.owned_bytes("a fresh copy")?,
         },
         k::EXTRACTED => Event::Extracted {
@@ -726,7 +750,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::LIST_OPENS => Event::ListOpens {
             document: reader.document(what)?,
-            field: super::panels::decode_qualified(&mut reader)?,
+            field: super::panels::decode_qualified(reader)?,
         },
         k::PRINTING => Event::Printing {
             document: reader.document(what)?,
@@ -745,18 +769,18 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::REFUSED => Event::Refused {
             document: reader.document(what)?,
-            operation: operation_of(&mut reader)?,
+            operation: operation_of(reader)?,
             notes: reader.strings("a refusal's notes")?,
         },
         k::ASKING => Event::Asking {
             document: reader.document(what)?,
-            operation: operation_of(&mut reader)?,
+            operation: operation_of(reader)?,
             notes: reader.strings("a question's notes")?,
             number: viewer_core::QuestionNumber::new(reader.u64("a question's number")?),
         },
         k::WARNED => Event::Warned {
             document: reader.document(what)?,
-            operation: operation_of(&mut reader)?,
+            operation: operation_of(reader)?,
             notes: reader.strings("a warning's notes")?,
         },
         k::ATTACHMENTS_CHANGED => Event::AttachmentsChanged {
@@ -777,7 +801,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         k::SCRIPT_ASKING => Event::ScriptAsking {
             document: reader.document(what)?,
             number: viewer_core::QuestionNumber::new(reader.u64("a question's number")?),
-            question: read_script_question(&mut reader)?,
+            question: read_script_question(reader)?,
         },
         k::SCRIPT_QUESTION_WITHDRAWN => Event::ScriptQuestionWithdrawn {
             document: reader.document(what)?,
@@ -873,7 +897,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
                     });
                 }
             };
-            let sound = read_sound(&mut reader)?;
+            let sound = read_sound(reader)?;
             Event::Media {
                 document,
                 content_type,
@@ -905,6 +929,12 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
     Ok(event)
 }
 
+/// One event that is a message of its own.
+#[cfg(test)]
+pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
+    read_event(&mut Reader::new(bytes))
+}
+
 /// Encodes everything one command caused, as one payload.
 ///
 /// # Errors
@@ -928,7 +958,10 @@ pub(crate) fn encode_events(events: &[Event]) -> Result<Vec<u8>, Uncarried> {
 pub(crate) fn decode_events(bytes: &[u8]) -> Result<Vec<Event>, ProtocolError> {
     let what = "a run of events";
     let mut reader = Reader::new(bytes);
-    let events = reader.list(what, |reader| decode_event(reader.bytes(what)?))?;
+    let events = reader.list(what, |reader| {
+        let event = reader.bytes(what)?;
+        reader.inside(event, read_event)
+    })?;
     reader.end(what)?;
     Ok(events)
 }

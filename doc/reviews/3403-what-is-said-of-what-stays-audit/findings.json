@@ -1,0 +1,112 @@
+[
+ {
+  "id": "3403-C01",
+  "kind": "a later glyph covers the kept picture, unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\"); ADR 10538",
+  "summary": "`code_painted_over` takes a code's metric box three times as wide and high. The box is the advance by the font's /Ascent and /Descent, so a glyph of width 0 has a box of no width, and three times nothing is nothing: only the line width's reach is added. A glyph whose outline passes its advance by more than once its width is missed the same way. For a Type 3 code the box is the one `d1` or a non-zero /FontBBox states, and the page draws past it. In each case the picture stays followed, counts as certain to be seen, and its marked samples are in the file without a word. Under a clip a box of no width is lost altogether: `certain::shared` answers the box at the origin for it. This is the draft's doubt 3, confirmed.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:203-222 (`code_painted_over`); crates/pdf-transform/src/redact/text.rs:601-642 (`code_box`); crates/pdf-model/src/content/text/readback.rs:92 (`glyph_quad`)",
+  "source": "Tried to refute through the page: ledger row §9.6.4 says that no drawing path reads /FontBBox or clips to `d1`, so the marks past the box are drawn. A width of 0 is a valid advance, as of a combining mark. No factor mends it. What is certain is the outline the display list holds for the glyph; without it, text painted later forgets every placement (`painted_over(None)`).",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs, a row of `a_picture_kept_where_it_may_be_hidden_is_named`: NEAR, FAR, then `BT /F3 90 Tf 100 105 Td (a) Tj ET`, /F3 a Type 3 font with /FontMatrix [0.01 0 0 0.01 0 0], /FontBBox [0 0 1 1], /Widths [0] and the glyph `0 0 d0 0 0 100 100 re f`. The glyph covers 100 to 190 by 105 to 195 and so all of the picture at 110 to 190; its tripled box ends at x = 107. Expected: \"the image object 6\" is named. A second row under a clip `0 0 200 200 re W n`.",
+  "fix_group": "G1, what is certain and what is said: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/text.rs, crates/pdf-transform/src/redact/tiling.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/src/redact.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538"
+ },
+ {
+  "id": "3403-C02",
+  "kind": "an annotation drawn outside its /Rect covers the kept picture, unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\"); ADR 10538; Table 181 (/Vertices \"in default user space\"); §12.5.6.22",
+  "summary": "`certain_versions` holds an annotation to its /Rect. This program draws nine subtypes without an appearance stream unclipped, from geometry the file states in default user space: Line, Polygon, PolyLine, Ink, Highlight, Underline, StrikeOut, Squiggly and FreeText with its /CL. A Polygon with an opaque /IC covers a picture anywhere on the page. A Text icon is hung from the corner of /Rect at a fixed size. A Watermark with /FixedPrint is placed by a rectangle that \"shall be used in place of the annotation rectangle\". None of these widens the box, so the marked samples of the covered picture stay unsaid.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:340-380 (`certain_versions`); crates/pdf-model/src/appearance.rs:634 (`bounded_by_rect`); crates/pdf-model/src/annotation.rs:568 (`anchored_icon`), 2240 (`fixed_print`)",
+  "source": "Tried to refute: an appearance stream is scaled onto /Rect and clipped to its /BBox, so for those the rectangle is right. `crates/pdf-model/src/annotation.rs`:1355-1364 names a corpus file whose markups state a /Rect of one point and whole quadrilaterals. The smallest mend: an annotation keeps its /Rect only where it has an /AP /N and no /FixedPrint, and every other one clears what is followed.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs, beside `a_picture_an_annotation_may_cover_is_named`: `<< /Type /Annot /Subtype /Polygon /Rect [0 110 50 190] /Vertices [105 105 195 105 195 195 105 195] /IC [1] /C [1] /F 4 >>`, no /AP. Expected: \"the image object 6\" is named. A second row: a Watermark with that /Rect, an /AP, and `/FixedPrint << /Type /FixedPrint /Matrix [1 0 0 1 0 0] /H .55 /V .55 >>`.",
+  "fix_group": "G1, what is certain and what is said: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/text.rs, crates/pdf-transform/src/redact/tiling.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/src/redact.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538"
+ },
+ {
+  "id": "3403-C03",
+  "kind": "a hidden Type 3 code counts as showing its description",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23, §9.6.4; ADR 10538 decision 6",
+  "summary": "`glyph_drawn` notes every code clear of the regions as shown. It asks nothing of the state: a code at alpha 0, on a hidden layer, off the page, clipped away or under a later fill keeps the report silent about a description that draws what was marked. A signature or a stamp set as one Type 3 glyph is such a drawing. These are the ways of hiding that review 3398's C02 and C03 named for pictures. This is the draft's doubt 4, confirmed.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:272-287 (`glyph_drawn`), 396-419 (`settle_kept`); crates/pdf-transform/src/redact/text.rs:463-468, 583-586",
+  "source": "Tried to refute: the font is named whole only where no code of it is shown clear, which the hidden code prevents. ADR 10538 states the gap under its costs, but its decision 1 promises the opposite. The mend: count a code as shown only where `shown_whole` holds for its box, or name every description whose code was taken. The box is only as good as C01's.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs, rows of `a_glyph_description_only_the_region_showed_is_named`: `BT /F1 40 Tf 20 20 Td (a) Tj ET /A0 gs BT /F1 40 Tf 120 120 Td (a) Tj ET` with `/A0 << /ca 0 >>`; the second code at 300 300; and the second code under `1 g 100 100 100 100 re f`. Expected in each: \"the Type 3 font object 6\" is named.",
+  "fix_group": "G1, what is certain and what is said: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/text.rs, crates/pdf-transform/src/redact/tiling.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/src/redact.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538"
+ },
+ {
+  "id": "3403-C04",
+  "kind": "a left-over operand hides the layer, and a sequence's description, from the walk",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.8.2 (\"all of the operands needed by an operator shall immediately precede that operator\"); §8.11.3.2; ADR 10538",
+  "summary": "The page's reader gives `BDC` its last two operands. The walk hands `open_sequence` every operand and reads the first as the tag. For `0 /OC /L BDC` the tag is a number to the walk, so the sequence is no layer; the page hides it. A picture kept there is certain to be seen, and is unsaid. The same misreading is older than this commit in one worse place: in `0 /Span << /Alt (A PORTRAIT OF SMITH) >> BDC` the second operand is the name /Span, so the inline list is not read, the /Alt is not deleted, and the /MCID is not known.",
+  "code": "crates/pdf-transform/src/redact.rs:3346 (the call with `&operands`), 3504-3518 (`own_operands`, which lists neither BDC nor BMC); crates/pdf-transform/src/redact/marked.rs:142-195 (`open_sequence`); crates/pdf-model/src/content/run.rs:334 and run/operands.rs:158 (the page's reader)",
+  "source": "Tried to refute: `operand_count` is 2 for `BeginMarkedProperties`, and `operands_before` keeps the last. The file is malformed, and drawn. The search for survivors finds removed words that stand in a content stream, but not a description of a picture, which repeats no removed word. Not followed: whether another check meets the /Alt.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: the row `{NEAR} 0 /OC /L BDC {FAR} EMC` is named. And in tests/redact.rs: a picture under the region in `0 /Span << /Alt (SECRET) >> BDC … EMC`: the written file does not hold SECRET.",
+  "fix_group": "G1, what is certain and what is said: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/text.rs, crates/pdf-transform/src/redact/tiling.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/src/redact.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538"
+ },
+ {
+  "id": "3403-C05",
+  "kind": "an honest scan with many marks is refused",
+  "severity": "medium",
+  "principle": "principle 3 and principle 1; ADR 10539",
+  "summary": "`cleared_cells` tests every region on every sample of one block around all the regions, and `clearing_work` charges that: block times regions. A few small marks in opposite corners make the block the whole picture. By arithmetic, with the regions spread over the page: a 600 dpi A4 scan passes with 120 regions in colour and 122 in grey, and is refused with one more; A3 grey passes with 60; A0 grey with 6; A0 in one bit with 7; A1 in colour with 12; 300 dpi A0 in colour with 27. A /QuadPoints with one quadrilateral a word reaches 121 on one dense page. Such a page was written before the commit and is now refused by `redact/walked-content`.",
+  "code": "crates/pdf-transform/src/redact.rs:3486-3497 (`clearing_work`), 3076-3081 (`SAMPLES_A_BYTE`), 4178-4232 (`cleared_cells`, `candidate_block`)",
+  "source": "Tried to refute: the regions are all of the page's boxes (`Walk::regions`), not those that meet the picture. A 600 dpi A0 in colour is 1.67 GB decoded and passes the document's own stream limit before this, so it is not counted here. A map of 300 000 paths is some tens of MB of content, far inside 256 MiB, and this commit changes nothing for it. 10 000 inline images are charged as content only (C07). The mend is in the work and not in the rate: one block for each region, tested against that region alone, and the charge the sum of the blocks. The cost is then the samples marked.",
+  "failing_test": "`redact.rs` `font_reading_tests`: a one-bit picture of 8 192 by 8 192 over the page, and 70 regions one point square spread to its corners (the helper `walked` given several regions). Expected: walked, not refused; today 70 times 4 MiB passes 256 MiB. The test of 9 000 placements stays refused: its one region covers the picture.",
+  "fix_group": "G2, what reading a picture costs: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/src/redact/images.rs, doc/adr/10539 (shares redact.rs with G1: one round does both)"
+ },
+ {
+  "id": "3403-C06",
+  "kind": "what a cell hides in itself is unsaid",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\"); ADR 10538; §8.7.3.1; ADR 10538 decisions 2 and 5",
+  "summary": "A form kept for another placement is always named, because its own stream may hide, clip or cover its marks. A tiling cell is such a stream, and a kept cell is judged by where its tile lies alone. A cell that draws a path and then paints white over it stays whole, a tile clear of the region is certain to be seen, and nothing is said of the covered path. This is 3398-C06 again, for cells. Tiles that overlap (a step smaller than the /BBox) hide each other's marks as well.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:248-268 (`cell_kept`); crates/pdf-transform/src/redact/tiling.rs:124-160, 319-328",
+  "source": "Tried to refute: a cell with text, a shading, an inline image or a form under the region refuses the page, and so does an image the region meets in a cell drawn twice. Vector marks remain, and they can be a signature. The reader does see at the clear tile what the marked tile showed, which was as true of C06's form.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs, a row of `a_cell_kept_for_tiles_that_may_be_hidden_is_named`: the cell `10 10 20.125 20 re f 1 g 0 0 50 50 re f`. Expected: \"the tiling pattern object 6\" is named. The simple rule is the form's: always name a kept cell; the first row of the test then turns.",
+  "fix_group": "G1, what is certain and what is said: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/text.rs, crates/pdf-transform/src/redact/tiling.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/src/redact.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538"
+ },
+ {
+  "id": "3403-C07",
+  "kind": "inline images are read outside the bound",
+  "severity": "low",
+  "principle": "ADR 10539 decision 1; principle 3",
+  "summary": "The ADR says that reading a picture and testing its samples are charged. An inline image under a region is decoded, cleared and encoded again in `spliced_inline_image` with nothing charged but its bytes of content. Those compress about a thousand to one, so a content stream of a few MB can ask for some GB of samples, in each walk and once more when the file is read back.",
+  "code": "crates/pdf-transform/src/redact/inline.rs:26-66; crates/pdf-transform/src/redact/images.rs:145-158 (what an XObject is charged)",
+  "source": "Tried to refute: `charge` counts the stream's length once, before its operators. The page is interpreted first and has bounds of its own there; whether those refuse such a page was not read.",
+  "failing_test": "`font_reading_tests`: a page of 600 inline images `/W 4096 /H 4096 /BPC 8 /CS /G /F /Fl`, each a run of one value, all under the region. Expected: refused with `redact/walked-content`.",
+  "fix_group": "G2, what reading a picture costs: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/src/redact/images.rs, doc/adr/10539 (shares redact.rs with G1: one round does both)"
+ },
+ {
+  "id": "3403-C08",
+  "kind": "the lines are true and hard to use",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\"); ADR 10538; principle 4",
+  "summary": "Read for what ordinary files get. An object no region touched gets no line: the report walks only the objects a page cut. A scan drawn once is replaced and gets none. A press file gets a line only for an ICC, CMYK or indexed picture that is drawn twice and marked once. A letterhead form or a logo that many pages draw and many redactions touch gets one long line for each page, with the same object in it: with every page cut its own way, `Versions::differ` now gives each page the line of a copy, which it did not have before. A picture with a soft mask gets two. Two sentences also say more than is known. \"drew only under this page's region\" is asked of this page alone, and another page may show the glyph. And \"another page or appearance also draws\" is said where only a glyph's resources hold the object.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:522-585 (`left_in_the_file`), 565-575 (the glyphs' sentence), 588-596 (`drawn_by`)",
+  "source": "Silence cannot be made certain for ICC or CMYK, since either may give two samples one colour. It can for an indexed picture: where the palette entries its samples use are all different, no sample is hidden. The lines can be joined with nothing lost: one line for each object, with the list of its pages, a mask named with its picture, and the original that stays before the copy that may hold something.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: three pages that draw one form, each with another part of it marked. Expected: one warning, which names the form and the pages 1 to 3. And two pages of one Type 3 font, `a` marked on the first and shown on the second: the warning does not say that the glyph drew only under the region.",
+  "fix_group": "G1, what is certain and what is said: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/text.rs, crates/pdf-transform/src/redact/tiling.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/src/redact.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538"
+ },
+ {
+  "id": "3403-C09",
+  "kind": "a go-to action is said to go by a /D that is lost",
+  "severity": "low",
+  "principle": "ISO 32000-2 Table 202 (/SD \"should take precedence over destination in the D entry\"); ADR 10452",
+  "summary": "The entry is taken out the same way wherever the insertion copies an action: in /A, in /AA, in /Next, held directly or as an object, and each is counted once. The sentence is not always true. `without_a_lost_destination` looks at an annotation's own /Dest and /A alone, so an action in /Next or /AA whose /D names a page left out is carried with a null page, loses its /SD, and is reported to go \"by its /D\". The doc comment also says that /D goes to the same place, which the table does not: it ranks the two because they may differ. Split and merge keep /SD, and carry the structure tree themselves.",
+  "code": "crates/pdf-transform/src/update.rs:1562-1585 (`without_what_is_left_out`), 1630-1641 (the sentence)",
+  "source": "The count was read in `dictionary`, which runs once for each object carried. An action shared by two pages is counted for the first. Not followed: whether a split piece that leaves out the element's page brings its element in by /SD.",
+  "failing_test": "tests/update.rs, `a_structure_destination_does_not_bring_the_tree_in` with a /Next whose /D names a page the tree does not list. Expected: the report counts one action that goes by its /D and not two.",
+  "fix_group": "G3, what comes with an inserted page: crates/pdf-transform/src/update.rs, crates/pdf-transform/tests/update.rs, doc/adr/10452"
+ },
+ {
+  "id": "3403-C10",
+  "kind": "lines of the list that no test holds",
+  "severity": "low",
+  "principle": "principle 1; ADR 10538",
+  "summary": "Read, not run. Each of these can be taken out of the code with every test green: the factor three (the row \"text over it\" lies over the picture already); `DefaultGray` and `DefaultRGB`; the refusal of a JPXDecode picture; NoZoom and NoRotate; the /RO of the redaction; the stroke's alpha and overprint for a cell; and two of the three phrases of `drawn_by` (\"another placement on it\" is held by `redaction_walk_state.rs`). The tests of `redaction_reads_arrays_as_the_page` pass on the base, as the draft says: they guard and prove no mend. The rest of the new rows turn red without their mend.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:203-222, 255, 290-315, 347-370, 588-596; crates/pdf-transform/tests/redaction_says_what_stays.rs",
+  "source": "Each condition was looked for in `redaction_says_what_stays.rs`, read whole. The older redaction tests were searched for the report's phrases, for the default spaces and for the flags; the tests that name those ask other questions.",
+  "failing_test": "One row each in `a_picture_kept_where_it_may_be_hidden_is_named` or beside it: /DefaultGray in the page's /ColorSpace; /F 12 on the clear annotation; /RO on the redaction. Expected: named.",
+  "fix_group": "G1, what is certain and what is said: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact/text.rs, crates/pdf-transform/src/redact/tiling.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/src/redact.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538"
+ }
+]

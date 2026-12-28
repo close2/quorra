@@ -173,7 +173,9 @@ impl App {
                         self.present_the_media_window();
                     }
                     Err(refused) => {
-                        println!("note: {label}: its pictures are not shown, because {refused}");
+                        viewer_host::tell!(
+                            "note: {label}: its pictures are not shown, because {refused}"
+                        );
                         self.stop_the_pictures();
                     }
                 }
@@ -207,7 +209,7 @@ impl App {
                         window.monitor.value()
                     )
                 })?;
-                println!(
+                viewer_host::tell!(
                     "note: {label}: shown full screen on {}, Table 304's {}",
                     described[index].name,
                     window.monitor.value()
@@ -217,7 +219,9 @@ impl App {
             }
             WindowKind::Floating(floating) => {
                 if let Some(title) = &floating.title {
-                    attributes = attributes.with_title(format!("{title} — {label}"));
+                    attributes = attributes.with_title(viewer_host::terminal::line(format_args!(
+                        "{title} — {label}"
+                    )));
                 }
                 // Table 295's `/R`: 2 lets the reader resize it; 0 does not, and 1 — "only if
                 // aspect ratio is preserved" — is honoured by not resizing, since winit keeps no
@@ -226,10 +230,11 @@ impl App {
                 attributes = attributes.with_resizable(floating.resize == Resize::Free);
                 let mut inner = floating.size;
                 if wayland {
-                    println!(
+                    viewer_host::tell!(
                         "note: {label}: shown in a floating window of {} by {} pixels, which the \
                          compositor places: no Wayland client places a window",
-                        inner.0, inner.1
+                        inner.0,
+                        inner.1
                     );
                 } else {
                     // The document window's own frame is the measure of the title bar and
@@ -264,9 +269,12 @@ impl App {
                         placed.outer.x,
                         placed.outer.y,
                     ));
-                    println!(
+                    viewer_host::tell!(
                         "note: {label}: shown in a floating window of {} by {} pixels at {}, {}",
-                        inner.0, inner.1, placed.outer.x, placed.outer.y
+                        inner.0,
+                        inner.1,
+                        placed.outer.x,
+                        placed.outer.y
                     );
                 }
                 attributes =
@@ -310,7 +318,9 @@ impl App {
             None => Ok(()),
         };
         if let Err(refused) = presented {
-            println!("note: a clip's picture was not shown in its window, because {refused}");
+            viewer_host::tell!(
+                "note: a clip's picture was not shown in its window, because {refused}"
+            );
         }
     }
 

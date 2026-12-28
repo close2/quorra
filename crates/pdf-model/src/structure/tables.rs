@@ -9,8 +9,8 @@ use pdf_syntax::{Dictionary, Document, Object};
 
 use super::attributes::layout_owner;
 use super::{
-    BlockSpacing, CellFacts, HeaderScope, ListContinuation, MAX_CHILDREN, Owner, Tree, WritingMode,
-    allocation_rectangle, normalised_rectangle, ranked,
+    BlockSpacing, CellFacts, HeaderScope, ListContinuation, MAX_CHILDREN, MAX_IDENTIFIERS, Owner,
+    Tree, WritingMode, allocation_rectangle, normalised_rectangle, ranked,
 };
 
 impl Tree {
@@ -270,23 +270,27 @@ impl Tree {
     /// table would otherwise take the enclosing cell's headers.
     ///
     /// [`TableStack`]: crate::structure::TableStack
+    ///
+    /// Read until the identifiers hold more than `MAX_IDENTIFIERS` bytes: the one past the bound
+    /// is in the answer, so that [`TableStack`], which keeps no more than the bound, finds that it
+    /// was passed and says so.
     #[must_use]
     pub fn cell_headers(&self, document: &Document, element: &Dictionary) -> Option<Vec<Vec<u8>>> {
         let stated = self.table_attribute(document, element, "Headers")?;
         let items = stated.as_array()?;
-        Some(
-            items
-                .iter()
-                .take(MAX_CHILDREN)
-                .filter_map(|item| {
-                    document
-                        .resolve(item)
-                        .as_string()
-                        .map(<[u8]>::to_vec)
-                        .filter(|id| !id.is_empty())
-                })
-                .collect(),
-        )
+        let mut named = Vec::new();
+        let mut bytes = 0_usize;
+        for item in items.iter().take(MAX_CHILDREN) {
+            if bytes > MAX_IDENTIFIERS {
+                break;
+            }
+            let stated = document.resolve(item);
+            if let Some(id) = stated.as_string().filter(|id| !id.is_empty()) {
+                bytes = bytes.saturating_add(id.len());
+                named.push(id.to_vec());
+            }
+        }
+        Some(named)
     }
 
     /// Table 384's `/Summary`, where the element states one.

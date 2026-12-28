@@ -256,8 +256,9 @@ ISO 19005-2 section 6.1.13 sets hard limits: integers within ±2 147 483 647, re
 ≤ 32 colourants, CID ≤ 65 535, and every page boundary between 3 and 14 400 units in each
 direction.
 
-- **Class: Refuse for PDF/A-2** where the source exceeds one of them, because the fixes are all
-  edits to content: re-nesting `q`/`Q`, rescaling a page, re-encoding a colour space.
+- **Class: Ask** for a name, a string, a number, nesting and a character identifier: each has a form the part
+  admits, and what that costs is a loss of its own or nothing (ADRs 10628, 10629 and 10631). **Refuse for
+  PDF/A-2** for a media box past the bound; a `DeviceN` space past it keeps its page as a picture.
 - **The workaround is the target.** ISO 19005-4 states no implementation-limits subclause at all
   — its §6.1 runs 6.1.1 to 6.1.12, and the document's own contents list confirms it. (§6.1.1's
   cross-reference to "6.1.13" has no target in the published text; treated here as an editorial
@@ -871,9 +872,9 @@ require `NeedAppearances` to be absent or false (-2 §6.4.1, -4 §6.4.1).
   array in the file sharing a colourant name to have the same `tintTransform` and `alternateSpace`,
   compared as PDF objects rather than by result. A document assembled from several producers
   routinely violates this.
-  - **Ask.** Making them agree means choosing one definition and rewriting the others, and the two
-    definitions may genuinely render differently. The converter reports the disagreement, shows
-    both, and rewrites only when told which one wins.
+  - **Ask.** Each definition after the first is given an ink's name of its own, so no mark changes on a
+    screen and a press loses the ink there (`ink-renamed`, ADR 10630). Choosing one definition for all
+    repaints the marks of the others, and is done only when an operator says which one wins.
 - **Overprint mode.** ISO 19005-2 section 6.2.4.2 forbids `OPM` = 1 with an ICCBased CMYK space when
   overprinting is on. **Ask**: changing `OPM` changes how overlapping CMYK marks composite.
 
@@ -1455,7 +1456,7 @@ things that can stop it are a non-PDF attachment and a page drawing in `DeviceRG
 | **an attachment of any kind that is not PDF/A-1 or -2** | §6.8 — convert it or drop it | loss where it will not convert |
 | **JavaScript, `/AA`, `Launch`, `Hide`, `SetOCGState`…** | §6.5.1/§6.5.2 — remove | **loss, and larger than at -4**: a computing form stops computing, with no XFDF route available either (§3.3) |
 | **`/AS` on an optional content configuration** | §6.9 — remove | automatic layer switching freezes |
-| **a page over 14 400 units, `q`/`Q` past 28, DeviceN over 32** | §6.1.13 — nothing can be done | **refused**, and this is the one class -2 cannot take at all |
+| **a page over 14 400 units** | §6.1.13 — nothing can be done | **refused**; a DeviceN space over 32 keeps its page as a picture, and `q`/`Q` past 28 is painted from forms (ADR 10629) |
 | **a PDF 2.0 source** | §6.1.2 needs a `%PDF-1.n` header | every 2.0-only construct is translated or refused (§6) |
 | **codes no method can name** | nothing — §6.2.11.7 does not apply at Level B | no loss |
 

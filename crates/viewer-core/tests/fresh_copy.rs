@@ -184,7 +184,9 @@ fn copied(viewer: &mut Viewer, protection: CopyProtection) -> Vec<u8> {
     copied
         .iter()
         .find_map(|event| match event {
-            Event::FreshCopy { document, bytes } if *document == DOCUMENT => Some(bytes.clone()),
+            Event::FreshCopy {
+                document, bytes, ..
+            } if *document == DOCUMENT => Some(bytes.clone()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("the copy is handed over: {copied:?}"))
@@ -329,9 +331,14 @@ fn the_unsaved_mark_comes_off_when_the_host_says_the_bytes_are_written() {
             .any(|event| matches!(event, Event::Dirty { .. })),
         "handed over is not written: {handed:?}"
     );
-    let written: Vec<Event> = viewer
-        .handle(Command::Written { document: DOCUMENT })
-        .collect();
+    let word = || Command::Written {
+        document: DOCUMENT,
+        save: handed
+            .iter()
+            .find_map(Event::save)
+            .expect("the copy is numbered"),
+    };
+    let written: Vec<Event> = viewer.handle(word()).collect();
     assert!(
         written.iter().any(|event| matches!(
             event,
@@ -339,9 +346,7 @@ fn the_unsaved_mark_comes_off_when_the_host_says_the_bytes_are_written() {
         )),
         "{written:?}"
     );
-    let again: Vec<Event> = viewer
-        .handle(Command::Written { document: DOCUMENT })
-        .collect();
+    let again: Vec<Event> = viewer.handle(word()).collect();
     assert!(again.is_empty(), "a second word changes nothing: {again:?}");
 }
 
@@ -367,9 +372,18 @@ fn a_rebuilt_table_is_offered_a_copy_with_a_sound_one() {
 #[test]
 fn a_second_save_after_the_copy_is_offered_a_copy_of_both_changes() {
     let mut viewer = refused_with_an_edit_to(without_its_table(plain()), REBUILT, None);
-    copied(&mut viewer, CopyProtection::Carried);
+    let save = viewer
+        .handle(Command::SaveFreshCopy {
+            document: DOCUMENT,
+            protection: CopyProtection::Carried,
+        })
+        .find_map(|event| event.save())
+        .expect("the copy is numbered");
     viewer
-        .handle(Command::Written { document: DOCUMENT })
+        .handle(Command::Written {
+            document: DOCUMENT,
+            save,
+        })
         .for_each(drop);
     annotate(&mut viewer, (100.0, 500.0));
     offered_a_copy(&mut viewer, REBUILT, None);
@@ -585,15 +599,30 @@ fn a_copy_that_would_lack_an_edit_is_refused_by_name_and_the_edits_stay_unsaved(
         said.iter().any(|note| note.contains("ledger.txt")),
         "what it would lack is named: {said:?}"
     );
-    let written: Vec<Event> = viewer
-        .handle(Command::Written { document: DOCUMENT })
-        .collect();
-    assert!(
-        !written
-            .iter()
-            .any(|event| matches!(event, Event::Dirty { dirty: false, .. })),
-        "the mark stays: {written:?}"
-    );
+    // No number of a save says that the refused copy is on disk. Another viewer's save has a number
+    // past any the refusal could have used, and before it are all that there are.
+    let mut another = refused_with_an_edit();
+    let past = another
+        .handle(Command::SaveFreshCopy {
+            document: DOCUMENT,
+            protection: CopyProtection::Carried,
+        })
+        .find_map(|event| event.save())
+        .expect("a good copy has a number");
+    let mut clears = |save| {
+        viewer
+            .handle(Command::Written {
+                document: DOCUMENT,
+                save,
+            })
+            .any(|event| matches!(event, Event::Dirty { dirty: false, .. }))
+    };
+    for number in (1..=past.get()).rev() {
+        assert!(
+            !clears(viewer_core::SaveNumber::new(number)),
+            "the mark stays: {number} of {past:?}"
+        );
+    }
 }
 
 /// A page whose dictionary stops part-way is shown as the entries that could be read, and an

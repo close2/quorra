@@ -36,8 +36,11 @@ use pdf_render::Rasterizer as _;
 use render_cpu::CpuRasterizer;
 use viewer_core::{Command, Event, Rendered, Viewer};
 
-use crate::notice::Reads;
 use crate::protocol;
+
+mod turning;
+
+use turning::{Turning, Until};
 
 /// The viewport the worker starts with, in device pixels.
 ///
@@ -75,11 +78,12 @@ const RASTERISING_STACK: usize = 2 << 20;
 /// own default, which is what they ran on before it was stated.
 const BESIDE_STACK: usize = 2 << 20;
 
-/// What the threads beside the pool claim at most: a turn's drawer on [`RASTERISING_STACK`], and
-/// one preparation and one read ahead on [`BESIDE_STACK`] each — one of each, because
-/// [`Turning::turn`] joins its drawer, [`Preparing::start`] starts none while one runs, and
-/// [`ReadingAhead::start`] none while one is out.
-const BESIDE_STACKS: usize = RASTERISING_STACK + 2 * BESIDE_STACK;
+/// What the threads beside the pool claim at most: a drawer on [`RASTERISING_STACK`], and one
+/// preparation, one read of the page on the screen and one read ahead on [`BESIDE_STACK`] each — one
+/// of each, because a page's read joins its drawer and [`Turning`] begins none while one is alive, let
+/// go or not, [`Preparing::start`] starts none while one runs, and no read ahead starts while one is
+/// out.
+const BESIDE_STACKS: usize = RASTERISING_STACK + 3 * BESIDE_STACK;
 
 /// How many copies of a message live at once, at the moment the peak is reached.
 ///
@@ -302,17 +306,18 @@ fn answer_every_frame(
 
     let mut viewer = Viewer::new(INITIAL_VIEWPORT.0, INITIAL_VIEWPORT.1, 1.0);
     viewer.reports_beside(true);
+    viewer.searches_beside_the_read(true);
     let mut rasterizer = CpuRasterizer::new().with_strips(limits.strips);
     // **How far a page has got, told to the host as it goes** (ADR 1811): every command is
     // performed under a figure that relays a reading every `RELAY_EVERY` operators as a notice the
     // host reads inside the exchange it is waiting on. A host that does not listen reads past them.
     let progress = pdf_model::progress::Progress::relaying(Box::new(|reading| {
         // A figure nobody saw is a figure nobody needed: the work goes on either way.
-        let _ = confined_transport::link::tell_the_host(&crate::notice::encode(reading));
+        let _ = confined_transport::link::tell_a_waiting_host(&crate::notice::encode(reading));
     }));
     let mut marks = protocol::Marks::default();
     let mut preparing = Preparing::default();
-    let mut turning = Turning::default();
+    let mut turning = Turning::telling(progress.clone());
 
     while let Some(incoming) = read_frame(&mut input, limits.message_budget)? {
         // Header and payload in two calls rather than one concatenated buffer: a raster is 4.1 MB
@@ -332,7 +337,7 @@ fn answer_every_frame(
                 } => {
                     // A read ahead that has ended is taken in before the frame is answered, so the
                     // turn that comes next finds its page read (ADR 4244).
-                    turning.reading.look(&mut viewer);
+                    turning.ahead.look(&mut viewer);
                     if kind != protocol::FRAME_ANTICIPATE {
                         preparing.not_anticipated(&viewer);
                     }
@@ -343,7 +348,7 @@ fn answer_every_frame(
                         protocol::FRAME_READ_AHEAD => match protocol::decode_not_ahead(&payload) {
                             Ok(pages) => {
                                 viewer.read_nothing_ahead_of(&pages);
-                                let stands = turning.reading.rested(&mut viewer);
+                                let stands = turning.rested(&mut viewer);
                                 (
                                     protocol::FRAME_READ_AHEAD,
                                     protocol::encode_ahead_state(stands),
@@ -364,7 +369,7 @@ fn answer_every_frame(
                                     (kind, payload, descriptors),
                                 )
                             });
-                            turning.reading.scrolled(&mut viewer);
+                            turning.scrolled(&mut viewer);
                             answered
                         }
                     }
@@ -497,15 +502,33 @@ fn answer(
 ) -> (u8, Vec<u8>) {
     preparing.look(viewer);
     match kind {
-        protocol::FRAME_COMMAND => {
+        protocol::FRAME_COMMAND | protocol::FRAME_COMMAND_BESIDE => {
+            let until = if kind == protocol::FRAME_COMMAND {
+                Until::End
+            } else {
+                Until::Now
+            };
             let decoded = protocol::decode_command_holding(&payload, &mut descriptors);
             drop(payload);
             drop(descriptors);
             match decoded {
-                Ok(command) => perform(viewer, rasterizer, (marks, preparing, turning), command),
+                Ok(command) => perform(
+                    viewer,
+                    rasterizer,
+                    (marks, preparing, turning),
+                    Some(command),
+                    until,
+                ),
                 Err(error) => refuse(&error.to_string()),
             }
         }
+        protocol::FRAME_READ_ON => match protocol::decode_read_on(&payload) {
+            Ok(to_its_end) => {
+                let until = if to_its_end { Until::End } else { Until::Slice };
+                perform(viewer, rasterizer, (marks, preparing, turning), None, until)
+            }
+            Err(error) => refuse(&error.to_string()),
+        },
         protocol::FRAME_QUERY => {
             let decoded = protocol::decode_query(&payload);
             drop(payload);
@@ -550,7 +573,10 @@ fn answer(
     }
 }
 
-/// Performs one command, drawing whatever it asked for.
+/// Performs one command, drawing whatever it asked for, or with no command goes on with the page that
+/// is being read, for as long as `until` says.
+///
+/// Where the page is still being read at the end, the answer says so ([`protocol::FRAME_EVENTS_READING`], ADR 10620).
 ///
 /// # What this decides about each page, and why it is decided here
 ///
@@ -572,10 +598,11 @@ fn perform(
     viewer: &mut Viewer,
     rasterizer: &mut CpuRasterizer,
     (marks, preparing, turning): (&mut protocol::Marks, &mut Preparing, &mut Turning),
-    command: Command,
+    command: Option<Command>,
+    until: Until,
 ) -> (u8, Vec<u8>) {
-    if matches!(command, Command::Presented)
-        || matches!(command, Command::Report) && viewer.report_waits()
+    if matches!(command, Some(Command::Presented))
+        || matches!(command, Some(Command::Report)) && viewer.report_waits()
     {
         preparing.finish_the_report(viewer);
     }
@@ -584,25 +611,22 @@ fn perform(
     let mut outgoing = std::mem::take(&mut preparing.owed);
     // **An open is answered before page one is interpreted** (ADR 4271): see
     // [`Preparing::anticipating`].
-    let opens = matches!(command, Command::Open { .. });
-    turning.told(&command);
-    let mut pending: Vec<Command> = vec![command];
+    let opens = matches!(command, Some(Command::Open { .. }));
+    let mut raised = match command {
+        Some(command) => {
+            turning.told(&command);
+            turning.carry_out(viewer, rasterizer, command, until)
+        }
+        None => Vec::new(),
+    };
+    let mut pending: Vec<Command> = Vec::new();
 
     // A render's answer can itself produce events — a page that finished drawing damages the
     // viewport — so this is a loop rather than one pass. It terminates because `RenderReady` is
     // the only command it adds and a viewer that has been given the frame it asked for does not
     // ask again for the same one.
-    while let Some(command) = pending.pop() {
-        // A page turn's page is drawn while it is read (ADR 1871), and a page another command moves
-        // the view to is said before it is read (ADR 10406); every other command is handled whole.
-        let events: Vec<Event> = if matches!(command, Command::GoTo(_)) {
-            turning.turn(viewer, rasterizer, command)
-        } else if turning.reading.thread.is_some() || moves_the_view(&command) {
-            turning.moved(viewer, rasterizer, command)
-        } else {
-            viewer.handle(command).collect()
-        };
-        for event in events {
+    loop {
+        for event in raised {
             match event {
                 Event::NeedsRender(request) => {
                     let ahead = turning.take_for(&request);
@@ -666,6 +690,15 @@ fn perform(
                 other => outgoing.push(other),
             }
         }
+        // A page the view comes to is drawn while it is read (ADR 1871) and said before it is (ADR
+        // 10406), whatever brought it; one still being read is taken in once this host waits no more.
+        raised = match pending.pop() {
+            Some(command) => turning.carry_out(viewer, rasterizer, command, until),
+            None => match turning.land(viewer, rasterizer, until) {
+                Some(more) => more,
+                None => break,
+            },
+        };
     }
 
     if opens {
@@ -692,8 +725,13 @@ fn perform(
         draw_windows(viewer, marks, rasterizer, viewport, &mut outgoing);
     }
 
+    let kind = if turning.is_waited_for(viewer) {
+        protocol::FRAME_EVENTS_READING
+    } else {
+        protocol::FRAME_EVENTS
+    };
     match protocol::encode_events(&outgoing) {
-        Ok(encoded) => (protocol::FRAME_EVENTS, encoded),
+        Ok(encoded) => (kind, encoded),
         Err(uncarried) => refuse(&uncarried.to_string()),
     }
 }
@@ -775,264 +813,6 @@ fn draw_windows(
                     });
                 }
             }
-        }
-    }
-}
-
-/// A page turn's page, drawn on a thread of this process's own while it is read (ADR 1871).
-///
-/// **The in-process windows' arrangement (ADR 1855), in the one process that links no host
-/// crate**: `viewer_host::Ahead` brings the host's HTTP client and its TLS with it, which is
-/// exactly what a confined process is not to hold, so the few steps it takes are taken here with
-/// the two types they are made of — `pdf_model::progress::Parts` and `render_cpu::Underway`.
-/// The read stays on the worker's thread, where every read of a page has been (trap 154); the
-/// drawer is a scoped thread beside it, which `Profile::Interpreter` permits.
-///
-/// **It starts drawing at the first part the read hands over rather than after a wait**, because
-/// this process reads no clock it was not handed (ADR 1811): a page under
-/// `pdf_model::progress::FIRST_PART` commands hands nothing over and is drawn whole as before, so
-/// what an ordinary turn pays is the drawer's spawn.
-#[derive(Debug, Default)]
-struct Turning {
-    /// The viewport the last `Command::Resize` stated, in device pixels, and its scale.
-    viewport: Option<((u32, u32), f32)>,
-    /// Whether the host said it places a window of a page (`Command::Oversize`'s `Listed`), which
-    /// is what admits a window of a page under the bound on its side of the pipe (ADR 2016).
-    places_windows: bool,
-    /// The page drawn while it was read, with the hand-over that names the list it was drawn from.
-    drawn: Option<(pdf_model::progress::Parts, render_cpu::Underway)>,
-    /// The page read ahead of the reader, which a turn or a scroll may come to before it is read.
-    reading: ReadingAhead,
-}
-
-impl Turning {
-    /// Takes in what a command says about the window: a resize's viewport, and whether the host
-    /// places a window of a page.
-    fn told(&mut self, command: &Command) {
-        match command {
-            Command::Resize {
-                width,
-                height,
-                scale,
-            } => self.viewport = Some(((*width, *height), *scale)),
-            Command::Oversize(oversize) => {
-                self.places_windows = matches!(oversize, viewer_core::Oversize::Listed);
-            }
-            _ => {}
-        }
-    }
-
-    /// Whether `request`, a page under the bound that crosses as pixels, is drawn here as the
-    /// window shows it: for a host that places a window, behind a viewport, where the toolkit
-    /// windows' rule holds ([`protocol::windowed::worth_a_window`], ADR 2016). The question is
-    /// asked once for the request, at the viewport it was asked under, as theirs is.
-    fn draws_a_window_of(&self, request: &viewer_core::RenderRequest) -> bool {
-        self.places_windows
-            && self.viewport.is_some_and(|((width, height), _)| {
-                width > 0
-                    && height > 0
-                    && protocol::windowed::worth_a_window(
-                        &request.list,
-                        request.target,
-                        (width, height),
-                    )
-            })
-    }
-
-    /// Handles a page turn with the page it brings on read on this thread and drawn beside it,
-    /// answering what [`Viewer::handle`] would have — and keeping the drawing for the request it
-    /// can become ([`Self::take_for`]).
-    fn turn(
-        &mut self,
-        viewer: &mut Viewer,
-        rasterizer: &CpuRasterizer,
-        command: Command,
-    ) -> Vec<Event> {
-        self.drawn = None;
-        let Some((viewport, scale)) = self
-            .viewport
-            .filter(|&((width, height), _)| width > 0 && height > 0)
-        else {
-            return viewer.handle(command).collect();
-        };
-        let mut events: Vec<Event> = viewer.handle_unread(command).collect();
-        if self.arrived(viewer, rasterizer, (viewport, scale), &mut events) {
-            events.extend(viewer.read_the_rest());
-            return events;
-        }
-        say_what_is_read_here(viewer);
-        let read_and_drawn = viewer.anticipating().map(|anticipating| {
-            let parts = pdf_model::progress::Parts::new();
-            // A page past the bound is not drawn here at all, while it is read or after: its marks
-            // cross or it is refused (ADR 1944).
-            let target = anticipating
-                .foresee(viewport, scale)
-                .map(|foreseen| foreseen.target)
-                .filter(|target| !past_the_bound(*target));
-            let (read, drawn) = drawn_beside(rasterizer, target, &parts, || {
-                anticipating.reader().read(&parts)
-            });
-            (read, parts, drawn)
-        });
-        match read_and_drawn {
-            Some((read, parts, drawn)) => {
-                events.extend(viewer.anticipated(read, Some(&parts)));
-                self.drawn = drawn.map(|underway| (parts, underway));
-            }
-            None => events.extend(viewer.anticipate()),
-        }
-        events.extend(viewer.read_the_rest());
-        events
-    }
-
-    /// Handles a command that is no page turn and may move the view, or comes while a page is read
-    /// ahead, answering what [`Viewer::handle`] would have: where a scroll comes to that page first, its
-    /// read is waited for rather than begun again (`doc/questions/A2806`, ADR 10247).
-    fn moved(
-        &mut self,
-        viewer: &mut Viewer,
-        rasterizer: &CpuRasterizer,
-        command: Command,
-    ) -> Vec<Event> {
-        let Some(window) = self
-            .viewport
-            .filter(|&((width, height), _)| width > 0 && height > 0)
-        else {
-            return viewer.handle(command).collect();
-        };
-        let mut events: Vec<Event> = viewer.handle_unread(command).collect();
-        self.arrived(viewer, rasterizer, window, &mut events);
-        say_what_is_read_here(viewer);
-        events.extend(viewer.read_the_rest());
-        events
-    }
-
-    /// Takes in the read ahead whose page is on the screen now, waiting for its end with the page
-    /// drawn beside it as [`Self::turn`] draws one, and says whether there was one.
-    fn arrived(
-        &mut self,
-        viewer: &mut Viewer,
-        rasterizer: &CpuRasterizer,
-        (viewport, scale): ((u32, u32), f32),
-        events: &mut Vec<Event>,
-    ) -> bool {
-        // Asked first: with no thread to wait for, the core keeps the page for the read made here.
-        if self.reading.thread.is_none() {
-            return false;
-        }
-        let Some(arrived) = viewer.read_ahead_arrived(viewport, scale) else {
-            return false;
-        };
-        let Some(thread) = self.reading.thread.take() else {
-            return false;
-        };
-        say_what_is_read(Reads::Here(arrived.page));
-        let parts = arrived.parts;
-        let target = arrived
-            .foreseen
-            .map(|foreseen| foreseen.target)
-            .filter(|target| !past_the_bound(*target));
-        let (read, drawn) = drawn_beside(rasterizer, target, &parts, || thread.join());
-        match read {
-            Ok(read) => events.extend(viewer.anticipated(read.arrived(), Some(&parts))),
-            Err(panic) => std::panic::resume_unwind(panic),
-        }
-        self.drawn = drawn.map(|underway| (parts, underway));
-        true
-    }
-
-    /// The page drawn while it was read, for the request that asks for its list at the target it
-    /// was drawn at — and nothing for any other, after which a request for that list at another
-    /// target has made the drawing a picture of nothing anybody will ask for.
-    fn take_for(&mut self, request: &viewer_core::RenderRequest) -> Option<render_cpu::Underway> {
-        let (parts, underway) = self.drawn.as_ref()?;
-        if !parts.is(&request.list) {
-            return None;
-        }
-        let matches = underway.target() == request.target;
-        let (_, underway) = self.drawn.take()?;
-        matches.then_some(underway)
-    }
-}
-
-/// Whether `command` says where the view goes, so that it may come to a page nobody has read.
-const fn moves_the_view(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Scroll { .. } | Command::Zoom { .. } | Command::Layout(_) | Command::View(_)
-    )
-}
-
-/// Tells the host which page is about to be read, so that it knows which one ended this process if it
-/// does (ADR 10406). A notice nobody heard costs the host that knowledge and nothing else.
-fn say_what_is_read(reads: Reads) {
-    let _ = confined_transport::link::tell_the_host(&crate::notice::encode_reads(reads));
-}
-
-/// [`say_what_is_read`] for every page on the screen that is about to be read here.
-fn say_what_is_read_here(viewer: &Viewer) {
-    for page in viewer.unread_pages() {
-        say_what_is_read(Reads::Here(page));
-    }
-}
-
-/// What `read` answers, run on this thread, and the page drawn from `parts` on a thread beside it —
-/// `None` where there is no `target` to draw at.
-fn drawn_beside<T>(
-    rasterizer: &CpuRasterizer,
-    target: Option<pdf_render::TargetSpec>,
-    parts: &pdf_model::progress::Parts,
-    read: impl FnOnce() -> T,
-) -> (T, Option<render_cpu::Underway>) {
-    std::thread::scope(|scope| {
-        // The pool's own stack: the drawer draws what a strip draws. Unnamed, because naming a
-        // thread is a `prctl` the filter kills this process for, which `tests/confined.rs`'s page
-        // turn found. A spawn this process is refused is a turn drawn whole, as it was before there
-        // was a drawer.
-        let drawer = target.and_then(|target| {
-            std::thread::Builder::new()
-                .stack_size(RASTERISING_STACK)
-                .spawn_scoped(scope, move || draw_beside(rasterizer, target, parts))
-                .ok()
-        });
-        let read = read();
-        let drawn = drawer.and_then(|drawer| match drawer.join() {
-            Ok(drawn) => drawn,
-            Err(panic) => std::panic::resume_unwind(panic),
-        });
-        (read, drawn)
-    })
-}
-
-/// The drawer's side of [`Turning::turn`]: every part the read hands over, drawn into one target as
-/// it arrives — `None` where nothing was handed over, or what was drawn cannot be the page.
-///
-/// It ends when the read's hand-over does: `Parts::during` concludes it however the read ends.
-fn draw_beside(
-    rasterizer: &CpuRasterizer,
-    target: pdf_render::TargetSpec,
-    parts: &pdf_model::progress::Parts,
-) -> Option<render_cpu::Underway> {
-    use pdf_model::progress::Handed;
-
-    // How long a take waits before it asks again; the hand-over wakes it the moment a part or the
-    // end arrives, so this bounds nothing but a wake that was missed.
-    const POLL: std::time::Duration = std::time::Duration::from_millis(5);
-    let mut underway = None;
-    loop {
-        match parts.take(POLL) {
-            Some(Handed::Part(part)) => {
-                let drawing = match underway.as_mut() {
-                    Some(drawing) => drawing,
-                    None => underway.insert(render_cpu::Underway::new(rasterizer, target)?),
-                };
-                if !drawing.take(part) {
-                    return None;
-                }
-            }
-            Some(Handed::Ended(Ok(_))) => return underway,
-            Some(Handed::Ended(Err(_))) => return None,
-            None => {}
         }
     }
 }
@@ -1255,85 +1035,6 @@ fn events_frame(events: &[Event]) -> (u8, Vec<u8>) {
     }
 }
 
-/// The page the reader comes to next, read on a thread of this process while the host's loop rests
-/// and while it scrolls (`doc/questions/A1203` and `A2806`, ADRs 4227, 4244 and 10246).
-///
-/// **The worker is the host of this core**, so the read ahead is its to run, on a thread as
-/// `quorra` runs it: the host says when it rests ([`protocol::FRAME_READ_AHEAD`]), and the read is
-/// taken in at the next frame of any kind that finds it ended. **While a scroll goes on the host
-/// never rests**, so this process begins the next read itself once a scroll has been answered, from
-/// the first time the host said it rested: a host that never says so is read nothing ahead. A
-/// command that no longer wants the page cancels it in [`Viewer::handle`], and its result is dropped
-/// when it is taken in; one that comes to the page first waits for it ([`Turning::arrived`]). The
-/// thread reads
-/// under no [`pdf_model::progress::Progress`]: a reading relayed from it would arrive inside
-/// whatever exchange the host is in, as a figure for a page nobody asked for.
-///
-/// **A face the page wants is asked in the next exchange** (ADR 4300): the thread outlives the
-/// frame that started it, and [`confined_transport::link::while_the_host_waits`] holds its
-/// question until the host is waiting on this process again, rather than letting it reach a host
-/// that reads nothing.
-#[derive(Debug, Default)]
-struct ReadingAhead {
-    /// The thread reading, until a frame finds it ended.
-    thread: Option<std::thread::JoinHandle<viewer_core::AheadRead>>,
-    /// Whether the host has said that its loop rests, which it does once its first frame is up.
-    has_rested: bool,
-}
-
-impl ReadingAhead {
-    /// Takes the read in where its thread has ended. A thread that panicked keeps nothing; the
-    /// turn onto its page reads it again, where what it meets is told.
-    fn look(&mut self, viewer: &mut Viewer) {
-        if let Some(thread) = self.thread.take_if(|thread| thread.is_finished()) {
-            say_what_is_read(Reads::NothingAhead);
-            if let Ok(read) = thread.join() {
-                viewer.read_ahead_done(read);
-            }
-        }
-    }
-
-    /// The host's loop rests: answers with where the read ahead stands.
-    fn rested(&mut self, viewer: &mut Viewer) -> crate::Ahead {
-        self.has_rested = true;
-        self.start(viewer)
-    }
-
-    /// A command was answered: where it left the view scrolling, the next read begins beside the
-    /// scroll.
-    fn scrolled(&mut self, viewer: &mut Viewer) {
-        if self.has_rested && viewer.is_scrolling() {
-            self.start(viewer);
-        }
-    }
-
-    /// Starts the next read where nothing is out and the core hands one out.
-    fn start(&mut self, viewer: &mut Viewer) -> crate::Ahead {
-        if self.thread.is_some() {
-            crate::Ahead::Reading
-        } else if let Some(ahead) = viewer.read_ahead() {
-            // Before the thread, which may end this process at once.
-            say_what_is_read(Reads::Ahead(ahead.page()));
-            // Unnamed: naming a thread is a `prctl` the confinement forbids, and the worker dies
-            // of it (`SIGSYS`).
-            if let Ok(thread) = std::thread::Builder::new()
-                .stack_size(BESIDE_STACK)
-                .spawn(move || ahead.read())
-            {
-                self.thread = Some(thread);
-                crate::Ahead::Started
-            } else {
-                // No thread for it: the read handed out stays out until the core no longer wants
-                // it, and the turn reads its page as a turn always did.
-                say_what_is_read(Reads::NothingAhead);
-                crate::Ahead::Nothing
-            }
-        } else {
-            crate::Ahead::Nothing
-        }
-    }
-}
-
 /// A refusal frame carrying one sentence.
 fn refuse(detail: &str) -> (u8, Vec<u8>) {
     (protocol::FRAME_REFUSAL, detail.as_bytes().to_vec())
@@ -1344,7 +1045,8 @@ mod tests {
     use confined_transport::ceiling::SETTLING_ALLOWANCE;
 
     use super::{
-        BESIDE_STACKS, COPIES_OF_A_MESSAGE, Incoming, RASTERISING_STACK, message_budget, read_frame,
+        BESIDE_STACKS, COPIES_OF_A_MESSAGE, Incoming, RASTERISING_STACK, Until, message_budget,
+        read_frame,
     };
     use crate::protocol;
 
@@ -1758,11 +1460,16 @@ mod tests {
 
     /// A document of two pages, the second of many marks — more than a read hands over in one
     /// part — so that a turn to it is drawn while it is read.
-    fn a_turn_to_many_marks() -> Vec<u8> {
+    pub(super) fn a_turn_to_many_marks() -> Vec<u8> {
+        a_turn_to(120)
+    }
+
+    /// Two pages, the second of a hundred marks for each two units of `height`.
+    fn a_turn_to(height: u32) -> Vec<u8> {
         use std::fmt::Write as _;
 
         let mut marks = String::new();
-        for y in (0..120_u32).step_by(2) {
+        for y in (0..height).step_by(2) {
             for x in (0..200_u32).step_by(2) {
                 // Writing to a `String` cannot fail.
                 let _ = writeln!(marks, "{x} {y} 0.5 0.5 re f");
@@ -1799,7 +1506,8 @@ mod tests {
     /// drawing is held for the one request it can become (ADR 1871).
     #[test]
     fn a_turn_drawn_while_it_is_read_is_the_page_drawn_whole() {
-        a_turn_to_page_two(false);
+        a_turn_to_page_two(false, Until::End);
+        a_turn_to_page_two(false, Until::Now);
     }
 
     /// The same where page two is being read ahead when the turn comes: the turn waits for that
@@ -1807,14 +1515,13 @@ mod tests {
     /// (`doc/questions/A2806`, ADR 10247). The read is held back until the turn waits.
     #[test]
     fn a_turn_onto_the_page_being_read_ahead_is_the_page_drawn_whole() {
-        a_turn_to_page_two(true);
+        a_turn_to_page_two(true, Until::End);
+        a_turn_to_page_two(true, Until::Now);
     }
 
-    /// Turns to page two, read ahead or not, and judges what comes of it against the page read and
-    /// drawn whole.
-    fn a_turn_to_page_two(read_ahead: bool) {
-        use pdf_render::Rasterizer as _;
-        use viewer_core::{Command, DocumentId, Event, PageTarget, Rendered, Viewer};
+    /// A viewer with page one of `document` drawn, in a window of 300 by 300.
+    pub(super) fn showing_page_one(document: Vec<u8>) -> (viewer_core::Viewer, super::Turning) {
+        use viewer_core::{Command, DocumentId, Viewer};
 
         let mut viewer = Viewer::new(0, 0, 1.0);
         let mut turning = super::Turning::default();
@@ -1826,33 +1533,119 @@ mod tests {
             },
             Command::Open {
                 id: DocumentId(1),
-                bytes: a_turn_to_many_marks().into(),
+                bytes: document.into(),
                 password: None,
                 fragment: None,
             },
         ] {
             turning.told(&command);
-            let mut owed: Vec<Event> = viewer.handle(command).collect();
-            while let Some(event) = owed.pop() {
-                if let Event::NeedsRender(request) = event {
-                    owed.extend(viewer.handle(Command::RenderReady {
-                        token: request.token,
-                        rendered: Rendered::Presented,
-                    }));
-                }
+            let events = viewer.handle(command).collect();
+            presented(&mut viewer, events);
+        }
+        (viewer, turning)
+    }
+
+    /// Answers every page `events` asks for, and those the answers ask for, as drawn.
+    pub(super) fn presented(viewer: &mut viewer_core::Viewer, mut events: Vec<viewer_core::Event>) {
+        use viewer_core::{Command, Event, Rendered};
+
+        while let Some(event) = events.pop() {
+            if let Event::NeedsRender(request) = event {
+                events.extend(viewer.handle(Command::RenderReady {
+                    token: request.token,
+                    rendered: Rendered::Presented,
+                }));
             }
         }
+    }
+
+    /// The variable the child process of the test below is told by.
+    #[cfg(target_os = "linux")]
+    const LOWERED_FOR_A_TURN: &str = "VIEWER_CONFINED_TEST_LOWERED_FOR_A_TURN";
+
+    /// **A turn whose page this process is refused a thread for has the page in its answer** (ADR
+    /// 10620): it is read here, and nothing waits for a read nobody makes. In a child process, as the
+    /// preparation's refusal is.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_turn_refused_its_thread_reads_the_page_in_its_answer() {
+        if std::env::var_os(LOWERED_FOR_A_TURN).is_some() {
+            a_turn_without_a_thread();
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "worker::tests::a_turn_refused_its_thread_reads_the_page_in_its_answer",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env(LOWERED_FOR_A_TURN, "1")
+            .status()
+            .expect("the child runs");
+        assert!(
+            status.success(),
+            "the child under a lowered RLIMIT_AS: {status}"
+        );
+    }
+
+    /// The child's half.
+    #[cfg(target_os = "linux")]
+    fn a_turn_without_a_thread() {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        use viewer_core::{Command, Event, PageTarget};
+
+        let (mut viewer, mut turning) = showing_page_one(a_turn_to(2));
+        let rasterizer = render_cpu::CpuRasterizer::new();
+        let before = getrlimit(Resource::As);
+        let in_use = confined_transport::ceiling::address_space_in_use();
+        // A mebibyte: room to read a page of a few marks, and none for a 2 MiB stack.
+        setrlimit(
+            Resource::As,
+            Rlimit {
+                current: Some(in_use.saturating_add(1 << 20)),
+                maximum: before.maximum,
+            },
+        )
+        .expect("the soft limit lowered");
+        let turn = Command::GoTo(PageTarget::Next);
+        let events = turning.carry_out(&mut viewer, &rasterizer, turn, Until::Now);
+        setrlimit(Resource::As, before).expect("the soft limit restored");
+        assert!(!turning.is_waited_for(&viewer), "nothing reads it");
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::NeedsRender(request) if request.page == 1)),
+            "{events:?}"
+        );
+    }
+
+    /// Turns to page two, read ahead or not, and judges what comes of it against the page read and
+    /// drawn whole: with the read made inside the turn, or beside it and waited for after.
+    fn a_turn_to_page_two(read_ahead: bool, until: Until) {
+        use pdf_render::Rasterizer as _;
+        use viewer_core::{Command, Event, PageTarget};
+
+        let (mut viewer, mut turning) = showing_page_one(a_turn_to_many_marks());
         if read_ahead {
             let ahead = viewer.read_ahead().expect("page two");
-            turning.reading.thread = Some(std::thread::spawn(move || {
+            turning.ahead.thread = Some(std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 assert!(!ahead.cancelled(), "the turn begins the page again");
                 ahead.read()
             }));
         }
         let mut rasterizer = render_cpu::CpuRasterizer::new();
-        let events = turning.turn(&mut viewer, &rasterizer, Command::GoTo(PageTarget::Next));
-        assert!(turning.reading.thread.is_none(), "no read is left out");
+        let turn = Command::GoTo(PageTarget::Next);
+        let mut events = turning.carry_out(&mut viewer, &rasterizer, turn, until);
+        assert_eq!(turning.is_waited_for(&viewer), until == Until::Now);
+        events.extend(
+            turning
+                .land(&mut viewer, &rasterizer, Until::End)
+                .unwrap_or_default(),
+        );
+        assert!(turning.ahead.thread.is_none(), "no read is left out");
+        assert!(!turning.is_waited_for(&viewer), "nor this one");
         let requests: Vec<_> = events
             .into_iter()
             .filter_map(|event| match event {

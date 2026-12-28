@@ -112,6 +112,46 @@ fn a_box_whose_click_waits_keeps_its_tick() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// Whether §12.5.1's focus is on the box, which is object 5.
+fn box_has_the_focus(host: &Host) -> bool {
+    matches!(
+        host.state.viewer.query(Query::Focus),
+        Answer::Focus { object, .. } if object == pdf_syntax::ObjectId::new(5, 0)
+    )
+}
+
+/// **A key on the page never holds the window** (ADR 10734): it is kept behind what waits, with nothing
+/// read in its place, and is decided in its turn, or given up and never done.
+#[gtk4::test]
+fn a_key_behind_what_waits_is_kept_and_decided_or_given_up() {
+    use viewer_host::native_window::NativeWindow as _;
+    let (host, control, path) = a_window_with("box", RestrictionLevel::Off);
+    let mut host = host.borrow_mut();
+    let is_on = |host: &Host| stands(host).1;
+    for given_up in [true, false] {
+        while !box_has_the_focus(&host) {
+            host.dispatch(Command::Focused(viewer_core::FocusMove::Next));
+        }
+        waits(
+            &mut host,
+            Command::Activate(pdf_syntax::ObjectId::new(3, 0)),
+        );
+        assert!(host.key(gtk4::gdk::Key::space, viewer_host::Modifiers::NONE));
+        assert_eq!(host.state.behind_the_turn.len(), 2, "it waits in its turn");
+        assert!(!is_on(&host));
+        if given_up {
+            std::thread::sleep(viewer_host::in_order::KEPT_FOR);
+            host.give_up_the_presses();
+        }
+        let state = &mut host.state;
+        state.due.append(&mut state.behind_the_turn);
+        host.drain(std::collections::VecDeque::new());
+        assert_eq!(is_on(&host), !given_up);
+        assert_eq!(control.is_active(), !given_up);
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
 /// A change made in a control that waits behind a page's read is not in the viewer's answer yet: the
 /// control keeps what the person typed, or the next character would be added to the older value
 /// (ADR 10192).

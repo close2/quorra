@@ -1558,24 +1558,32 @@ fn destination_profile_states_a_correct_profile_id(
     exam: &Examination<'_>,
     findings: &mut Findings,
 ) {
-    for_each_destination_profile(exam.document, |place, edition, data| {
-        let Some(clause) = edition.profile_id_clause() else {
-            return;
-        };
-        let (Some(stated), Some(computed)) = (icc::stated_id(data), icc::computed_id(data)) else {
-            return;
-        };
-        if stated != computed {
-            findings.record(
-                place,
-                format!(
-                    "a destination profile states a Profile ID that is not the MD5 of its own \
-                     bytes, which {} section {clause} requires of a non-zero field",
-                    edition.name(),
-                ),
-            );
-        }
-    });
+    let document = exam.document;
+    for_each_destination_profile(
+        document,
+        output_intent_arrays(document),
+        |place, edition, data| check_profile_id(place, (edition, data), findings),
+    );
+}
+
+/// One destination profile's `Profile ID`, for the row above and for the page-level row.
+fn check_profile_id(place: Where, (edition, data): (IccEdition, &[u8]), findings: &mut Findings) {
+    let Some(clause) = edition.profile_id_clause() else {
+        return;
+    };
+    let (Some(stated), Some(computed)) = (icc::stated_id(data), icc::computed_id(data)) else {
+        return;
+    };
+    if stated != computed {
+        findings.record(
+            place,
+            format!(
+                "a destination profile states a Profile ID that is not the MD5 of its own bytes, \
+                 which {} section {clause} requires of a non-zero field",
+                edition.name(),
+            ),
+        );
+    }
 }
 
 /// ISO 19005-2 section 6.2.3, ISO 19005-4 section 6.2.3, the required-tag half of validity.
@@ -1589,22 +1597,34 @@ fn destination_profile_carries_the_tags_its_class_requires(
     exam: &Examination<'_>,
     findings: &mut Findings,
 ) {
-    for_each_destination_profile(exam.document, |place, edition, data| {
-        let Some((class, _)) = profile_header(data) else {
-            return;
-        };
-        for missing in missing_required_tags(edition, data, class) {
-            findings.record(
-                place.clone(),
-                format!(
-                    "a destination profile carries no {missing}, which {} clause {} requires of \
-                     a profile of its class",
-                    edition.name(),
-                    edition.required_tag_clause(),
-                ),
-            );
-        }
-    });
+    let document = exam.document;
+    for_each_destination_profile(
+        document,
+        output_intent_arrays(document),
+        |place, edition, data| check_required_tags(&place, (edition, data), findings),
+    );
+}
+
+/// One destination profile's required tags, for the row above and for the page-level row.
+fn check_required_tags(
+    place: &Where,
+    (edition, data): (IccEdition, &[u8]),
+    findings: &mut Findings,
+) {
+    let Some((class, _)) = profile_header(data) else {
+        return;
+    };
+    for missing in missing_required_tags(edition, data, class) {
+        findings.record(
+            place.clone(),
+            format!(
+                "a destination profile carries no {missing}, which {} clause {} requires of a \
+                 profile of its class",
+                edition.name(),
+                edition.required_tag_clause(),
+            ),
+        );
+    }
 }
 
 /// The six tags a three-component matrix-and-curve profile is built from.
@@ -1734,20 +1754,30 @@ fn missing_required_tags(edition: IccEdition, data: &[u8], class: &[u8]) -> Vec<
     missing
 }
 
-/// Every destination profile the document's own output intents state, judged by a held edition.
+/// Every destination profile the intents of `arrays` state, judged by a held edition.
 ///
-/// The population is `output_intent_arrays`', which is the document catalog's array — the same
-/// one `destination_profile_class_and_colour_space` reads, and for the same reason. A page's own
-/// array is the business of `graphics/page-output-intents-have-the-same-shape`.
+/// Two populations are asked it: the catalog's array, by the two rows about a profile's validity,
+/// as `destination_profile_class_and_colour_space` reads it; and each page's own, by
+/// `graphics/page-output-intents-have-the-same-shape`, because ISO 19005-4 section 6.2.3 defines a
+/// PDF/A output intent once, with a valid ICC profile stream, and lets it sit in either place.
+///
+/// **A valid profile is asked of a PDF/A output intent, and of every entry of an array that holds
+/// more than one**, which are the two sentences of the clause that say *valid*. A lone entry of
+/// another subtype answers to the standard that defines it.
 ///
 /// The visitor is handed only the profiles whose header names an edition this project holds; the
 /// rest are the unchecked remainder and are not judged by a neighbouring text.
 fn for_each_destination_profile(
     document: &Document,
+    arrays: Vec<Vec<(Where, Dictionary)>>,
     mut visit: impl FnMut(Where, IccEdition, &[u8]),
 ) {
-    for array in output_intent_arrays(document) {
+    for array in arrays {
+        let several = array.len() > 1;
         for (place, intent) in array {
+            if !several && !is_pdfa_output_intent(document, &intent) {
+                continue;
+            }
             let Object::Stream(stream) = document.get_key(&intent, "DestOutputProfile") else {
                 continue;
             };
@@ -2526,6 +2556,16 @@ fn page_output_intents_have_the_same_shape(exam: &Examination<'_>, findings: &mu
         check_destination_profiles(document, &array, findings);
         check_one_destination_profile(document, &array, findings);
     }
+    // The two halves of a valid profile stream that the catalog's profile is held to in rows of
+    // their own, asked here so that a page's array is one row and one answer (ADR 10510).
+    for_each_destination_profile(
+        document,
+        page_output_intent_arrays(document),
+        |place, edition, data| {
+            check_required_tags(&place, (edition, data), findings);
+            check_profile_id(place, (edition, data), findings);
+        },
+    );
 }
 
 /// A Separation colour space array, as ISO 32000-2 §8.6.6.4 shapes it.
@@ -2702,9 +2742,11 @@ fn spot_colourants_appear_in_the_colorants_dictionary(
             if NEVER_SPOT.contains(&colourant.as_slice()) || process.contains(&colourant) {
                 continue;
             }
+            // An entry whose value is null, or names no object, is no entry (ISO 32000-2 §7.3.7,
+            // §7.3.10).
             let defined = colorants.is_some_and(|dict| {
                 dict.get_by_name(&pdf_syntax::Name::new(colourant.clone()))
-                    .is_some()
+                    .is_some_and(|stated| !document.resolve(stated).is_null())
             });
             if !defined {
                 findings.record(
@@ -3353,10 +3395,10 @@ fn check_blend_mode(
             .as_name()
             .is_some_and(|name| BLEND_MODES.contains(&name.as_bytes()))
     };
-    let stated = match site.dict.get("BM") {
-        None => return,
-        Some(_) => document.get_key(site.dict, "BM"),
-    };
+    if !states(document, site.dict, "BM") {
+        return;
+    }
+    let stated = document.get_key(site.dict, "BM");
     let good = match &stated {
         Object::Array(names) => names.iter().any(|name| defined(&document.resolve(name))),
         other => defined(other),

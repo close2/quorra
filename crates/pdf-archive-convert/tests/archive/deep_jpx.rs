@@ -8,6 +8,8 @@
 //! inside ITU-T T.801 M.9.2's baseline. Every fixture is a baseline file whose one colour
 //! specification is turned into enumerated code 3, which M.9.2.4's list does not hold, so the
 //! data is off the baseline and nothing else about it is wrong.
+use std::fmt::Write as _;
+
 use pdf_model::colour::Conversion;
 use pdf_model::image::{JpxSamples, ORDINARY_JPX_SAMPLES};
 use pdf_render::Color;
@@ -434,4 +436,83 @@ fn four_deep_channels_keep_the_refusal_and_name_it() {
         "{}",
         because.sentence()
     );
+}
+
+/// An opacity channel deeper or shallower than the colour: every channel of one codestream reaches
+/// the converter in the field of the widest, and the image and its soft mask are two images of
+/// their own, each with ISO 32000-2 Table 87's `/BitsPerComponent` for its own samples. The
+/// integers are compared with the codestream's, and the drawn page with the source's (3168-R08,
+/// `doc/adr/10508`).
+#[test]
+fn an_opacity_channel_of_another_depth_leaves_colour_and_mask_their_own_samples() {
+    pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
+    let decoded = |held: &Document, image: &pdf_syntax::object::Stream| {
+        held.decoded_stream_data(image)
+            .expect("the image inflates")
+            .to_vec()
+    };
+    for (colour, opacity) in [(8u8, 16u8), (16, 8), (8, 12), (4, 16)] {
+        let data = a_deep_jpx_off_the_baseline(&[colour; 3], Some(opacity));
+        let source = a_page_with_the_image(&data, "/DeviceRGB", "/SMaskInData 1");
+        let target = Target::Two(Level::B);
+        let (_, output) = converted(&source);
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        let before = Document::open_with_limits(source, Limits::DEFAULT).expect("the source opens");
+        let after = Document::open_with_limits(output, Limits::DEFAULT).expect("the output opens");
+
+        let image = the_image(&after);
+        let bits = |dict: &Dictionary| {
+            let stated = after.get_key(dict, "BitsPerComponent").as_integer();
+            usize::try_from(stated.expect("the depth is stated")).expect("a depth")
+        };
+        let Object::Stream(mask) = after.get_key(&image.dict, "SMask") else {
+            panic!("{colour}/{opacity}: the opacity channel is a soft-mask image");
+        };
+        assert_eq!(bits(&image.dict), usize::from(colour));
+        assert_eq!(
+            decoded(&after, &image).len(),
+            (8 * 3 * usize::from(colour)).div_ceil(8) * 8,
+            "{colour}/{opacity}: eight rows of eight pixels of three samples at that depth"
+        );
+        assert_eq!(
+            decoded(&after, &mask).len(),
+            (8 * bits(&mask.dict)).div_ceil(8) * 8,
+            "{colour}/{opacity}"
+        );
+        assert_eq!(
+            drawn(&after),
+            drawn(&before),
+            "{colour}/{opacity}: drawn as it was"
+        );
+    }
+}
+
+/// A control. ISO 32000-2 §8.9.5.2 Table 88 gives an `Indexed` image `[0 2^n - 1]`, which leaves an
+/// index what it is: a deeper opacity channel beside it changes no index, and neither does the
+/// wider field the indices are written in (ADR 10508).
+#[test]
+fn an_index_beside_a_deeper_opacity_channel_stays_the_index_it_is() {
+    pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
+    for depth in [3u8, 5, 6, 7] {
+        let entries = 1usize << depth;
+        let mut lookup = String::new();
+        for entry in 0..entries {
+            let level = entry * 255 / (entries - 1);
+            let _ = write!(lookup, "{level:02X}{:02X}{:02X}", 255 - level, entry);
+        }
+        let data = a_deep_jpx_off_the_baseline(&[depth], Some(8));
+        let source = a_page_with_the_image(
+            &data,
+            &format!("[/Indexed /DeviceRGB {} <{lookup}>]", entries - 1),
+            "/SMaskInData 1",
+        );
+        let (_, output) = converted(&source);
+        assert_eq!(
+            holds(&output, Target::Two(Level::B)).verdict(),
+            Verdict::Conforms
+        );
+        let before = Document::open_with_limits(source, Limits::DEFAULT).expect("the source opens");
+        let after = Document::open_with_limits(output, Limits::DEFAULT).expect("the output opens");
+        assert_eq!(drawn(&after), drawn(&before), "{depth}-bit indices");
+    }
 }

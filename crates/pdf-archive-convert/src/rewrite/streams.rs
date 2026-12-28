@@ -42,18 +42,7 @@ impl Rewriter<'_> {
             count(applied, Rewrite::PostScriptXObject);
             return Rewritten::Changed(drawing_nothing());
         }
-        // The destination profile neither part admits, written as one they do at the object every
-        // entry names (`doc/adr/2007`, ADR 9816).
-        if self.wants(Rewrite::DestinationProfileReplaced)
-            && let Some(replaced) = self
-                .replaced_destination
-                .filter(|replaced| replaced.at == id)
-        {
-            count(applied, Rewrite::DestinationProfileReplaced);
-            return Rewritten::Changed(replaced.written.clone());
-        }
-        // The same object's header restated as what its bytes are, where it was not replaced
-        // outright above (`doc/adr/2021`).
+        // The destination profile's header restated as what its bytes are (`doc/adr/2021`).
         if self.wants(Rewrite::DestinationProfileRestated)
             && let Some(restated) = self
                 .restated_destination
@@ -61,6 +50,15 @@ impl Rewriter<'_> {
         {
             count(applied, Rewrite::DestinationProfileRestated);
             return Rewritten::Changed(restated.written.clone());
+        }
+        // The same for a profile only a page's own intents name (ADR 10510).
+        if self.wants(Rewrite::PageSharedDestinationProfile)
+            && let Some(written) = self
+                .page_profiles
+                .and_then(|profiles| profiles.restated.get(&id))
+        {
+            count(applied, Rewrite::PageSharedDestinationProfile);
+            return Rewritten::Changed(written.clone());
         }
         // The attachment a tool derived: a whole new stream rather than a dictionary edit, because
         // its bytes, its `/Length`, its `/Subtype` and its `/Params` all change together. The
@@ -485,6 +483,10 @@ impl Rewriter<'_> {
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> Option<Object> {
         let writers = [
+            (
+                Rewrite::WithinTheLimits,
+                self.integer_reals.map(|restated| &restated.at),
+            ),
             (
                 Rewrite::IntegerWrittenAsReal,
                 self.integer_reals.map(|restated| &restated.at),

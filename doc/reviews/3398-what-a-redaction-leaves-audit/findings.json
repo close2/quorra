@@ -1,0 +1,112 @@
+[
+ {
+  "id": "3398-C01",
+  "kind": "a kept original no longer named (a regression of this commit)",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"remove all traces of the specified content\"); ADR 10450",
+  "summary": "A form is cut on the page, and the same form is reached from the /Resources of a tiling cell painted clear of the region, or of a Type 3 font shown clear of it. `forms::split` finds the form in `drawn_unread`, counts it as missed and answers `Slot::Copy`; `place_split` then sets `placement_copy`. The producer's form stays whole in the written file. `shared_originals` names only forms that are private and no `placement_copy`, and those in `missed_forms`; `keep_what_is_drawn_unread` fills `missed_images` and never `missed_forms`. So the report says nothing. Before the commit the same form was a private copy that was no placement copy, and it was named. It is enough that the cell or the font lists the form in its resources; it need not draw it.",
+  "code": "crates/pdf-transform/src/redact/placements.rs:175-179 (`keep_what_is_drawn_unread`); crates/pdf-transform/src/redact/forms.rs:124,145,175-176; crates/pdf-transform/src/redact.rs:1140-1161 (`shared_originals`)",
+  "source": "Tried to refute: `undrawn::kept` names shadings and patterns only; `undrawn::copied` leaves a placement copy out; the check of survivors looks for removed words, so a vector mark or a picture's outline is never found by it. For images the same case is named, because `missed_images` is filled.",
+  "failing_test": "redaction_walk_state.rs: a page `/X Do /Pattern cs /P1 scn 100 100 100 100 re f`, form /X `10 10 20 20 re f`, cell /P1 with `/Resources << /XObject << /X 6 0 R >> >>` drawing /X, region `5 5 25 35`. Expected: a warning that names \"the form object 6\". Then the same with a Type 3 glyph, and with a cell that lists /X and never draws it.",
+  "fix_group": "G1, what is certain and what is named: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/forms.rs, crates/pdf-transform/src/redact/placements.rs, crates/pdf-transform/src/redact/certain.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/tests/redaction_walk_state.rs"
+ },
+ {
+  "id": "3398-C02",
+  "kind": "a kept original held to be shown whole where it is not shown",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"remove all traces of the specified content\"); §11.6.4.4 (\"The nonstroking alpha constant shall also be applied when painting a transparency group's results onto its backdrop.\")",
+  "summary": "An original is left unnamed where a placement the region missed is \"certain to be shown whole\". `is_shown_whole` hands `on_the_page` the constant alpha 1.0 and never asks `graphics.fill_alpha`, so a picture or a form drawn under `/ca 0` counts as shown. Inside a transparency group the state is reset on entry (`soft_masked` false, alphas 1), so a picture in a group that is itself drawn under a soft mask or at alpha 0 counts as shown. A picture drawn inside a soft mask's own group, which is never painted on the page, counts as shown too. The blend mode is not asked either. In each case the marked samples are whole in the file, nobody sees them, and the report is silent.",
+  "code": "crates/pdf-transform/src/redact/certain.rs:233-245 (`is_shown_whole`), :247-250; crates/pdf-transform/src/redact/frames.rs:306-315 (the reset); crates/pdf-transform/src/redact/images.rs:68-83 (`image_missed`)",
+  "source": "Tried to refute: `on_the_page` does test soft masks and alpha, but only the state inside the innermost group reaches it, and the alpha is the constant. Before ADR 10450 an image was cleared under every placement, so nothing of it stayed; for images this is new.",
+  "failing_test": "redaction_walk_state.rs, `grey_picture` drawn at `q 80 0 0 80 10 10 cm /Im Do Q` and marked there, and a second time clear of the region: (1) as `q /G gs 80 0 0 80 110 110 cm /Im Do Q` with /G `<< /ca 0 >>`; (2) in a form with `/Group << /S /Transparency >>` drawn under that /G; (3) only in the /G group of a luminosity /SMask. Expected in each: a warning with \"another placement on it\".",
+  "fix_group": "G1, what is certain and what is named: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/forms.rs, crates/pdf-transform/src/redact/placements.rs, crates/pdf-transform/src/redact/certain.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/tests/redaction_walk_state.rs"
+ },
+ {
+  "id": "3398-C03",
+  "kind": "marked samples that stay unsaid under a later mark",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"remove all traces of the specified content\"); ADR 10450, \"What it costs\"",
+  "summary": "A kept placement that a later opaque mark covers whole still counts as shown. The samples a person marked stay whole in the written file, nothing on the page shows them, and the report does not say so. Yes: what somebody marked can stay without a word. ADR 10450 and the round's history state the gap; the person who redacts reads neither. Covering a picture with a white rectangle is a common way to hide it, which makes this the likeliest of the three.",
+  "code": "crates/pdf-transform/src/redact/placements.rs:168-179; crates/pdf-transform/src/redact/images.rs:77-83; crates/pdf-transform/src/redact/frames.rs:181,218; crates/pdf-transform/src/redact.rs:1115-1161",
+  "source": "Tried to refute: no later paint takes back a `true` in `missed_images` or `missed_forms`; the entries are only joined with `|=`. For images the case is new with ADR 10450 (before it the samples were cleared). For forms it is older. The mend need not measure what is hidden: any later paint whose box meets the kept placement makes it uncertain, and an uncertain one is named.",
+  "failing_test": "redaction_walk_state.rs: `q 80 0 0 80 110 110 cm /Im Do Q 1 g 110 110 80 80 re f q 80 0 0 80 10 10 cm /Im Do Q`, region `20 20 60 60`. Expected: a warning with \"another placement on it\". Then with the rectangle drawn before the far placement: no warning. Then both with a form in place of the image.",
+  "fix_group": "G1, what is certain and what is named: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/forms.rs, crates/pdf-transform/src/redact/placements.rs, crates/pdf-transform/src/redact/certain.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/tests/redaction_walk_state.rs"
+ },
+ {
+  "id": "3398-C04",
+  "kind": "a report that says marked samples stayed when they went",
+  "severity": "medium",
+  "principle": "trap 5 (a loss is named, and what is named is true); ADR 10450",
+  "summary": "Where a page draws one image twice and both placements are cut, each otherwise, the first cut takes the original's place and the second is a private copy. `missed_images` has no entry, so `shared_originals` takes the copy for one another page caused and warns that the original \"which another page or appearance also draws\" is written as the producer wrote it, the marked content included. Neither is so: the original was cleared in place and no other page draws it. The same is said of its masks. A person told this will distrust, or do again, a redaction that worked.",
+  "code": "crates/pdf-transform/src/redact.rs:1126-1139",
+  "source": "Tried to refute: `private` is set on every `Slot::Copy`, and neither the filter nor the caller asks whether another placement's edit replaced the original. The two tests with this input do not read the warnings.",
+  "failing_test": "`an_image_marked_differently_at_two_placements_is_cut_each_way` and `an_image_marked_at_two_placements_leaves_nothing_of_it`: assert that no warning names an image object.",
+  "fix_group": "G1, what is certain and what is named: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/forms.rs, crates/pdf-transform/src/redact/placements.rs, crates/pdf-transform/src/redact/certain.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/tests/redaction_walk_state.rs"
+ },
+ {
+  "id": "3398-C05",
+  "kind": "a part marked at one placement kept in the copy of another that nobody sees",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"remove all traces of the specified content\"); ADR 10456 (what is not certain to be shown is named)",
+  "summary": "Where both placements are cut, the copy for the second keeps what was marked at the first, because it was not marked there. That is right while the second is seen. Where the second lies on a layer, under a clip or under alpha 0, the kept part is seen by nobody. ADR 10456 asks whether a placement is certain to be shown only of one the region missed, never of one that is itself cut, so the report is silent for forms and for images says only the untrue sentence of C04.",
+  "code": "crates/pdf-transform/src/redact/forms.rs:113-148; crates/pdf-transform/src/redact/frames.rs:181-218; crates/pdf-transform/src/redact/images.rs:68-83",
+  "source": "Tried to refute: `missed_forms` and `missed_images` are written only where the outcome is none. A cut placement never reaches them.",
+  "failing_test": "redaction_walk_state.rs: the page of `an_image_marked_differently_at_two_placements_is_cut_each_way` with the second placement inside `/OC /L BDC … EMC`; then the same with a form. Expected: a true warning that names the object.",
+  "fix_group": "G1, what is certain and what is named: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/forms.rs, crates/pdf-transform/src/redact/placements.rs, crates/pdf-transform/src/redact/certain.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/tests/redaction_walk_state.rs"
+ },
+ {
+  "id": "3398-C06",
+  "kind": "a form's own hidden content held to be shown",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"remove all traces of the specified content\"); §8.11; ADR 10456",
+  "summary": "Whether a form is shown whole is asked before its stream is read, of the state outside it. A form with a section of its own on a layer, or a nested form with /OC, or text shown in mode 3, counts as shown whole when a placement the region missed lies clear on the page. The marked content in that section stays in the original, and is unsaid.",
+  "code": "crates/pdf-transform/src/redact/frames.rs:178-181; crates/pdf-transform/src/redact/certain.rs:229-245",
+  "source": "Tried to refute: `optional_forms` counts the form's own /OC and those around it, `sequences` those open at the `Do`; neither can know what the stream opens later.",
+  "failing_test": "redaction_walk_state.rs: form /X `/OC /L BDC 10 10 80 80 re f EMC`, drawn at the origin and at `1 0 0 1 100 100`, region over the first. Expected: a warning with \"another placement on it\".",
+  "fix_group": "G1, what is certain and what is named: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/forms.rs, crates/pdf-transform/src/redact/placements.rs, crates/pdf-transform/src/redact/certain.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/tests/redaction_walk_state.rs"
+ },
+ {
+  "id": "3398-C07",
+  "kind": "work that grows with placements times samples, charged to nothing",
+  "severity": "medium",
+  "principle": "principle 3 (\"Explicit memory and time budgets\"); ADR 10450",
+  "summary": "The number of copies written is bounded at 64 (`MAX_COPIES`), the work is not. For every placement of an image that meets the region, `taken` visits and hashes every cleared sample, in each of the two or more walks, though all placements may be the same. `plan_codec_clear` decodes the picture again for each and keeps the decoded raster. `MAX_WALKED` is charged for streams entered, not for these. A small compressed page with a hundred thousand equal `Do`s of one large picture costs time and memory by the product. The decoding and the raster per placement are older; the hash and the further walks are new.",
+  "code": "crates/pdf-transform/src/redact/placements.rs:95-112,197-204; crates/pdf-transform/src/redact/images.rs:361; crates/pdf-transform/src/redact.rs:3109,3269-3280",
+  "source": "Read, not measured. Tried to refute: the copies are compared by the hash, so the hash is made before anything is bounded; no memo by image and matrix exists.",
+  "failing_test": "A counter beside `font_readings` for the decodes of an image: a page with `/Im Do` two hundred times at one matrix, Flate-compressed picture, region over it. Expected: one decode and one hash per image and matrix in a walk. Then many different matrices past the bound: the refusal `redact/walked-content`.",
+  "fix_group": "G1, what is certain and what is named: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/forms.rs, crates/pdf-transform/src/redact/placements.rs, crates/pdf-transform/src/redact/certain.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/tests/redaction_walk_state.rs"
+ },
+ {
+  "id": "3398-C08",
+  "kind": "a glyph measured again for each line width, charged to nothing",
+  "severity": "medium",
+  "principle": "principle 3; ADR 10454",
+  "summary": "`KnownBoxes` is asked with the code, the line width and the miter limit. A page that sets a new width before every glyph reads, and where no box is declared runs, the description each time, in every walk and again when the output is checked. Nothing is charged to `MAX_WALKED` for it, so the cost is the number of glyphs shown times the length of the description, and both compress well. The width is in the key even where `d1` or /FontBBox states the box, though that answer cannot depend on it. This is no worse than before the commit, which measured at every showing; the bound is what is missing.",
+  "code": "crates/pdf-transform/src/redact.rs:2060-2125 (`KnownBoxes`, `glyph_box`, `read_glyph_box`)",
+  "source": "Read, not measured. The key itself is right: width and miter limit are inherited by the description and change the marks. Tried to refute through the walk's charge: the glyph's stream is run by `measured_marks`, which charges nothing.",
+  "failing_test": "Beside `a_type_3_glyph_is_measured_once_however_often_it_is_shown`: a glyph with `d1`, shown at two widths, is read once. And a `d0` glyph of 1 MiB shown at 300 widths is refused with `redact/walked-content`.",
+  "fix_group": "G1, what is certain and what is named: crates/pdf-transform/src/redact.rs, crates/pdf-transform/src/redact/forms.rs, crates/pdf-transform/src/redact/placements.rs, crates/pdf-transform/src/redact/certain.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/tests/redaction_walk_state.rs"
+ },
+ {
+  "id": "3398-C09",
+  "kind": "a second set of readers, half of it untested",
+  "severity": "low",
+  "principle": "principle 4; ADR 10451",
+  "summary": "`redact/stated.rs` reads the arrays the page's reader reads, with code of its own that copies private functions of pdf-model. They agree today, but for a tiling cell's /BBox with a corner that is not finite, which the page stops at and the redaction refuses: safe. Nothing holds the two together, so a change in the one parts them in silence. The new test covers a dash, a form's /Matrix and /BBox and a cell's /BBox. The /Decode of an image and of a mesh and a shading's /BBox, which the commit changed too, can be taken back with every test green.",
+  "code": "crates/pdf-transform/src/redact/stated.rs; crates/pdf-transform/src/redact.rs:3822 (`decode_pairs`); crates/pdf-transform/src/redact/mesh.rs:147; crates/pdf-transform/tests/redaction_walk_state.rs:1823",
+  "source": "Compared line by line with content/xobject.rs, content/pattern/tiling.rs, content.rs, type3.rs, image/space.rs and pdf-colour's shading.rs and mesh.rs.",
+  "failing_test": "A picture with `/Decode [1 /x 0]` and a mesh with a name in /Decode, each redacted in one half: the other half is drawn as in the source. A shading with `/BBox [0 0 /x 50 50]` the same.",
+  "fix_group": "G2, the readers of arrays: crates/pdf-transform/src/redact/stated.rs, crates/pdf-transform/src/redact/mesh.rs, a new test file beside redaction_walk_state.rs, and, if the readers are joined, crates/pdf-model/src/content/xobject.rs, crates/pdf-model/src/content/pattern/tiling.rs, crates/pdf-model/src/image/space.rs"
+ },
+ {
+  "id": "3398-C10",
+  "kind": "the structure tree brought in through a link",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.6.4.2, Table 202 (/SD); ADR 10452",
+  "summary": "An inserted page's link may state a structure destination: `/SD [element …]`. Where the incoming structure tree is not joined to this one, the carry stops at pages only. It follows the element, its /P, and so the /StructTreeRoot and every element below, into this document. Nothing here reaches them but the link, and the report has said that the tree is not carried. Also, `without_a_lost_destination` reads only /D, while `merge` reads /SD before it: a link whose /D is lost and whose /SD is not loses its whole /A, with the actions in /Next. The rest of a left-out page's reach is cut as ADR 10452 says.",
+  "code": "crates/pdf-transform/src/update.rs:1500-1547 (`met`, `without_a_lost_destination`); crates/pdf-transform/src/merge.rs:882-925 (the other reading)",
+  "source": "The way in is older than the commit; that a page's reach is now cut is what makes it stand out. Read in `met`, which knows /Page and /Pages alone. A page without /Type still comes in, as ADR 10452 states.",
+  "failing_test": "tests/update.rs: insert a tagged page whose link has `/A << /S /GoTo /D [page /Fit] /SD [element /Fit] >>` into a document whose tree is not joined. Expected: no object of the output is a /StructTreeRoot or /StructElem that the catalog does not reach, and the link keeps its /D.",
+  "fix_group": "G3, what comes with an inserted page: crates/pdf-transform/src/update.rs, crates/pdf-transform/src/merge.rs, crates/pdf-transform/tests/update.rs"
+ }
+]

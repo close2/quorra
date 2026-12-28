@@ -123,12 +123,13 @@ use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 use crate::serialize::{
     Assembly, Entropy, FREE_FOREVER, Form, MAX_TABLE_OFFSET, Numbered, Options, Protected,
     Protection, SerializeError, Written, carrier_level, catalog_of, deflate, header,
-    header_version, row,
+    header_version,
 };
 use crate::version::Version;
 use crate::write;
 use crate::write::NonFinite;
 use crate::xref::Location;
+use crate::xref_records::{Record, Records};
 
 /// The lowest version a linearised file may state: §F.3.2 as Errata Collection 3 Issue #331
 /// amends it, striking the "1.1" of "may be applied to any PDF file of version 1.1 or greater"
@@ -267,6 +268,20 @@ pub enum LinearizeError {
     ParametersTooLate {
         /// Where it would end.
         end: u64,
+    },
+    /// A hint table's four-byte item would have to state more than four bytes hold.
+    ///
+    /// Annex F's tables give a location and a least length 32 bits each and no way to state a wider
+    /// one, so a file with one of them past 4 GiB has no
+    /// linearised form. A reader jumps to what a hint states, so one cut to its low bytes would
+    /// send it into the middle of another object (ADR 10530).
+    #[error(
+        "Annex F: a hint table states {value} in 32 bits, which do not hold it, so a file this \
+         long has no linearised form"
+    )]
+    PastAHint {
+        /// What the item would state.
+        value: u64,
     },
     /// The serializer's own refusals: no catalog, an unplaced slot, an offset too large.
     #[error(transparent)]
@@ -3567,22 +3582,22 @@ enum Row {
     In(u32, u16),
 }
 
-/// A section's rows as §7.5.8.3's binary records under `/W [1 4 2]`.
-fn stream_rows(rows: &[Row]) -> Result<Vec<u8>, SerializeError> {
-    let mut data = Vec::with_capacity(rows.len().saturating_mul(7));
-    for entry in rows {
-        match entry {
-            Row::Free => row(0, 0, FREE_FOREVER, &mut data),
-            Row::At(offset) => {
-                // A width: an offset past `u32` is the only refusal, and the variant holds it.
-                let offset = u32::try_from(*offset)
-                    .map_err(|_| SerializeError::OffsetTooLarge { offset: *offset })?;
-                row(1, offset, 0, &mut data);
-            }
-            Row::In(stream, index) => row(2, *stream, *index, &mut data),
-        }
-    }
-    Ok(data)
+/// A section's rows as §7.5.8.3's binary records.
+fn stream_rows(rows: &[Row]) -> Records {
+    Records::of(rows.iter().map(|entry| match *entry {
+        Row::Free => Record::Free {
+            next: 0,
+            generation: FREE_FOREVER,
+        },
+        Row::At(offset) => Record::At {
+            offset,
+            generation: 0,
+        },
+        Row::In(stream, index) => Record::In {
+            stream,
+            index: u32::from(index),
+        },
+    }))
 }
 
 /// One §7.5.8 cross-reference stream: its dictionary stated by the caller, `/Type`, `/W` and
@@ -3590,25 +3605,22 @@ fn stream_rows(rows: &[Row]) -> Result<Vec<u8>, SerializeError> {
 fn cross_reference_stream(
     number: u32,
     mut dict: Dictionary,
-    data: &[u8],
+    records: &Records,
 ) -> Result<Vec<u8>, NonFinite> {
     dict.insert(
         Name::new(&b"Type"[..]),
         Object::Name(Name::new(&b"XRef"[..])),
     );
-    dict.insert(
-        Name::new(&b"W"[..]),
-        Object::Array(vec![Object::Integer(1), Object::Integer(4), Object::Integer(2)].into()),
-    );
+    dict.insert(Name::new(&b"W"[..]), records.widths());
     dict.insert(
         Name::new(&b"Length"[..]),
-        Object::Integer(i64::try_from(data.len()).unwrap_or(i64::MAX)),
+        Object::Integer(i64::try_from(records.data.len()).unwrap_or(i64::MAX)),
     );
     let mut bytes = Vec::new();
     let _ = writeln!(Text(&mut bytes), "{number} 0 obj");
     write::object(&Object::Dictionary(dict), &mut bytes)?;
     bytes.extend_from_slice(b"\nstream\n");
-    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&records.data);
     bytes.extend_from_slice(b"\nendstream\nendobj\n");
     Ok(bytes)
 }
@@ -3676,7 +3688,7 @@ fn variable_parts(
         let mut bytes = cross_reference_stream(
             layout.second_uncompressed.saturating_add(1),
             dict,
-            &stream_rows(&main_rows)?,
+            &stream_rows(&main_rows),
         )?;
         let _ = write!(Text(&mut bytes), "startxref\n{first_xref}\n%%EOF\n");
         // Table F.1's `/T`: "Documents that use cross-reference streams exclusively …, this entry
@@ -3707,7 +3719,7 @@ fn variable_parts(
     // Part 5. Encrypted like any other stream where the file is (§7.6.2 excepts none that fits
     // it), and the positions Table F.2's keys state are "relative to the beginning of the stream
     // data (after decoding filters, if any, are applied)" — of the plaintext.
-    let (data, tables) = hint_data(layout, &offsets);
+    let (data, tables) = hint_data(layout, &offsets)?;
     let hint_id = ObjectId::new(layout.hint_number, 0);
     let body = match (protected, layout.hint_iv) {
         (Some(handler), Some(iv)) => handler.stream_with_iv(hint_id, iv, &data.bytes)?,
@@ -3823,7 +3835,7 @@ fn variable_parts(
         cross_reference_stream(
             parameters_number.saturating_add(1),
             trailer,
-            &stream_rows(&first_rows)?,
+            &stream_rows(&first_rows),
         )?
     } else {
         let mut table = String::new();
@@ -3881,9 +3893,20 @@ struct BitWriter {
     current: u8,
     /// How many of its bits are filled.
     filled: u32,
+    /// The first value a 32-bit item could not hold.
+    past_a_word: Option<u64>,
 }
 
 impl BitWriter {
+    /// Appends an item its table gives 32 bits, and keeps a value they do not hold for
+    /// [`LinearizeError::PastAHint`].
+    fn word(&mut self, value: u64) {
+        if value > u64::from(u32::MAX) {
+            self.past_a_word.get_or_insert(value);
+        }
+        self.put(value, u32::BITS);
+    }
+
     /// Appends the low `width` bits of `value`, high-order first.
     fn put(&mut self, value: u64, width: u32) {
         for bit in (0..width.min(64)).rev() {
@@ -3929,7 +3952,10 @@ fn spread(values: impl Iterator<Item = u64> + Clone) -> (u64, u32) {
               aligned where the last ended; one function per table would pass the same writer \
               and layout through nine signatures"
 )]
-fn hint_data(layout: &Layout, offsets: &Offsets) -> (HintData, Vec<&'static str>) {
+fn hint_data(
+    layout: &Layout,
+    offsets: &Offsets,
+) -> Result<(HintData, Vec<&'static str>), LinearizeError> {
     let mut w = BitWriter::default();
     let mut data = HintData::default();
     let length = |span: Span| offsets.between(span.start, span.end());
@@ -3966,14 +3992,14 @@ fn hint_data(layout: &Layout, offsets: &Offsets) -> (HintData, Vec<&'static str>
         .unwrap_or(0);
     let shared_bits = bits(most_shared);
     let numerator_bits = bits(most_numerator);
-    w.put(least_objects, 32); // 1
-    w.put(offsets.hinted(layout.first_page.start), 32); // 2
+    w.word(least_objects); // 1
+    w.word(offsets.hinted(layout.first_page.start)); // 2
     w.put(u64::from(objects_bits), 16); // 3
-    w.put(least_length, 32); // 4
+    w.word(least_length); // 4
     w.put(u64::from(length_bits), 16); // 5
-    w.put(least_offset, 32); // 6
+    w.word(least_offset); // 6
     w.put(u64::from(offset_bits), 16); // 7
-    w.put(least_content, 32); // 8
+    w.word(least_content); // 8
     w.put(u64::from(content_bits), 16); // 9
     w.put(u64::from(shared_bits), 16); // 10
     w.put(u64::from(width), 16); // 11
@@ -4042,12 +4068,12 @@ fn hint_data(layout: &Layout, offsets: &Offsets) -> (HintData, Vec<&'static str>
         .max()
         .unwrap_or(0);
     let count_bits = bits(most_objects);
-    w.put(u64::from(layout.numbers_at(layout.shared.start)), 32); // 1
-    w.put(offsets.hinted(layout.shared.start), 32); // 2
-    w.put(u64::try_from(first_page_entries).unwrap_or(u64::MAX), 32); // 3
-    w.put(u64::try_from(groups.len()).unwrap_or(u64::MAX), 32); // 4
+    w.word(u64::from(layout.numbers_at(layout.shared.start))); // 1
+    w.word(offsets.hinted(layout.shared.start)); // 2
+    w.word(u64::try_from(first_page_entries).unwrap_or(u64::MAX)); // 3
+    w.word(u64::try_from(groups.len()).unwrap_or(u64::MAX)); // 4
     w.put(u64::from(count_bits), 16); // 5
-    w.put(least_group, 32); // 6
+    w.word(least_group); // 6
     w.put(u64::from(group_bits), 16); // 7
     for span in &groups {
         w.put(length(*span).saturating_sub(least_group), group_bits);
@@ -4090,21 +4116,18 @@ fn hint_data(layout: &Layout, offsets: &Offsets) -> (HintData, Vec<&'static str>
         let first = images
             .first()
             .map_or(thumbnails.shared.start, |(_, span)| span.start);
-        w.put(u64::from(layout.numbers_at(first)), 32); // 1
-        w.put(offsets.hinted(first), 32); // 2
-        w.put(u64::try_from(images.len()).unwrap_or(u64::MAX), 32); // 3
+        w.word(u64::from(layout.numbers_at(first))); // 1
+        w.word(offsets.hinted(first)); // 2
+        w.word(u64::try_from(images.len()).unwrap_or(u64::MAX)); // 3
         w.put(u64::from(gap_bits), 16); // 4
-        w.put(least_len, 32); // 5
+        w.word(least_len); // 5
         w.put(u64::from(len_bits), 16); // 6
-        w.put(least_count, 32); // 7
+        w.word(least_count); // 7
         w.put(u64::from(count_bits), 16); // 8
-        w.put(u64::from(layout.numbers_at(thumbnails.shared.start)), 32); // 9
-        w.put(offsets.hinted(thumbnails.shared.start), 32); // 10
-        w.put(
-            u64::try_from(thumbnails.shared.count).unwrap_or(u64::MAX),
-            32,
-        ); // 11
-        w.put(length(thumbnails.shared), 32); // 12
+        w.word(u64::from(layout.numbers_at(thumbnails.shared.start))); // 9
+        w.word(offsets.hinted(thumbnails.shared.start)); // 10
+        w.word(u64::try_from(thumbnails.shared.count).unwrap_or(u64::MAX)); // 11
+        w.word(length(thumbnails.shared)); // 12
         for gap in &gaps {
             w.put(*gap, gap_bits);
         }
@@ -4136,12 +4159,12 @@ fn hint_data(layout: &Layout, offsets: &Offsets) -> (HintData, Vec<&'static str>
             continue;
         }
         data.positions.push((group.category.key(), w.position()));
-        w.put(u64::from(layout.numbers_at(group.span.start)), 32); // 1
-        w.put(offsets.hinted(group.span.start), 32); // 2
-        w.put(u64::try_from(group.span.count).unwrap_or(u64::MAX), 32); // 3
-        w.put(length(group.span), 32); // 4
+        w.word(u64::from(layout.numbers_at(group.span.start))); // 1
+        w.word(offsets.hinted(group.span.start)); // 2
+        w.word(u64::try_from(group.span.count).unwrap_or(u64::MAX)); // 3
+        w.word(length(group.span)); // 4
         if group.category.extended() {
-            w.put(u64::try_from(group.shared.len()).unwrap_or(u64::MAX), 32); // 5
+            w.word(u64::try_from(group.shared.len()).unwrap_or(u64::MAX)); // 5
             w.put(u64::from(width), 16); // 6
             for id in &group.shared {
                 w.put(*id, width); // 7 …
@@ -4176,9 +4199,9 @@ fn hint_data(layout: &Layout, offsets: &Offsets) -> (HintData, Vec<&'static str>
                 .unwrap_or(0),
         );
         let first = groups.first().map_or(0, |(_, span)| span.start);
-        w.put(u64::from(layout.numbers_at(first)), 32); // 1
-        w.put(offsets.hinted(first), 32); // 2
-        w.put(u64::try_from(groups.len()).unwrap_or(u64::MAX), 32); // 3
+        w.word(u64::from(layout.numbers_at(first))); // 1
+        w.word(offsets.hinted(first)); // 2
+        w.word(u64::try_from(groups.len()).unwrap_or(u64::MAX)); // 3
         w.put(u64::from(number_bits), 16); // 4
         w.put(u64::from(objects_bits), 16); // 5
         w.put(u64::from(length_bits), 16); // 6
@@ -4199,8 +4222,11 @@ fn hint_data(layout: &Layout, offsets: &Offsets) -> (HintData, Vec<&'static str>
     }
 
     let tables = data.positions.iter().map(|(key, _)| *key).collect();
+    if let Some(value) = w.past_a_word {
+        return Err(LinearizeError::PastAHint { value });
+    }
     data.bytes = w.bytes;
-    (data, tables)
+    Ok((data, tables))
 }
 
 impl Layout {
@@ -4228,7 +4254,10 @@ impl std::fmt::Write for Text<'_> {
 mod tests {
     use std::sync::Arc;
 
-    use super::{BitWriter, LinearizeError, bits, graph_of, place, push_down};
+    use super::{
+        BitWriter, Form, Layout, LinearizeError, Offsets, PageEntry, Row, Span, bits, graph_of,
+        hint_data, place, push_down, stream_rows,
+    };
     use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 
     /// A dictionary of `entries`.
@@ -4252,6 +4281,90 @@ mod tests {
             data: b"bytes".into(),
             decryption_failed: false,
         }))
+    }
+
+    /// ISO 32000-2 §C.4 has cross-reference streams "allow PDF files to be even larger" than a table's
+    /// ten digits do, so an object past 4 GiB has a row, and a `/W` that holds it.
+    #[test]
+    fn a_section_states_an_object_past_four_gibibytes() {
+        let records = stream_rows(&[Row::Free, Row::At(0x01_0203_0405), Row::In(6, 7)]);
+        assert_eq!(
+            records.data,
+            [
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 0, 0, 0, 1, 2, 3, 4, 5, 0, 0, 2, 0, 0, 0,
+                0, 0, 0, 0, 6, 0, 7
+            ]
+        );
+    }
+
+    /// Annex F's 32-bit items hold no location past 4 GiB, and one cut to its low bytes would name
+    /// another place in the file: the value is kept for the refusal.
+    #[test]
+    fn a_hint_past_thirty_two_bits_is_not_cut_to_them() {
+        let mut writer = BitWriter::default();
+        writer.word(0xFFFF_FFFF);
+        assert_eq!(writer.past_a_word, None);
+        writer.word(0x1_0000_0005);
+        writer.word(0x2_0000_0000);
+        assert_eq!(writer.past_a_word, Some(0x1_0000_0005));
+    }
+
+    /// Table F.3 item 2 gives "\[t]he location of the first page's page object" 32 bits. A file
+    /// whose first page begins past them is refused by that location, and one whose first page
+    /// begins at the last value they hold is written with it.
+    #[test]
+    fn a_first_page_past_a_hint_s_reach_is_refused_and_one_within_it_is_stated() {
+        let page = Span { start: 0, count: 1 };
+        let layout = Layout {
+            rendered: Vec::new(),
+            numbers: vec![1],
+            first_group: 1,
+            second_group: 0,
+            second_uncompressed: 0,
+            form: Form::Table,
+            first_compressed: Vec::new(),
+            second_compressed: Vec::new(),
+            hint_number: 2,
+            encrypt: None,
+            hint_iv: None,
+            first_page: page,
+            first_private: page,
+            pages: vec![PageEntry {
+                span: page,
+                ..PageEntry::default()
+            }],
+            first_shared: Span::default(),
+            shared: Span::default(),
+            groups: Vec::new(),
+            thumbnails: None,
+            embedded: Vec::new(),
+            root: 1,
+            info: None,
+            first_page_object: 1,
+            page_count: 1,
+            first_page_number: 0,
+            identifier: [0; 16],
+            permanent: None,
+            identifier_bits: 0,
+        };
+        let from = |first: u64| Offsets {
+            parameters: 0,
+            first_xref: 0,
+            hints: u64::MAX,
+            hints_len: 0,
+            objects: vec![first, first],
+        };
+        let within = u64::from(u32::MAX);
+        let (data, _) = hint_data(&layout, &from(within)).expect("the last value 32 bits hold");
+        assert_eq!(data.bytes.get(4..8), Some([0xFF; 4].as_slice()));
+
+        let past = within.saturating_add(6);
+        let refused =
+            hint_data(&layout, &from(past)).expect_err("a wrapped location names no page");
+        assert!(
+            matches!(refused, LinearizeError::PastAHint { value } if value == past),
+            "{refused:?}"
+        );
     }
 
     /// §7.7.3.4 gives a page its ancestor's value where its own is absent, and §7.3.7 makes a null

@@ -153,6 +153,10 @@ impl Session {
                 self.said = Some(sentence);
                 (Events::new(Vec::new()), ActKind::Say, 0.0)
             }
+            Decided::NotYet => {
+                self.said = Some(viewer_host::answering::NOT_ANSWERED_YET.to_owned());
+                (Events::new(Vec::new()), ActKind::Say, 0.0)
+            }
             Decided::List { .. } | Decided::Nothing => {
                 (Events::new(Vec::new()), ActKind::Nothing, 0.0)
             }

@@ -4,8 +4,7 @@ use super::*;
 
 /// One frame carrying ADR 0607's list arm, written the way [`encode_answer`] writes it.
 ///
-/// Hand-built rather than taken off a [`Marks`], because [`viewer_core::RenderToken`] is
-/// opaque and nothing outside its own crate can mint one — which is correct and is why the
+/// Hand-built rather than taken off a [`Marks`], which is filled from a viewer's own requests: the
 /// *choosing* half is tested end to end, against the real worker, in `tests/confined.rs`.
 /// What is under test here is the half a hostile worker controls: the bytes.
 fn a_list_frame(width: u32, height: u32) -> Vec<u8> {
@@ -365,8 +364,8 @@ fn a_page_drawn_as_pixels_says_its_draw_declined_a_mark() {
 /// was in that answer because the worker had drawn a raster it then threw away, so an empty
 /// `Answer::Frame` produced an empty reply.
 ///
-/// Driven by a real [`viewer_core::Viewer`] because [`viewer_core::RenderToken`] is opaque
-/// and nothing outside that crate can mint one. The document is the committed note, which
+/// Driven by a real [`viewer_core::Viewer`], so that the request is one it made and its answer one it
+/// takes. The document is the committed note, which
 /// every checkout has, and its first page is sparse — which is what makes [`Carries::Marks`]
 /// the answer rather than an assumption.
 #[test]
@@ -714,6 +713,22 @@ fn a_frame_payload_this_build_does_not_define_is_refused() {
             value: 200,
         }
     );
+}
+
+/// A command that does not wait for its page, and a page read on, are kinds this protocol defines, and
+/// how long a page is read on is one of two things (ADR 10620).
+#[test]
+fn a_page_read_beside_the_answers_crosses_and_how_long_round_trips() {
+    for kind in [FRAME_COMMAND_BESIDE, FRAME_READ_ON, FRAME_EVENTS_READING] {
+        let header = confined_transport::frame::header(kind, 0);
+        assert_eq!(parse_frame_header(header), Some((kind, 0)));
+    }
+    for to_its_end in [false, true] {
+        assert_eq!(decode_read_on(&encode_read_on(to_its_end)), Ok(to_its_end));
+    }
+    for refused in [&[][..], &[2], &[1, 0]] {
+        assert!(decode_read_on(refused).is_err(), "{refused:?}");
+    }
 }
 
 /// The read ahead's two frames are kinds this protocol defines, and its answer crosses each of
@@ -1094,7 +1109,9 @@ fn a_hostile_tiling_record_is_refused_by_name() {
         display_list::encode_marked(&page.list, &marked).expect("the page encodes")
     };
     let refusal = |edit: &dyn Fn(&mut pdf_render::TilingMark)| {
-        display_list::decode_marked(&encoded(edit)).expect_err("the record is refused")
+        let bytes = encoded(edit);
+        display_list::decode_marked(&mut Reader::new(&[]), &bytes)
+            .expect_err("the record is refused")
     };
     let clips = u32::try_from(page.list.clip_count()).expect("a page's clips are few");
     assert!(matches!(
@@ -1122,7 +1139,8 @@ fn a_hostile_tiling_record_is_refused_by_name() {
         .get_mut(at.saturating_add(record.len()).saturating_sub(1))
         .expect("the cell's last byte") = 1;
     assert!(matches!(
-        display_list::decode_marked(&bytes).expect_err("the record is refused"),
+        display_list::decode_marked(&mut Reader::new(&[]), &bytes)
+            .expect_err("the record is refused"),
         ProtocolError::OutOfTable {
             what: "a tiling mark's cell",
             index: 1,

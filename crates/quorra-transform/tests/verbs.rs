@@ -2187,3 +2187,35 @@ fn a_stop_in_a_configuration_stands_until_the_command_line_accepts_its_loss() {
     let (written, _, stderr) = archived(&with, &["--authorise", "language-identifier"]);
     assert!(written, "a person's answer comes after it: {stderr}");
 }
+
+/// Review 2363's W05: without object streams a linearised file's two cross-reference sections take
+/// the form of the input's last one, and `--help` says that, not that they are always tables.
+#[test]
+fn a_linearised_file_without_object_streams_keeps_the_inputs_cross_reference_form() {
+    let dir = scratch();
+    std::fs::write(dir.join("table.pdf"), two_page_sizes()).expect("the input is written");
+    // §7.5.7's object streams put the section in §7.5.8's form, which makes the second input.
+    let (code, _, stderr) = run(&dir, &["optimize", "table.pdf", "-o", "stream.pdf"]);
+    assert_eq!(code, 0, "{stderr}");
+    for (input, stream) in [("table.pdf", false), ("stream.pdf", true)] {
+        let arguments = [
+            "--linearize",
+            "--object-streams",
+            "disable",
+            "-o",
+            "out.pdf",
+        ];
+        let (code, _, stderr) = run(&dir, &[&["optimize", input][..], &arguments].concat());
+        assert_eq!(code, 0, "{input}: {stderr}");
+        let out = std::fs::read(dir.join("out.pdf")).expect("the output is there");
+        let holds = |text: &[u8]| out.windows(text.len()).any(|window| window == text);
+        assert_eq!(holds(b"/XRef"), stream, "{input}");
+        assert_eq!(holds(b"trailer\n"), !stream, "{input}");
+        std::fs::remove_file(dir.join("out.pdf")).expect("the output is removed");
+    }
+    let (_, usage, _) = run(&dir, &["--help"]);
+    assert!(
+        String::from_utf8_lossy(&usage).contains("in the form the input's last one"),
+        "the usage says which form"
+    );
+}

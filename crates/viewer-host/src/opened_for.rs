@@ -12,6 +12,7 @@
 //! **The file, not the tab and not its name**: a [`Sitting`] is one file's stay in a window, so a tab
 //! whose file was replaced in place is another one.
 
+use crate::answering::NotYet;
 use crate::native_window::{NativeWindow, Sitting, WindowState};
 
 /// Something opened over the file a window shows, which acts later and on that file only.
@@ -23,17 +24,34 @@ pub struct OpenedOver<T> {
     what: T,
 }
 
+impl<T> OpenedOver<Result<T, NotYet>> {
+    /// What was opened, over the file it was opened over, or nothing where the viewer had not said yet
+    /// what that is.
+    #[must_use]
+    pub fn known(self) -> Option<OpenedOver<T>> {
+        let Self { sitting, what } = self;
+        what.ok().map(|what| OpenedOver { sitting, what })
+    }
+}
+
 impl<T> OpenedOver<T> {
     /// Opens what `what` reads out of the window, over the file shown.
     ///
     /// Where the tab that was chosen still waits for a page's read, the viewer answers for the
-    /// document that was left; so the read is taken in first, and what is offered is the shown
-    /// file's own.
-    pub fn now<W: NativeWindow + ?Sized>(window: &mut W, what: impl FnOnce(&W) -> T) -> Self {
-        up_to_the_tab(window);
+    /// document that was left ([`WindowState::waits_for_its_document`]), so a `what` that asks the
+    /// viewer is asked only once that has passed ([`NativeWindow::keep_for_its_document`]).
+    pub fn now<W: NativeWindow + ?Sized>(window: &W, what: impl FnOnce(&W) -> T) -> Self {
         Self {
             sitting: window.state().showing.sitting(),
             what: what(window),
+        }
+    }
+
+    /// The same with `beside` held next to it, such as the text an editor was put up with.
+    pub fn with<U>(self, beside: U) -> OpenedOver<(T, U)> {
+        OpenedOver {
+            sitting: self.sitting,
+            what: (self.what, beside),
         }
     }
 
@@ -50,10 +68,9 @@ impl<T> OpenedOver<T> {
     }
 
     /// Whether the file it was opened over is the one shown, which has to be asked as it acts and not
-    /// before: the tab that was chosen is brought to the viewer's front first, so that the edit that
-    /// follows reaches the document this answered for.
-    pub fn still_shown<W: NativeWindow + ?Sized>(&self, window: &mut W) -> bool {
-        up_to_the_tab(window);
+    /// before. The edit that follows goes to that file through [`NativeWindow::dispatch_to_the_shown`],
+    /// since the tab that was chosen may still have to be brought to the viewer's front.
+    pub fn still_shown<W: NativeWindow + ?Sized>(&self, window: &W) -> bool {
         self.is_over(window.state())
     }
 
@@ -66,12 +83,5 @@ impl<T> OpenedOver<T> {
             window.say(gone);
             None
         }
-    }
-}
-
-/// Brings the document of the tab that was chosen to the viewer's front, where that still waits.
-fn up_to_the_tab<W: NativeWindow + ?Sized>(window: &mut W) {
-    if window.state().waits_for_its_document() {
-        window.catch_up();
     }
 }

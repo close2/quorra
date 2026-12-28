@@ -121,7 +121,7 @@ pub(crate) fn not_carried(word: &str) -> &'static str {
 /// Reads the process's arguments or says why not, and leaves with status 2 where it cannot.
 pub(crate) fn arguments() -> Arguments {
     read(std::env::args().skip(1)).unwrap_or_else(|refusal| {
-        eprintln!("{refusal}");
+        viewer_host::say!("{refusal}");
         std::process::exit(2);
     })
 }
@@ -180,7 +180,7 @@ pub(crate) fn read(words: impl Iterator<Item = String>) -> Result<Arguments, Str
     // rather than given a word this window would not obey (`doc/questions/A193`, ADR 1616).
     let asked = typed.reader().scripts;
     if asked != viewer_host::Scripts::Off {
-        eprintln!(
+        viewer_host::say!(
             "note: {} {}: {}",
             viewer_host::SCRIPTS,
             asked.as_str(),

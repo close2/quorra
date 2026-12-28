@@ -49,7 +49,7 @@ impl App {
         // Table 306's posters, each decoded and converted on the posters' own thread (ADR 3609).
         let posted = self.posters.look();
         for seen in self.posters.seen() {
-            println!("note: {}", seen.sentence());
+            viewer_host::tell!("note: {}", seen.sentence());
         }
         if posted {
             self.redraw();
@@ -104,7 +104,7 @@ impl App {
             changed |= self.take_the_picture_down();
         }
         for seen in &said {
-            println!("note: {}", seen.sentence());
+            viewer_host::tell!("note: {}", seen.sentence());
         }
         // Table 344's snapshot is drawn while a clip associated with its annotation is in hand
         // (ADR 3889).

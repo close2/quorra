@@ -40,10 +40,12 @@ fonts may write two different archives of one file. For the same letters on ever
 
 ## A file nobody can open
 
-A file whose password nobody gave, a file that is no PDF, and a PDF without a page are refused under every shipped profile. A
+A file whose password nobody gave, one encrypted for a certificate whose key nobody gave or by a method this program does not
+know, a file that is no PDF, one whose list of pages cannot be read, and a PDF without a page are refused under every shipped profile. A
 profile may ask for an envelope: `[profile] unopenable-source = "envelope"` writes, at 4f alone, a one-page archive that says
 what arrived and why it was not opened, with the file inside. It is no conversion. The report says that the document needs a
-person, and the exit status is 5 (ADR 10022).
+person, and the exit status is 5 (ADRs 10022 and 10627). A file refused for a bound of this program gets no envelope: the refusal
+says that the bound is this program's.
 
 ## `at-least-a-scan` is the lowest bar
 
@@ -129,8 +131,8 @@ stream, a font's name, an ink's name, or the type of a structure element.
 |---|---|---|---|---|
 | 1 | Write PDF/A-4, which has no such limit | nothing of the document | the archive asked for part 2 | built: `[profile] or-else-to = "4"`, or `--or-else-to 4`. No shipped profile sets it |
 | 2 | Drop the entry, if it is a private one no clause defines | private data | the program that wrote it no longer finds it | owed |
-| 3 | Shorten the name everywhere, write the full names on an appended page | the full name in its place | each use must change together: the dictionary, the content streams, both of a font's names, every colour space with the ink, the role map. An ink must not become `Cyan`, `All` or `None`. A press finds the ink by its new name only | owed |
-| 4 | Shorten it everywhere, full names in the report and the file's history | as 3, and a reader of the pages is not told | as 3 | owed |
-| 5 | Cut it to 127 bytes | the end of the name | the cut can split a character, so it falls before one. Two names can become the same bytes and one object take the other's place, so the second gets a number | owed, for an operator who accepts it; no shipped profile will choose it |
-| 6 | The page as a picture | the page's letters as shapes, its tags, the ink | it does not reach a name outside any page, or a structure type | built for a name in a page's content or in an object only that content draws with, and for a font's name: `at-least-a-scan` and `state-every-loss` |
-| 7 | `stop` | the archive | | every other case, in every profile |
+| 3 | Shorten the name everywhere, write the full names on an appended page | the full name in its place | each use changes together: the dictionary, the content streams, both of a font's names, every colour space with the ink, the role map. A press finds the ink by its new name only | built, `append-statement` ([ADR 10628](../adr/10628-a-name-a-string-and-a-number-past-a-bound-are-written-within-it.md)): `state-every-loss` |
+| 4 | Shorten it everywhere, full names in the report and the file's history | as 3, and a reader of the pages is not told | as 3. A name that selects a glyph of an embedded program is not shortened, because the program holds it too | built, `discard:name-renamed`: every other profile but `refuse-any-loss` |
+| 5 | Cut it to 127 bytes | the end of the name | the cut can split a character, so it falls before one. Two names can become the same bytes and one object take the other's place, so the second gets a number | built, `discard:name-cut`, for an operator who accepts it; no shipped profile chooses it |
+| 6 | The page as a picture | the page's letters as shapes, its tags, the ink | it does not reach a name outside any page, or a structure type | built: `at-least-a-scan` and `state-every-loss`, where 3 and 4 do not answer |
+| 7 | `stop` | the archive | | `refuse-any-loss`, and every profile for a name none of these reaches |

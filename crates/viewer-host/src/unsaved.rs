@@ -68,7 +68,7 @@ pub fn question(closing: Closing, unsaved: &[String]) -> Option<crate::Question>
     let mut names = unsaved
         .iter()
         .take(NAMED)
-        .cloned()
+        .map(pdf_model::quoting::quoted)
         .collect::<Vec<_>>()
         .join(", ");
     let others = unsaved.len().saturating_sub(NAMED);
@@ -164,8 +164,8 @@ mod tests {
         assert_eq!(question(Closing::Window, &[]), None);
         let names = |count: usize| (0..count).map(|at| format!("{at}.pdf")).collect::<Vec<_>>();
         let asked = |count| question(Closing::Window, &names(count)).map(|asked| asked.reasons);
-        assert!(asked(2).is_some_and(|said| said.ends_with("0.pdf, 1.pdf")));
-        assert!(asked(10).is_some_and(|said| said.ends_with("7.pdf and 2 more")));
+        assert!(asked(2).is_some_and(|said| said.ends_with("\"0.pdf\", \"1.pdf\"")));
+        assert!(asked(10).is_some_and(|said| said.ends_with("\"7.pdf\" and 2 more")));
     }
 
     /// The mark goes on once and is said once; a save takes it off in silence.

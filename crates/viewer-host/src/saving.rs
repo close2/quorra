@@ -35,6 +35,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use pdf_transform::pattern::{fitted, split_extension};
 use viewer_core::Extraction;
 
 /// How many `name (n).ext` candidates a save tries before it says the directory is full of them.
@@ -117,36 +118,22 @@ pub fn file_name(written: &str) -> Result<FileName, String> {
     }
     if name.len() > NAME_BYTES {
         changes.push("a name longer than a file name may be was cut, its extension kept");
-        name = shortened(&name);
+        let (stem, extension) = split_extension(&name);
+        name = fitted(stem, extension);
     }
     Ok(FileName { name, changes })
 }
 
-/// The longest file name [`file_name`] answers, in bytes: the most ext4, XFS and Btrfs take in one
-/// component, and under the 255 UTF-16 units NTFS and APFS take, so a name this program writes
-/// on one system is one it could have written on the others (ADR 9049).
-pub const NAME_BYTES: usize = 255;
+/// The longest file name [`file_name`] answers, in bytes (ADR 9049).
+pub const NAME_BYTES: usize = pdf_transform::pattern::COMPONENT_BYTES;
 
-/// The longest extension [`shortened`] keeps whole, in bytes; a longer "extension" is part of the
-/// name rather than a type, and is cut with it.
-const EXTENSION_BYTES: usize = 16;
-
-/// `name`, longer than [`NAME_BYTES`], cut on a character boundary to fit, with its extension —
-/// what a file manager opens it by — kept where it is one.
-fn shortened(name: &str) -> String {
-    let extension = name
-        .rfind('.')
-        .filter(|&dot| dot > 0 && name.len().saturating_sub(dot) <= EXTENSION_BYTES)
-        .map_or("", |dot| name.get(dot..).unwrap_or(""));
-    let stem = name
-        .get(..name.len().saturating_sub(extension.len()))
-        .unwrap_or(name);
-    let room = NAME_BYTES.saturating_sub(extension.len());
-    let mut cut = room.min(stem.len());
-    while !stem.is_char_boundary(cut) {
-        cut = cut.saturating_sub(1);
-    }
-    format!("{}{extension}", stem.get(..cut).unwrap_or(""))
+/// The file name of `document` with `ending` in its extension's place, as every file written
+/// beside it is called: `form.pdf` and `.edited.pdf` are `form.edited.pdf`, and a stem that would
+/// leave no room for the ending is cut (ADR 10550). `None` where the path names no file.
+#[must_use]
+pub fn named_after(document: &Path, ending: &str) -> Option<String> {
+    let stem = document.file_stem()?.to_string_lossy();
+    Some(fitted(&stem, ending))
 }
 
 /// Whether a component is a drive letter and its colon alone.
@@ -224,24 +211,60 @@ pub fn write_new(
     bytes: &[u8],
     avoid: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    create_new(directory, name, avoid, |file| file.write_all(bytes))
+    create_new(directory, split_extension(name), avoid, |file| {
+        file.write_all(bytes)
+    })
+}
+
+/// Writes `bytes` beside `document`, named [`named_after`] it with `ending`, or as the next free
+/// name after that, and answers the path written: [`write_new`]'s rules.
+///
+/// # Errors
+///
+/// The sentence to say, where nothing was written.
+pub(crate) fn write_after(document: &Path, ending: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    create_after(document, ending, |file| file.write_all(bytes))
+}
+
+/// [`write_after`], for a file `put` writes.
+fn create_after(
+    document: &Path,
+    ending: &str,
+    put: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<PathBuf, String> {
+    let Some(stem) = document.file_stem() else {
+        return Err(format!(
+            "cannot name a file after {}: it names none itself",
+            document.display()
+        ));
+    };
+    let directory = document.parent().unwrap_or_else(|| Path::new("."));
+    create_new(
+        directory,
+        (&stem.to_string_lossy(), ending),
+        Some(document),
+        put,
+    )
 }
 
 /// [`write_new`], for a file `put` writes: a file it refuses is taken back, and its error said.
+///
+/// The name is `stem` and `ending`, which may hold a word as well as an extension; an ordinal goes
+/// between the two, `form.edited (2).pdf`, and only the stem gives way to it.
 fn create_new(
     directory: &Path,
-    name: &str,
+    (stem, ending): (&str, &str),
     avoid: Option<&Path>,
     put: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<PathBuf, String> {
     let directory = canonical(directory)?;
     let avoid = avoid.and_then(|path| path.canonicalize().ok());
-    let (stem, ending) = split_ending(name);
+    let (word, extension) = ending.split_at(ending.rfind('.').unwrap_or(ending.len()));
     for ordinal in 1..=CANDIDATES {
         let candidate = if ordinal == 1 {
-            name.to_owned()
+            fitted(stem, ending)
         } else {
-            format!("{stem} ({ordinal}){ending}")
+            fitted(stem, &format!("{word} ({ordinal}){extension}"))
         };
         let path = directory.join(&candidate);
         if path.parent() != Some(directory.as_path()) {
@@ -267,7 +290,7 @@ fn create_new(
         return Ok(path);
     }
     Err(format!(
-        "{} already holds {name:?} and {CANDIDATES} numbered names after it, so nothing was written",
+        "{} already holds \"{stem}{ending}\" and {CANDIDATES} numbered names after it, so nothing was written",
         directory.display()
     ))
 }
@@ -365,13 +388,13 @@ pub fn extracted(
     name: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
-    // The document's own name for the file, escaped and bounded (ADR 10413).
-    let shown = crate::untrusted::said(name, crate::untrusted::SENTENCE_BYTES);
+    // The document's own name for the file, marked off and bounded (ADRs 10413, 10704).
+    let shown = pdf_model::quoting::quoted(name);
     crate::may_write_extracted(asked)
-        .map_err(|refusal| format!("the embedded file \"{shown}\": {refusal}"))?;
+        .map_err(|refusal| format!("the embedded file {shown}: {refusal}"))?;
     let Some(directory) = directory else {
         return Err(format!(
-            "cannot write the embedded file \"{shown}\": the document is not in a known directory"
+            "cannot write the embedded file {shown}: the document is not in a known directory"
         ));
     };
     let (target, cleaned) = extraction_target(directory, name)?;
@@ -381,7 +404,7 @@ pub fn extracted(
     if !cleaned.changes.is_empty() {
         let _ = write!(
             sentence,
-            " — the document named it \"{shown}\", and {}",
+            " — the document named it {shown}, and {}",
             cleaned.changes.join(", ")
         );
     }
@@ -449,15 +472,7 @@ fn beside(
     length: usize,
     put: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<String, String> {
-    let target = document.with_extension("edited.pdf");
-    let Some(name) = target
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-    else {
-        return Err(format!("cannot name an update of {}", document.display()));
-    };
-    let directory = document.parent().unwrap_or_else(|| Path::new("."));
-    let path = create_new(directory, &name, Some(document), put)?;
+    let path = create_after(document, ".edited.pdf", put)?;
     Ok(format!("saved {length} bytes to {}", path.display()))
 }
 
@@ -578,15 +593,7 @@ pub fn fresh_copy(document: &Path, bytes: &[u8]) -> Result<String, String> {
                 .to_owned(),
         );
     }
-    let target = document.with_extension("fresh-copy.pdf");
-    let Some(name) = target
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-    else {
-        return Err(format!("cannot name a copy of {}", document.display()));
-    };
-    let directory = document.parent().unwrap_or_else(|| Path::new("."));
-    let path = write_new(directory, &name, bytes, Some(document))?;
+    let path = write_after(document, ".fresh-copy.pdf", bytes)?;
     Ok(format!(
         "wrote a whole copy, {} bytes, to {}",
         bytes.len(),
@@ -618,102 +625,6 @@ pub fn saved_update(
     confined_transport::untrusted::appended(original.len(), |range| original.read(range), update)
         .map_err(|refusal| format!("{refusal}; nothing was written"))?;
     saved(document, update)
-}
-
-/// The documents a window asked a **confined worker** to write and has not been answered with
-/// (ADR 9568).
-///
-/// A worker is untrusted, and a message it was never asked for is believed by nobody: a save it
-/// offers with none owed is refused, whatever its bytes are, and so is an embedded file. A save the document's restrictions
-/// refuse is answered in words alone and leaves its count standing, so what the count bounds is
-/// how many files a worker can have written: no more than the person asked for.
-#[derive(Debug, Default)]
-pub struct Owed {
-    /// §7.5.6's updates.
-    saves: u32,
-    /// The whole copies a refused update offered.
-    copies: u32,
-    /// The embedded files taken out.
-    extractions: u32,
-}
-
-impl Owed {
-    /// What is owed by a worker that was sent nothing yet, where `waiting` is what it will be sent:
-    /// a save the person asked for while the last worker was busy is asked for still (ADR 9993).
-    #[must_use]
-    pub fn of_waiting<'a>(waiting: impl IntoIterator<Item = &'a viewer_core::Command>) -> Self {
-        let mut owed = Self::default();
-        for command in waiting {
-            match command.bare() {
-                viewer_core::Command::Save => owed.asked_to_save(),
-                viewer_core::Command::SaveFreshCopy { .. } => owed.asked_for_a_copy(),
-                viewer_core::Command::Extract { .. } => owed.asked_to_extract(),
-                _ => {}
-            }
-        }
-        owed
-    }
-
-    /// The person asked to save.
-    pub fn asked_to_save(&mut self) {
-        self.saves = self.saves.saturating_add(1);
-    }
-
-    /// The person chose a whole copy.
-    pub fn asked_for_a_copy(&mut self) {
-        self.copies = self.copies.saturating_add(1);
-    }
-
-    /// The person took an embedded file out.
-    pub fn asked_to_extract(&mut self) {
-        self.extractions = self.extractions.saturating_add(1);
-    }
-
-    /// `Event::Extracted` of `bytes` bytes that a person asked for, which is the one kind written:
-    /// a click's is offered, and a fragment's is opened (ADR 4032).
-    ///
-    /// # Errors
-    ///
-    /// The sentence to say where no embedded file is owed, and nothing may be written.
-    pub fn answered_with_an_extraction(&mut self, bytes: usize) -> Result<(), String> {
-        settle(&mut self.extractions, "an embedded file", bytes)
-    }
-
-    /// `Event::Saved`, of `bytes` bytes, or `Event::Appended`, of as many appended.
-    ///
-    /// # Errors
-    ///
-    /// The sentence to say where no save is owed, and nothing may be written.
-    pub fn answered_with_a_save(&mut self, bytes: usize) -> Result<(), String> {
-        settle(&mut self.saves, "a saved document", bytes)
-    }
-
-    /// `Event::FreshCopyOffered`: a save was answered with a refusal, and a copy offered in its
-    /// place.
-    pub fn answered_with_an_offer(&mut self) {
-        self.saves = self.saves.saturating_sub(1);
-    }
-
-    /// `Event::FreshCopy`, of `bytes` bytes.
-    ///
-    /// # Errors
-    ///
-    /// The sentence to say where no copy is owed, and nothing may be written.
-    pub fn answered_with_a_copy(&mut self, bytes: usize) -> Result<(), String> {
-        settle(&mut self.copies, "a copy of the document", bytes)
-    }
-}
-
-/// Takes one off `owed`, or says that `what` was never asked for.
-fn settle(owed: &mut u32, what: &str, bytes: usize) -> Result<(), String> {
-    let Some(left) = owed.checked_sub(1) else {
-        return Err(format!(
-            "the confined viewer sent {what} of {bytes} bytes that this window never asked for, \
-             and nothing was written"
-        ));
-    };
-    *owed = left;
-    Ok(())
 }
 
 /// Whether a file's name or its first bytes say it runs rather than shows — the media hand-off's

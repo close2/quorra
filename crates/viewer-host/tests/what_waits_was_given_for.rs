@@ -256,10 +256,10 @@ fn carried_out(command: Command, tab: DocumentId, first: impl FnOnce(&mut Viewer
     let due = next_due(&mut due, &viewer, None);
     assert_eq!(
         due.command.is_none(),
-        due.gone,
+        due.gone.is_some(),
         "what is not carried out is said"
     );
-    !due.gone
+    due.gone.is_none()
 }
 
 /// The second tab brought to the front of the viewer.
@@ -389,7 +389,7 @@ fn what_names_a_document_reaches_the_file_it_was_about() {
         let mut due = VecDeque::from([Behind::new(command(), &viewer, FIRST)]);
         another_file(&mut viewer);
         let next = next_due(&mut due, &viewer, None);
-        assert!(next.command.is_none() && !next.gone, "{next:?}");
+        assert!(next.command.is_none() && next.gone.is_none(), "{next:?}");
     }
     let fresh = Command::SaveFreshCopy {
         document: FIRST,
@@ -399,7 +399,10 @@ fn what_names_a_document_reaches_the_file_it_was_about() {
     let mut due = VecDeque::from([Behind::new(fresh, &viewer, FIRST)]);
     another_file(&mut viewer);
     let next = next_due(&mut due, &viewer, None);
-    assert!(next.command.is_none() && next.gone, "it is said: {next:?}");
+    assert!(
+        next.command.is_none() && next.gone.is_some(),
+        "it is said: {next:?}"
+    );
 }
 
 /// The commands of `due` as they are carried out, none of them moving anything, and whether the button
@@ -494,19 +497,19 @@ fn what_waits_for_a_second_read_is_not_asked_about_before_its_turn() {
     ]);
     let mut behind = VecDeque::new();
     let next = next_due(&mut due, &viewer, Some(&mut behind));
-    assert!(next.command.is_none() && !next.gone, "{next:?}");
+    assert!(next.command.is_none() && next.gone.is_none(), "{next:?}");
     assert_eq!(
         behind.len(),
         3,
         "the turn waits for the read, and they for it"
     );
     assert!(matches!(
-        behind.pop_front().as_ref().map(Behind::command),
+        behind.pop_front().as_ref().and_then(Behind::command),
         Some(Command::GoTo(_))
     ));
     does(&mut viewer, Command::Focus(SECOND));
     assert!(matches!(
-        behind.pop_front().as_ref().map(Behind::command),
+        behind.pop_front().as_ref().and_then(Behind::command),
         Some(Command::Focus(_))
     ));
     let next = next_due(&mut behind, &viewer, None);
@@ -524,19 +527,22 @@ fn a_click_and_a_key_are_told_from_the_same_ones_in_a_copy() {
     }
     let key = |viewer: &Viewer| Given::to_a_key(viewer, Key::Space, Modifiers::default());
     let given = [Given::to_a_click(&viewer, ON_THE_BOX), key(&viewer)];
-    assert!(given.iter().all(|given| given.stands(&viewer)));
+    assert!(given.iter().all(|given| given.stands(&viewer).is_there()));
     another_document(&mut viewer);
-    assert!(given.iter().all(|given| !given.stands(&viewer)));
+    assert!(given.iter().all(|given| !given.stands(&viewer).is_there()));
 
     // A key that operated nothing is the page's, but in another document it may not turn a box.
     let mut viewer = two_copies();
     let page = key(&viewer);
     does(&mut viewer, Command::Focused(viewer_core::FocusMove::Next));
-    assert!(page.stands(&viewer), "what came first gave it the focus");
+    assert!(
+        page.stands(&viewer).is_there(),
+        "what came first gave it the focus"
+    );
     does(&mut viewer, Command::Focus(SECOND));
-    assert!(page.stands(&viewer), "it scrolls there as here");
+    assert!(page.stands(&viewer).is_there(), "it scrolls there as here");
     does(&mut viewer, Command::Focused(viewer_core::FocusMove::Next));
-    assert!(!page.stands(&viewer), "and turns nothing there");
+    assert!(!page.stands(&viewer).is_there(), "and turns nothing there");
 }
 
 /// Every kind of field's control is left alone while a change to it waits, and no other edit names one.

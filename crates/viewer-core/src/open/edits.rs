@@ -659,18 +659,26 @@ impl Open {
         done
     }
 
-    /// Keeps the work of the bytes just made for the host to write. The unsaved mark stays until
-    /// the host says they are on disk ([`Self::written`]).
-    pub(crate) fn handing(&mut self) {
-        self.mark.handed = Some(Box::new(self.view.work()));
+    /// Keeps the work of the bytes just made for the host to write, under the number answered. The
+    /// unsaved mark stays until the host says they are on disk ([`Self::written`]).
+    pub(crate) fn handing(&mut self) -> crate::SaveNumber {
+        self.mark.waiting.hand_over(self.view.work())
     }
 
-    /// The host's word that the bytes last handed are on disk, so the file holds the work they
-    /// were made of, whatever has changed since; with nothing handed, nothing changes.
-    pub(crate) fn written(&mut self) {
-        if let Some(work) = self.mark.handed.take() {
-            self.view.mark_written(*work);
+    /// The host's word that the bytes of `save` are on disk, so the file holds the work they were
+    /// made of, whatever has changed since and whatever was handed over since. A number of no save
+    /// of this document that waits changes nothing (ADR 10548).
+    pub(crate) fn written(&mut self, save: crate::SaveNumber) {
+        if let Some(work) = self.mark.waiting.written(save) {
+            self.view.mark_written(work);
         }
+    }
+
+    /// The host's word that a file on disk holds everything this document does
+    /// (`Command::OnDisk`), which is newer than any save it has not spoken of.
+    pub(crate) fn on_disk(&mut self) {
+        self.mark.waiting.forget();
+        self.view.mark_saved();
     }
 
     /// Adds one resolved edit to the log and applies it.

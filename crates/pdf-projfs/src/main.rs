@@ -114,19 +114,9 @@ fn run(document: &std::path::Path, root: &std::path::Path) -> Result<(), String>
         std::thread::Builder::new()
             .name(String::from("quorrafs-forget"))
             .spawn(move || {
-                let mut seen = face.generation();
                 while !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(POLL);
-                    let now = face.generation();
-                    if now != seen {
-                        if let Err(why) = face.forget_all(&projection) {
-                            eprintln!(
-                                "quorrafs-projected: {}",
-                                untrusted::lines(why.to_string().as_bytes())
-                            );
-                        }
-                        seen = now;
-                    }
+                    face.catch_up(&*projection);
                 }
             })
             .map_err(|why| format!("the watching thread could not be started: {why}"))?
@@ -138,7 +128,7 @@ fn run(document: &std::path::Path, root: &std::path::Path) -> Result<(), String>
     let _ = watcher.join();
     // Emptied while the provider still runs: once it stops, Windows refuses to delete a
     // placeholder, and the root could not go.
-    let forgotten = face.clear(root, &projection);
+    let forgotten = face.clear(root, &*projection);
     // The last holder: the watcher has been joined, so this drop is the one that stops it.
     drop(projection);
     forgotten.map_err(|why| why.to_string())?;

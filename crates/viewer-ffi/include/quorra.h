@@ -19,7 +19,10 @@
  * `needed` is its length in bytes plus one for the NUL, so `strlen(out) + 1 == needed`. A U+0000
  * inside a document's own text (a UTF-16BE title, a mapped glyph) is written as U+001A
  * SUBSTITUTE, the byte 0x1A, one byte for one: the string you read is the whole text, and every
- * byte offset this header hands out into the same text still holds (ADR 9030).
+ * byte offset this header hands out into the same text still holds (ADR 9030). The way back is the
+ * reverse for a field's value, a note's words and `quorra_window_set_free_text`: hand back the text
+ * you read with a person's change in it, and what they did not change is the document's own
+ * characters again, each U+0000 among them (ADR 10547). `quorra_set_free_text` takes the text as it is.
  *
  * MEMORY. Every handle this library returns is owned by the caller and is released with its own
  * `_free`, except where a function is documented as consuming it. Nothing hands out a pointer into
@@ -64,6 +67,12 @@ extern "C" {
  * Two refusals hold for every entry point that takes the argument: a string that is not UTF-8 is
  * QUORRA_NOT_UTF8, never repaired, and a float position, distance, scale or colour that is not
  * finite is QUORRA_NUMBER_OUT_OF_RANGE, and nothing happens.
+ *
+ * Nothing is refused for having no bytes. Where bytes come IN with a length, NULL beside a length
+ * of 0 is the empty file some malloc(0) gives, and NULL beside any other length is
+ * QUORRA_NULL_ARGUMENT; quorra_supply and quorra_recipient_key alone take NULL to mean none. Where
+ * a file goes OUT by the two-call idiom, one of 0 bytes is QUORRA_OK whatever the buffer is
+ * (ADR 10549).
  *
  * A handle an entry point CONSUMES is consumed only when it answers QUORRA_OK: on any refusal it
  * stays the caller's, to pass again or to free. Handles are checked for NULL and for nothing else,
@@ -586,6 +595,9 @@ extern "C" {
 #define QUORRA_DUPLEX_SIMPLEX             0u
 #define QUORRA_DUPLEX_FLIP_SHORT_EDGE     1u
 #define QUORRA_DUPLEX_FLIP_LONG_EDGE      2u
+/* No side: quorra_print_job_set_duplex's word for the document's own /Duplex, else the queue's. Valid
+ * there and nowhere else, and no preference is answered with it (ADR 10549). */
+#define QUORRA_DUPLEX_INHERIT             3u
 
 /*
  * A page's readback counts, which `quorra_readback_count` answers and which are DELIBERATELY NOT
@@ -704,6 +716,7 @@ extern "C" {
 #define QUORRA_STRUCTURE_CUT_TABLE_ROWS 64u  /* a long table's later cells state no row or column */
 #define QUORRA_STRUCTURE_CUT_FIELD_TEXT 128u /* the page's fields: text past 1048576 bytes left out */
 #define QUORRA_STRUCTURE_CUT_CELL_HEADERS 256u /* table cells after 131072 headers name none */
+#define QUORRA_STRUCTURE_CUT_STATED_TEXT 512u /* descriptions, titles, languages past 8388608 bytes */
 
 /* Which order quorra_structure_drawn's text is in. NONE is a page its structure reaches, a page not
  * yet read, or one that drew no text; PAGE_CONTENT is §14.8.2.5.1's order of the content stream;
@@ -1031,7 +1044,8 @@ const char *quorra_row_kind_name(uint32_t kind);
 /* The viewer.                                                                                   */
 /* ------------------------------------------------------------------------------------------- */
 
-/* `scale` is device pixels per logical pixel: 1.0f ordinarily, 2.0f on a doubled display. */
+/* `scale` is device pixels per logical pixel: 1.0f ordinarily, 2.0f on a doubled display. One that is
+ * not finite and positive is taken as 1.0f, for there is no status here to refuse it with. */
 quorra_viewer *quorra_viewer_new(uint32_t width, uint32_t height, float scale);
 void quorra_viewer_free(quorra_viewer *viewer);
 
@@ -1060,7 +1074,8 @@ int32_t quorra_zoom(quorra_viewer *viewer, uint32_t zoom, float scale, quorra_ev
 int32_t quorra_scroll(quorra_viewer *viewer, float dx, float dy, quorra_events **events);
 
 /* Puts the reader back where `quorra_view` said they were. QUORRA_WRONG_KIND for a `zoom` this
- * build does not define. */
+ * build does not define, QUORRA_NUMBER_OUT_OF_RANGE for a scroll that is not finite, or for such a
+ * `scale` under QUORRA_ZOOM_SCALE, and the view is then as it was (ADR 10549). */
 int32_t quorra_set_view(quorra_viewer *viewer, quorra_viewing view, quorra_events **events);
 
 /*
@@ -1158,9 +1173,20 @@ int32_t quorra_save(quorra_viewer *viewer, quorra_events **events);
  * §12.8.4.3 security store, its bytes on a QUORRA_EVENT_SAVED; every save after one that was
  * written writes the store too. QUORRA_ACT_SAVE_REVOCATION's function (ADRs 4215, 9202). */
 int32_t quorra_save_revocation(quorra_viewer *viewer, quorra_events **events);
-/* The caller's word that the bytes of the last QUORRA_EVENT_SAVED or QUORRA_EVENT_FRESH_COPY for
- * the document are on disk: quorra_dirty stays true after a save until this is called (ADR 8415). */
+/* The caller's word that the bytes of a save are on disk: quorra_dirty stays true after a save until
+ * one of these is called, and a caller whose write failed calls neither (ADR 8415).
+ *
+ * quorra_written_save names the save, by the number quorra_event_save read off the SAVED, APPENDED
+ * or FRESH_COPY that handed its bytes over. The document is then unsaved where it changed after
+ * those bytes were made, whatever was saved since; a number of no save that waits does nothing.
+ * quorra_written is about the LAST save handed over for the document, so it is right for a caller
+ * that writes each save before it asks for the next, and for no other: with two on their way, the
+ * first one's word would call the second one's work written, and a disk that is full by then would
+ * lose it without a question. Two new functions beside it, so QUORRA_ABI_VERSION did not move
+ * (ADR 10548). */
 int32_t quorra_written(quorra_viewer *viewer, uint64_t document, quorra_events **events);
+int32_t quorra_written_save(quorra_viewer *viewer, uint64_t document, uint64_t save,
+                            quorra_events **events);
 /* The whole copy a QUORRA_EVENT_FRESH_COPY_OFFERED offers, on a
  * QUORRA_EVENT_FRESH_COPY: encrypted afresh under the document's own handler (ADR 4219), not
  * encrypted where the document is not (ADR 10241), or at revision 6, AES-256,
@@ -1223,7 +1249,7 @@ int32_t quorra_copy(quorra_viewer *viewer, quorra_events **events);
  * nothing is printed and no events are handed back. */
 int32_t quorra_print(quorra_viewer *viewer, const float *media, float scale,
                        quorra_events **events);
-/* The same with §12.5.6.22's matrix B stated: `page_scale` is what the page is scaled by onto the
+/* The same, `media` four floats again, with §12.5.6.22's matrix B stated: `page_scale` is what the page is scaled by onto the
  * media, 1.0 being quorra_print. A caller that shrinks a page onto the paper or composes an n-up
  * sheet states the factor, and a fixed print watermark is drawn immune to it — the clause's two
  * post-EXAMPLE bullets both require the mark at the size the media was measured in (ADR 1204).
@@ -1268,9 +1294,14 @@ int32_t quorra_print_page_copy(const quorra_viewer *viewer, size_t page, uint8_t
  * QUORRA_PRINT_HELD_SAID first where it has one; ASK puts HELD_TITLE, HELD_REASONS and HELD_CHOICE
  * to the person with "Go ahead" and "Do not", draws the job on the first, and on the second (or a
  * window closed unanswered) spools nothing and says HELD_DECLINED; REFUSE spools nothing and says
- * HELD_SAID. Each mark is named with its page and object number. QUORRA_WRONG_KIND for a level
- * that is none; QUORRA_NO_ANSWER where no print operation is running or a page is not its
- * document's. */
+ * HELD_SAID. At ASK the question names the first fields whose value is not on the page and a mark that
+ * is the only one of its kind, and counts the others by kind (ADRs 10555, 10656); HELD_EACH is every
+ * mark, a line each with its page and object number, for a list the person can scroll. At the other
+ * levels every mark is named.
+ * QUORRA_WRONG_KIND for a level that is none; QUORRA_NO_ANSWER where no print operation is running, a
+ * page is not its document's, or, at every level, PROCEED too, a page has not been answered for yet:
+ * where the operation is still running and the pages are its document's, the job is not over, and the
+ * caller asks again later (ADR 10459). */
 #define QUORRA_PRINT_HOLD_PRINT  0u
 #define QUORRA_PRINT_HOLD_ASK    1u
 #define QUORRA_PRINT_HOLD_REFUSE 2u
@@ -1279,6 +1310,7 @@ int32_t quorra_print_page_copy(const quorra_viewer *viewer, size_t page, uint8_t
 #define QUORRA_PRINT_HELD_CHOICE   2u
 #define QUORRA_PRINT_HELD_DECLINED 3u
 #define QUORRA_PRINT_HELD_TITLE    4u
+#define QUORRA_PRINT_HELD_EACH     5u
 int32_t quorra_print_hold(quorra_viewer *viewer, const size_t *pages, size_t count, uint32_t level,
                        uint32_t *verdict);
 /* One part of that decision, a QUORRA_PRINT_HELD_*; QUORRA_NO_ANSWER where it has no such part. */
@@ -1617,11 +1649,15 @@ int32_t quorra_event_question(const quorra_events *events, size_t index, uint64_
 /*
  * The bytes of a SAVED, a FRESH_COPY or an EXTRACTED, what an APPENDED appends, an embedded MEDIA
  * clip, a POSTER's movie file, or a SUBMIT's body. A BYTE buffer, not a string: none of them is
- * text — the NUL-terminated idiom would cut any of them at its first zero byte. `needed` counts no terminator, and nothing is written unless the
- * whole of it fits.
+ * text — the NUL-terminated idiom would cut any of them at its first zero byte. `needed` counts no
+ * terminator, and nothing is written unless the whole of it fits. An embedded file may be empty:
+ * QUORRA_OK and `needed` 0, whatever `out` is (ADR 10549).
  */
 int32_t quorra_event_bytes(const quorra_events *events, size_t index, uint8_t *out, size_t cap,
                          size_t *needed);
+/* Which save a SAVED, an APPENDED or a FRESH_COPY hands over, for quorra_written_save once its bytes
+ * are on disk (ADR 10548). No save has the number 0. QUORRA_WRONG_KIND for any other event. */
+int32_t quorra_event_save(const quorra_events *events, size_t index, uint64_t *save);
 /* How many bytes of the document's own file an APPENDED's go after, which is the whole of it. */
 int32_t quorra_event_appended(const quorra_events *events, size_t index, size_t *after);
 /* An EXTRACTED's file name, and whether a PERSON asked for it — §O.2.1's own distinction. */
@@ -1650,7 +1686,8 @@ int32_t quorra_event_needs_file(const quorra_events *events, size_t index, uint3
  * true) or in place of it — false for every other purpose. A question put to a person about the
  * file says which. */
 int32_t quorra_event_needs_file_beside(const quorra_events *events, size_t index, bool *beside);
-/* [x0, y0, x1, y1] in device pixels: a bound on what changed, not a promise that all of it did. */
+/* `into` takes four floats, [x0, y0, x1, y1] in device pixels: a bound on what changed, not a promise
+ * that all of it did. */
 int32_t quorra_event_damage(const quorra_events *events, size_t index, float *into);
 int32_t quorra_event_dirty(const quorra_events *events, size_t index, bool *dirty);
 /* §12.4.4's Table 164, without /S. `dimension` is QUORRA_DIMENSION_*, `motion` QUORRA_MOTION_*. */
@@ -1844,7 +1881,8 @@ void    quorra_quads_free(quorra_quads *quads);
 size_t  quorra_quads_len(const quorra_quads *quads);
 /* `into` takes eight floats: [x0, y0, … x3, y3], device pixels of the viewport, y downwards. */
 int32_t quorra_quads_get(const quorra_quads *quads, size_t index, float *into);
-/* §12.5.1's focus ring: which annotation has it, and where. The ring itself is yours to draw. */
+/* §12.5.1's focus ring: which annotation has it, and where. The ring itself is yours to draw. `quad`
+ * takes eight floats, as quorra_quads_get's; each of the three may be NULL. */
 int32_t quorra_focused_annotation(const quorra_viewer *viewer, uint32_t *number,
                                 uint16_t *generation, float *quad);
 /* Where a screen annotation is on the window: Table 294's rectangle a clip plays in. QUORRA_NO_ANSWER
@@ -1857,7 +1895,7 @@ int32_t quorra_screen_quad(const quorra_viewer *viewer, uint32_t number, uint16_
 int32_t quorra_annotation_at(const quorra_viewer *viewer, float x, float y, uint32_t *number,
                            uint16_t *generation, float *quad);
 /* Where the annotation a person holds now is, after an edit or a scroll. QUORRA_NO_ANSWER where it
-   is on no page now placed. */
+ * is on no page now placed. `quad` takes eight floats, as quorra_quads_get's. */
 int32_t quorra_annotation_quad(const quorra_viewer *viewer, uint32_t number, uint16_t generation,
                              float *quad);
 
@@ -2103,7 +2141,7 @@ int32_t quorra_popup_note(const quorra_popups *popups, size_t index, uint32_t *n
 int32_t quorra_popup_quad(const quorra_popups *popups, size_t index, float *into);
 int32_t quorra_popup_text(const quorra_popups *popups, size_t index, uint32_t which, char *out,
                         size_t cap, size_t *needed);
-/* Table 166's /C, "[t]he title bar of the annotation's popup window", as three DeviceRGB
+/* Table 166's /C, "[t]he title bar of the annotation's popup window", as three floats, its DeviceRGB
  * components. QUORRA_NO_ANSWER where none is stated, which is not the same as black. */
 int32_t quorra_popup_colour(const quorra_popups *popups, size_t index, float *into);
 /* §12.5.6.2's threaded replies. Table 172 makes it a `shall` that replies are not displayed
@@ -2217,7 +2255,7 @@ int32_t quorra_structure_lines(const quorra_structure *structure, size_t entry, 
 int32_t quorra_structure_line(const quorra_structure *structure, size_t entry, size_t node, size_t line,
                             size_t *characters, char *out, size_t cap, size_t *needed);
 /* One character code's share of a line: how many bytes of the line's text it produced, and where
- * its glyph is as [x0, y0, x1, y1] in the viewport's device pixels. THE UNIT IS THE CODE, not the
+ * its glyph is, `into`'s four floats, [x0, y0, x1, y1] in the viewport's device pixels. THE UNIT IS THE CODE, not the
  * character: a code mapped through /ToUnicode to a several-character string — a ligature read back
  * as "ffi" — drew one glyph in one place, and splitting its box into thirds would invent positions
  * the file does not state. */
@@ -2708,6 +2746,10 @@ int32_t quorra_window_answer_script(quorra_window *window, uint64_t document, ui
 /* The print a QUORRA_OWED_PRINT let through is over, however it ended. QUORRA_NO_ANSWER where
  * none is standing. */
 int32_t quorra_window_print_finish(quorra_window *window);
+/* Every mark the print waiting on its question would leave out, a line each with its page and object
+ * number, for a list under the question that the person can scroll: the question itself counts them by
+ * kind (ADR 10656). QUORRA_NO_ANSWER where no such question waits. */
+int32_t quorra_window_print_losses(const quorra_window *window, char *out, size_t cap, size_t *needed);
 /* The page area is on the screen; the first call that shows a page is the launch's first frame. */
 int32_t quorra_window_presented(quorra_window *window);
 int32_t quorra_window_title(const quorra_window *window, char *out, size_t cap, size_t *needed);
@@ -2881,13 +2923,10 @@ int32_t quorra_window_selection_quads(const quorra_window *window, quorra_quads 
 int32_t quorra_window_highlight_quads(const quorra_window *window, quorra_quads **quads);
 /* The find bar's occurrences on the page shown, for the needle quorra_window_find last gave. */
 int32_t quorra_window_find_matches(const quorra_window *window, quorra_matches **matches);
+/* quorra_focused_annotation's answer for the document in front: `quad` takes eight floats, as
+ * quorra_quads_get's, and each of the three may be NULL. */
 int32_t quorra_window_focused_annotation(const quorra_window *window, uint32_t *number,
                                          uint16_t *generation, float *quad);
-/* The annotation held in QUORRA_KEY_E's mode, which the window carries out itself: a press holds,
- * a drag from inside moves, a drag from a corner resizes keeping the opposite corner, and
- * QUORRA_KEY_DELETE deletes. Its outline in device pixels of the viewport, where a drag would put
- * it while one lasts, drawn with a square of side 10 device pixels at each corner. QUORRA_NO_ANSWER
- * where nothing is held. */
 /* The answer to a QUORRA_OWED_FREE_TEXT: what the annotation says next, or null where the editor
  * was closed. QUORRA_NO_ANSWER where no editor is owed or up (ADR 8430). */
 int32_t quorra_window_set_free_text(quorra_window *window, const char *text);
@@ -2912,6 +2951,12 @@ int32_t quorra_window_offer_detach(quorra_window *window, size_t *count);
 int32_t quorra_window_detachable_name(const quorra_window *window, size_t index, char *out,
                                       size_t cap, size_t *needed);
 int32_t quorra_window_detach(quorra_window *window, size_t index);
+/* The annotation held in QUORRA_KEY_E's mode, which the window carries out itself: a press holds,
+ * a drag from inside moves, a drag from a corner resizes keeping the opposite corner, and
+ * QUORRA_KEY_DELETE deletes. `quad` takes eight floats, as quorra_quads_get's: its outline in device
+ * pixels of the viewport, where a drag would put it while one lasts, drawn with a square of side 10
+ * device pixels at each corner. Each of the three may be NULL. QUORRA_NO_ANSWER where nothing is
+ * held. */
 int32_t quorra_window_held_annotation(const quorra_window *window, uint32_t *number,
                                       uint16_t *generation, float *quad);
 /* §12.9's traced path while measuring, flat x, y pairs in device pixels of the viewport; none
@@ -2989,7 +3034,8 @@ typedef struct quorra_print_loss_batch quorra_print_loss_batch;
 
 /* RFC 0017 section 4.2's exit statuses. */
 #define QUORRA_PRINT_PRINTED       0   /* spooled, or handed over, with no loss */
-#define QUORRA_PRINT_WARNED        1   /* with losses said at warn, or printed past by an answer */
+#define QUORRA_PRINT_WARNED        1   /* with losses said at warn or printed past by an answer, or sent
+                                         * with its report incomplete (ADR 10613) */
 #define QUORRA_PRINT_USAGE         2   /* a setting the job cannot take, no page, a step out of order */
 #define QUORRA_PRINT_UNOPENED      3   /* the document does not open, or needs a password */
 #define QUORRA_PRINT_RESTRICTED    4   /* refused by a restriction (Table 22), or by the level on */
@@ -3022,19 +3068,24 @@ int32_t quorra_print_job_open(const uint8_t *bytes, size_t len, const char *name
 /* Where the document is read (ADR 5254): quorra_print_job_open holds the job on Windows in
  * quorra-print-worker beside the host's program, confined as quorra-print confines its own, and
  * elsewhere reads it in this process. quorra_print_job_open_in names the worker's path, or reads
- * the document in this process where worker is null. A worker that cannot start, or ends, stops
- * the job at QUORRA_PRINT_UNOPENED, the report saying why. quorra_print_job_confinement is the
- * line saying what confines the reading and what does not. */
+ * the document in this process where worker is null. A worker that cannot start, or ends before
+ * the queue has taken the job, stops the job at QUORRA_PRINT_UNOPENED, the report saying why. One
+ * that ends after that leaves the job delivered: the status is QUORRA_PRINT_WARNED, or the queue's
+ * own under a wait, and the report says that the rest is not known and that printing again prints
+ * twice; quorra_print_losses then has only what was known before (ADR 10613).
+ * quorra_print_job_confinement is the line saying what confines the reading and what does not. */
 int32_t quorra_print_job_open_in(const uint8_t *bytes, size_t len, const char *name,
                                  const char *password, const char *worker,
                                  quorra_print_job **job);
 int32_t quorra_print_job_confinement(const quorra_print_job *job, char *out, size_t cap,
                                      size_t *needed);
 void    quorra_print_job_free(quorra_print_job *job);
-/* The settings, one function each; a null string, a 0 or QUORRA_RESTRICT_INHERIT gives the
- * setting back to the job's own source (Table 147, the queue, the printer). pages is "1-3,7";
+/* The settings, one function each, and what gives each back to the job's own source (Table 147, the
+ * queue, the printer): a null string for one that takes a string, a 0 for copies, n_up, dpi, wait
+ * and max_spool, QUORRA_RESTRICT_INHERIT for restrictions and QUORRA_DUPLEX_INHERIT for sides, of
+ * which 0 is one: it prints on one side (ADR 10549). A bool has no such value. pages is "1-3,7";
  * paper is A3, A4, A5, Letter, Legal or Tabloid, or auto for each page on paper of its own size;
- * dpi is 36 to 2400; sides is QUORRA_DUPLEX_*. Where each page lands (ADRs 4869, 4870, 4903): scale
+ * dpi is 36 to 2400; sides is a QUORRA_DUPLEX_*. Where each page lands (ADRs 4869, 4870, 4903): scale
  * is actual, shrink or fit; n_up is 1, 2 or 4; collate is collated or uncollated; tray is auto,
  * manual, cassette, tractor or sheet-feeder — quorra-print's own words for each — or any other word
  * as a tray of the queue's own, by its label or its option's name (ADRs 4949, 4973), looked up when

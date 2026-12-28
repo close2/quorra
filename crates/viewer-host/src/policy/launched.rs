@@ -192,15 +192,16 @@ pub fn launched(
     if viewer_core::states_a_pdf_header(bytes) {
         return None;
     }
+    let named = super::quoted(name);
     if let Some(why) = program(path, bytes) {
         return Some(Launched::Program(format!(
-            "Launch: {name} is a program — {why} — and this reader starts no program a document \
+            "Launch: {named} is a program — {why} — and this reader starts no program a document \
              names (ISO 32000-2 §12.6.4.6)"
         )));
     }
     Some(match level {
         LaunchedDocuments::Refuse => Launched::Refuse(format!(
-            "Launch: declined — {name} is a document that is not a PDF, and this reader is set to \
+            "Launch: declined — {named} is a document that is not a PDF, and this reader is set to \
              hand no such document to this machine's own handler ({LAUNCHED_DOCUMENTS}{}); \
              {LAUNCHED_DOCUMENTS}{} puts it to you first",
             LaunchedDocuments::Refuse.as_str(),
@@ -221,14 +222,23 @@ pub fn launched(
 /// The sentence a hand-over the person agreed to, or the `open` level, is said with.
 #[must_use]
 pub fn handed(name: &str) -> String {
-    format!("Launch: {name} was handed to this machine's own handler ({URI_HANDLER})")
+    handed_to(name, &format!("this machine's own handler ({URI_HANDLER})"))
 }
 
 /// [`handed`]'s sentence where the hand-over went to `opener` rather than [`URI_HANDLER`] — the
 /// `WinUI` window's `Launcher` (ADR 3217).
 #[must_use]
 pub fn handed_to(name: &str, opener: &str) -> String {
-    format!("Launch: {name} was handed to {opener}")
+    format!("Launch: {} was handed to {opener}", super::quoted(name))
+}
+
+/// The sentence said where the hand-over was tried and `why` it did not happen.
+#[must_use]
+pub fn not_handed(name: &str, why: &str) -> String {
+    format!(
+        "Launch: {} could not be handed over — {why}",
+        super::quoted(name)
+    )
 }
 
 /// Why `path` is a program, or `None` where nothing says it is.

@@ -76,7 +76,11 @@ pub(super) fn answered(
     done: impl Fn(&ConfinedWindow) -> bool,
 ) {
     turn_until(window, what, |window| {
-        window.worker.as_ref().is_some_and(|worker| !worker.busy) && done(window)
+        window
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.waits_since().is_none())
+            && done(window)
     });
 }
 
@@ -100,7 +104,12 @@ pub(super) fn hovered(
         }
         {
             let shown = window.borrow();
-            if shown.worker.as_ref().is_some_and(|worker| !worker.busy) && done(&shown) {
+            if shown
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.waits_since().is_none())
+                && done(&shown)
+            {
                 return;
             }
         }

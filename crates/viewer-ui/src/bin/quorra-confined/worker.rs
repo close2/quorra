@@ -19,7 +19,7 @@ impl Host {
     /// a dead one must be given the same thing: a window whose *second* worker lost the port would
     /// draw a page differently after a crash, which is the shape nobody would look for.
     fn start_confined(&self, canceller: &Canceller) -> Result<Confined, ConfinedError> {
-        start_worker(canceller, self.faces)
+        start_worker(canceller, self.faces, self.resuming.memory())
     }
 
     /// Starts the worker and opens the document in it on a thread of its own, while the window
@@ -41,9 +41,11 @@ impl Host {
             self.reader.clone(),
             self.restrict(),
         );
+        let memory = self.resuming.memory();
         self.opening = Some(viewer_host::Loading::start_reporting(move |progress| {
             let starting = Instant::now();
-            let mut confined = start_worker(&canceller, faces).map_err(|e| e.to_string())?;
+            let mut confined =
+                start_worker(&canceller, faces, memory).map_err(|e| e.to_string())?;
             // The worker relays how far its page has got inside the exchange this thread waits on,
             // and the window reads the figure this stores it in (ADR 1811).
             confined.report_progress_to(progress);
@@ -63,7 +65,7 @@ impl Host {
             // carried across the wire as bytes (ADR 1580).
             let supply = reader.commands();
             for refusal in &supply.refused {
-                eprintln!("note: {refusal}");
+                viewer_host::say!("note: {refusal}");
             }
             // No viewport until the window has one, first: the worker's own starting size would
             // have page one drawn at a size nobody asked for. Then the policies and the open, all
@@ -129,30 +131,33 @@ impl Host {
         } else {
             said
         };
-        eprintln!("{said}");
+        viewer_host::say!("{said}");
+        // The first change of all may be what the worker is out with, and it has raised no mark for it.
+        if self.holds_unsaved_work() {
+            let _ = self.edits.told(true);
+        }
         // A print operation was the worker's, and it went with it.
         self.print_lost(&said);
         self.stopped = Some(said);
         self.confined = None;
         self.the_worker_is_gone();
         if let Some(said) = self.kept.abandoned() {
-            eprintln!("note: {said}");
+            viewer_host::say!("note: {said}");
         }
         self.edits_lost();
         // Nothing is left to do what the reader did meanwhile, and nothing is being waited for.
         let waited = take_what_goes(&mut self.held, &mut self.typing, Goes::Changes);
         if let Some(said) = not_done(&waited, WINDOW_STOPPED) {
-            eprintln!("note: {said}");
+            viewer_host::say!("note: {said}");
         }
         self.held.clear();
         self.waiting = None;
         self.retitle();
     }
 
-    /// What went with the worker whether another is started or not: the saves it owed, which are
-    /// never answered, and the prompt about a file it held.
+    /// What went with the worker whether another is started or not: the prompt about a file it held,
+    /// and the button it was told is down.
     fn the_worker_is_gone(&mut self) {
-        self.owed = viewer_host::saving::Owed::default();
         self.on_button = None;
         // The edits are made again and the focus is not, so typing goes on without it.
         self.typing_goes_on = self.typing.is_some();
@@ -166,7 +171,7 @@ impl Host {
     /// that is no longer anywhere (ADR 9568).
     fn edits_lost(&mut self) {
         if let Some(lost) = self.edits.worker_gone() {
-            eprintln!("note: {lost}");
+            viewer_host::say!("note: {lost}");
         }
     }
 
@@ -193,7 +198,7 @@ impl Host {
                 self.astray |= self.settling;
                 let death = self.kept.worker_died();
                 for said in death.said {
-                    eprintln!("note: {said}");
+                    viewer_host::say!("note: {said}");
                 }
                 if death.lost {
                     self.edits_lost();
@@ -201,7 +206,7 @@ impl Host {
                 // The document scope's levels are the reader's for this document, which the
                 // restart reopens: kept for its `Opened` (ADR 7254).
                 self.carried_departures = Some(self.departures);
-                eprintln!(
+                viewer_host::say!(
                     "{problem}; starting another and returning to page {} at the magnification \
                      and position the reader was at — attempt {} of {}.",
                     reopen.view.page.saturating_add(1),
@@ -258,7 +263,7 @@ impl Host {
                 take_what_goes(held, typing, goes)
             });
         if let Some(said) = handed.said {
-            eprintln!("note: {said}");
+            viewer_host::say!("note: {said}");
         }
         if handed.lost {
             self.edits_lost();
@@ -269,7 +274,6 @@ impl Host {
             self.departures = viewer_core::RestrictionOverride::NONE;
             self.carried_departures = None;
         }
-        self.owe_what_waits();
         let password = self.file.password();
         // The dead worker's question went with its viewer, and the new one's numbers begin again.
         self.follow_the_file(&viewer_core::Event::Closed(DOCUMENT));
@@ -295,7 +299,7 @@ impl Host {
         // Asked of the new worker rather than assumed from the old one: a kernel's answer is
         // about the process that asked, and a person relying on the sandbox is owed each one.
         if let Some(short) = confined.confinement().shortfall() {
-            eprintln!("confinement shortfall: {short}");
+            viewer_host::say!("confinement shortfall: {short}");
         }
         self.canceller = canceller;
         self.confined = Some(confined);
@@ -340,17 +344,16 @@ impl Host {
                 host.dispatch(reopened);
             }
             host.dispatch(Command::View(handed.view.unwrap_or(reopen.view)));
+            // What the reader did after the frame that view is of. It waits with the view behind the
+            // edits made again, which put back an earlier one. Taken in any case, since in another
+            // document it is owed to nobody.
+            let again = host.resuming.again();
+            if handed.same && handed.view.is_none() {
+                for command in again {
+                    host.dispatch(command);
+                }
+            }
         });
-    }
-
-    /// The saves owed are those that wait to be sent, and no others: the worker that was sent the
-    /// rest, or the document they were of, has gone.
-    pub(crate) fn owe_what_waits(&mut self) {
-        let waiting = self.held.iter().filter_map(|held| match held {
-            Held::Command { command, .. } => Some(command),
-            _ => None,
-        });
-        self.owed = viewer_host::saving::Owed::of_waiting(waiting);
     }
 
     /// The reader's abort: ends the worker and takes back the drawing thread, blocking on
@@ -392,7 +395,7 @@ impl Host {
         )]
         let scale = window.scale_factor() as f32;
         if self.loading.take().is_some() {
-            println!("note: {}", viewer_host::loading::READ);
+            viewer_host::tell!("note: {}", viewer_host::loading::READ);
         }
         // A reader who pressed Escape while the bar was up has ended this worker already, and the
         // window says so; what the thread then answers is the cancel it was told.
@@ -421,7 +424,7 @@ impl Host {
         // A kernel can refuse what a build offers, and a person relying on the sandbox is owed
         // the difference out loud (`Confined::confinement` is a report, not a promise).
         if let Some(short) = opened.confined.confinement().shortfall() {
-            eprintln!("confinement shortfall: {short}");
+            viewer_host::say!("confinement shortfall: {short}");
         }
         self.confined = Some(opened.confined);
         self.file.handed_to_a_new_worker(opened.handed);
@@ -482,7 +485,7 @@ impl Host {
             return;
         }
         if self.loading.is_none() {
-            println!("note: {sentence}");
+            viewer_host::tell!("note: {sentence}");
         }
         self.loading = Some(said);
         self.retitle();

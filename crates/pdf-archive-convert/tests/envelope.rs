@@ -148,6 +148,41 @@ fn under_a_password() -> Vec<u8> {
     out
 }
 
+/// [`a_document`] of one page whose trailer names the encryption dictionary `encrypt`.
+fn encrypted_by(encrypt: &str) -> Vec<u8> {
+    let plain = String::from_utf8(a_document(1)).expect("ASCII");
+    let trailer = plain.rfind("<< /Root").expect("the trailer");
+    let (before, after) = plain.split_at(trailer);
+    let after = after.strip_prefix("<<").expect("a dictionary");
+    format!("{before}<< /ID [(first) (first)] /Encrypt {encrypt}{after}").into_bytes()
+}
+
+/// [`a_document`] of one page encrypted to a recipient whose certificate nobody gives (§7.6.5).
+fn for_a_certificate() -> Vec<u8> {
+    encrypted_by(
+        "<< /Filter /Adobe.PubSec /SubFilter /adbe.pkcs7.s4 /V 2 /Length 128 /Recipients [<3000>] >>",
+    )
+}
+
+/// [`a_document`] of one page encrypted by a security handler ISO 32000-2 does not define.
+fn by_an_unknown_method() -> Vec<u8> {
+    encrypted_by("<< /Filter /Example.Handler /V 1 >>")
+}
+
+/// A header and no object: the reader has no list of pages to look at, nor a page to find.
+fn no_object_after_the_header() -> Vec<u8> {
+    let mut broken = b"%PDF-1.7\n".to_vec();
+    broken.extend_from_slice(NO_PDF);
+    broken
+}
+
+/// A catalog whose `/Pages` names an object the file does not hold, and no page anywhere in it.
+fn no_page_tree() -> Vec<u8> {
+    b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 9 0 R >>\nendobj\n\
+      trailer\n<< /Root 1 0 R /Size 2 >>\n%%EOF\n"
+        .to_vec()
+}
+
 /// A word-processing file's first bytes and a few that would end a PDF stream early: whatever the
 /// file holds, the envelope holds the same.
 const NO_PDF: &[u8] = b"PK\x03\x04 endstream endobj %%EOF \x00\xff\r\n";
@@ -194,13 +229,52 @@ fn page_text(output: &[u8]) -> String {
         .collect()
 }
 
+/// Both renderings of the report say that the file needs a person, the text on its first line.
+fn asks_for_a_person(converted: &Converted) {
+    assert!(
+        converted
+            .conversion
+            .render()
+            .starts_with("NOT CONVERTED, AND IT NEEDS A PERSON"),
+        "{}",
+        converted.conversion.render()
+    );
+    assert!(
+        converted
+            .to_json()
+            .render()
+            .replace(' ', "")
+            .contains("\"needs_a_person\":true"),
+    );
+}
+
 #[test]
-fn each_of_the_three_kinds_is_given_one_page_of_facts_with_the_file_inside() {
+fn each_kind_is_given_one_page_of_facts_with_the_file_inside() {
     for (bytes, why, sentence) in [
         (
             under_a_password(),
             Unconvertible::PasswordRequired,
             "no password that opens it was given",
+        ),
+        (
+            for_a_certificate(),
+            Unconvertible::CertificateRequired,
+            "It is a PDF file encrypted for the holders of certain certificates",
+        ),
+        (
+            by_an_unknown_method(),
+            Unconvertible::EncryptionNotKnown,
+            "It is a PDF file encrypted by a method this program does not know",
+        ),
+        (
+            no_object_after_the_header(),
+            Unconvertible::PagesUnreadable,
+            "It is a PDF file so damaged that no list of its pages could be read",
+        ),
+        (
+            no_page_tree(),
+            Unconvertible::PagesUnreadable,
+            "It is a PDF file so damaged that no list of its pages could be read",
         ),
         (NO_PDF.to_vec(), Unconvertible::NotAPdf, "It is no PDF file"),
         (
@@ -272,21 +346,7 @@ fn each_of_the_three_kinds_is_given_one_page_of_facts_with_the_file_inside() {
         );
         let enveloped = converted.conversion.enveloped.as_ref().expect("said");
         assert_eq!((enveloped.why, &enveloped.sha256), (why, &digest));
-        assert!(
-            converted
-                .conversion
-                .render()
-                .starts_with("NOT CONVERTED, AND IT NEEDS A PERSON"),
-            "{}",
-            converted.conversion.render()
-        );
-        assert!(
-            converted
-                .to_json()
-                .render()
-                .replace(' ', "")
-                .contains("\"needs_a_person\":true"),
-        );
+        asks_for_a_person(&converted);
     }
 }
 
@@ -436,13 +496,68 @@ fn at_another_target_the_envelope_is_refused_by_name() {
     }
 }
 
-/// A document that opens and is refused, or does not open for another reason, is no such file.
+/// Each kind's sentence is on its own page and on no other's (`doc/questions/A2783`).
 #[test]
-fn a_file_refused_for_another_reason_is_given_no_envelope() {
-    let mut broken = b"%PDF-1.7\n".to_vec();
-    broken.extend_from_slice(NO_PDF);
-    let (converted, output) = convert(&broken, FOUR_F, Some("letter.pdf"));
+fn a_kind_is_said_in_words_no_other_kind_has() {
+    let pages: Vec<String> = [
+        under_a_password(),
+        for_a_certificate(),
+        by_an_unknown_method(),
+        no_object_after_the_header(),
+        NO_PDF.to_vec(),
+        a_document(0),
+        five_pages_stated_and_none_held(),
+    ]
+    .iter()
+    .map(|bytes| {
+        let text = page_text(
+            &convert(bytes, FOUR_F, Some("letter.pdf"))
+                .1
+                .expect("written"),
+        );
+        let why = text.find("Whyitwasnotopened:").expect("the page says why");
+        text[why..].to_owned()
+    })
+    .collect();
+    for (at, page) in pages.iter().enumerate() {
+        assert_eq!(
+            pages.iter().filter(|other| *other == page).count(),
+            1,
+            "{at}: {page}"
+        );
+    }
+}
+
+/// A file this reader stopped at for a bound of its own, and one whose certificate and key the caller gave
+/// and cannot be used, are no such files: neither says that the file cannot be opened.
+#[test]
+fn a_file_refused_for_a_bound_of_this_reader_is_given_no_envelope() {
+    let refused = || Refusal::Unopenable {
+        at: 0,
+        error: pdf_syntax::SyntaxError::LimitExceeded {
+            at: 0,
+            limit: "max_objects",
+        },
+    };
+    assert_eq!(
+        refused().unopened(),
+        Some((0, pdf_transform::Unopened::OverBudget))
+    );
+    // §7.6.4.4.8 hashes 48 bytes of /U with each password; past 4 KiB a list is not tried. The bound is
+    // this reader's, so the refusal is no word about the method.
+    let long = "<00>".replace("00", &"00".repeat(5000));
+    let bytes = encrypted_by(&format!(
+        "<< /Filter /Standard /V 1 /R 2 /P -4 /O {long} /U {long} >>"
+    ));
+    let list = pdf_transform::passwords::PasswordList::read(b"one\ntwo\n".to_vec());
+    let source = Source::with_passwords(bytes, list.expect("a list"));
+    let (converted, output) = convert_source(&source, FOUR_F, Some("letter.pdf"));
     let refusal = converted.expect_err("refused");
+    assert_eq!(
+        refusal.unopened(),
+        Some((0, pdf_transform::Unopened::OverBudget)),
+        "{refusal}"
+    );
     assert!(!matches!(refusal, Refusal::NoEnvelope { .. }), "{refusal}");
     assert!(output.is_none());
 }

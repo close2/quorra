@@ -18,7 +18,9 @@ use pdf_render::Transform;
 use pdf_render::geom::Point;
 use pdf_syntax::object::{Name, Object};
 
+use super::certain::one_rectangle;
 use super::located::Category;
+use super::painting::named_operator;
 use super::selected::Selected;
 use super::{Operand, Walk, cut_to_complement, holds, mapping, overlaps, paths};
 
@@ -32,6 +34,14 @@ impl Walk<'_> {
             return;
         }
         let bounds = path.bbox.unwrap_or([0.0, 0.0, 0.0, 0.0]);
+        // The boundary is restated as the producer wrote it (ADR 1248), and what is painted through
+        // an outline has its shape. A rectangle says where something was, and not what.
+        if path.bbox.is_some()
+            && self.regions.iter().any(|region| overlaps(*region, bounds))
+            && one_rectangle(path).is_none()
+        {
+            self.left.clip_kept();
+        }
         self.graphics.clip = Some(match self.graphics.clip {
             Some(clip) => [
                 clip[0].max(bounds[0]),
@@ -77,8 +87,20 @@ impl Walk<'_> {
             && !self.regions.iter().any(|region| overlaps(*region, extent))
         {
             self.drawn_unasked(Category::Shading, &name);
+            if let Some(entry) = entry.as_ref()
+                && let Some(copy) = self.shading_copy(&name, entry)
+            {
+                let end = keyword_start.saturating_add(2);
+                self.edits.push((start, end, named_operator(&copy, "sh")));
+            }
             return Ok(());
         }
+        // Without an extent the shading fills whatever the clip lets through (§8.7.4.2).
+        let everywhere = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
+        self.clip_filled(
+            extent.unwrap_or(everywhere),
+            [&b"sh "[..], name.as_slice()].concat(),
+        );
         // The data the shading locates in the region alone are destroyed where they are stated
         // (ADR 1363); the clip below removes the marks.
         if let Some(entry) = entry.as_ref() {
@@ -102,7 +124,6 @@ impl Walk<'_> {
             cut_to_complement(&[window], &self.region_bounds(), mapping(self.ctm))?
         };
         let end = keyword_start.saturating_add(2);
-        let own = content.get(start..end).unwrap_or_default();
         // Balanced inside the replacement (§8.4.2), so the clip every later mark is held to is
         // the producer's. An extent a region takes whole leaves nothing to paint, and the
         // operator goes with its marks.
@@ -112,12 +133,13 @@ impl Walk<'_> {
             paths::write_polygons(&mut replacement, &cut);
             replacement.push_str("W n\n");
             bytes.extend_from_slice(replacement.as_bytes());
-            self.shading_operands.push(super::located::Operand {
-                edit: self.edits.len(),
-                at: bytes.len(),
-                name: name.clone(),
-            });
-            bytes.extend_from_slice(own);
+            let copy = entry
+                .as_ref()
+                .and_then(|entry| self.shading_copy(&name, entry));
+            match copy {
+                Some(copy) => bytes.extend_from_slice(&named_operator(&copy, "sh")),
+                None => bytes.extend_from_slice(content.get(start..end).unwrap_or_default()),
+            }
             bytes.extend_from_slice(b"\nQ\n");
         }
         // Counted with the painted paths: the report's count is of marks removed geometrically,
@@ -132,10 +154,7 @@ impl Walk<'_> {
     /// the shading states one. `None` where neither bounds it.
     fn shading_extent(&self, dict: &pdf_syntax::object::Dictionary) -> Option<[f32; 4]> {
         let mut extent = self.graphics.clip;
-        if let Some([x0, y0, x1, y1]) = super::numbers(self.document, dict, "BBox")
-            .as_deref()
-            .and_then(|values| <[f32; 4]>::try_from(values).ok())
-        {
+        if let Some([x0, y0, x1, y1]) = super::stated::leading_box(self.document, dict, "BBox") {
             let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
                 .map(|(x, y)| self.ctm.apply(Point::new(x, y)));
             let flat: Vec<f32> = corners
@@ -177,7 +196,7 @@ impl Walk<'_> {
             super::bbox_of_points(&flat)
         };
         let mut window = extent.unwrap_or(page);
-        for region in &self.regions {
+        for region in self.regions.iter() {
             window = [
                 window[0].min(region[0]),
                 window[1].min(region[1]),

@@ -22,13 +22,15 @@ use super::decision::{Because, Loss};
 use super::destination::RestatedDestination;
 use super::fonts::{self, Metrics, Substitutes};
 use super::jpeg2000::{self, Specifications};
+use super::page_colours::PageColours;
+use super::page_profiles::PageProfiles;
 use super::preserve::{self, Composed};
 use super::reader_resources::{self, ReaderResources};
 use super::rewrite::Rewrite;
 use super::signatures::{self, ForeignHandlers, Signatures, Site};
 use super::sites::{
-    self, AppearanceStates, ColorantEntries, CompletedOrders, DescriptorSets, PageProfiles,
-    PageResources, SharedProfile, Sites, StandardEncodings, StandardRouteNames, Type3Renames,
+    self, AppearanceStates, ColorantEntries, CompletedOrders, DescriptorSets, PageResources,
+    SharedProfile, Sites, StandardEncodings, StandardRouteNames, Type3Renames,
 };
 use super::to_unicode::{self, DerivedMaps};
 use pdf_archive::Verdict;
@@ -74,7 +76,7 @@ pub(super) use appended_pages::{
 pub(super) use colour_and_graphics::DEVICE_CMYK_ROWS;
 pub(super) use colour_and_graphics::{
     ASSUMED_INKS, CMYK, DefaultCmyk, Intent, ReplacedDestination, SRGB, SuppliedDestination,
-    intent_dictionary, needs_a_profile, output_intent_entries, profile_stream,
+    admitted_family, intent_dictionary, needs_a_profile, output_intent_entries, profile_stream,
     the_destination_object,
 };
 use colour_and_graphics::{
@@ -338,6 +340,10 @@ impl Cleaned {
 /// Nothing is prepared that no failed requirement asked for: a document that already conforms
 /// does not have its packet read, which is what keeps `doc/adr/0947`'s first rule true of this
 /// slice as well.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the document, and none a state of another"
+)]
 pub(super) struct Prepared {
     /// The appearances this conversion constructs, by annotation, as the fonts' survey walks them
     /// (ADR 6629): empty where nothing that reads them was asked.
@@ -541,6 +547,14 @@ pub(super) struct Prepared {
     /// The content streams written with each integer past ISO 19005-2 section 6.1.13's bound as
     /// the real of its value, or why none are (`doc/adr/3533`).
     pub(super) integer_reals: Result<super::integer_reals::Restated, Because>,
+    /// The names, strings and numbers past a bound of ISO 19005-2 section 6.1.13 as they are written, and
+    /// the bound names as UTF-8 (`super::limits`, ADR 10628).
+    pub(super) limits: Result<super::limits::Limits, Because>,
+    /// The inks of more than one definition, each definition after the first under a name of its own
+    /// (`super::inks`, ADR 10630).
+    pub(super) inks: Result<super::inks::Inks, Because>,
+    /// Whether the history names what was done to the document before these rewrites began.
+    pub(super) written_first: bool,
     /// The Type 3 fonts given a glyph procedure for each code they show and describe no glyph
     /// for, or why they are not (ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section 6.2.10.4.1,
     /// `doc/adr/2918`).
@@ -1172,6 +1186,8 @@ struct Definitions {
     page_resources: Result<PageResources, Because>,
     /// The copies of a form's resources a page reaching it is given.
     form_resources: Result<ReaderResources, Because>,
+    /// The colours of the forms that state no resources, where the streams were surveyed.
+    page_colours: Option<PageColours>,
     /// The names the resources row defines.
     defined_resources: Result<ReaderResources, Because>,
     /// The fonts this reader draws from its own faces that the definitions name.
@@ -1203,6 +1219,19 @@ impl Definitions {
             let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
             reader_resources::assign(document, survey, spare, page_resources.as_ref().ok())
         });
+        let page_colours = survey
+            .filter(|_| {
+                [
+                    Rewrite::DefaultGray,
+                    Rewrite::DefaultRgb,
+                    Rewrite::DefaultCmyk,
+                    Rewrite::SuppliedDefaultCmyk,
+                    Rewrite::DestinationProfileReplaced,
+                ]
+                .into_iter()
+                .any(wanted)
+            })
+            .map(|survey| PageColours::of(document, survey, spare, form_resources.as_ref().ok()));
         let defined_resources = asked(wanted(Rewrite::EmptyResourceDefined), || {
             let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
             reader_resources::supply(document, survey, spare, form_resources.as_ref().ok())
@@ -1231,6 +1260,7 @@ impl Definitions {
         Self {
             page_resources,
             form_resources,
+            page_colours,
             defined_resources,
             standard_fonts,
             raised,
@@ -1488,6 +1518,8 @@ impl StreamRepairs {
             inline_smoothing: self.inline_smoothing.as_ref().ok(),
             inline_filters: self.inline_filters.as_ref().ok(),
             unreferenced,
+            limits: None,
+            inks: None,
         }
     }
 
@@ -1964,7 +1996,10 @@ impl SettledRepairs {
     fn of(
         reads: &Reads<'_>,
         (photographed, taken_off): (&BTreeSet<ObjectId>, &BTreeSet<ObjectId>),
-        as_drawn: Option<&super::as_drawn::Drawn>,
+        (as_drawn, limits): (
+            Option<&super::as_drawn::Drawn>,
+            Option<&super::limits::Limits>,
+        ),
         mut edits: ContentEdits,
         resources_defined: bool,
     ) -> Self {
@@ -1994,8 +2029,12 @@ impl SettledRepairs {
         }
         let integer_reals_refused =
             Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM);
-        let integer_reals = asked(wanted(Rewrite::IntegerWrittenAsReal), || {
-            super::integer_reals::walk(document, survey, &edits, integer_reals_refused.clone())?
+        let asked_for = wanted(Rewrite::IntegerWrittenAsReal);
+        let renamed = limits.is_some_and(super::limits::Limits::renames);
+        let integer_reals = asked(asked_for || renamed, || {
+            let refused = integer_reals_refused.clone();
+            super::integer_reals::walk(document, survey, &edits, limits, refused)?
+                .asked_for(asked_for)
                 .settle(
                     document,
                     (taken_off, photographed),
@@ -2517,6 +2556,25 @@ impl Prepared {
             &destinations.intent,
             (destinations.cmyk_by_supply, departed),
         );
+        // An operator's `winner` leaves one definition of each ink, and nothing to tell apart.
+        let inks = asked(
+            wanted_by(&failed, Rewrite::InkRenamed) && remedies.separations.is_empty(),
+            || super::inks::Inks::of(document, plan),
+        );
+        // Before the photographs, because a page whose values past a bound are written needs none.
+        let limits = asked(
+            wanted_by(&failed, Rewrite::WithinTheLimits)
+                || failed.contains(super::integer_reals::ROW),
+            || {
+                super::limits::Limits::of(
+                    document,
+                    &failed,
+                    surveyed.survey.as_ref(),
+                    plan,
+                    &mut spare,
+                )
+            },
+        );
         // **The definitions are worked out before the fonts**, because a name this reader draws
         // from its own faces is defined as a font the embedding route then has to embed
         // (`doc/adr/2522`). `fonts/font-programs-embedded` did not fail in the source, which
@@ -2528,6 +2586,7 @@ impl Prepared {
         let Definitions {
             page_resources,
             form_resources,
+            page_colours,
             defined_resources,
             standard_fonts,
             raised,
@@ -2737,7 +2796,11 @@ impl Prepared {
             (
                 fonts_survey.as_ref().or(survey.as_ref()),
                 input,
-                repairs.written(unreferenced.as_ref()),
+                super::fenced::Written {
+                    limits: limits.as_ref().ok(),
+                    inks: inks.as_ref().ok(),
+                    ..repairs.written(unreferenced.as_ref())
+                },
                 surveyed.photographs_blended && supplied_cmyk.is_ok(),
             ),
             &standard_fonts,
@@ -3035,6 +3098,31 @@ impl Prepared {
                     )
                 }),
         );
+        // So is one a page's own intent named (ADR 10510).
+        let page_profiles = asked(wanted(Rewrite::PageSharedDestinationProfile), || {
+            let around = super::page_profiles::Around {
+                named: plan.profile.as_deref(),
+                gives_resources: [
+                    Rewrite::PageResources,
+                    Rewrite::EmptyResourceDefined,
+                    Rewrite::DefaultGray,
+                    Rewrite::DefaultRgb,
+                    Rewrite::DefaultCmyk,
+                    Rewrite::SuppliedDefaultCmyk,
+                ]
+                .into_iter()
+                .any(wanted),
+                copies_fit: sites::inherited_copies_fit(document).is_ok(),
+            };
+            sites::page_destination_profiles(document, survey.as_ref(), around, &mut spare)
+        });
+        named_rewrites.extend(
+            page_profiles
+                .as_ref()
+                .ok()
+                .and_then(PageProfiles::sentence)
+                .map(|said| (Rewrite::PageSharedDestinationProfile, said)),
+        );
         named_rewrites.extend(unshown_programs.history(plan.target).map(|entry| {
             let removed = Rewrite::UnshownProgramRemoved;
             (removed, format!("{}: {entry}", removed.describe()))
@@ -3050,7 +3138,7 @@ impl Prepared {
                         document,
                         &constructed,
                         &fonts,
-                        plan.target,
+                        (plan.target, plan.counting()),
                         wanted(Rewrite::FontMapsAsRead),
                         &mut spare,
                     )
@@ -3066,7 +3154,7 @@ impl Prepared {
         } = SettledRepairs::of(
             &reads,
             (&photographed, &taken_off),
-            as_drawn.as_ref().ok(),
+            (as_drawn.as_ref().ok(), limits.as_ref().ok()),
             edits,
             defined_resources
                 .as_ref()
@@ -3117,11 +3205,8 @@ impl Prepared {
                     document,
                     input,
                     survey,
-                    (
-                        plan.target,
-                        to_unicode.as_ref().ok(),
-                        wanted(Rewrite::FontMapsAsRead),
-                    ),
+                    (plan.target, plan.counting()),
+                    (to_unicode.as_ref().ok(), wanted(Rewrite::FontMapsAsRead)),
                     &mut spare,
                 )
             });
@@ -3227,6 +3312,14 @@ impl Prepared {
                 .and_then(DerivedMaps::history)
                 .map(|entry| (Rewrite::ToUnicode, entry)),
         );
+        named_rewrites.extend(
+            truetype
+                .standard_encodings
+                .as_ref()
+                .ok()
+                .and_then(|encodings| to_unicode::history_of(&encodings.unknown.values()))
+                .map(|entry| (Rewrite::StandardTrueTypeEncoding, entry)),
+        );
         let named_rewrite_history: Vec<String> = named_rewrites
             .iter()
             .map(|(_, entry)| entry.clone())
@@ -3251,6 +3344,31 @@ impl Prepared {
         } = FontRestatements::of(&reads, &substitutes);
         let signatures_history = signatures_history(plan, &signatures);
         let permissions_history = permissions_history(plan, document, &failed);
+        // A font name an embedded program or a removed entry answers is not written by this.
+        let answered_by_the_fonts = substitutes
+            .as_ref()
+            .is_ok_and(|substitutes| substitutes.font_names_restated)
+            || unreferenced
+                .as_ref()
+                .is_some_and(|removal| removal.answers_bound_names);
+        let limits_history = limits
+            .as_ref()
+            .ok()
+            .filter(|_| {
+                !answered_by_the_fonts
+                    || super::limits::ROWS
+                        .iter()
+                        .any(|row| *row != super::limits::BOUND_NAMES && failed.contains(row))
+            })
+            .and_then(|limits| {
+                limits.history(
+                    integer_reals
+                        .as_ref()
+                        .ok()
+                        .and_then(super::integer_reals::Restated::clamped_said),
+                )
+            });
+        let inks_history = inks.as_ref().ok().and_then(super::inks::Inks::history);
         let now = xmp::instant(plan.clock.now());
         let metadata = the_packet(
             plan.target,
@@ -3296,6 +3414,8 @@ impl Prepared {
                 undecodable: undecodable_history.as_deref(),
                 ascii_data: ascii_data_history.as_deref(),
                 damaged_data: damaged_data_history.as_deref(),
+                limits: limits_history.as_deref(),
+                inks: inks_history.as_deref(),
                 header: header_history.as_deref(),
                 parent_tree: parent_tree_history.as_deref(),
                 cmap: cmap_history.as_deref(),
@@ -3408,6 +3528,16 @@ impl Prepared {
             }
             ascii_data => ascii_data,
         };
+        let limits = unless_recorded(
+            limits,
+            recorded_it || limits_history.is_none(),
+            super::limits::NO_PLACE_TO_RECORD,
+        );
+        let inks = unless_recorded(
+            inks,
+            recorded_it || inks_history.is_none(),
+            super::inks::NO_PLACE_TO_RECORD,
+        );
         let base_standard = match base_standard {
             Ok(_) if damaged_data_history.is_some() && !recorded_it => Err(Because::NotBuiltYet(
                 super::base_standard::NO_PLACE_TO_RECORD,
@@ -3580,6 +3710,7 @@ impl Prepared {
             transfers,
             page_resources,
             form_resources,
+            page_colours,
             defined_resources,
             truetype,
             undecodable,
@@ -3589,6 +3720,7 @@ impl Prepared {
             metrics: metrics.as_ref().ok(),
             unshown_programs,
             to_unicode: to_unicode.as_ref().ok(),
+            page_profiles,
         };
         let owed = Owed::of(
             plan,
@@ -3649,6 +3781,9 @@ impl Prepared {
             inline_smoothing,
             inline_filters,
             integer_reals,
+            limits,
+            inks,
+            written_first: provenance.recovered.is_some(),
             type3_glyphs,
             actions,
             forbidden_annotations,
@@ -3955,6 +4090,13 @@ impl Prepared {
             Rewrite::EmbeddedFileRemoved => self.embedded_files.as_ref().err().cloned(),
             Rewrite::HexadecimalDigitCompleted => self.hexadecimal.as_ref().err().cloned(),
             Rewrite::IntegerWrittenAsReal => self.integer_reals.as_ref().err().cloned(),
+            // A name written anew in the objects is written anew in the content that names them.
+            Rewrite::InkRenamed => self.inks.as_ref().err().cloned(),
+            Rewrite::WithinTheLimits => match &self.limits {
+                Err(because) => Some(because.clone()),
+                Ok(limits) if limits.renames() => self.integer_reals.as_ref().err().cloned(),
+                Ok(_) => None,
+            },
             Rewrite::RunWrittenAsDrawn => self
                 .as_drawn
                 .as_ref()
@@ -4081,6 +4223,41 @@ impl Prepared {
         for (id, object) in defaults.into_iter().chain([moved]).flatten().flatten() {
             out.insert(*id, object.clone());
         }
+        // A form's copy for each set of defaults is built where the walk meets it, from the object it is a copy of.
+        if let Some(colours) = &self.owed.page_colours {
+            for id in colours.copies.keys() {
+                out.insert(*id, Object::Null);
+            }
+        }
+        self.add_intent_profiles(out);
+    }
+
+    /// What the output intents name in place of a profile the target does not admit (ADR 10694), and
+    /// the default colour spaces a page's become (ADR 10695).
+    fn add_intent_profiles(&self, out: &mut BTreeMap<ObjectId, Object>) {
+        if let Ok(replaced) = &self.replaced_destination {
+            out.insert(replaced.to, replaced.written.clone());
+        }
+        if let Ok(profiles) = &self.owed.page_profiles {
+            for (id, object) in &profiles.written {
+                out.insert(*id, object.clone());
+            }
+        }
+    }
+
+    /// The streams that hold what an implementation limit moved: the ones bracketing a page restated in
+    /// larger units (`doc/adr/2888`), and the ones holding a long string whole (ADR 10628).
+    fn add_restated_within_bounds(&self, out: &mut BTreeMap<ObjectId, Object>) {
+        if let Ok(boundaries) = &self.boundaries {
+            for (id, object) in &boundaries.restated.written {
+                out.insert(*id, object.clone());
+            }
+        }
+        if let Ok(limits) = &self.limits {
+            for (id, object) in &limits.added {
+                out.insert(*id, object.clone());
+            }
+        }
     }
 
     pub(super) fn added(&self) -> BTreeMap<ObjectId, Object> {
@@ -4096,12 +4273,7 @@ impl Prepared {
             out.insert(metadata.at, object.clone());
         }
         self.add_defaults(&mut out);
-        // The streams bracketing a page restated in larger units (`doc/adr/2888`).
-        if let Ok(boundaries) = &self.boundaries {
-            for (id, object) in &boundaries.restated.written {
-                out.insert(*id, object.clone());
-            }
-        }
+        self.add_restated_within_bounds(&mut out);
         if let Ok(maps) = &self.to_unicode {
             for (id, object) in &maps.written {
                 out.insert(*id, object.clone());
@@ -4219,6 +4391,9 @@ pub(super) struct Owed {
     /// The forms, patterns and appearances given the dictionary of their page, or why none are
     /// (`doc/adr/2500`).
     pub(super) form_resources: Result<ReaderResources, Because>,
+    /// The colours of the forms that state no resources, where the streams were surveyed, and the
+    /// copies of those that pages colour differently (ADR 10509).
+    pub(super) page_colours: Option<PageColours>,
     /// The empty resources that define the names nothing defined, or why none do (`doc/adr/2500`).
     pub(super) defined_resources: Result<ReaderResources, Because>,
     /// The page tree nodes whose `/Count` is restated, or why none are (`doc/adr/2456`).
@@ -4370,6 +4545,7 @@ impl Owed {
             transfers,
             page_resources,
             form_resources,
+            page_colours,
             defined_resources,
             truetype,
             undecodable,
@@ -4379,6 +4555,7 @@ impl Owed {
             metrics,
             unshown_programs,
             to_unicode,
+            page_profiles,
         } = already;
         let TrueTypeRoutes {
             symbolic_encodings,
@@ -4409,6 +4586,7 @@ impl Owed {
             page_resources,
             defined_resources,
             form_resources,
+            page_colours,
             page_counts: asked(wanted(Rewrite::PageCountRestated), || {
                 pdf_transform::page_tree::restated(document).map_err(Because::from)
             }),
@@ -4451,7 +4629,7 @@ impl Owed {
             font_files: asked(wanted(Rewrite::FontProgramRefiled), || {
                 let mut refiled = super::font_files::refiled(document, truetype_input, spare)?;
                 refiled.keep_the_characters(
-                    (document, plan.target),
+                    (document, plan.target, plan.counting()),
                     survey,
                     (to_unicode, wanted(Rewrite::FontMapsAsRead)),
                     spare,
@@ -4517,9 +4695,7 @@ impl Owed {
                     .map_err(|_| Because::NotBuiltYet(NO_CATALOG))?;
                 sites::shared_destination_profile(document, &catalog)
             }),
-            page_profiles: asked(wanted(Rewrite::PageSharedDestinationProfile), || {
-                sites::page_destination_profiles(document)
-            }),
+            page_profiles,
             colorants: asked(wanted(Rewrite::SpotColorantEntry), || {
                 sites::colorant_entries(document, input, spare)
             }),
@@ -4704,6 +4880,8 @@ pub(super) struct Already<'a> {
     page_resources: Result<PageResources, Because>,
     /// The resources given to the forms that state none, prepared before the fonts they define.
     form_resources: Result<ReaderResources, Because>,
+    /// The colours of those forms, prepared after what they are given.
+    page_colours: Option<PageColours>,
     /// The names defined as empty resources, prepared before the fonts they define.
     defined_resources: Result<ReaderResources, Because>,
     /// The four TrueType preparations, made before the packet because the restated `cmap` is
@@ -4726,6 +4904,9 @@ pub(super) struct Already<'a> {
     unshown_programs: super::unshown_programs::Unshown,
     /// The maps the rows about `/ToUnicode` write, where they write any.
     to_unicode: Option<&'a DerivedMaps>,
+    /// The pages' own destination profiles, prepared before the packet that records one replaced
+    /// (ADR 10510).
+    page_profiles: Result<PageProfiles, Because>,
 }
 
 /// The preparations that put a rendered TrueType font's codes on §9.6.5.4's route.
@@ -4748,7 +4929,9 @@ struct TrueTypeRoutes {
 ///
 /// Every one of them needs `pdf_archive::survey::Survey`, which walks each page's content
 /// streams — so the walk is made once where any of them is wanted and not at all where none is.
-const SURVEYED: [Rewrite; 18] = [
+const SURVEYED: [Rewrite; 20] = [
+    Rewrite::PageSharedDestinationProfile,
+    Rewrite::WithinTheLimits,
     Rewrite::DestinationProfileReplaced,
     Rewrite::IntegerWrittenAsReal,
     Rewrite::InlineInterpolationOff,

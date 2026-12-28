@@ -169,6 +169,8 @@ pub mod ffi {
         /// pixels arrive in, because `pdf_model::thumbnail` decodes a `/Thumb` into the raster
         /// every other image in this tree becomes.
         pixels: Vec<u8>,
+        /// The viewer has not said yet whether there is a picture, so the answer is not one to keep.
+        waiting: bool,
     }
 
     /// Where the pixels the viewer is holding belong, and how big they are.
@@ -576,7 +578,7 @@ pub mod ffi {
         /// this reader has said to ask before it goes ahead.
         ///
         /// The same shape as `password` one line up, and the same reason: a dialogue is a Qt
-        /// object and Rust does not call one. What it holds is `question_prompt`'s two sentences,
+        /// object and Rust does not call one. What it holds is `question_prompt` and `question_choice`,
         /// and what comes back is `answer_question` (ADR 1145).
         question: bool,
         /// A document's script asks the person something — `app.alert` or `app.response` — and
@@ -784,11 +786,13 @@ pub mod ffi {
     #[derive(Debug, Clone)]
     struct QtPrintHold {
         /// 0: draw the job. 1: put the question below, and draw on its first button. 2: draw
-        /// nothing; the window has said why, and the job's last word says it again.
+        /// nothing; the window has said why, and the job's last word says it again. 3: the pages are
+        /// still being read and `reasons` says so; ask again while the loop turns.
         verdict: u8,
         /// The question's window title.
         title: String,
-        /// What the job would leave out, each mark with its page and object number.
+        /// What the job would leave out, by kind and then each mark with its page and object number,
+        /// for a dialogue that scrolls it.
         reasons: String,
         /// What the reader set, and what the two answers do — `go_ahead` and `do_not`, the
         /// buttons every question here has.
@@ -928,6 +932,8 @@ pub mod ffi {
         /// §12.5.6.4: a note's text was typed into in its popup window — the note a `QtPopup`
         /// named, and the whole of what it says now (ADR 1726).
         fn set_note(self: &mut Host, number: u32, generation: u16, text: &str);
+        /// Whether something typed into this note is not in its window's text yet.
+        fn note_waits(self: &Host, number: u32, generation: u16) -> bool;
         /// Whether the note whose editor is up is still one of the file that is shown; where it is not,
         /// the editor is taken down (ADR 10348).
         fn note_stands(self: &Host, number: u32, generation: u16) -> bool;
@@ -991,13 +997,14 @@ pub mod ffi {
         /// `viewer_host::password`'s so that three hosts ask the same question, and only Rust has
         /// them. Asked once, when `QtUpdate::password` says so.
         fn password_prompt(self: &Host) -> String;
-        /// `CLAUDE.md`'s *ask* level: what to put in front of the person, in one string of two
-        /// paragraphs.
+        /// `CLAUDE.md`'s *ask* level: what the document wants, which may be long and scrolls.
         ///
         /// A function rather than a string built in C++ for `password_prompt`'s reason: the words
         /// are `viewer_host::restriction`'s so that three windows put one question, and only Rust
         /// has them. Asked once, when `QtUpdate::question` says so.
         fn question_prompt(self: &Host) -> String;
+        /// What this reader set and what the two answers do, which stand under it.
+        fn question_choice(self: &Host) -> String;
         /// What that dialogue's window is called: `viewer_host::Subject`'s title for what the
         /// question is about, so that a form's question is not titled as a restriction.
         fn question_title(self: &Host) -> String;
@@ -1125,6 +1132,8 @@ pub mod ffi {
         /// ADR 4337 point 5 over the `pages` the job prints (zero-based, in any order): the losses counted and the
         /// reader's `--print-losses=` applied, before a page is drawn (ADR 4797).
         fn print_hold(self: &mut Host, pages: Vec<usize>) -> QtPrintHold;
+        /// Ends a job `print_hold` still answers 3 for, on the reader's cancel.
+        fn print_stop_uncounted(self: &mut Host);
         /// The person's answer to [`QtPrintHold`]'s question: `false` makes the job's last word
         /// the marks it would have left out.
         fn print_answered(self: &mut Host, proceed: bool);

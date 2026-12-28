@@ -118,7 +118,12 @@ impl Pages<'_> {
                 );
             }
         }
-        self.fonts_without_characters(out)?;
+        fonts_of_codes(
+            out,
+            "Fonts they are shown in",
+            self.pages.iter().flat_map(|page| &page.unnamed_in),
+        )?;
+        self.write_counted_on(out)?;
         let unread = self.pages.iter().filter(|page| page.text_unread).count();
         if unread > 0 {
             let _ = writeln!(
@@ -168,18 +173,23 @@ impl Pages<'_> {
         self.write_groups(out)
     }
 
-    /// The fonts the codes without a character are shown in, each with how many of them.
-    fn fonts_without_characters(&self, out: &mut String) -> Result<(), &'static str> {
-        let mut codes: BTreeMap<&String, usize> = BTreeMap::new();
-        for (font, shown) in self.pages.iter().flat_map(|page| &page.unnamed_in) {
-            let sum = codes.entry(font).or_default();
-            *sum = sum.saturating_add(*shown);
+    /// The characters under the photographs that this viewer counted on to, and their fonts (ADR 10626).
+    fn write_counted_on(&self, out: &mut String) -> Result<(), &'static str> {
+        let counted = self.pages.iter().fold(0_usize, |sum, page| {
+            sum.saturating_add(page.counted_codes())
+        });
+        if counted > 0 {
+            let _ = writeln!(
+                out,
+                "   Characters under the photograph that this viewer counted on to, past the last code \
+                 a range of a ToUnicode map defines: {counted}"
+            );
         }
-        let fonts: Vec<String> = codes
-            .into_iter()
-            .map(|(font, shown)| format!("{font} ({shown})"))
-            .collect();
-        named(out, "Fonts they are shown in", fonts.iter())
+        fonts_of_codes(
+            out,
+            "Fonts of the characters counted on to",
+            self.pages.iter().flat_map(|page| &page.counted_in),
+        )
     }
 
     /// The pages as ranges, each with the resolution its pictures have.
@@ -313,6 +323,10 @@ const fn line(loss: Loss) -> Option<&'static str> {
             "no character was found for some of the codes shown in the font, and its \
              ToUnicode map holds U+FFFD for each of them, which says that the character is unknown"
         }
+        Loss::CountedCharacter => {
+            "some of the codes shown in the font lie past the last one a range of its ToUnicode map \
+             defines, and the character this viewer counted on to is written for each of them"
+        }
         Loss::LayoutFromThisViewer => {
             "the file states no widths for the font, and the widths written are the layout this \
              viewer drew it with"
@@ -329,6 +343,24 @@ const fn line(loss: Loss) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// The fonts `codes` are counted in, under `what`, each with how many of them over every page.
+fn fonts_of_codes<'a>(
+    out: &mut String,
+    what: &str,
+    codes: impl Iterator<Item = &'a (String, usize)>,
+) -> Result<(), &'static str> {
+    let mut sums: BTreeMap<&String, usize> = BTreeMap::new();
+    for (font, shown) in codes {
+        let sum = sums.entry(font).or_default();
+        *sum = sum.saturating_add(*shown);
+    }
+    let fonts: Vec<String> = sums
+        .into_iter()
+        .map(|(font, shown)| format!("{font} ({shown})"))
+        .collect();
+    named(out, what, fonts.iter())
 }
 
 /// Writes the font row's entries after the `listed_before` the statement already holds, numbered

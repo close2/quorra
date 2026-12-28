@@ -26,8 +26,8 @@ mod losses;
 mod sheet_drawing;
 
 pub use losses::{
-    Held, NOT_COUNTED_YET, PRINT_LOSSES, PRINT_LOSSES_TITLE, PrintLosses, counted, hold,
-    hold_counted, print_losses,
+    Held, NOT_COUNTED_YET, PRINT_LOSSES, PRINT_LOSSES_TITLE, PrintLosses, STOPPED_UNCOUNTED,
+    counted, hold, hold_counted, print_losses,
 };
 pub use print_job::job::Loss;
 pub use print_job::reach::{HardMargins, OnTheSheet, Turn, cut_at_the_edges, on_the_sheet};

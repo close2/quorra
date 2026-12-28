@@ -38,11 +38,12 @@ use pdf_syntax::{Document, Version};
 
 use super::decision::{Because, Losses};
 use super::fonts::DirectFonts;
+use super::page_profiles::{Around, PageProfiles};
 use super::prepare::Spare;
 use super::shown_fonts::ShownByObject;
 use super::signatures::Site;
 use super::to_unicode::beside_encoding::{Otherwise, map_beside};
-use super::to_unicode::unknown::UnknownCharacters;
+use super::to_unicode::unknown::{Counting, UnknownCharacters};
 
 /// The objects one rewrite touches.
 ///
@@ -2705,8 +2706,9 @@ pub(super) struct StandardEncodings {
     pub(super) to_unicode: BTreeMap<ObjectId, (ObjectId, Object)>,
     /// The report's line for each of those maps.
     pub(super) said: BTreeMap<ObjectId, String>,
-    /// Per font object, the codes this reader counted on to a character for that the archive reads
-    /// no more: the loss `unknown-character` (ADR 10302).
+    /// Per font object, the codes this reader counted on to a character for whose count is not kept: the
+    /// loss `counted-character` where the map states the character (ADR 10626), and `unknown-character`
+    /// where the archive reads it no more (ADR 10302).
     pub(super) unknown: BTreeMap<ObjectId, UnknownCharacters>,
     /// Those of [`Self::unknown`] that a font without the encoding would lose none of.
     pub(super) lost_to_the_encoding: BTreeSet<ObjectId>,
@@ -2772,12 +2774,14 @@ impl StandardEncodings {
 /// `/ToUnicode` write, where they write any. At part 2 such a map answers for every code shown, so the
 /// encoding names none. At part 4 it leaves codes out, which the encoding would name, so the font has a
 /// map beside it like any other ([`StandardEncodings::hand_over_to`], finding 3344-C01). `as_read` is
-/// whether maps are written as this reader read them.
+/// whether maps are written as this reader read them, and `counting` what becomes of a code this reader
+/// counted on to a character for.
 pub(super) fn standard_truetype_encodings(
     document: &Document,
     input: &pdf_archive::Report,
     survey: &Survey,
-    (target, maps, as_read): (Target, Option<&super::to_unicode::DerivedMaps>, bool),
+    (target, counting): (Target, Counting),
+    (maps, as_read): (Option<&super::to_unicode::DerivedMaps>, bool),
     spare: &mut Spare,
 ) -> Result<StandardEncodings, Because> {
     let (named, elsewhere) = objects_named(
@@ -2823,8 +2827,13 @@ pub(super) fn standard_truetype_encodings(
         };
         if (!rewritten || target.part() == Part::Four)
             && let Some(used) = shown_fonts.font(id)
-            && let Some(map) =
-                map_beside((document, target), dict, (&before, &after), used, otherwise)
+            && let Some(map) = map_beside(
+                (document, target, counting),
+                dict,
+                (&before, &after),
+                used,
+                otherwise,
+            )
         {
             let stream_at = spare
                 .take(document)
@@ -3527,19 +3536,6 @@ fn shared_by(document: &Document, stated: &[Object]) -> Result<Option<ObjectId>,
     Ok(winner.map(|(id, ..)| id))
 }
 
-/// The output intents that pages' own `OutputIntents` arrays point at one shared profile.
-///
-/// ISO 19005-4 section 6.2.3.
-#[derive(Debug, Default)]
-pub(super) struct PageProfiles {
-    /// Each output intent object whose `/DestOutputProfile` is repointed, and the profile object
-    /// it names afterwards, in the source's numbering.
-    pub(super) at: BTreeMap<ObjectId, ObjectId>,
-    /// Each page whose array holds an entry written directly inside it that had to change, and the
-    /// array corrected: such an entry has no object of its own for the new value to go in.
-    pub(super) arrays: BTreeMap<ObjectId, Vec<Object>>,
-}
-
 /// Every page's own `OutputIntents` array, each brought to one shared profile object.
 ///
 /// ISO 19005-4 section 6.2.3 lets a page state an array of its own — a document mixing colour
@@ -3555,11 +3551,20 @@ pub(super) struct PageProfiles {
 /// # Where it stops
 ///
 /// - Entries naming profiles that differ: [`DESTINATION_PROFILES_DIFFER`], as for the catalog.
-/// - A page's PDF/A entry stating no profile stream, or a profile of a class or space the clause
-///   does not admit: the sentences below, because sharing an object answers neither.
+/// - A page's PDF/A entry stating no profile stream: the sentence below, because sharing an object
+///   does not answer it.
 /// - One output intent object two arrays both list, where the two arrays' proofs would point it
 ///   at two different objects: whichever it names afterwards, the other array keeps two.
-pub(super) fn page_destination_profiles(document: &Document) -> Result<PageProfiles, Because> {
+/// - A profile the clause does not admit whose colour family nothing states.
+///
+/// Every other profile the clause does not admit is restated or replaced
+/// ([`super::destination::on_a_page`], [`super::page_profiles`]).
+pub(super) fn page_destination_profiles(
+    document: &Document,
+    survey: Option<&Survey>,
+    around: Around<'_>,
+    spare: &mut Spare,
+) -> Result<PageProfiles, Because> {
     let mut out = PageProfiles::default();
     // Every intent object an array lists that states a profile, and the object it names once
     // that array is shared. The catalog's array is seeded first, by the same proof its own rewrite
@@ -3596,10 +3601,22 @@ pub(super) fn page_destination_profiles(document: &Document) -> Result<PageProfi
             settle(&stated, profile)?;
         }
     }
-    for page in Pages::new(document).every().into_iter().flatten() {
+    let pages = Pages::new(document).every();
+    for (index, page) in pages.iter().enumerate() {
+        let Some(page) = page else { continue };
         let stated = super::prepare::output_intent_entries(document, &page.dict);
+        let mut naming = 0_usize;
         for entry in &stated {
-            admitted_on_a_page(document, entry)?;
+            let valid = states_a_pdfa_profile(document, entry)? || stated.len() > 1;
+            let Some(id) = destination_profile(document, entry)? else {
+                continue;
+            };
+            naming = naming.saturating_add(1);
+            out.answer(document, id, valid, index)?;
+        }
+        // One entry has nothing to share its profile with.
+        if naming < 2 {
+            continue;
         }
         let Some(profile) = shared_by(document, &stated)? else {
             continue;
@@ -3635,34 +3652,26 @@ pub(super) fn page_destination_profiles(document: &Document) -> Result<PageProfi
             out.arrays.insert(page, entries);
         }
     }
+    out.replace(document, &pages, survey, around, spare)?;
     Ok(out)
 }
 
-/// Refuses an entry of a page's array that sharing a profile object would not bring to the
-/// clause: a PDF/A entry with no profile stream, or a profile of a class or space not admitted.
-fn admitted_on_a_page(document: &Document, entry: &Object) -> Result<(), Because> {
+/// Whether an entry of a page's array is a PDF/A output intent, which states a profile.
+///
+/// # Errors
+///
+/// It is one and states no profile stream.
+fn states_a_pdfa_profile(document: &Document, entry: &Object) -> Result<bool, Because> {
     let Some(intent) = document.resolve(entry).as_dict().cloned() else {
-        return Ok(());
+        return Ok(false);
     };
-    let pdfa = matches!(document.get_key(&intent, "S"), Object::Name(name) if name.as_bytes() == b"GTS_PDFA1");
-    let Object::Stream(stream) = document.get_key(&intent, "DestOutputProfile") else {
-        return if pdfa {
-            Err(Because::NotBuiltYet(PAGE_INTENT_STATES_NO_PROFILE))
-        } else {
-            Ok(())
-        };
-    };
-    let data = document
-        .decoded_stream_data(&stream)
-        .ok_or(Because::NotBuiltYet(DESTINATION_PROFILE_NOT_DECODED))?;
-    let admitted = pdf_model::icc::Identification::read(&data).is_some_and(|stated| {
-        matches!(&stated.class, b"prtr" | b"mntr")
-            && matches!(&stated.space, b"GRAY" | b"RGB " | b"CMYK")
-    });
-    if admitted {
-        Ok(())
-    } else {
-        Err(Because::NotBuiltYet(PAGE_PROFILE_NOT_ADMITTED))
+    if !matches!(document.get_key(&intent, "S"), Object::Name(name) if name.as_bytes() == b"GTS_PDFA1")
+    {
+        return Ok(false);
+    }
+    match document.get_key(&intent, "DestOutputProfile") {
+        Object::Stream(_) => Ok(true),
+        _ => Err(Because::NotBuiltYet(PAGE_INTENT_STATES_NO_PROFILE)),
     }
 }
 
@@ -3673,13 +3682,6 @@ const PAGE_INTENT_STATES_NO_PROFILE: &str = "a page of this file states a PDF/A 
      conversion's own entry would name; a page's intent is the facility the clause offers for \
      pages whose colour destination differs from the document's, so no profile in hand is known \
      to be the one that page meant";
-
-/// Why a page's destination profile of a class or space the clause does not admit is kept.
-const PAGE_PROFILE_NOT_ADMITTED: &str = "a page of this file states an output intent whose \
-     destination profile is not an output or monitor profile in grey, RGB or CMYK, which ISO \
-     19005-4 section 6.2.3 requires of every OutputIntents array, the page's as well as the \
-     document's. Pointing the page's entries at one object answers the array's other rule and \
-     not this one, and replacing the profile changes what every device colour on that page means";
 
 /// Why an output intent object two arrays list is not repointed.
 const PAGE_INTENT_LISTED_TWICE: &str = "one output intent object is listed by two OutputIntents \
@@ -3725,13 +3727,6 @@ fn profile_shape(dict: &Dictionary) -> Dictionary {
     }
     out
 }
-
-/// Why a colourant this file does define twice, differently, is not copied.
-const COLOURANT_DEFINED_TWICE: &str = "this file states more than one Separation array for a \
-     colourant whose Colorants entry is missing, and the arrays are not the same objects. ISO \
-     19005 section 6.2.4.4 requires every Separation of one name to agree, so the file is already \
-     failing that rule and there is no producer's definition for this rewrite to copy — choosing \
-     between them is the question doc/pdf-a-mitigations.md section 4.2 puts to an operator";
 
 /// Why the `DeviceN` space a finding names cannot be reached.
 const COLORANTS_NOT_REACHABLE: &str = "a DeviceN colour space whose Colorants dictionary is \
@@ -3790,10 +3785,8 @@ pub(super) fn colorant_entries(
                 return Err(Because::NotBuiltYet(COLORANTS_NOT_REACHABLE));
             };
             let colourant = colourant.clone().into_bytes();
-            let array = if let Some(stated) = separations.stated.get(&colourant) {
+            let array = if let Some(stated) = separations.get(&colourant) {
                 stated.clone()
-            } else if separations.clashed.contains(&colourant) {
-                return Err(Because::NotBuiltYet(COLOURANT_DEFINED_TWICE));
             } else {
                 derived
                     .separation(document, &document.get(id), &colourant, spare)
@@ -3870,48 +3863,21 @@ fn pages_inheriting(
     out
 }
 
-/// Every `Separation` colour space array the file's cross-referenced objects state, by colourant.
+/// The first `Separation` colour space array the file's cross-referenced objects state for each
+/// colourant.
 ///
-/// §8.6.6.4 shapes the array — the family name, the colourant name, the alternate space and the
-/// tint transform — and ISO 19005 section 6.2.4.4 is what makes one per name the only answer:
-/// a colourant two arrays define differently is a colourant this file has already failed on, and
-/// [`COLOURANT_DEFINED_TWICE`] is what that is.
-fn separation_arrays(document: &Document) -> Separations {
+/// §8.6.6.4 shapes the array. Where a file defines one colourant two ways the first is the one that
+/// keeps the name (`super::inks`), or the operator's `winner` is written over whichever is copied, so
+/// the first is the definition a space without an entry is given.
+fn separation_arrays(document: &Document) -> BTreeMap<Vec<u8>, Object> {
     let mut out: BTreeMap<Vec<u8>, Object> = BTreeMap::new();
-    let mut clashed: BTreeSet<Vec<u8>> = BTreeSet::new();
     for number in document.xref().object_numbers() {
         let object = document.get(document.defined_id(number));
-        descend_for_separations(
-            document,
-            &object,
-            0,
-            &mut |name, array| match out.get(&name) {
-                Some(held) if held == &array => {}
-                Some(_) => {
-                    clashed.insert(name);
-                }
-                None => {
-                    out.insert(name, array);
-                }
-            },
-        );
+        descend_for_separations(document, &object, 0, &mut |name, array| {
+            out.entry(name).or_insert(array);
+        });
     }
-    for name in &clashed {
-        out.remove(name);
-    }
-    Separations {
-        stated: out,
-        clashed,
-    }
-}
-
-/// What [`separation_arrays`] found: the colourants this file defines once, and those it defines
-/// more than one way.
-struct Separations {
-    /// The one `Separation` array the file states for each colourant it agrees with itself about.
-    stated: BTreeMap<Vec<u8>, Object>,
-    /// The colourants the file defines two ways, which are already failing section 6.2.4.4.
-    clashed: BTreeSet<Vec<u8>>,
+    out
 }
 
 /// One object's contribution to [`separation_arrays`].
@@ -3949,7 +3915,7 @@ fn descend_for_separations(
 }
 
 /// The colourant a §8.6.6.4 `Separation` array names, where the array is one.
-fn separation_colourant(document: &Document, items: &[Object]) -> Option<Vec<u8>> {
+pub(super) fn separation_colourant(document: &Document, items: &[Object]) -> Option<Vec<u8>> {
     if items.len() < 4 {
         return None;
     }
@@ -4101,8 +4067,9 @@ fn place_in_devicen(
         .map(|stated| document.resolve(stated))
     {
         Some(Object::Dictionary(stated)) => stated,
+        // An entry naming no object states nothing (ISO 32000-2 §7.3.10).
+        None | Some(Object::Null) => Dictionary::new(),
         Some(_) => return false,
-        None => Dictionary::new(),
     };
     for (name, array) in wanted {
         colorants.insert(Name::new(name.clone()), array.clone());

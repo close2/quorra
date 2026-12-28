@@ -269,18 +269,3 @@ fn a_cmap_stating_two_write_modes_is_refused_naming_the_operators_answer() {
     );
     assert!(!sentence.contains("no interface"), "{sentence}");
 }
-
-#[test]
-fn a_colourant_defined_twice_is_refused_naming_the_operators_answer() {
-    let row = "graphics/separations-of-one-name-agree";
-    let (report, output) = to_part_four(&a_colourant_defined_twice(1));
-    assert!(output.is_none(), "nothing answered the site");
-    let Decision::Refused(Because::NotBuiltYet(sentence)) = decision(&report, row) else {
-        panic!("{:?}", decision(&report, row));
-    };
-    assert!(
-        sentence.contains("winner = \"first\" or \"most-used\""),
-        "the refusal names the answer a configuration gives: {sentence}"
-    );
-    assert!(!sentence.contains("both owed"), "{sentence}");
-}

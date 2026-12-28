@@ -22,10 +22,10 @@ use std::sync::{Arc, Mutex};
 
 mod support;
 
-use pdf_projfs::Projected;
+use pdf_projfs::{Placeholders, Projected};
 use pdf_vfs::worker::InProcessWorkers;
 use pdf_vfs::{Config, MemoryBacking, Vfs};
-use windows_projection::{Listing, Operation, Provider, Refusal, Unwritten};
+use windows_projection::{Listing, Operation, ProjectionError, Provider, Refusal, Unwritten};
 
 /// Everything the face logged.
 type Journal = Arc<Mutex<Vec<String>>>;
@@ -470,5 +470,283 @@ fn a_write_into_an_embedded_file_is_refused_by_name() {
             .any(|line| line.starts_with("/attachments/note.txt: write refused")),
         "{:?}",
         journal.lock().expect("journal")
+    );
+}
+
+/// A program that writes a file in two opens has both its writes taken: the page the first close
+/// replaced holds what the second one wrote, in the same place and once (review 3208's B11).
+#[test]
+fn a_second_write_of_a_replaced_page_is_the_page() {
+    let (face, journal) = projected();
+    face.list("pages", Listing::Whole).expect("the pages");
+    let fifth = read(&face, "pages\\0005.pdf");
+    let sixth = read(&face, "pages\\0006.pdf");
+    let first = Copied::new("twice-first", &sixth);
+    assert_eq!(overwrite(&face, "pages\\0002.pdf", &first), Ok(()));
+    let second = Copied::new("twice-second", &fifth);
+    assert_eq!(face.written("PAGES\\0002.PDF", &second.0), Ok(()));
+    assert_eq!(
+        words(&face),
+        ["one", "five", "three", "four", "five", "six"]
+    );
+    only_deletions_warned(&journal);
+}
+
+/// The same for a new name: the page the first close appended, and the file the first close
+/// embedded, hold the second write, whatever a listing between the two renumbered.
+#[test]
+fn a_second_write_of_a_new_name_replaces_what_the_first_filed() {
+    let (face, _) = projected();
+    face.list("pages", Listing::Whole).expect("the pages");
+    let fifth = read(&face, "pages\\0005.pdf");
+    assert_eq!(face.allow("pages\\0002.pdf", Operation::Delete), Ok(()));
+    let first = Copied::new("new-first", &fifth);
+    assert_eq!(copy(&face, "pages\\0007.pdf", &first), Ok(()));
+    assert_eq!(
+        words(&face),
+        ["one", "three", "four", "five", "six", "five"]
+    );
+    let third = read(&face, "pages\\0002.pdf");
+    let second = Copied::new("new-second", &third);
+    assert_eq!(face.written("pages\\0007.pdf", &second.0), Ok(()));
+    assert_eq!(
+        words(&face),
+        ["one", "three", "four", "five", "six", "three"]
+    );
+
+    let half = Copied::new("half", b"half");
+    assert_eq!(copy(&face, "attachments\\note.txt", &half), Ok(()));
+    let whole = Copied::new("whole", b"half and half");
+    assert_eq!(face.written("attachments\\note.txt", &whole.0), Ok(()));
+    assert_eq!(read(&face, "attachments\\note.txt"), b"half and half");
+    assert_eq!(
+        face.list("attachments", Listing::Whole).expect("one").len(),
+        1
+    );
+}
+
+/// A second write the document cannot take is said, and the file does not stay in the page's
+/// place: here one that is no document, over a page the first write did replace.
+#[test]
+fn a_second_write_the_core_refuses_is_said() {
+    let (face, journal) = projected();
+    face.list("pages", Listing::Whole).expect("the pages");
+    let sixth = read(&face, "pages\\0006.pdf");
+    let first = Copied::new("said-first", &sixth);
+    assert_eq!(overwrite(&face, "pages\\0002.pdf", &first), Ok(()));
+    let second = Copied::new("said-second", b"plain text, not a PDF\n");
+    assert!(matches!(
+        face.written("pages\\0002.pdf", &second.0),
+        Err(Unwritten::Discarded(_))
+    ));
+    assert_eq!(words(&face), ["one", "six", "three", "four", "five", "six"]);
+    assert!(said(&journal, "/pages/0002.pdf: ", "earlier write"));
+}
+
+/// A close of a file nobody here ever saw opened is said too: the bytes went nowhere, and the
+/// person is owed that sentence rather than an `Ok` (review 3208's B11).
+#[test]
+fn a_write_of_a_name_nobody_asked_about_is_said() {
+    let (face, journal) = projected();
+    let bytes = Copied::new("unasked", b"bytes");
+    assert!(face.written("pages\\0003.pdf", &bytes.0).is_err());
+    assert!(said(
+        &journal,
+        "/pages/0003.pdf: ",
+        "not written into the document"
+    ));
+}
+
+/// Whether one line of the journal starts with `start` and holds `words`.
+fn said(journal: &Journal, start: &str, words: &str) -> bool {
+    let journal = journal.lock().expect("journal");
+    let found = journal
+        .iter()
+        .any(|line| line.starts_with(start) && line.contains(words));
+    if !found {
+        println!("{journal:?}");
+    }
+    found
+}
+
+/// A Windows that will not let go of the names it is given until it is told to, and that notes
+/// what it was asked.
+#[derive(Default)]
+struct Windows {
+    held: Mutex<Vec<String>>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Windows {
+    fn hold(&self, names: &[&str]) {
+        *self.held.lock().expect("held") = names.iter().map(|name| (*name).to_owned()).collect();
+    }
+
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.asked.lock().expect("asked"))
+    }
+
+    fn answer(&self, call: &'static str, path: &str) -> Result<(), ProjectionError> {
+        self.asked
+            .lock()
+            .expect("asked")
+            .push(format!("{call} {path}"));
+        if self
+            .held
+            .lock()
+            .expect("held")
+            .iter()
+            .any(|held| held == path)
+        {
+            return Err(ProjectionError::Call {
+                call: "PrjDeleteFile",
+                code: 0x8007_0020,
+                message: String::from("another program is using this file"),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl Placeholders for Windows {
+    fn forget(&self, path: &str) -> Result<(), ProjectionError> {
+        self.answer("forget", path)
+    }
+
+    fn discard(&self, path: &str) -> Result<(), ProjectionError> {
+        self.answer("discard", path)
+    }
+}
+
+/// A name Windows would not forget is said once, asked for again by every look, and asked for no
+/// more once it is gone; a look that finds the document as it was asks nothing (review 3208's
+/// B12).
+#[test]
+fn a_name_windows_keeps_is_asked_for_until_it_goes() {
+    let (face, journal) = projected();
+    let windows = Windows::default();
+    face.list("pages", Listing::Whole).expect("the pages");
+    face.catch_up(&windows);
+    assert_eq!(windows.asked(), Vec::<String>::new());
+
+    let sixth = read(&face, "pages\\0006.pdf");
+    let copied = Copied::new("kept-name", &sixth);
+    assert_eq!(overwrite(&face, "pages\\0002.pdf", &copied), Ok(()));
+    windows.hold(&["pages\\0003.pdf"]);
+    face.catch_up(&windows);
+    let asked = windows.asked();
+    assert!(
+        asked.contains(&String::from("discard pages\\0002.pdf")),
+        "{asked:?}"
+    );
+    assert!(
+        asked.contains(&String::from("forget pages\\0003.pdf")),
+        "{asked:?}"
+    );
+    assert!(
+        asked.contains(&String::from("forget pages\\0004.pdf")),
+        "{asked:?}"
+    );
+    assert!(said(&journal, "/pages/0003.pdf: ", "would not let it go"));
+
+    let lines = journal.lock().expect("journal").len();
+    face.catch_up(&windows);
+    assert_eq!(windows.asked(), ["forget pages\\0003.pdf"]);
+    assert_eq!(journal.lock().expect("journal").len(), lines, "said once");
+    windows.hold(&[]);
+    face.catch_up(&windows);
+    assert_eq!(windows.asked(), ["forget pages\\0003.pdf"]);
+    face.catch_up(&windows);
+    assert_eq!(windows.asked(), Vec::<String>::new());
+}
+
+/// A written file Windows would not discard is asked for again too, and stays a file whose next
+/// close is a second write.
+#[test]
+fn a_written_file_windows_keeps_is_still_written_through() {
+    let (face, journal) = projected();
+    let windows = Windows::default();
+    face.list("pages", Listing::Whole).expect("the pages");
+    let sixth = read(&face, "pages\\0006.pdf");
+    let fifth = read(&face, "pages\\0005.pdf");
+    let first = Copied::new("kept-first", &sixth);
+    assert_eq!(overwrite(&face, "pages\\0002.pdf", &first), Ok(()));
+    windows.hold(&["pages\\0002.pdf"]);
+    face.catch_up(&windows);
+    assert!(said(&journal, "/pages/0002.pdf: ", "would not let it go"));
+    let second = Copied::new("kept-second", &fifth);
+    assert_eq!(face.written("pages\\0002.pdf", &second.0), Ok(()));
+    assert_eq!(
+        words(&face),
+        ["one", "five", "three", "four", "five", "six"]
+    );
+    windows.hold(&[]);
+    windows.asked();
+    face.catch_up(&windows);
+    assert!(
+        windows
+            .asked()
+            .contains(&String::from("discard pages\\0002.pdf"))
+    );
+    face.catch_up(&windows);
+    assert_eq!(windows.asked(), Vec::<String>::new());
+}
+
+/// A file made again under a name whose earlier file was deleted is the person's until its own
+/// close: a look in between does not discard it in the deleted one's place.
+#[test]
+fn a_file_made_again_is_not_discarded_for_the_one_before_it() {
+    let (face, _) = projected();
+    let windows = Windows::default();
+    let first = Copied::new("again-first", b"first");
+    assert_eq!(copy(&face, "attachments\\note.txt", &first), Ok(()));
+    assert_eq!(
+        face.allow("attachments\\note.txt", Operation::Delete),
+        Ok(())
+    );
+    assert_eq!(
+        face.allow("attachments\\note.txt", Operation::Create),
+        Ok(())
+    );
+    face.catch_up(&windows);
+    let asked = windows.asked();
+    assert!(
+        !asked.iter().any(|call| call.starts_with("discard")),
+        "{asked:?}"
+    );
+    let second = Copied::new("again-second", b"second");
+    assert_eq!(face.written("attachments\\note.txt", &second.0), Ok(()));
+    assert_eq!(read(&face, "attachments\\note.txt"), b"second");
+}
+
+/// Two programs that close one file at once are answered one after the other: the document holds
+/// one of the two writes whole, and the name once.
+#[test]
+fn two_closes_of_one_new_name_file_it_once() {
+    let (face, _) = projected();
+    let (left, right) = (
+        Copied::new("both-left", b"the left one"),
+        Copied::new("both-right", b"the right one"),
+    );
+    assert_eq!(
+        face.allow("attachments\\both.txt", Operation::Create),
+        Ok(())
+    );
+    std::thread::scope(|scope| {
+        for file in [&left, &right] {
+            let face = &face;
+            scope.spawn(move || {
+                assert_eq!(face.written("attachments\\both.txt", &file.0), Ok(()));
+            });
+        }
+    });
+    let held = read(&face, "attachments\\both.txt");
+    assert!(
+        held == b"the left one" || held == b"the right one",
+        "{held:?}"
+    );
+    assert_eq!(
+        face.list("attachments", Listing::Whole).expect("one").len(),
+        1
     );
 }

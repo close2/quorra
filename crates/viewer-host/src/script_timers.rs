@@ -28,6 +28,7 @@
 
 use std::time::{Duration, Instant};
 
+use pdf_model::quoting::quoted;
 use pdf_model::view::Sound;
 use viewer_core::{Answer, Query};
 
@@ -45,9 +46,11 @@ impl Ticker {
     /// no open document holds a timer, which is a window that arms nothing.
     ///
     /// Starts counting the first time a timer is held, so the time a timer waits is measured from
-    /// the command that set it. **Where the viewer has not answered yet** the window arms nothing and
-    /// the count goes on: the answer's arrival is the next asking, and what passed meanwhile is the
-    /// timer's (ADR 10459).
+    /// the command that set it. **Where the viewer has not answered yet** the window arms nothing, and a
+    /// count that was running goes on, so the timer it is for loses nothing by the silence; the answer's
+    /// arrival is the next asking (ADR 10459). A silence does move two others: a window's first timer
+    /// is counted from the answer and so fires late by the silence, and one set in the place of another
+    /// meanwhile is charged from where the other's count stood, and fires that much early.
     pub fn wake(&mut self, viewer: &dyn Answering, now: Instant) -> Option<Duration> {
         let due = match viewer.ask(Query::TimerDue) {
             Ok(Answer::TimerDue(Some(due))) => due,
@@ -97,8 +100,9 @@ impl Ticker {
 #[must_use]
 pub fn played(document: &str, sound: Sound, toolkit: &str) -> String {
     format!(
-        "a script in {document} asked for the {} sound; {toolkit} played its system sound \
+        "a script in {} asked for the {} sound; {toolkit} played its system sound \
          (ADR 1702)",
+        quoted(document),
         sound.name()
     )
 }
@@ -108,7 +112,8 @@ pub fn played(document: &str, sound: Sound, toolkit: &str) -> String {
 #[must_use]
 pub fn unplayed(document: &str, sound: Sound, why: &str) -> String {
     format!(
-        "a script in {document} asked for the {} sound, and none was played: {why} (ADR 1702)",
+        "a script in {} asked for the {} sound, and none was played: {why} (ADR 1702)",
+        quoted(document),
         sound.name()
     )
 }
@@ -132,7 +137,10 @@ pub fn console(document: &str, request: pdf_model::view::ConsoleRequest) -> Stri
         ),
         ConsoleCommand::Clear => ("cleared", "the lines this window's log has said stay said"),
     };
-    format!("a script in {document} asked for the console to be {asked}: {done} (ADR 1771)")
+    format!(
+        "a script in {} asked for the console to be {asked}: {done} (ADR 1771)",
+        quoted(document)
+    )
 }
 
 #[cfg(test)]

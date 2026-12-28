@@ -1,0 +1,123 @@
+[
+ {
+  "id": "3428-C01",
+  "kind": "content kept behind a cut form, unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"they shall remove all traces of the specified content\"); §8.10.4 (\"Those PDF processors that do implement reference XObjects shall use the proxy in place of the imported content if the latter is unavailable\")",
+  "summary": "A reference XObject is a form whose stream is a stand-in for a page of another PDF file, which may be in this file \"as an embedded file stream\". The removal cuts the stand-in and `build_form` copies every entry of the form that is not in `STALE_FORM_ENTRIES`: /PieceInfo, /LastModified, /Metadata and /AF. /Ref is not in the list. So the written form still names the target page, the embedded file is carried with it, and a reader that imports the page draws the covered content again over the cut. This project's own reader does so when it is given the target file (ADR 1101). No line says any of it: `marked` knows the form as cut and in place, and the search for words reads the embedded file's bytes, in which the page is compressed. A form whose stand-in draws nothing under the region is not cut at all, though the page it stands for may be drawn there. A form's /OPI (Table 93), which names the original file of a proxy, stays as well; an image's is dropped for that reason (ADR 3948).",
+  "code": "crates/pdf-transform/src/redact.rs:333-349 (the STALE lists), 6395-6445 (`build_form`); crates/pdf-transform/src/redact/frames.rs:120-245 (`run_form`)",
+  "source": "Tried to refute by a refusal: no file of the redaction mentions /Ref; the page is interpreted without target files, so the importer is silent. By the clause: Table 93 makes the entry valid on any form. The case is rare in ordinary files and at home in print production. It is older than this patch.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: a form `/Ref << /F 9 0 R /Page 0 /ID [(a) (b)] >>` with content `20 20 40.125 9 re f` under the region, object 9 a file specification whose /EF is an uncompressed stream that holds SECRET; the output holds neither /Ref nor SECRET, and the report says that the entry went. A second row: the same stream named by /EmbeddedFiles too, where it stays and a line names it. A third: a stand-in with empty content whose /BBox meets the region.",
+  "fix_group": "G1 what else in the file holds it: crates/pdf-transform/src/redact.rs (the STALE lists, removed_annotations, look_outside), crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10637"
+ },
+ {
+  "id": "3428-C02",
+  "kind": "words kept in an edited stream, unsaid (3420-N02, judged)",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"remove all traces of the specified content\"); §7.8.2 (\"operands shall not be left over when an operator finishes execution\"); ADR 10538 (\"There is silence only where what was marked is nowhere in the written file\")",
+  "summary": "`(SECRET) (x) Tj` loses x and keeps (SECRET). So do a property list before `DP` or `MP`, a comment, a string before any other operator, and strings after the last operator. `survivors` reads a page's or a form's dictionary where the removal wrote it again, and never the stream it wrote; `is_text_data` leaves out what a path through /Contents or /XObject reaches. So the search that names an outline title with the same word is silent on the very stream that was cut. The round calls it low because such files are rare. I call it medium: the words are the ones the person marked, any tool that lists a stream's strings shows them, and the report's silence reads as a promise. Left-over operands before a stroking colour are even copied, since `record_colour` takes the bytes from the first operand on and a cut stroke is painted with them.",
+  "code": "crates/pdf-transform/src/redact.rs:3300-3385 (`run_stream_operators`), 5015-5042 (`look_outside`); crates/pdf-transform/src/redact/traces.rs:2460-2490 (`is_text_data`), 2574-2670 (`survivors`)",
+  "source": "Tried to refute by the read-back in `verify`: it walks marks and not strings. By §7.2.4, \"PDF writers do not need to preserve comments\": so they may go, and nothing says they did not. Mend: in a stream the removal writes, leave out comments and the operands before an operator beyond those it takes; or at the least look for the removed runs in the strings and comments of each written stream, and name the page.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: one row each for `(SECRET) (x) Tj`, `/Span << /ActualText (SECRET) >> DP`, `% SECRET` on a line of its own, `(SECRET) 0 g` and `(SECRET)` at the end, on a page whose region takes the shown word SECRET and in a form; each is gone, or a line names the page.",
+  "fix_group": "G1 what else in the file holds it: crates/pdf-transform/src/redact.rs (the STALE lists, removed_annotations, look_outside), crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10637"
+ },
+ {
+  "id": "3428-C03",
+  "kind": "content not covered is destroyed, unsaid",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"If a portion of an image is contained in a redaction region, that portion of the image data shall be destroyed\"); CLAUDE.md principle 5: what the annotation did not identify is not its to remove (ADR 1126 section 3)",
+  "summary": "A picture of one white sample drawn over the whole page is a valid way to paint a background; how many files do it was not measured. Before the patch it was cleared where the region held its middle; now any region on the page clears it. Zero is black in DeviceGray and DeviceRGB, so black text on that page can no longer be read anywhere, for one word marked. The count says one picture was cleared, and nothing says that what was lost lies outside the marks. ADR 10634 reads the clause rightly for what is covered: the value of the sample must go from that part. But the clause speaks of \"that portion\" only, and the rest of the cell is not in it. The ADR writes the cost down; the person who redacts does not read ADRs.",
+  "code": "crates/pdf-transform/src/redact.rs:4113-4242 (`clear_region`, `cleared_cells`, `SampleAxes`); crates/pdf-transform/src/redact/images.rs (`clear_image`); crates/pdf-transform/src/redact/inline.rs:91-150",
+  "source": "Tried to refute through a line in the report: `raised_images`, `raw_codestream_images` and `stale_image_entries` speak of other things. The ADR rejects cutting the sample for \"every codec, mask and /Decode that goes with it\". That is more than it needs: when samples are cleared the codec is undone already, a mask is a picture with a grid of its own, and /Decode reads values and not places. Writing each row and column of a coarse picture a whole number of times, where a cleared sample reaches further than a few points out of the region, gives the same picture where /Interpolate is not true, and the budget on samples bounds it. Least mend: a line that names the page and says that a picture lost more than was marked.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: a DeviceGray picture of one sample FF, `200 0 0 200 0 0 cm`, region 10 10 20 20: the place 150 150 of the written page is still white, or the report has a line that says the picture lost what lies outside the region. The smallest input for the line alone is the round's own row picture, region 5 5 95 30.",
+  "fix_group": "G2 samples and what they cost: crates/pdf-transform/src/redact.rs (cleared_cells, takes_any), crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10634"
+ },
+ {
+  "id": "3428-C04",
+  "kind": "a taken annotation's payload kept for another use, unsaid",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"shall also be diligent in their consideration of all content that can exist in a PDF document\"); §13.6.3.3 (\"More than one 3D annotation may be associated with the same 3D artwork\"); ADR 10538",
+  "summary": "The report asks after what a taken annotation carried by a list of five kinds, `PAYLOADS`. The list has no /3D with its /3DD, so where a second 3D annotation shares the artwork the stream stays whole and no line says so. Of a Screen annotation only /A is read, and not /AA, whose rendition actions play a clip as well (Table 190). And all of `carried_payloads`, `lost_files`, `field_values` and `removed_values` are given annotations by their object numbers alone: one written directly in /Annots is taken from the page (`Removed::direct`), but its /FS or /AF, kept by the /EmbeddedFiles name tree, gets no line, and a direct widget's field keeps its /V. For the looks ADR 10635 gave up such lists and asks the writer; the payloads were left behind.",
+  "code": "crates/pdf-transform/src/redact/traces.rs:505-575 (`PAYLOADS`, `carried_payloads`), 625-657, 817-870, 945-990; crates/pdf-transform/src/redact.rs:5134-5139 (`removed_annotations`)",
+  "source": "Tried to refute through `kept::marked`: it follows /AP and /MK only, and a 3D stream is of no kind it knows. Through the search for words: it finds a field's text value where the widget's words were read, but no state of a button, and nothing in a compressed file. An annotation written directly breaks Table 31, which asks for references, but the removal takes such annotations on purpose. `named::taken` gives both kinds already.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: two /3D annotations with one /3DD stream that holds SECRET, one under the region: a line names the stream. A /FileAttachment written directly in /Annots under the region, its file in /EmbeddedFiles too: a line names the file. A Screen annotation with its rendition in /AA /PO.",
+  "fix_group": "G1 what else in the file holds it: crates/pdf-transform/src/redact.rs (the STALE lists, removed_annotations, look_outside), crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10637"
+ },
+ {
+  "id": "3428-C05",
+  "kind": "a search that did not look, unsaid",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23 (\"diligent in their consideration of all content that can exist in a PDF document\"); ADR 3725, which takes that diligence \"as the duty to look\"",
+  "summary": "Every stream outside the page is searched for the removed words as raw bytes. An attached PDF, a word-processor file or an archive is compressed inside, so nothing is ever found in it, and the report is silent, as it is for a file that was read and held nothing. The source document attached to its own PDF, and a portfolio (§12.3.5), are such cases. A stream that does not decode is passed over in the same way. The search already says when it had no words to look for, and when a value lay too deep to be read; it does not say this. Files named by the document's /AF get a line, and those of the /EmbeddedFiles name tree get none.",
+  "code": "crates/pdf-transform/src/redact/traces.rs:2574-2670 (`survivors`: the stream arm), 2403-2425 (`readings`); crates/pdf-transform/src/redact.rs:596-611 (the line for words that read as none)",
+  "source": "Tried to refute through `files_of_the_whole` and `carried_files`: the first reads /AF of the catalog and of document parts, the second what a cut object named. ADR 3725 leaves an embedded file unbound, so keeping it is right; only the silence is the finding. One line for the file with the names of the attachments is enough. Text that reads as text (XML, CSV) was searched and needs none.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: the word SECRET marked, and in /EmbeddedFiles a file `source.docx` whose data begin `PK`: a line names source.docx as not searched. A plain text attachment without the word gives no line. A /JS stream with a /Filter that fails gives one.",
+  "fix_group": "G1 what else in the file holds it: crates/pdf-transform/src/redact.rs (the STALE lists, removed_annotations, look_outside), crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10637"
+ },
+ {
+  "id": "3428-C06",
+  "kind": "data on places under the region, unsaid",
+  "severity": "low",
+  "principle": "§12.10.5 (\"extended data associated with points in the 2D space\"); ISO 32000-2 §12.5.6.23",
+  "summary": "Table 272's point data give values to places. An image that lost samples is written without its /PtData for that reason (2387-Y18). A form (Table 93) and a page's viewport (Table 265) may state the same, and both keep it, with the values of points the region covers. Words in it are found by the search; numbers, such as a height or a depth, are not.",
+  "code": "crates/pdf-transform/src/redact.rs:333-349",
+  "source": "Tried to refute: no code of the redaction reads /VP, and `STALE_FORM_ENTRIES` has four keys.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: a page with /VP [<< /BBox .. /PtData << /Names [/LAT /LON /ALT] /XPTS [[1 2 40.125]] >> >>] and a cut form with the same entry: 40.125 is gone or named.",
+  "fix_group": "G1 what else in the file holds it: crates/pdf-transform/src/redact.rs (the STALE lists, removed_annotations, look_outside), crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10637"
+ },
+ {
+  "id": "3428-C07",
+  "kind": "a search narrower than it says",
+  "severity": "low",
+  "principle": "§12.3.2.4 (\"a destination may be referred to indirectly by means of a name object (PDF 1.1)\"); ADR 3725",
+  "summary": "`strings_hold` reads strings and passes over names, as keys and as values. In the catalog's /Dests every destination's name is a key, and an outline item or a link says it as a name: /John-Smith beside a removed heading John-Smith is not found. The same name in a name tree is a string and is found.",
+  "code": "crates/pdf-transform/src/redact/traces.rs:2429-2450 (`strings_hold`), 2546-2560",
+  "source": "Tried to refute: `removed_values` leaves out a button's state names on purpose, for a reason that does not hold for destinations. Asking every name would report /Type and /Page; asking the keys of /Dests and the values of /Dest and /D is enough.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: `/Dests << /SECRET [3 0 R /Fit] >>` in the catalog and SECRET under the region: the report names the entry.",
+  "fix_group": "G1 what else in the file holds it: crates/pdf-transform/src/redact.rs (the STALE lists, removed_annotations, look_outside), crates/pdf-transform/src/redact/traces.rs, crates/pdf-transform/src/redact/frames.rs, crates/pdf-transform/src/redact/marked.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/3725, doc/adr/10637"
+ },
+ {
+  "id": "3428-C08",
+  "kind": "a line where nothing is wrong",
+  "severity": "low",
+  "principle": "ADR 10538: what is named is \"[a]n object that a region cut\", and \"[t]here is silence only where what was marked is nowhere in the written file\"",
+  "summary": "Since the patch every form a taken annotation's /AP names is asked about, and any that is still written is said to hold \"what was marked\". A producer may give all check boxes one empty stream for the state Off. A region over one row of a form then opens the report with a sentence that is not true, before every line that matters.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:334-364 (`drawing`), 447-454 (`marked`), 1005-1013",
+  "source": "Tried to refute: `drawing` judges a stream by its dictionary, and nobody reads its data. Leave out a stream that decodes whole to no operator at all, which proves nothing about what is seen and so keeps ADR 10538's rule. A shared look with a frame or a tick is rightly named under that rule.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: two check boxes, /AP << /N << /Yes 7 0 R /Off 8 0 R >> >> with 8 an empty form of both and 7 the first one's own, the first box under the region: no line names object 8.",
+  "fix_group": "G3 lines that are true and few: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact.rs (takes_any, C10), crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538, doc/adr/10636"
+ },
+ {
+  "id": "3428-C09",
+  "kind": "a line where nothing is wrong",
+  "severity": "low",
+  "principle": "ADR 10636, \"What it costs\"",
+  "summary": "The line on rectangles counts every picture that lost a sample and every upright clip that a fill covers. Photographs with gaps between them are no grid, so four of them give the line. So do four cells of a table where the producer clips each cell and fills it. Neither is a drawing made of rectangles.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:87-140 (`is_grid`, `rectangles`), 160-179 (`clip_filled`, `picture_cut`)",
+  "source": "The ADR says so of photographs; how often is unmeasured and I could not run it. A bound that costs little: a picture says something by its place only if it says little by its samples, so count only pictures of a few samples (a bar is one). For clips, leave out those that together fill a grid, as is done for pictures; `is_grid` is asked of the places alone.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: four pictures of 8 by 8 samples with gaps, and a table of two by three clipped and filled cells that touch, give no line; the twelve bars still do.",
+  "fix_group": "G3 lines that are true and few: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact.rs (takes_any, C10), crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538, doc/adr/10636"
+ },
+ {
+  "id": "3428-C10",
+  "kind": "cost",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 3 (\"Explicit memory and time budgets\"); principle 2",
+  "summary": "`add` holds each page's version of an object against every version known. Where a form of a table's rules is on every page and each page marks another row, no two are equal, and 10 000 pages make fifty million comparisons, each of which lexes both streams anew. By arithmetic, for a stream of 5 KB, that is of the order of an hour; it was not measured. The pairs are older than the patch, which made each dearer: resources resolved, inline pictures scanned, and `drain` run once for every number of a TJ array. Beside it, `takes_any` goes on over the whole block after the first covered sample; it is asked once when a placement is planned and again in `clear_images`, while the walk is charged one pass.",
+  "code": "crates/pdf-transform/src/redact/kept.rs:548-641 (`compared`, `PartialEq`, `add`); crates/pdf-transform/src/redact.rs:1427, 4136-4170 (`takes_any`, `cleared_cells`); crates/pdf-transform/src/redact/images.rs (`clears_here`)",
+  "source": "Tried to refute: equal bytes are found at once, so a letterhead marked alike on all pages is cheap. The arithmetic of a sample itself is two to four comparisons, and is no concern. Mend: make the compared form once for each version and look it up in a map; copy the kept pieces of an array in one pass; stop at the first covered sample.",
+  "failing_test": "A unit test in redact/kept.rs that counts the calls of `compared` for 200 pages with 200 different cuts of one form: 200 and not 39 800. One in redact.rs that counts the samples `takes_any` tests when the first is covered: 1.",
+  "fix_group": "G3 lines that are true and few: crates/pdf-transform/src/redact/kept.rs, crates/pdf-transform/src/redact.rs (takes_any, C10), crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10538, doc/adr/10636"
+ },
+ {
+  "id": "3428-C11",
+  "kind": "tests that pass without their rule",
+  "severity": "low",
+  "principle": "A test must fail with its rule taken out",
+  "summary": "Read, not run. (a) The rounding of a 1024th: the one region that ends between two samples lies there exactly, so 0 would pass. (b) The singular picture that `candidate_block` now tests whole has no test. (c) A turned or skewed picture is asked only where it is missed; nothing asks which samples of it go. (d) The grid's allowance for smaller tiles at an edge: the strips of the test are all of one size. (e) The row `[1 2] 0 d` of the copies test: the copies differ in their `re f` too, so the base names them as well. No removal writes a number in an array but a TJ's, so no input can test that rule.",
+  "code": "crates/pdf-transform/tests/redaction_says_what_stays.rs:1425-1470, 1481-1515, 1565-1588",
+  "source": "Each was looked for by word in tests/red*.rs. Older tests of turned pictures in tests/redact.rs were searched by word and not read.",
+  "failing_test": "crates/pdf-transform/tests/redaction_says_what_stays.rs: (a) a region that ends 0.0005 past the line; (b) `80 0 0 0 10 20 cm` under the region; (c) eight samples turned by 45 degrees, the region over one corner, with the samples kept written out; (d) seven strips of 10 and one of 4.",
+  "fix_group": "G2 samples and what they cost: crates/pdf-transform/src/redact.rs (cleared_cells, takes_any), crates/pdf-transform/src/redact/images.rs, crates/pdf-transform/src/redact/inline.rs, crates/pdf-transform/tests/redaction_says_what_stays.rs, doc/adr/10634"
+ }
+]

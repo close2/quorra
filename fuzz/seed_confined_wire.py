@@ -51,7 +51,10 @@ OUT = sys.argv[2]
 DOCS = sys.argv[3:]
 
 PROTOCOL = pathlib.Path(__file__).resolve().parent.parent / "crates/viewer-confined/src/protocol.rs"
-SOURCE = PROTOCOL.read_text()
+# The message kinds are stated in the modules under it, one codec per concern (ADR 2256).
+SOURCE = "\n".join(
+    path.read_text() for path in [PROTOCOL, *sorted(PROTOCOL.with_suffix("").glob("*.rs"))]
+)
 
 
 # The greeting's magic, **read out of the Rust rather than written down here.**
@@ -68,7 +71,7 @@ def magic():
     return found.group(1).encode()
 
 
-# Every discriminant one of `protocol.rs`'s two `mod *_kind` blocks states, by its own name.
+# Every discriminant one of the protocol's two `mod *_kind` blocks states, by its own name.
 #
 # Read rather than copied, for `magic`'s reason and with a sharper consequence: a *number* that
 # goes stale here seeds the wrong question, and a *name* that goes missing is caught below.

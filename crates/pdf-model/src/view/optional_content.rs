@@ -72,6 +72,9 @@ impl ViewState {
     /// so a panel that let two members of one collection be on would be showing a state the
     /// configuration says cannot exist.
     ///
+    /// While a `Print` or `Export` event's states stand over the panel's, the switch is made to the
+    /// panel's, which §8.11.4.5 has the groups "revert to" afterwards.
+    ///
     /// `false` for a group the document never declared, one the configuration's `/Intent` does
     /// not cover, and one `/Locked` names — three different reasons a switch does nothing, and
     /// a panel that wants to distinguish them has [`OptionalContent::is_locked`] and
@@ -95,7 +98,13 @@ impl ViewState {
         let Some(content) = self.optional_content.as_mut() else {
             return false;
         };
-        if content.state(group).is_none_or(|was| was == on) {
+        // Asked of the overlay a print stands under and of the states beneath it: a switch the
+        // overlay already agrees with still says what the person sees when it is gone (ADR 10537).
+        if content.state(group).is_none_or(|was| was == on)
+            && content
+                .state_beneath_event(group)
+                .is_none_or(|was| was == on)
+        {
             return false;
         }
         content.apply(&[(group, if on { Change::On } else { Change::Off })], true);

@@ -104,6 +104,8 @@ pub(in super::super) struct Gathered {
     pub(in super::super) map: ToUnicode,
     /// The codes, by length and value, whose counted character it does not give a reader.
     pub(in super::super) lost: BTreeSet<(u8, u32)>,
+    /// The codes, by length and value, whose counted character it states as a mapping of its own.
+    pub(in super::super) counted: BTreeSet<(u8, u32)>,
     /// The codes, by length and value, it says are unknown: U+FFFD.
     pub(in super::super) unknown: BTreeSet<(u8, u32)>,
 }
@@ -113,26 +115,35 @@ pub(in super::super) struct Gathered {
 /// `producer`'s that this reader goes on with ([`counts_for`]). `None` where one codespace cannot hold
 /// the codes.
 ///
-/// A count that cannot be kept is lost, and the caller says so. Where another count would then answer
+/// **A character this reader counted on to is written where `writes` has it** ([`super::unknown::Counting`],
+/// ADR 10626) and the code would otherwise be U+FFFD or lose its count. A count that is kept states
+/// nothing the producer did not, so it comes first.
+///
+/// A count that cannot be kept otherwise is lost, and the caller says so. Where another count would then answer
 /// for its code, or `lost_is_unknown`, the code is U+FFFD: a character the source does not give it is
 /// worse than none (ADR 10302). So is a code the source says nothing of that a count kept for another
 /// reaches (ADR 10391).
 pub(in super::super) fn gathered(
     producer: Option<&ToUnicode>,
     codes: &[(Code, Said)],
-    is_unknown: impl Fn(Code) -> bool,
-    lost_is_unknown: bool,
+    (is_unknown, lost_is_unknown): (impl Fn(Code) -> bool, bool),
+    writes: impl Fn(Code, &str) -> bool,
 ) -> Option<Gathered> {
     let mut lengths = lengths_by_first_byte(codes.iter().map(|(code, _)| *code))?;
-    let mut mapped: BTreeMap<(u8, u32), String> = codes
-        .iter()
-        .filter_map(|(code, said)| {
-            let text = said
-                .stated()
-                .or_else(|| is_unknown(*code).then_some(UNKNOWN))?;
-            Some((key(*code), text.to_owned()))
-        })
-        .collect();
+    let mut counted = BTreeSet::new();
+    let mut mapped: BTreeMap<(u8, u32), String> = BTreeMap::new();
+    for (code, said) in codes {
+        let text = match said {
+            Said::Stated(text) => text,
+            Said::Counted(text) if is_unknown(*code) && writes(*code, text) => {
+                counted.insert(key(*code));
+                text
+            }
+            Said::Counted(_) | Said::Unknown if is_unknown(*code) => UNKNOWN,
+            Said::Counted(_) | Said::Unknown => continue,
+        };
+        mapped.insert(key(*code), text.to_owned());
+    }
     let counts = producer.map_or_else(Vec::new, |producer| {
         let open: Vec<Code> = codes
             .iter()
@@ -156,6 +167,7 @@ pub(in super::super) fn gathered(
     let mut map = read(&program);
     let mut lost = BTreeSet::new();
     let mut unknown = BTreeSet::new();
+    let mut ours: BTreeMap<(u8, u32), String> = BTreeMap::new();
     for (code, said) in codes {
         let text = match said {
             Said::Stated(_) => continue,
@@ -167,6 +179,9 @@ pub(in super::super) fn gathered(
             }
             Said::Counted(text) => text,
         };
+        if counted.contains(&key(*code)) {
+            continue;
+        }
         if mapped.contains_key(&key(*code)) {
             lost.insert(key(*code));
             continue;
@@ -175,13 +190,19 @@ pub(in super::super) fn gathered(
         if now.as_ref() == Some(text) {
             continue;
         }
+        if writes(*code, text) {
+            ours.insert(key(*code), text.clone());
+            continue;
+        }
         lost.insert(key(*code));
         if now.is_some() || lost_is_unknown {
             unknown.insert(key(*code));
         }
     }
-    if !unknown.is_empty() {
+    if !unknown.is_empty() || !ours.is_empty() {
+        counted.extend(ours.keys().copied());
         mapped.extend(unknown.iter().map(|code| (*code, UNKNOWN.to_owned())));
+        mapped.append(&mut ours);
         program = written(&mapped);
         map = read(&program);
     }
@@ -195,6 +216,7 @@ pub(in super::super) fn gathered(
         program,
         map,
         lost,
+        counted,
         unknown,
     })
 }

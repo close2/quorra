@@ -1949,6 +1949,7 @@ dependencies = [
  "thiserror",
  "unicode-normalization",
  "unicode-properties",
+ "xfa-form",
  "xmlparser",
 ]
 
@@ -1991,6 +1992,7 @@ dependencies = [
  "render-cpu",
  "sha2",
  "thiserror",
+ "unicode-normalization",
  "windows-sandbox",
 ]
 
@@ -2008,6 +2010,7 @@ dependencies = [
  "rayon",
  "rustix",
  "thiserror",
+ "windows-sandbox",
 ]
 
 [[package]]

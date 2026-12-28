@@ -2,6 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
+use super::shared::finite;
 use crate::events::Events;
 use crate::kinds::PixelFormat;
 use crate::session;
@@ -150,6 +151,9 @@ pub unsafe extern "C" fn quorra_render_request_window(
     ) else {
         return Status::NullArgument.code();
     };
+    if !finite(&[origin_x, origin_y]) {
+        return Status::OutOfRange64.code();
+    }
     let Some(window) = session::window_for(
         request,
         (origin_x, origin_y),

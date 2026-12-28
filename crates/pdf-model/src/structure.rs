@@ -1378,6 +1378,14 @@ const MAX_TABLE_GRID: usize = 1 << 18;
 /// each of them, and [`CellHeaders::cut`] says where it was not enough (ADR 10037).
 pub const MAX_CELL_HEADERS: usize = 1 << 17;
 
+/// How many bytes of element identifiers one walk's cells keep between them, and one reading of a
+/// `/Headers` array copies.
+///
+/// ISO 32000-2 bounds no string, and many cells may state one array through one reference, so what
+/// they keep is their product. This is five hundred bytes for each of the 8192 elements a page's
+/// structure holds, where an identifier a producer writes is a dozen (ADR 10487).
+pub(crate) const MAX_IDENTIFIERS: usize = 1 << 22;
+
 /// How many cells [`TableStack`] steps over, for each direction, to find where each cell's nearest
 /// header is. A cell whose neighbour is known costs one step, so this is sixteen for each cell
 /// [`MAX_TABLE_GRID`] can hold (ADR 10037).
@@ -1493,7 +1501,9 @@ pub struct TableStack {
     by_id: BTreeMap<Vec<u8>, usize>,
     /// How much of [`MAX_TABLE_GRID`] has been spent.
     entries: usize,
-    /// Whether that bound was reached, which is [`Self::truncated`].
+    /// How much of [`MAX_IDENTIFIERS`] has been spent.
+    identifiers: usize,
+    /// Whether either bound was reached, which is [`Self::truncated`].
     truncated: bool,
 }
 
@@ -1504,7 +1514,8 @@ impl TableStack {
         Self::default()
     }
 
-    /// Whether `MAX_TABLE_GRID` stopped this walk recording cells.
+    /// Whether `MAX_TABLE_GRID` stopped this walk recording cells, or `MAX_IDENTIFIERS` what they
+    /// name.
     ///
     /// `true` means [`Self::headers`] answers for a *part* of the document's tables, which is a
     /// different statement from a document whose cells state no headers. Reported rather than
@@ -1644,9 +1655,16 @@ impl TableStack {
                 column.push((rows.0, rows.1, cell));
             }
         }
-        if let Some(id) = facts.id {
+        let id = facts.id.filter(|id| self.keeps(id.len()));
+        if let Some(id) = id {
             self.by_id.entry(id).or_insert(cell);
         }
+        // A cell whose list does not fit still states one: it names no header, and is not answered
+        // by the search the list stands in place of.
+        let stated = facts.headers.map(|named| {
+            let bytes = named.iter().map(Vec::len).fold(0, usize::saturating_add);
+            if self.keeps(bytes) { named } else { Vec::new() }
+        });
         self.cells.push(PlacedCell {
             token,
             table,
@@ -1658,8 +1676,19 @@ impl TableStack {
             scope: facts
                 .scope
                 .unwrap_or_else(|| HeaderScope::assumed(place.row, place.column)),
-            stated: facts.headers,
+            stated,
         });
+    }
+
+    /// Whether `bytes` more of identifiers are kept, counted where they are.
+    fn keeps(&mut self, bytes: usize) -> bool {
+        let spent = self.identifiers.saturating_add(bytes);
+        if spent > MAX_IDENTIFIERS {
+            self.truncated = true;
+            return false;
+        }
+        self.identifiers = spent;
+        true
     }
 
     /// §14.8.4.8.3's headers, for every cell this walk placed that has any.
@@ -3209,9 +3238,19 @@ pub fn shown_annotation_rectangles(
 /// Only the annotations the page's own `/Annots` array lists, for [`annotation_rectangles`]'s
 /// reason: an entry read off any dictionary that happens to carry a `/Lang` would be answering for
 /// an object the standard never said was an annotation of this page.
+///
+/// # The bound
+///
+/// Many annotations may state one string through one reference. The tags are read until they hold
+/// [`MAX_ANNOTATION_LANGUAGES`] bytes between them, and [`Reading::truncated`] says that one was
+/// left out (ADR 10487).
 #[must_use]
-pub fn annotation_languages(document: &Document, page: &Dictionary) -> BTreeMap<ObjectId, String> {
-    let mut out = BTreeMap::new();
+pub fn annotation_languages(document: &Document, page: &Dictionary) -> Reading<(ObjectId, String)> {
+    let mut out = Reading {
+        items: Vec::new(),
+        truncated: false,
+    };
+    let mut left = MAX_ANNOTATION_LANGUAGES;
     let entry = crate::annotation::page_annots(document, page);
     let Some(array) = entry.as_array() else {
         return out;
@@ -3225,11 +3264,20 @@ pub fn annotation_languages(document: &Document, page: &Dictionary) -> BTreeMap<
         };
         if let Object::String(bytes) = document.get_key(&dict, "Lang") {
             let tag = document.text_string(&bytes, Site::WholeFile);
-            out.insert(object, tag);
+            let Some(after) = left.checked_sub(tag.len()) else {
+                out.truncated = true;
+                break;
+            };
+            left = after;
+            out.items.push((object, tag));
         }
     }
     out
 }
+
+/// How many bytes of language tags [`annotation_languages`] answers with for one page: sixteen, a
+/// long tag, for each of 65 536 annotations.
+pub const MAX_ANNOTATION_LANGUAGES: usize = 1 << 20;
 
 /// A four-number array as a rectangle, normalised the way a page's boxes are.
 ///

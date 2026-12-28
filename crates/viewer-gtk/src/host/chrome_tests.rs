@@ -268,7 +268,7 @@ pub(super) fn click(dialog: &gtk4::Window, label: &str) {
 
 /// The names `Query::Attachments` lists now.
 fn attached(host: &Host) -> Vec<String> {
-    viewer_host::attaching::detachable(&host.state.viewer)
+    viewer_host::attaching::detachable(&host.state.viewer).expect("a viewer here knows")
 }
 
 /// **§7.11.4's file goes into the document and comes out again from the Edit menu**, and a file

@@ -1,5 +1,7 @@
 # 3533 — An integer past part 2's bound in a content stream is written as the real of its value
 
+> **Amended by ADR 10628**: a value no period answers is written within its bound where the profile accepts the loss, before any picture.
+
 Status: **accepted**, implemented (`crates/pdf-transform/src/archive/integer_reals.rs`).
 Session 2208. Builds on ADR 3519 (the reading of `475121`), ADR 0816 (the fence), ADR 1176 (the
 digit §7.3.4.3 assumes, the first content-stream byte written losing nothing), ADR 3393 (the

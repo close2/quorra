@@ -124,7 +124,7 @@ fn open_the_media_window<W: ShowsPictures>(
             .map_or_else(|| label.to_owned(), |text| format!("{text} — {label}")),
         WindowKind::FullScreen => label.to_owned(),
     };
-    toplevel.set_title(Some(&title));
+    toplevel.set_title(Some(&viewer_host::terminal::line(format_args!("{title}"))));
     let picture = gtk4::Picture::new();
     picture.set_content_fit(gtk4::ContentFit::Fill);
     picture.set_can_shrink(true);

@@ -1,7 +1,9 @@
 //! A PDF/A-4f file of one page that says what arrived, with the file nobody could open inside.
 //!
-//! Three kinds of file give a conversion nothing to draw: one encrypted under a password nobody
-//! gave, one that is no PDF, and one that holds no page. Every shipped profile refuses them. A
+//! Six kinds of file give a conversion nothing to draw: one encrypted under a password nobody gave,
+//! for a certificate nobody holds, or by a method this program does not know; one that is no PDF; one
+//! so damaged that no list of its pages can be read; and one that holds no page
+//! (`doc/questions/A2783`, ADR 10627). Every shipped profile refuses them. A
 //! profile whose `[profile] unopenable-source` is `envelope` has this written instead, at the one
 //! target whose files carry any file: ISO 19005-4 Annex A's level F (`doc/questions/A2750`,
 //! ADR 10022).
@@ -81,14 +83,27 @@ pub struct Envelope {
     pub file_name: String,
 }
 
-/// Why the file that arrived gives a conversion nothing to draw: the three kinds
-/// `doc/questions/A2750` admits, and no other.
+/// Why the file that arrived gives a conversion nothing to draw: the kinds `doc/questions/A2750` and
+/// `doc/questions/A2783` admit, and no other.
+///
+/// Two refusals to open are none of them, because what stopped the program is not in the file: a bound
+/// of this reader's (`pdf_transform::Unopened::OverBudget`), which a larger one may lift, and a
+/// certificate and key the caller gave that cannot be used (`CertificateUnusable`), which the caller can
+/// replace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unconvertible {
     /// ISO 32000-2 §7.6.4.1: neither the empty password nor any supplied opens it.
     PasswordRequired,
+    /// ISO 32000-2 §7.6.5.1: it is encrypted to recipients, and no certificate of one was supplied.
+    CertificateRequired,
+    /// ISO 32000-2 §7.6: its encryption dictionary names a handler or a method this program does not
+    /// know, or states one so that it cannot be followed.
+    EncryptionNotKnown,
     /// ISO 32000-2 §7.5.2: no header, so it is no PDF file.
     NotAPdf,
+    /// ISO 32000-2 §7.5 and §7.7.3: no object of it, or no page tree in it, can be found, nor a page by
+    /// looking through the file for one.
+    PagesUnreadable,
     /// It opens and holds no page (`doc/questions/A775`).
     NoPage {
         /// How many pages the file states, where it states any: a file cut short, or one whose
@@ -101,10 +116,22 @@ impl Unconvertible {
     /// The kind of `refusal`, where it is one an envelope is offered for.
     fn of(refusal: &Refusal) -> Option<Self> {
         match (refusal, refusal.unopened()) {
+            (
+                Refusal::HoldsNoPage {
+                    list_read: false, ..
+                },
+                _,
+            ) => Some(Self::PagesUnreadable),
             (Refusal::HoldsNoPage { stated, .. }, _) => Some(Self::NoPage { stated: *stated }),
-            (_, Some((_, Unopened::PasswordRequired))) => Some(Self::PasswordRequired),
-            (_, Some((_, Unopened::NotAPdf))) => Some(Self::NotAPdf),
-            _ => None,
+            (_, Some((_, unopened))) => match unopened {
+                Unopened::PasswordRequired => Some(Self::PasswordRequired),
+                Unopened::CertificateRequired => Some(Self::CertificateRequired),
+                Unopened::EncryptionNotImplemented => Some(Self::EncryptionNotKnown),
+                Unopened::NotAPdf => Some(Self::NotAPdf),
+                Unopened::NoCrossReference | Unopened::Malformed => Some(Self::PagesUnreadable),
+                Unopened::OverBudget | Unopened::CertificateUnusable => None,
+            },
+            (_, None) => None,
         }
     }
 
@@ -113,7 +140,10 @@ impl Unconvertible {
     pub const fn word(self) -> &'static str {
         match self {
             Self::PasswordRequired => "password-required",
+            Self::CertificateRequired => "certificate-required",
+            Self::EncryptionNotKnown => "encryption-not-known",
             Self::NotAPdf => "not-a-pdf",
+            Self::PagesUnreadable => "pages-unreadable",
             Self::NoPage { .. } => "no-page",
         }
     }
@@ -125,6 +155,24 @@ impl Unconvertible {
                 "It is a PDF file encrypted under a password, and no password that opens it was \
                  given (ISO 32000-2, 7.6.4.1).",
                 "The password, which a person has to ask for.",
+            ),
+            Self::CertificateRequired => (
+                "It is a PDF file encrypted for the holders of certain certificates, and the \
+                 certificate and key of none of them was given (ISO 32000-2, 7.6.5.1).",
+                "The certificate and private key of a person it was encrypted for, or a copy from the \
+                 sender that is not encrypted.",
+            ),
+            Self::EncryptionNotKnown => (
+                "It is a PDF file encrypted by a method this program does not know or cannot follow, \
+                 so that no password and no certificate opens it here (ISO 32000-2, 7.6).",
+                "A person, to open it with the program it was encrypted for, or to ask the sender for \
+                 a copy that is not encrypted.",
+            ),
+            Self::PagesUnreadable => (
+                "It is a PDF file so damaged that no list of its pages could be read, and no page \
+                 was found by looking through it.",
+                "A person, to ask the sender for the same file again. If it opens in another program, \
+                 the fault is in this one.",
             ),
             Self::NotAPdf => (
                 "It is no PDF file: it does not begin with the header every PDF file has (ISO \
@@ -147,7 +195,11 @@ impl Unconvertible {
     /// otherwise the clause's own value for a type that is not known.
     const fn media_type(self) -> &'static str {
         match self {
-            Self::PasswordRequired | Self::NoPage { .. } => SIGNED_ORIGINAL_MEDIA_TYPE,
+            Self::PasswordRequired
+            | Self::CertificateRequired
+            | Self::EncryptionNotKnown
+            | Self::PagesUnreadable
+            | Self::NoPage { .. } => SIGNED_ORIGINAL_MEDIA_TYPE,
             Self::NotAPdf => MEDIA_TYPE,
         }
     }

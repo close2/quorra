@@ -877,3 +877,62 @@ fn a_freed_object_at_the_last_generations_is_never_reused() {
         );
     }
 }
+
+/// ISO 32000-2 §14.4: "The first byte string shall be a permanent identifier", which "shall not
+/// change when the PDF file is updated". Table 15 asks for a direct `/ID` only beside an `/Encrypt`,
+/// so an unencrypted file may state the array, and each string in it, by reference (§7.3.10).
+#[test]
+fn an_update_keeps_a_permanent_identifier_stated_by_reference() {
+    for source in [classic(), with_cross_reference_stream()] {
+        let text = String::from_utf8_lossy(&source).into_owned();
+        assert!(text.contains("/ID [<0102> <0304>]"), "{text}");
+        // The first save states the array and its first string as objects of their own.
+        let document = Document::open(source).unwrap();
+        let (array, first, chained) = (
+            ObjectId::new(20, 0),
+            ObjectId::new(21, 0),
+            ObjectId::new(22, 0),
+        );
+        let objects = BTreeMap::from([
+            (
+                array,
+                Object::Array(
+                    vec![
+                        Object::Reference(chained),
+                        Object::String(vec![3, 4].into()),
+                    ]
+                    .into(),
+                ),
+            ),
+            (first, Object::String(vec![1, 2].into())),
+            (chained, Object::Reference(first)),
+        ]);
+        let mut by_reference = incremental_update(&document, &objects).unwrap();
+        // The writer states the entry directly, so it is written over in place, at its length.
+        let at = by_reference
+            .windows(4)
+            .rposition(|window| window == b"/ID ")
+            .unwrap();
+        let close = at + by_reference[at..].iter().position(|b| *b == b']').unwrap();
+        for byte in &mut by_reference[at + 4..=close] {
+            *byte = b' ';
+        }
+        by_reference[at + 4..at + 10].copy_from_slice(b"20 0 R");
+
+        let document = Document::open(by_reference).unwrap();
+        assert!(!document.was_recovered());
+        let saved = incremental_update(&document, &marked(&document, "saved")).unwrap();
+        let after = Document::open(saved).unwrap();
+        let stated = after
+            .trailer()
+            .get("ID")
+            .and_then(Object::as_array)
+            .unwrap();
+        assert_eq!(
+            stated[0],
+            Object::String(vec![1, 2].into()),
+            "the permanent identifier is the file's own"
+        );
+        assert_ne!(stated[1], Object::String(vec![3, 4].into()));
+    }
+}

@@ -19,8 +19,9 @@
 use std::path::Path;
 
 use viewer_core::PointerAction;
+use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::native_window::NativeWindow as _;
-use viewer_host::{OpenedOver, Pointed, annotating, attaching};
+use viewer_host::{OpenedOver, Pointed, annotating, attaching, c_text};
 
 use super::Window;
 use super::owed::Owed;
@@ -39,12 +40,18 @@ impl Window {
     /// where the gesture took it, so the page never sees it. In `e`'s mode it takes every one, since a
     /// press there holds rather than follows a link or selects text (ADR 8398).
     pub(super) fn annotate(&mut self, at: (f32, f32), action: PointerAction) -> bool {
-        match annotating::pointed(self, at, action) {
+        let pointed = annotating::pointed(self, at, action);
+        self.after_the_gesture(pointed)
+    }
+
+    /// What the gesture made of an event of the pointer, owed to the caller; whether it took it.
+    pub(super) fn after_the_gesture(&mut self, pointed: Pointed) -> bool {
+        match pointed {
             Pointed::Page => return false,
             Pointed::Taken => {}
             Pointed::Arranged => self.repaint(),
             Pointed::Type(annotation, text) => {
-                self.shown.typing_into = Some(annotation);
+                self.shown.typing_into = Some(annotation.with(text.clone()));
                 self.owing.owe(Owed::FreeText(text));
             }
         }
@@ -60,9 +67,10 @@ impl Window {
     pub fn free_text_typed(&mut self, text: Option<&str>) -> Result<(), Status> {
         let typing = self.shown.typing_into.take().ok_or(Status::NoAnswer)?;
         if let Some(text) = text
-            && let Some(annotation) = typing.take(self, annotating::TYPED_FOR_ANOTHER)
+            && let Some((annotation, held)) = typing.take(self, annotating::TYPED_FOR_ANOTHER)
         {
-            self.dispatch(annotating::set_free_text(annotation, text));
+            let text = c_text::typed_over(&held, text);
+            self.dispatch_to_the_shown(annotating::set_free_text(annotation, &text));
         }
         self.settle();
         Ok(())
@@ -105,9 +113,23 @@ impl Window {
 
     /// "Remove an attached file…": the names the removal is chosen from, kept for
     /// [`Self::detach_offered`] and their count answered. None is the in-process windows'
-    /// sentence, said, and a count of zero (ADR 8494).
+    /// sentence, said, and a count of zero (ADR 8494); so is a list the viewer has not given yet, with
+    /// the sentence that says so.
     pub fn offer_detach(&mut self) -> usize {
-        let names = OpenedOver::now(self, |window| attaching::detachable(&window.state.viewer));
+        // The caller waits for the count, so none is given while the viewer answers for another tab.
+        let names = OpenedOver::now(self, |window| {
+            if window.state.waits_for_its_document() {
+                Err(viewer_host::answering::NotYet)
+            } else {
+                attaching::detachable(&window.state.viewer)
+            }
+        });
+        let Some(names) = names.known() else {
+            self.shown.offered_removal = None;
+            self.say(NOT_ANSWERED_YET);
+            self.settle();
+            return 0;
+        };
         let count = names.what().len();
         self.shown.offered_removal = (count > 0).then_some(names);
         if count == 0 {
@@ -146,7 +168,7 @@ impl Window {
         }
         let names = offered.take(self, attaching::OFFERED_BY_ANOTHER);
         if let Some(name) = names.as_ref().and_then(|names| names.get(index)) {
-            self.dispatch(attaching::detach(name));
+            self.dispatch_to_the_shown(attaching::detach(name));
         }
         self.settle();
         Ok(())

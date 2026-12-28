@@ -25,6 +25,7 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib, pango};
 
 use pdf_syntax::ObjectId;
+use viewer_host::c_text;
 use viewer_host::panel::{self, PanelRow, Picture, RowAction};
 
 /// A file's own preview picture, where this host has decoded one.
@@ -39,8 +40,8 @@ pub(crate) type Previews = Rc<dyn Fn(&str) -> Preview>;
 pub(crate) enum Preview {
     /// The file's own picture, or `None` where it has none or never will.
     Drawn(Option<gtk4::gdk::MemoryTexture>),
-    /// The host is held by a command and can answer later, so the row is asked again once it is
-    /// free (review 2393, H13).
+    /// The host is held by a command, or its viewer has not said yet, and can answer later, so the row
+    /// is asked again (review 2393, H13).
     Busy,
 }
 
@@ -262,7 +263,7 @@ fn bind(
     // row rather than the width of the string — a title of four characters would otherwise be a
     // four-character target.
     text.set_hexpand(true);
-    let label = gtk4::Label::new(Some(&row.label));
+    let label = gtk4::Label::new(Some(&c_text::shown(&row.label)));
     label.set_xalign(0.0);
     label.set_ellipsize(pango::EllipsizeMode::End);
     // `PanelRow::note` is a sentence *about* the document rather than a thing in it — §14.3.2's
@@ -311,7 +312,7 @@ fn bind(
     // cells at all and falls to the one detail line (ADR 1215).
     if row.cells.is_empty() {
         if let Some(detail) = row.detail.as_deref() {
-            let second = gtk4::Label::new(Some(detail));
+            let second = gtk4::Label::new(Some(&c_text::shown(detail)));
             second.set_xalign(0.0);
             second.set_ellipsize(pango::EllipsizeMode::End);
             second.add_css_class("dim-label");
@@ -324,12 +325,12 @@ fn bind(
             let at = i32::try_from(at).unwrap_or(i32::MAX);
             // Table 155's `/N` is "[t]he textual field name that shall be presented to the user",
             // so the heading is the document's own word above the document's own value.
-            let heading = gtk4::Label::new(Some(&cell.heading));
+            let heading = gtk4::Label::new(Some(&c_text::shown(&cell.heading)));
             heading.set_xalign(0.0);
             heading.set_ellipsize(pango::EllipsizeMode::End);
             heading.add_css_class("dim-label");
             heading.add_css_class("caption");
-            let value = gtk4::Label::new(Some(&cell.value));
+            let value = gtk4::Label::new(Some(&c_text::shown(&cell.value)));
             value.set_xalign(0.0);
             value.set_ellipsize(pango::EllipsizeMode::End);
             columns.attach(&heading, at, 0, 1, 1);
@@ -487,7 +488,7 @@ pub(crate) fn scatter(
         if let Some(picture) = row.picture {
             item.append(&picture_for(row, picture, pictures));
         }
-        let label = gtk4::Label::new(Some(&row.label));
+        let label = gtk4::Label::new(Some(&c_text::shown(&row.label)));
         label.set_ellipsize(pango::EllipsizeMode::End);
         label.set_max_width_chars(12);
         item.append(&label);
@@ -504,7 +505,7 @@ pub(crate) fn scatter(
     surface.set_size_request(0, SCATTER_ROOM.saturating_add(SCATTER_ITEM));
     column.append(&surface);
     for row in sentences {
-        let label = gtk4::Label::new(Some(&row.label));
+        let label = gtk4::Label::new(Some(&c_text::shown(&row.label)));
         label.set_xalign(0.0);
         label.set_wrap(true);
         label.add_css_class("dim-label");

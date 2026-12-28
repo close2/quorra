@@ -289,6 +289,8 @@ pub(crate) struct Carry {
     /// Table 384 `/Headers` strings taken out because they name an identifier no element the
     /// output holds states ([`Carry::attributes`]).
     dangling_headers: u64,
+    /// Table 355 `/Ref` entries taken out because the output does not hold the element they name.
+    dropped_references: u64,
     /// Pages the output holds a second time, whose `/StructParents` is therefore not written.
     duplicated_pages: u64,
     /// Carried pages stating a `/StructParents` the source's parent tree has no entry for, which
@@ -378,6 +380,7 @@ impl Carry {
             unplaceable: 0,
             dropped_items: 0,
             dangling_headers: 0,
+            dropped_references: 0,
             duplicated_pages: 0,
             keyless_pages: 0,
             inline_elements: 0,

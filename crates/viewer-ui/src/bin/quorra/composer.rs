@@ -1127,7 +1127,7 @@ mod tests {
         let closed_at = std::time::Instant::now();
         drop(link);
         let took = closed_at.elapsed();
-        println!("the close took {took:?}");
+        viewer_host::tell!("the close took {took:?}");
         assert!(
             took < Duration::from_secs(2),
             "the close waited for the frame: {took:?}"

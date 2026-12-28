@@ -63,7 +63,7 @@ impl Host {
     pub(crate) fn ask_to_archive(&mut self, again: bool) {
         match archive_key(self.reader.archive.as_ref(), again) {
             ArchiveKey::Convert(asked) => self.dispatch(Command::Archive(asked)),
-            ArchiveKey::Say(said) => eprintln!("note: {said}"),
+            ArchiveKey::Say(said) => viewer_host::say!("note: {said}"),
         }
     }
 
@@ -72,7 +72,7 @@ impl Host {
         let bytes = match self.file.read() {
             Ok(bytes) => bytes,
             Err(error) => {
-                eprintln!(
+                viewer_host::say!(
                     "note: cannot convert {}: {error}",
                     self.file.path().display()
                 );
@@ -89,16 +89,16 @@ impl Host {
             None,
         ) {
             Ok(said) | Err(NotStarted::Busy(said) | NotStarted::NoThread(said)) => {
-                eprintln!("note: {said}");
+                viewer_host::say!("note: {said}");
             }
             Err(NotStarted::Refused(lines)) => {
                 for line in lines {
-                    eprintln!("note: {line}");
+                    viewer_host::say!("note: {line}");
                 }
             }
             Err(NotStarted::WorkerMissing(question)) => {
                 let said = self.converter.answer_unconfined(false, None);
-                eprintln!(
+                viewer_host::say!(
                     "note: {} This window's process parses no document, so it does not offer \
                      to convert in itself: {said}",
                     question.reasons
@@ -111,7 +111,7 @@ impl Host {
     /// Escape's own abort.
     pub(crate) fn stop_archiving(&mut self) {
         match self.converter.stop() {
-            Some(said) => eprintln!("note: {said}"),
+            Some(said) => viewer_host::say!("note: {said}"),
             None => self.abort(),
         }
     }
@@ -122,8 +122,8 @@ impl Host {
         for arrived in self.converter.collect() {
             match arrived {
                 Arrived::Started(_) => {}
-                Arrived::Said(line) | Arrived::Stopped(line) => eprintln!("note: {line}"),
-                Arrived::Finished { path, converted } => eprintln!(
+                Arrived::Said(line) | Arrived::Stopped(line) => viewer_host::say!("note: {line}"),
+                Arrived::Finished { path, converted } => viewer_host::say!(
                     "note: {}",
                     viewer_host::archiving::write_beside(&path, &converted)
                 ),

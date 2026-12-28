@@ -11,9 +11,10 @@
 //! window's deadline, respawn and death bound.
 //!
 //! **The questions are the in-process window's too.** *Ask*'s one question per document is put by
-//! [`crate::host::question_window`] in the in-process window's words, and a script's own
-//! `app.alert` or `app.response` by [`crate::host::script_window`]; each answer is a command, as in
-//! process, and a question its runner withdrew comes down.
+//! [`ConfinedWindow::put_the_question`] in the in-process window's words, and a script's own
+//! `app.alert` or `app.response` by [`crate::host::script_window`], one dialogue at a time with the
+//! window's others; each answer is a command, as in process, and a question its runner withdrew
+//! comes down.
 //!
 //! **And so are its beep and its console** (ADR 5445). A run's `app.beep` and `console.show`,
 //! `hide` and `clear` come back in the outcome the window's runner answered with, so the worker's
@@ -25,10 +26,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk4::glib;
-use gtk4::prelude::*;
 use viewer_core::{Command, DocumentId, QuestionNumber, ScriptAnswer, ScriptQuestion};
 use viewer_host::script_asks;
 
+use super::asking::Dialogue;
 use super::{ConfinedWindow, Event};
 
 /// The dialogue of the question a script is waiting on, and whether it has been answered.
@@ -50,7 +51,7 @@ impl ConfinedWindow {
                 document,
                 question,
                 number,
-            } => self.ask_for_a_script(document, &question, number),
+            } => self.ask_for_a_script(document, question, number),
             Event::ScriptQuestionWithdrawn { .. } => self.withdraw_script_question(),
             // `app.beep` and `console.show`, `hide` and `clear`, which the worker's viewer raised
             // after the run the window's runner answered: sounded and said as in process (ADR 5445).
@@ -84,8 +85,7 @@ impl ConfinedWindow {
         let asker = self.asker();
         let me = self.me.clone();
         let words = viewer_host::asked_to_run_scripts(script, first_line);
-        crate::host::question_window(
-            &self.window,
+        self.put_the_question(
             viewer_host::Subject::Scripts.title(),
             &words,
             Rc::new(move |proceed| {
@@ -110,46 +110,53 @@ impl ConfinedWindow {
     fn ask_for_a_script(
         &mut self,
         document: DocumentId,
-        question: &ScriptQuestion,
+        question: ScriptQuestion,
         number: QuestionNumber,
     ) {
-        self.say(&script_asks::put(self.file.name(), question));
-        let password = matches!(question, ScriptQuestion::Response { password: true, .. });
-        let me = self.me.clone();
-        let (dialog, answered) = crate::host::script_window(
-            &self.window,
-            self.file.name(),
+        // An honest worker's viewer waits for one answer before its script asks again.
+        if self.a_script_asks() {
+            self.say(viewer_host::question_queue::ALREADY_ASKED);
+            self.dismiss_the_script(document, &question, number);
+            return;
+        }
+        self.say(&script_asks::put(self.file.name(), &question));
+        self.raise(Dialogue::Script {
+            document,
             question,
-            Rc::new(move |answer: ScriptAnswer| {
-                if let Some(this) = me.upgrade() {
-                    let mut this = this.borrow_mut();
-                    this.script_dialogue = None;
-                    this.say(&script_asks::answered(&answer, password));
-                    this.dispatch(Command::AnswerScript { document, answer }.in_answer_to(number));
-                }
-            }),
-        );
+            number,
+        });
         // A tick of no time when the wait runs out is the command after which the worker's viewer
-        // asks whether the question was withdrawn, as the in-process window ticks (ADR 1643).
+        // asks whether the question was withdrawn, as the in-process window ticks (ADR 1643): it
+        // runs out behind another dialogue as it does on the screen.
         let me = self.me.clone();
         glib::timeout_add_local_once(script_asks::wake_after(), move || {
             if let Some(this) = me.upgrade() {
                 let mut this = this.borrow_mut();
-                if this.script_dialogue.is_some() {
+                if this.a_script_asks() {
                     this.dispatch(Command::Tick { millis: 0 });
                 }
             }
         });
-        self.script_dialogue = Some((dialog, answered));
     }
 
-    /// The runner withdrew the question its script asked: its dialogue comes down, marked
-    /// answered first so that closing it does not answer the script again (ADR 1643).
+    /// The person answered the script's dialogue.
+    pub(super) fn script_answered(
+        &mut self,
+        document: DocumentId,
+        answer: ScriptAnswer,
+        password: bool,
+        number: QuestionNumber,
+    ) {
+        self.script_dialogue = None;
+        self.say(&script_asks::answered(&answer, password));
+        self.dispatch(Command::AnswerScript { document, answer }.in_answer_to(number));
+    }
+
+    /// The runner withdrew the question its script asked: its dialogue comes down, or leaves those
+    /// waiting, and the person is told. One nobody was asked is no news.
     pub(super) fn withdraw_script_question(&mut self) {
-        if let Some((dialogue, answered)) = self.script_dialogue.take() {
-            answered.set(true);
-            dialogue.close();
+        if self.take_down_the_script() {
+            self.say(&script_asks::withdrawn(self.file.name()));
         }
-        self.say(&script_asks::withdrawn(self.file.name()));
     }
 }

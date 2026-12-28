@@ -31,7 +31,8 @@ use pdf_model::content::base_transform;
 use pdf_syntax::object::ObjectId;
 use pdf_syntax::{Document, Limits};
 
-use super::{ImageClear, map_box, paths_again, reference_counts, region_still_held, walk_page};
+use super::named::reference_counts;
+use super::{ImageClear, map_box, paths_again, region_still_held, walk_page};
 use crate::Protect;
 
 /// One redacted page of the written file and the region it was redacted under.

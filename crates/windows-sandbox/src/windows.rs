@@ -138,8 +138,10 @@ use windows::core::{PCWSTR, PWSTR, s, w};
 
 use crate::CallError as Error;
 
+mod carried;
 mod section;
 
+pub use carried::{Guard, Guarded, stream_names};
 pub use section::{SharedSection, SharedView};
 
 /// `DisallowWin32kSystemCalls`, the policy's first bit.

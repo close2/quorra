@@ -34,6 +34,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use pdf_syntax::FileBytes;
 
@@ -234,8 +235,8 @@ pub trait Backing: Send + Sync + std::fmt::Debug {
     ///
     /// # Errors
     ///
-    /// [`CommitError::Moved`] where the key is no longer `from`, [`CommitError::Refused`] with
-    /// `check`'s sentence, and [`CommitError::Io`] with the file system's.
+    /// [`CommitError::Moved`] where the key is no longer `from`, [`CommitError::Held`] where
+    /// another program holds the document, [`CommitError::Refused`] with `check`'s sentence, and [`CommitError::Io`] with the file system's.
     fn commit_over(
         &self,
         from: &Generation,
@@ -248,6 +249,24 @@ pub trait Backing: Send + Sync + std::fmt::Debug {
         check(&self.bytes()?).map_err(CommitError::Refused)?;
         Ok(self.commit(bytes)?)
     }
+
+    /// Waits until what made [`Backing::commit_over`] answer [`CommitError::Held`] is let go, and
+    /// answers whether it was before `until`.
+    ///
+    /// **Called with nothing of the mount held**, which is why it is not a part of `commit_over`:
+    /// any program that may read the document may hold its lock for as long as it likes, and the
+    /// one thing that has to wait for that is the write that needs the lock. It answers what it
+    /// saw and takes nothing, so `commit_over` may find the lock held again.
+    ///
+    /// The default is for a backing nobody else can hold.
+    ///
+    /// # Errors
+    ///
+    /// The file system's.
+    fn until_free(&self, until: Instant) -> io::Result<bool> {
+        let _ = until;
+        Ok(true)
+    }
 }
 
 /// Why [`Backing::commit_over`] did not replace the document.
@@ -257,6 +276,10 @@ pub enum CommitError {
     /// edit arrived first, and this one would discard it.
     #[error("the document changed after this update was computed from it")]
     Moved,
+    /// Another program holds what this backing excludes others by; the document was not touched,
+    /// and [`Backing::until_free`] waits for it.
+    #[error("another program holds the lock on the document")]
+    Held,
     /// The check refused the document's bytes, in its own words.
     #[error("{0}")]
     Refused(String),
@@ -376,11 +399,14 @@ impl Backing for FileBacking {
         self.path.display().to_string()
     }
 
-    /// The replacement under the same lock [`Backing::commit_over`] takes, without its check.
+    /// The replacement under the same lock [`Backing::commit_over`] takes, without its check. A
+    /// lock another program holds is [`io::ErrorKind::ResourceBusy`].
     fn commit(&self, bytes: &[u8]) -> io::Result<()> {
         let target = std::fs::canonicalize(&self.path)?;
         let held = std::fs::File::open(&target)?;
-        held.lock()?;
+        if !locked(&held)? {
+            return Err(io::Error::from(io::ErrorKind::ResourceBusy));
+        }
         if still_named(&held, &target)? {
             replace::sweep(&target);
         }
@@ -395,9 +421,11 @@ impl Backing for FileBacking {
     ///
     /// Every mount of this document takes the same lock before it reads the key, so two mounts —
     /// two KIO workers side by side, or this tree and a FUSE daemon — commit one after the other,
-    /// and the second finds the key the first left and is [`CommitError::Moved`]. **The lock is on
+    /// and the second finds the key the first left and is [`CommitError::Moved`]. A lock that is held
+    /// is [`CommitError::Held`] at once, never a wait: this is called under the mount's own lock,
+    /// which every listing and read of the mount takes (review 3208's B15). **The lock is on
     /// the file the path named when it was opened**, and the first commit's rename gives the path
-    /// a new file: so a mount that waited on the old one, once it has the lock, compares the file
+    /// a new file: so a mount that took the old one's lock compares the file
     /// it locked with the one the path names now and is `Moved` if they differ, before any key is
     /// read. A program that takes no lock is not held off, and what holds it is the key read
     /// again: a foreign revert to an earlier revision changes the length, and so the key.
@@ -416,7 +444,9 @@ impl Backing for FileBacking {
         // and the link stays a link (review 2395's F07).
         let target = std::fs::canonicalize(&self.path)?;
         let held = std::fs::File::open(&target)?;
-        held.lock()?;
+        if !locked(&held)? {
+            return Err(CommitError::Held);
+        }
         if !still_named(&held, &target)? {
             return Err(CommitError::Moved);
         }
@@ -435,6 +465,36 @@ impl Backing for FileBacking {
         // file that is no longer the document, which `still_named` is what tells it.
         drop(held);
         Ok(())
+    }
+
+    /// Asks for the lock every `LOCK_POLL` and lets it go again at once.
+    ///
+    /// Asked for rather than waited in: `flock(2)` has no form that ends by the clock. The path is
+    /// opened anew each time, because the program that held the lock may have been another mount,
+    /// whose commit gave the path a new file.
+    fn until_free(&self, until: Instant) -> io::Result<bool> {
+        loop {
+            if locked(&std::fs::File::open(&self.path)?)? {
+                return Ok(true);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(false);
+            }
+            std::thread::sleep(left.min(LOCK_POLL));
+        }
+    }
+}
+
+/// How often a held lock is asked for again. Another mount's commit holds it for milliseconds.
+const LOCK_POLL: Duration = Duration::from_millis(20);
+
+/// Takes the exclusive lock on `file`, which goes with it, or answers that somebody else holds it.
+fn locked(file: &std::fs::File) -> io::Result<bool> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
     }
 }
 

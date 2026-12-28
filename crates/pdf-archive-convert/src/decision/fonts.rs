@@ -446,21 +446,21 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     // mapped to U+FFFD and its character is lost (`doc/adr/10021`).
     (
         "fonts/to-unicode-present",
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     (
         "fonts/to-unicode-values-are-usable",
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     (
         "fonts/to-unicode-maps-every-shown-code",
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     // An encoding that names a code this reader counted on to a character for costs that character,
     // where the font cannot do without one (`doc/adr/10302`).
     (
         STANDARD_ENCODING,
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     // A font outside the fourteen that states no `/Widths` is given this viewer's layout, and
     // every other font the row reaches loses nothing (`doc/questions/A859`, ADR 2898).
@@ -480,14 +480,15 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
                 .with(Loss::TaggingOfPhotographedPages)
                 .with(Loss::OptionalContentOfPhotographedPages)
                 .with(Loss::UnreadableProgram)
-                .with(Loss::UnknownCharacter),
+                .with(Loss::UnknownCharacter)
+                .with(Loss::CountedCharacter),
         ),
     ),
     // A `TrueType` font whose program is a CFF one is written as `Type1`, and the names of the encoding
     // it gains answer for a code this reader counted on to a character for (`doc/adr/10514`).
     (
         "fonts/font-programs-filed-by-their-format",
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     // An absent entry restates ISO 32000-1's default where that edition describes the file, and
     // is written as this reader read the silence where ISO 32000-2 does (ADR 7157); a name other

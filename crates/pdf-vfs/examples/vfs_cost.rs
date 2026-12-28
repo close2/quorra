@@ -83,6 +83,22 @@ fn committed(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
+/// A confined generator over `bytes`, as a mount starts one.
+fn generator(
+    bytes: &pdf_syntax::FileBytes,
+    policy: pdf_transform::Policy,
+    budget: pdf_transform::Budget,
+) -> Result<pdf_vfs::Confined, pdf_vfs::worker::WorkerError> {
+    ConfinedWorkers::start(
+        bytes,
+        None,
+        policy,
+        budget,
+        MachineFaces::Withheld,
+        pdf_vfs::AnswerWithin::default(),
+    )
+}
+
 fn measure(path: &std::path::Path) {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
@@ -106,7 +122,7 @@ fn measure(path: &std::path::Path) {
     });
     let there = timed(ROUNDS, || {
         drop(
-            ConfinedWorkers::start(&bytes, None, policy, budget, MachineFaces::Withheld)
+            generator(&bytes, policy, budget)
                 .expect("a confined generator — trap 10, `cargo build -p pdf-vfs --bins`"),
         );
     });
@@ -125,8 +141,7 @@ fn measure(path: &std::path::Path) {
     let unconfined = InProcessWorkers
         .spawn(bytes.clone(), None, policy, budget)
         .expect("an in-process worker");
-    let confined = ConfinedWorkers::start(&bytes, None, policy, budget, MachineFaces::Withheld)
-        .expect("a confined one");
+    let confined = generator(&bytes, policy, budget).expect("a confined one");
     let pages = match unconfined.ask(&Query::PageCount).expect("a page count") {
         Answer::Count(pages) => pages,
         other => panic!("a page count is not {other:?}"),

@@ -160,6 +160,51 @@ pub(super) struct Rejected {
     pub(super) filed: bool,
 }
 
+impl DefaultSpace {
+    /// Whether §8.6.5.5 admits `profile` in an `ICCBased` space over `family`: one of Table 67's
+    /// device classes, over that colour space, with every tag its own edition requires.
+    pub(super) fn admits(profile: &[u8], family: DeviceFamily) -> bool {
+        let signature = match family {
+            DeviceFamily::Gray => *b"GRAY",
+            DeviceFamily::Rgb => *b"RGB ",
+            DeviceFamily::Cmyk => *b"CMYK",
+        };
+        Identification::read(profile).is_some_and(|stated| {
+            stated.space == signature && ICC_BASED_CLASSES.contains(&stated.class)
+        }) && pdf_archive::icc_version_tag_shortfall(profile).is_none()
+    }
+
+    /// `profile` as the default colour space of `family`, or `None` where its two objects cannot be
+    /// numbered. A stale `Profile ID` is written as the digest of the bytes, which no transform
+    /// reads.
+    pub(super) fn over(
+        document: &Document,
+        profile: &[u8],
+        family: DeviceFamily,
+        spare: &mut Spare,
+    ) -> Option<Self> {
+        let stream = spare.take(document)?;
+        let array = spare.take(document)?;
+        let named = Object::Array(
+            vec![
+                Object::Name(Name::new(&b"ICCBased"[..])),
+                Object::Reference(stream),
+            ]
+            .into(),
+        );
+        let profile = super::destination::with_its_own_id(profile);
+        Some(Self {
+            key: match family {
+                DeviceFamily::Gray => "DefaultGray",
+                DeviceFamily::Rgb => "DefaultRGB",
+                DeviceFamily::Cmyk => "DefaultCMYK",
+            },
+            space: array,
+            written: [(stream, profile_stream(&profile, family)), (array, named)],
+        })
+    }
+}
+
 impl Rejected {
     /// The profile at `at`, which `parsed` reads, and its default colour space where §8.6.5.5
     /// admits one.
@@ -175,34 +220,14 @@ impl Rejected {
         no_number: &Because,
         spare: &mut Spare,
     ) -> Result<Self, Because> {
-        let (family, signature, key) = match parsed.channels() {
-            1 => (DeviceFamily::Gray, *b"GRAY", "DefaultGray"),
-            4 => (DeviceFamily::Cmyk, *b"CMYK", "DefaultCMYK"),
-            _ => (DeviceFamily::Rgb, *b"RGB ", "DefaultRGB"),
+        let family = match parsed.channels() {
+            1 => DeviceFamily::Gray,
+            4 => DeviceFamily::Cmyk,
+            _ => DeviceFamily::Rgb,
         };
-        let admitted = Identification::read(&profile).is_some_and(|stated| {
-            stated.space == signature && ICC_BASED_CLASSES.contains(&stated.class)
-        }) && pdf_archive::icc_version_tag_shortfall(&profile).is_none();
-        let moved = if admitted {
-            let stream = spare.take(document).ok_or_else(|| no_number.clone())?;
-            let array = spare.take(document).ok_or_else(|| no_number.clone())?;
-            Some(DefaultSpace {
-                key,
-                space: array,
-                written: [
-                    (stream, profile_stream(&profile, family)),
-                    (
-                        array,
-                        Object::Array(
-                            vec![
-                                Object::Name(Name::new(&b"ICCBased"[..])),
-                                Object::Reference(stream),
-                            ]
-                            .into(),
-                        ),
-                    ),
-                ],
-            })
+        let moved = if DefaultSpace::admits(&profile, family) {
+            let default = DefaultSpace::over(document, &profile, family, spare);
+            Some(default.ok_or_else(|| no_number.clone())?)
         } else {
             None
         };

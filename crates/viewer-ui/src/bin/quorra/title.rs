@@ -43,7 +43,7 @@ pub(crate) fn composed(
         }
         _ => String::new(),
     };
-    format!("{mark}{named}{caption}{notes}{incomplete}")
+    viewer_host::terminal::line(format_args!("{mark}{named}{caption}{notes}{incomplete}"))
 }
 
 /// ADR 1831's lane sentence for the window as it stands: a window whose surface is the

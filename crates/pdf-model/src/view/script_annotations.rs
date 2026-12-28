@@ -526,20 +526,17 @@ fn reach(document: &Document, dict: &Dictionary) -> AnnotationReach {
 /// The entry is "(Required)", so a `/Rect` absent or not four numbers is read as zeros and logged
 /// (`ANNOTATION_ENTRY_UNUSABLE`).
 fn rectangle(document: &Document, dict: &Dictionary) -> [f64; 4] {
-    let rect = document.get_key(dict, "Rect");
-    let corners: Vec<f64> = rect
-        .as_array()
-        .unwrap_or_default()
+    let entry = document.get_key(dict, "Rect");
+    let items = entry.as_array().unwrap_or_default();
+    let corners: Vec<f64> = items
         .iter()
-        .filter_map(|value| document.resolve(value).as_number())
+        // Each value's meaning is its place, so nothing is read past one that is no number.
+        .map_while(|value| document.resolve(value).as_number())
         .collect();
-    let [x0, y0, x1, y1] = corners.as_slice() else {
+    let ([x0, y0, x1, y1], 4) = (corners.as_slice(), items.len()) else {
         crate::annotation::annotation_entry_unusable(document);
         return [0.0; 4];
     };
-    if rect.as_array().map(<[Object]>::len) != Some(4) {
-        crate::annotation::annotation_entry_unusable(document);
-    }
     [x0.min(*x1), y0.min(*y1), x0.max(*x1), y0.max(*y1)]
 }
 
@@ -584,5 +581,32 @@ mod tests {
         assert_eq!(pages.len(), 2, "{pages:?}");
         let (read, left_out) = super::read_annotations(&document, &pages);
         assert_eq!((read.len(), left_out), (1, 0));
+    }
+
+    /// §7.9.5: "A rectangle shall be written as an array of four numbers", and the page draws no
+    /// annotation at any other (ADR 3416), so a script is told of none.
+    #[test]
+    fn a_rectangle_with_an_element_that_is_no_number_is_none() {
+        let document = Document::open(
+            b"%PDF-1.7\n1 0 obj\n<< /A [1 2 9 8] /B [1 2 (x) 9 8] /C [1 2 9 8 (x)] >>\nendobj\n\
+              trailer\n<< /Size 2 /Root 1 0 R >>\n%%EOF\n"
+                .to_vec(),
+        )
+        .expect("it opens");
+        let root = document.catalog().expect("a catalogue");
+        let read = |key: &str| {
+            let mut annotation = pdf_syntax::object::Dictionary::new();
+            annotation.insert(
+                pdf_syntax::object::Name::new(&b"Rect"[..]),
+                document.get_key(&root, key),
+            );
+            super::rectangle(&document, &annotation)
+        };
+        assert_eq!(
+            read("A").map(f64::to_bits),
+            [1.0f64, 2.0, 9.0, 8.0].map(f64::to_bits)
+        );
+        assert_eq!(read("B").map(f64::to_bits), [0.0f64; 4].map(f64::to_bits));
+        assert_eq!(read("C").map(f64::to_bits), [0.0f64; 4].map(f64::to_bits));
     }
 }

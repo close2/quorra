@@ -67,6 +67,7 @@ use viewer_core::{
     LineAlignment, PopupWindow, TableCell, TextLine,
 };
 
+use super::wire::{Counts, Element};
 use super::{ProtocolError, Reader, Uncarried, Writer};
 use crate::Attachment;
 
@@ -79,6 +80,10 @@ use crate::Attachment;
 /// of those readers. Sixty-four stack frames of decoding is nothing; the number a hostile message
 /// would otherwise choose is what this is here for.
 pub(super) const MAX_TREE_DEPTH: usize = 64;
+
+/// How many elements deep a page's structure crosses: as deep as `viewer_core` walks it, and one
+/// more, because a set of widgets under one element is an element each below it (ADR 9759).
+pub(super) const MOST_LEVELS: usize = viewer_core::StructureCut::DEPTH + 1;
 
 /// Refuses a tree that nests past [`MAX_TREE_DEPTH`].
 fn depth(what: &'static str, at: usize) -> Result<(), ProtocolError> {
@@ -2218,12 +2223,17 @@ fn read_language_runs(
 /// a node that has not been read yet, is not a tree, and a host walking one would loop. The answer
 /// is parent-first by construction on the confined side, which is what makes the check a single
 /// comparison rather than a graph traversal.
+///
+/// Held to what `viewer_core` answers with, by this side: what a host builds from the elements has
+/// room for no more ([`MOST_LEVELS`], [`viewer_core::StructureCut::NODES`]).
 pub(super) fn decode_accessibility(
     reader: &mut Reader<'_>,
 ) -> Result<Vec<AccessibilityNode>, ProtocolError> {
     let what = "an accessibility tree";
     let mut at = 0usize;
-    reader.list(what, |reader| {
+    // How many elements stand above each one read, itself counted.
+    let mut deep: Vec<usize> = Vec::new();
+    reader.list_of_at_most(what, viewer_core::StructureCut::NODES, |reader| {
         let parent = reader.option_usize("a node's parent")?;
         if let Some(parent) = parent
             && parent >= at
@@ -2233,6 +2243,16 @@ pub(super) fn decode_accessibility(
                 value: u32::try_from(parent).unwrap_or(u32::MAX),
             });
         }
+        let levels = parent
+            .and_then(|parent| deep.get(parent))
+            .map_or(1, |above| above.saturating_add(1));
+        if levels > MOST_LEVELS {
+            return Err(ProtocolError::TooDeep {
+                what,
+                limit: MOST_LEVELS,
+            });
+        }
+        deep.push(levels);
         let index = at;
         at = at.saturating_add(1);
         let role = reader.string("a node's role")?;
@@ -2844,18 +2864,27 @@ pub(super) fn decode_qualified(reader: &mut Reader<'_>) -> Result<QualifiedName,
 
 /// Reads [`encode_name_links`]' table back, each link from links already read.
 pub(super) fn decode_name_links(reader: &mut Reader<'_>) -> Result<NameLinksReader, ProtocolError> {
-    let partials = reader.list("a field name's partial names", |reader| {
+    let counted = Element::of::<std::sync::Arc<str>>().beside::<Counts>();
+    let partials = reader.table("a field name's partial names", counted, |reader| {
         Ok(std::sync::Arc::<str>::from(
             reader.string("a field's partial name")?,
         ))
     })?;
     let mut names = NameLinksReader::new(partials);
-    let links = reader.usize("how many links a page's field names hold")?;
-    for _ in 0..links {
+    let what = "the links a page's field names hold";
+    // A parent's presence and a partial name's index; and a name is an `Arc` of its own link, which
+    // holds its parent, its partial name and two numbers.
+    let link = Element::of::<QualifiedName>().at_least(1 + 8).beside::<(
+        Counts,
+        Option<QualifiedName>,
+        std::sync::Arc<str>,
+        [usize; 2],
+    )>();
+    reader.each(what, link, |reader| {
         let parent = reader.option_usize("a field name's parent link")?;
         let partial = reader.usize("a field name's partial name")?;
-        names.push(parent, partial).map_err(unwritten)?;
-    }
+        names.push(parent, partial).map_err(unwritten)
+    })?;
     Ok(names)
 }
 

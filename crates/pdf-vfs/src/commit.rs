@@ -144,6 +144,23 @@ pub(crate) struct Staged {
     /// closes first commits what had arrived by then; the bytes still on their way arrive after
     /// it, and the last `close` is where the whole file is (review 2395's F19, ADR 4136).
     pub(crate) filed: bool,
+    /// Where a `flush` of this handle put its pages, and how many there were, where it put any and
+    /// the document could be read afterwards: what [`crate::Vfs::rest`] turns into a replacement.
+    pub(crate) landed: Option<Landed>,
+    /// How many times the bytes have been changed, so that a commit that let go of the mount's
+    /// lock while it waited knows whether what it wrote is still all there is to write.
+    pub(crate) revision: u64,
+}
+
+/// Pages a `flush` put into the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Landed {
+    /// The position of the first, counted from one.
+    pub(crate) at: usize,
+    /// How many there are.
+    pub(crate) count: usize,
+    /// The generation they are at that position in.
+    pub(crate) to: Generation,
 }
 
 /// A write that is staged and not yet in the document, as a listing shows it.
@@ -196,12 +213,22 @@ pub struct Abandoned {
     pub size: u64,
     /// What it would have meant.
     pub meaning: Write,
+    /// Whether an earlier `flush` of the same handle did put something into the document, so that
+    /// what was dropped is only what was written after it.
+    pub filed: bool,
 }
 
 impl Abandoned {
     /// The sentence a face logs, because the name it listed is about to stop being there.
     #[must_use]
     pub fn sentence(&self) -> String {
+        if self.filed {
+            return format!(
+                "{}: what was written after an earlier close of this file was not committed; the \
+                 document holds what that close wrote",
+                self.path
+            );
+        }
         format!(
             "{}: {} bytes were written and never flushed, so nothing was committed and the \
              document is unchanged",
@@ -277,6 +304,11 @@ pub enum Errno {
     Stale,
     /// `EOVERFLOW` — the document would fill this directory past the ceiling.
     Overflow,
+    /// `EBUSY` — another program holds the document's lock, and did not let it go in the time a
+    /// write waits for it.
+    Busy,
+    /// `ETIMEDOUT` — the generator had not answered in the time a question has.
+    TimedOut,
 }
 
 impl Errno {
@@ -288,6 +320,7 @@ impl Errno {
             Self::NoSuchFile => 2,
             Self::InputOutput => 5,
             Self::PermissionDenied => 13,
+            Self::Busy => 16,
             Self::Exists => 17,
             Self::NotADirectory => 20,
             Self::IsADirectory => 21,
@@ -297,6 +330,7 @@ impl Errno {
             Self::ReadOnly => 30,
             Self::NotImplemented => 38,
             Self::Overflow => 75,
+            Self::TimedOut => 110,
             Self::Stale => 116,
         }
     }
@@ -319,6 +353,8 @@ impl Errno {
             Self::NotImplemented => "ENOSYS",
             Self::Overflow => "EOVERFLOW",
             Self::Stale => "ESTALE",
+            Self::Busy => "EBUSY",
+            Self::TimedOut => "ETIMEDOUT",
         }
     }
 }

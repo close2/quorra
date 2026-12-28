@@ -103,6 +103,21 @@ fn exhausted_attempts_leave_the_window_open() {
     );
 }
 
+/// A second `PasswordRequired` while the card is up leaves the card as it is, about its own file,
+/// with what was typed into it and one attempt counted.
+#[test]
+fn a_second_password_request_leaves_the_card_that_is_up() {
+    let mut host = a_host();
+    for _ in 0..2 {
+        host.event(Event::PasswordRequired {
+            document: DocumentId(0),
+        });
+        host.password_key(&Key::Character("x"));
+    }
+    assert!(host.password.shown);
+    assert_eq!(host.asking.attempts(), 1, "one prompt, one attempt");
+}
+
 /// Escape while the card is up declines the prompt; it is not [`Host::abort`].
 ///
 /// The distinction is the whole reason `password_key` runs before the page keys: an Escape
@@ -419,6 +434,87 @@ fn a_second_question_is_declined_while_one_is_up() {
     std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
 }
 
+/// **A document that meets each answer with its next question is asked about** (finding 3405-N02): the
+/// fourth in a row waits behind the question whether the document may go on. After a yes it is put, after a
+/// no it and those that follow are declined, until the person does something in the document.
+#[test]
+fn a_document_that_keeps_asking_is_asked_about() {
+    use super::asking::Asked;
+    let mut host = a_host();
+    let link = || Event::OpenUri {
+        document: DocumentId(0),
+        uri: "https://example.org/linked".to_owned(),
+    };
+    let three = |host: &mut Host| {
+        for _ in 0..3 {
+            assert!(matches!(host.asked, Some(Asked::Link { .. })));
+            host.press(&Key::Named(NamedKey::Escape));
+            assert!(
+                host.asked.is_none(),
+                "answering one is no act in the document"
+            );
+            host.event(link());
+        }
+        assert!(matches!(host.asked, Some(Asked::GoOn { .. })));
+        assert!(host.question.shown);
+    };
+    host.event(link());
+    three(&mut host);
+    host.press(&Key::Named(NamedKey::Enter));
+    // The one that waited is up, and has its two more.
+    three(&mut host);
+    host.press(&Key::Named(NamedKey::Escape));
+    assert!(host.asked.is_none() && !host.question.shown);
+    host.event(link());
+    assert!(host.asked.is_none(), "the document's questions are stopped");
+    host.click(winit::event::ElementState::Pressed);
+    host.event(link());
+    assert!(matches!(host.asked, Some(Asked::Link { .. })));
+}
+
+/// **A password prompt is one of the questions a document puts in a row** (finding 3442-C06): the worker
+/// meets each prompt that is cancelled with another locked file. The fourth waits behind the question whether
+/// the document may go on; a no declines it and what follows, and the keys are the window's again.
+#[test]
+fn a_document_that_keeps_asking_for_passwords_is_asked_about() {
+    use super::asking::Asked;
+    let directory = beside("locked-in-a-row");
+    let mut host = a_host();
+    host.file = OpenFile::at(directory.join("document.pdf"), None);
+    host.remote_documents = viewer_host::RemoteDocuments::Open;
+    let locked = |host: &mut Host| {
+        host.event(needs_other());
+        host.event(Event::PasswordRequired {
+            document: DocumentId(0),
+        });
+    };
+    for _ in 0..3 {
+        locked(&mut host);
+        assert!(host.password.shown);
+        host.press(&Key::Named(NamedKey::Escape));
+        assert!(!host.password.shown);
+    }
+    locked(&mut host);
+    assert!(!host.password.shown, "the fourth waits");
+    assert!(matches!(host.asked, Some(Asked::GoOn { .. })));
+    // The one that waited is put on a yes.
+    host.press(&Key::Named(NamedKey::Enter));
+    assert!(host.password.shown && host.asked.is_none());
+    for _ in 0..3 {
+        host.press(&Key::Named(NamedKey::Escape));
+        locked(&mut host);
+    }
+    assert!(matches!(host.asked, Some(Asked::GoOn { .. })));
+    host.press(&Key::Named(NamedKey::Escape));
+    assert!(host.asked.is_none() && !host.password.shown);
+    locked(&mut host);
+    assert!(
+        host.asked.is_none() && !host.password.shown,
+        "the document's questions are stopped"
+    );
+    std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
+}
+
 /// §12.7.6.2's request as the worker raises it, to `url`.
 fn submits_to(url: &str) -> Event {
     Event::Submit {
@@ -633,34 +729,9 @@ fn an_abort_between_the_death_and_the_restart_wins() {
     );
 }
 
-/// Review 2385's W01: a worker's `Saved` that no save asked for writes nothing beside the
-/// document. Before ADR 4039 this window wrote whatever arrived.
-#[test]
-fn a_save_nobody_asked_for_writes_nothing() {
-    let directory = beside("saved-event-unasked");
-    let source = directory.join("form.pdf");
-    std::fs::write(&source, b"%PDF-1.7 original").expect("write source fixture");
-
-    let mut host = a_host();
-    holds(&mut host, &source);
-    host.event(Event::Saved {
-        document: DocumentId(0),
-        bytes: b"%PDF-1.7 original\nthe worker's own append".to_vec(),
-    });
-
-    assert!(
-        !directory.join("form.edited.pdf").exists(),
-        "an unasked save is not written"
-    );
-    let said = host.write_saved(DocumentId(0), b"%PDF-1.7 original\nagain");
-    assert!(said.contains("never asked for"), "{said}");
-    assert!(!directory.join("form.edited.pdf").exists());
-    std::fs::remove_dir_all(&directory).expect("remove temporary directory");
-}
-
 /// ADR 10158: a save of the document the worker was handed is what the update appends, written after
-/// a copy of that file; one nobody asked for, one said to follow another file, and one of a file
-/// changed since are not written.
+/// a copy of that file; one said to follow another file, and one of a file changed since, are not
+/// written.
 #[test]
 fn an_update_is_written_after_the_file_the_worker_was_handed() {
     let directory = beside("appended-event");
@@ -671,22 +742,20 @@ fn an_update_is_written_after_the_file_the_worker_was_handed() {
     let mut host = a_host();
     holds(&mut host, &source);
 
-    let said = host.write_appended(DocumentId(0), &update);
-    assert!(said.contains("never asked for"), "{said}");
-    assert!(!edited.exists());
-
     for other in [&b"%PDF-1.7 ORIGINAL\nupdate"[..], b"%PDF-1.7\nupdate"] {
-        host.ask_to_save();
         let length = other.len() - b"\nupdate".len();
         let of_another = viewer_core::Appended::of(other.to_vec(), length);
-        let said = host.write_appended(DocumentId(0), &of_another);
+        let said = host.write_appended(
+            (DocumentId(0), viewer_core::SaveNumber::new(1)),
+            &of_another,
+        );
         assert!(said.contains("does not hold the bytes"), "{said}");
         assert!(!edited.exists());
     }
 
-    host.ask_to_save();
     host.event(Event::Appended {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         update: update.clone(),
     });
     assert_eq!(
@@ -695,8 +764,7 @@ fn an_update_is_written_after_the_file_the_worker_was_handed() {
     );
 
     std::fs::write(&source, b"%PDF-1.7 original and more").expect("another program writes");
-    host.ask_to_save();
-    let said = host.write_appended(DocumentId(0), &update);
+    let said = host.write_appended((DocumentId(0), viewer_core::SaveNumber::new(1)), &update);
     assert!(said.contains("changed on disk"), "{said}");
     assert!(!directory.join("form.edited (2).pdf").exists());
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
@@ -713,9 +781,8 @@ fn a_saved_document_that_does_not_append_to_the_file_is_refused() {
 
     let mut host = a_host();
     holds(&mut host, &source);
-    host.ask_to_save();
     let said = host.write_saved(
-        DocumentId(0),
+        (DocumentId(0), viewer_core::SaveNumber::new(1)),
         b"%PDF-1.7 a file of the worker's composition",
     );
 
@@ -729,7 +796,7 @@ fn a_saved_document_that_does_not_append_to_the_file_is_refused() {
 }
 
 /// An asked-for save that appends to the document goes to `<stem>.edited.pdf` and leaves the
-/// document's bytes alone; the one it answered is spent.
+/// document's bytes alone.
 #[test]
 fn saved_bytes_go_to_edited_path_and_leave_ordinary_source_unchanged() {
     let directory = beside("saved-event-ordinary");
@@ -741,19 +808,14 @@ fn saved_bytes_go_to_edited_path_and_leave_ordinary_source_unchanged() {
 
     let mut host = a_host();
     holds(&mut host, &source);
-    host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: saved.to_vec(),
     });
 
     assert_eq!(std::fs::read(&destination).expect("edited output"), saved);
     assert_eq!(std::fs::read(&source).expect("original remains"), original);
-    assert!(
-        host.write_saved(DocumentId(0), saved)
-            .contains("never asked for"),
-        "the answered save is spent"
-    );
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
 }
 
@@ -768,9 +830,9 @@ fn already_edited_input_gets_a_second_suffix_and_is_preserved() {
 
     let mut host = a_host();
     holds(&mut host, &source);
-    host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: saved.to_vec(),
     });
 
@@ -795,9 +857,9 @@ fn saved_event_with_directory_at_destination_does_not_damage_source() {
 
     let mut host = a_host();
     holds(&mut host, &source);
-    host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: b"source-survives-failed-write and an update".to_vec(),
     });
 
@@ -923,8 +985,8 @@ fn a_restriction_at_ask_is_put_on_the_card() {
 }
 
 /// The whole copy offered for a save the file cannot take is put on the card: Escape writes
-/// nothing, Enter has it written beside the original under a name of its own, and one the person
-/// did not ask for is not written (ADR 10331).
+/// asks for nothing, and what Enter asks for is written beside the original under a name of its own
+/// (ADR 10331).
 #[test]
 fn the_offer_of_a_copy_is_put_on_the_card_and_a_yes_writes_it() {
     let directory = beside("fresh-copy");
@@ -935,21 +997,33 @@ fn the_offer_of_a_copy_is_put_on_the_card_and_a_yes_writes_it() {
     holds(&mut host, &source);
     let written = || Event::FreshCopy {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: b"%PDF-1.7 the copy".to_vec(),
     };
     for (key, expected) in [(NamedKey::Escape, false), (NamedKey::Enter, true)] {
-        host.ask_to_save();
         host.event(Event::FreshCopyOffered {
             document: DocumentId(0),
             refusal: "this file cannot take an update".to_owned(),
             carried: None,
         });
         assert!(host.question.shown, "the offer is on the card");
-        host.press(&Key::Named(key));
+        // What the answer sends is held, where it can be looked at.
+        host.answering = true;
+        host.question_key(&Key::Named(key));
+        host.answering = false;
         assert!(!host.question.shown, "the card came down");
-        host.event(written());
-        assert_eq!(copy.exists(), expected, "{key:?}");
+        let asked = host.held.iter().any(|held| {
+            matches!(
+                held,
+                crate::exchange::Held::Command {
+                    command: viewer_core::Command::SaveFreshCopy { .. },
+                    ..
+                }
+            )
+        });
+        assert_eq!(asked, expected, "{key:?}");
     }
+    host.event(written());
     assert_eq!(
         std::fs::read(&copy).expect("the copy"),
         b"%PDF-1.7 the copy"
@@ -958,8 +1032,6 @@ fn the_offer_of_a_copy_is_put_on_the_card_and_a_yes_writes_it() {
         std::fs::read(&source).expect("the original"),
         b"%PDF-1.7 original"
     );
-    host.event(written());
-    assert!(!directory.join("form.fresh-copy (2).pdf").exists());
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
 }
 
@@ -969,7 +1041,8 @@ fn the_offer_of_a_copy_is_put_on_the_card_and_a_yes_writes_it() {
 /// A compromised worker chooses an event's strings whole, and an honest one passes on a note the
 /// document wrote; either can carry an escape sequence (OSC 52 writes the clipboard, OSC 0 the
 /// title) or a bidirectional override. So no line this file's event arms print leaves unescaped:
-/// each goes through [`crate::events::said_of_the_worker`], and the source holds no other way out.
+/// each goes through [`crate::events::said_of_the_worker`] or [`viewer_host::terminal::line`], and
+/// `viewer-host`'s `tests/every_line_is_escaped.rs` holds that the source has no other way out.
 #[test]
 fn the_workers_words_reach_the_terminal_escaped() {
     use viewer_host::untrusted::{SENTENCE_BYTES, escaped};
@@ -988,12 +1061,6 @@ fn the_workers_words_reach_the_terminal_escaped() {
         );
         assert!(printed.len() <= SENTENCE_BYTES, "{} bytes", printed.len());
     }
-    let source = include_str!("events.rs");
-    let printing = source.matches(concat!("eprint", "ln!(")).count();
-    assert_eq!(
-        printing, 1,
-        "every line the event arms print goes through `say!`, whose one `eprintln!` escapes it"
-    );
 }
 
 /// ADR 4554: the password the card opened the window's file with is lent to that file's
@@ -1204,9 +1271,9 @@ fn a_linked_file_is_the_windows_only_once_it_has_opened() {
     host.event(needs_other());
     host.the_answers(vec![opened()], None);
     assert_eq!(host.file.path(), linked);
-    host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: b"%PDF-1.7 linked and an update".to_vec(),
     });
     assert_eq!(
@@ -1250,7 +1317,7 @@ fn a_file_supplied_by_an_event_is_not_what_the_next_event_is_about() {
 
 /// **Work no command of this window's made goes with its worker** — a script's, say — and is said to
 /// be gone and not marked as held (review 3170's C06, ADRs 9568, 9821): the title loses its mark and
-/// says the loss, a save the dead worker owed is owed no more, and the close claims nothing.
+/// says the loss, and the close claims nothing.
 #[test]
 fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
     let mut host = a_host();
@@ -1258,7 +1325,6 @@ fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
         document: DocumentId(0),
         dirty: true,
     });
-    host.ask_to_save();
     host.died(&ConfinedError::WorkerDied {
         detail: "killed".to_owned(),
     });
@@ -1269,6 +1335,4 @@ fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
         host.title()
     );
     assert!(host.closing_said().is_none());
-    let said = host.write_saved(DocumentId(0), b"anything");
-    assert!(said.contains("never asked for"), "{said}");
 }

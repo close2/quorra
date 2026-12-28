@@ -1,12 +1,15 @@
 //! §12.5.6.14's popups placed over the page, and a note's editor.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gtk4::glib;
 use gtk4::prelude::*;
 use viewer_core::{Answer, Command, Edit, Query};
 
-use viewer_host::OpenedOver;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::trace::Topic;
+use viewer_host::{OpenedOver, c_text};
 
 use super::rich_text::{rich_note, run_face, run_tag};
 use super::window::logical;
@@ -31,7 +34,12 @@ impl Host {
             self.popups_in = sitting;
             self.end_note();
         }
-        if self.popups_shown == popups {
+        let waits = self
+            .note_editor
+            .as_ref()
+            .is_some_and(|editor| self.state.note_waits(editor.note));
+        let stands = |editor: &NoteEditor| waits || editor.shows_what(popups);
+        if self.popups_shown == popups && self.note_editor.as_ref().is_none_or(stands) {
             return;
         }
         for placed in self.popups.drain(..) {
@@ -50,7 +58,7 @@ impl Host {
                 .as_mut()
                 .filter(|editor| window.note == Some(editor.note))
             {
-                let (x, y) = editor.follow(window, scale);
+                let (x, y) = editor.follow(window, scale, waits);
                 self.ui.fixed.move_(&editor.frame, x, y);
                 continue;
             }
@@ -115,7 +123,8 @@ impl Host {
                 if let Some(annotation) =
                     over.take(host, viewer_host::annotating::TYPED_FOR_ANOTHER)
                 {
-                    host.dispatch(Command::Edit(Edit::SetNoteText { annotation, text }));
+                    let words = Edit::SetNoteText { annotation, text };
+                    host.dispatch_to_the_shown(Command::Edit(words));
                 }
             });
         };
@@ -278,6 +287,10 @@ pub(crate) struct NoteEditor {
     view: gtk4::TextView,
     /// The runs' faces over the editor's text.
     styled: NoteStyle,
+    /// The note's text the editor stands for, which it shows as [`c_text::shown`] has it.
+    text: Rc<RefCell<String>>,
+    /// The handler that sends what is typed, held while the editor is written into.
+    sends: glib::SignalHandlerId,
 }
 
 impl NoteEditor {
@@ -305,12 +318,12 @@ impl NoteEditor {
             .and_then(|before| i32::try_from(before.chars().count()).ok());
         buffer
             .place_cursor(&caret.map_or_else(|| buffer.end_iter(), |at| buffer.iter_at_offset(at)));
-        buffer.connect_changed(move |buffer| {
-            typed(
-                buffer
-                    .text(&buffer.start_iter(), &buffer.end_iter(), false)
-                    .to_string(),
-            );
+        let stands_for = Rc::new(RefCell::new(text.clone()));
+        let held = Rc::clone(&stands_for);
+        let sends = buffer.connect_changed(move |buffer| {
+            let now = c_text::typed_over(&held.borrow(), &all_of(buffer));
+            held.replace(now.clone());
+            typed(now);
         });
         let keys = gtk4::EventControllerKey::new();
         keys.connect_key_pressed(move |_, key, _, _| {
@@ -347,20 +360,58 @@ impl NoteEditor {
             frame,
             view,
             styled,
+            text: stands_for,
+            sends,
         };
         (editor, (f64::from(x) / scale, f64::from(y) / scale), said)
     }
 
     /// The editor drawn as its window, now answered as `window`, would draw the note, and sized to
     /// it: its corner in logical pixels at `scale` is returned for the window to move it to.
-    pub(crate) fn follow(&mut self, window: &viewer_host::Window<'_>, scale: f64) -> (f64, f64) {
+    ///
+    /// The window's text is the note's, so where it is not what the editor shows — an undo, a
+    /// redo, a script's words, an edit refused — the editor shows it, with the caret as near where
+    /// it was as the text allows, and sends nothing: the next key would write the old words back
+    /// (ADR 10546). `waits` where something typed here is not in the answer yet, which then says
+    /// what the note held before it, and the editor keeps its own.
+    pub(crate) fn follow(
+        &mut self,
+        window: &viewer_host::Window<'_>,
+        scale: f64,
+        waits: bool,
+    ) -> (f64, f64) {
         let (x, y, width, height) = window.place;
+        if !waits && !self.shows(window.text) {
+            window.text.clone_into(&mut self.text.borrow_mut());
+            let buffer = &self.styled.buffer;
+            let caret = buffer.cursor_position();
+            buffer.block_signal(&self.sends);
+            buffer.set_text(&c_text::shown(window.text));
+            buffer.unblock_signal(&self.sends);
+            // An offset past the end is the end.
+            buffer.place_cursor(&buffer.iter_at_offset(caret));
+        }
         self.styled.style(window.text, window.rich);
         self.frame.set_size_request(
             logical(f64::from(width), scale),
             logical(f64::from(height), scale),
         );
         (f64::from(x) / scale, f64::from(y) / scale)
+    }
+
+    /// Whether the editor shows `text`, a break between lines being one however it is spelt: the
+    /// editor's is a line feed, and the note it is written into has a carriage return there.
+    fn shows(&self, text: &str) -> bool {
+        use pdf_model::popup::as_written;
+        as_written(&all_of(&self.styled.buffer)) == as_written(&c_text::shown(text))
+    }
+
+    /// Whether the editor shows what `popups` answers of its note, or they answer nothing of it.
+    pub(crate) fn shows_what(&self, popups: &[viewer_core::PopupWindow]) -> bool {
+        popups
+            .iter()
+            .find(|window| window.note == Some(self.note))
+            .is_none_or(|window| self.shows(window.text.as_deref().unwrap_or_default()))
     }
 
     /// The keyboard into the editor, from an idle: after GTK's own handling of the press that
@@ -417,7 +468,7 @@ impl NoteStyle {
         view.set_top_margin(POPUP_PADDING);
         view.set_vexpand(true);
         let buffer = view.buffer();
-        buffer.set_text(text);
+        buffer.set_text(&c_text::shown(text));
         let said = gtk4::Label::new(None);
         said.set_xalign(0.0);
         said.set_wrap(true);
@@ -442,10 +493,9 @@ impl NoteStyle {
         for tag in self.tags.drain(..) {
             table.remove(&tag);
         }
-        let (start, end) = self.buffer.bounds();
-        let held = self.buffer.text(&start, &end, false);
+        let held = all_of(&self.buffer);
         let spans = rich
-            .filter(|_| held.as_str() == text)
+            .filter(|_| held.as_str() == c_text::shown(text))
             .and_then(|note| Some((note, viewer_host::popup::run_spans(text, note)?)));
         let Some((note, spans)) = spans else {
             self.said.set_visible(false);
@@ -477,6 +527,12 @@ impl NoteStyle {
         self.said.set_text(sentence.as_deref().unwrap_or_default());
         self.said.set_visible(sentence.is_some());
     }
+}
+
+/// Everything a buffer holds.
+fn all_of(buffer: &gtk4::TextBuffer) -> glib::GString {
+    let (start, end) = buffer.bounds();
+    buffer.text(&start, &end, false)
 }
 
 /// A widget's own font size in points, which a rich run's relative size is of; ten where the
@@ -549,7 +605,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
         let (edge, ground) = (viewer_host::popup::EDGE, viewer_host::popup::PAPER);
         cr.set_source_rgb(f64::from(edge.r), f64::from(edge.g), f64::from(edge.b));
         if let Err(error) = cr.paint() {
-            eprintln!("note: cannot draw a popup window's edge: {error}");
+            viewer_host::say!("note: cannot draw a popup window's edge: {error}");
             return;
         }
         cr.set_source_rgb(
@@ -559,7 +615,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
         );
         cr.rectangle(1.0, 1.0, f64::from(width) - 2.0, f64::from(height) - 2.0);
         if let Err(error) = cr.fill() {
-            eprintln!("note: cannot draw a popup window's paper: {error}");
+            viewer_host::say!("note: cannot draw a popup window's paper: {error}");
         }
     });
     frame.set_child(Some(&paper));
@@ -583,7 +639,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
     bar.set_margin_end(POPUP_PADDING);
     // §12.5.6.2's `/T`: "[t]he text label that shall be displayed in the title bar of the
     // annotation's popup window when open and active."
-    let title = gtk4::Label::new(Some(window.title));
+    let title = gtk4::Label::new(Some(&c_text::shown(window.title)));
     title.set_xalign(0.0);
     title.set_hexpand(true);
     title.set_ellipsize(pango::EllipsizeMode::End);
@@ -610,7 +666,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
                 f64::from(colour.b),
             );
             if let Err(error) = cr.paint() {
-                eprintln!("note: cannot draw a popup window's title bar: {error}");
+                viewer_host::say!("note: cannot draw a popup window's title bar: {error}");
             }
         });
         painted.set_child(Some(&ground));
@@ -645,7 +701,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
         );
         comment.set_margin_end(POPUP_PADDING);
         if let Some(who) = reply.title.as_deref().filter(|who| !who.is_empty()) {
-            let author = gtk4::Label::new(Some(who));
+            let author = gtk4::Label::new(Some(&c_text::shown(who)));
             author.set_xalign(0.0);
             author.set_ellipsize(pango::EllipsizeMode::End);
             author.add_css_class("dim-label");
@@ -654,7 +710,9 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
         if let Some(rich) = reply.rich.as_ref() {
             comment.append(&rich_note(rich).0);
         } else {
-            let said = gtk4::Label::new(Some(reply.text.as_deref().unwrap_or_default()));
+            let said = gtk4::Label::new(Some(&c_text::shown(
+                reply.text.as_deref().unwrap_or_default(),
+            )));
             said.set_xalign(0.0);
             said.set_yalign(0.0);
             said.set_wrap(true);
@@ -686,7 +744,7 @@ fn popup_body(window: &viewer_host::Window<'_>) -> (gtk4::Widget, Vec<NoteText>)
         let (body, texts) = rich_note(rich);
         return (body.upcast(), texts);
     }
-    let note = gtk4::Label::new(Some(window.text));
+    let note = gtk4::Label::new(Some(&c_text::shown(window.text)));
     note.set_xalign(0.0);
     note.set_yalign(0.0);
     note.set_wrap(true);

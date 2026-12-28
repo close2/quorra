@@ -152,7 +152,8 @@ pub struct Survey {
     forms: BTreeMap<ObjectId, Painted>,
     /// How many bytes [`Self::fonts`] holds in strings.
     shown_bytes: usize,
-    /// Whether [`MAX_SHOWN_BYTES`] stopped the survey keeping strings.
+    /// Whether [`MAX_SHOWN_BYTES`] stopped the survey keeping strings, or the page's allowance of
+    /// nested content streams stopped the reading.
     truncated: bool,
 }
 
@@ -175,8 +176,14 @@ impl Survey {
         self.forms.iter().map(|(&form, &painted)| (form, painted))
     }
 
-    /// Whether [`MAX_SHOWN_BYTES`] stopped the survey keeping shown strings, so that
-    /// [`Self::fonts`] is not every string the page showed.
+    /// The page was not read to its end, so what it showed is not all here (ADR 10507).
+    pub(super) fn stopped_short(&mut self) {
+        self.truncated = true;
+    }
+
+    /// Whether [`MAX_SHOWN_BYTES`] stopped the survey keeping shown strings, or the page past
+    /// [`super::HEADLESS_FORM_ENTRIES`] was not read to its end, so that [`Self::fonts`] is not
+    /// every string the page showed.
     #[must_use]
     pub const fn truncated(&self) -> bool {
         self.truncated

@@ -29,7 +29,7 @@ use crate::Rendered;
 use crate::command::{Command, Selection as CommandSelection};
 use crate::event::{Event, Extraction};
 use crate::interact;
-use crate::open::{Chosen, Doing, Open};
+use crate::open::{Doing, Open};
 
 mod accessibility;
 pub(crate) mod allowance;
@@ -283,6 +283,8 @@ pub struct Viewer {
     /// Whether the host makes a signed document's report on a thread of its own
     /// ([`Self::reports_beside`]).
     reports_beside: bool,
+    /// Whether a search waits for a page the host is reading ([`Self::searches_beside_the_read`]).
+    searches_beside: bool,
     /// §7.6.5.1's certificate and key, as [`Command::Recipient`] last supplied them, and none until
     /// a host does (ADR 2822). Read by an open only after the file has said it needs one.
     recipient: Option<crate::RecipientSecret>,
@@ -540,6 +542,7 @@ impl Viewer {
             restrictions: crate::RestrictionPolicy::default(),
             trust: Arc::default(),
             reports_beside: false,
+            searches_beside: false,
             scripting: crate::Scripting::Off,
             memo_budget: pdf_model::content::MEMO_BUDGET,
             sequence_budget: pdf_model::view::MAX_SEQUENCE_TIME,
@@ -1081,10 +1084,10 @@ impl Viewer {
                 document,
                 protection,
             } => self.save_fresh_copy(document, protection, events),
-            Command::Written { document } => self.written(document, events),
+            Command::Written { document, save } => self.written(document, save, events),
             Command::OnDisk { document } => {
                 if let Some(open) = self.documents.get_mut(&document) {
-                    open.view.mark_saved();
+                    open.on_disk();
                 }
             }
             Command::OpenSignedRevision { id, of, signature } => {
@@ -1096,6 +1099,12 @@ impl Viewer {
                 let Some(open) = self.focused_mut() else {
                     return;
                 };
+                let page = open.page_index;
+                // A page that is still being read has no text yet, so what was asked waits for it.
+                open.selects_all_of = (matches!(selection, CommandSelection::All)
+                    && open.readback(page).is_none()
+                    && open.on(page).is_some())
+                .then_some(page);
                 open.selection = match selection {
                     // The *current* page's text, which is what "all" has always meant here — and
                     // still means, now that a **drag** may cross a page boundary and this does
@@ -1105,9 +1114,7 @@ impl Viewer {
                     // over several pages joins their readbacks with a line break that no page
                     // states, so a command that quietly selected them would put a character into
                     // that string which neither page has. ADR 0444.
-                    CommandSelection::All => open
-                        .readback(open.page_index)
-                        .map(|readback| Chosen::in_page(open.page_index, (0, readback.text.len()))),
+                    CommandSelection::All => open.everything_on(page),
                     CommandSelection::None => None,
                 };
                 events.push(damage(viewport));
@@ -1210,6 +1217,25 @@ impl Viewer {
         self.documents
             .get(&document)
             .map(|open| open.document.bytes().clone())
+    }
+
+    /// What the field of that name holds in the document in front, on whichever page its widgets are:
+    /// [`crate::Query::Fields`] answers for the pages shown, and [`crate::Edit::SetField`] sets a field
+    /// of any.
+    #[must_use]
+    pub fn field_holds(
+        &self,
+        field: &pdf_model::view::QualifiedName,
+    ) -> Option<pdf_model::view::ShownValue> {
+        let open = self.focused()?;
+        open.view.field_value(&open.document, field.clone())
+    }
+
+    /// The same of a text note, whose words [`crate::Edit::SetNoteText`] sets on any page.
+    #[must_use]
+    pub fn note_says(&self, note: pdf_syntax::ObjectId) -> Option<String> {
+        let open = self.focused()?;
+        pdf_model::popup::note_says(&open.document, &open.view, note)
     }
 
     /// The document in front, and the file it is of, where one is open: what a host holds beside a
@@ -1610,6 +1636,24 @@ mod tests {
             .handle(Command::Present(crate::PresentationMode::On))
             .for_each(drop);
         viewer
+    }
+
+    /// A read let go before its end brings back a part of a page, which is taken in as nothing at all,
+    /// and the page waits for a read as it did (ADR 10620).
+    #[test]
+    fn a_read_let_go_is_taken_in_as_nothing() {
+        let mut viewer = showing_page_one();
+        viewer
+            .handle_unread(Command::GoTo(crate::PageTarget::Next))
+            .for_each(drop);
+        let read_out = viewer
+            .read_out((300, 200), 1.0)
+            .expect("the page the turn brought on is handed out");
+        viewer.let_go_of_the_read();
+        let read = read_out.read(&pdf_model::progress::Parts::new());
+        assert_eq!(viewer.anticipated(read, None).count(), 0);
+        assert!(viewer.awaits_a_read(), "the page is to be read whole");
+        assert!(viewer.read_out((300, 200), 1.0).is_some());
     }
 
     /// §12.4.4.1's `/Dur` advance is a page turn inside a `Command::Tick`, and its read is handed

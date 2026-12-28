@@ -103,7 +103,7 @@ impl Host {
             fields,
             (scale, focused.as_ref()),
             // What waits behind a page's read is not in the viewer's answer yet (ADR 10192).
-            &viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn),
+            &self.state.fields_waiting(),
             &self.suppress,
             |widget, (x, y)| fixed.move_(widget, x, y),
         );
@@ -120,13 +120,13 @@ impl Host {
             let (Some(standing), Some(made)) = (self.placed.get_mut(*place), made) else {
                 continue;
             };
-            let was = std::mem::replace(standing, made).widget;
-            let now = &standing.widget;
+            let replaced = std::mem::replace(standing, made);
+            let (was, now) = (&replaced.widget, &standing.widget);
             self.ui.fixed.put(now, 0.0, 0.0);
             // In the old one's turn of the drawing order and of GTK's Tab.
-            now.insert_after(&self.ui.fixed, Some(&was));
-            controls::takes_over(&was, now, focused.as_ref(), &self.suppress);
-            self.ui.fixed.remove(&was);
+            now.insert_after(&self.ui.fixed, Some(was));
+            controls::takes_over(&replaced, standing, focused.as_ref(), &self.suppress);
+            self.ui.fixed.remove(was);
         }
         self.state.trace.say(
             Topic::Panel,

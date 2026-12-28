@@ -3,7 +3,8 @@
 //! and `/Contents`' bytes (ADRs 1466, 1722, 1782; filed here by ADR 1908).
 
 use viewer_core::{Command, Edit};
-use viewer_host::OpenedOver;
+use viewer_host::native_window::NativeWindow as _;
+use viewer_host::{OpenedOver, c_text};
 
 use crate::bridge::ffi::{QtNoteSpan, QtPopup, QtRichParagraph, QtRichRun, QtTab};
 
@@ -18,13 +19,30 @@ impl Host {
         let annotation = pdf_syntax::ObjectId::new(number, generation);
         let open = self.note_open.clone();
         if open.is_some_and(|open| *open.what() == annotation && open.still_shown(self)) {
-            self.dispatch(Command::Edit(Edit::SetNoteText {
-                annotation,
-                text: text.to_owned(),
-            }));
+            self.note_typed = Some(annotation);
+            // The editor spells every break one way; those the person did not change are the note's.
+            let held = self
+                .popups_shown
+                .iter()
+                .find(|window| window.note == Some(annotation))
+                .and_then(|window| window.text.as_deref())
+                .unwrap_or_default();
+            let text = c_text::with_its_breaks(held, text);
+            self.dispatch_to_the_shown(Command::Edit(Edit::SetNoteText { annotation, text }));
         } else {
             self.say(viewer_host::annotating::TYPED_FOR_ANOTHER);
         }
+    }
+
+    /// Whether something typed into the note of this name is not in the answer yet, so that its
+    /// window says what the note held before and the editor keeps its own (ADR 10546).
+    pub(crate) fn note_waits(&self, number: u32, generation: u16) -> bool {
+        self.waits(pdf_syntax::ObjectId::new(number, generation))
+    }
+
+    /// [`Self::note_waits`], of the object.
+    pub(super) fn waits(&self, note: pdf_syntax::ObjectId) -> bool {
+        self.state.note_waits(note)
     }
 
     /// Whether the note being typed into is the one of this name in the file that is shown, so that

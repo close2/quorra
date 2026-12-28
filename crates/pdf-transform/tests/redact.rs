@@ -8239,15 +8239,14 @@ fn a_calculator_function_of_sixty_four_outputs_is_stitched() {
     assert_eq!(at(&function, 0.5), vec![0.5; 64]);
 }
 
-/// A page that places one shading many times makes one cleared span a placement: the stitching
+/// A region of many quadrilaterals clears one span of a shading's parameter at each: the stitching
 /// function written holds at most 1024 pieces, and a page that would need more is refused by name
 /// rather than rewritten at a size a hostile page chooses. The most outputs a constant is written
 /// for make the largest rewrite.
 #[test]
 fn the_stitching_function_written_for_a_calculator_has_a_bound_on_its_pieces() {
-    // A circle of radius 0.05 moves from x = 10 to x = 190 over the parameter; placement i moves
-    // the shading 0.15 further left, so the one quad about x = 100 holds the circle wholly at
-    // parameter 0.5 + i / 1200 and at no other placement's.
+    // A circle of radius 0.05 moves from x = 10 to x = 190 over the parameter; the i-th quad, 0.2
+    // wide about x = 100 + 0.15 i, holds the circle wholly about the parameter 0.5 + i / 1200 alone.
     let shading = b"<< /ShadingType 3 /ColorSpace /DeviceGray /Coords [10 100 0.05 190 100 0.05] \
         /Function 7 0 R >>"
         .to_vec();
@@ -8257,28 +8256,27 @@ fn the_stitching_function_written_for_a_calculator_has_a_bound_on_its_pieces() {
         format!("{{ {} }}", "dup ".repeat(63)).as_bytes(),
     );
     // N cleared spans, none at either end of the domain, make 2N + 1 pieces.
-    for (placements, accepted) in [(511, true), (512, false)] {
-        let mut content = String::new();
-        for i in 0..placements {
+    for (spans, accepted) in [(511, true), (512, false)] {
+        // One more holds all that is painted, so that no clip is cut into as many pieces.
+        let mut quads = String::from("29 41 41 41 29 29 41 29 ");
+        for i in 0..spans {
+            let (left, right) = (99.9 + 0.15 * f64::from(i), 100.1 + 0.15 * f64::from(i));
             let _ = write!(
-                content,
-                "q 1 0 0 1 -{} 0 cm /Sh0 sh Q ",
-                0.15 * f64::from(i)
+                quads,
+                "{left} 100.1 {right} 100.1 {left} 99.9 {right} 99.9 "
             );
         }
-        let bytes = page_with(
+        let bytes = page_with_annotation(
             "<< /Shading << /Sh0 6 0 R >> >>",
-            &content,
-            [99.9, 99.9, 100.1, 100.1],
+            "30 30 10 10 re W n /Sh0 sh",
+            &format!(
+                "<< /Type /Annot /Subtype /Redact /Rect [29 29 190 101] /QuadPoints [{quads}] >>"
+            ),
             &[shading.clone(), program.clone()],
         );
         let (report, out) = redact(&bytes);
         if accepted {
-            assert!(
-                report.refused.is_empty(),
-                "{placements}: {:?}",
-                report.refused
-            );
+            assert!(report.refused.is_empty(), "{spans}: {:?}", report.refused);
             let (_, function) = output_function(&out);
             assert!(
                 at(&function, 0.4)
@@ -10482,13 +10480,49 @@ fn every_image(bytes: &[u8]) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// Asserts, by place on the page, that a tiling fixture's image holds nothing under \[80, 120]² and
+/// the source's values beside it.
+///
+/// The image is placed over \[50, 150]² as an 8×8 grid of 12.5-point samples, and the region ends
+/// inside samples of it. So the picture is written on a finer grid, each source sample as several of
+/// its value (ADR 10680), and a sample of that grid is destroyed where the region covers any of it
+/// (ADR 10634).
+fn the_cells_image_is_clear_of_the_region(image: &[u8]) {
+    let source = distinct_samples();
+    let side = image.len().isqrt();
+    assert_eq!(
+        side * side,
+        image.len(),
+        "the grid is as wide as it is high"
+    );
+    assert_eq!(side % 8, 0, "each source sample is whole samples");
+    // §8.9.5.2's rows run from the top of the unit square; the region is as far from the top as from
+    // the foot, so one test serves both directions. In units of 1/side of a point, the image's 100
+    // points are 100 * side, and one sample of it is 100 wide.
+    let covered = |at: usize| (at + 1) * 100 > 30 * side && at * 100 < 70 * side;
+    // A sample taken reaches no further than two points past the region.
+    assert!(100 <= 2 * side, "the samples are at most two points wide");
+    for row in 0..side {
+        for col in 0..side {
+            let value = image[row * side + col];
+            if covered(row) && covered(col) {
+                assert_eq!(value, 0, "sample ({col}, {row}) of {side} is destroyed");
+            } else {
+                let from = row * 8 / side * 8 + col * 8 / side;
+                assert_eq!(
+                    value, source[from],
+                    "sample ({col}, {row}) of {side} is kept"
+                );
+            }
+        }
+    }
+}
+
 /// 2324-D01: a tiling pattern's cell drawn once under the region has its image's samples there
 /// destroyed, not left in the cell behind the cut path. §12.5.6.23: "If a portion of an image is
 /// contained in a redaction region, that portion of the image data shall be destroyed; clipping
-/// or image masks shall not be used to hide that data." The image is placed over \[50, 150]² as an
-/// 8×8 grid of 12.5-point samples, so the samples whose centres lie in \[80, 120]² are columns and
-/// rows 2 to 5 (centres 81.25 to 118.75); every other sample is the source's, and the second
-/// page shows what it showed.
+/// or image masks shall not be used to hide that data." What is outside the region is the source's
+/// ([`the_cells_image_is_clear_of_the_region`]), and the second page shows what it showed.
 #[test]
 fn a_tiling_pattern_cell_drawn_once_has_its_image_cleared_under_the_region() {
     let bytes = tiling_fixture("", 400);
@@ -10496,18 +10530,7 @@ fn a_tiling_pattern_cell_drawn_once_has_its_image_cleared_under_the_region() {
     assert!(report.refused.is_empty(), "{:?}", report.refused);
     let images = every_image(&out);
     assert_eq!(images.len(), 1, "the cell's one image is written once");
-    let source = distinct_samples();
-    for row in 0..8 {
-        for col in 0..8 {
-            let at = row * 8 + col;
-            let inside = (2..=5).contains(&row) && (2..=5).contains(&col);
-            if inside {
-                assert_eq!(images[0][at], 0, "sample ({col}, {row}) is destroyed");
-            } else {
-                assert_eq!(images[0][at], source[at], "sample ({col}, {row}) is kept");
-            }
-        }
-    }
+    the_cells_image_is_clear_of_the_region(&images[0]);
     let document = Document::open_with_limits(out.clone(), Limits::DEFAULT).expect("it opens");
     let second = pdf_model::Pages::new(&document).get(1).expect("page two");
     assert_eq!(pdf_model::interpret(&document, &second).text.trim(), "KEEP");
@@ -10517,8 +10540,7 @@ fn a_tiling_pattern_cell_drawn_once_has_its_image_cleared_under_the_region() {
 /// glyph's cell is entered as a painted path's is (ADR 3963, ADR 3946): the cell drawn once has
 /// its image's samples under the region destroyed, \[80, 120]² being inside the two glyphs' box
 /// (Helvetica's `W` at 60 points from (70, 85) spans about \[70, 183] × \[73, 128]), and the
-/// samples are the ones [`a_tiling_pattern_cell_drawn_once_has_its_image_cleared_under_the_region`]
-/// names.
+/// samples are the ones [`the_cells_image_is_clear_of_the_region`] names.
 #[test]
 fn a_glyph_filled_with_a_tiling_pattern_has_its_cell_entered() {
     let bytes = tiling_fixture_painting(
@@ -10530,18 +10552,7 @@ fn a_glyph_filled_with_a_tiling_pattern_has_its_cell_entered() {
     assert!(report.refused.is_empty(), "{:?}", report.refused);
     let images = every_image(&out);
     assert_eq!(images.len(), 1, "the cell's one image is written once");
-    let source = distinct_samples();
-    for row in 0..8 {
-        for col in 0..8 {
-            let at = row * 8 + col;
-            let inside = (2..=5).contains(&row) && (2..=5).contains(&col);
-            if inside {
-                assert_eq!(images[0][at], 0, "sample ({col}, {row}) is destroyed");
-            } else {
-                assert_eq!(images[0][at], source[at], "sample ({col}, {row}) is kept");
-            }
-        }
-    }
+    the_cells_image_is_clear_of_the_region(&images[0]);
     assert!(!contains(&out, b"(WW)"), "the glyphs are removed");
 }
 
@@ -11091,7 +11102,7 @@ fn an_overlay_naming_the_edited_form_draws_the_page_s_copy() {
         !report
             .warnings
             .iter()
-            .any(|warning| warning.detail.contains("as a copy of its own")),
+            .any(|warning| warning.detail.contains("still in this file")),
         "no original is kept, so none is reported kept: {:#?}",
         report.warnings
     );

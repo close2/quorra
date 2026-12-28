@@ -1548,7 +1548,13 @@ impl Uri {
             reason = "rounded and finite, and a page is bounded by §14.11.2's 14 400 units"
         )]
         let (across, down) = (across as i64, down as i64);
-        format!("{}?{across},{down}", self.uri)
+        // RFC 3986 section 3.4 ends a query at the "#" that opens the fragment, and what follows
+        // that sign never reaches the server the position is meant for (ADR 10536).
+        // not a repair: a URI with no fragment is all before it.
+        let (before, fragment) = self
+            .uri
+            .split_at(self.uri.find('#').unwrap_or(self.uri.len()));
+        format!("{before}?{across},{down}{fragment}")
     }
 }
 
@@ -2726,6 +2732,23 @@ mod tests {
         assert_eq!(
             uri.at_position((150.4, 641.5), [50.0, 442.0, 250.0, 742.0]),
             "http://www.iso.org/intro?100,101"
+        );
+    }
+
+    /// The position is part of the query, and RFC 3986 section 3.4 ends a query at the "#".
+    #[test]
+    fn is_map_puts_the_cursor_before_a_fragment() {
+        let doc = document(&[
+            "<< /Type /Catalog >>",
+            "<< /S /URI /URI (http://www.iso.org/intro#top) /IsMap true >>",
+        ]);
+        let actions = read(&doc, &Object::Reference(id(2)));
+        let [Action::Uri(uri)] = actions.as_slice() else {
+            panic!("one URI action");
+        };
+        assert_eq!(
+            uri.at_position((100.0, 542.0), [0.0, 442.0, 250.0, 742.0]),
+            "http://www.iso.org/intro?100,200#top"
         );
     }
 

@@ -130,7 +130,8 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   (ADR 9487).
 - **Colour** (`graphics/separations-of-one-name-agree`): **built** as a `supply` —
   `winner = "first" | "most-used"` names which of the file's own definitions of an ink the archive
-  keeps, so every byte written is the producer's (ADR 1188). `no-overprint-mode-one-under-icc-cmyk`'s
+  keeps, so every byte written is the producer's (ADR 1188); without one each definition keeps its colours
+  under an ink's name of its own (ADR 10630). `no-overprint-mode-one-under-icc-cmyk`'s
   `discard` is **built** too (ADR 1978): under `DeviceCMYK` marks it is a press's loss and is written 0,
   under ICC marks a statement. Nothing is left in this family.
 - **External stream data** (`file-structure/no-external-stream-data`): **built** for the bytes a

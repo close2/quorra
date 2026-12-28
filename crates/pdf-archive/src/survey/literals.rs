@@ -167,15 +167,17 @@ impl Walk<'_> {
         }
     }
 
-    /// Records a keyword no operator summary lists, once per page, stream kind and spelling.
+    /// Records a keyword no operator summary lists, once per page, stream and spelling: two forms of one
+    /// page that both use it are two places a reader has to be sent to.
     pub(super) fn note_unlisted_operator(&mut self, word: &[u8], page: usize, origin: Origin) {
-        if !self.first_time(Observation::Operator(page, origin.what, word.to_vec())) {
-            return;
-        }
         let place = origin
             .record
             .and_then(|at| self.survey.streams.get(at))
             .map_or_else(|| Where::page(page), |stream| stream.place.clone());
+        let seen = Observation::Operator(page, origin.what, place.object, word.to_vec());
+        if !self.first_time(seen) {
+            return;
+        }
         self.survey.unlisted.push(UnlistedOperator {
             page,
             place,

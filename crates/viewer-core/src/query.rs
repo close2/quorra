@@ -1080,8 +1080,13 @@ pub struct StructureCut {
     pub field_text: bool,
     /// The page's table cells have more than [`Self::CELL_HEADERS`] headers between them, or its
     /// tables more cells than are kept to look for headers among, so the cells after them name none
-    /// (ADR 10037).
+    /// (ADR 10037); or the identifiers the cells name and are named by are longer than are kept
+    /// (ADR 10487).
     pub cell_headers: bool,
+    /// The page's elements and annotations state more than [`Self::STATED_TEXT`] bytes of
+    /// descriptions, titles and languages between them, one count for every element that states
+    /// them, and what comes after is left out (ADR 10487).
+    pub stated_text: bool,
 }
 
 impl StructureCut {
@@ -1096,6 +1101,9 @@ impl StructureCut {
     /// How many header cells the cells of one page's tables name between them, which
     /// [`Self::cell_headers`] names.
     pub const CELL_HEADERS: usize = pdf_model::structure::MAX_CELL_HEADERS;
+    /// How many bytes of descriptions, titles and languages one page publishes, which
+    /// [`Self::stated_text`] names.
+    pub const STATED_TEXT: usize = crate::accessibility::MAX_STATED_TEXT;
     /// How many elements off the page are counted to place a table's cells, which
     /// [`Self::table_rows`] names.
     pub const COUNTED: usize = crate::accessibility::MAX_COUNTED;
@@ -1111,7 +1119,8 @@ impl StructureCut {
             || self.options
             || self.table_rows
             || self.field_text
-            || self.cell_headers)
+            || self.cell_headers
+            || self.stated_text)
     }
 
     /// Both readings' cuts, as one: what either was cut by.
@@ -1127,6 +1136,7 @@ impl StructureCut {
             table_rows: self.table_rows || other.table_rows,
             field_text: self.field_text || other.field_text,
             cell_headers: self.cell_headers || other.cell_headers,
+            stated_text: self.stated_text || other.stated_text,
         }
     }
 }

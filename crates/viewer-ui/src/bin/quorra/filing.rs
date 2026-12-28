@@ -9,6 +9,7 @@
 //! What the line's answer becomes is `viewer_host::attaching`'s in every window: the file read by
 //! `read_to_attach`, the removal by `detach` (ADRs 4147, 8662, 8887).
 
+use viewer_host::answering::{NOT_ANSWERED_YET, NotYet};
 use viewer_host::attaching::{self, Files};
 use winit::keyboard::{Key, NamedKey};
 
@@ -40,11 +41,20 @@ impl App {
     /// The band holds one bar at a time, so the find bar and Ctrl + O's line close first, as
     /// [`Self::choose_a_document`] closes the find bar.
     pub(crate) fn ask_for_files(&mut self, files: Files) {
-        let names = attaching::detachable(&self.viewer);
-        if files == Files::Detach && names.is_empty() {
-            println!("note: {}", crate::said(attaching::NOTHING_TO_DETACH));
-            return;
-        }
+        let names = match files {
+            Files::Detach => match attaching::detachable(&self.viewer) {
+                Ok(names) if names.is_empty() => {
+                    viewer_host::tell!("note: {}", crate::said(attaching::NOTHING_TO_DETACH));
+                    return;
+                }
+                Ok(names) => names,
+                Err(NotYet) => {
+                    viewer_host::tell!("note: {NOT_ANSWERED_YET}");
+                    return;
+                }
+            },
+            Files::AttachToDocument | Files::AttachToPage => Vec::new(),
+        };
         self.close_the_find_bar();
         if self.opener.shown {
             self.opener.toggle();
@@ -64,13 +74,18 @@ impl App {
                 }
             }
             Files::Detach => {
-                println!(
+                viewer_host::tell!(
                     "note: {}",
                     crate::said(&format!("attached files: {}", names.join(", ")))
                 );
             }
         }
         self.redraw();
+    }
+
+    /// Whether a line is up that takes what is typed: [`Self::typed_line_key`]'s.
+    pub(crate) fn typed_line_is_up(&self) -> bool {
+        self.opener.shown || self.filing.files.is_some()
     }
 
     /// A key press for whichever typed line is open, Ctrl + O's or one of the file chords',
@@ -122,10 +137,10 @@ impl App {
             Files::Detach => self.dispatch(attaching::detach(typed)),
             Files::AttachToDocument | Files::AttachToPage => {
                 match attaching::read_to_attach(std::path::Path::new(typed)) {
-                    Err(refused) => println!("note: {}", crate::said(&refused)),
+                    Err(refused) => viewer_host::tell!("note: {}", crate::said(&refused)),
                     Ok(chosen) if files == Files::AttachToPage => {
                         let said = self.arranging.carry(chosen);
-                        println!("note: {}", crate::said(&said));
+                        viewer_host::tell!("note: {}", crate::said(&said));
                     }
                     Ok(chosen) => {
                         self.dispatch(chosen.into_command(viewer_core::AttachHome::Document));

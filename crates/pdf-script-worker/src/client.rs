@@ -81,7 +81,7 @@ pub const DEADLINE: Duration = Duration::from_millis(250);
 
 /// How many workers one document may lose before no other is started.
 ///
-/// Each loss is a trigger that did not finish, reported by name; a document that loses this many
+/// Each loss is a trigger that did not finish in its time, reported by name; a document that loses this many
 /// is one whose scripts kill their worker as a matter of course, and starting a fifth costs the
 /// reader a process per keystroke for nothing.
 pub const MAX_DEATHS: usize = 4;
@@ -168,6 +168,10 @@ pub enum Cause {
     Died(String),
     /// It answered with bytes that are not a reply, so it was killed rather than believed.
     Garbled(String),
+    /// The deadline ran out as its answer arrived. The answer is kept and the worker is not: a
+    /// document whose every script takes the whole deadline costs a worker each time, and is
+    /// stopped as one whose scripts take longer is.
+    Late(Duration),
 }
 
 /// One worker lost, and the trigger it was running.
@@ -195,6 +199,11 @@ impl Death {
             Cause::Garbled(why) => {
                 format!("{what}: its worker answered with something that is not a reply ({why})")
             }
+            Cause::Late(deadline) => format!(
+                "{} finished as its {} ms ran out, and its worker was stopped",
+                self.subject,
+                deadline.as_millis()
+            ),
         }
     }
 }
@@ -784,10 +793,6 @@ impl ScriptWorker {
         };
         match conversed {
             Conversed::Done(done) => {
-                if fired {
-                    // The deadline came as the end did: the worker is killed either way.
-                    state.host = None;
-                }
                 let steps = match charged(done.steps, steps_left) {
                     Ok(steps) => steps,
                     Err(sentence) => {
@@ -802,6 +807,9 @@ impl ScriptWorker {
                         };
                     }
                 };
+                if fired {
+                    lost(&mut state, Cause::Late(self.deadline), &mut report);
+                }
                 Ran {
                     steps,
                     outcome: done.outcome.map_err(|sentence| {
@@ -992,13 +1000,13 @@ impl ScriptWorker {
                 None
             }
             Ok(Reply::Asked(_)) => {
-                report.push(format!(
-                    "{} asked a second question where its outcome was due, and was stopped",
-                    waiting.subject
-                ));
                 if let Some(host) = state.host.take() {
                     host.canceller().cancel();
                 }
+                // The engine puts one question per run, so this is no answer of an honest worker's.
+                let cause =
+                    Cause::Garbled("a second question where its outcome was due".to_owned());
+                lose(state, waiting.site, &waiting.subject, cause, &mut report);
                 None
             }
             Err(()) => None,
@@ -1322,12 +1330,8 @@ impl ScriptWorker {
                 return Err(());
             }
         };
-        if fired {
-            // The deadline came as the answer did: the worker is killed either way, and the answer
-            // that arrived is still the run's.
-            state.host = None;
-        }
         match reply {
+            Ok(reply) if fired => answered_late(state, site, subject, self.deadline, reply, report),
             Ok(reply) => Ok(reply),
             Err(error) => {
                 if let Some(host) = state.host.take() {
@@ -1567,6 +1571,29 @@ fn lose(
     }
 }
 
+/// What is kept of `reply`, which arrived as the deadline ran out: the worker is lost either way
+/// and counted as every lost worker is. An outcome is still the run's; a question is not put,
+/// because the script that would have its answer went with the worker.
+fn answered_late(
+    state: &mut State,
+    site: ScriptSite,
+    subject: &str,
+    deadline: Duration,
+    reply: Reply,
+    report: &mut Vec<String>,
+) -> Result<Reply, ()> {
+    match reply {
+        Reply::Asked(_) => {
+            lose(state, site, subject, Cause::Deadline(deadline), report);
+            Err(())
+        }
+        Reply::Outcome(_) | Reply::Refused(_) => {
+            lose(state, site, subject, Cause::Late(deadline), report);
+            Ok(reply)
+        }
+    }
+}
+
 /// The script an event runs, as a report names it.
 fn subject(event: &ScriptEvent<'_>) -> String {
     let on = |what: &str| {
@@ -1752,7 +1779,52 @@ fn within<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::charged;
+    use super::{Cause, Ending, MAX_DEATHS, Outcome, Reply, State, answered_late, charged};
+    use pdf_model::view::ScriptSite;
+    use std::time::Duration;
+
+    /// Finding 3271-N4. A document whose scripts each answer as the deadline runs out costs a worker
+    /// for each: they are counted as lost workers are, its outcomes are kept, and no more are started
+    /// after [`MAX_DEATHS`]. A question that arrives so is not put, since nobody waits for its answer.
+    #[test]
+    fn a_worker_stopped_as_it_answered_is_a_lost_worker() {
+        let deadline = Duration::from_secs(1);
+        let mut state = State::default();
+        let late = |state: &mut State, reply: Reply| {
+            let mut report = Vec::new();
+            let kept = answered_late(
+                state,
+                ScriptSite::Library,
+                "a script",
+                deadline,
+                reply,
+                &mut report,
+            );
+            (kept, report.join("; "))
+        };
+        let finished = || Reply::Outcome(Outcome::unchanged(Ending::Finished));
+        for _ in 1..MAX_DEATHS {
+            let (kept, said) = late(&mut state, finished());
+            assert_eq!(kept, Ok(finished()));
+            assert!(said.contains("finished as its 1000 ms ran out"), "{said}");
+            assert_eq!(state.stopped, None);
+        }
+        let question = Reply::Asked(pdf_script::Question::Response {
+            question: "are you there?".to_owned(),
+            title: None,
+            default: String::new(),
+            label: None,
+            password: false,
+        });
+        let (kept, _) = late(&mut state, question);
+        assert_eq!(kept, Err(()));
+        assert_eq!(state.deaths.len(), MAX_DEATHS);
+        assert!(matches!(
+            state.deaths.last().map(|death| &death.cause),
+            Some(Cause::Deadline(_))
+        ));
+        assert!(state.stopped.is_some());
+    }
 
     /// Review 2385's W10: a run is charged at least one step, so a worker that reports none still
     /// spends the budget, and a count past the first step beyond it is refused.

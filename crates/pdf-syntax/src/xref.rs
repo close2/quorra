@@ -3599,11 +3599,12 @@ fn find_catalog_by_scan(input: &[u8], limits: Limits, table: &XrefTable) -> Opti
         let Ok((id, object)) = parser.parse_indirect_object() else {
             continue;
         };
-        let is_catalog = object
-            .as_dict()
-            .and_then(|dict| dict.get("Type"))
-            .and_then(Object::as_name)
-            .is_some_and(|name| name == &"Catalog");
+        let is_catalog = !parser.defines_no_object()
+            && object
+                .as_dict()
+                .and_then(|dict| dict.get("Type"))
+                .and_then(Object::as_name)
+                .is_some_and(|name| name == &"Catalog");
         if is_catalog {
             return Some(id);
         }
@@ -3644,6 +3645,10 @@ pub(crate) fn scan_for_objects_in(
 struct Candidate {
     start: usize,
     number: u32,
+    /// Whether its header defines an object ([`Parser::defines_no_object`]). One that does not is
+    /// no later copy of the number's object, and only its stream data is passed over; an object
+    /// stream is looked for by its number alone and stands all the same (ADR 10533).
+    is_defined: bool,
     object_stream: bool,
     /// Where the object's stream data begins and where an `endstream` the parser found or
     /// `/Length` confirmed ends it; `None` for an object that is no stream, or whose data runs to
@@ -3730,14 +3735,14 @@ fn scan_over(
                 });
             let parsed = parser.parse_indirect_object().map(|(id, object)| {
                 let from = parser.stream_data_at();
-                (id, object, from)
+                (id, !parser.defines_no_object(), object, from)
             });
             // A stream's tokens ended at its `stream` keyword, before the stretch's end; its data
             // was cut over the whole file, so nothing about it waits on a wider stretch.
-            let settled = matches!(&parsed, Ok((_, Object::Stream(_), _)));
+            let settled = matches!(&parsed, Ok((_, _, Object::Stream(_), _)));
             (parsed, parser.examined(), settled)
         });
-        let Ok((id, object, from)) = parsed else {
+        let Ok((id, is_defined, object, from)) = parsed else {
             continue;
         };
         let data = object.as_stream().and_then(|stream| {
@@ -3748,6 +3753,7 @@ fn scan_over(
         candidates.push(Candidate {
             start,
             number: id.number,
+            is_defined,
             object_stream: is_object_stream(&object),
             data,
             length_from: object
@@ -3759,28 +3765,12 @@ fn scan_over(
             // reads; any other value names no extent, and the stream keeps the parser's.
             integer: object
                 .as_integer()
+                .filter(|_| is_defined)
                 .and_then(|value| usize::try_from(value).ok()),
         });
     }
 
-    let integers: BTreeMap<u32, usize> = candidates
-        .iter()
-        .filter_map(|candidate| Some((candidate.number, candidate.integer?)))
-        .collect();
-    for candidate in &mut candidates {
-        let (Some((from, _)), Some(length)) = (
-            candidate.data,
-            candidate
-                .length_from
-                .and_then(|number| integers.get(&number)),
-        ) else {
-            continue;
-        };
-        let stated_end = from.saturating_add(*length);
-        if stated_end <= input.len() && endstreams.follows(stated_end) {
-            candidate.data = Some((from, stated_end));
-        }
-    }
+    end_at_indirect_lengths(&mut candidates, &endstreams, input.len());
 
     let mut table = XrefTable::default();
     let mut latest: BTreeMap<u32, usize> = BTreeMap::new();
@@ -3794,11 +3784,13 @@ fn scan_over(
         if candidate.start < data_until {
             continue;
         }
-        latest.insert(candidate.number, candidate.start);
-        if candidate.object_stream {
-            streams.insert(candidate.number, candidate.start);
-        } else {
-            streams.remove(&candidate.number);
+        if candidate.is_defined || candidate.object_stream {
+            latest.insert(candidate.number, candidate.start);
+            if candidate.object_stream {
+                streams.insert(candidate.number, candidate.start);
+            } else {
+                streams.remove(&candidate.number);
+            }
         }
         if let Some((from, end)) = candidate.data
             && sections
@@ -3825,6 +3817,33 @@ fn scan_over(
     ordered.sort_unstable();
     table.object_streams = ordered.into_iter().map(|(_, number)| number).collect();
     (table, stepped_over)
+}
+
+/// Ends each candidate's stream data where the integer its indirect `/Length` names puts it, if an
+/// `endstream` follows there in the `length` bytes scanned.
+fn end_at_indirect_lengths(
+    candidates: &mut [Candidate],
+    endstreams: &crate::parser::EndstreamIndex,
+    length: usize,
+) {
+    let integers: BTreeMap<u32, usize> = candidates
+        .iter()
+        .filter_map(|candidate| Some((candidate.number, candidate.integer?)))
+        .collect();
+    for candidate in candidates {
+        let (Some((from, _)), Some(stated)) = (
+            candidate.data,
+            candidate
+                .length_from
+                .and_then(|number| integers.get(&number)),
+        ) else {
+            continue;
+        };
+        let stated_end = from.saturating_add(*stated);
+        if stated_end <= length && endstreams.follows(stated_end) {
+            candidate.data = Some((from, stated_end));
+        }
+    }
 }
 
 /// Whether a parsed object is Table 16's object stream.

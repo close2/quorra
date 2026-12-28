@@ -61,6 +61,8 @@ pub(crate) struct Strip {
     /// ISO 19005's target and profile, as `--archive` stated them or the chooser gave them: the
     /// window's for its life, whichever of its documents is converted (ADRs 1966, 5413).
     pub(super) archive: RefCell<Option<viewer_core::Archiving>>,
+    /// The questions the window's documents raised, one on the screen at a time.
+    pub(super) questions: super::asking::Questions,
 }
 
 /// Not derived: each document holds its strip, so a derived form would print the strip inside
@@ -94,6 +96,7 @@ impl Strip {
             behind: RefCell::new(Vec::new()),
             typing: RefCell::new(confining.reader.typing_language.clone()),
             archive: RefCell::new(confining.reader.archive.clone()),
+            questions: super::asking::Questions::default(),
             confining,
             trace,
             closed: Cell::new(false),
@@ -223,7 +226,8 @@ impl Strip {
 
     /// The tab whose page is `page` shows another file than it did, called `name`.
     pub(super) fn rename(&self, page: &gtk4::Box, name: &str) {
-        self.notebook.set_tab_label_text(page, name);
+        self.notebook
+            .set_tab_label_text(page, &viewer_host::terminal::line(format_args!("{name}")));
     }
 
     /// The document in front, where there is one.
@@ -278,7 +282,7 @@ impl Strip {
             (document.column.clone(), document.file.name().to_owned())
         };
         self.documents.borrow_mut().push(Rc::clone(&document));
-        let label = gtk4::Label::new(Some(&name));
+        let label = gtk4::Label::new(Some(&viewer_host::terminal::line(format_args!("{name}"))));
         let index = self.notebook.append_page(&column, Some(&label));
         self.notebook.set_tab_reorderable(&column, false);
         let open = self.len();
@@ -290,7 +294,7 @@ impl Strip {
             {
                 front.say(&said);
             } else {
-                eprintln!("note: {said}");
+                viewer_host::say!("note: {said}");
             }
         }
         if !behind {

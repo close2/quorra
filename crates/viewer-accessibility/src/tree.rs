@@ -150,8 +150,9 @@ const STATUS: u64 = 3;
 const ELEMENT_BASE: u64 = 16;
 /// The first identifier a report may take, within one page's band.
 ///
-/// Above `viewer_core`'s own bound on how many structure elements one page answers with (8192),
-/// so the two ranges cannot meet however many elements a page has.
+/// Above `viewer_core`'s own bound on how many structure elements one page answers with
+/// ([`viewer_core::StructureCut::NODES`]), so the two ranges cannot meet however many elements a
+/// page has. A confined worker's answer past that bound is refused where it is decoded.
 const REPORT_BASE: u64 = 1_000_000;
 /// The first identifier a line of text may take, within one page's band.
 ///
@@ -160,9 +161,15 @@ const REPORT_BASE: u64 = 1_000_000;
 /// line's identifier from its element's would have to bound the lines per element to stay
 /// injective.
 const RUN_BASE: u64 = 2_000_000;
+/// How many of a page's reports are items of their own. The rest are counted in one more.
+///
+/// A choice: nobody listens to a thousand sentences, and the reports' range must end below
+/// [`RUN_BASE`].
+const MOST_REPORTS: usize = 1000;
 /// How far a page's unreached widgets are moved inside its band, past every element's identifier.
 ///
-/// Above [`ELEMENT_BASE`] plus `viewer_core`'s 8192 elements, and below [`REPORT_BASE`], so a
+/// Above [`ELEMENT_BASE`] plus `viewer_core`'s bound on a page's elements, and that bound again
+/// below [`REPORT_BASE`], so a
 /// widget's identifier meets neither an element's nor a report's (ADR 1369).
 const WIDGETS: u64 = 100_000;
 /// How far apart two pages' identifier bands are.
@@ -175,7 +182,7 @@ const WIDGETS: u64 = 100_000;
 /// was reading keep its nodes.
 ///
 /// Wide enough that no page can reach the next band: a page's elements are bounded by
-/// `viewer_core`'s 8192 and its runs by the characters it drew, and 2^32 is four billion of them
+/// `viewer_core`, its reports by [`MOST_REPORTS`] and its runs by the characters it drew, and 2^32 is four billion of them
 /// on a page whose text is measured in thousands. [`ceiling`] is where that is enforced rather
 /// than asserted.
 const BAND: u64 = 1 << 32;
@@ -1943,9 +1950,15 @@ fn reports(
 ) -> Node {
     let mut children = Vec::new();
     let mut said = 0_usize;
-    for note in view.reports {
+    for note in view.reports.iter().take(MOST_REPORTS) {
         let mut item = Node::new(Role::Label);
         say(&mut item, note);
+        children.push(push_report(out, band, &mut said, item));
+    }
+    let more = view.reports.len().saturating_sub(MOST_REPORTS);
+    if more > 0 {
+        let mut item = Node::new(Role::Label);
+        say(&mut item, &format!("and {more} more like these"));
         children.push(push_report(out, band, &mut said, item));
     }
     if !view.readback.is_whole() {
@@ -2048,6 +2061,13 @@ fn cut_notes(cut: viewer_core::StructureCut) -> Vec<String> {
             "the table cells on this page have more than {} headers between them, and the cells \
              after that are read without theirs",
             viewer_core::StructureCut::CELL_HEADERS
+        ));
+    }
+    if cut.stated_text {
+        notes.push(format!(
+            "the descriptions, titles and languages stated on this page are more than {} bytes \
+             between them, and what comes after that is not read out",
+            viewer_core::StructureCut::STATED_TEXT
         ));
     }
     notes

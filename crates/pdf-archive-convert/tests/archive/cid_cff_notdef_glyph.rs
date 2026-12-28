@@ -128,7 +128,7 @@ fn a_page_showing(codes: &str) -> Vec<u8> {
 
 /// [`a_page_showing`] with the `Type0` font's `/Encoding` stated as `encoding`, and `cmaps`
 /// written as objects 9 and up for it to name; the program follows them.
-fn a_page_showing_under(codes: &str, encoding: &str, cmaps: Vec<String>) -> Vec<u8> {
+pub(super) fn a_page_showing_under(codes: &str, encoding: &str, cmaps: Vec<String>) -> Vec<u8> {
     let program = program();
     let program_at = cmaps.len().saturating_add(9);
     Conforming {

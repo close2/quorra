@@ -76,6 +76,8 @@ struct Remembered {
     ahead: Option<usize>,
     /// The pages it reads because the view has come to them, until it has answered.
     here: Vec<usize>,
+    /// The pages the view has gone on from while their thread runs: no answer says that it has ended.
+    left: Vec<usize>,
     /// The pages whose reading ended a worker.
     ended_one: Vec<usize>,
     /// What the person did since the last frame, in order.
@@ -108,11 +110,17 @@ impl Memory {
                 if memory.ahead == Some(page) {
                     memory.ahead = None;
                 }
-                if !memory.here.contains(&page) && memory.here.len() < MOST_PAGES {
+                // The oldest goes first: it is of a page the view has left while the worker read on.
+                if !memory.here.contains(&page) {
+                    if memory.here.len() >= MOST_PAGES {
+                        memory.here.remove(0);
+                    }
                     memory.here.push(page);
                 }
             }
             Reads::NothingAhead => memory.ahead = None,
+            Reads::Left => memory.left = std::mem::take(&mut memory.here),
+            Reads::NothingLeft => memory.left.clear(),
         });
     }
 
@@ -167,12 +175,13 @@ impl Memory {
             memory.too_many = false;
             let ahead = memory.ahead.take();
             let here = std::mem::take(&mut memory.here);
-            memory.again = if ahead.is_some() && here.is_empty() {
+            let left = std::mem::take(&mut memory.left);
+            memory.again = if ahead.is_some() && here.is_empty() && left.is_empty() {
                 gestures
             } else {
                 Vec::new()
             };
-            for page in here.into_iter().chain(ahead) {
+            for page in here.into_iter().chain(left).chain(ahead) {
                 if !memory.ended_one.contains(&page) {
                     memory.ended_one.push(page);
                 }
@@ -267,6 +276,27 @@ mod tests {
         assert_eq!(again(&memory), [""; 0]);
     }
 
+    /// A page the view has gone on from is what a death is of until its thread has ended, whatever the
+    /// worker answered meanwhile (review 3453's C08); the page gone on to is not the only one.
+    #[test]
+    fn a_page_left_is_blamed_until_its_thread_has_ended() {
+        let memory = Memory::default();
+        memory.reads(Reads::Here(1));
+        memory.reads(Reads::Left);
+        memory.answered();
+        memory.reads(Reads::Here(2));
+        memory.died();
+        assert_eq!(memory.not_ahead(), [2, 1]);
+
+        let memory = Memory::default();
+        memory.reads(Reads::Here(1));
+        memory.reads(Reads::Left);
+        memory.reads(Reads::NothingLeft);
+        memory.answered();
+        memory.died();
+        assert_eq!(memory.not_ahead(), [0_usize; 0]);
+    }
+
     /// Another document's pages are other pages.
     #[test]
     fn another_document_is_remembered_by_nothing() {
@@ -285,7 +315,8 @@ mod tests {
             memory.reads(Reads::Here(page));
         }
         memory.died();
-        assert_eq!(memory.not_ahead().len(), MOST_PAGES);
+        let last: Vec<usize> = (1_000 - MOST_PAGES..1_000).collect();
+        assert_eq!(memory.not_ahead(), last, "the pages read last");
 
         memory.reads(Reads::Ahead(1_000));
         for _ in 0..=MOST_GESTURES {

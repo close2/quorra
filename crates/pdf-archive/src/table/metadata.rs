@@ -4558,9 +4558,8 @@ fn identifier_kept_where_history_grew(
 /// The second string of a revision's two-entry trailer `ID`, resolved through that revision.
 fn changing_identifier(revision: &Document) -> Option<Object> {
     revision
-        .trailer()
-        .get("ID")
-        .and_then(Object::as_array)
+        .resolve(revision.trailer().get("ID")?)
+        .as_array()
         .filter(|parts| parts.len() == 2)
         .and_then(|parts| parts.get(1))
         .map(|part| revision.resolve(part))
@@ -4573,16 +4572,18 @@ enum StatedIdentifier {
     Absent,
     /// A direct second string, compared as it stands.
     Direct(Object),
-    /// A second entry stated by reference, which only a read could compare, so it may equal any
-    /// identifier.
+    /// An `ID`, or its second entry, stated by reference, which only a read could compare, so it
+    /// may equal any identifier.
     ByReference,
 }
 
 impl StatedIdentifier {
     fn of(revision: &Document) -> Self {
-        match revision
-            .trailer()
-            .get("ID")
+        let stated = revision.trailer().get("ID");
+        if matches!(stated, Some(Object::Reference(_))) {
+            return Self::ByReference;
+        }
+        match stated
             .and_then(Object::as_array)
             .filter(|parts| parts.len() == 2)
             .and_then(|parts| parts.get(1))
@@ -4943,6 +4944,44 @@ mod tests {
             assert_eq!(
                 found_at(file_identifier_changes_with_history, &moved, target),
                 0
+            );
+        }
+    }
+
+    /// The changing identifier is compared wherever §7.3.10 lets the trailer state it: the same
+    /// string by reference is the same identifier, and another one is not.
+    #[test]
+    fn a_changing_identifier_stated_by_reference_is_compared() {
+        let one = history_of(&["created"]);
+        let two = history_of(&["created", "saved"]);
+        for (second, expected) in [("BB", 1), ("CC", 0)] {
+            let bytes = updated(&one, "BB", &two, second)
+                .bytes()
+                .whole()
+                .expect("the fixture is in memory")
+                .to_vec();
+            // The packets are UTF-8 and the rest ASCII, so the file is text; the identifier's
+            // array goes past the last table, where no offset moves, and is found by its own.
+            let text = String::from_utf8(bytes).expect("the fixture is text");
+            let kept = text
+                .rfind("xref\n0 1\n")
+                .expect("the update's cross-reference table");
+            let (before, _) = text.split_at(kept);
+            let first = text.find("xref\n0 5\n").expect("the first table");
+            let replaced = text.rfind("4 0 obj\n").expect("the update's object");
+            let at = before.len();
+            let array = format!("5 0 obj\n[<AA> <{second}>]\nendobj\n");
+            let section = at + array.len();
+            let file = format!(
+                "{before}{array}xref\n0 1\n0000000000 65535 f \n4 2\n{replaced:010} 00000 n \n\
+                 {at:010} 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R /Prev {first} /ID 5 0 R >>\n\
+                 startxref\n{section}\n%%EOF\n"
+            );
+            let document = Document::open(file.into_bytes()).expect("the fixture opens");
+            assert_eq!(
+                found(file_identifier_changes_with_history, &document),
+                expected,
+                "{second}"
             );
         }
     }

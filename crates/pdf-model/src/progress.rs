@@ -550,6 +550,9 @@ pub(crate) fn publish(operators: usize, bytes: impl FnOnce() -> Option<(usize, u
 #[derive(Debug, Clone, Default)]
 pub struct Speculation {
     cancelled: Arc<AtomicBool>,
+    /// Whether the screen waits for the read, so that only the first of the two is asked of it
+    /// ([`Self::asked_for`]).
+    asked_for: bool,
 }
 
 impl Speculation {
@@ -557,6 +560,17 @@ impl Speculation {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The handle that stops a read somebody does wait for, a turned page's, because they turned on
+    /// before it ended (ADR 10620). It keeps what it reads in the document's memo as every read of a
+    /// page on the screen does.
+    #[must_use]
+    pub fn asked_for() -> Self {
+        Self {
+            asked_for: true,
+            ..Self::default()
+        }
     }
 
     /// Stops the run this speculation is installed for, at its next periodic check, and every run
@@ -601,10 +615,10 @@ impl Speculation {
     }
 }
 
-/// Whether this thread's run is a [`Speculation`]'s.
+/// Whether this thread's run is a [`Speculation`]'s that nobody has asked for yet.
 pub(crate) fn speculating() -> bool {
     SPECULATING
-        .try_with(|slot| slot.borrow().is_some())
+        .try_with(|slot| slot.borrow().as_ref().is_some_and(|read| !read.asked_for))
         // not a repair: a thread-local slot's access error, this reader's own state.
         .unwrap_or(false)
 }

@@ -15,7 +15,7 @@ const FOUR: Target = Target::Four(Flavour::Plain);
 const VALUES: &str = "fonts/to-unicode-values-are-usable";
 
 /// Liberation Sans with its `cmap` and `post` tables under tags nobody reads.
-fn nameless_program() -> Vec<u8> {
+pub(super) fn nameless_program() -> Vec<u8> {
     let mut program = LIBERATION_SANS.to_vec();
     let tables = usize::from(u16::from_be_bytes([program[4], program[5]]));
     for record in program[12..]
@@ -36,7 +36,7 @@ fn nameless_program() -> Vec<u8> {
 /// A page showing `codes` in an `Identity-H` font over `program`, every CID of which draws glyph 36
 /// but those in `unnamed`, which draw glyph 1, the empty one no `cmap` names. The font's `/ToUnicode`
 /// is the first of `maps`, each a dictionary's further entries and the map's sections, objects 11 on.
-fn a_font_mapped(
+pub(super) fn a_font_mapped(
     codes: &[u16],
     unnamed: &[u16],
     program: &[u8],
@@ -96,13 +96,13 @@ fn a_font_mapped(
 }
 
 /// The text a reader takes from page one.
-fn text(bytes: &[u8]) -> String {
+pub(super) fn text(bytes: &[u8]) -> String {
     let document = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
     let page = pdf_model::Pages::new(&document).get(0).expect("a page");
     pdf_model::interpret(&document, &page).text
 }
 
-fn ranges(lines: &str) -> String {
+pub(super) fn ranges(lines: &str) -> String {
     let count = lines.lines().count();
     format!("{count} beginbfrange\n{lines}\nendbfrange")
 }
@@ -292,10 +292,14 @@ fn a_count_with_no_code_left_to_begin_from_is_a_loss_that_is_said() {
     assert_eq!(text(&source), "\u{FEF1}\u{FF20}\u{FF21}");
     let losses = Losses::one(Loss::UnknownCharacter);
     let rewrite = Rewrite::ToUnicode;
+    // Nothing accepted: the loss asked for is the one that keeps the character (ADR 10626).
     let (report, output) = convert(&source, FOUR, Authorisations::default());
     assert_eq!(
         decision(&report, VALUES),
-        Decision::Unauthorised { losses, rewrite }
+        Decision::Unauthorised {
+            losses: Losses::one(Loss::CountedCharacter),
+            rewrite
+        }
     );
     assert!(output.is_none());
 
@@ -340,7 +344,7 @@ fn a_count_with_no_code_left_to_begin_from_is_a_loss_that_is_said() {
     assert!(
         holds_fact(
             &page,
-            "Without a character: Counted: 2 of the 3 codes shown in it"
+            "Character counted on to: Counted: 2 of the 3 codes shown in it"
         ),
         "{page}"
     );

@@ -183,6 +183,7 @@ impl Interpreter<'_> {
         let reversed = self.text_of_a_show() == TextOf::Reversed;
         let (mut stated, mut read) = (String::new(), String::new());
         let mut assumed = Vec::new();
+        let mut counted = Vec::new();
         for (nth, at) in entries.clone().enumerate() {
             let nth = if reversed {
                 entries.len().saturating_sub(nth.saturating_add(1))
@@ -202,6 +203,13 @@ impl Interpreter<'_> {
                 // treats it as a space whatever a glyph is named for it (ADR 10152).
                 if !code.takes_word_spacing() {
                     assumed.push(at);
+                    read.clear();
+                    if match font {
+                        Font::Program(program) => program.counted_text(code, &mut read),
+                        Font::Type3(type3) => type3.counts_on_to(code.value()),
+                    } {
+                        counted.push(at);
+                    }
                     continue;
                 }
                 stated.push(' ');
@@ -217,7 +225,9 @@ impl Interpreter<'_> {
                 font: text.font_origin.object(),
                 name: text.font_name.clone(),
             };
-            ledger.borrow_mut().assumed(assumed, shown_in);
+            let mut ledger = ledger.borrow_mut();
+            ledger.assumed(assumed, shown_in);
+            ledger.counted(counted);
         }
     }
 

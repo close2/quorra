@@ -213,6 +213,39 @@ fn the_window_s_place_is_wanted_only_once_somebody_attends() {
     assert!(app.its_place_is_wanted(), "somebody does");
 }
 
+/// **A card is said in place of the page while it is up** (finding 3442-C11, ADR 10705): the password's before
+/// any document is open, a question's as it goes up, and the page again once neither is there.
+#[test]
+fn a_card_is_what_a_screen_reader_is_told_while_it_is_up() {
+    let opening =
+        viewer_host::Loading::start(|| -> crate::Opened { panic!("no document is opened") });
+    let mut app = launched(
+        &temporary("a-card-aloud.pdf"),
+        viewer_host::ReaderWords::default().trusting(),
+        opening,
+    );
+    let title = |app: &App| app.card_spoken.as_ref().map(|asked| asked.title.clone());
+    assert!(!app.attend_to_the_card(true), "no card is up");
+    app.password
+        .ask(viewer_host::password::prompt("a.pdf", 1, 3));
+    assert!(app.attend_to_the_card(true));
+    assert_eq!(title(&app).as_deref(), Some("Password"));
+    app.question.ask(&viewer_host::Question {
+        reasons: "A form would be sent.".to_owned(),
+        choice: "Go ahead sends it.".to_owned(),
+    });
+    assert!(app.attend_to_the_card(true));
+    assert_ne!(
+        title(&app).as_deref(),
+        Some("Password"),
+        "the question has the keys"
+    );
+    app.question.answered();
+    let _ = app.password.take();
+    assert!(!app.attend_to_the_card(true));
+    assert_eq!(app.card_spoken, None);
+}
+
 /// **Who plays the window's sounds is the opening thread's answer**, taken in with its document
 /// (review 2309's P07, ADR 9352): `main` no longer looks for the sound helper in front of the open,
 /// so the window holds no answer until it joins that thread, and then holds the one it handed back

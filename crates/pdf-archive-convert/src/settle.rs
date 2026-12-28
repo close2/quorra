@@ -258,6 +258,8 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         undecodable_streams,
         ascii_data_restated,
         damaged_data_restated,
+        within_the_limits,
+        inks_renamed,
         unshown_programs_removed,
         removed_transfer_functions,
         pages_drawn_twice,
@@ -354,6 +356,8 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     conversion
         .damaged_data_restated
         .extend(damaged_data_restated);
+    conversion.within_the_limits.extend(within_the_limits);
+    conversion.inks_renamed.extend(inks_renamed);
     conversion
         .unshown_programs_removed
         .extend(unshown_programs_removed);

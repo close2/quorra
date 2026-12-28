@@ -523,7 +523,8 @@ not laid out, as §K.1 permits (ADR 2430). **A
 hybrid form saved here keeps its `datasets` packet consistent with the `/V` entries the save
 writes**, §K.2's first writer rule: the data value each changed field binds is spliced into the
 packet and every other byte is the producer's, and a field whose data it cannot write is reported
-by name (ADR 2396). **A numeric, date or time field's data is its canonical form**, parsed from
+by name (ADR 2396); a form that states no data yet is given its packet by the first save that has
+something to write (ADR 10535). **A numeric, date or time field's data is its canonical form**, parsed from
 what was typed by its own picture clause in the form's own locales (XFA 3.3 chapters 4, 24 and 26;
 ADR 2414), and **written out by its `bind` picture, where its `validate` picture's format test
 passes it** — a value the test fails is reported by name (ADR 2434) — or by the default bind

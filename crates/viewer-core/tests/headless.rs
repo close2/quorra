@@ -354,6 +354,17 @@ fn zooming_rasterises_again_without_interpreting_again() {
 }
 
 /// Where the reader is looking, as this crate answers it.
+/// The host's word that the save among `events` is on disk.
+fn written(events: &[Event]) -> Command {
+    Command::Written {
+        document: DOCUMENT,
+        save: events
+            .iter()
+            .find_map(Event::save)
+            .expect("a save is numbered"),
+    }
+}
+
 fn viewing(viewer: &Viewer) -> viewer_core::Viewing {
     match viewer.query(Query::View) {
         Answer::View(view) => view,
@@ -411,6 +422,20 @@ fn a_view_answered_is_the_view_restored_exactly() {
 
     viewer.handle(Command::View(was)).for_each(drop);
     assert_eq!(viewing(&viewer), was, "and back, to the bit");
+}
+
+/// 3174-H25: a scroll that is no number places no page, and kept it would answer every later
+/// question about where one is. The viewer keeps the scroll it has.
+#[test]
+fn a_view_whose_scroll_is_no_number_leaves_the_scroll_as_it_is() {
+    let (mut viewer, _) = opened(800, 1000);
+    let was = viewing(&viewer);
+    for scroll in [(f32::NAN, 0.0), (0.0, f32::INFINITY)] {
+        viewer
+            .handle(Command::View(viewer_core::Viewing { scroll, ..was }))
+            .for_each(drop);
+        assert_eq!(viewing(&viewer), was);
+    }
 }
 
 #[test]
@@ -1894,6 +1919,78 @@ fn a_click_on_a_submit_button_hands_the_host_the_request_and_says_what_it_leaves
     );
 }
 
+/// §12.6.2 makes `/Next` a sequence, and every submit-form action in it may ask for the whole
+/// document as its body (Table 240 bit 9). The bodies are held together until the host has been
+/// asked about each, so they share one bound: past 64 MiB no further one is composed, and the
+/// person is told once (review 3188's S3, ADR 10534).
+#[test]
+fn a_chain_of_submissions_shares_one_bound_in_bytes() {
+    let padding = 33 << 20;
+    let submit = "/S /SubmitForm /F << /FS /URL /F (https://example.invalid/cgi) >> /Flags 256";
+    let bodies = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /Rect [10 10 90 40] /F 4 /FT /Btn /Ff 65536 /T (send) \
+         /A 5 0 R >>"
+            .to_owned(),
+        format!("<< {submit} /Next [6 0 R 6 0 R 6 0 R 6 0 R] >>"),
+        format!("<< {submit} >>"),
+        format!(
+            "<< /Length {padding} >>\nstream\n{}\nendstream",
+            " ".repeat(padding)
+        ),
+    ];
+    let mut file = "%PDF-2.0\n".to_owned();
+    let mut table = "xref\n0 8\n0000000000 65535 f \n".to_owned();
+    for (body, number) in bodies.iter().zip(1..) {
+        let _ = writeln!(table, "{:010} 00000 n ", file.len());
+        let _ = write!(file, "{number} 0 obj\n{body}\nendobj\n");
+    }
+    let bytes = format!(
+        "{file}{table}trailer\n<< /Root 1 0 R /Size 8 >>\nstartxref\n{}\n%%EOF\n",
+        file.len()
+    )
+    .into_bytes();
+
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let at = device_point(&viewer, [10.0, 10.0, 90.0, 40.0], 200.0);
+    let mut events: Vec<Event> = Vec::new();
+    for action in [PointerAction::Pressed, PointerAction::Released] {
+        events.extend(viewer.handle(Command::Pointer { at, action }));
+    }
+    let sizes: Vec<usize> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Submit { submission, .. } => Some(submission.body.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sizes.len(),
+        2,
+        "two bodies of 33 MiB pass 64 MiB: {sizes:?}"
+    );
+    let told = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Reported { notes, .. } => Some(notes),
+            _ => None,
+        })
+        .flatten()
+        .filter(|note| note.contains("so does every submission after it"))
+        .count();
+    assert_eq!(told, 1, "three were declined, and it is said once");
+}
+
 #[test]
 fn a_document_whose_unmet_requirements_pass_the_clauses_threshold_says_the_total() {
     // §12.11.6 sends a processor to §12.11.3 for "the computation of the penalty value", and
@@ -2504,9 +2601,8 @@ fn a_save_takes_the_unsaved_mark_off_and_an_edit_puts_it_back() {
         "{events:?}"
     );
     assert!(matches!(viewer.query(Query::Dirty), Answer::Dirty(true)));
-    let events: Vec<_> = viewer
-        .handle(Command::Written { document: DOCUMENT })
-        .collect();
+    let on_disk = written(&events);
+    let events: Vec<_> = viewer.handle(on_disk).collect();
     assert!(
         events
             .iter()
@@ -2518,7 +2614,8 @@ fn a_save_takes_the_unsaved_mark_off_and_an_edit_puts_it_back() {
     // A second save has nothing to announce, and an undo across the saved point is a change to
     // the file again — the cursor's *distance* from the save is what unsaved means.
     let mut quiet: Vec<_> = viewer.handle(Command::Save).collect();
-    quiet.extend(viewer.handle(Command::Written { document: DOCUMENT }));
+    let on_disk = written(&quiet);
+    quiet.extend(viewer.handle(on_disk));
     assert!(
         !quiet
             .iter()
@@ -11256,9 +11353,8 @@ fn an_attached_file_is_listed_at_once_undone_redone_detached_and_saved() {
     );
     assert_eq!(files[0].checksum_matches(ATTACHED), Some(true));
     // The host's word that the update is on disk takes the mark off (ADR 8415).
-    viewer
-        .handle(Command::Written { document: DOCUMENT })
-        .for_each(drop);
+    let on_disk = written(&saved);
+    viewer.handle(on_disk).for_each(drop);
     assert!(matches!(viewer.query(Query::Dirty), Answer::Dirty(false)));
 
     // Detached: gone from the list now, dirty again, and a name nothing files is said.

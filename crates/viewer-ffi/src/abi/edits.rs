@@ -46,6 +46,7 @@ pub unsafe extern "C" fn quorra_set_field_text(
     let (Ok(Some(field)), Ok(Some(text))) = (owned_text(field), owned_text(text)) else {
         return Status::NotUtf8.code();
     };
+    let text = viewer.typed_into_field(&field, text);
     *events = Box::into_raw(Box::new(
         viewer.set_field(field, pdf_model::view::Entered::Text(text)),
     ));
@@ -238,6 +239,7 @@ pub unsafe extern "C" fn quorra_set_note_text(
     let Ok(Some(text)) = owned_text(text) else {
         return Status::NotUtf8.code();
     };
+    let text = viewer.typed_into_note(number, generation, text);
     *events = Box::into_raw(Box::new(viewer.set_note_text(number, generation, text)));
     Status::Ok.code()
 }
@@ -389,10 +391,14 @@ pub unsafe extern "C" fn quorra_save_revocation(
     Status::Ok.code()
 }
 
-/// The caller's word that the bytes of the last `QUORRA_EVENT_SAVED` or `QUORRA_EVENT_FRESH_COPY`
-/// for `document` are on disk, which is what takes the document's unsaved mark off: `quorra_dirty`
+/// The caller's word that the bytes of the last `QUORRA_EVENT_SAVED`, `QUORRA_EVENT_APPENDED` or
+/// `QUORRA_EVENT_FRESH_COPY` for `document` are on disk, which is what takes the document's unsaved mark off: `quorra_dirty`
 /// stays true after a save until this is called, because only the caller knows whether its write
 /// reached the disk (review 2470's V01, ADR 8415). A caller whose write failed does not call it.
+///
+/// For a caller that writes the bytes of one save before it asks for the next: called for an older
+/// save after a newer one was handed over, it marks the newer one's work as written.
+/// [`quorra_written_save`] names the save (ADR 10548).
 ///
 /// # Safety
 ///
@@ -407,6 +413,29 @@ pub unsafe extern "C" fn quorra_written(
         return Status::NullArgument.code();
     };
     *events = Box::into_raw(Box::new(viewer.written(document)));
+    Status::Ok.code()
+}
+
+/// The caller's word that the bytes of the save numbered `save` are on disk
+/// ([`quorra_event_save`](super::quorra_event_save)): [`quorra_written`] for a caller that may have
+/// two saves of one document on their way at once. The document stays unsaved where it changed
+/// after those bytes were made, and a number no save of it waits under changes nothing (ADR
+/// 10546).
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_written_save(
+    viewer: *mut Session,
+    document: u64,
+    save: u64,
+    events: *mut *mut Events,
+) -> c_int {
+    let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *events = Box::into_raw(Box::new(viewer.written_save(document, save)));
     Status::Ok.code()
 }
 
@@ -570,12 +599,8 @@ pub unsafe extern "C" fn quorra_attach(
     y: f32,
     events: *mut *mut Events,
 ) -> c_int {
-    let (Some(viewer), Some(events), false, false) = (
-        viewer.as_mut(),
-        events.as_mut(),
-        name.is_null(),
-        bytes.is_null(),
-    ) else {
+    let (Some(viewer), Some(events), false) = (viewer.as_mut(), events.as_mut(), name.is_null())
+    else {
         return Status::NullArgument.code();
     };
     if !finite(&[x, y]) {

@@ -450,15 +450,19 @@ impl Window {
     /// The bytes a save writes, on the disk as far as anybody was told.
     fn saved(&mut self) -> Vec<u8> {
         let events = self.send(vec![Command::Save]);
-        let bytes = events.into_iter().find_map(|event| match event {
-            Event::Saved { bytes, .. } => Some(bytes),
-            _ => None,
-        });
-        if bytes.is_some() {
-            self.kept.saved();
-            self.send(vec![Command::Written { document: DOCUMENT }]);
-        }
-        bytes.expect("a save answers with the file")
+        let (save, bytes) = events
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Saved { save, bytes, .. } => Some((save, bytes)),
+                _ => None,
+            })
+            .expect("a save answers with the file");
+        self.kept.saved(save);
+        self.send(vec![Command::Written {
+            document: DOCUMENT,
+            save,
+        }]);
+        bytes
     }
 
     /// The files saved now, after each of two undos, and after the redo of each. Two, because a

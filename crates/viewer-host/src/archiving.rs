@@ -381,14 +381,21 @@ pub const CHOSEN_FOR_ANOTHER: &str = "nothing was converted: the target was chos
 ///
 /// `drive.pdf` converted to PDF/A-2b is `drive.pdfa-2b.pdf`, for `.edited.pdf`'s reason —
 /// overwriting somebody's document is a decision this program has not been given — and the
-/// target is in the name so that two conversions of one document do not write over each other.
+/// target is in the name so that a directory's listing says which conversion each file is.
+/// [`write_beside`] takes the next free name after it where one is there already.
 #[must_use]
 pub fn beside(path: &Path, target: Target) -> PathBuf {
+    let name = crate::saving::named_after(path, &ending(target));
+    path.with_file_name(name.unwrap_or_default())
+}
+
+/// What a conversion to `target` puts in the place of its document's extension.
+fn ending(target: Target) -> String {
     let word = target
         .to_string()
         .to_ascii_lowercase()
         .replace("pdf/a-", "pdfa-");
-    path.with_extension(format!("{word}.pdf"))
+    format!(".{word}.pdf")
 }
 
 /// One conversion, finished.
@@ -753,7 +760,9 @@ fn said(
 
 /// Writes a finished conversion beside the document, and says what happened.
 ///
-/// Rule 2's other half: the converter produced the bytes and the window owns the filesystem.
+/// Rule 2's other half: the converter produced the bytes and the window owns the filesystem. A
+/// file already there under the name is somebody's, so the next free name is taken and said, as
+/// `crate::saving::write_after` does for a save (ADR 10550).
 #[must_use]
 pub fn write_beside(path: &Path, converted: &Converted) -> String {
     let Some(bytes) = &converted.written else {
@@ -762,16 +771,15 @@ pub fn write_beside(path: &Path, converted: &Converted) -> String {
             converted.asked.target
         );
     };
-    let to = beside(path, converted.asked.target);
-    match std::fs::write(&to, bytes) {
-        Ok(()) => format!(
+    match crate::saving::write_after(path, &ending(converted.asked.target), bytes) {
+        Ok(to) => format!(
             "converted to {} under the profile {:?}: wrote {} bytes to {}",
             converted.asked.target,
             converted.asked.profile,
             bytes.len(),
             to.display()
         ),
-        Err(error) => format!("cannot write {}: {error}", to.display()),
+        Err(refusal) => refusal,
     }
 }
 

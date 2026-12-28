@@ -1,0 +1,79 @@
+[
+ {
+  "id": "3404-C01",
+  "kind": "a bound made for one string holds a list",
+  "severity": "medium",
+  "principle": "ADR 4337 point 5 (the reader's level decides a lossy job); ADR 10555 (a string a document chose is shown whole or answered no)",
+  "summary": "New with this patch. In the confined GTK window a print that leaves out many marks is answered no without a question, at the default level `ask`. `print_counted` hands its question to `put_the_question`, which answers no where the words pass LONGEST_ASKED, 16 KiB. For a print those words are every loss's own sentence joined, about 55 to 150 bytes each, so some 110 to 285 undrawn marks end the job. The person asked for the print, and is told only that a question was too long. ADR 10555 gives the bound for an address or a path and does not name this case.",
+  "code": "crates/viewer-gtk/src/confined/asking.rs:128-131; crates/viewer-gtk/src/confined/printing.rs:392-407; crates/viewer-host/src/printing/losses.rs:267-273; crates/viewer-host/src/question_queue.rs:92-98",
+  "source": "Tried to refute: `counted` and `hold_counted` put no limit on the number of losses, and no caller cuts the list. The in-process GTK window has no such bound, and `quorra-confined` answers from its own panel. The sentence lengths are read from the format strings, not measured. A way out exists (`--print-losses=print`), which is why this is not high; the sentence does not name it.",
+  "failing_test": "confined/tests/asking.rs: `print_counted` with 400 losses of one sentence each at `PrintLosses::Ask` leaves a question on the screen, and its yes prints.",
+  "fix_group": "G1, the confined GTK window's questions: crates/viewer-gtk/src/confined/asking.rs, crates/viewer-gtk/src/confined/printing.rs, crates/viewer-gtk/src/confined/scripts.rs, crates/viewer-gtk/src/confined/tests/asking.rs, crates/viewer-host/src/question_queue.rs, crates/viewer-host/src/printing/losses.rs"
+ },
+ {
+  "id": "3404-C02",
+  "kind": "two starts, one flag",
+  "severity": "medium",
+  "principle": "ADR 10556 (a search goes on only where one was begun); CLAUDE.md principle 1 (nothing is dropped in silence)",
+  "summary": "New with this patch. `Steps::begun` is one bool, so two searches begun before the first answers count as one. With Enter pressed twice, the first answer clears the flag and the second search's first step is neither the next of the old one nor the first of a new one. It is dropped: the window asks for no further step and says nothing. Two orders do it: 0 left (found on this page) and then 4; and 99 and then 99. A step still out when the bar is closed uses up the flag of the next search in the same way.",
+  "code": "crates/viewer-host/src/finding.rs:79-109; crates/viewer-gtk/src/confined.rs:1516-1535",
+  "source": "Tried to refute: the test has the order begins, heard, begins, heard, which works, and not begins, begins. The core answers each `Find::Start` with a `Searched` of its own, and the window queues the second start while the worker is busy, so both answers come. Nothing else asks for the next step.",
+  "failing_test": "finding.rs: `begins(); begins(); assert!(heard(0)); assert!(heard(4) && runs())`, and the same with 99 and 99.",
+  "fix_group": "G2, a search begun twice: crates/viewer-host/src/finding.rs, crates/viewer-gtk/src/confined.rs"
+ },
+ {
+  "id": "3404-C03",
+  "kind": "a level held for what a script shows, not for its running",
+  "severity": "medium",
+  "principle": "CLAUDE.md, A document's restrictions are the reader's to set; ADR 10554 (\"The level for scripts holds against the worker too\")",
+  "summary": "At `ask`, before the person has said yes and after they have said no, this window runs whatever scripts the worker sends. `WindowRunners::told` takes the maker for `Ask` as for `Run`, and `runner_for` asks only whether there is one. The new hold in `asked.rs` takes out the events of a script and does not reach the runs. So a worker that was taken over starts up to 64 script processes at a level whose meaning is that the person is asked first. At `off` a run is refused, as it should be. The hole is older than the patch; the ADR's title claims it closed.",
+  "code": "crates/viewer-confined/src/window_runners.rs:74-83, 179-196; crates/viewer-confined/src/asked.rs:203-240",
+  "source": "Tried to refute: `viewer-core`'s `scripting::runs` does ask for the yes, but it runs in the worker. The script process is itself confined, so what is gained is processor time, memory and that process's own attack surface, which is why this is medium.",
+  "failing_test": "window_runners.rs: told `Scripting::Ask(maker)`, a `Call::Run` is refused; after an `AnswerScripts` with proceed true it runs; after one with proceed false it is refused.",
+  "fix_group": "G3, whose yes lets a script run: crates/viewer-confined/src/window_runners.rs, crates/viewer-confined/src/lib.rs, crates/viewer-confined/src/asked.rs"
+ },
+ {
+  "id": "3404-C04",
+  "kind": "one dialogue after another without end",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit budgets against a hostile document); ADR 10554 (an alert's answer \"goes to the worker and does nothing else\")",
+  "summary": "A worker can hold the whole window, at every script level. An alert with buttons passes even at `off`, is modal over the window that all tabs share, and each answer may be met with the next alert. MOST_WAITING bounds those that wait and not those that follow. While they come, Save and Ctrl+W of every tab are out of reach, so unsaved edits in another document can be lost by ending the program. `Opened` followed by `PasswordRequired` does the same with the prompt.",
+  "code": "crates/viewer-gtk/src/confined/asking.rs:192-250, 316-336; crates/viewer-gtk/src/confined/scripts.rs:143-153; crates/viewer-host/src/question_queue.rs:89",
+  "source": "Tried to refute: no count of dialogues put, no wait between them, and no way in the dialogue to end the document was found. Review 3400's C02 is about two dialogues standing at once and is mended; this is the sequence. Between two dialogues there is a moment in which a key may reach the window, so it is hard to leave rather than impossible. Nothing was run to time it.",
+  "failing_test": "confined/tests/asking.rs: at `off`, each answered alert is met with another; after a small fixed number the window puts no more for that worker and says so once.",
+  "fix_group": "G1, the confined GTK window's questions: crates/viewer-gtk/src/confined/asking.rs, crates/viewer-gtk/src/confined/printing.rs, crates/viewer-gtk/src/confined/scripts.rs, crates/viewer-gtk/src/confined/tests/asking.rs, crates/viewer-host/src/question_queue.rs, crates/viewer-host/src/printing/losses.rs"
+ },
+ {
+  "id": "3404-C05",
+  "kind": "the middle of an address is where its host can be",
+  "severity": "low",
+  "principle": "ADR 10555 (\"an address begins with whose it is\"); RFC 3986 section 3.2 (userinfo stands before the host)",
+  "summary": "In `quorra` and `quorra-confined` a question longer than the card loses its middle lines. An address may start with userinfo, so `https://www.bank.example:aaa…@evil.example/aaa…` keeps a bank's name at its head and loses the host it goes to. A line does say how many lines went. The question's own doc comment says the URI is shown whole and unabbreviated, which is no longer so.",
+  "code": "crates/viewer-ui/src/chrome.rs:4228-4252; crates/viewer-host/src/policy.rs:1653-1669",
+  "source": "Tried to refute: `may_open_uri` reads the scheme only. A form's address with userinfo is refused by `checked_authority`, so only links are open to it. It needs an address of many lines and a card too small for it, hence low.",
+  "failing_test": "chrome.rs: the card for such an address in a window too small for it keeps a line with `evil.example`, or offers no yes.",
+  "fix_group": "G4, what a shortened card keeps: crates/viewer-ui/src/chrome.rs, crates/viewer-host/src/policy.rs"
+ },
+ {
+  "id": "3404-C06",
+  "kind": "not yet, taken for none one step later",
+  "severity": "low",
+  "principle": "ADR 10459 (\"Not yet is told apart from nothing\")",
+  "summary": "At the level `print` nothing is counted, so the first page asked for is the one being printed, and that asking still uses `query`, where a page not answered yet is `Answer::None`. The GTK window then ends the job with the sentence for a page that is not to print; the page sizes, the other windows and C are the same. `copy_command` tells a person that nothing is selected where nobody has answered. No window in this process has a viewer that answers so today; this waits for the first that is lent one behind a pipe.",
+  "code": "crates/viewer-gtk/src/host/printing.rs:660, 796, 944-950; crates/viewer-qt/src/host/printing.rs:298, 341, 488, 744, 812-818; crates/viewer-ui/src/bin/quorra/printer.rs:102, 147-151; crates/viewer-ffi/src/session/printing.rs:24, 46; crates/viewer-host/src/copying.rs:124-131",
+  "source": "Tried to refute: section 8 of plan r3374 names the confined windows' count at `print` and not this. At the other three levels the count has asked for each page first, so its answer is there. ADR 10459's reason for `print` is that the job prints whatever the count would be; behind a pipe it would not.",
+  "failing_test": "tests/an_answer_from_behind_a_pipe.rs: at `PrintLosses::Print`, a first page not answered yet leaves the job standing, and the page prints when heard.",
+  "fix_group": "G5, a printed page not answered for yet: crates/viewer-gtk/src/host/printing.rs, crates/viewer-qt/src/host/printing.rs, crates/viewer-ui/src/bin/quorra/printer.rs, crates/viewer-ffi/src/session/printing.rs, crates/viewer-host/src/copying.rs"
+ },
+ {
+  "id": "3404-C07",
+  "kind": "a test that cannot fail for its reason",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 5 (a test's expected value has a source)",
+  "summary": "The half of `an_honest_message_is_far_inside_the_bound` that is about display lists compares two constants, MOST_DRAWN and MAX_LIST_BYTES, and the first is defined as twice the second. It never counts an honest list as the reader counts it, so a wrong size in the table of element costs would leave it green while honest pages are refused.",
+  "code": "crates/viewer-confined/src/protocol/tests/refusals.rs:543-548",
+  "source": "Tried to refute: other tests decode honest lists, but small ones, far below either bound.",
+  "failing_test": "refusals.rs: a list `pdf_model` charges close to MAX_LIST_BYTES, encoded and read, is accepted, and the bytes the reader counted are below MOST_DRAWN.",
+  "fix_group": "G6, a test that states a constant: crates/viewer-confined/src/protocol/tests/refusals.rs"
+ }
+]

@@ -78,6 +78,7 @@ use crate::crypt::{self, Encryption};
 use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 use crate::version::Version;
 use crate::write::NonFinite;
+use crate::xref_records::{Record, Records};
 use crate::{Document, write};
 
 pub use crate::crypt::{Entropy, SystemEntropy};
@@ -2355,66 +2356,33 @@ fn cross_reference_stream<W: Write>(
     let number = u32::try_from(size).unwrap_or(u32::MAX);
     let at = sink.at;
 
-    // `/W [1 4 w]`, Table 18's three fields: the type, then a field that is a four-byte offset
-    // for a type 1 entry and an object stream's number for a type 2 one, then a generation for
-    // a type 1 entry and the member's index for a type 2 one. Type 0 is a free object, whose
-    // second field is "the object number of the next free object" and whose third is "the
-    // generation number to use if this object number is used again".
-    //
-    // The third field is two bytes, the width of a generation, unless an object stream holds
-    // more members than two bytes count: `ObjectStreams::Generate`'s `max_objects` is the
-    // caller's, and Table 18's type 2 field 3 is "the index of this object within the object
-    // stream", which a clipped number would state wrongly. So the field is as wide as the
-    // largest index needs (ADR 3251).
-    let widest_index = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::InStream { index, .. } => Some(*index),
-            Entry::InFile(_) => None,
-        })
-        .max()
-        .unwrap_or_default();
-    let third = third_field_width(widest_index);
-    let mut data = Vec::with_capacity(
-        entries
-            .len()
-            .saturating_add(2)
-            .saturating_mul(third.saturating_add(5)),
+    let head = Record::Free {
+        next: 0,
+        generation: FREE_FOREVER,
+    };
+    let itself = Record::At {
+        offset: at,
+        generation: 0,
+    };
+    let rows = entries.iter().map(|entry| match *entry {
+        Entry::InFile(offset) => Record::At {
+            offset,
+            generation: 0,
+        },
+        Entry::InStream { stream, index } => Record::In { stream, index },
+    });
+    let records = Records::of(
+        std::iter::once(head)
+            .chain(rows)
+            .chain(std::iter::once(itself)),
     );
-    wide_row(0, 0, u32::from(FREE_FOREVER), third, &mut data);
-    for entry in entries {
-        match entry {
-            Entry::InFile(offset) => {
-                // A width: an offset past `u32` is the only refusal, and the variant holds it.
-                let field = u32::try_from(*offset)
-                    .map_err(|_| SerializeError::OffsetTooLarge { offset: *offset })?;
-                wide_row(1, field, 0, third, &mut data);
-            }
-            Entry::InStream { stream, index } => {
-                wide_row(2, *stream, *index, third, &mut data);
-            }
-        }
-    }
-    let field = u32::try_from(at).map_err(|_| SerializeError::OffsetTooLarge { offset: at })?;
-    wide_row(1, field, 0, third, &mut data);
 
     let mut dict = trailer_dictionary(size.saturating_add(1), roots, sink.digest());
     dict.insert(
         Name::new(&b"Type"[..]),
         Object::Name(Name::new(&b"XRef"[..])),
     );
-    dict.insert(
-        Name::new(&b"W"[..]),
-        Object::Array(
-            vec![
-                Object::Integer(1),
-                Object::Integer(4),
-                // At most four, from `third_field_width`.
-                Object::Integer(i64::try_from(third).unwrap_or(4)),
-            ]
-            .into(),
-        ),
-    );
+    dict.insert(Name::new(&b"W"[..]), records.widths());
     // One subsection, 0 to the stream's own number inclusive.
     dict.insert(
         Name::new(&b"Index"[..]),
@@ -2428,7 +2396,7 @@ fn cross_reference_stream<W: Write>(
     );
     dict.insert(
         Name::new(&b"Length"[..]),
-        Object::Integer(i64::try_from(data.len()).unwrap_or(i64::MAX)),
+        Object::Integer(i64::try_from(records.data.len()).unwrap_or(i64::MAX)),
     );
 
     let mut buffer = Vec::new();
@@ -2436,44 +2404,13 @@ fn cross_reference_stream<W: Write>(
     write::object(
         &Object::Stream(std::sync::Arc::new(Stream {
             dict,
-            data: data.into(),
+            data: records.data.into(),
             decryption_failed: false,
         })),
         &mut buffer,
     )?;
     buffer.extend_from_slice(b"\nendobj\n");
     sink.put(&buffer)
-}
-
-/// How many bytes the third field of [`cross_reference_stream`] needs: a generation's two, or
-/// as many as the largest member index takes, at most four.
-fn third_field_width(widest_index: u32) -> usize {
-    let bits = widest_index.max(u32::from(FREE_FOREVER)).bit_width();
-    // `bits` is at most 32, so the width is 2, 3 or 4.
-    usize::try_from(bits.div_ceil(8)).unwrap_or(4)
-}
-
-/// One §7.5.8.3 record whose third field is `third` bytes wide, `third` at most four.
-///
-/// "Fields requiring more than one byte are stored with the high-order byte first."
-fn wide_row(kind: u8, second: u32, value: u32, third: usize, out: &mut Vec<u8>) {
-    out.push(kind);
-    out.extend_from_slice(&second.to_be_bytes());
-    let bytes = value.to_be_bytes();
-    out.extend_from_slice(
-        bytes
-            .get(bytes.len().saturating_sub(third)..)
-            .unwrap_or(&bytes),
-    );
-}
-
-/// One §7.5.8.3 record: the type, then the two fields `/W [1 4 2]` gives four and two bytes.
-///
-/// "Fields requiring more than one byte are stored with the high-order byte first."
-pub(crate) fn row(kind: u8, second: u32, third: u16, out: &mut Vec<u8>) {
-    out.push(kind);
-    out.extend_from_slice(&second.to_be_bytes());
-    out.extend_from_slice(&third.to_be_bytes());
 }
 
 /// §7.5.5's Table 15, for a file with exactly one cross-reference section.
@@ -2575,8 +2512,40 @@ fn identify(trailer: &mut Dictionary, permanent: Option<&[u8]>, digest: [u8; 16]
 #[must_use]
 pub fn permanent_identifier(document: &Document) -> Option<Vec<u8>> {
     let stated = document.resolve(document.trailer().get("ID")?);
-    let first = document.resolve(stated.as_array()?.first()?);
-    first.as_string().map(<[u8]>::to_vec)
+    identifier_at(document, &stated, 0)
+}
+
+/// §14.4's file identifier a document's trailer states: its permanent element, then the changing
+/// one.
+///
+/// `None` where the trailer states no `/ID` or one without two strings, since half an identifier
+/// says neither whose data a form's is nor which version it was taken from. Read through
+/// references as [`permanent_identifier`] reads it (ADR 10531).
+#[must_use]
+pub fn file_identifier(document: &Document) -> Option<[Vec<u8>; 2]> {
+    stated_identifier(document, document.trailer().get("ID")?)
+}
+
+/// §14.4's file identifier as `entry` states it: a trailer's `/ID`, or the one Tables 43, 95 and
+/// 246 hold for another file.
+///
+/// The array and each of its strings are resolved through `document`, since §7.3.10 lets any of
+/// them be stated by reference. `None` for anything but an array that opens with two strings.
+#[must_use]
+pub fn stated_identifier(document: &Document, entry: &Object) -> Option<[Vec<u8>; 2]> {
+    let stated = document.resolve(entry);
+    Some([
+        identifier_at(document, &stated, 0)?,
+        identifier_at(document, &stated, 1)?,
+    ])
+}
+
+/// The string at `index` of a file identifier's array.
+fn identifier_at(document: &Document, stated: &Object, index: usize) -> Option<Vec<u8>> {
+    document
+        .resolve(stated.as_array()?.get(index)?)
+        .as_string()
+        .map(<[u8]>::to_vec)
 }
 
 /// A sink that counts what has gone through it and digests it as it goes.
@@ -2707,4 +2676,57 @@ pub fn carried_stream_dictionary(source: &Document, dict: &Dictionary) -> Dictio
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Counted, Entry, Roots, cross_reference_stream};
+    use crate::object::{Object, ObjectId};
+    use crate::parser::Parser;
+
+    /// ISO 32000-2 §C.4 has cross-reference streams "allow PDF files to be even larger" than a
+    /// table's ten digits do. A file already five gigabytes long states its section all the same,
+    /// under a `/W` whose second field holds the offsets, the stream's own among them.
+    #[test]
+    fn a_file_past_four_gibibytes_states_its_cross_reference_stream() {
+        let mut out = Vec::new();
+        let mut sink = Counted {
+            out: &mut out,
+            at: 0x01_4000_0000,
+            digest: <md5::Md5 as md5::Digest>::new(),
+        };
+        let roots = Roots {
+            root: ObjectId::new(1, 0),
+            info: None,
+            encrypt: None,
+            permanent: None,
+        };
+        let entries = [
+            Entry::InFile(15),
+            Entry::InFile(0x01_0203_0405),
+            Entry::InStream {
+                stream: 2,
+                index: 1,
+            },
+        ];
+        cross_reference_stream(&mut sink, &entries, 4, roots).expect("a section");
+        let (id, object) = Parser::new(&out)
+            .parse_indirect_object()
+            .expect("an object");
+        assert_eq!(id, ObjectId::new(4, 0));
+        let stream = object.as_stream().expect("a stream");
+        let widths = [1, 8, 2].map(Object::Integer);
+        assert_eq!(
+            stream.dict.get("W"),
+            Some(&Object::Array(widths.to_vec().into()))
+        );
+        let rows: [[u8; 11]; 5] = [
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255],
+            [1, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0],
+            [1, 0, 0, 0, 1, 2, 3, 4, 5, 0, 0],
+            [2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1],
+            [1, 0, 0, 0, 1, 0x40, 0, 0, 0, 0, 0],
+        ];
+        assert_eq!(stream.data[..], rows.concat()[..]);
+    }
 }

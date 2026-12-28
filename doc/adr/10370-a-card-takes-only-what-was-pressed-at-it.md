@@ -40,6 +40,7 @@ answers is the caller's. Its window never reads a key as an answer.
 - A person who answers faster than the first frame of the card has to press again.
 - In a toolkit's dialogue the early key is dropped and not given back to the page, because the toolkit has already
   chosen its window. The confined quorra window keeps it for the field, by ADR 10318.
+- The second press of a double click has a rule of its own, for the windows whose dialogues are windows (ADR 10658).
 - A frame drawn on another thread carries the card it was asked with, so that a card is not taken as seen by a frame
   that was begun before it.
 

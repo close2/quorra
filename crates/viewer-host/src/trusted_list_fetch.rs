@@ -43,6 +43,7 @@ use pdf_signature::trusted_list::refresh::{self, Fate, Refresh, RefreshRefusal};
 use pdf_signature::x509::Instant;
 
 use crate::Sending;
+use crate::answering::{Answering, NotYet};
 use crate::policy::Submissions;
 
 /// Whether the lists may be **fetched** into `directory`, at `level`.
@@ -108,13 +109,16 @@ pub fn asked_to_fetch_trusted_lists(
         )
     };
     crate::restriction::Question {
-        reasons: format!(
-            "Signatures are checked against the European Union's trusted lists in {}. Updating \
+        reasons: crate::policy::under_their_hosts(
+            references,
+            &format!(
+                "Signatures are checked against the European Union's trusted lists in {}. Updating \
              them fetches the European Commission's list of trusted lists and each Member State's \
              list from the servers that publish them, which tells those servers this reader is \
              checking signatures now; what comes back is kept only where its own signatures \
              authenticate it (ETSI TS 119 615 clauses 4.1 and 4.2).{policies}",
-            directory.display()
+                directory.display()
+            ),
         ),
         choice: format!(
             "You have set this reader to ask before anything is sent to a server ({submitting}: \
@@ -321,12 +325,18 @@ pub fn refresh_note(directory: &Path, references: &[String]) -> String {
 
 /// The trusted lists the focused document's bound signature policies reference, as the core
 /// answers `viewer_core::Query::TrustedListReferences`; none where nothing is open (ADR 2936).
-#[must_use]
-pub fn referenced_lists(viewer: &dyn crate::answering::Answering) -> Vec<String> {
-    match viewer.query(viewer_core::Query::TrustedListReferences) {
-        viewer_core::Answer::TrustedListReferences(locations) => locations.into_owned(),
-        _ => Vec::new(),
-    }
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said. A refresh started on that would leave the policies' lists
+/// out without a word, so none is started.
+pub fn referenced_lists(viewer: &dyn Answering) -> Result<Vec<String>, NotYet> {
+    Ok(
+        match viewer.ask(viewer_core::Query::TrustedListReferences)? {
+            viewer_core::Answer::TrustedListReferences(locations) => locations.into_owned(),
+            _ => Vec::new(),
+        },
+    )
 }
 
 /// The transport a [`Refresher`] hands the procedure: a location in, octets or a sentence out.

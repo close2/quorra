@@ -13,14 +13,13 @@ use std::rc::Rc;
 use gtk4::glib;
 use gtk4::prelude::*;
 use viewer_core::{Answer, Command, Printing, Query};
+use viewer_host::answering::NotYet;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::printing::{HardMargins, Turn};
 
 use super::{Host, with};
 
-/// What the window says of an input a print job holds (ADR 4351).
-pub(crate) const PRINT_HELD: &str = "the document is printing; this waits until the print job \
-                                     ends, and Escape stops a page that is drawing";
+pub(crate) use viewer_host::in_order::PRINT_HELD;
 
 /// What the print dialogue both GTK windows run asks of the window it was opened over (ADR 5261).
 pub(crate) trait PrintingWindow {
@@ -625,9 +624,7 @@ impl PrintingWindow for InProcess {
     /// ADR 4337 point 5 in `begin-print`: every chosen page's losses counted of this process's
     /// viewer and the reader's level applied (ADR 4797).
     fn begin(&self, pages: Vec<usize>) -> Option<String> {
-        let mut held = None;
-        with(&self.0, |host| held = Some(host.hold_the_job(pages)));
-        match held {
+        match held_once_counted(&self.0, pages) {
             Some(viewer_host::printing::Held::Print { said }) => {
                 if let Some(said) = said {
                     self.say(&said);
@@ -635,9 +632,11 @@ impl PrintingWindow for InProcess {
                 None
             }
             Some(viewer_host::printing::Held::Refuse(said)) => Some(said),
-            Some(viewer_host::printing::Held::Ask { question, declined }) => {
-                (!answered_now(&self.0, &question)).then_some(declined)
-            }
+            Some(viewer_host::printing::Held::Ask {
+                question,
+                each,
+                declined,
+            }) => (!answered_now(&self.0, &question.with_each(&each))).then_some(declined),
             // The host was busy: nothing was counted, so nothing is printed.
             None => Some(PRINT_NOT_COUNTED.to_owned()),
         }
@@ -721,10 +720,17 @@ impl Host {
     /// ADR 4337 point 5 for this window's job: the losses on `pages` counted and the reader's
     /// `--print-losses=` applied, by the one decision every print route asks
     /// ([`viewer_host::printing::hold`], ADR 4797).
-    pub(super) fn hold_the_job(&self, pages: Vec<usize>) -> viewer_host::printing::Held {
+    ///
+    /// # Errors
+    ///
+    /// [`NotYet`] where the viewer has not answered for a page; the job stands.
+    pub(super) fn hold_the_job(
+        &self,
+        pages: &[usize],
+    ) -> Result<viewer_host::printing::Held, NotYet> {
         viewer_host::printing::hold(
             &self.state.viewer,
-            pages,
+            pages.iter().copied(),
             self.state.restrictions.print_losses(),
         )
     }
@@ -830,8 +836,12 @@ impl Host {
     }
 
     /// Escape while a page draws for the printer: the draw stops at its next command, and the job
-    /// ends at that page (ADR 4127). Answers whether a page was drawing.
+    /// ends at that page (ADR 4127). While the job still waits for its count it ends there. Answers
+    /// whether there was either to stop.
     pub(super) fn stop_the_printing(&mut self) -> bool {
+        if std::mem::take(&mut self.print_uncounted) {
+            return true;
+        }
         if let Some(print) = self.press_print.as_mut() {
             print.stop();
             return true;
@@ -942,6 +952,57 @@ pub(crate) fn pages_to_print(operation: &gtk4::PrintOperation, pages: usize) -> 
         return (0..pages).collect();
     };
     pages_in_settings(&settings, pages)
+}
+
+/// What the hold of the job on `pages` comes to, once the viewer has answered for each of them; `None`
+/// where the host was busy.
+///
+/// A viewer in this process answers at once. Where one has not yet, the job waits in a loop of its own,
+/// as it does for [`answered_now`]'s question, for the same reason: the first page is drawn as soon as
+/// `begin-print` returns. The window's loop turns meanwhile, which is what brings the answer, and the
+/// print stands, because the pages are answered for inside it alone (ADR 10459). Escape ends the wait.
+fn held_once_counted(
+    me: &std::rc::Weak<RefCell<Host>>,
+    pages: Vec<usize>,
+) -> Option<viewer_host::printing::Held> {
+    let mut first = None;
+    with(me, |host| {
+        first = Some(host.hold_the_job(&pages));
+        if first == Some(Err(NotYet)) {
+            host.print_uncounted = true;
+            host.say(viewer_host::printing::NOT_COUNTED_YET);
+        }
+    });
+    if let Ok(held) = first? {
+        return Some(held);
+    }
+    let turning = glib::MainLoop::new(None, false);
+    let counted = Rc::new(RefCell::new(None));
+    let (over, into, window) = (turning.clone(), Rc::clone(&counted), me.clone());
+    glib::timeout_add_local(viewer_host::printing::POLL, move || {
+        let mut waits = window.strong_count() > 0;
+        with(&window, |host| {
+            let held = if host.print_uncounted {
+                host.hold_the_job(&pages)
+            } else {
+                Ok(viewer_host::printing::Held::Refuse(
+                    viewer_host::printing::STOPPED_UNCOUNTED.to_owned(),
+                ))
+            };
+            if let Ok(held) = held {
+                host.print_uncounted = false;
+                into.replace(Some(held));
+                waits = false;
+            }
+        });
+        if waits {
+            return glib::ControlFlow::Continue;
+        }
+        over.quit();
+        glib::ControlFlow::Break
+    });
+    turning.run();
+    counted.take()
 }
 
 /// [`viewer_host::printing::Held::Ask`]'s question, put now and answered before this returns:

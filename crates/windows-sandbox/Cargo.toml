@@ -1,6 +1,6 @@
 [package]
 name = "windows-sandbox"
-description = "The Windows calls a confined worker's start and its read-back need, which pdf-sandbox and print-windows cannot make themselves: a job object, win32k refused at creation, an AppContainer with no capability and a restricted token."
+description = "The Windows calls that crates which forbid unsafe code need and cannot make themselves: a confined worker's start and read-back — a job object, win32k refused at creation, an AppContainer with no capability and a restricted token — and what a document's file carries besides its bytes."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,7 @@ windows = { version = "0.62.2", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Isolation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",

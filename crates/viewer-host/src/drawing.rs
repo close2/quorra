@@ -127,13 +127,14 @@ use crate::oversize::Window;
 /// What one drawing needs to know about the page it was asked for.
 ///
 /// [`viewer_core::RenderRequest`] is the request every tier-1 host holds, and for as long as
-/// there were only tier-1 hosts it was this module's only shape. A host on `viewer-confined`'s
-/// boundary holds the same three facts — which page, which marks, which target — and **cannot
-/// hold that type**, because a `RenderRequest` carries a `RenderToken` only a `viewer_core::Viewer`
-/// can mint and the viewer is on the far side of a pipe. The arrangement — one job in flight, a
-/// queue keyed by page, the two rules for taking the thread back — is the same on both sides of
-/// that difference, and a second copy of it is where two hosts stop agreeing, which is this
-/// crate's own reason to exist.
+/// there were only tier-1 hosts it was this module's only shape. The two windows on
+/// `viewer-confined`'s boundary hold the same three facts — which page, which marks, which target —
+/// in a type of their own, because no viewer asked them for the pixels and so there is nobody their
+/// request answers to. (A host may name such a request itself and use that type all the same:
+/// `viewer_core::RenderToken::of_the_host`, ADR 10460.) The arrangement — one job in flight, a queue
+/// keyed by page, the two rules for taking the thread back — is the same on both sides of that
+/// difference, and a second copy of it is where two hosts stop agreeing, which is this crate's own
+/// reason to exist.
 ///
 /// So the *request* is the parameter and the arrangement is not: implement this for whatever a
 /// host queues, and [`Drawing`] treats it exactly as it treats the viewer's own.
@@ -1497,9 +1498,8 @@ mod tests {
 
     /// The same request, aimed at another page and over another display list.
     ///
-    /// **The token stays the one the viewer minted**, because [`RenderToken`] is opaque and there
-    /// is no way to invent one — which is the type doing its job. Nothing here compares two
-    /// tokens: what [`Drawing`] keys on is the page, and what a test asserts is the page.
+    /// **The token stays the one the viewer minted**, since nothing here compares two tokens: what
+    /// [`Drawing`] keys on is the page, and what a test asserts is the page.
     fn like(request: &RenderRequest, page: usize, list: &Arc<DisplayList>) -> RenderRequest {
         RenderRequest {
             page,

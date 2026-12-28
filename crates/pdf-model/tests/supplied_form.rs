@@ -160,6 +160,27 @@ fn a_template_of_another_file_comes_with_its_form() {
     assert_eq!(outcome.refused.len(), 2, "{:?}", outcome.refused);
 }
 
+/// The page's form joins this document's wherever §7.3.10 lets the trailer lead to the catalog:
+/// here `/Root` names an object that is itself a reference to it, and the form is direct in it.
+#[test]
+fn a_catalog_reached_through_a_reference_takes_the_brought_form() {
+    let document = file(&[
+        "7 0 R",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Annots [5 0 R] >>",
+        "null",
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /Rect [10 10 90 30] /FT /Tx /T (name) \
+         /V (stored) >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] \
+         /DR << /Font << /F 6 0 R >> >> /DA (/F 10 Tf 0 g) >> >>",
+    ]);
+    let (view, _) = supplied(&document, &library(), "");
+    let standing = standing(&document, &view);
+    assert_eq!(value(&standing, &view, "both").as_deref(), Some("twice"));
+    assert_eq!(value(&standing, &view, "name").as_deref(), Some("stored"));
+}
+
 /// Table 252: under `true` "fields with such conflicting names shall be renamed", so the values
 /// the FDF file states are the brought field's and this document's own is left alone.
 #[test]

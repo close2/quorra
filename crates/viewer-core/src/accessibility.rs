@@ -66,6 +66,7 @@
 //! [`AccessibilityNode::control`] — which is what turns §14.8.4.7.2's `Form` from a group into a
 //! check box. ADR 0338.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,6 +110,82 @@ pub(crate) const MAX_OPTIONS: usize = 1 << 16;
 /// a megabyte are four gigabytes of text, from a file of two. A page of printed text is a few
 /// thousand bytes, so this is some hundreds of pages of it (ADR 9934).
 pub(crate) const MAX_FIELD_TEXT: usize = 1 << 20;
+
+/// How many bytes of what its elements and annotations state one page publishes between them: the
+/// substituted phrases, titles, summaries, short names, languages and descriptions.
+///
+/// ISO 32000-2 bounds none of these strings, and many elements may state one of them through one
+/// reference, so what a page would publish is their product: 8192 elements of an `/Alt` of a
+/// megabyte are eight gigabytes, from a file of two. This is a kilobyte for each of
+/// [`MAX_NODES`] (ADR 10487).
+pub(crate) const MAX_STATED_TEXT: usize = MAX_NODES << 10;
+
+/// How long a structure type's name one element publishes may be: with [`MAX_NODES`] elements,
+/// [`MAX_STATED_TEXT`] once more.
+const MAX_ROLE: usize = 1 << 10;
+
+/// What is left of [`MAX_STATED_TEXT`] on one page, and whether anything did not fit.
+#[derive(Debug)]
+pub(crate) struct StatedText {
+    left: Cell<usize>,
+    cut: Cell<bool>,
+}
+
+impl StatedText {
+    pub(crate) fn new() -> Self {
+        Self {
+            left: Cell::new(MAX_STATED_TEXT),
+            cut: Cell::new(false),
+        }
+    }
+
+    /// `text`, or as much of its beginning as there is room for: words are worth having in part.
+    pub(crate) fn words(&self, mut text: String) -> Option<String> {
+        let room = self.left.get();
+        if text.len() > room {
+            self.cut.set(true);
+            text.truncate(text.floor_char_boundary(room));
+            // What was cut from a megabyte is not to be kept in a megabyte.
+            text.shrink_to_fit();
+            self.left.set(0);
+            return (!text.is_empty()).then_some(text);
+        }
+        self.left.set(room.saturating_sub(text.len()));
+        Some(text)
+    }
+
+    /// `name`, or nothing where there is no room for the whole of it: a part of a language tag is
+    /// another one.
+    pub(crate) fn name(&self, name: String) -> Option<String> {
+        if let Some(left) = self.left.get().checked_sub(name.len()) {
+            self.left.set(left);
+            Some(name)
+        } else {
+            self.cut.set(true);
+            None
+        }
+    }
+
+    /// `role`, or an empty one where it is longer than [`MAX_ROLE`]: counted apart from the rest,
+    /// so that an element after a long description is still called what it is.
+    pub(crate) fn role(&self, role: String) -> String {
+        if role.len() > MAX_ROLE {
+            self.cut.set(true);
+            return String::new();
+        }
+        role
+    }
+
+    /// Notes that something was left out before it was asked for here.
+    pub(crate) fn was_cut(&self) {
+        self.cut.set(true);
+    }
+
+    /// Whether anything was left out.
+    pub(crate) fn cut(&self) -> bool {
+        self.cut.get()
+    }
+}
 
 /// How many elements off the page are looked at to place the cells of tables the page continues.
 ///
@@ -1245,9 +1322,17 @@ pub(crate) fn nodes(
     document: &Document,
     page: ObjectId,
     default_language: Option<&str>,
-) -> (Vec<(Option<usize>, Gathered)>, crate::StructureCut) {
+) -> (
+    Vec<(Option<usize>, Gathered)>,
+    crate::StructureCut,
+    StatedText,
+) {
     let Some(tree) = Tree::of(document) else {
-        return (Vec::new(), crate::StructureCut::default());
+        return (
+            Vec::new(),
+            crate::StructureCut::default(),
+            StatedText::new(),
+        );
     };
     // §14.7.5.4's parent tree: which elements this page's content items name, and what is above
     // them. `None` where the page has not said — Table 359 requires `/StructParents` of "all
@@ -1298,9 +1383,13 @@ pub(crate) fn nodes(
             recovered: true,
             ..crate::StructureCut::default()
         };
-        return (whole.nodes, whole.cut.with(route).with(recovered));
+        return (
+            whole.nodes,
+            whole.cut.with(route).with(recovered),
+            whole.stated,
+        );
     }
-    (gathering.nodes, gathering.cut.with(route))
+    (gathering.nodes, gathering.cut.with(route), gathering.stated)
 }
 
 /// One walk's result: what it gathered, which elements it reached, and which bounds cut it.
@@ -1321,6 +1410,8 @@ struct Gathering {
     cut: crate::StructureCut,
     /// The elements counted as off the page that hold a content item on it.
     missed: Vec<ObjectId>,
+    /// What the elements left of the page's room for what it states.
+    stated: StatedText,
 }
 
 /// Which of the tree's elements [`walk`] keeps, where it is.
@@ -1379,6 +1470,7 @@ fn gather(
     // continues is a fact about the walk rather than about the element.
     let mut lists: Vec<ListEntry> = Vec::new();
     let mut cut = crate::StructureCut::default();
+    let stated = StatedText::new();
     let mut counting = Counting {
         left: MAX_COUNTED,
         sought: MAX_COUNTED,
@@ -1403,9 +1495,11 @@ fn gather(
         &mut counting,
         &mut lists,
         &mut reached,
+        &stated,
         &mut cut,
         &mut out,
     );
+    cut.stated_text |= stated.cut();
     cut.table_rows |= counting.unplaced;
     // §14.8.4.8.3's headers, once the whole tree has been seen — see `Gathered::headers`.
     let headers = tables.headers();
@@ -1426,6 +1520,7 @@ fn gather(
         reached,
         cut,
         missed: counting.missed,
+        stated,
     }
 }
 
@@ -1844,6 +1939,7 @@ fn walk(
     counting: &mut Counting,
     lists: &mut Vec<ListEntry>,
     reached: &mut BTreeSet<ObjectId>,
+    words: &StatedText,
     cut: &mut crate::StructureCut,
     out: &mut Vec<(Option<usize>, Gathered)>,
 ) {
@@ -2018,23 +2114,31 @@ fn walk(
                 out.push((
                     parent,
                     Gathered {
-                        role,
+                        role: words.role(role),
                         standard,
                         items: Vec::new(),
                         own: Vec::new(),
                         on_page: false,
                         objects: Vec::new(),
-                        phrase,
-                        title,
-                        language: phrase_language.or_else(|| language.clone()),
+                        phrase: phrase.and_then(|phrase| words.words(phrase)),
+                        title: title.and_then(|title| words.words(title)),
+                        language: phrase_language
+                            .or_else(|| language.clone())
+                            .and_then(|tag| words.name(tag)),
                         header_scope,
                         cell,
-                        summary,
-                        short,
+                        summary: summary.and_then(|summary| words.words(summary)),
+                        short: short.and_then(|short| words.words(short)),
                         bounds,
                         allocation,
-                        artifact,
-                        print_field,
+                        artifact: artifact.map(|artifact| Artifact {
+                            subtype: artifact.subtype.and_then(|name| words.name(name)),
+                            ..artifact
+                        }),
+                        print_field: print_field.map(|field| pdf_model::structure::PrintField {
+                            description: field.description.and_then(|text| words.words(text)),
+                            ..field
+                        }),
                         headers: Vec::new(),
                         continues_a_list,
                         continued_from: None,
@@ -2057,6 +2161,7 @@ fn walk(
                     counting,
                     lists,
                     reached,
+                    words,
                     cut,
                     out,
                 );
@@ -2650,6 +2755,8 @@ pub(crate) struct Readback<'a> {
     /// the text a person retyped into it: §14.9.3's source of the annotation's alternate
     /// description.
     pub(crate) contents: &'a BTreeMap<ObjectId, String>,
+    /// The page's room for the names taken from the two above.
+    pub(crate) stated: &'a StatedText,
     /// Where §12.7.4.3's layout placed each glyph of a widget's value, in default user space.
     ///
     /// Asked for one widget at a time and only where some of its value is published, because every
@@ -2657,20 +2764,13 @@ pub(crate) struct Readback<'a> {
     pub(crate) glyphs: &'a dyn Fn(ObjectId) -> Option<Vec<pdf_model::view::FieldGlyph>>,
 }
 
-/// The name of an element with no text of its own: its title, else the field of a widget it
-/// references, else the `/Contents` of an annotation it references (ADR 1405, ADR 1394, ADR 8911).
-fn named_by_what_it_references(
-    title: Option<String>,
-    objects: &[ObjectId],
-    page: &Readback<'_>,
-) -> Option<String> {
-    title
-        .or_else(|| {
-            objects
-                .iter()
-                .find_map(|object| page.fields.widget(*object))
-                .map(|(field, _)| field.name.shown().into_owned())
-        })
+/// The name of an element with no text and no title of its own: the field of a widget it
+/// references, else the `/Contents` of an annotation it references (ADR 1394, ADR 8911).
+fn named_by_what_it_references(objects: &[ObjectId], page: &Readback<'_>) -> Option<String> {
+    objects
+        .iter()
+        .find_map(|object| page.fields.widget(*object))
+        .map(|(field, _)| field.name.shown().into_owned())
         .or_else(|| {
             objects
                 .iter()
@@ -2714,8 +2814,15 @@ fn named(
     };
     let unnamed = name.trim().is_empty() && !substituted;
     let titled = unnamed && title.is_some();
-    if unnamed && let Some(other) = named_by_what_it_references(title, objects, page) {
-        return (other, Vec::new(), titled);
+    // The title is counted already, where the element was gathered.
+    if titled {
+        return (title.unwrap_or_default(), Vec::new(), true);
+    }
+    if unnamed
+        && let Some(other) =
+            named_by_what_it_references(objects, page).and_then(|other| page.stated.words(other))
+    {
+        return (other, Vec::new(), false);
     }
     (name, languages, titled)
 }
@@ -2733,6 +2840,7 @@ pub(crate) fn finish(
     let substituted = gathered.phrase.is_some();
     let own = ranges(page, &gathered.own);
     let language = referenced_language(&gathered.objects, page.languages)
+        .and_then(|tag| page.stated.name(tag))
         .or(gathered.language)
         .filter(|tag| !tag.is_empty());
     let (name, name_languages, titled) = named(

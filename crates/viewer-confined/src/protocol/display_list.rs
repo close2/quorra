@@ -16,7 +16,7 @@
 //! is a place a length could otherwise become an allocation or an index:
 //!
 //! - **A count is checked against the bytes that could hold it, before anything is reserved.**
-//!   [`count`] takes the smallest number of bytes one element of that table can occupy and
+//!   [`table`] takes the smallest number of bytes one element of that table can occupy and
 //!   refuses a count the message is too short for. That is tighter than the parent module's
 //!   [`Reader::list`], which can only assume one byte an element, and it costs one
 //!   multiplication.
@@ -78,6 +78,7 @@ use pdf_render::{
     Stroke, SurfacePatch, Transfer, Transform, Triangle, mask_depth,
 };
 
+use super::wire::{Counts, Element};
 use super::{ProtocolError, Reader, Writer};
 
 /// Why a display list cannot be written down, naming what stopped it.
@@ -587,21 +588,29 @@ fn write_colour_marks(writer: &mut Writer, paths: &Interned<Path>, marked: &Mark
         .usize(counts.profile);
 }
 
-/// [`encode_marked`]'s inverse: the list, and its marks holding the decoded list's own `Arc`s.
+/// [`encode_marked`]'s inverse, of `bytes` that are a part of `message`: the list, and its marks
+/// holding the decoded list's own `Arc`s.
 ///
 /// # Errors
 ///
 /// [`decode`]'s, and an index past the table it names.
-pub(crate) fn decode_marked(bytes: &[u8]) -> Result<(DisplayList, Marked), ProtocolError> {
-    let mut reader = Reader::new(bytes);
+pub(super) fn decode_marked<'a>(
+    message: &mut Reader<'a>,
+    bytes: &'a [u8],
+) -> Result<(DisplayList, Marked), ProtocolError> {
+    message.inside(bytes, read_marked)
+}
+
+/// [`decode_marked`]'s reading, of a reader over the list alone.
+fn read_marked(reader: &mut Reader<'_>) -> Result<(DisplayList, Marked), ProtocolError> {
     let (list, paths, samples, cells) = read_list_tables(
-        &mut reader,
+        reader,
         (true, true),
         &Shared::default(),
         &mut Read::default(),
     )?;
     let glyphs = table(
-        &mut reader,
+        reader,
         "a print page's glyph marks",
         least::GLYPH_MARK,
         |reader| {
@@ -647,7 +656,7 @@ pub(crate) fn decode_marked(bytes: &[u8]) -> Result<(DisplayList, Marked), Proto
         },
     )?;
     let images = table(
-        &mut reader,
+        reader,
         "a print page's image marks",
         least::IMAGE_MARK,
         |reader| {
@@ -671,8 +680,8 @@ pub(crate) fn decode_marked(bytes: &[u8]) -> Result<(DisplayList, Marked), Proto
         type3: reader.usize("a print page's Type 3 glyphs")?,
         clip_only: reader.usize("a print page's clip-only glyphs")?,
     };
-    let (colours, colours_in_srgb) = read_colour_marks(&mut reader, &paths)?;
-    let tiled_fills = read_tiled_fills(&mut reader, &paths, &list, &cells)?;
+    let (colours, colours_in_srgb) = read_colour_marks(reader, &paths)?;
+    let tiled_fills = read_tiled_fills(reader, &paths, &list, &cells)?;
     reader.end("a print page's marks")?;
     Ok((
         list,
@@ -743,7 +752,7 @@ fn read_colour_marks(
     reader: &mut Reader<'_>,
     paths: &[Arc<Path>],
 ) -> Result<(Vec<pdf_render::ColourMark>, pdf_render::ColoursInSrgb), ProtocolError> {
-    let profiles: Vec<Arc<[u8]>> = table(
+    let profiles: Vec<Arc<[u8]>> = table_of_runs(
         reader,
         "a print page's colour profiles",
         least::SAMPLES,
@@ -828,60 +837,61 @@ pub(crate) fn decode_sharing(
     bytes: &[u8],
     shared: &mut Shared,
 ) -> Result<DisplayList, ProtocolError> {
-    let mut reader = Reader::new(bytes);
+    decode_sharing_within(&mut Reader::new(&[]), bytes, shared)
+}
+
+/// [`decode_sharing`] of a list that is a part of `message`, whose bound its marks are counted
+/// against with those of every other list in it.
+pub(super) fn decode_sharing_within<'a>(
+    message: &mut Reader<'a>,
+    bytes: &'a [u8],
+    shared: &mut Shared,
+) -> Result<DisplayList, ProtocolError> {
     let mut read = Read::default();
-    let list = read_list(&mut reader, true, shared, &mut read)?;
-    reader.end("a display list")?;
+    let list = message.inside(bytes, |reader| {
+        let list = read_list(reader, true, shared, &mut read)?;
+        reader.end("a display list")?;
+        Ok(list)
+    })?;
     shared.keep(read);
     Ok(list)
 }
 
-/// A table's element count, refused where the message is too short to hold it.
-///
-/// `least` is the smallest number of bytes one element of this table occupies. Multiplying is
-/// what makes the check tighter than [`Reader::list`]'s, which can only assume one byte an
-/// element: a count of 2^28 clips in a nine-byte message is refused here before a reservation
-/// rather than after 2^28 truncation errors.
-///
-/// The reservation is bounded separately, by [`super::RESERVE`], for the reason that constant
-/// gives — a checked count is still a count the other side chose.
-fn count(
-    reader: &mut Reader<'_>,
-    what: &'static str,
-    least: usize,
-) -> Result<usize, ProtocolError> {
-    let claimed = reader.usize(what)?;
-    let needed = claimed.saturating_mul(least.max(1));
-    if needed > reader.remaining() {
-        return Err(ProtocolError::Overlong {
-            what,
-            claimed: needed,
-            available: reader.remaining(),
-        });
-    }
-    Ok(claimed)
-}
-
-/// Reads `count` elements, reserving a bounded prefix and growing into the rest.
+/// A table of `T`, each at least `least` bytes on the wire, through the one reader of lists
+/// ([`Reader::run`]). What a list of its own inside an element takes, that list counts.
 fn table<T>(
     reader: &mut Reader<'_>,
     what: &'static str,
     least: usize,
-    mut element: impl FnMut(&mut Reader<'_>) -> Result<T, ProtocolError>,
+    element: impl FnMut(&mut Reader<'_>) -> Result<T, ProtocolError>,
 ) -> Result<Vec<T>, ProtocolError> {
-    let claimed = count(reader, what, least)?;
-    let mut out = Vec::new();
-    // The reservation is bounded by `RESERVE` elements, so the capacity cannot overflow: the
-    // allocator's refusal is the one left, which `NoRoom` names in bytes.
-    out.try_reserve(claimed.min(super::RESERVE))
-        .map_err(|_| ProtocolError::NoRoom {
-            what,
-            bytes: claimed.min(super::RESERVE).saturating_mul(size_of::<T>()),
-        })?;
-    for _ in 0..claimed {
-        out.push(element(reader)?);
-    }
-    Ok(out)
+    reader.table(what, Element::drawn::<T>(least), element)
+}
+
+/// [`table`] of objects the list's commands share, each counted with the object and what [`Shared`]
+/// keeps of it: a table entry of eight bytes is a hundred here.
+fn shared_table<T>(
+    reader: &mut Reader<'_>,
+    what: &'static str,
+    least: usize,
+    element: impl FnMut(&mut Reader<'_>) -> Result<Arc<T>, ProtocolError>,
+) -> Result<Vec<Arc<T>>, ProtocolError> {
+    let counted = Element::drawn::<Arc<T>>(least).beside::<(Counts, T, Found<T>)>();
+    reader.table(what, counted, element)
+}
+
+/// [`table`] of runs behind an `Arc` of their own.
+fn table_of_runs<T>(
+    reader: &mut Reader<'_>,
+    what: &'static str,
+    least: usize,
+    element: impl FnMut(&mut Reader<'_>) -> Result<Arc<[T]>, ProtocolError>,
+) -> Result<Vec<Arc<[T]>>, ProtocolError> {
+    reader.table(
+        what,
+        Element::drawn::<Arc<[T]>>(least).beside::<Counts>(),
+        element,
+    )
 }
 
 /// An index into a table the decoder has already read whole.
@@ -2150,7 +2160,7 @@ fn blend_tag(blend: BlendMode) -> u8 {
 // Decoding
 // ---------------------------------------------------------------------------------------------
 
-/// The smallest number of bytes each table's element can occupy, for [`count`].
+/// The smallest number of bytes each table's element can occupy, for [`table`].
 mod least {
     /// A path: its own step count.
     pub(super) const PATH: usize = 8;
@@ -2234,25 +2244,25 @@ fn read_list_tables(
         list.set_content_clip(read_rect(reader, "a content clip")?);
     }
 
-    let paths = table(reader, "a display list's paths", least::PATH, |reader| {
+    let paths = shared_table(reader, "a display list's paths", least::PATH, |reader| {
         read_or_find(reader, &shared.paths, &mut read.paths, |reader| {
             read_path(reader, "a path")
         })
     })?;
-    let samples = table(
+    let samples = shared_table(
         reader,
         "a display list's image samples",
         least::SAMPLES,
         |reader| read_or_find_samples(reader, &shared.samples, &mut read.samples),
     )?;
-    let kinds = table(
+    let kinds = shared_table(
         reader,
         "a display list's shading kinds",
         least::KIND,
         |reader| read_or_find(reader, &shared.kinds, &mut read.kinds, read_shading_kind),
     )?;
     let held = kinds.len();
-    let shadings = table(
+    let shadings = shared_table(
         reader,
         "a display list's shadings",
         least::SHADING,
@@ -2278,9 +2288,10 @@ fn read_list_tables(
 
     read_clips(reader, &mut list)?;
     let clips = list.clip_count();
-    let masks = count(reader, "a display list's soft masks", least::SOFT_MASK)?;
     let mut nesting = Vec::new();
-    for at in 0..masks {
+    let counted = Element::drawn::<SoftMask>(least::SOFT_MASK).beside::<usize>();
+    let masks = reader.each("a display list's soft masks", counted, |reader| {
+        let at = nesting.len();
         // A mask's own commands may name only the masks before it, as a clip's parent may be only
         // a clip before it: `DisplayList::add_soft_mask` hands an identifier back once the mask's
         // group is written, and a backend evaluates what a mask names by recursing.
@@ -2297,7 +2308,8 @@ fn read_list_tables(
                 what: "a display list's soft masks",
                 why: "more of them than an identifier can address",
             })?;
-    }
+        Ok(())
+    })?;
 
     let commands = read_commands(reader, &paths, &samples, &shadings, clips, masks, 0)?;
     for command in commands {
@@ -2305,7 +2317,7 @@ fn read_list_tables(
     }
     // [`write_riders`]' tiling cells, a marked print page's alone.
     let cells = if marked {
-        table(
+        table_of_runs(
             reader,
             "a print page's tiling cells",
             least::CELL,
@@ -2444,8 +2456,10 @@ fn read_press_conversion(
 ///   silently renumber every identifier after it and every command naming one would clip by the
 ///   wrong region.
 fn read_clips(reader: &mut Reader<'_>, list: &mut DisplayList) -> Result<(), ProtocolError> {
-    let claimed = count(reader, "a display list's clips", least::CLIP)?;
-    for at in 0..claimed {
+    let mut at = 0_usize;
+    // `DisplayList::add_clip` finds a region again by its digest, in an index of its own.
+    let counted = Element::drawn::<Clip>(least::CLIP).beside::<(u64, Vec<ClipId>, [ClipId; 4])>();
+    reader.each("a display list's clips", counted, |reader| {
         let path = read_path(reader, "a clip's path")?;
         let transform = read_transform(reader, "a clip's transform")?;
         let fill_rule = read_fill_rule(reader, "a clip's fill rule")?;
@@ -2470,7 +2484,9 @@ fn read_clips(reader: &mut Reader<'_>, list: &mut DisplayList) -> Result<(), Pro
                       identifier after it",
             });
         }
-    }
+        at = at.saturating_add(1);
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -2489,22 +2505,12 @@ fn read_commands(
             limit: MAX_GROUP_DEPTH,
         });
     }
-    let claimed = count(reader, "a display list's commands", least::COMMAND)?;
-    let mut out = Vec::new();
-    // As `table`'s: the allocator's refusal is the one left, named in bytes.
-    out.try_reserve(claimed.min(super::RESERVE))
-        .map_err(|_| ProtocolError::NoRoom {
-            what: "a display list's commands",
-            bytes: claimed
-                .min(super::RESERVE)
-                .saturating_mul(size_of::<Command>()),
-        })?;
-    for _ in 0..claimed {
-        out.push(read_command(
-            reader, paths, samples, shadings, clips, masks, depth,
-        )?);
-    }
-    Ok(out)
+    table(
+        reader,
+        "a display list's commands",
+        least::COMMAND,
+        |reader| read_command(reader, paths, samples, shadings, clips, masks, depth),
+    )
 }
 
 fn read_command(
@@ -2956,18 +2962,15 @@ fn read_soft_mask(
         tag @ (2 | 3) => {
             let axes = if tag == 2 { 3 } else { 4 };
             let side = reader.usize("a soft mask's luminance grid")?;
-            // Not `with_capacity`: the side is a length field on the wire, so a corrupt one
-            // would reserve whatever it says. Pushing lets the reader run out of bytes first,
-            // which is the refusal this branch wants.
             let bad = || ProtocolError::Unrecognised {
                 what: "a soft mask's luminance grid side",
                 value: u32::try_from(side).unwrap_or(u32::MAX),
             };
             let wanted = side.checked_pow(axes).ok_or_else(bad)?;
-            let mut samples = Vec::new();
-            for _ in 0..wanted {
-                samples.push(reader.f32("a soft mask's luminance grid")?);
-            }
+            let what = "a soft mask's luminance grid";
+            let samples = reader.collected(what, wanted, Element::drawn::<f32>(4), |reader| {
+                reader.f32(what)
+            })?;
             let samples = Arc::from(samples);
             Some(
                 if axes == 3 {
@@ -3162,10 +3165,11 @@ fn read_separation(
     let wanted = colourants
         .len()
         .div_ceil(pdf_render::separation::COLOURANTS_PER_PLANE);
-    let mut planes = Vec::new();
-    for _ in 0..wanted {
-        planes.push(read_list(reader, false, shared, read)?);
-    }
+    // A page's size and two empty flags are ten bytes, before the tables' own counts.
+    let counted = Element::drawn::<DisplayList>(10);
+    let planes = reader.collected("a separation's planes", wanted, counted, |reader| {
+        read_list(reader, false, shared, read)
+    })?;
     // `SpotSeparation::new` owns the rest — a colourant at least, and three to a plane.
     SpotSeparation::new(colourants, planes, process_to_flat, flat_to_device).ok_or(
         ProtocolError::Unbuildable {

@@ -263,6 +263,43 @@ fn an_undefined_operator_after_an_operand_keeps_the_fence_under_as_shown() {
     assert!(output.is_none());
 }
 
+// The proof draws both files, and nobody watches it: forty forms each drawing the next twice are
+// 2^40 readings, of which it takes its allowance (`doc/adr/10507`). Two pages cut short alike are no
+// proof of the rest, so the keyword is not written, and the conversion ends.
+#[test]
+fn a_page_past_the_allowance_proves_no_write() {
+    let mut objects = vec![HELVETICA.to_owned()];
+    for level in 0..40 {
+        let (content, next) = match level {
+            39 => ("0 0 9 9 re f", 7),
+            _ => ("0 g /F Do /F Do", 8 + level),
+        };
+        objects.push(format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << /XObject \
+             << /F {next} 0 R >> >> /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ));
+    }
+    let source = Conforming {
+        resources: "/Font << /F1 6 0 R >> /XObject << /F 7 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"0 g BT /F1 12 Tf 10 100 Td (Hello) Tj ETBT 0 -14 Td (World) Tj ET /F Do".to_vec(),
+        )),
+        objects,
+        ..Conforming::part_two()
+    }
+    .build();
+    let (report, _) = convert_with_plan(&source, &under("as-shown", Target::Two(Level::B)));
+    assert!(
+        matches!(decision(&report, OPERATORS), Decision::Refused(_)),
+        "{:?}",
+        decision(&report, OPERATORS)
+    );
+    let written = &conversion(&report).runs_written_as_drawn;
+    assert!(written.is_empty(), "the keyword is left: {written:?}");
+}
+
 // An operator no table defines inside a compatibility section, with operands before it: ISO
 // 32000-2 Table 33's `BX` has "Unrecognised operators (along with their operands) shall be ignored
 // without error until the balancing EX operator is encountered", so the operator and its operands

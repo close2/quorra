@@ -29,7 +29,7 @@ use pdf_vfs::{Errno, VfsError};
 /// way to iterate a Rust enumeration — and `tag` below is what makes the array complete rather
 /// than merely long: a kind added to the core fails `tag`'s exhaustive `match` at compile time,
 /// and then fails the test that every tag from zero to [`KIND_COUNT`] appears here.
-pub const KINDS: [Errno; 14] = [
+pub const KINDS: [Errno; 16] = [
     Errno::OperationNotPermitted,
     Errno::NoSuchFile,
     Errno::InputOutput,
@@ -44,6 +44,8 @@ pub const KINDS: [Errno; 14] = [
     Errno::Overflow,
     Errno::Stale,
     Errno::NoSpace,
+    Errno::Busy,
+    Errno::TimedOut,
 ];
 
 /// How many kinds there are, which `quorra_vfs_abi_check` compares against the header's.
@@ -52,7 +54,7 @@ pub const KINDS: [Errno; 14] = [
 /// consumer.** A C program switching on `errno` numbers cannot be made to fail its build, so it
 /// fails its *startup* instead, once, naming the number that moved — `viewer-ffi`'s
 /// `QUORRA_EVENT_KIND_COUNT` and its argument, one boundary over.
-pub const KIND_COUNT: u32 = 14;
+pub const KIND_COUNT: u32 = 16;
 
 /// Each kind's position in [`KINDS`], by an exhaustive `match`.
 ///
@@ -75,6 +77,8 @@ const fn tag(errno: Errno) -> usize {
         Errno::Overflow => 11,
         Errno::Stale => 12,
         Errno::NoSpace => 13,
+        Errno::Busy => 14,
+        Errno::TimedOut => 15,
     }
 }
 
@@ -84,7 +88,7 @@ const fn tag(errno: Errno) -> usize {
 /// which is why they are literals rather than built: a name that allocated would be a name that
 /// can fail. `pdf_vfs::Errno::as_str` states the same words, and the test below holds the two
 /// together rather than trusting that they were copied correctly.
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 16] = [
     "EPERM\0",
     "ENOENT\0",
     "EIO\0",
@@ -99,6 +103,8 @@ const NAMES: [&str; 14] = [
     "EOVERFLOW\0",
     "ESTALE\0",
     "ENOSPC\0",
+    "EBUSY\0",
+    "ETIMEDOUT\0",
 ];
 
 /// The name of the `errno` a number is, **for every number including ones this build does not

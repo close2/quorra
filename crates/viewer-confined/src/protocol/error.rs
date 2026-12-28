@@ -77,6 +77,14 @@ pub enum ProtocolError {
         /// The most it can be.
         most: usize,
     },
+    /// The lists of one message would take more memory than a host gives them.
+    #[error("{what} would take more memory than the {most} bytes a message's lists are given")]
+    TooMuch {
+        /// The list that went past it.
+        what: &'static str,
+        /// The most bytes they are given.
+        most: usize,
+    },
     /// Bytes were left over after a message was read.
     ///
     /// Checked rather than ignored: a trailing field this build does not know about means the

@@ -1116,6 +1116,19 @@ pub enum Unmet {
         /// The rule.
         rule: FontRule,
     },
+    /// A page's content was not read to its end, so that no rule was asked of the rest: it runs more
+    /// nested content streams, or shows more text, than a reading nobody watches allows (ADR 10507).
+    /// Whether the file meets the part is then not known, and a claim is of what is known.
+    #[error(
+        "page {page}: its content was not read to its end, so what it marks past there is judged \
+         by no rule of ISO 14289-{part}"
+    )]
+    ContentUnread {
+        /// The part claimed.
+        part: u32,
+        /// The page, counted from 1.
+        page: usize,
+    },
     /// Page content stands in no tagged sequence and no artifact (part 1 section 7.1 with ISO
     /// 32000-1:2008 14.8.2.2.2, part 2 section 8.3.1).
     #[error(
@@ -1507,10 +1520,11 @@ fn exempt_in_part_1(
         .get_key(annot, "F")
         .as_integer()
         .is_some_and(|flags| flags & HIDDEN != 0);
-    let outside = rect(document, annot).is_some_and(|[x0, y0, x1, y1]| {
-        let [c0, d0, c1, d1] = crop_box;
-        x1 < c0 || x0 > c1 || y1 < d0 || y0 > d1
-    });
+    let outside =
+        crate::annotation::rectangle(document, annot, "Rect").is_some_and(|[x0, y0, x1, y1]| {
+            let [c0, d0, c1, d1] = crop_box;
+            x1 < c0 || x0 > c1 || y1 < d0 || y0 > d1
+        });
     subtype == "Popup" || hidden || outside
 }
 
@@ -1754,28 +1768,6 @@ fn filed_element(document: &Document, key: i64, annotation: ObjectId) -> Option<
             })
         })
         .then_some(element)
-}
-
-/// An annotation's `/Rect`, normalised to `[x0, y0, x1, y1]`.
-fn rect(document: &Document, annot: &Dictionary) -> Option<[f32; 4]> {
-    let rect = document.get_key(annot, "Rect");
-    let values: Vec<f32> = rect
-        .as_array()?
-        .iter()
-        .filter_map(Object::as_number)
-        .map(|value| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a rectangle's coordinates compared with a page box held as f32"
-            )]
-            let value = value as f32;
-            value
-        })
-        .collect();
-    let [a, b, c, d] = values.as_slice() else {
-        return None;
-    };
-    Some([a.min(*c), b.min(*d), a.max(*c), b.max(*d)])
 }
 
 /// Part 1 section 7.11's `/F` and `/UF`, and part 2 section 8.14.1's `/Desc`, on each specification of the

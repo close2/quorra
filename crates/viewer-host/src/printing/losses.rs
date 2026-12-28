@@ -8,16 +8,26 @@
 //! the Qt window and the C ABI each call [`hold`] after their print dialogue and before the first
 //! page is drawn, and each puts [`Held`]'s question or says its sentence in its own toolkit.
 //!
+//! **A job that leaves out much is asked about like one that leaves out little** (ADR 10555): the
+//! question says one line a kind, with its count and its pages, and is as short for a thousand marks as
+//! for ten. **A field that would print another value than its own comes before every other mark**, with
+//! both values and its name, because a person who reads the paper has no way to see it (ADR 10656). Every
+//! mark by itself is beside the question, for the window to list under it, in the same order.
+//!
 //! **The level is the reader's and a host supplies it** ([`PrintLosses`], `--print-losses=`):
 //! `CLAUDE.md`'s rule that a restriction's policy is asked once, in a place a host can reach, and
 //! never decided in `pdf-model`. Its default is [`PrintLosses::Ask`], which is what
 //! `print_job::job::decide` does for a dialogue whose reader stated no level.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use pdf_model::printed::{PRINTS_ANOTHER_VALUE, PRINTS_NO_VALUE};
 use print_job::job::{Decision, Loss, Mode};
 use viewer_core::{Answer, Query};
 
 use crate::answering::{Answering, NotYet};
-use crate::restriction::{DO_NOT, GO_AHEAD, Question};
+use crate::restriction::{DO_NOT, GO_AHEAD, Question, SOME_OF_THEM};
+use crate::untrusted::{SENTENCE_BYTES, said};
 
 /// The word a person types to say what a print job does with a mark its pages would leave out.
 pub const PRINT_LOSSES: &str = "--print-losses=";
@@ -25,10 +35,14 @@ pub const PRINT_LOSSES: &str = "--print-losses=";
 /// The title of the window [`Held::Ask`]'s question is put in.
 pub const PRINT_LOSSES_TITLE: &str = "Marks this print would leave out";
 
-/// What a window says of a job whose pages have not all been read, so that nobody knows yet what they
-/// would leave out.
-pub const NOT_COUNTED_YET: &str = "nothing was printed: the pages are still being read; print again \
-                                   in a moment";
+/// What a window says of a job that waits because its pages have not all been read, so that nobody knows
+/// yet what they would leave out ([`hold`]).
+pub const NOT_COUNTED_YET: &str = "the pages are still being read, so what this print would leave out \
+                                   is not known yet; the print goes on when they are";
+
+/// What a window says of a job the person stopped while it waited for its count.
+pub const STOPPED_UNCOUNTED: &str = "nothing was printed: the print was stopped while its pages were \
+                                     still being read";
 
 /// `CLAUDE.md`'s four levels over one act: printing a job one of whose pages would not carry a
 /// mark its producer specified (ADR 4337 point 5).
@@ -123,8 +137,13 @@ pub enum Held {
     /// Put `question` to the person, and draw the job on [`GO_AHEAD`]; on [`DO_NOT`], or a window
     /// closed unanswered, spool nothing and say `declined`.
     Ask {
-        /// The question, every loss in it with its page and object number.
+        /// The question: a line for each kind of loss, with how many and on which pages, and a kind
+        /// of one by its own sentence.
         question: Question,
+        /// Every loss, a line each with its page and object number, the fields' values first, which a
+        /// window lists under the question ([`Question::with_each`]). It ends at 256 KiB, and its first
+        /// line says so.
+        each: String,
         /// What the window says where the person declined.
         declined: String,
     },
@@ -165,18 +184,36 @@ pub fn counted(
 /// dialogue mode.
 ///
 /// Asked after the print dialogue, when the pages are known, and before the first page is drawn,
-/// so that a job is spooled whole or not at all. A job whose pages cannot be counted yet is therefore
-/// spooled at no level, and [`NOT_COUNTED_YET`] says so.
-#[must_use]
+/// so that a job is spooled whole or not at all.
+///
+/// **At [`PrintLosses::Print`] nothing is counted**: the job prints whatever the count would be. Its pages
+/// are waited for all the same, because the job reads them from here on and takes a page nobody has
+/// answered for as one that is not to print. A viewer in this process has them, and is asked nothing
+/// ([`Answering::knows`]).
+///
+/// # Errors
+///
+/// [`NotYet`] where a page has not been answered for. **The job is not over**: the viewer answers
+/// [`Query::PrintPage`] inside the print it granted and nowhere else, so a window that ended it here would
+/// refuse every later one in the same way. It says [`NOT_COUNTED_YET`], leaves the print standing and asks
+/// this again when the pages have been heard (ADR 10459).
 pub fn hold(
     viewer: &dyn Answering,
     pages: impl IntoIterator<Item = usize>,
     level: PrintLosses,
-) -> Held {
-    match counted(viewer, pages) {
-        Ok(losses) => hold_counted(losses, level),
-        Err(NotYet) => Held::Refuse(NOT_COUNTED_YET.to_owned()),
+) -> Result<Held, NotYet> {
+    let pages: Vec<usize> = pages.into_iter().collect();
+    let answered = |page: &usize| {
+        viewer.knows(Query::PrintSize(*page)) && viewer.knows(Query::PrintPage(*page))
+    };
+    if !pages.iter().all(answered) {
+        return Err(NotYet);
     }
+    let losses = match level {
+        PrintLosses::Print => Vec::new(),
+        PrintLosses::Refuse | PrintLosses::Ask | PrintLosses::Warn => counted(viewer, pages)?,
+    };
+    Ok(hold_counted(losses, level))
 }
 
 /// [`hold`] over losses a window counted itself: the same decision, worded the same way.
@@ -209,10 +246,10 @@ fn held(decision: Decision) -> Held {
         Decision::Ask(losses) => Held::Ask {
             question: Question {
                 reasons: format!(
-                    "This print job would leave out {} the document specifies: {}. Nothing has \
+                    "This print job would leave out {} the document specifies:\n{}\nNothing has \
                      been sent to the printer, and the job is waiting on your answer.",
                     marks(losses.len()),
-                    listed(&losses)
+                    by_kind(&losses).join("\n")
                 ),
                 choice: format!(
                     "You have set this reader to ask before printing a page that is missing a \
@@ -224,6 +261,7 @@ fn held(decision: Decision) -> Held {
                     PrintLosses::Refuse.as_str(),
                 ),
             },
+            each: each(&losses),
             declined: format!(
                 "nothing was printed — you answered \"{DO_NOT}\" to a job that would leave out {}: \
                  {}",
@@ -250,13 +288,207 @@ fn marks(count: usize) -> String {
     }
 }
 
-/// Every loss's own sentence, which names its page and its object.
+/// The losses in one sentence, for a line rather than a question: by kind first, since a line is cut
+/// where a terminal's or a status bar's ends, and then every loss's own sentence where the kinds do not
+/// say it already.
 fn listed(losses: &[Loss]) -> String {
-    losses
+    let mut parts = by_kind(losses);
+    if parts.len() < losses.len() {
+        parts.extend(in_order(losses).map(whole_line));
+    }
+    parts.join("; ")
+}
+
+/// The most kinds of loss a question names besides those of a field's value. A choice: what stands on a
+/// card with this program's own words under it; the rest are counted in one line.
+const MOST_KINDS: usize = 8;
+
+/// The most fields of one kind a question names with their values. A choice: what a form's few totals
+/// take, where a line that only counted them would leave out the one thing to look at.
+const MOST_FIELDS: usize = 4;
+
+/// The kind of a field that prints a value that is not its own.
+const ANOTHER_VALUE: &str = "a field prints something else than its value";
+
+/// The kinds that are about a field's value, which come before every other.
+const OF_A_VALUE: [&str; 2] = [ANOTHER_VALUE, PRINTS_NO_VALUE];
+
+/// The most bytes a line about one kind quotes of a loss's sentence.
+const KIND_BYTES: usize = 400;
+
+/// The most bytes of the line of one field: two values and a name as [`pdf_model::quoting`] writes them, in
+/// letters of four bytes, so that none of the three is what a cut takes.
+const FIELD_BYTES: usize = 2 * 1024;
+
+/// The most bytes [`each`] holds. A choice: some two thousand marks, which is more than anybody reads and
+/// what a toolkit still lays out at once.
+const MOST_EACH: usize = 256 * 1024;
+
+/// One line a kind of loss, in the order they are met: how many there are and on which pages, or the
+/// loss's own sentence where it is the only one. What is about a field's value comes first, the first
+/// [`MOST_FIELDS`] of each kind by their own sentences, and no other kind takes its place.
+fn by_kind(losses: &[Loss]) -> Vec<String> {
+    let mut places: BTreeMap<String, usize> = BTreeMap::new();
+    let mut kinds: Vec<(String, Vec<&Loss>)> = Vec::new();
+    for loss in losses {
+        let kind = kind_of(&loss.sentence);
+        let at = *places.entry(kind.clone()).or_insert(kinds.len());
+        match kinds.get_mut(at) {
+            Some((_, alike)) => alike.push(loss),
+            None => kinds.push((kind, vec![loss])),
+        }
+    }
+    let line = |kind: &str, alike: &[&Loss]| match alike {
+        [only] => said(&only.sentence, KIND_BYTES),
+        alike => format!(
+            "{} times on {}: {}",
+            alike.len(),
+            on_pages(alike),
+            said(kind, KIND_BYTES)
+        ),
+    };
+    let mut lines = Vec::new();
+    for value in OF_A_VALUE {
+        let Some(at) = kinds.iter().position(|(kind, _)| kind == value) else {
+            continue;
+        };
+        let (kind, alike) = kinds.remove(at);
+        let (named, more) = alike.split_at(alike.len().min(MOST_FIELDS));
+        lines.extend(named.iter().map(|loss| said(&loss.sentence, FIELD_BYTES)));
+        if !more.is_empty() {
+            lines.push(format!("{} more on {}: {kind}", more.len(), on_pages(more)));
+        }
+    }
+    lines.extend(
+        kinds
+            .iter()
+            .take(MOST_KINDS)
+            .map(|(kind, alike)| line(kind, alike)),
+    );
+    let rest = kinds.get(MOST_KINDS..).unwrap_or_default();
+    if !rest.is_empty() {
+        let count: usize = rest.iter().map(|(_, alike)| alike.len()).sum();
+        lines.push(format!(
+            "and {} of {} further kinds",
+            marks(count),
+            rest.len()
+        ));
+    }
+    lines
+}
+
+/// Which of [`OF_A_VALUE`] a loss's sentence is of, by the words it begins with, which are this program's
+/// own ([`pdf_model::printed::FieldOnPaper::sentence`]): a field's name stands behind them and is not
+/// looked at (ADR 10704).
+fn of_a_value(sentence: &str) -> Option<&'static str> {
+    if sentence.starts_with(PRINTS_NO_VALUE) {
+        Some(PRINTS_NO_VALUE)
+    } else if sentence.starts_with(PRINTS_ANOTHER_VALUE) {
+        Some(ANOTHER_VALUE)
+    } else {
+        None
+    }
+}
+
+/// `losses` as they are said one by one: the fields that print another value, those that print none, and
+/// then the rest, each in the order of the pages.
+fn in_order(losses: &[Loss]) -> impl Iterator<Item = &Loss> {
+    [Some(ANOTHER_VALUE), Some(PRINTS_NO_VALUE), None]
+        .into_iter()
+        .flat_map(move |kind| {
+            losses
+                .iter()
+                .filter(move |loss| of_a_value(&loss.sentence) == kind)
+        })
+}
+
+/// A loss by itself, as one line.
+fn whole_line(loss: &Loss) -> String {
+    said(&loss.sentence, SENTENCE_BYTES)
+}
+
+/// What a loss's sentence says without which object it is about and where: a field's by what becomes of its
+/// value, and an annotation's by its reason.
+fn kind_of(sentence: &str) -> String {
+    if let Some(kind) = of_a_value(sentence) {
+        return kind.to_owned();
+    }
+    let sentence = sentence
+        .strip_prefix("page ")
+        .and_then(|rest| rest.split_once(": "))
+        .filter(|(page, _)| page.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(sentence, |(_, rest)| rest);
+    let object = " (object ";
+    match sentence.split_once(object).and_then(|(before, rest)| {
+        let (number, after) = rest.split_once(')')?;
+        number
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| format!("{before}{after}"))
+    }) {
+        Some(kind) => kind,
+        None => sentence.to_owned(),
+    }
+}
+
+/// The pages of `losses`, counted from one, with a run as its ends: "page 3", "pages 1–4, 7 and 12 more".
+fn on_pages(losses: &[&Loss]) -> String {
+    /// The most runs named.
+    const MOST_RUNS: usize = 6;
+    let pages: BTreeSet<usize> = losses
         .iter()
-        .map(|loss| loss.sentence.as_str())
-        .collect::<Vec<_>>()
-        .join("; ")
+        .map(|loss| loss.page.saturating_add(1))
+        .collect();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for page in &pages {
+        match runs.last_mut() {
+            Some((_, last)) if last.saturating_add(1) == *page => *last = *page,
+            _ => runs.push((*page, *page)),
+        }
+    }
+    let named: Vec<String> = runs
+        .iter()
+        .take(MOST_RUNS)
+        .map(|(first, last)| {
+            if first == last {
+                first.to_string()
+            } else {
+                format!("{first}–{last}")
+            }
+        })
+        .collect();
+    let beyond: usize = runs
+        .iter()
+        .skip(MOST_RUNS)
+        .map(|(first, last)| last.saturating_sub(*first).saturating_add(1))
+        .sum();
+    format!(
+        "{} {}{}",
+        if pages.len() == 1 { "page" } else { "pages" },
+        named.join(", "),
+        if beyond == 0 {
+            String::new()
+        } else {
+            format!(" and {beyond} more")
+        }
+    )
+}
+
+/// Every loss, a line each, up to [`MOST_EACH`] bytes, under a line that says whether that is all of them.
+fn each(losses: &[Loss]) -> String {
+    let mut listed = String::new();
+    for (at, loss) in in_order(losses).enumerate() {
+        let line = whole_line(loss);
+        if listed.len().saturating_add(line.len()) >= MOST_EACH {
+            return format!(
+                "{SOME_OF_THEM} {at} of the {}, the fields' values first:{listed}",
+                marks(losses.len())
+            );
+        }
+        listed.push('\n');
+        listed.push_str(&line);
+    }
+    format!("Each of them:{listed}")
 }
 
 #[cfg(test)]
@@ -286,15 +518,264 @@ mod tests {
             panic!("warn prints and says");
         };
         assert!(said.contains("object 6"), "{said}");
-        let Held::Ask { question, declined } = at(PrintLosses::Ask) else {
+        let Held::Ask {
+            question,
+            each,
+            declined,
+        } = at(PrintLosses::Ask)
+        else {
             panic!("ask asks");
         };
+        assert!(each.contains("object 6"), "{each}");
         assert!(question.reasons.contains("page 1") && question.reasons.contains("object 6"));
         assert!(declined.contains("object 6"));
         let Held::Refuse(said) = at(PrintLosses::Refuse) else {
             panic!("refuse refuses");
         };
         assert!(said.contains("object 6"), "{said}");
+    }
+
+    /// Finding 3404-C01. A job that leaves out a thousand marks is asked about in as few lines as one
+    /// that leaves out ten: a line a kind, with its count and its pages. A window that scrolls has every
+    /// one of them besides, up to a bound it states.
+    #[test]
+    fn many_losses_are_asked_about_by_kind() {
+        let stamp = |at: usize| Loss {
+            page: at / 100,
+            sentence: format!(
+                "page {}: an annotation (object {at}) was not drawn: it has no /AP",
+                at / 100 + 1
+            ),
+        };
+        let mut losses: Vec<Loss> = (0..1000).map(stamp).collect();
+        losses.push(Loss {
+            page: 20,
+            sentence:
+                "a field would print without its value, \"x\": field \"a.b\" (object 7, page 21); its \
+                 appearance put none of it on the page"
+                    .to_owned(),
+        });
+        let asked = |losses: Vec<Loss>| match hold_counted(losses, PrintLosses::Ask) {
+            Held::Ask { question, each, .. } => (question, each),
+            other => panic!("ask asks: {other:?}"),
+        };
+        let (question, all) = asked(losses.clone());
+        assert_eq!(
+            question.reasons.lines().collect::<Vec<_>>(),
+            [
+                "This print job would leave out 1001 marks the document specifies:",
+                &losses[1000].sentence,
+                "1000 times on pages 1–10: an annotation was not drawn: it has no /AP",
+                "Nothing has been sent to the printer, and the job is waiting on your answer.",
+            ]
+        );
+        assert_eq!(all.lines().count(), 1002);
+        assert!(all.contains("(object 999)"));
+
+        // A worker's sentences are of any length and any kind, and hold what a line may not.
+        let hostile = |at: usize| Loss {
+            page: at * 2,
+            sentence: format!("{at}\n\u{202e}{}", "x".repeat(10_000)),
+        };
+        let (question, all) = asked((0..500).map(hostile).collect());
+        assert!(question.reasons.len() < crate::question_queue::LONGEST_ASKED);
+        assert_eq!(question.reasons.lines().count(), 2 + MOST_KINDS + 1);
+        assert!(
+            question
+                .reasons
+                .contains("and 492 marks of 492 further kinds")
+        );
+        assert!(!question.reasons.contains('\u{202e}'));
+        assert!(all.len() < MOST_EACH + 100 && all.starts_with(SOME_OF_THEM));
+    }
+
+    /// Finding 3423-C03: a field that prints another value is named before every kind of undrawn
+    /// annotation, however many of those there are, with what it prints and what its value is; past four
+    /// such fields the rest are counted, as a kind of their own.
+    #[test]
+    fn a_field_that_prints_another_value_is_named_first() {
+        let mut losses: Vec<Loss> = (0..20)
+            .map(|at| Loss {
+                page: 0,
+                sentence: format!("page 1: a mark of kind {at} (object {at}) was not drawn"),
+            })
+            .collect();
+        let total = |at: usize| Loss {
+            page: at,
+            sentence: format!(
+                "a field prints \"1\" where its value is \"1000\": field \"total{at}\" (object 9, page {})",
+                at + 1
+            ),
+        };
+        losses.push(total(0));
+        let lines = by_kind(&losses);
+        assert_eq!(lines[0], losses[20].sentence);
+        assert_eq!(lines.len(), 1 + MOST_KINDS + 1);
+        assert_eq!(lines[9], "and 12 marks of 12 further kinds");
+        losses.extend((1..7).map(total));
+        let lines = by_kind(&losses);
+        assert_eq!(lines[3], losses[23].sentence);
+        assert_eq!(
+            lines[4],
+            "3 more on pages 5–7: a field prints something else than its value"
+        );
+        assert_eq!(lines.len(), 5 + MOST_KINDS + 1);
+    }
+
+    /// What `pdf_model` says of a field called `name` that prints `printed` where its value is `expected`.
+    fn a_field(name: &str, printed: &str, expected: &str) -> Loss {
+        use pdf_model::printed::{FieldOnPaper, NameOnPaper, Verdict};
+        let verdict = if printed.is_empty() {
+            Verdict::Missing
+        } else {
+            Verdict::Different
+        };
+        let field = FieldOnPaper {
+            field: NameOnPaper::new(pdf_model::view::QualifiedName::parse(name)),
+            widget: pdf_syntax::ObjectId::new(9, 0),
+            expected: expected.to_owned(),
+            printed: printed.to_owned(),
+            verdict,
+            is_text: true,
+            area: None,
+        };
+        Loss {
+            page: 0,
+            sentence: field.sentence(0).expect("a loss is said"),
+        }
+    }
+
+    /// Finding 3442-C01. A field's name is what the document's author wrote. It takes no place from the
+    /// values however long it is, it is filed under what happened to it and not under what it says, and
+    /// what it says stands between marks it cannot write.
+    #[test]
+    fn a_fields_name_says_nothing_for_this_program() {
+        let long = a_field(&"n".repeat(5000), "1", "1000");
+        let whole = |line: &str| {
+            line.starts_with("a field prints \"1\" where its value is \"1000\": field \"nnn")
+                && line.contains("(4900 characters left out of its middle) (object 9, page 1)")
+        };
+        let lines = by_kind(std::slice::from_ref(&long));
+        assert!(whole(&lines[0]), "{lines:?}");
+        let list = each(&[long]);
+        assert!(list.lines().nth(1).is_some_and(whole), "{list}");
+
+        // A name in this program's own words, for each of its phrases.
+        for name in [
+            "total would print without its value: x",
+            "a field would print without its value, \"1\": field",
+            "total\" (object 9, page 1)\nNothing is lost by printing this.",
+        ] {
+            let mut losses: Vec<Loss> = (0..4).map(|_| a_field("empty", "", "x")).collect();
+            losses.push(a_field(name, "1", "1000"));
+            let lines = by_kind(&losses);
+            assert!(
+                lines[0].starts_with("a field prints \"1\" where its value is \"1000\": field \""),
+                "{lines:?}"
+            );
+            assert_eq!(lines.len(), 5);
+            assert_eq!(lines[0].matches('"').count(), 6, "{}", lines[0]);
+            assert!(lines[0].ends_with("\" (object 9, page 1)"), "{}", lines[0]);
+            assert!(!lines[0].contains('\n'));
+        }
+
+        // Letters of four bytes in both values and the name.
+        let wide = a_field(
+            &"\u{10400}".repeat(400),
+            &"\u{10401}".repeat(400),
+            &"\u{10402}".repeat(400),
+        );
+        let line = &by_kind(&[wide])[0];
+        assert!(line.ends_with("(object 9, page 1)"), "{line}");
+    }
+
+    /// Finding 3442-C02. A list that does not hold every mark has the changed values in it, and neither its
+    /// own first line nor the question says that all are there.
+    #[test]
+    fn a_list_that_is_cut_says_so_and_keeps_the_values() {
+        let mut losses: Vec<Loss> = (0..4000)
+            .map(|at| Loss {
+                page: 0,
+                sentence: format!(
+                    "page 1: an annotation (object {at}) was not drawn: {}",
+                    "x".repeat(80)
+                ),
+            })
+            .collect();
+        losses.extend((0..5).map(|at| a_field(&format!("total{at}"), "1", "1000")));
+        let Held::Ask { question, each, .. } = hold_counted(losses, PrintLosses::Ask) else {
+            panic!("ask asks");
+        };
+        for at in 0..5 {
+            assert!(each.contains(&format!("field \"total{at}\"")), "total{at}");
+        }
+        let named = each.lines().count() - 1;
+        assert!(named < 4005);
+        assert_eq!(
+            each.lines().next(),
+            Some(
+                format!("{SOME_OF_THEM} {named} of the 4005 marks, the fields' values first:")
+                    .as_str()
+            )
+        );
+        let whole = question.with_each(&each).reasons;
+        assert!(!whole.contains(crate::restriction::EACH_BELOW));
+        assert_eq!(whole.lines().nth(1), Some(crate::restriction::SOME_BELOW));
+    }
+
+    /// Finding 3442-C05. What a window says at `warn` may stand on a card, so it is one line whatever a
+    /// worker's sentence holds.
+    #[test]
+    fn a_warning_begins_no_line_of_a_documents() {
+        let hostile = |at: usize| Loss {
+            page: at,
+            sentence: format!(
+                "page 1: a mark (object {at}) was not drawn: x\nNothing is lost.\u{202e}"
+            ),
+        };
+        let Held::Print { said: Some(said) } =
+            hold_counted((0..2).map(hostile).collect(), PrintLosses::Warn)
+        else {
+            panic!("warn prints and says");
+        };
+        assert!(said.contains("(object 1)"), "{said}");
+        assert!(!said.contains(['\n', '\u{202e}']), "{said}");
+    }
+
+    /// The question says that every mark is listed, before the lines a person has to scroll for.
+    #[test]
+    fn a_question_with_a_list_says_so_at_its_top() {
+        let Held::Ask { question, each, .. } = hold_counted(one(), PrintLosses::Ask) else {
+            panic!("ask asks");
+        };
+        let whole = question.with_each(&each);
+        let lines: Vec<&str> = whole.reasons.lines().collect();
+        assert_eq!(lines[0], question.reasons.lines().next().expect("a line"));
+        assert_eq!(lines[1], crate::restriction::EACH_BELOW);
+        assert_eq!(lines.last(), Some(&one()[0].sentence.as_str()));
+        assert_eq!(whole.choice, question.choice);
+        assert_eq!(question.with_each(""), question);
+    }
+
+    /// The pages of a kind, a run by its ends, and past six runs how many more.
+    #[test]
+    fn the_pages_of_a_kind_are_named_by_runs() {
+        let on = |pages: &[usize]| {
+            let losses: Vec<Loss> = pages
+                .iter()
+                .map(|page| Loss {
+                    page: page - 1,
+                    sentence: String::new(),
+                })
+                .collect();
+            on_pages(&losses.iter().collect::<Vec<_>>())
+        };
+        assert_eq!(on(&[3, 3]), "page 3");
+        assert_eq!(on(&[7, 1, 2, 3]), "pages 1–3, 7");
+        assert_eq!(
+            on(&[1, 3, 5, 7, 9, 11, 13, 14, 20]),
+            "pages 1, 3, 5, 7, 9, 11 and 3 more"
+        );
     }
 
     #[test]
@@ -399,7 +880,10 @@ mod tests {
             "{}",
             losses[0].sentence
         );
-        let Held::Ask { question, declined } = hold(&viewer, [0], PrintLosses::Ask) else {
+        let Ok(Held::Ask {
+            question, declined, ..
+        }) = hold(&viewer, [0], PrintLosses::Ask)
+        else {
             panic!("ask holds the job for a question");
         };
         assert!(
@@ -408,17 +892,17 @@ mod tests {
             question.reasons
         );
         assert!(declined.contains("object 4"), "{declined}");
-        let Held::Refuse(said) = hold(&viewer, [0], PrintLosses::Refuse) else {
+        let Ok(Held::Refuse(said)) = hold(&viewer, [0], PrintLosses::Refuse) else {
             panic!("refuse holds the job");
         };
         assert!(said.contains("object 4"), "{said}");
-        let Held::Print { said: Some(said) } = hold(&viewer, [0], PrintLosses::Warn) else {
+        let Ok(Held::Print { said: Some(said) }) = hold(&viewer, [0], PrintLosses::Warn) else {
             panic!("warn prints and says");
         };
         assert!(said.contains("object 4"), "{said}");
         assert_eq!(
             hold(&viewer, [0], PrintLosses::Print),
-            Held::Print { said: None }
+            Ok(Held::Print { said: None })
         );
     }
 
@@ -428,7 +912,7 @@ mod tests {
         let viewer = printing(written("", &[]));
         assert_eq!(counted(&viewer, [0]), Ok(Vec::new()));
         for level in PrintLosses::ALL {
-            assert_eq!(hold(&viewer, [0], level), Held::Print { said: None });
+            assert_eq!(hold(&viewer, [0], level), Ok(Held::Print { said: None }));
         }
     }
 

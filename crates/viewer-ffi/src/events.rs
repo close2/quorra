@@ -464,6 +464,21 @@ impl Events {
         })
     }
 
+    /// Which save an [`Event::Saved`], an [`Event::Appended`] or an [`Event::FreshCopy`] hands over
+    /// (ADR 10548).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] or [`Status::WrongKind`], as [`Self::opened`].
+    pub fn save(&self, index: usize) -> Result<u64, Status> {
+        self.events
+            .get(index)
+            .ok_or(Status::OutOfRange)?
+            .save()
+            .map(viewer_core::SaveNumber::get)
+            .ok_or(Status::WrongKind)
+    }
+
     /// [`Event::Appended`]: how many bytes of the document's own file the update's follow, which is
     /// the whole of it (ADR 10158).
     ///
@@ -1112,10 +1127,12 @@ mod tests {
         let events = Events::new(vec![
             viewer_core::Event::Appended {
                 document: DocumentId(7),
+                save: viewer_core::SaveNumber::new(5),
                 update,
             },
             viewer_core::Event::Saved {
                 document: DocumentId(7),
+                save: viewer_core::SaveNumber::new(6),
                 bytes: b"%PDF-1.7 file".to_vec(),
             },
         ]);
@@ -1123,6 +1140,7 @@ mod tests {
         assert_eq!(events.bytes(0), Ok(&b"\nupdate"[..]));
         assert_eq!(events.appended_after(0), Ok(13));
         assert_eq!(events.appended_after(1), Err(Status::WrongKind));
+        assert_eq!((events.save(0), events.save(1)), (Ok(5), Ok(6)));
         assert_eq!(events.appended_after(2), Err(Status::OutOfRange));
     }
 

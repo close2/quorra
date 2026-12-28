@@ -2104,8 +2104,8 @@ enum Observation {
     /// A painting operator marking in `DeviceCMYK` under a non-zero mode with overprinting on,
     /// by the graphics state that set the mode and whether four components were blending.
     ProcessOverprint(usize, bool, Option<ObjectId>, bool),
-    /// A keyword no operator summary lists, by the page and kind of stream that used it.
-    Operator(usize, &'static str, Vec<u8>),
+    /// A keyword no operator summary lists, by the page, the kind of stream and the stream that used it.
+    Operator(usize, &'static str, Option<ObjectId>, Vec<u8>),
     /// An `/ActualText` value written inline, by the page that drew it.
     ActualText(usize, Vec<u8>),
     /// A `/Lang` a marked-content property list stated, by the page that stated it.
@@ -3900,13 +3900,31 @@ mod tests {
         );
     }
 
-    /// One unlisted operator on one page in one kind of stream is one observation, however
-    /// often it is written.
+    /// One unlisted operator on one page in one stream is one observation, however often it is
+    /// written.
     #[test]
     fn an_unlisted_operator_is_reported_once_however_often_a_page_uses_it() {
         let repeated = page_with("Xyzzy Xyzzy Xyzzy Plugh", "", &[]);
         let survey = Survey::of(&repeated);
         assert_eq!(survey.unlisted_operators().len(), 2);
+    }
+
+    /// ISO 19005-2 section 6.2.2 binds every content stream, so each form of a page that breaks it is named,
+    /// however many times each is invoked.
+    #[test]
+    fn an_unlisted_operator_is_reported_in_each_form_of_a_page_that_uses_it() {
+        let form = "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 5 >> stream\nXyzzy\nendstream";
+        let survey = Survey::of(&page_with(
+            "/A Do /B Do /A Do",
+            "/Resources << /XObject << /A 5 0 R /B 6 0 R >> >>",
+            &[form, form],
+        ));
+        let named: Vec<u32> = survey
+            .unlisted_operators()
+            .iter()
+            .filter_map(|unlisted| unlisted.place.object.map(|id| id.number))
+            .collect();
+        assert_eq!(named, [5, 6]);
     }
 
     /// §14.6.2's `tag properties BDC` names its property list in the last operand, so a tag

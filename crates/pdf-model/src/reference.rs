@@ -54,6 +54,7 @@
 //! file" and the first alone "a different version"; among files that match alike the standard
 //! states no priority, and the first supplied is taken.
 
+use pdf_syntax::serialize::{file_identifier, stated_identifier};
 use pdf_syntax::{Dictionary, Document, Object};
 
 use crate::file_spec::FileSpec;
@@ -109,19 +110,10 @@ impl Reference {
         Some(Self {
             file,
             page,
-            id: identifier(&document.get_key(dict, "ID")),
+            id: dict
+                .get("ID")
+                .and_then(|entry| stated_identifier(document, entry)),
         })
-    }
-}
-
-/// §14.4's file identifier as an object states it: an array of two byte strings.
-fn identifier(object: &Object) -> Option<[Vec<u8>; 2]> {
-    let items = object.as_array()?;
-    match (items.first(), items.get(1)) {
-        (Some(Object::String(first)), Some(Object::String(second))) => {
-            Some([first.to_vec(), second.to_vec()])
-        }
-        _ => None,
     }
 }
 
@@ -235,11 +227,7 @@ impl Supply {
                     error: error.to_string(),
                 }),
                 Ok(document) => {
-                    let stated = document
-                        .trailer()
-                        .get("ID")
-                        .map_or(Object::Null, |entry| document.resolve(entry));
-                    let Some(identifier) = identifier(&stated) else {
+                    let Some(identifier) = file_identifier(&document) else {
                         refused.push(Refusal::Unidentified { name });
                         continue;
                     };
@@ -389,6 +377,21 @@ mod tests {
              trailer\n<< /Root 1 0 R /Size 4 /ID [({permanent}) ({changing})] >>\n"
         )
         .into_bytes()
+    }
+
+    /// A supplied file is known by its identifier wherever §7.3.10 lets the trailer state it.
+    #[test]
+    fn a_supplied_file_stating_its_identifier_by_reference_is_identified() {
+        let file = String::from_utf8(version(["A", "B"]))
+            .expect("ASCII")
+            .replace(
+                "trailer\n",
+                "4 0 obj\n[5 0 R (B)]\nendobj\n5 0 obj\n(A)\nendobj\ntrailer\n",
+            )
+            .replace("/ID [(A) (B)]", "/ID 4 0 R");
+        let (supply, refused) = Supply::read([("one", file.into_bytes())], "a test");
+        assert!(refused.is_empty(), "{refused:?}");
+        assert!(!supply.is_empty());
     }
 
     /// §14.4: a file both identifiers name is "the correct and unchanged PDF file", and one only the
