@@ -95,7 +95,7 @@ impl WindowRunners {
     }
 
     /// Whether a run may be made for `document` now.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn runs(&self, document: viewer_core::DocumentId) -> bool {
         self.level.runs(document)
     }
