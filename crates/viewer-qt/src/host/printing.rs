@@ -35,6 +35,8 @@ pub(super) struct PrintJob {
     /// The paper and the arrangement the dialogue settled on, as [`Host::print_paper`] was
     /// told them, which every page's own cell is placed on.
     arrangement: Option<Arrangement>,
+    /// What the printer cannot mark of the sheet laid in, as it lies there ([`Host::print_margins`]).
+    margins: viewer_host::printing::HardMargins,
     /// Whether a page of this job has been drawn, which is what makes its end a job that was sent.
     drawn_any: bool,
     /// The page, zero-based, last begun, which is where a stop that comes between two pages ends
@@ -74,6 +76,24 @@ struct Arrangement {
     scaling: viewer_host::printing::Scaling,
     /// How many pages share a sheet.
     per_sheet: viewer_host::printing::PagesPerSheet,
+}
+
+/// Where the `index`th page of a sheet goes in `arrangement`, a page of `extent` on a printer that cannot
+/// mark `margins`; `None` where paper or page have no extent.
+fn placed_on(
+    arrangement: Arrangement,
+    margins: viewer_host::printing::HardMargins,
+    extent: (f32, f32),
+    index: usize,
+) -> Option<viewer_host::printing::OnTheSheet> {
+    viewer_host::printing::on_the_sheet(
+        arrangement.paper,
+        margins,
+        extent,
+        arrangement.scaling,
+        arrangement.per_sheet,
+        index,
+    )
 }
 
 /// What ended a job before its last page.
@@ -181,6 +201,7 @@ impl Host {
             paper_by_page: None,
             sheet_by_cell: None,
             arrangement: None,
+            margins: viewer_host::printing::HardMargins::default(),
             drawn_any: false,
             last_begun: None,
             cut_short: None,
@@ -244,6 +265,30 @@ impl Host {
         }
     }
 
+    /// What the printer cannot mark along the edges of the sheet, in points: none for a file.
+    ///
+    /// Every page is fitted inside them by the one arithmetic every window prints with
+    /// ([`viewer_host::printing::on_the_sheet`], ADR 10711). `turned` says the sheet is landscape and
+    /// the four are the upright paper's. Which way the print system then turns the paper Qt does not
+    /// say, so each edge takes the wider of the two that may come to lie there.
+    pub(crate) fn print_margins(
+        &mut self,
+        top: f32,
+        bottom: f32,
+        left: f32,
+        right: f32,
+        turned: bool,
+    ) {
+        use viewer_host::printing::{HardMargins, Turn};
+        if let Some(job) = self.print.as_mut() {
+            job.margins = HardMargins::new(top, bottom, left, right).turned(if turned {
+                Turn::LandscapeEitherWay
+            } else {
+                Turn::Upright
+            });
+        }
+    }
+
     /// The paper and the arrangement a person chose in that dialogue — `Printing::Paper`.
     ///
     /// **This is where §12.5.6.22's matrix B stops being the identity in this program**: a page
@@ -260,18 +305,22 @@ impl Host {
         let Some(job) = self.print.as_mut() else {
             return;
         };
-        job.arrangement = Some(Arrangement {
+        let arrangement = Arrangement {
             paper: (paper_width, paper_height),
             dpi,
             scaling: scale_mode(scaling),
             per_sheet: pages_per_sheet(per_sheet),
-        });
-        let sheet = viewer_host::printing::placed(
-            (paper_width, paper_height),
-            job.page,
-            scale_mode(scaling),
-            pages_per_sheet(per_sheet),
-            viewer_host::printing::scale_at(job.fidelity, Some(dpi)),
+        };
+        job.arrangement = Some(arrangement);
+        let scale = viewer_host::printing::scale_at(job.fidelity, Some(dpi));
+        let placed = placed_on(arrangement, job.margins, job.page, 0);
+        let sheet = placed.map_or_else(
+            || viewer_core::Sheet {
+                media: Some([0.0, 0.0, paper_width.max(0.0), paper_height.max(0.0)]),
+                scale,
+                page_scale: 1.0,
+            },
+            |placed| viewer_host::printing::sheet_of(&placed, scale),
         );
         self.dispatch(Command::Print(Printing::Paper(sheet)));
     }
@@ -344,33 +393,50 @@ impl Host {
         let Some(job) = self.print.as_mut() else {
             return empty;
         };
+        let extent = (size.width, size.height);
         let Some(arrangement) = job.arrangement else {
             return empty;
         };
-        let extent = (size.width, size.height);
-        let sheet = viewer_host::printing::placed(
-            arrangement.paper,
-            extent,
-            arrangement.scaling,
-            arrangement.per_sheet,
-            viewer_host::printing::scale_at(job.fidelity, Some(arrangement.dpi)),
-        );
+        let Some(placed) = placed_on(arrangement, job.margins, extent, index) else {
+            return empty;
+        };
+        let scale = viewer_host::printing::scale_at(job.fidelity, Some(arrangement.dpi));
+        let sheet = viewer_host::printing::sheet_of(&placed, scale);
         if job.sheet_by_cell.replace(sheet) != Some(sheet) {
             self.dispatch(Command::Print(Printing::Paper(sheet)));
         }
-        viewer_host::printing::cell(
-            arrangement.paper,
-            extent,
-            arrangement.scaling,
-            arrangement.per_sheet,
-            index,
-        )
-        .map_or(empty, |cell| QtPrintCell {
-            x: cell.origin.0,
-            y: cell.origin.1,
-            width: cell.extent.0,
-            height: cell.extent.1,
-        })
+        if placed.overhangs {
+            self.say(&viewer_host::printing::cut_at_the_edges(page));
+        }
+        QtPrintCell {
+            x: placed.cell.origin.0,
+            y: placed.cell.origin.1,
+            width: placed.cell.extent.0,
+            height: placed.cell.extent.1,
+        }
+    }
+
+    /// Says where the printer cannot mark all of page `page` (zero-based) on a paper of the page's own
+    /// size, which [`Self::print_page_paper`] answered and the printer now has in.
+    pub(crate) fn print_page_on_its_paper(&mut self, page: usize) {
+        use viewer_host::printing::{PagesPerSheet, Scaling, on_the_sheet};
+        let Some(job) = self.print.as_ref() else {
+            return;
+        };
+        let is_cut = job.paper_by_page.is_some_and(|own| {
+            on_the_sheet(
+                own,
+                job.margins,
+                own,
+                Scaling::ActualSize,
+                PagesPerSheet::One,
+                0,
+            )
+            .is_some_and(|placed| placed.overhangs)
+        });
+        if is_cut {
+            self.say(&viewer_host::printing::cut_at_the_edges(page));
+        }
     }
 
     /// Where each page of one sheet is painted, for the arrangement `print_paper` was given.
@@ -384,17 +450,15 @@ impl Host {
         let Some(job) = self.print.as_ref() else {
             return Vec::new();
         };
-        let per_sheet = pages_per_sheet(per_sheet);
-        (0..per_sheet.count())
-            .filter_map(|index| {
-                viewer_host::printing::cell(
-                    (paper_width, paper_height),
-                    job.page,
-                    scale_mode(scaling),
-                    per_sheet,
-                    index,
-                )
-            })
+        let arrangement = Arrangement {
+            paper: (paper_width, paper_height),
+            dpi: 0.0,
+            scaling: scale_mode(scaling),
+            per_sheet: pages_per_sheet(per_sheet),
+        };
+        (0..arrangement.per_sheet.count())
+            .filter_map(|index| placed_on(arrangement, job.margins, job.page, index))
+            .map(|placed| placed.cell)
             .map(|cell| QtPrintCell {
                 x: cell.origin.0,
                 y: cell.origin.1,

@@ -1164,22 +1164,28 @@ fn collect_positions(
         Object::Stream(stream) => &stream.dict,
         _ => return,
     };
-    if let Some(reference) = dict.get("ExtGState").and_then(Object::as_reference) {
+    if let Some(reference) = dict
+        .get("ExtGState")
+        .and_then(|value| crate::named(document, value))
+    {
         found.insert(reference, Position::GraphicsStateTable);
     }
     if let Object::Dictionary(table) = document.get_key(dict, "ExtGState") {
         for (_, value) in table.iter() {
-            if let Some(reference) = value.as_reference() {
+            if let Some(reference) = crate::named(document, value) {
                 found.insert(reference, Position::GraphicsState);
             }
         }
     }
-    if let Some(reference) = dict.get("Annots").and_then(Object::as_reference) {
+    if let Some(reference) = dict
+        .get("Annots")
+        .and_then(|value| crate::named(document, value))
+    {
         found.insert(reference, Position::AnnotationArray);
     }
     if let Object::Array(annotations) = document.get_key(dict, "Annots") {
         for value in annotations.iter() {
-            if let Some(reference) = value.as_reference() {
+            if let Some(reference) = crate::named(document, value) {
                 found.insert(reference, Position::Annotation);
             }
         }
@@ -1260,7 +1266,10 @@ fn collect_halftone_references(
         Object::Stream(stream) => &stream.dict,
         _ => return,
     };
-    if let Some(reference) = dict.get("HT").and_then(Object::as_reference) {
+    if let Some(reference) = dict
+        .get("HT")
+        .and_then(|value| crate::named(document, value))
+    {
         named.insert(reference);
     }
     let type_five = is_halftone(document, dict)
@@ -1268,7 +1277,7 @@ fn collect_halftone_references(
     for (_, value) in dict.iter() {
         // Every reference a type 5 halftone holds is a component, `Default` among them: Table 132's
         // other entries are a name, an integer and a string.
-        if type_five && let Some(reference) = value.as_reference() {
+        if type_five && let Some(reference) = crate::named(document, value) {
             named.insert(reference);
         }
         collect_halftone_references(document, value, deeper, named);
@@ -1283,7 +1292,7 @@ fn output_intents(document: &Document, holder: &Dictionary) -> Vec<(Where, Dicti
     entries
         .iter()
         .filter_map(|entry| {
-            let place = entry.as_reference().map_or_else(Where::file, Where::object);
+            let place = crate::named(document, entry).map_or_else(Where::file, Where::object);
             match document.resolve(entry) {
                 Object::Dictionary(dict) => Some((place, dict)),
                 _ => None,
@@ -1906,8 +1915,8 @@ fn icc_profiles_carry_the_tags_a_permitted_edition_requires(
 pub(crate) fn profiles_not_judged(exam: &Examination<'_>, findings: &mut Findings) {
     for_each_colour_space(exam, b"ICCBased", |id, items| {
         let at = match items.get(1) {
-            Some(Object::Reference(stream)) => *stream,
-            _ => id,
+            Some(value) => crate::named(exam.document, value).unwrap_or(id),
+            None => id,
         };
         findings.record(
             Where::object(at).named("ICCBased"),
@@ -1924,9 +1933,12 @@ pub(crate) fn destination_profiles_not_judged(exam: &Examination<'_>, findings: 
         let Object::Dictionary(dict) = object else {
             continue;
         };
-        if let Some(Object::Reference(at)) = dict.get("DestOutputProfile") {
+        if let Some(at) = dict
+            .get("DestOutputProfile")
+            .and_then(|value| crate::named(exam.document, value))
+        {
             findings.record(
-                Where::object(*at).named("DestOutputProfile"),
+                Where::object(at).named("DestOutputProfile"),
                 "a destination profile, judged against no ICC edition's definition of validity",
             );
         }
@@ -2451,7 +2463,7 @@ fn one_destination_profile_per_output_intents_array(
 ) {
     let document = exam.document;
     for array in output_intent_arrays(document) {
-        check_one_destination_profile(&array, findings);
+        check_one_destination_profile(document, &array, findings);
     }
 }
 
@@ -2460,7 +2472,11 @@ fn one_destination_profile_per_output_intents_array(
 /// The clause requires the *same indirect object*, so a destination profile written as a direct
 /// stream fails it as surely as two different objects do — there is no object for a second entry
 /// to share.
-fn check_one_destination_profile(array: &[(Where, Dictionary)], findings: &mut Findings) {
+fn check_one_destination_profile(
+    document: &Document,
+    array: &[(Where, Dictionary)],
+    findings: &mut Findings,
+) {
     if array.len() < 2 {
         return;
     }
@@ -2470,7 +2486,7 @@ fn check_one_destination_profile(array: &[(Where, Dictionary)], findings: &mut F
             continue;
         };
         let place = place.clone().named("DestOutputProfile");
-        let Some(id) = stated.as_reference() else {
+        let Some(id) = crate::named(document, stated) else {
             findings.record(
                 place,
                 "an output intent states its destination profile directly, so the other entries \
@@ -2508,7 +2524,7 @@ fn page_output_intents_have_the_same_shape(exam: &Examination<'_>, findings: &mu
             }
         }
         check_destination_profiles(document, &array, findings);
-        check_one_destination_profile(&array, findings);
+        check_one_destination_profile(document, &array, findings);
     }
 }
 
@@ -2809,8 +2825,7 @@ impl<'d> Comparison<'d> {
         if self.cut.is_some() {
             return true;
         }
-        let at = left
-            .as_reference()
+        let at = crate::named(self.document, left)
             .map_or(pdf_syntax::Site::WholeFile, pdf_syntax::Site::Object);
         if self.depth >= MAX_DEPTH {
             self.cut = Some(Cut {
@@ -2823,7 +2838,10 @@ impl<'d> Comparison<'d> {
             });
             return true;
         }
-        let (left_id, right_id) = (left.as_reference(), right.as_reference());
+        let (left_id, right_id) = (
+            crate::named(self.document, left),
+            crate::named(self.document, right),
+        );
         if let (Some(one), Some(other)) = (left_id, right_id) {
             if self.entered.contains(&(one, other)) {
                 return true;
@@ -4089,7 +4107,7 @@ fn pdfa_destination_profile(
             return None;
         }
         let entry = intent.get("DestOutputProfile")?;
-        let id = entry.as_reference();
+        let id = crate::named(document, entry);
         match document.resolve(entry) {
             Object::Stream(stream) => Some(Candidate { id, stream }),
             _ => None,

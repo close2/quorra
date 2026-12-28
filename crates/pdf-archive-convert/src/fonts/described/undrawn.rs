@@ -11,13 +11,14 @@
 //! `/Widths` are the advances the glyphs are laid out by ([`super::state_laid_out_widths`]): for
 //! one of the fourteen the published metrics §9.6.2.1 makes a processor provide, and for any other
 //! name the metrics of the face its name resembles. The descriptor's Table 120 entries are those
-//! of the face this program ships for the font, the one the reader substitutes for it, measured
+//! of the face this program ships for the font, measured
 //! as the embedding route measures it (`Measured`): `/FontBBox`, `/ItalicAngle`, `/Ascent`,
 //! `/Descent`, `/CapHeight` and `/StemV` from its program, and `/Flags` from Table 121 read off the
 //! same face. §9.8.1 says what a descriptor is for when the program is not there: its metrics
 //! "enable a PDF processor to synthesise a substitute font or select a similar font when the font
-//! program is unavailable", and the shipped face is the substitute this reader selects, the same
-//! on every machine. `/FontName` is the dictionary's own `/BaseFont`, which Table 120 makes it.
+//! program is unavailable", and the shipped face is of the family and style this reader selects for the
+//! request, the same on every machine, also where it draws none of the letters and a face of the machine
+//! does. `/FontName` is the dictionary's own `/BaseFont`, which Table 120 makes it.
 //!
 //! **That is proved, not trusted**: the dictionary as it will be written is loaded beside the
 //! source, and every one of the 256 codes must advance by the same amount, bit for bit, and give
@@ -59,7 +60,8 @@ pub(crate) fn undrawn(
         .as_name()
         .map(|name| name.as_bytes().to_vec())
         .ok_or(Because::NotBuiltYet(NO_FONT_NAME))?;
-    let face = pdf_font::standard::shipped_face(document, dict, name)
+    // Asked for its measures alone, so it need draw none of the codes.
+    let face = pdf_font::standard::stood_in_for(document, dict, name)
         .map_err(|error| Because::not_built_yet_from(NO_SHIPPED_FACE, error))?;
     let measured = Measured::of(&face).ok_or(Because::NotBuiltYet(FACE_NOT_MEASURED))?;
     let source = LoadedFont::load(document, dict, name)

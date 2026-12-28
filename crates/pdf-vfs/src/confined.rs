@@ -260,7 +260,7 @@ impl Confined {
         };
         match kind {
             wire::FRAME_ANSWER => wire::decode_answer(&answer)
-                .map_err(|error| WorkerError::Refused(error.to_string())),
+                .map_err(|error| WorkerError::Refused(undecoded(&error))),
             wire::FRAME_REFUSAL => Err(refusal(&answer)),
             _ => Err(WorkerError::Mismatched {
                 got: "an unrecognised frame",
@@ -278,9 +278,18 @@ impl Confined {
 fn refusal(payload: &[u8]) -> WorkerError {
     wire::decode_refusal(payload).unwrap_or_else(|error| {
         WorkerError::Refused(format!(
-            "the confined generator refused, in words this build cannot read: {error}"
+            "the confined generator refused, in words this build cannot read: {}",
+            undecoded(&error)
         ))
     })
+}
+
+/// Why a message could not be read, as a face may show it: the error quotes what the worker sent,
+/// at the length the worker sent it (ADR 10413).
+fn undecoded(error: &wire::WireError) -> String {
+    use confined_transport::untrusted::{SENTENCE_BYTES, said};
+
+    said(&error.to_string(), SENTENCE_BYTES)
 }
 
 #[cfg(all(test, unix))]

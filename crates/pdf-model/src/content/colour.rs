@@ -12,9 +12,10 @@ use crate::colour::{
     ColourSpace, Compositing, Conversion, ConversionContext, GreyReading, Reading, Separations,
 };
 use crate::icc::{A2b, Rendering};
-use crate::refusal::Refusals;
+use crate::refusal::{Refusals, Told};
 
 use super::document_memo::ProfileKey;
+use super::icc_spaces::Heard;
 use super::named_spaces::{NamedSpace, Under};
 use super::overprint::ProcessTints;
 use super::report::Unsupported;
@@ -271,22 +272,46 @@ impl Interpreter<'_> {
     /// it is `[/ICCBased <stream>]` and its profile parsed: a group is painted at each of its
     /// `Do`s, and a profile is what costs to read (ADR 1813). Only a parsed profile is
     /// remembered, because it alone is the same space under every reading.
+    ///
+    /// What the reading had to say is said here, whichever reading came first (ADR 10476).
     pub(super) fn blending_space_of(&mut self, entry: &Object) -> Option<ColourSpace> {
+        let named = "a transparency group's /CS";
         let stated = Stated::of(entry);
         let key = stated.map(|stated| (stated.id(), self.cmyk_group_identity()));
         if let Some(key) = key
-            && let Some(space @ ColourSpace::Icc { .. }) = self.remembered_space(key)
+            && let Some(Heard {
+                space: space @ ColourSpace::Icc { .. },
+                told,
+            }) = self.remembered_space(key)
         {
+            self.note_refused_named(named, &told);
             return Some(space);
         }
-        let space = ColourSpace::parse(self.document, entry, &Dictionary::new());
+        let refusals = Refusals::new();
+        let space = ColourSpace::parse_under(
+            self.document,
+            entry,
+            &Dictionary::new(),
+            Reading::new(None).reporting_to(&refusals),
+        );
+        let told = refusals.take();
+        self.note_refused_named(named, &told);
         if let (Some(stated), Some(key), Some(parsed @ ColourSpace::Icc { .. })) =
             (stated, key, space.as_ref())
             && stated.is_icc_based(self.document)
         {
-            self.remember_space(key, parsed);
+            self.remember_space(key, parsed, told);
         }
         space
+    }
+
+    /// Says what reading the `/CS` of a page's or a group's attributes has to say, where it is an
+    /// array: a name is a device space, which no file can damage. The compositing reads the entry for
+    /// itself, in functions that hold no report.
+    pub(super) fn hear_blending_space(&mut self, entry: &Object) {
+        if matches!(self.document.resolve(entry), Object::Array(_)) {
+            let _space = self.blending_space_of(entry);
+        }
     }
 
     /// The space [`Interpreter::icc_spaces`] holds under `key`, or else the one an earlier page
@@ -295,25 +320,31 @@ impl Interpreter<'_> {
     /// The open document's memo holds only a space whose profile parsed, which is the same space
     /// on every page (`DocumentMemo::keep_profile` says why an `/Alternate` is not), so a page
     /// turned to reads a profile its predecessor read once (review 2327 H02, ADR 3999).
-    fn remembered_space(&mut self, key: (ObjectId, Option<u128>)) -> Option<ColourSpace> {
-        if let Some(space) = self.icc_spaces.get(&key) {
-            return Some(space.clone());
+    fn remembered_space(&mut self, key: (ObjectId, Option<u128>)) -> Option<Heard> {
+        if let Some(heard) = self.icc_spaces.get(&key) {
+            return Some(heard.clone());
         }
         let memo = self.across?.memo();
-        let space = memo.profile(self.document, ProfileKey::Space(key.0, key.1))?;
-        self.icc_spaces.insert(key, space.clone());
-        Some(space)
+        let (space, told) = memo.profile(self.document, ProfileKey::Space(key.0, key.1))?;
+        let heard = Heard { space, told };
+        self.icc_spaces.keep(key, heard.clone());
+        Some(heard)
     }
 
     /// Holds `space` in [`Interpreter::icc_spaces`] under `key`, and in the open document's memo
-    /// where its profile parsed.
-    fn remember_space(&mut self, key: (ObjectId, Option<u128>), space: &ColourSpace) {
-        self.icc_spaces.insert(key, space.clone());
+    /// where its profile parsed, each with what reading it `told`.
+    fn remember_space(
+        &mut self,
+        key: (ObjectId, Option<u128>),
+        space: &ColourSpace,
+        told: Vec<Told>,
+    ) {
         if let Some(fonts) = self.across {
-            fonts
-                .memo()
-                .keep_profile(self.document, ProfileKey::Space(key.0, key.1), space);
+            let key = ProfileKey::Space(key.0, key.1);
+            fonts.memo().keep_profile(self.document, key, space, &told);
         }
+        let space = space.clone();
+        self.icc_spaces.keep(key, Heard { space, told });
     }
 
     /// §10.8.3's separation simulation as the reader of this interpretation asked for it.
@@ -351,6 +382,9 @@ impl Interpreter<'_> {
         space: &ColourSpace,
         pattern: Option<&super::pattern::PatternPaint>,
     ) {
+        if !self.of_the_intent.is_empty() {
+            self.hear_the_intent_of_a_paint(space, pattern);
+        }
         if let Compositing::Subtractive(_, _, spots) = &self.compositing
             && !spots.is_empty()
         {
@@ -359,6 +393,124 @@ impl Interpreter<'_> {
                 let (object, resources) = shading.stated_space();
                 self.note_shading_colourants_without_a_plane(object, resources);
             }
+        }
+    }
+
+    /// Says what there is to say of the page's output intent where it decides a colour of `space`,
+    /// which is being painted (§14.11.5, ADR 10523).
+    pub(super) fn hear_the_intent(&mut self, space: &ColourSpace) {
+        if self.of_the_intent.is_empty() {
+            return;
+        }
+        let told = self.what_the_intent_says_of(space);
+        self.note_refused_named(OF_THE_INTENT, &told);
+    }
+
+    /// What there is to say of the page's output intent where a colour of `space` is painted.
+    fn what_the_intent_says_of(&self, space: &ColourSpace) -> Vec<Told> {
+        self.of_the_intent
+            .iter()
+            .filter(|news| space.an_intent_decides(news.components, self.output_intent.as_ref()))
+            .map(|news| news.told)
+            .collect()
+    }
+
+    /// The same for one part of a painting operator, whose colours are in `space` or, where its
+    /// colour is a pattern, in the pattern's.
+    ///
+    /// Inside an uncoloured cell or glyph nothing is asked: the colour poured through it is the
+    /// pattern's underlying one, or the text's, and was asked where it was painted from.
+    #[inline(never)]
+    fn hear_the_intent_of_a_paint(
+        &mut self,
+        space: &ColourSpace,
+        pattern: Option<&super::pattern::PatternPaint>,
+    ) {
+        if self.uncoloured {
+            return;
+        }
+        match pattern {
+            None => self.hear_the_intent(space),
+            Some(super::pattern::PatternPaint::Shading(shading)) => {
+                let (object, resources) = shading.stated_space();
+                self.hear_the_intent_of_a_shading(object, resources);
+            }
+            // A coloured cell's own operators ask for themselves.
+            Some(super::pattern::PatternPaint::Tiling(_)) => {}
+        }
+    }
+
+    /// The same for a mark whose colours are in the `/ColorSpace` `dict` states.
+    ///
+    /// The answer is remembered by that entry (`super::named_spaces`), because the space is read to ask
+    /// and an image is drawn as often as its page says, while its samples are converted once.
+    fn hear_the_intent_of_an_entry(&mut self, dict: &Dictionary, resources: &Dictionary) {
+        if self.of_the_intent.is_empty() || self.uncoloured {
+            return;
+        }
+        let Some(entry) = dict.get("ColorSpace") else {
+            return;
+        };
+        let under = Under::of(
+            self.output_intent.as_ref(),
+            self.cmyk_group.as_ref(),
+            self.grey,
+            self.separations(),
+        );
+        let remembered = under
+            .as_ref()
+            .and_then(|under| self.named_spaces.of_the_intent(resources, under, entry));
+        let told = remembered.unwrap_or_else(|| {
+            #[cfg(test)]
+            super::named_spaces::tests::count_a_read();
+            let stated = self.document.resolve(entry);
+            // not a repair: a space that is not read is reported where the image or shading is built.
+            let space = ColourSpace::parse_under(self.document, &stated, resources, self.reading());
+            let told: std::sync::Arc<[Told]> = space
+                .map_or_else(Vec::new, |space| self.what_the_intent_says_of(&space))
+                .into();
+            if let Some(under) = &under {
+                self.named_spaces.keep_of_the_intent(
+                    resources,
+                    under,
+                    entry.clone(),
+                    std::sync::Arc::clone(&told),
+                );
+            }
+            told
+        });
+        self.note_refused_named(OF_THE_INTENT, &told);
+    }
+
+    /// The same for a shading as a resource names it.
+    fn hear_the_intent_of_a_shading(&mut self, shading: &Object, resources: &Dictionary) {
+        if self.of_the_intent.is_empty() {
+            return;
+        }
+        match self.document.resolve(shading) {
+            Object::Dictionary(dict) => self.hear_the_intent_of_an_entry(&dict, resources),
+            Object::Stream(stream) => self.hear_the_intent_of_an_entry(&stream.dict, resources),
+            // not a repair: a shading that is neither is reported where it is built.
+            _ => {}
+        }
+    }
+
+    /// The same for a page's or an isolated group's `/CS`: one of `DeviceCMYK` is composited in the
+    /// press the intent describes (§11.4.7), unless a default or a CMYK group around it answers.
+    pub(super) fn hear_the_intent_as_a_press(&mut self, entry: &Object, resources: &Dictionary) {
+        if self.of_the_intent.is_empty() || self.cmyk_group.is_some() {
+            return;
+        }
+        let none = Dictionary::new();
+        if !matches!(
+            ColourSpace::parse(self.document, entry, &none),
+            Some(ColourSpace::Cmyk)
+        ) {
+            return;
+        }
+        let device = Object::Name(Name::new(b"DeviceCMYK".to_vec()));
+        if let Some(space) = ColourSpace::parse(self.document, &device, resources) {
+            self.hear_the_intent(&space);
         }
     }
 
@@ -383,6 +535,7 @@ impl Interpreter<'_> {
         dict: &Dictionary,
         resources: &Dictionary,
     ) {
+        self.hear_the_intent_of_an_entry(dict, resources);
         if self.compositing.spots().has_colourants_without_a_plane() {
             let stated = self.document.get_key(dict, "ColorSpace");
             if let Some(space) = ColourSpace::parse(self.document, &stated, resources) {
@@ -416,6 +569,7 @@ impl Interpreter<'_> {
         resources: &Dictionary,
     ) {
         if !self.compositing.spots().has_colourants_without_a_plane() {
+            self.hear_the_intent_of_a_shading(shading, resources);
             return;
         }
         match self.document.resolve(shading) {
@@ -518,16 +672,23 @@ impl Interpreter<'_> {
                 self.separations(),
             )
         });
+        let named = || format!("/{}", String::from_utf8_lossy(name.as_bytes()));
         if let Some(under) = &under
-            && let Some(NamedSpace { space, initial }) =
-                self.named_spaces.get(resources, under, &name).cloned()
+            && let Some(NamedSpace {
+                space,
+                initial,
+                told,
+            }) = self.named_spaces.get(resources, under, &name).cloned()
         {
+            if let Some(told) = told {
+                self.note_refused_named(&named(), &told);
+            }
             self.take_colour_space(space, &initial, state, fill, false);
             return;
         }
 
-        // An `ICCBased` space is remembered by its stream, whatever dictionary names it: see
-        // [`Interpreter::icc_spaces`].
+        // An `ICCBased` space whose profile is used is remembered by its stream, whatever dictionary
+        // names it: see [`Interpreter::icc_spaces`].
         // **The table is asked before the shape is tested**, and the order is the whole cost
         // argument: a hit is one map lookup, and [`is_icc_based`] — which resolves the array
         // and so copies it — runs once per *distinct* object rather than once per operator.
@@ -540,8 +701,12 @@ impl Interpreter<'_> {
         // 13.4 G of them `icc::Profile::parse`) under `examples/callgrind_interpret`. ADR 1813.
         let stated = entry.as_ref().and_then(Stated::of);
         if let Some(id) = stated.map(Stated::id)
-            && let Some(space) = self.remembered_space((id, self.cmyk_group_identity()))
+            && let Some(Heard { space, told }) =
+                self.remembered_space((id, self.cmyk_group_identity()))
         {
+            if !told.is_empty() {
+                self.note_refused_named(&named(), &told);
+            }
             let initial = space.initial_colour();
             self.take_colour_space(space, &initial, state, fill, true);
             return;
@@ -550,25 +715,31 @@ impl Interpreter<'_> {
         // What the colour layer refused on the way is left in `refusals` and noted below, once
         // per resource and reason by the report's own set (review 2495's L08, ADR 5958).
         let refusals = Refusals::new();
+        #[cfg(test)]
+        super::named_spaces::tests::count_a_read();
         let space = ColourSpace::parse_under(
             self.document,
             &Object::Name(name.clone()),
             resources,
             self.reading().reporting_to(&refusals),
         );
-        let refusals = refusals.take();
-        let named = || format!("/{}", String::from_utf8_lossy(name.as_bytes()));
-        for refusal in &refusals {
-            self.note(Unsupported::ColourSpace {
-                name: named(),
-                refusal: Some(*refusal),
-            });
+        let told = refusals.take();
+        if !told.is_empty() {
+            self.note_refused_named(&named(), &told);
         }
-        let icc_based = stated.is_some_and(|stated| stated.is_icc_based(self.document));
+        // Where the profile is not used, Table 65's alternate is drawn, and what a device space
+        // there means is the dictionary's to say (§8.6.5.6): such a space is held by its name, as
+        // any other is (ADR 10525).
+        let of_a_profile = matches!(space, Some(ColourSpace::Icc { .. }))
+            && stated.is_some_and(|stated| stated.is_icc_based(self.document));
         if let (Some(stated), Some(parsed)) = (stated, space.as_ref())
-            && icc_based
+            && of_a_profile
         {
-            self.remember_space((stated.id(), self.cmyk_group_identity()), parsed);
+            self.remember_space(
+                (stated.id(), self.cmyk_group_identity()),
+                parsed,
+                told.clone(),
+            );
         }
         // §8.6.8's initial colour is the *selected* family's, which a default or an output
         // intent standing in for a device family does not change: `initial_colour_of` says why.
@@ -576,24 +747,26 @@ impl Interpreter<'_> {
             let initial =
                 space.initial_colour_of(self.document, &Object::Name(name.clone()), resources);
             if let Some(under) = &under
-                && refusals.is_empty()
-                && !icc_based
+                && !of_a_profile
             {
-                let named = NamedSpace {
+                let read = NamedSpace {
                     space: space.clone(),
                     initial: initial.clone(),
+                    told: (!told.is_empty()).then(|| told.into()),
                 };
-                self.named_spaces.keep(resources, under, name, named);
+                self.named_spaces.keep(resources, under, name, read);
             }
             (space, initial)
         } else {
-            if refusals.is_empty() {
-                self.note(Unsupported::ColourSpace {
-                    name: named(),
-                    refusal: None,
-                });
-            }
-            (ColourSpace::Gray, ColourSpace::Gray.initial_colour())
+            // Not one of §8.6's spaces as far as this reader can tell, so nothing says what its
+            // numbers are: they are read as `DeviceGray`, and the page says so.
+            self.note(Unsupported::ColourSpace {
+                name: named(),
+                refusal: None,
+            });
+            let space = ColourSpace::Gray;
+            let initial = space.initial_colour();
+            (space, initial)
         };
 
         self.take_colour_space(space, &initial, state, fill, false);
@@ -605,12 +778,7 @@ impl Interpreter<'_> {
     ///
     /// Named by the resource name where the entry is one, which is the name a `cs` of the same
     /// space is noted under, and otherwise by `label`, the object that states it.
-    pub(super) fn note_refused_space(
-        &mut self,
-        holder: &Object,
-        label: &str,
-        refused: &[crate::refusal::Refusal],
-    ) {
+    pub(super) fn note_refused_space(&mut self, holder: &Object, label: &str, refused: &[Told]) {
         if refused.is_empty() {
             return;
         }
@@ -633,7 +801,7 @@ impl Interpreter<'_> {
         &mut self,
         stream: &std::sync::Arc<pdf_syntax::Stream>,
         (label, space_resource): (&str, Option<&Name>),
-        refused: &[crate::refusal::Refusal],
+        refused: &[Told],
     ) {
         match space_resource {
             Some(resource) => self.note_refused_named(
@@ -650,12 +818,19 @@ impl Interpreter<'_> {
 
     /// The same, under a name the caller already has: an inline image's resource, which its
     /// expanded dictionary no longer states (ADR 6174).
-    pub(super) fn note_refused_named(&mut self, name: &str, refused: &[crate::refusal::Refusal]) {
-        for refusal in refused {
-            self.note(Unsupported::ColourSpace {
-                name: name.to_owned(),
-                refusal: Some(*refusal),
-            });
+    ///
+    /// A repair is not a refusal: the space is drawn, and the class is said beside the page's
+    /// other tolerances ([`Interpreter::say_repair`]'s report half; the colour layer has put it on
+    /// the document's channel itself, ADR 10418).
+    pub(super) fn note_refused_named(&mut self, name: &str, refused: &[Told]) {
+        for told in refused {
+            match told {
+                Told::Refused(refusal) => self.note(Unsupported::ColourSpace {
+                    name: name.to_owned(),
+                    refusal: Some(*refusal),
+                }),
+                Told::Repaired(class) => self.unsupported.repair(class),
+            }
         }
     }
 
@@ -861,19 +1036,32 @@ impl Interpreter<'_> {
     /// and a colour together and one that names the space first cannot be two conversions:
     /// `1 0 0 0 k` and `/DeviceCMYK cs 1 0 0 0 scn` are one colour on a page with an output
     /// intent (ADR 1001).
-    pub(super) fn device_space(&self, name: &str, resources: &Dictionary) -> ColourSpace {
+    ///
+    /// A `/Default` entry that is refused or repaired is said under the family's name, the entry
+    /// `cs` with that name would make, so a page that does both says it once (ADR 10524).
+    pub(super) fn device_space(&mut self, name: &str, resources: &Dictionary) -> ColourSpace {
         let named = Object::Name(Name::new(name.as_bytes().to_vec()));
+        let refusals = Refusals::new();
         // not a repair: a caller's own name for a device space, not an entry the file states.
-        ColourSpace::parse_under(self.document, &named, resources, self.reading()).unwrap_or(
-            match name {
-                // A family name always resolves, so this arm answers only a caller naming
-                // something that is not one — a device space rather than a panic, for a name
-                // this function is never handed.
-                "DeviceGray" => ColourSpace::Gray,
-                "DeviceCMYK" => ColourSpace::Cmyk,
-                _ => ColourSpace::Rgb,
-            },
+        let space = ColourSpace::parse_under(
+            self.document,
+            &named,
+            resources,
+            self.reading().reporting_to(&refusals),
         )
+        .unwrap_or(match name {
+            // A family name always resolves, so this arm answers only a caller naming
+            // something that is not one — a device space rather than a panic, for a name
+            // this function is never handed.
+            "DeviceGray" => ColourSpace::Gray,
+            "DeviceCMYK" => ColourSpace::Cmyk,
+            _ => ColourSpace::Rgb,
+        });
+        let told = refusals.take();
+        if !told.is_empty() {
+            self.note_refused_named(&format!("/{name}"), &told);
+        }
+        space
     }
 }
 
@@ -1047,6 +1235,9 @@ pub(super) fn convert(
     into.paint_beside(spots, space, values, rendering, generation)
 }
 
+/// What a report calls the output intent whose profile was not used, in a resource name's place.
+pub(super) const OF_THE_INTENT: &str = "the output intent's /DestOutputProfile";
+
 /// Reads the colour space the output intent in force for this page describes.
 ///
 /// The selection — the page's array before the catalog's, the first intent with a readable
@@ -1062,6 +1253,8 @@ pub(super) fn output_intent_space(
 /// [`output_intent_space`] together with what `DeviceGray` means beside it, from one selection:
 /// the interpreter's two answers about the page's intent, which §10.3.2 and §14.11.5 tie
 /// together under a CMYK intent in either view (`crate::output_intent::grey_reading`, ADR 2765).
+/// What reading the profile had to say is in `told`, for the page to say where the intent decides a
+/// colour it paints (ADRs 10477, 10523).
 ///
 /// `simulated` is whether the run is drawn for §10.8.3's simulation, whose device, with no
 /// four-component intent, is the assumed inks (`simulated_press`): a CMYK device, so §10.3.2's
@@ -1072,8 +1265,9 @@ pub(super) fn output_intent_reading(
     page: Option<&Dictionary>,
     simulated: bool,
     across: Option<&super::FontCache>,
+    told: &mut Vec<crate::output_intent::News>,
 ) -> (Option<ColourSpace>, GreyReading) {
-    let selected = crate::output_intent::selected_remembering(document, page, across);
+    let selected = crate::output_intent::selected_remembering(document, page, across, told);
     let grey = match &selected {
         Some(selected) => crate::output_intent::grey_reading(selected),
         None => GreyReading::Device,
@@ -1135,9 +1329,9 @@ impl Stated {
 /// Whether this object is `[/ICCBased <stream>]` — §8.6.5.5's one-element array form.
 ///
 /// The test [`Interpreter::icc_spaces`] needs, and it is deliberately narrow: it says that the
-/// space's whole content is the stream, so the resource dictionary in force cannot change what
-/// it means. Resolving the array is cheap — an array of two objects — and the profile behind it
-/// is what costs.
+/// space's whole content is the stream, so where the stream's profile is used the resource
+/// dictionary in force cannot change what it means. Resolving the array is cheap — an array of two
+/// objects — and the profile behind it is what costs.
 fn is_icc_based(document: &Document, id: ObjectId) -> bool {
     document
         .get(id)

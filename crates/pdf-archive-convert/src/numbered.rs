@@ -34,24 +34,39 @@
 //! An annotation's flags written as a real, `/F 2.0`, are written as the integer they spell in the
 //! same pass, wherever the annotation stands ([`flags_spelled_as_a_real`]).
 //!
+//! # References through a link
+//!
+//! The same section lets an object consist of a reference alone. A reference to such a link is
+//! written to name the object that holds the value in the same pass ([`links`], ADR 10388), whatever
+//! the source fails: no rewrite then meets a link.
+//!
 //! # Bounds
 //!
 //! Each object of the file is read once by its number and only the values written *inside* it are
 //! walked, never a reference. A direct value has exactly one parent and is a tree, so no cycle is
 //! entered and nothing shared is numbered twice. The walk stops at [`MAX_NESTING`] levels and at
-//! [`MAX_NUMBERED`] dictionaries; past either the document is converted as it is, and what then needs
-//! a number is refused by name as before.
+//! [`MAX_NUMBERED`] dictionaries; past either no dictionary is numbered, and what then needs a number
+//! is refused by name.
 
+mod links;
+mod read_back;
+
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use pdf_archive::report::Outcome;
 use pdf_archive::{Report, Target};
-use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId, Stream};
 use pdf_syntax::serialize::{
-    Assembly, Edits, Form, ObjectStreams, Options, Streams, copy_closure_with, place_edits,
+    Assembly, Edits, Form, ObjectStreams, Options, Streams, carried_stream_dictionary,
+    copy_closure_with, place_edits,
 };
+use pdf_syntax::{Document, Site};
 
+use self::links::Links;
+use self::read_back::Numbers;
+use super::Refusal;
 use super::prepare::wanted_by;
 use super::rewrite::Rewrite;
 
@@ -101,7 +116,8 @@ const PROPERTY_LISTS: &str = "logical-structure/element-and-property-list-langua
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
     /// The dictionary itself, or each one of the array in its place: an annotation, a field, a
-    /// page, an outline item, an action of a chain, a halftone, a file specification.
+    /// page, an outline item, an action of a chain, a halftone, a file specification, an optional
+    /// content configuration.
     Any,
     /// Each dictionary of an array and never a dictionary in its place: a name tree's values
     /// (§7.9.6), where the same key of the catalog holds the trees.
@@ -130,6 +146,8 @@ enum Family {
     Files,
     /// Property lists.
     PropertyLists,
+    /// Optional content configurations.
+    Configurations,
     /// The resources of a page tree node.
     NodeResources,
 }
@@ -142,7 +160,11 @@ enum Family {
 /// failing for its metadata alone is not written again for a graphics state in its resources,
 /// where most producers write one.
 #[derive(Debug, Clone)]
-struct Asked(BTreeSet<Family>);
+struct Asked {
+    /// Whether anything is numbered at all: not where every requirement is met.
+    numbers: bool,
+    families: BTreeSet<Family>,
+}
 
 impl Asked {
     fn of(input: &Report) -> Self {
@@ -161,6 +183,9 @@ impl Asked {
             if id.starts_with("embedded-files/") {
                 asked.insert(Family::Files);
             }
+            if id.starts_with("optional-content/") {
+                asked.insert(Family::Configurations);
+            }
             if id == PROPERTY_LISTS {
                 asked.insert(Family::PropertyLists);
             }
@@ -175,11 +200,32 @@ impl Asked {
         {
             asked.insert(Family::NodeResources);
         }
-        Self(asked)
+        Self {
+            numbers: input.failures().next().is_some(),
+            families: asked,
+        }
+    }
+
+    /// Nothing numbered, references through a link alone written again.
+    const fn nothing() -> Self {
+        Self {
+            numbers: false,
+            families: BTreeSet::new(),
+        }
+    }
+
+    /// [`flags_spelled_as_a_real`], where anything is written for a repair to find.
+    fn flags(&self, key: &[u8], value: &Object) -> Option<i64> {
+        self.numbers
+            .then(|| flags_spelled_as_a_real(key, value))
+            .flatten()
     }
 
     /// The role `key` gives the value under it in `holder`, where a repair may need its number.
     fn role(&self, holder: &Dictionary, key: &[u8]) -> Option<Role> {
+        if !self.numbers {
+            return None;
+        }
         let (family, role) = match key {
             b"Annots" | b"Fields" | b"Kids" | b"First" | b"Next" => return Some(Role::Any),
             b"StructTreeRoot" => (Family::Structure, Role::Any),
@@ -190,6 +236,10 @@ impl Asked {
             b"HT" => (Family::GraphicsStates, Role::Any),
             b"AF" | b"FS" => (Family::Files, Role::Any),
             b"Names" => (Family::Files, Role::Items),
+            // The default configuration and the array of the others (§8.11.4.2, Table 98).
+            b"D" | b"Configs" if holder.get("OCGs").is_some() => {
+                (Family::Configurations, Role::Any)
+            }
             b"Properties" => (Family::PropertyLists, Role::Named),
             b"Resources" if holder.get("Kids").is_some() => {
                 (Family::NodeResources, Role::NodeResources)
@@ -201,13 +251,18 @@ impl Asked {
             }
             _ => return None,
         };
-        self.0.contains(&family).then_some(role)
+        self.families.contains(&family).then_some(role)
     }
 }
 
-/// The document with each such dictionary an object of its own, and what `target`'s check finds in
-/// it; `None` where the source holds none, meets every requirement, or cannot be written with them
-/// numbered.
+/// The document with each such dictionary an object of its own and no reference through a link, and
+/// what `target`'s check finds in it; `None` where the source holds neither or cannot be written with
+/// the dictionaries numbered.
+///
+/// # Errors
+///
+/// [`Refusal::Assembly`] where the source holds a link and cannot be written without: a conversion
+/// over it would pass over what the link leads to and say nothing of it.
 ///
 /// The new objects are appended to the source, so every object the source numbers keeps its number
 /// and its bytes: as an incremental update (§7.5.6), encrypted as the source is, and where the
@@ -229,42 +284,150 @@ pub(super) fn numbered(
     document: &Document,
     input: &Report,
     target: Target,
-) -> Option<(Document, Report)> {
-    input.failures().next()?;
-    let edits = Numbering::of(document, Asked::of(input))?;
-    let read = written(document, &edits, target)?;
+) -> Result<Option<(Document, Report)>, Refusal> {
+    let links = Links::of(document);
+    let read = match Numbering::of(document, Asked::of(input), &links)
+        .filter(|edits| !edits.is_empty())
+        .and_then(|edits| written(document, &links, &edits, target))
+    {
+        Some(read) => Some(read),
+        None => without(&links, document, target)?,
+    };
+    let Some(Read {
+        document: read,
+        as_numbered,
+    }) = read
+    else {
+        return Ok(None);
+    };
     let report = pdf_archive::check(&read, target);
     let decrypted = document.is_encrypted() && !read.is_encrypted();
-    let judged = with_the_sources_findings(input, report, decrypted);
-    Some((read, judged))
+    let judged = with_the_sources_findings(input, report, decrypted, as_numbered.as_ref());
+    Ok(Some((read, judged)))
 }
 
-/// The source with `edits`, opened.
-fn written(document: &Document, edits: &Edits, target: Target) -> Option<Document> {
-    if document.was_recovered() && !document.is_encrypted() {
-        return Document::open_with_limits(appended(document, edits)?, document.limits())
-            .ok()
-            .filter(|read| edits.iter().all(|(id, value)| read.get(*id) == *value));
+/// The document with no reference through a link and nothing numbered; `None` where it holds none that
+/// an update writes again.
+///
+/// # Errors
+///
+/// As [`numbered`]'s.
+pub(super) fn straightened(
+    document: &Document,
+    target: Target,
+) -> Result<Option<Document>, Refusal> {
+    Ok(without(&Links::of(document), document, target)?.map(|read| read.document))
+}
+
+fn without(links: &Links, document: &Document, target: Target) -> Result<Option<Read>, Refusal> {
+    if links.is_empty() {
+        return Ok(None);
     }
+    let edits = Numbering::of(document, Asked::nothing(), links);
+    // Each link is named by nothing but what an update leaves as it is, so no rewrite looks at one.
+    if edits.as_ref().is_some_and(Edits::is_empty) {
+        return Ok(None);
+    }
+    edits
+        .and_then(|edits| written(document, links, &edits, target))
+        .map(Some)
+        .ok_or_else(|| {
+            Refusal::Assembly(
+                "an object of this file consists only of a reference to another (ISO 32000-2 \
+                 \u{a7}7.3.10), and the file cannot be written with each reference naming the \
+                 object that holds the value"
+                    .to_owned(),
+            )
+        })
+}
+
+/// A source written again and opened.
+struct Read {
+    document: Document,
+    /// The numbers its objects have there, where they are not the source's.
+    as_numbered: Option<Numbers>,
+}
+
+/// The source with `edits`, opened: every object of it that `edits` does not hold is what it was,
+/// and every one it holds is what was written ([`read_back::holds`]).
+///
+/// Where the bytes appended do not read back so, the source is written whole, from the values this
+/// reader holds of it, and is read back too ([`read_back::copied`]): its objects have other numbers,
+/// and what neither the catalog nor the information dictionary leads to is not in it. A rebuilt
+/// source is written so only where it holds a link: what it is found by is then no longer met in the
+/// copy, and a dictionary without a number is the smaller loss.
+fn written(document: &Document, links: &Links, edits: &Edits, target: Target) -> Option<Read> {
+    let rebuilt = document.was_recovered() && !document.is_encrypted();
     // An update that cannot be made, or that asks for the password the source was opened with,
     // leaves the copy.
-    let updated = pdf_syntax::write::incremental_update(document, edits)
-        .ok()
-        .and_then(|bytes| Document::open_with_limits(bytes, document.limits()).ok());
-    if let Some(updated) = updated {
-        return Some(updated);
+    let bytes = if rebuilt {
+        appended(document, edits)
+    } else {
+        pdf_syntax::write::incremental_update(document, edits).ok()
+    };
+    let updated = bytes
+        .and_then(|bytes| Document::open_with_limits(bytes, document.limits()).ok())
+        .filter(|read| read_back::holds(read, document, links.objects(), edits));
+    if updated.is_some() || (rebuilt && links.is_empty()) {
+        return updated.map(|document| Read {
+            document,
+            as_numbered: None,
+        });
     }
-    Document::open_with_limits(written_whole(document, edits, target)?, document.limits()).ok()
+    copied(document, edits, target)
 }
 
-/// `read` with the source's own judgement of each requirement the source failed and it does not.
+/// The source with `edits` written whole and opened, with the numbers its objects have there;
+/// `None` where it cannot be written or does not hold what was to be written.
+fn copied(document: &Document, edits: &Edits, target: Target) -> Option<Read> {
+    let edits = decrypted(document, edits);
+    let bytes = written_whole(document, &edits, target)?;
+    let copy = Document::open_with_limits(bytes, document.limits()).ok()?;
+    let numbers = read_back::copied(&copy, document, &edits)?;
+    Some(Read {
+        document: copy,
+        as_numbered: Some(numbers),
+    })
+}
+
+/// `edits` for a file that is not encrypted: each stream of them without the stage that says how an
+/// encrypted source is decrypted (§7.4.10), which the serializer takes from the objects it copies.
+fn decrypted<'a>(document: &Document, edits: &'a Edits) -> Cow<'a, Edits> {
+    if !document.is_encrypted() {
+        return Cow::Borrowed(edits);
+    }
+    let carried = edits.iter().map(|(id, value)| {
+        let value = match value {
+            Object::Stream(stream) => Object::Stream(Arc::new(Stream {
+                dict: carried_stream_dictionary(document, &stream.dict),
+                ..Stream::clone(stream)
+            })),
+            other => other.clone(),
+        };
+        (*id, value)
+    });
+    Cow::Owned(carried.collect())
+}
+
+/// `read` with the source's own judgement of each requirement the source failed and it does not, and
+/// with each chain of references the source's reading gave up.
 ///
-/// The places a source's judgement names are named still: every object keeps its number, and what
-/// such a requirement is about, the bytes a value or the file was written in, is what the numbering
-/// wrote again. One that fails in both is judged as read, by the numbers a repair needs. The
-/// encryption's own is raised from the source by [`super::raised_judgements`] where the copy is in
-/// the clear.
-fn with_the_sources_findings(source: &Report, mut read: Report, decrypted: bool) -> Report {
+/// The places a source's judgement names are named still, by the numbers `as_numbered` gives them
+/// where the source was written whole ([`pdf_archive::Judgement::renumbered`]). An object the copy
+/// does not hold is one nothing leads to, or a length the copy states in the stream itself, and writing
+/// the copy is what met the requirement there.
+///
+/// What such a requirement is about, the bytes a value or the file was written in, is what the
+/// numbering wrote again. One that fails in both is judged as read, by the numbers a repair needs; one
+/// the source fails in its trailer alone keeps the source's count, since the update states the trailer
+/// again. The encryption's own is raised from the source by [`super::raised_judgements`] where the
+/// copy is in the clear.
+fn with_the_sources_findings(
+    source: &Report,
+    mut read: Report,
+    decrypted: bool,
+    as_numbered: Option<&Numbers>,
+) -> Report {
     for failed in source.failures() {
         if decrypted && failed.id == super::NO_ENCRYPTION {
             continue;
@@ -273,9 +436,28 @@ fn with_the_sources_findings(source: &Report, mut read: Report, decrypted: bool)
             .judgements
             .iter_mut()
             .find(|judgement| judgement.id == failed.id)
-            .filter(|judgement| !matches!(judgement.outcome, Outcome::Failed { .. }))
+            .filter(|judgement| {
+                !matches!(judgement.outcome, Outcome::Failed { .. })
+                    || super::decision::only_the_trailer_is_past_a_limit(failed)
+            })
         {
-            *judgement = failed.clone();
+            *judgement = as_numbered.map_or_else(
+                || failed.clone(),
+                |numbers| failed.renumbered(|id| numbers.of(id)),
+            );
+        }
+    }
+    // A chain past this reader's bound is the null it was read as in what was written, so nothing
+    // there says that a value was not read.
+    for cut in &source.cuts {
+        let mut cut = *cut;
+        if let (Site::Object(at), Some(numbers)) = (cut.at, as_numbered) {
+            cut.at = numbers.of(at).map_or(Site::WholeFile, Site::Object);
+        }
+        if cut.bound.name == pdf_syntax::repair::REFERENCE_CHAIN_DEPTH.name
+            && !read.cuts.contains(&cut)
+        {
+            read.cuts.push(cut);
         }
     }
     read
@@ -314,8 +496,16 @@ fn written_whole(document: &Document, edits: &Edits, target: Target) -> Option<V
     assembly.set_permanent_identifier(super::rewrite::kept_permanent_identifier(document));
     let catalog = copy_closure_with(&mut assembly, document, root, true, None, edits).ok()?;
     assembly.set_root(catalog);
+    // Where the trailer names a link, `edits` has put the value at the number the trailer names.
+    let named = document
+        .trailer()
+        .get("Info")
+        .and_then(Object::as_reference);
     let information = pdf_transform::information::carry(document, |info| {
-        copy_closure_with(&mut assembly, document, info, true, None, edits).map(Some)
+        // not a repair: a dictionary in the trailer itself has no number, and each object it names is
+        // copied by its own.
+        let start = named.unwrap_or(info);
+        copy_closure_with(&mut assembly, document, start, true, None, edits).map(Some)
     })
     .and_then(|carried| carried.map(|info| info.place(&mut assembly)).transpose())
     .ok()?;
@@ -335,8 +525,9 @@ fn written_whole(document: &Document, edits: &Edits, target: Target) -> Option<V
 }
 
 /// The walk: the objects given a number, and the next number to give.
-struct Numbering {
+struct Numbering<'a> {
     asked: Asked,
+    links: &'a Links,
     next: u32,
     placed: BTreeMap<ObjectId, Object>,
     /// The number each resource written so far was given, by its bytes.
@@ -345,11 +536,12 @@ struct Numbering {
     spent: bool,
 }
 
-impl Numbering {
-    /// Every object that changes, and every one that is new; `None` where nothing is numbered.
-    fn of(document: &Document, asked: Asked) -> Option<Edits> {
+impl<'a> Numbering<'a> {
+    /// Every object that changes, and every one that is new; `None` where a bound was met.
+    fn of(document: &Document, asked: Asked, links: &'a Links) -> Option<Edits> {
         let mut walk = Self {
             asked,
+            links,
             next: document.next_object_number_searched(),
             placed: BTreeMap::new(),
             resources: BTreeMap::new(),
@@ -360,16 +552,35 @@ impl Numbering {
         // names it, so those are settled once every entry has been read.
         let mut roles: BTreeMap<ObjectId, Role> = BTreeMap::new();
         let mut holding: BTreeSet<ObjectId> = BTreeSet::new();
-        for number in document.xref().object_numbers() {
-            let id = document.defined_id(number);
+        // What is not written again goes on naming the links it names: the trailer, whose other
+        // entries an update carries over, the dictionary that says how the file is decrypted, which
+        // is read before any object is, a stream that could not be decrypted, and the file's own
+        // structure, the object streams and the cross-reference streams.
+        let mut left_naming: BTreeSet<ObjectId> = BTreeSet::new();
+        links::named_by(
+            &Object::Dictionary(document.trailer().clone()),
+            &mut left_naming,
+        );
+        let encryption = document
+            .trailer()
+            .get("Encrypt")
+            .and_then(Object::as_reference)
+            .map(|named| links.end(named));
+        for id in links.values() {
             let object = document.get(id);
-            if object
-                .as_stream()
-                .is_some_and(|stream| stream.decryption_failed || holds_objects(&stream.dict))
+            if Some(id) == encryption
+                || links.holds_objects(id)
+                || object.as_stream().is_some_and(|stream| {
+                    stream.decryption_failed || is_the_files_structure(&stream.dict)
+                })
             {
+                links::named_by(&object, &mut left_naming);
                 continue;
             }
-            if walk.asked.finds_one(&object, 0, &mut roles) {
+            if walk.asked.finds_one(&object, links, 0, &mut roles)
+                || links.named_in(&object)
+                || links.moved(id).is_some()
+            {
                 holding.insert(id);
             }
         }
@@ -378,7 +589,13 @@ impl Numbering {
                 holding.insert(*id);
             }
         }
-        let mut edits = Edits::new();
+        // A link nothing names any longer holds nothing, so no walk of the file's objects meets one.
+        let kept = links.kept_for(document, left_naming);
+        let mut edits: Edits = links
+            .of_the_file()
+            .filter(|link| !kept.contains(link))
+            .map(|link| (link, Object::Null))
+            .collect();
         for id in &holding {
             let object = document.get(*id);
             let restated = match roles.get(id) {
@@ -389,10 +606,17 @@ impl Numbering {
             if walk.spent {
                 return None;
             }
-            edits.insert(*id, restated);
-        }
-        if edits.is_empty() {
-            return None;
+            if let Some(link) = links.moved(*id) {
+                edits.insert(link, restated);
+                let left = if kept.contains(id) {
+                    Object::Reference(link)
+                } else {
+                    Object::Null
+                };
+                edits.insert(*id, left);
+            } else {
+                edits.insert(*id, restated);
+            }
         }
         edits.append(&mut walk.placed);
         Some(edits)
@@ -407,7 +631,7 @@ impl Numbering {
         let deeper = depth.saturating_add(1);
         match value {
             Object::Dictionary(dict) => Object::Dictionary(self.dictionary(dict, deeper)),
-            Object::Stream(stream) => Object::Stream(std::sync::Arc::new(Stream {
+            Object::Stream(stream) => Object::Stream(Arc::new(Stream {
                 dict: self.dictionary(&stream.dict, deeper),
                 data: stream.data.clone(),
                 decryption_failed: stream.decryption_failed,
@@ -419,6 +643,7 @@ impl Numbering {
                     .collect::<Vec<_>>()
                     .into(),
             ),
+            Object::Reference(id) => Object::Reference(self.links.end(*id)),
             other => other.clone(),
         }
     }
@@ -428,7 +653,9 @@ impl Numbering {
         for (key, value) in dict.iter() {
             let restated = match self.asked.role(dict, key.as_bytes()) {
                 Some(role) => self.entry(value, role, depth),
-                None => flags_spelled_as_a_real(key.as_bytes(), value)
+                None => self
+                    .asked
+                    .flags(key.as_bytes(), value)
                     .map_or_else(|| self.within(value, depth), Object::Integer),
             };
             out.insert(key.clone(), restated);
@@ -489,7 +716,9 @@ impl Numbering {
     /// state, so those are never joined.
     fn resource(&mut self, dict: &Dictionary, depth: usize) -> Object {
         let mut bytes = Vec::new();
-        if pdf_syntax::write::object(&Object::Dictionary(dict.clone()), &mut bytes).is_err() {
+        // Two fonts that name one descriptor by two links to it are one value.
+        let value = self.links.followed_in(&Object::Dictionary(dict.clone()));
+        if pdf_syntax::write::object(&value, &mut bytes).is_err() {
             return self.number(dict, depth);
         }
         if let Some(id) = self.resources.get(&bytes) {
@@ -525,6 +754,7 @@ impl Asked {
     fn finds_one(
         &self,
         value: &Object,
+        links: &Links,
         depth: usize,
         roles: &mut BTreeMap<ObjectId, Role>,
     ) -> bool {
@@ -535,7 +765,7 @@ impl Asked {
         let mut found = false;
         if let Object::Array(items) = value {
             for item in items.iter() {
-                found |= self.finds_one(item, deeper, roles);
+                found |= self.finds_one(item, links, deeper, roles);
             }
             return found;
         }
@@ -548,11 +778,11 @@ impl Asked {
             match entry {
                 Object::Reference(id) => {
                     if let Some(role) = self.role(dict, key.as_bytes()) {
-                        roles.entry(*id).or_insert(role);
+                        roles.entry(links.end(*id)).or_insert(role);
                     }
                 }
                 Object::Dictionary(_) | Object::Array(_) => {
-                    found |= self.finds_one(entry, deeper, roles)
+                    found |= self.finds_one(entry, links, deeper, roles)
                         || self.role(dict, key.as_bytes()).is_some_and(|role| {
                             matches!(
                                 (entry, role),
@@ -561,7 +791,7 @@ impl Asked {
                                 || directly_held(entry, role)
                         });
                 }
-                _ => found |= flags_spelled_as_a_real(key.as_bytes(), entry).is_some(),
+                _ => found |= self.flags(key.as_bytes(), entry).is_some(),
             }
         }
         found
@@ -603,7 +833,7 @@ fn is_element(dict: &Dictionary) -> bool {
 
 /// Whether a stream is the file's own structure, an object stream or a cross-reference stream
 /// (§7.5.7, §7.5.8), which no update restates.
-fn holds_objects(dict: &Dictionary) -> bool {
+fn is_the_files_structure(dict: &Dictionary) -> bool {
     dict.get("Type")
         .and_then(Object::as_name)
         .is_some_and(|name| matches!(name.as_bytes(), b"ObjStm" | b"XRef"))
@@ -611,22 +841,33 @@ fn holds_objects(dict: &Dictionary) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use pdf_archive::{Findings, Where};
+    use pdf_syntax::object::Name;
+
     use super::*;
 
     /// Every family asked for.
     fn all() -> Asked {
-        Asked(BTreeSet::from([
-            Family::Structure,
-            Family::Fonts,
-            Family::GraphicsStates,
-            Family::Files,
-            Family::PropertyLists,
-            Family::NodeResources,
-        ]))
+        Asked {
+            numbers: true,
+            families: BTreeSet::from([
+                Family::Structure,
+                Family::Fonts,
+                Family::GraphicsStates,
+                Family::Files,
+                Family::PropertyLists,
+                Family::NodeResources,
+            ]),
+        }
     }
 
     /// A file of `objects`, numbered from 1, the first the catalog.
     fn document(objects: &[&str]) -> Document {
+        stating(objects, "")
+    }
+
+    /// [`document`], its trailer stating `entries` besides.
+    fn stating(objects: &[&str], entries: &str) -> Document {
         let mut out = b"%PDF-1.7\n".to_vec();
         let mut offsets = Vec::new();
         for (index, body) in objects.iter().enumerate() {
@@ -642,8 +883,10 @@ mod tests {
             out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
         }
         out.extend_from_slice(
-            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n")
-                .as_bytes(),
+            format!(
+                "trailer\n<< /Size {size} /Root 1 0 R {entries} >>\nstartxref\n{start}\n%%EOF\n"
+            )
+            .as_bytes(),
         );
         Document::open(out).expect("the file opens")
     }
@@ -661,12 +904,12 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Link /A << /S /URI /URI (a) \
              /Next << /S /Launch >> >> >>] >>",
         ]);
-        let edits = Numbering::of(&source, all()).expect("two are numbered");
+        let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("two are numbered");
         let numbers: Vec<u32> = edits.keys().map(|id| id.number).collect();
         assert_eq!(numbers, [3, 4, 5]);
         assert_eq!(
             document_key(&edits, 4, "S"),
-            Some(Object::Name(pdf_syntax::object::Name::new(&b"Launch"[..])))
+            Some(Object::Name(Name::new(&b"Launch"[..])))
         );
         let written = pdf_syntax::write::incremental_update(&source, &edits).expect("an update");
         let read = Document::open(written).expect("it opens");
@@ -697,7 +940,7 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Annots 5 0 R >>",
             "[<< /Subtype /Widget /Kids 5 0 R >> 5 0 R]",
         ]);
-        let edits = Numbering::of(&source, all()).expect("one is numbered");
+        let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("one is numbered");
         let numbers: Vec<u32> = edits.keys().map(|id| id.number).collect();
         assert_eq!(numbers, [5, 6]);
     }
@@ -714,7 +957,8 @@ mod tests {
             "<< /S /P /K [<< /Type /MCR /MCID 1 >> 2] >>",
             "null",
         ]);
-        assert!(Numbering::of(&source, all()).is_none());
+        let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("no bound is met");
+        assert!(edits.is_empty(), "{edits:?}");
     }
 
     /// The whole copy, for a source an update cannot follow: the same dictionaries, each an object.
@@ -725,7 +969,7 @@ mod tests {
             TREE,
             "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Movie >>] >>",
         ]);
-        let edits = Numbering::of(&source, all()).expect("one is numbered");
+        let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("one is numbered");
         let bytes = written_whole(&source, &edits, Target::Two(pdf_archive::Level::B))
             .expect("it is written");
         let read = Document::open(bytes).expect("it opens");
@@ -736,7 +980,164 @@ mod tests {
             read.get(annotation)
                 .as_dict()
                 .and_then(|dict| dict.get("Subtype").and_then(Object::as_name).cloned()),
-            Some(pdf_syntax::object::Name::new(&b"Movie"[..]))
+            Some(Name::new(&b"Movie"[..]))
         );
+    }
+
+    /// `source` encrypted, and opened with the user password it then asks for.
+    fn asking_for_a_password(source: &Document) -> Document {
+        let mut assembly = Assembly::new(vec![source]);
+        let numbers = source.xref().object_numbers().collect::<BTreeSet<_>>();
+        for number in numbers.into_iter().filter(|number| *number > 0) {
+            assembly
+                .copy(0, ObjectId::new(number, 0))
+                .expect("it is taken");
+        }
+        assembly.set_root(ObjectId::new(1, 0));
+        let mut out = Vec::new();
+        pdf_syntax::serialize_encrypted(
+            &assembly,
+            pdf_syntax::Version { major: 2, minor: 0 },
+            Options::new(Form::of(source)),
+            &pdf_syntax::Protection {
+                user_password: "user",
+                ..pdf_syntax::Protection::owner_only("owner")
+            },
+            &mut pdf_syntax::SystemEntropy,
+            &mut out,
+        )
+        .expect("it is encrypted");
+        Document::open_with_password(out, pdf_syntax::Limits::DEFAULT, "user").expect("it opens")
+    }
+
+    /// The row a judgement is laid over, whichever it is: what matters is the objects it names.
+    const HEXADECIMAL: &str = "file-structure/hexadecimal-string-digits";
+
+    /// **What the source's judgement names is named by the copy's own numbers** (§7.3.10 finds an
+    /// object by its number and nothing else), in the places a person reads and in the lists a repair
+    /// reads. The source opens with a password alone, so it is written whole, and object 3, which
+    /// nothing names, moves every number after it.
+    #[test]
+    fn a_judgement_of_the_source_names_the_objects_of_the_copy() {
+        let target = Target::Four(pdf_archive::Flavour::Plain);
+        let source = asking_for_a_password(&document(&[
+            CATALOG,
+            "<< /Type /Pages /Count 1 /Kids [4 0 R] >>",
+            "<< /Unused true >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Movie >>] >>",
+        ]));
+        let judged = |failed: &[Where]| {
+            let mut input = pdf_archive::check(&source, target);
+            let judgement = input
+                .judgements
+                .iter_mut()
+                .find(|judgement| judgement.id == HEXADECIMAL)
+                .expect("the row binds the target");
+            let mut findings = Findings::default();
+            for place in failed {
+                findings.record(place.clone(), "an odd count");
+            }
+            judgement.named = findings.named().clone();
+            judgement.outcome = Outcome::Failed {
+                places: findings.kept().to_vec(),
+                total: findings.seen(),
+            };
+            let (copy, judged) = numbered(&source, &input, target)
+                .expect("no link is held")
+                .expect("one is numbered");
+            assert!(!copy.is_encrypted());
+            let failed = judged
+                .failures()
+                .find(|judgement| judgement.id == HEXADECIMAL)
+                .expect("the source's judgement stands")
+                .clone();
+            (copy, failed)
+        };
+        let id = |number| ObjectId::new(number, 0);
+        let spoken = |number| Where::file().speaking_of("a font in ", id(number));
+        let (copy, failed) = judged(&[Where::object(id(4)), Where::object(id(3)), spoken(4)]);
+        let Outcome::Failed { places, total } = &failed.outcome else {
+            panic!("it failed");
+        };
+        assert_eq!((places.len(), *total), (2, 2));
+        let there = places[0].place.object.expect("the page is in the copy");
+        assert_ne!(there, id(4));
+        assert_eq!(
+            copy.get(there)
+                .as_dict()
+                .and_then(|page| page.get("Type").and_then(Object::as_name).cloned()),
+            Some(Name::new(&b"Page"[..]))
+        );
+        let stated: Vec<Where> = places.iter().map(|finding| finding.place.clone()).collect();
+        assert_eq!(stated[1], Where::file().speaking_of("a font in ", there));
+        assert_eq!(failed.named.places(), stated);
+        assert_eq!(Vec::from_iter(failed.named.objects()), [&there]);
+        assert_eq!(Vec::from_iter(failed.named.left_out()), [&id(3)]);
+        assert!(failed.named.elsewhere(), "the font names no object");
+
+        // Where the copy holds none of them, no place is listed, and none reads as the trailer's.
+        let (_, failed) = judged(&[Where::object(id(3)), spoken(3)]);
+        assert!(failed.is_left_out() && !failed.named.elsewhere());
+        assert_eq!(
+            failed.outcome,
+            Outcome::Failed {
+                places: Vec::new(),
+                total: 2
+            }
+        );
+        let (_, failed) = judged(&[Where::file()]);
+        assert!(!failed.is_left_out() && failed.named.elsewhere());
+    }
+
+    /// The title is the document's however its trailer reaches it: through a link, whose number then
+    /// holds the dictionary, and written in the trailer itself.
+    #[test]
+    fn a_source_written_whole_keeps_its_information() {
+        let target = Target::Two(pdf_archive::Level::B);
+        let page = "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Movie >>] >>";
+        for (objects, entries) in [
+            (vec!["5 0 R", "<< /Title 6 0 R >>", "(Kept)"], "/Info 4 0 R"),
+            (vec!["null", "<< /Title 6 0 R >>", "(Kept)"], "/Info 5 0 R"),
+            (vec!["null", "null", "(Kept)"], "/Info << /Title 6 0 R >>"),
+        ] {
+            let source = stating(&[&[CATALOG, TREE, page][..], &objects].concat(), entries);
+            let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("numbered");
+            let read = copied(&source, &edits, target).expect("it reads back alike");
+            let information = pdf_transform::information::stated(&read.document)
+                .expect("the copy states it")
+                .dictionary(&read.document);
+            assert_eq!(
+                read.document.get_key(&information, "Title"),
+                Object::String(b"Kept"[..].into()),
+                "{entries}"
+            );
+        }
+    }
+
+    /// A copy that lacks something the source holds is no copy of it, wherever that stands.
+    #[test]
+    fn a_copy_that_says_less_is_not_read_back_as_one() {
+        let target = Target::Two(pdf_archive::Level::B);
+        let page = "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots 5 0 R >>";
+        let content = "<< /Length 5 >>\nstream\n0 0 m\nendstream";
+        let whole = [CATALOG, TREE, page, content, "[<< /Subtype /Link >> null]"];
+        let source = document(&whole);
+        let bytes = written_whole(&source, &Edits::new(), target).expect("it is written");
+        let copy = Document::open(bytes).expect("it opens");
+        assert!(read_back::copied(&copy, &source, &Edits::new()).is_some());
+        for (at, other) in [
+            (0, "<< /Type /Catalog /Pages 2 0 R /Lang (en) >>"),
+            (3, "<< /Length 5 >>\nstream\n0 1 m\nendstream"),
+            (4, "[<< /Subtype /Link >> 4 0 R]"),
+            (4, "[<< /Subtype /Link >>]"),
+        ] {
+            let mut objects = whole;
+            objects[at] = other;
+            let source = document(&objects);
+            assert!(
+                read_back::copied(&copy, &source, &Edits::new()).is_none(),
+                "{other}"
+            );
+        }
     }
 }

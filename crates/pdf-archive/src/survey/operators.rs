@@ -281,17 +281,17 @@ impl Walk<'_> {
     }
 
     /// How many components the space a `CS` or `cs` names has, where the walk can count them:
-    /// a family name, or the resources' entry, read without recording anything (the operator's
-    /// own arm records what it selected).
+    /// a reserved name, the resources' entry, or the family an undefined name is drawn as, read
+    /// without recording anything (the operator's own arm records what it selected).
     fn space_components(&self, name: &[u8], context: &Context<'_>) -> Option<usize> {
-        if let Some(count) = pdf_model::content::grammar::components(
-            self.document,
-            &Object::Name(pdf_syntax::Name::new(name.to_vec())),
-        ) {
-            return Some(count);
-        }
-        let entry = self.peek("ColorSpace", name, context)?;
-        pdf_model::content::grammar::components(self.document, &entry)
+        let entry = if pdf_model::colour::reserved(name) {
+            None
+        } else {
+            self.peek("ColorSpace", name, context)
+        };
+        // not a repair: what an undefined name is drawn as is the interpreter's to say.
+        let space = entry.unwrap_or_else(|| Object::Name(pdf_syntax::Name::new(name.to_vec())));
+        pdf_model::content::grammar::components(self.document, &space)
     }
 
     /// Settles the pending show a spacing moved, for the operator about to run (`doc/adr/2746`).

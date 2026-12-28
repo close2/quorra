@@ -31,22 +31,29 @@ use std::path::{Path, PathBuf};
 pub fn dropped(uri: &str) -> Result<PathBuf, String> {
     let uri = uri.trim();
     if let Some(rest) = strip_scheme(uri, "file") {
-        return local_file(uri, rest);
+        return local_file(&said(uri), rest);
     }
     if Path::new(uri).is_absolute() {
         return dropped_path(Path::new(uri));
     }
+    let shown = said(uri);
     match scheme_of(uri) {
         Some(scheme) => Err(format!(
-            "{uri} was dropped, and it is a {scheme} address rather than a file on this machine: \
+            "{shown} was dropped, and it is a {scheme} address rather than a file on this machine: \
              this reader opens what is dropped and fetches nothing it is handed, so save the \
              document and drop the file"
         )),
         None => Err(format!(
-            "{uri} was dropped, and it names no file by an absolute path, so there is nothing to \
+            "{shown} was dropped, and it names no file by an absolute path, so there is nothing to \
              open"
         )),
     }
+}
+
+/// What was dropped as a sentence may say it: a name another program handed over, escaped and
+/// bounded (ADR 10413).
+fn said(dropped: &str) -> String {
+    crate::untrusted::said(dropped, crate::untrusted::SENTENCE_BYTES)
 }
 
 /// The path a toolkit that resolves a drop itself handed over — `winit`'s `DroppedFile` is one —
@@ -58,13 +65,16 @@ pub fn dropped(uri: &str) -> Result<PathBuf, String> {
 /// another machine.
 pub fn dropped_path(path: &Path) -> Result<PathBuf, String> {
     if let Some(server) = unc_server(path) {
-        Err(on_another_machine(&path.display().to_string(), &server))
+        Err(on_another_machine(
+            &said(&path.display().to_string()),
+            &server,
+        ))
     } else if path.is_absolute() {
         Ok(path.to_path_buf())
     } else {
         Err(format!(
             "{} was dropped, and it names no file by an absolute path, so there is nothing to open",
-            path.display()
+            said(&path.display().to_string())
         ))
     }
 }

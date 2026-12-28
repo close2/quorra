@@ -1,0 +1,13 @@
+[
+ {
+  "id": "3383-N01",
+  "kind": "an honest change refused",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.3.10 (any object may be indirect); §12.8.2.2.2 Table 257 (level 2, \"filling in forms\"); Table 234 (/I, /TI)",
+  "summary": "A choice field whose /I or /TI is an object of its own, which an update writes again in place together with the value, is reported as a change no level permits. The same entries written in the field are filling in (ADR 10435), and a /V that is an object of its own is too (ADR 10470).",
+  "code": "crates/pdf-signature/src/revision/part.rs, `is_the_value_of`",
+  "source": "Read. No file of the corpus is known to do this.",
+  "failing_test": "what_goes_with_an_annotation: a certified form of level 2 whose list has /I 9 0 R with 9 0 obj [0]; the update writes the field's /V and 9 0 obj [1]. Wanted: filled in. The control: 9 0 obj [1] with /V as it was stays refused.",
+  "design": "is_the_value_of hears `/V` entries of fields that are no signature fields. Let it hear `/I` and `/TI` of a choice field as well, and send such a field through `filling::is_a_choice` with the value as it is now, since the object alone does not say whether it agrees with the value. `/Lock` and `/SV` stay refused: they are no filling in."
+ }
+]

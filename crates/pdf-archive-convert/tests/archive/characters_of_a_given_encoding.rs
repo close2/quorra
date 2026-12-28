@@ -9,12 +9,13 @@ use pdf_syntax::{Document, Limits};
 
 use super::annotation_flags::shipped;
 use super::redrawn::{
-    Subset, a_nameless_subset_showing, a_whole_subset_numbered_from_0x21, interpreted,
-    stated_by_the_archive, the_same_marks,
+    Subset, a_nameless_subset_showing, a_whole_subset_and_objects,
+    a_whole_subset_numbered_from_0x21, interpreted, stated_by_the_archive, the_same_marks,
 };
 use super::{
     Authorisations, Converted, Decision, Flavour, Level, Loss, Losses, Rewrite, Target, Verdict,
     a_truetype_font, conversion, convert, convert_with_plan, decision, font_resource, holds,
+    to_unicode_chain,
 };
 
 const ROW: &str = "fonts/non-symbolic-truetype-uses-a-standard-encoding";
@@ -361,6 +362,112 @@ fn the_characters_a_removed_encoding_named_are_kept_in_a_map() {
                 assert_eq!(interpreted(&output).1, read, "{target} {platform} {flags}");
                 the_same_marks(&source, &output);
             }
+        }
+    }
+}
+
+/// The names a removed encoding gave go in beside whatever of the font's own map this reader read. An
+/// entry it could not read costs the loss `font-maps-as-read` and nothing of the encoding's; a count
+/// that reaches past what a character may be costs the codes it has none for and no other; and a map
+/// past this reader's bound keeps every entry it states.
+#[test]
+fn the_characters_a_removed_encoding_named_are_kept_beside_a_map_not_kept_whole() {
+    let unread = "2 beginbfchar\n<21> <0041>\n<30> <D800>\nendbfchar\n";
+    let counting = "1 beginbfrange\n<80> <9F> <FEF0>\nendbfrange\n";
+    let past_the_bound = format!(
+        "1 beginbfchar\n<21> <0041>\nendbfchar\n{}1 beginbfchar\n<31> <0031>\nendbfchar\n",
+        "1 beginbfrange\n<30> <30> <0030>\nendbfrange\n".repeat((1 << 14) + 1)
+    );
+    for target in TARGETS {
+        for (mapped, profile, read) in [
+            (unread, "as-shown", "A\u{141}"),
+            (counting, "refuse-any-loss", "\u{20AC}\u{141}"),
+            (past_the_bound.as_str(), "refuse-any-loss", "A\u{141}"),
+        ] {
+            let subset = Subset {
+                flags: 4,
+                encoding: "/Encoding << /Type /Encoding /Differences [33 /Euro /Lslash] >>",
+                carries_map: true,
+                mapped,
+            };
+            let source = a_whole_subset_numbered_from_0x21(target, &subset, 1, None);
+            assert_eq!(interpreted(&source).1, read, "the source");
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+            let held = Document::open_with_limits(output.clone(), Limits::DEFAULT);
+            let held = held.expect("it opens");
+            let font = font_resource(&held);
+            assert!(font.get("Encoding").is_none(), "{target} {profile}");
+            assert_eq!(interpreted(&output).1, read, "{target} {profile}");
+            the_same_marks(&source, &output);
+            if mapped == past_the_bound {
+                let map = held.get_key(&font, "ToUnicode");
+                let map = map.as_stream().expect("a map");
+                let map = held.decoded_stream_data(map).expect("it decodes");
+                assert!(
+                    map.windows(11).any(|bytes| bytes == b"<31> <0031>"),
+                    "the entry this reader did not come to is in the archive"
+                );
+            }
+        }
+    }
+}
+
+/// What a map past the depth this reader follows says of a code is the file's word for it, and comes
+/// before the name of the encoding taken away (ISO 32000-2 §9.10.2): an entry written into the first map
+/// of the chain answers before every map it is based on, so it is that word that is written.
+#[test]
+fn a_character_named_past_the_depth_of_the_chain_is_kept_over_the_encodings() {
+    let named = Subset {
+        flags: 4,
+        encoding: "/Encoding << /Type /Encoding /Differences [33 /A /Lslash] >> /ToUnicode 11 0 R",
+        carries_map: false,
+        mapped: "",
+    };
+    for (deep, target) in [5_usize, 10]
+        .into_iter()
+        .flat_map(|deep| TARGETS.map(|target| (deep, target)))
+    {
+        let mut maps = vec!["<30> <0030>"; deep];
+        maps.push("<21> <0042>");
+        let chain = to_unicode_chain("<00> <FF>", &maps, 11);
+        let source = a_whole_subset_and_objects(target, &named, 1, None, chain);
+        assert_eq!(
+            interpreted(&source).1,
+            "A\u{141}",
+            "what this reader comes to"
+        );
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(interpreted(&output).1, "B\u{141}", "{target} {deep}");
+        the_same_marks(&source, &output);
+    }
+}
+
+/// A producer's map of which this reader reads a part, for an entry that is no entry, for the depth it
+/// follows a chain to or for the ranges it reads, is no reason to refuse a font its encoding. What it
+/// states stays, and a code shown that nothing states a character for is said to be unknown, beside what
+/// was not read.
+#[test]
+fn a_map_not_read_whole_goes_in_beside_the_encoding() {
+    let many = format!(
+        "1 beginbfchar\n<21> <0041>\nendbfchar\n{}",
+        "1 beginbfrange\n<30> <30> <0030>\nendbfrange\n".repeat((1 << 14) + 1)
+    );
+    for target in TARGETS {
+        for (at, map) in [
+            "2 beginbfchar\n<21> <0041>\n<30> <D800>\nendbfchar\n",
+            many.as_str(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let source = mapped(target, map, &[0x21, 0x22]);
+            let (report, output) = convert_with_plan(&source, &shipped("as-shown", target));
+            let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            assert_eq!(interpreted(&output).1, "A\u{FFFD}", "{target}, map {at}");
+            assert_eq!(conversion(&report).unknown_characters, []);
         }
     }
 }

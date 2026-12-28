@@ -22,6 +22,9 @@ pub struct Where {
     pub page: Option<usize>,
     /// The name of the offending entry, filter, font or colourant.
     pub name: Option<String>,
+    /// The object whose number [`Self::name`] ends in, where it speaks of one that is not the place
+    /// itself, so that a copy with numbers of its own can say its number ([`Where::renumbered`]).
+    pub(crate) spoken_of: Option<ObjectId>,
 }
 
 impl Where {
@@ -32,6 +35,7 @@ impl Where {
             object: None,
             page: None,
             name: None,
+            spoken_of: None,
         }
     }
 
@@ -42,6 +46,7 @@ impl Where {
             object: Some(id),
             page: None,
             name: None,
+            spoken_of: None,
         }
     }
 
@@ -52,6 +57,7 @@ impl Where {
             object: None,
             page: Some(index),
             name: None,
+            spoken_of: None,
         }
     }
 
@@ -59,8 +65,43 @@ impl Where {
     #[must_use]
     pub fn named(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self.spoken_of = None;
         self
     }
+
+    /// The same place, with `words` and the number of the object they speak of: a group an array
+    /// leaves out, or the holder of a font that is no object of its own.
+    #[must_use]
+    pub fn speaking_of(mut self, words: &str, id: ObjectId) -> Self {
+        self.name = Some(format!("{words}{}", in_words(id)));
+        self.spoken_of = Some(id);
+        self
+    }
+
+    /// This place in a copy of the document whose numbers `number_of` gives, or the object it names
+    /// that the copy does not hold.
+    fn renumbered(
+        &self,
+        number_of: &impl Fn(ObjectId) -> Option<ObjectId>,
+    ) -> Result<Self, ObjectId> {
+        let mut place = self.clone();
+        if let Some(id) = self.object {
+            place.object = Some(number_of(id).ok_or(id)?);
+        }
+        if let Some(id) = self.spoken_of {
+            let there = number_of(id).ok_or(id)?;
+            // not a repair: `speaking_of` alone sets the object, and it ends the name in these words.
+            let name = self.name.as_deref().unwrap_or_default();
+            let words = name.strip_suffix(&in_words(id)).unwrap_or(name);
+            place = place.speaking_of(words, there);
+        }
+        Ok(place)
+    }
+}
+
+/// An object as a place's name states it.
+fn in_words(id: ObjectId) -> String {
+    format!("object {} {}", id.number, id.generation)
 }
 
 /// One place a requirement was not met.
@@ -133,6 +174,10 @@ pub const MAX_PLACE_NAME_BYTES: usize = 1 << 20;
 /// the boundary entry it failed at, a file specification and the `/EF` key under which the
 /// failing stream sits — and they are kept in the order they were first found, so that a remedy
 /// over them does its work in the order a remedy over [`Findings::kept`] did.
+///
+/// A place that names no object is in a page, in the trailer or in the file as a whole
+/// ([`Self::elsewhere`]). One whose object a copy of the document does not hold is neither that nor an
+/// object of the copy, and is kept apart ([`Self::left_out`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Named {
     objects: BTreeSet<ObjectId>,
@@ -142,6 +187,7 @@ pub struct Named {
     distinct: BTreeSet<Where>,
     name_bytes: usize,
     places_cut_short: bool,
+    left_out: BTreeSet<ObjectId>,
 }
 
 impl Named {
@@ -174,6 +220,55 @@ impl Named {
     #[must_use]
     pub const fn places_cut_short(&self) -> bool {
         self.places_cut_short
+    }
+
+    /// The objects of the document read that a place named and the copy these lists were written for
+    /// does not hold, by the numbers the document read gives them ([`crate::Judgement::renumbered`]).
+    /// Empty for a judgement of the document itself.
+    #[must_use]
+    pub const fn left_out(&self) -> &BTreeSet<ObjectId> {
+        &self.left_out
+    }
+
+    /// Whether every place named was at an object the copy does not hold, by lists that are whole.
+    pub(crate) fn is_left_out(&self) -> bool {
+        !self.left_out.is_empty()
+            && self.places.is_empty()
+            && self.objects.is_empty()
+            && !self.elsewhere
+            && !self.is_a_prefix()
+    }
+
+    /// Both lists in the numbers `number_of` gives, each place of an object it has none for taken out
+    /// of them and kept in [`Self::left_out`]. A list that was a prefix stays one.
+    ///
+    /// For [`crate::Judgement::renumbered`] alone, which translates the places of the outcome with them.
+    pub(crate) fn renumbered(&self, number_of: &impl Fn(ObjectId) -> Option<ObjectId>) -> Self {
+        let mut out = Self {
+            left_out: self.left_out.clone(),
+            ..Self::default()
+        };
+        for place in &self.places {
+            match place.renumbered(number_of) {
+                Ok(place) => out.record(&place),
+                Err(id) => {
+                    out.left_out.insert(id);
+                }
+            }
+        }
+        // Past the places' own bound an object, or a place with none, is known by these alone.
+        if self.places_cut_short {
+            for &id in &self.objects {
+                match number_of(id) {
+                    Some(there) => out.objects.insert(there),
+                    None => out.left_out.insert(id),
+                };
+            }
+            out.elsewhere |= self.elsewhere;
+        }
+        out.cut_short |= self.cut_short;
+        out.places_cut_short |= self.places_cut_short;
+        out
     }
 
     /// Whether either list is a prefix of what was named.
@@ -345,9 +440,23 @@ impl Findings {
     }
 }
 
+impl Finding {
+    /// This finding in a copy of the document whose numbers `number_of` gives; `None` where the copy
+    /// does not hold an object its place names.
+    pub(crate) fn renumbered(
+        &self,
+        number_of: &impl Fn(ObjectId) -> Option<ObjectId>,
+    ) -> Option<Self> {
+        Some(Self {
+            place: self.place.renumbered(number_of).ok()?,
+            ..self.clone()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Findings, MAX_NAMED, MAX_PLACE_NAME_BYTES, Where};
+    use super::{Findings, MAX_NAMED, MAX_PLACE_NAME_BYTES, Named, Where};
     use pdf_syntax::ObjectId;
 
     fn id(number: usize) -> ObjectId {
@@ -436,6 +545,57 @@ mod tests {
                 .all(|kept| kept.place.object.is_some())
         );
         assert!(findings.named().elsewhere());
+    }
+
+    /// Every list of [`Named`] says what a copy's own numbers make of it, and a place of an object the
+    /// copy does not hold is not one that names no object.
+    #[test]
+    fn a_copy_s_numbers_reach_every_list_and_what_it_leaves_out_is_kept_apart() {
+        // Even objects are held, under half their number.
+        let half = |id: ObjectId| {
+            (id.number.is_multiple_of(2)).then(|| ObjectId::new(id.number / 2, id.generation))
+        };
+        let of = |places: Vec<Where>| {
+            let mut findings = Findings::default();
+            for place in places {
+                findings.record(place, "wrong");
+            }
+            findings.named().renumbered(&half)
+        };
+        let group = |number| Where::file().speaking_of("the group ", id(number));
+        assert_eq!(group(8).name.as_deref(), Some("the group object 8 0"));
+        let named = of(vec![
+            Where::object(id(8)).named("Lang"),
+            Where::object(id(7)),
+            Where::page(2),
+            group(6),
+            group(5),
+        ]);
+        assert_eq!(Vec::from_iter(named.objects()), [&id(4)]);
+        assert_eq!(
+            named.places(),
+            [Where::object(id(4)).named("Lang"), Where::page(2), group(3)]
+        );
+        assert_eq!(Vec::from_iter(named.left_out()), [&id(5), &id(7)]);
+        assert!(named.elsewhere() && !named.is_left_out());
+
+        // Nothing but what the copy leaves out, which is no place without an object.
+        let gone = of(vec![Where::object(id(7)), group(5)]);
+        assert!(gone.is_left_out() && !gone.elsewhere());
+        assert!(!of(vec![Where::file()]).is_left_out());
+        assert!(!Named::default().is_left_out());
+
+        // A list that was a prefix is one still, and the objects past the places are translated.
+        let long = "N".repeat(MAX_PLACE_NAME_BYTES);
+        let cut = of(vec![
+            Where::object(id(3)).named(long),
+            Where::object(id(5)).named("N"),
+            Where::object(id(10)).named("N"),
+            Where::page(0).named("N"),
+        ]);
+        assert!(cut.places_cut_short() && cut.elsewhere() && !cut.is_left_out());
+        assert_eq!(Vec::from_iter(cut.objects()), [&id(5)]);
+        assert_eq!(Vec::from_iter(cut.left_out()), [&id(3), &id(5)]);
     }
 
     #[test]

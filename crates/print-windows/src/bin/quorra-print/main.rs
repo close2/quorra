@@ -34,6 +34,7 @@ mod options;
 mod run;
 
 use options::{Options, Refusal};
+use pdf_sandbox::untrusted;
 use print_windows::job::Status;
 use run::{Ran, not_run};
 
@@ -54,6 +55,13 @@ fn confinement(_options: &Options) -> String {
     "Windows confinement is not installed (RFC 0017 section 4.4), and this build is not for \
      Windows: decoders run in the worker process, and the document is interpreted in this process"
         .to_owned()
+}
+
+/// A line of the report as a terminal is given it: a resource, a queue or a refusal named in it can
+/// be the document's words or the worker's, so it is escaped and bounded (ADRs 4040, 10413). The
+/// report as JSON is data for a program, and is written as JSON writes it.
+fn shown(line: &str) -> String {
+    untrusted::said(line, untrusted::SENTENCE_BYTES)
 }
 
 fn main() {
@@ -99,7 +107,7 @@ fn main() {
             println!("{report}");
         } else {
             for line in &lines {
-                println!("{line}");
+                println!("{}", shown(line));
             }
             println!("status: {}", status.code());
         }

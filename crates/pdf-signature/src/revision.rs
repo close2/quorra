@@ -56,12 +56,15 @@ mod declared;
 mod defaults;
 mod filling;
 mod form;
+mod hidden;
+mod left_out;
 mod packet;
 mod part;
 mod reach;
 mod reading;
 mod signing;
 mod steps;
+mod unread;
 mod view;
 
 use std::cell::OnceCell;
@@ -79,6 +82,7 @@ use form::Form;
 use part::{Part, is_a_form, is_an_appearance};
 use reach::{Reached, Ways};
 use signing::{Identity, Signatures, State};
+use unread::Written;
 
 use crate::signature::{
     self, Coverage, Excluded, FieldMdp, Modification, Operation, Signature, SignedEnd, UsageRights,
@@ -134,6 +138,8 @@ pub struct Comparison {
     declares: bool,
     /// What is said beside every level.
     beside: Beside,
+    /// [`Self::left_out_of_the_trailer`].
+    left_out_of_the_trailer: Vec<&'static str>,
     /// The entries of the form itself that moved, and the fields that rest on them.
     defaults: Defaults,
     /// The signature, as the revision it signed states it.
@@ -504,7 +510,8 @@ pub enum Kind {
     ModificationDate,
     /// Table 15's `/Root` names a different object than the signed revision's trailer did.
     CatalogReplaced,
-    /// Neither state places the object, so nothing is known about it — not even that it changed.
+    /// Neither state places the object, or an update wrote it so that this reader could not read it, so
+    /// nothing is known about it — not even that it changed.
     Unplaceable,
     /// A signature that is seen at two places, and the fields or widgets on pages that show it.
     ///
@@ -1211,19 +1218,22 @@ impl Comparison {
             .ok_or(NotComparable::SignatureNotInItsRevision)?;
         // not a repair: a usize past u64 does not exist on any target this builds for.
         let end = u64::try_from(boundary).unwrap_or(u64::MAX);
-        let tables: BTreeSet<usize> = xref::sections(current.bytes(), current.limits())
+        let sections = xref::sections(current.bytes(), current.limits());
+        let tables: BTreeSet<usize> = sections
             .iter()
             .map(|section| section.offset)
             .filter(|&offset| u64::try_from(offset).unwrap_or(u64::MAX) >= end)
             .collect();
         let updates_after = tables.len();
-        let (changes, touched) = compare(&signed, current, end)?;
+        let written = Written::of(&signed, current);
+        let (changes, touched) = compare(&signed, current, end, &written)?;
         let moved = touched.iter().map(|&(number, _)| number);
         if !reading::are_read_within_the_files(&signed, current, moved) {
             return Err(NotComparable::NotReadOneWay);
         }
-        let classified = classify(&signed, current, &touched, &changes, &tables)
+        let classified = classify(&signed, current, &touched, &changes, &tables, &written)
             .ok_or(NotComparable::NotReadOneWay)?;
+        let left_out_of_the_trailer = left_out::of(&signed, current, &sections);
         let listed = listed_otherwise(&signed, current, &touched);
         let all_read = listed.is_some();
         let Listed { gained, lost } = listed.unwrap_or_default();
@@ -1258,6 +1268,7 @@ impl Comparison {
             material: classified.material,
             declares: classified.declares,
             beside: classified.beside,
+            left_out_of_the_trailer,
             signed,
             end,
             updates_after,
@@ -1402,7 +1413,7 @@ impl Comparison {
     }
 
     /// Whether an annotation the updates created or modified gained an action: an `/A` or an `/AA` it
-    /// did not state, or states otherwise.
+    /// did not state, or states otherwise; or what such an entry names was written again.
     ///
     /// Table 257's level 3 permits the annotation and its tables give it the action, so the change is
     /// ranked as the annotation is, and what it does when a person uses it, or opens its page (Table
@@ -1423,6 +1434,17 @@ impl Comparison {
     #[must_use]
     pub fn shows_another_state(&self) -> bool {
         self.beside.shows_another_state
+    }
+
+    /// The entries of Table 15 that the trailer the signature covers states and the file's last one
+    /// leaves out: `Root`, `Encrypt` and `Info`, and `ID` where the file is encrypted.
+    ///
+    /// §7.5.6 has every save state them again. Where one does not, this reader finds the entry in the
+    /// older trailer and another may not, so what a person sees rests on the program. No object of the
+    /// document changed by it, and no level ranks it (ADR 10709).
+    #[must_use]
+    pub fn left_out_of_the_trailer(&self) -> &[&'static str] {
+        &self.left_out_of_the_trailer
     }
 
     /// §12.8.2.3's second step: which changes the rights a `UR` signature grants do not permit.
@@ -1753,6 +1775,7 @@ fn compare(
     signed: &Document,
     current: &Document,
     end: u64,
+    written: &Written<'_>,
 ) -> Result<(Changes, Vec<(u32, Bucket)>), NotComparable> {
     let before = signed.xref();
     let after = current.xref();
@@ -1817,10 +1840,23 @@ fn compare(
         }),
     );
     in_place.sort_unstable();
-    let otherwise = reading::read_otherwise(signed, current, &in_place)?;
+    let reading::Readings {
+        otherwise,
+        away_from_their_entries,
+    } = reading::read_otherwise(signed, current, &in_place)?;
     if appended {
         let found: BTreeSet<u32> = otherwise.iter().copied().collect();
-        let damaged = reading::damaged_by_the_update(signed, current, signed.bytes().len());
+        let mut damaged: BTreeSet<u32> =
+            reading::damaged_by_the_update(signed, current, signed.bytes().len())
+                .into_iter()
+                .collect();
+        // An entry that was wrong when the file was signed leads nowhere in either state, so each program
+        // looks for the object, and may find what an update wrote without an entry for it.
+        damaged.extend(
+            away_from_their_entries
+                .into_iter()
+                .filter(|&number| written.is_an_older_writing(number)),
+        );
         for number in damaged {
             if !found.contains(&number) {
                 changes.unplaceable.push(number);
@@ -1933,6 +1969,11 @@ struct Evidence<'a> {
     buckets: BTreeMap<u32, Bucket>,
     /// The signatures of both states.
     signatures: Signatures<'a>,
+    /// The objects of the current state that were found by their own headers and not by their
+    /// entries. Every changed object has been read by now ([`reading::are_read_within_the_files`]).
+    misfiled: BTreeSet<u32>,
+    /// What the updates wrote of those.
+    written: &'a Written<'a>,
     /// What the current document security store holds.
     material: BTreeSet<u32>,
     /// What the changed objects name.
@@ -1940,7 +1981,8 @@ struct Evidence<'a> {
     /// The object streams the current table reads objects from.
     carriers: BTreeSet<u32>,
     /// The changed objects the document leads to ([`reach::still_reached`]). One written over an
-    /// object of the signed revision may be missing here, and is judged by what it was.
+    /// object of the signed revision may be missing here, and is judged by what it was, but for what
+    /// left with its store ([`Self::has_left_with_its_store`]).
     of_the_document: BTreeSet<u32>,
     /// The document timestamps the updates added.
     timestamps: Timestamps,
@@ -1970,6 +2012,7 @@ impl<'a> Evidence<'a> {
         current: &'a Document,
         touched: &[(u32, Bucket)],
         tables: &'a BTreeSet<usize>,
+        written: &'a Written<'a>,
     ) -> Option<Self> {
         // An added object is one the signed revision can only have been left waiting for, at the
         // generation it was then defined at.
@@ -1993,6 +2036,8 @@ impl<'a> Evidence<'a> {
             reached,
             buckets: touched.iter().copied().collect(),
             signatures: Signatures::of(signed, current, touched),
+            misfiled: current.misfiled_objects().into_iter().collect(),
+            written,
             material: validation_material(current),
             named: Named::default(),
             carriers: carriers(current),
@@ -2120,9 +2165,10 @@ impl<'a> Evidence<'a> {
     fn named(&self) -> Named {
         let mut named = Named::default();
         for (&number, &bucket) in &self.buckets {
-            let is_outside = bucket == Bucket::Added
+            let is_outside = (bucket == Bucket::Added
                 && !self.of_the_document.contains(&number)
-                && !self.carries_the_update(number);
+                && !self.carries_the_update(number))
+                || self.has_left_with_its_store(number);
             if bucket == Bucket::Removed || is_outside {
                 continue;
             }
@@ -2218,6 +2264,13 @@ impl<'a> Evidence<'a> {
             && !self.named.arrays.contains_key(&number)
     }
 
+    /// Whether changed object `number` is one the signed revision had in its document security store
+    /// and nowhere else, and that the document leads to no more ([`reach::still_reached`]).
+    fn has_left_with_its_store(&self, number: u32) -> bool {
+        self.ways(number).is_some_and(Ways::was_the_stores)
+            && !self.of_the_document.contains(&number)
+    }
+
     /// The ways the signed revision reaches changed object `number`, where it does.
     fn ways(&self, number: u32) -> Option<&Ways> {
         self.reached.ways.get(&number)
@@ -2266,6 +2319,24 @@ impl<'a> Evidence<'a> {
     /// repeats what stood there (ADR 9950).
     fn is_out_of_reach(&self, number: u32) -> bool {
         self.signed.generation_of(number) != self.current.generation_of(number)
+    }
+
+    /// Whether the updates wrote object `number` so that this reader could not read it, `now` being
+    /// what it answers instead: null, or an older writing whose header it found.
+    ///
+    /// Neither is what the update says. A program that repairs what this one gives up on shows it, so
+    /// an object that reads so is not taken for one that was taken away, nor for the signed one written
+    /// again (ADR 10499). An entry some bytes off its own object leads to that object all the same.
+    ///
+    /// An object of an object stream is written where its stream is (§7.5.7), so an older stream read
+    /// in place of a damaged one answers for its members no better than an older object for itself.
+    fn is_written_unreadably(&self, number: u32, now: &Object) -> bool {
+        let is_of_a_misfiled_stream = matches!(
+            self.current.xref().location(number),
+            Some(Location::InStream { stream, .. }) if self.misfiled.contains(&stream)
+        );
+        (now.is_null() || is_of_a_misfiled_stream || self.misfiled.contains(&number))
+            && self.written.is_an_older_writing(number)
     }
 
     /// Whether object `number` is one the updates added under a number the signed revision named
@@ -2319,8 +2390,9 @@ fn classify(
     touched: &[(u32, Bucket)],
     changes: &Changes,
     tables: &BTreeSet<usize>,
+    written: &Written<'_>,
 ) -> Option<Classified> {
-    let evidence = Evidence::of(signed, current, touched, tables)?;
+    let evidence = Evidence::of(signed, current, touched, tables, written)?;
     let mut claims = differences(current, touched, changes);
     let mut of_a_field = Claimed::default();
     let mut of_an_annotation = Claimed::default();
@@ -2362,6 +2434,16 @@ fn classify(
             }
         }
         claims.place_object(number, claim);
+    }
+    // A field whose value alone was written again is drawn from it as one that was written is.
+    for field in part::place_what_stood(&evidence, &mut claims) {
+        let Object::Dictionary(dict) = evidence.after(field) else {
+            continue;
+        };
+        for (widget, dict) in evidence.fields_after.widgets(field, &dict) {
+            let filled = Exercise::Did(Operation::FormFilledIn);
+            of_a_field.show(widget, filled, Bucket::Redefined, &dict);
+        }
     }
 
     one_annotation_for_each_signature(&evidence, &mut claims);
@@ -2426,6 +2508,10 @@ fn classify(
 /// [`Comparison::brings_an_action`].
 fn brings_an_action(evidence: &Evidence<'_>, claims: &Claims) -> bool {
     claims.of_kind(Kind::Annotation).into_iter().any(|number| {
+        // An action the signed revision's annotation names, or what it runs, written again.
+        if evidence.ways(number).is_some_and(|ways| ways.acts) {
+            return !evidence.after(number).is_null();
+        }
         let Object::Dictionary(now) = evidence.after(number) else {
             return false;
         };
@@ -2912,18 +2998,27 @@ impl Evidence<'_> {
             {
                 return Claim::judged(Kind::CrossReferenceStream, Exercise::Nothing);
             }
-            if self.carriers.contains(&number) {
+            if self.carriers.contains(&number) && !self.is_written_unreadably(number, &object) {
                 return Claim::judged(Kind::ObjectStream, Exercise::Nothing);
             }
         }
-        // Where the tree yields no page, a reader looks for the objects that say they are one.
-        if bucket == Bucket::Added
-            && !self.of_the_document.contains(&number)
-            && dict
+        // Where the tree yields no page, a reader looks for the objects that say they are one, in a
+        // `/Type` that may be an object of its own.
+        let held = if bucket == Bucket::Removed {
+            self.signed
+        } else {
+            self.current
+        };
+        if (bucket == Bucket::Added && !self.of_the_document.contains(&number)
+            || self.has_left_with_its_store(number))
+            && !dict
                 .as_ref()
-                .is_none_or(|dict| name(dict, "Type").as_deref() != Some("Page"))
+                .is_some_and(|dict| says_it_is_a_page(held, dict))
         {
             return Claim::judged(Kind::OutsideTheDocument, Exercise::Nothing);
+        }
+        if bucket != Bucket::Removed && self.is_written_unreadably(number, &object) {
+            return Claim::refused(Kind::Unplaceable, Exercise::Unrecognised);
         }
         if self.dates.objects.contains(&number) {
             // Table 258 names no right for it.
@@ -3067,11 +3162,16 @@ impl Evidence<'_> {
 
     /// The claim of a field filled in and changed no other way, `was` before and `now` since.
     fn filled_in(&self, was: &Dictionary, now: &Dictionary) -> Claim {
-        let value = inherited_value(self.current, now);
-        if !can_be_a_value(self.current, &value) {
+        if !self.fields_after.has_a_value(now) {
             return Claim::NOT_PLACED;
         }
-        let kind = if same_value(Some(&inherited_value(self.signed, was)), Some(&value)) {
+        // Another item of the same export value is another choice (Table 234's `/I`).
+        let is_the_choice = same_value(was.get("I"), now.get("I"));
+        let kind = if is_the_choice
+            && self
+                .fields_after
+                .has_the_value_of(now, &self.fields_before, was)
+        {
             Kind::FieldDrawnAgain
         } else {
             Kind::FieldFilledIn
@@ -3130,7 +3230,7 @@ impl Evidence<'_> {
         let filling = filling::is_filling(
             self,
             field.as_deref().unwrap_or_default(),
-            dict,
+            (was, dict),
             moved.iter().map(Vec::as_slice),
         );
         if field.is_some()
@@ -3169,7 +3269,7 @@ impl Evidence<'_> {
         // What a field holds is no entry of its widget's, so a value is judged above or not at all.
         if field.as_deref() != Some("Sig")
             && moved.iter().any(|key| key == b"V")
-            && !can_be_a_value(self.current, &inherited_value(self.current, dict))
+            && !self.fields_after.has_a_value(dict)
         {
             return Claim::NOT_PLACED;
         }
@@ -4640,11 +4740,6 @@ pub(crate) fn field_type(document: &Document, dict: &Dictionary) -> Option<Strin
     None
 }
 
-/// The value of a field: Table 226's inheritable `/V`, null where it holds none.
-fn inherited_value(document: &Document, dict: &Dictionary) -> Object {
-    defaults::inherited(document, dict, "V")
-}
-
 /// Whether `value` may be the value of a field other than a signature field: a name (§12.7.5.2), a
 /// text string or stream (§12.7.5.3), an array of them (§12.7.5.4), or none. A dictionary is the
 /// value of a signature field alone (§12.7.5.5), and an update that writes one here did not fill
@@ -4653,6 +4748,7 @@ fn can_be_a_value(document: &Document, value: &Object) -> bool {
     match value {
         Object::Dictionary(_) => false,
         Object::Array(members) => members.iter().all(|member| {
+            steps::step();
             !matches!(
                 document.resolve(member),
                 Object::Dictionary(_) | Object::Array(_) | Object::Stream(_)
@@ -4715,6 +4811,11 @@ fn only_locks(was: &Dictionary, now: &Dictionary) -> bool {
     flags(was)
         .zip(flags(now))
         .is_some_and(|(was, now)| was & now == was && (was ^ now) & !PRINT_AND_LOCKED == 0)
+}
+
+/// Whether a dictionary of `document` states Table 31's `/Type`, itself or by an object of its own.
+fn says_it_is_a_page(document: &Document, dict: &Dictionary) -> bool {
+    matches!(document.get_key(dict, "Type"), Object::Name(kind) if kind.as_bytes() == b"Page")
 }
 
 /// Whether a dictionary is Table 166's annotation.
@@ -4785,6 +4886,7 @@ fn restated(before: &Object, after: &Object) -> bool {
 /// rewrite, one has a rectangle that differs only in this and seven have rectangles that really
 /// moved, and the difference decides whether each is a filled field or a modified annotation.
 fn same_value(before: Option<&Object>, after: Option<&Object>) -> bool {
+    steps::step();
     match (before, after) {
         (Some(Object::Integer(before)), Some(Object::Real(after)))
         | (Some(Object::Real(after)), Some(Object::Integer(before))) => {
@@ -4945,6 +5047,8 @@ mod tests {
     mod what_a_change_was;
     #[path = "what_a_lock_covers.rs"]
     mod what_a_lock_covers;
+    #[path = "what_a_save_leaves_out.rs"]
+    mod what_a_save_leaves_out;
     #[path = "what_a_save_says_besides.rs"]
     mod what_a_save_says_besides;
     #[path = "what_a_signature_brings.rs"]
@@ -4955,6 +5059,8 @@ mod tests {
     mod what_an_added_page_is;
     #[path = "what_an_update_adds.rs"]
     mod what_an_update_adds;
+    #[path = "what_goes_with_an_annotation.rs"]
+    mod what_goes_with_an_annotation;
     #[path = "what_people_do_to_a_signed_file.rs"]
     mod what_people_do_to_a_signed_file;
     #[path = "what_reads_otherwise.rs"]

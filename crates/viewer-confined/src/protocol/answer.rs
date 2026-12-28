@@ -367,7 +367,7 @@ pub(crate) fn encode_answer_after(
             writer.u8(k::REPORTS).usize(pages.len());
             for page in pages {
                 writer.usize(page.page).usize(page.notes.len());
-                for note in page.notes {
+                for note in page.notes.iter() {
                     writer.str(note);
                 }
             }
@@ -413,7 +413,7 @@ pub(crate) fn encode_answer_after(
         }
         Answer::RevocationLocations(wanted) => {
             writer.u8(k::REVOCATION_LOCATIONS).usize(wanted.len());
-            for certificate in *wanted {
+            for certificate in wanted.iter() {
                 writer
                     .usize(certificate.position)
                     .bytes(&certificate.serial_number)
@@ -425,7 +425,7 @@ pub(crate) fn encode_answer_after(
         Answer::Text(pages) => {
             writer.u8(k::TEXT).usize(pages.len());
             for page in pages {
-                writer.usize(page.page).str(page.text);
+                writer.usize(page.page).str(&page.text);
             }
         }
         Answer::Accessibility(pages) => {

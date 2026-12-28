@@ -1093,6 +1093,42 @@ fn a_row_answered_stop_keeps_its_refusal() {
     assert!(output.is_none());
 }
 
+/// The range defines codes 0x20 to 0xDE (ISO 32000-2 §9.10.3), and nothing in the file says what 0xE8
+/// is: this reader shows it by a name it assumes. The font drawn again reads as unknown there. The count
+/// of its map is no word of the file about that code, and no reason to leave the font as it was, nor
+/// where the count is kept past it for 0xEC, which no name answers for.
+#[test]
+fn a_count_that_reaches_a_code_the_file_says_nothing_of_leaves_the_font_to_be_redrawn() {
+    let target = Target::Four(Flavour::Plain);
+    let subset = Subset {
+        flags: 32,
+        encoding: "",
+        carries_map: true,
+        mapped: "1 beginbfrange\n<20> <FF> <0041>\nendbfrange\n",
+    };
+    for (codes, read) in [
+        (&[0xE8_u32][..], &[None][..]),
+        (&[0xE8, 0xEC], &[Some('\u{FFFD}'), Some('\u{10D}')]),
+    ] {
+        let shown: Vec<u8> = codes.iter().map(|code| code.to_be_bytes()[3]).collect();
+        let source = replacing(
+            &a_nameless_subset_showing(target, &subset, &shown),
+            &[0x5F, 0x0F, 0x3C, 0xF5],
+            &[0; 4],
+        );
+        let (report, output) = convert(&source, target, redrawing());
+        let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+        assert_eq!(report.conversion.redrawn.fonts.len(), 1);
+        let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        let map = pdf_font::to_unicode(&held, &font_resource(&held));
+        let archive: Vec<Option<char>> = codes
+            .iter()
+            .map(|code| map.char_for(*code).or_else(|| map.carried_char(*code)))
+            .collect();
+        assert_eq!(archive, read);
+    }
+}
+
 /// What the simple `TrueType` fixture's descriptor and dictionary state, and what its program is.
 pub(super) struct Subset<'a> {
     /// The descriptor's `/Flags`.
@@ -1139,6 +1175,7 @@ pub(super) fn a_nameless_subset_showing(
             &shown,
             &format!("/FirstChar 0 /LastChar 255 /Widths [{widths}]"),
         ),
+        Vec::new(),
     )
 }
 
@@ -1157,6 +1194,17 @@ pub(super) fn a_whole_subset_numbered_from_0x21(
     subset: &Subset<'_>,
     platform: u16,
     named: Option<[&str; 2]>,
+) -> Vec<u8> {
+    a_whole_subset_and_objects(target, subset, platform, named, Vec::new())
+}
+
+/// [`a_whole_subset_numbered_from_0x21`] with the objects `further` in the file, from object 11 on.
+pub(super) fn a_whole_subset_and_objects(
+    target: Target,
+    subset: &Subset<'_>,
+    platform: u16,
+    named: Option<[&str; 2]>,
+    further: Vec<Vec<u8>>,
 ) -> Vec<u8> {
     let mut cmap = Vec::new();
     // The header and one record: the platform, encoding 0, at offset 12.
@@ -1207,16 +1255,18 @@ pub(super) fn a_whole_subset_numbered_from_0x21(
         subset,
         &[(*b"cmap", cmap), (*b"post", post)],
         ("2122", "/FirstChar 33 /LastChar 34 /Widths [667 667]"),
+        further,
     )
 }
 
 /// A page showing the hexadecimal `shown` in a simple `TrueType` font of the entries `measured` over
-/// Liberation Sans with `tables` in the place of its own.
+/// Liberation Sans with `tables` in the place of its own, and the objects `further` from object 11 on.
 fn the_simple_font_over(
     target: Target,
     subset: &Subset<'_>,
     tables: &[([u8; 4], Vec<u8>)],
     (shown, measured): (&str, &str),
+    further: Vec<Vec<u8>>,
 ) -> Vec<u8> {
     let program = pdf_font::embedding::with_tables(LIBERATION_SANS, tables)
         .expect("Liberation Sans is an sfnt");
@@ -1259,7 +1309,10 @@ fn the_simple_font_over(
             ),
             stream(&format!("/Length {}", map.len()), map.as_bytes()),
             b"<< /Type /StructTreeRoot >>".to_vec(),
-        ],
+        ]
+        .into_iter()
+        .chain(further)
+        .collect(),
         catalog: if target == Target::Two(Level::A) {
             "/MarkInfo << /Marked true >> /StructTreeRoot 10 0 R /Lang (en-GB)".to_owned()
         } else {
@@ -1361,6 +1414,34 @@ fn a_character_the_producer_named_is_carried_where_the_encoding_selected_no_glyp
     assert_eq!(holds(&output, u).verdict(), Verdict::Conforms);
     assert_eq!(stated_by_the_archive(&output), [Some('A'), Some('B')]);
     the_same_page(&source, &output);
+}
+
+/// So is a character of the font's own `/ToUnicode` that only a map past the depth this reader follows
+/// states: ISO 32000-2 §9.10.3 bounds no chain of maps based on one another.
+#[test]
+fn a_character_named_past_the_depth_of_the_chain_is_carried() {
+    let subset = Subset {
+        flags: 4,
+        encoding: "/ToUnicode 11 0 R",
+        carries_map: false,
+        mapped: "",
+    };
+    let mut maps = vec!["<30> <0030>"; 7];
+    maps.push("<21> <0042>\n<22> <0043>");
+    for target in [TWO_B, Target::Two(Level::U), FOUR] {
+        let chain = super::to_unicode_chain("<00> <FF>", &maps, 11);
+        let source = a_whole_subset_and_objects(target, &subset, 3, None, chain);
+        let source = replacing(&source, &[0x5F, 0x0F, 0x3C, 0xF5], &[0; 4]);
+        let (report, output) = convert(&source, target, redrawing());
+        let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        assert_eq!(
+            stated_by_the_archive(&output),
+            [Some('B'), Some('C')],
+            "{target}"
+        );
+        the_same_marks(&source, &output);
+    }
 }
 
 /// ISO 19005-2 section 6.2.11.7.2 and ISO 19005-4 section 6.2.10.7 admit no U+0000, U+FEFF or U+FFFE

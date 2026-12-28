@@ -86,9 +86,9 @@ fn read(path: &str) -> Read {
     settle(&mut viewer, events);
     let text = match viewer.query(Query::Text) {
         Answer::Text(pages) => pages
-            .iter()
+            .into_iter()
             .filter(|page| page.page == 0)
-            .map(|page| page.text.to_owned())
+            .map(|page| page.text)
             .collect(),
         _ => String::new(),
     };

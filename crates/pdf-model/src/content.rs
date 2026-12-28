@@ -56,6 +56,7 @@ mod ext_gstate;
 mod font;
 pub mod grammar;
 mod guidelines;
+mod icc_spaces;
 mod image;
 pub mod ledger;
 mod list_budget;
@@ -1408,8 +1409,11 @@ fn separate(
         return Err(NotSeparated::Nothing);
     }
     let named = crate::colourants::spot_colourants(document, page);
-    // Asked only where the simulation is, above.
-    let (intent, grey) = colour::output_intent_reading(document, Some(&page.dict), true, None);
+    // Asked only where the simulation is, above. What there is to say of the intent, the page's own
+    // interpretation says.
+    let unheard = &mut Vec::new();
+    let (intent, grey) =
+        colour::output_intent_reading(document, Some(&page.dict), true, None, unheard);
     let named = named.readable(
         document,
         &page.resources,
@@ -1740,11 +1744,13 @@ impl<'a> Interpreter<'a> {
             PagePress::Beyond(beyond) => Some(beyond),
             PagePress::Device | PagePress::In(_) => None,
         };
+        let mut of_the_intent = Vec::new();
         let (output_intent, grey) = colour::output_intent_reading(
             document,
             Some(&page.dict),
             state.separation_simulation(),
             Some(across),
+            &mut of_the_intent,
         );
         // §6.3.2.2's "unless otherwise instructed" is a host's control standing on the screen in
         // a widget's place; a sheet of paper or an exported file holds no control, so a page made
@@ -1827,7 +1833,7 @@ impl<'a> Interpreter<'a> {
             page_resources: Arc::clone(&page.resources),
             shadings: crate::shading::Cache::default(),
             resource_tables: std::cell::RefCell::default(),
-            icc_spaces: BTreeMap::new(),
+            icc_spaces: icc_spaces::IccSpaces::default(),
             named_spaces: named_spaces::NamedSpaces::default(),
             image_masks: crate::image::MaskCache::default(),
             image_rasters: crate::image::RasterCache::default(),
@@ -1844,6 +1850,7 @@ impl<'a> Interpreter<'a> {
             met_objects: skipped::MetObjects::default(),
             stream_structures: BTreeMap::new(),
             output_intent,
+            of_the_intent,
             grey,
             cmyk_group: page_cmyk_group(document, page),
             optional_content: state.optional_content().cloned(),
@@ -1925,6 +1932,7 @@ impl<'a> Interpreter<'a> {
             enclosing: _,
             tagged: _,
             output_intent: _,
+            of_the_intent: _,
             grey: _,
             cmyk_group: _,
             optional_content: _,
@@ -2593,6 +2601,7 @@ fn complete(
     interpreter.draw_guidelines(page, base);
     // Asked once the page is complete, because the condition is about the whole of it: an
     // annotation composites into the page group exactly as the content stream's marks do.
+    interpreter.hear_page_blending_space(page);
     interpreter.note_page_blending_space();
 
     report_glyph_coverage(&mut interpreter);
@@ -3434,7 +3443,7 @@ struct Interpreter<'a> {
     /// Keyed by [`Interpreter::cmyk_group`]'s profile as well, for the one case the stream does
     /// not decide: a profile that does not parse is its `/Alternate`, which §11.7.2 can redefine
     /// (`Interpreter::cmyk_group_identity`).
-    icc_spaces: BTreeMap<(ObjectId, Option<u128>), ColourSpace>,
+    icc_spaces: icc_spaces::IccSpaces,
     /// Every other space a `cs` or `CS` names, by the resource dictionary it was named in; the
     /// module says what the key is and what it buys (ADR 10123).
     named_spaces: named_spaces::NamedSpaces,
@@ -3482,6 +3491,10 @@ struct Interpreter<'a> {
     /// can say how its device colours are calibrated, so it is what a device space means
     /// when nothing nearer to hand says otherwise.
     output_intent: Option<ColourSpace>,
+    /// What reading [`Self::output_intent`]'s profile, or one passed over for it, had to say: said
+    /// where a colour it decides is painted ([`Self::hear_the_intent`], ADR 10523). Empty for every
+    /// sound document.
+    of_the_intent: Vec<crate::output_intent::News>,
     /// What `DeviceGray` means beside [`Self::output_intent`]: the press's black ink alone where
     /// the intent is a CMYK profile (§10.3.2 and §14.11.5, ADR 2765), the assumed press's black
     /// ink alone on §10.8.3's simulated press of a page with no such intent (ADR 3655), and this

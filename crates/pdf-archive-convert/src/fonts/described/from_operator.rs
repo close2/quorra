@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pdf_archive::survey::SelectedFont;
-use pdf_font::LoadedFont;
 use pdf_font::substitute::{Family, Format};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Name, Object};
@@ -54,7 +53,7 @@ pub(in crate::fonts) fn described_from_operator(
     let requested = base_font(document, &used.dict);
     let stated_subtype = name_of(document, &used.dict, "Subtype").unwrap_or_default();
     let layout = layout_of(document, used, &stated_subtype, &requested)?;
-    let source = LoadedFont::load(document, &used.dict, &used.name)
+    let source = super::super::loaded_over(document, used, program)
         .map_err(|error| Because::not_built_yet_from(super::super::FONT_NOT_READ, error))?;
     let supplied =
         pdf_font::standard::supplied_face(document, &used.dict, &used.name, Arc::clone(program))

@@ -188,7 +188,7 @@ impl Vfs {
                     .ok_or_else(missing);
             }
             Generator::PageText => current.ask(&Query::PageText { page: page()? })?,
-            Generator::DocumentText => return self.document_text(current),
+            Generator::DocumentText => return self.document_text(current, canonical),
             Generator::ExtractedAttachment => {
                 let name = captures.name.clone().ok_or_else(missing)?;
                 let ordinal = attachments(current)?
@@ -233,7 +233,12 @@ impl Vfs {
     ///
     /// Each page goes through the per-page cache on the way, so a caller that greps
     /// `document.txt` and then reads a page pays for that page once.
-    fn document_text(&self, current: &Current) -> Result<Vec<u8>, VfsError> {
+    ///
+    /// Each page's answer is bounded by its frame and the number of pages by the worker's word, so
+    /// the whole has the ceiling the mount's budget gives one stream of a document, past which it
+    /// is refused by name rather than cut (ADR 10414); a page's own text is still read by itself.
+    fn document_text(&self, current: &Current, canonical: &str) -> Result<Vec<u8>, VfsError> {
+        let ceiling = self.config.budget.limits.max_stream_len;
         let width = width(current);
         let mut out: Vec<u8> = Vec::new();
         for page in 1..=current.pages {
@@ -246,6 +251,14 @@ impl Vfs {
                 };
                 self.cache.put(current.generation, &path, bytes)
             };
+            // The page's text and the separator before it.
+            let more = bytes.len().saturating_add(usize::from(page > 1));
+            if out.len().saturating_add(more) > ceiling {
+                return Err(VfsError::TooLong {
+                    path: canonical.to_owned(),
+                    ceiling,
+                });
+            }
             if page > 1 {
                 out.push(0x0c);
             }

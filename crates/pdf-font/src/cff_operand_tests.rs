@@ -520,3 +520,63 @@ fn a_real_holding_a_reserved_nibble_ends_where_the_reader_ends_it() {
     assert_eq!(operand_count(&[0x1e, 0xb1, 0x00, 0x15, 0x8b]), 2);
     assert_eq!(operand_count(&[0x1e, 0xb1, 0x00, 0x05, 0x8b]), 1);
 }
+
+/// A CFF of `.notdef` and one glyph drawing a line, whose Top DICT states `entry` before its
+/// `CharStrings`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a fixture builder over a font of two glyphs: every quantity is a few dozen"
+)]
+fn stating(entry: &[u8]) -> Vec<u8> {
+    let names = index(&[b"F"]);
+    let empty = index(&[]);
+    // `0 hmoveto 100 hlineto endchar`.
+    let charstrings = index(&[&[14], &[139, 22, 239, 6, 14]]);
+    // The Top DICT INDEX is a count, an offset size and two one-byte offsets before its one DICT.
+    let top_len = entry.len() + 6;
+    let at = 4 + names.len() + 5 + top_len + 2 * empty.len();
+    let mut top = entry.to_vec();
+    top.extend(int5(i64::try_from(at).expect("small")));
+    top.push(17);
+    let program = [
+        &[1, 0, 4, 4],
+        names.as_slice(),
+        &index(&[&top]),
+        &empty,
+        &empty,
+        &charstrings,
+    ]
+    .concat();
+    assert_eq!(program.len(), at + charstrings.len());
+    program
+}
+
+/// Adobe Technical Note #5176, Table 9: `CharstringType` (12 6) is 2 where the Top DICT is silent,
+/// and the outline reader here interprets Type 2 charstrings alone. A program that states another
+/// type is refused by that entry, bare or in an OpenType `CFF ` table, rather than drawn as
+/// though it had stated 2 (ADR 10425).
+#[test]
+fn a_program_of_another_charstring_type_is_refused_by_name() {
+    let mut pen = skrifa::outline::pen::NullPen;
+    // `2 CharstringType`, and none at all.
+    for program in [stating(&[141, 12, 6]), stating(&[])] {
+        assert!(super::CodeToGlyph::read(&program).is_ok());
+        assert!(super::Drawer::open(&program).is_ok());
+        assert_eq!(
+            super::draw_opentype(&program, Some(1000), 1, &mut pen),
+            Ok(true)
+        );
+    }
+    // `1 CharstringType`.
+    let program = stating(&[140, 12, 6]);
+    let refusal = CffError::CharstringType { stated: 1 };
+    assert_eq!(
+        super::CodeToGlyph::read(&program).err(),
+        Some(refusal.clone())
+    );
+    assert_eq!(super::Drawer::open(&program).err(), Some(refusal.clone()));
+    assert_eq!(
+        super::draw_opentype(&program, Some(1000), 1, &mut pen),
+        Err(refusal)
+    );
+}

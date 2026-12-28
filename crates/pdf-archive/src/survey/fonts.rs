@@ -178,7 +178,7 @@ impl Walk<'_> {
         operands: &Operands<'_>,
     ) -> Option<(Dictionary, Option<ObjectId>)> {
         let entry = self.look_up("Font", name, context, context.what)?;
-        let id = entry.as_reference();
+        let id = crate::named(self.document, &entry);
         // **A font the construction writes itself is not one the document holds** (ADR 6686): a
         // `/DA` font no `/DR` defines, or a face of the converting machine's, is written as a
         // direct dictionary inside the stream the conversion inserts, where no rewrite of the
@@ -355,7 +355,7 @@ impl Walk<'_> {
             return;
         };
         for (_, procedure) in procedures.iter() {
-            let id = procedure.as_reference();
+            let id = crate::named(self.document, procedure);
             let Object::Stream(stream) = self.document.resolve(procedure) else {
                 continue;
             };
@@ -407,7 +407,9 @@ fn type3_codes(document: &pdf_syntax::Document, font: &Dictionary) -> Vec<Glyph>
                 if let Some(slot) = next.and_then(|code| codes.get_mut(code)) {
                     *slot = match procedures.and_then(|table| table.get_by_name(&name)) {
                         None => Glyph::Absent,
-                        Some(Object::Reference(procedure)) => Glyph::Procedure(*procedure),
+                        Some(Object::Reference(procedure)) => {
+                            Glyph::Procedure(document.place_of(*procedure).0)
+                        }
                         Some(_) => Glyph::Unknown,
                     };
                 }

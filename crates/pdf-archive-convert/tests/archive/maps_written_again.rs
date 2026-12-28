@@ -214,6 +214,45 @@ fn a_damaged_map_written_as_read_counts_on() {
     }
 }
 
+/// ISO 32000-2 §9.10.3 bounds no chain of maps based on one another, and this reader follows one to a
+/// depth of its own. What a map past that depth says of a code is the producer's statement of its
+/// character, so a map written again for another code of the font, one with a placeholder, says it too and
+/// does not say that it is unknown.
+#[test]
+fn a_character_named_past_the_depth_of_the_chain_is_written() {
+    let nameless = nameless_program();
+    let first = chars("<0041> <0041>\n<0006> <0000>");
+    let last = chars("<0005> <0042>");
+    let bases: Vec<String> = (12..19)
+        .map(|next| format!("/UseCMap {next} 0 R"))
+        .collect();
+    let mut maps: Vec<(&str, &str)> = bases
+        .iter()
+        .map(|base| (base.as_str(), first.as_str()))
+        .collect();
+    maps.push(("", &last));
+    let source = a_font_mapped(
+        &[0x41, 0x05, 0x06],
+        &[],
+        &nameless,
+        &maps,
+        Conforming::part_two(),
+    );
+    assert!(!text(&source).contains('B'), "the reader stops before it");
+    let target = Target::Two(Level::U);
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::UnknownCharacter);
+    let (report, output) = convert(&source, target, authorised);
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(text(&output), "AB\u{FFFD}", "{}", derived_cmap(&output));
+    assert_eq!(drawn(&source), drawn(&output));
+    let [font] = conversion(&report).unknown_characters.as_slice() else {
+        panic!("one font: {}", conversion(&report).render());
+    };
+    assert_eq!((font.unknown, font.codes), (1, 3));
+}
+
 /// Where one of the codes left without a character by the producer's map is named by the program, the
 /// map is written from every source, and what no source names counts on in it as well.
 #[test]

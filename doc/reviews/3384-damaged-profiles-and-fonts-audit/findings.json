@@ -1,0 +1,110 @@
+[
+  {
+    "id": "3384-C01",
+    "kind": "record",
+    "severity": "medium",
+    "principle": "5",
+    "summary": "The ledger row of §8.6.5.5 names a test that does not exist: `damaged_colour_spaces.rs::a_profile_of_another_count_than_n_is_replaced_and_said`. The test is `a_profile_of_another_count_than_n_is_used_and_said`. The conformance check is red on it.",
+    "code": "doc/conformance/ledger.toml:1615; crates/pdf-model/tests/damaged_colour_spaces.rs:273",
+    "source": "Every test name the commit adds to the ledger was looked up in the source by a script; this is the only one missing. The check itself was not run.",
+    "failing_test": "The conformance checker's own look-up of named tests, which this row fails.",
+    "change": "Write the test's real name.",
+    "fix_group": "G1-record (doc/conformance/ledger.toml, one new ADR beside 10420 and 10422)"
+  },
+  {
+    "id": "3384-C02",
+    "kind": "performance",
+    "severity": "medium",
+    "principle": "2",
+    "summary": "A named space read with a repair is never remembered, so every `cs` that names it reads it again. `named_spaces.keep` asks that `refusals` be empty, and that list now holds repairs as well as refusals. A short `Indexed` table, a `CalRGB` with a wrong white point or a `hival` past 255 was kept before this commit. Now its table and tint transform are read, and the document's repair log is locked, at each operator. That is the cost ADR 10123 removed.",
+    "code": "crates/pdf-model/src/content/colour.rs:576 (561 to 584)",
+    "source": "Read. Not measured, nothing built. The number of operators that name one space on a real page is ADR 10123's; its cost here was not measured.",
+    "failing_test": "A page whose resources hold `/Cs1 [/Indexed /DeviceRGB 1 <FF0000>]` and whose content is `/Cs1 cs 0 sc 0 0 1 1 re f` twice: the second `cs` is answered by `named_spaces`. The page's report names the short table once.",
+    "change": "Ask `!refusals.iter().any(Told::is_refusal)` in place of `refusals.is_empty()`. The page has been told by then, and the report is a set.",
+    "fix_group": "G2-page (crates/pdf-model/src/content/colour.rs, crates/pdf-model/src/output_intent.rs, crates/pdf-model/src/image/jpx.rs, crates/viewer-core/src/report.rs, crates/pdf-model/tests/damaged_colour_spaces.rs)"
+  },
+  {
+    "id": "3384-C03",
+    "kind": "performance",
+    "severity": "medium",
+    "principle": "2",
+    "summary": "Past 64 MiB, the document's table of profiles keeps the first ones for ever and never a later one. The commit now charges a profile for its tables too, so far fewer fit. By the sizes in its own header, a file with a copy of `GRACoL2006_Coated1v2.icc` (2.7 MB, held at about 13.6 MB) on each page fills the table at the fourth copy, where 24 fitted before. From the fifth on, every image that names its profile through an array of its own inflates and reads it again, which is the fault ADR 6245 mended. ADR 10420 says the document's decoding budget bounds this; that budget counts refused decodes only, so it does not.",
+    "code": "crates/pdf-colour/src/colour/profiles.rs:82-94; crates/pdf-model/src/content/icc_spaces.rs:37 (the same shape, for one page); doc/adr/10420 'What it costs'",
+    "source": "Read; the two counts are arithmetic over the shipped profile's tag table with `owned_bytes`' rules, not a measurement.",
+    "failing_test": "Six profile streams, each held at more than 11 MiB, each named by two arrays: the sixth's second array is answered without a decode.",
+    "change": "Put out the profile used longest ago when a new one does not fit, as `named_spaces` and the document memo do. A new ADR corrects 10420's sentence.",
+    "fix_group": "G3-colour-crate (crates/pdf-colour/src/colour/profiles.rs, crates/pdf-colour/src/colour/separation.rs)"
+  },
+  {
+    "id": "3384-C04",
+    "kind": "correctness",
+    "severity": "medium",
+    "principle": "1",
+    "summary": "A damaged profile in an output intent, or inside a JPEG 2000 image, is now refused without a word. Both call `Profile::parse` and pass on in silence. An RGB intent without `rTRC` characterised `DeviceRGB` before this commit; now the page is drawn as though the file stated no intent, and calls itself complete. ADR 10418 decides that a damaged colour space's replacement is said on the page, and does not list these two among its costs.",
+    "code": "crates/pdf-model/src/output_intent.rs:223-240; crates/pdf-model/src/image/jpx.rs:1296-1303",
+    "source": "Read. Not measured, nothing built.",
+    "failing_test": "A page with `1 0 0 rg` and a PDF/A output intent whose three-component matrix profile lacks `rTRC`: the interpretation's repairs name the profile. The same profile in a JP2 `colr` box: the same.",
+    "change": "Record the class the `ICCBased` reader records, at the intent's profile stream and at the image, and hand it to the page.",
+    "fix_group": "G2-page (crates/pdf-model/src/content/colour.rs, crates/pdf-model/src/output_intent.rs, crates/pdf-model/src/image/jpx.rs, crates/viewer-core/src/report.rs, crates/pdf-model/tests/damaged_colour_spaces.rs)"
+  },
+  {
+    "id": "3384-C05",
+    "kind": "correctness",
+    "severity": "medium",
+    "principle": "5",
+    "summary": "A `DeviceN` space whose tint transform does not fit its alternate is now refused, and its full ink is then white. With one colourant, `1 scn` reads as `DeviceGray` 1.0 and the text vanishes. With three, `1 1 1 scn` is taken for `DeviceRGB` white. Before this commit such a file drew a colour. ADR 10422 mends this for `Separation` and says the clause has no answer for `DeviceN`. §8.6.6.5 has one for the direction: \"Tints shall always be treated as subtractive colours\". For one colourant the grey is the same as a `Separation`'s. 3376-N01 has the older refusals; this commit sends new files there.",
+    "code": "crates/pdf-colour/src/colour/separation.rs:251-271 (`standing_in_for`); crates/pdf-model/src/content/colour.rs:594",
+    "source": "Read. Not measured, nothing built. The clause is §8.6.6.5, `doc/md/` line 5386.",
+    "failing_test": "`[/DeviceN [/Spot] /DeviceRGB <</FunctionType 2 /Domain [0 1] /C0 [1 1] /C1 [0 0] /N 1>>]`, `1 scn`, a filled square: it is black, and 0 is white. With three colourants, `1 1 1 scn` is dark and the report gives no `ColourOperands` entry.",
+    "change": "Let `standing_in_for` answer for `DeviceN` too, with as many inputs as it has names. One colourant is `1 - tint`. For several, any rule by which more ink is darker (the greatest tint, for one) is a choice to be written down as one. An `NChannel` space's additive process colours are the clause's exception. The test belongs beside the code in `separation.rs`, since G2 holds the integration test file.",
+    "fix_group": "G3-colour-crate (crates/pdf-colour/src/colour/profiles.rs, crates/pdf-colour/src/colour/separation.rs)"
+  },
+  {
+    "id": "3384-C06",
+    "kind": "wording",
+    "severity": "low",
+    "principle": "4",
+    "summary": "The report says \"a grey was drawn in its place\" where nothing was drawn. Only `cs` and `CS` put a grey in. An image or a shading in a refused space is left out. The commit sends every image whose tint transform does not fit there; such images were drawn before. ADR 10422 says its grey \"holds for every refusal of a `Separation`\", which is true of the operators alone.",
+    "code": "crates/viewer-core/src/report.rs:42 and :23; crates/pdf-model/src/image/space.rs:371; crates/pdf-model/src/content/colour.rs:613 (`note_refused_space`)",
+    "source": "Read. Not measured, nothing built. The image is also reported as not drawn, so the page contradicts itself rather than hiding the loss.",
+    "failing_test": "An image XObject in `[/Separation /Spot /DeviceRGB <two outputs>]`: the page's report does not say that a grey was drawn.",
+    "change": "Say what was done where it was done: `note_refused_space` is the call of the images and shadings, so its notes carry that the mark was left out.",
+    "fix_group": "G2-page (crates/pdf-model/src/content/colour.rs, crates/pdf-model/src/output_intent.rs, crates/pdf-model/src/image/jpx.rs, crates/viewer-core/src/report.rs, crates/pdf-model/tests/damaged_colour_spaces.rs)"
+  },
+  {
+    "id": "3384-C07",
+    "kind": "correctness",
+    "severity": "low",
+    "principle": "4",
+    "summary": "Whether a damaged profile is said depends on who read it first. A transparency group's `/CS` is read by `blending_space_of`, which hears no repairs and then remembers the space. A later `cs` of the same stream is answered from memory, and the page says nothing even on its first view. 3376-N04 is the same silence on a page turned back to; this is one page alone.",
+    "code": "crates/pdf-model/src/content/colour.rs:274-291 and :310",
+    "source": "Read. Not measured, nothing built.",
+    "failing_test": "A page whose `/Group` `/CS` and whose `/Cs1` are the same array over a profile with an unfitting perceptual table: the page's repairs name it.",
+    "change": "Read the space with a list of refusals in `blending_space_of` and note it there; or keep what was told beside the remembered space, which answers 3376-N04 too.",
+    "fix_group": "G2-page (crates/pdf-model/src/content/colour.rs, crates/pdf-model/src/output_intent.rs, crates/pdf-model/src/image/jpx.rs, crates/viewer-core/src/report.rs, crates/pdf-model/tests/damaged_colour_spaces.rs)"
+  },
+  {
+    "id": "3384-C08",
+    "kind": "correctness",
+    "severity": "low",
+    "principle": "1",
+    "summary": "The converter refuses a file it converted before: one whose output intent names a grey or CMYK profile of a class PDF/A does not admit (`scnr`, `spac`) that is also damaged, such as a grey one without `kTRC`. The profile no longer parses, and `/N` is not 3, so the file is refused as `DESTINATION_NOT_RGB`. Before, it was replaced at the loss `destination-profile-replaced`. This reader now draws nothing through the profile, so the replacement costs less than it did. An intent of any family licenses `DeviceGray`, as the function's own comment says.",
+    "code": "crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs:467-481",
+    "source": "Read. Not measured, nothing built. Narrow: it needs the class row to fail as well. A `prtr` or `mntr` profile without its curve fails the tag row alone and was refused before too.",
+    "failing_test": "A document with a `scnr` `GRAY` destination, `/N 1`, no `kTRC`, and `--authorise destination-profile-replaced`: it converts, and its intent names the shipped sRGB profile.",
+    "change": "Where the profile does not parse, take the family from its header's colour space field, or from `/N`, and replace it by the profile of that family.",
+    "fix_group": "G4-converter (crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs, crates/pdf-archive-convert/src/rejected_destination.rs)"
+  },
+  {
+    "id": "3384-C09",
+    "kind": "tests",
+    "severity": "low",
+    "principle": "1",
+    "summary": "Parts of the commit have no test that fails without them. The `DeviceN` test reads the report and not the colour. Nothing tests the converter against the stricter reader, the remembering of a repaired space, an image in a refused `Separation`, or an intent's profile. The two tests of 2194-T05 pass with the fix out, as the draft says.",
+    "code": "crates/pdf-model/tests/damaged_colour_spaces.rs; crates/pdf-archive-convert/tests (nothing added)",
+    "source": "Read. Not measured, nothing built.",
+    "failing_test": "The tests of C02 and C04 to C08 are the ones missing.",
+    "change": "Written with their findings; no work of its own.",
+    "fix_group": "G2-page (crates/pdf-model/src/content/colour.rs, crates/pdf-model/src/output_intent.rs, crates/pdf-model/src/image/jpx.rs, crates/viewer-core/src/report.rs, crates/pdf-model/tests/damaged_colour_spaces.rs)"
+  }
+]

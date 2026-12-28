@@ -105,12 +105,16 @@ fn without_the_machines(
             Ok(()) => return Ok(()),
             Err(refusal) => refusal,
         }
-    } else if super::rekeyed::is_adobe_identity(document, descendant) {
-        Because::NotBuiltYet(super::COMPOSITE_NOT_SUBSTITUTED)
     } else {
-        return Err(Because::NotBuiltYet(super::COMPOSITE_NOT_SUBSTITUTED));
+        Because::NotBuiltYet(super::COMPOSITE_NOT_SUBSTITUTED)
     };
-    super::photographed::defer(document, used, refusal, false, substitutes);
+    super::photographed::defer(
+        document,
+        super::of_the_file(used),
+        refusal,
+        false,
+        substitutes,
+    );
     Ok(())
 }
 

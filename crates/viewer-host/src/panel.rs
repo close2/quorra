@@ -44,7 +44,9 @@ use pdf_model::viewer_preferences::PageMode;
 use pdf_model::xmp::{Xmp, XmpError};
 use pdf_render::Image;
 use pdf_syntax::{Object, ObjectId};
-use viewer_core::{Answer, Layer, Query, Viewer};
+use viewer_core::{Answer, Layer, Query};
+
+use crate::answering::Answering;
 
 /// Whether two lists of rows are the same list with its switches at other states, so that a window
 /// can move the switches it shows and leave the list where the person scrolled and opened it
@@ -392,7 +394,7 @@ impl PanelRow {
 /// window asks its own `Viewer` and the confined one asks what its courier heard, and a sentence a
 /// panel says where the document states nothing is the same sentence either side of the pipe.
 #[must_use]
-pub fn rows(tab: Tab, answering: &dyn crate::answering::Answering) -> Option<Vec<PanelRow>> {
+pub fn rows(tab: Tab, answering: &dyn Answering) -> Option<Vec<PanelRow>> {
     Some(match tab {
         Tab::Contents => match answering.query(Query::Outline) {
             Answer::Outline(outline) if !outline.items.is_empty() => outline_rows(&outline),
@@ -1229,7 +1231,7 @@ pub fn whole_window(collection: &Collection) -> bool {
 /// holds the pictures of the rows it is showing, in its own toolkit's type, and [`Miniatures`] is
 /// the policy for how many.
 #[must_use]
-pub fn attachment_preview(viewer: &Viewer, name: &str) -> Option<Image> {
+pub fn attachment_preview(viewer: &dyn Answering, name: &str) -> Option<Image> {
     match viewer.query(Query::AttachmentPreview(name)) {
         Answer::Thumbnail(thumbnail) => Some(thumbnail.image),
         _ => None,
@@ -1861,7 +1863,7 @@ pub struct PageEntry {
 /// over what the worker answered about the page and the in-process window's is this function over
 /// its own viewer (ADR 5294).
 #[must_use]
-pub fn page_entry(viewer: &dyn crate::answering::Answering, index: usize) -> PageEntry {
+pub fn page_entry(viewer: &dyn Answering, index: usize) -> PageEntry {
     PageEntry {
         label: match viewer.query(Query::PageLabel(index)) {
             Answer::Label(label) => label,

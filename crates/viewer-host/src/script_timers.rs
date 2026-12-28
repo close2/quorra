@@ -29,7 +29,9 @@
 use std::time::{Duration, Instant};
 
 use pdf_model::view::Sound;
-use viewer_core::{Answer, Query, Viewer};
+use viewer_core::{Answer, Query};
+
+use crate::answering::{Answering, NotYet};
 
 /// When a window last told the core that time passed, for its script timers alone.
 #[derive(Debug, Clone, Copy, Default)]
@@ -43,11 +45,17 @@ impl Ticker {
     /// no open document holds a timer, which is a window that arms nothing.
     ///
     /// Starts counting the first time a timer is held, so the time a timer waits is measured from
-    /// the command that set it.
-    pub fn wake(&mut self, viewer: &Viewer, now: Instant) -> Option<Duration> {
-        let Answer::TimerDue(Some(due)) = viewer.query(Query::TimerDue) else {
-            self.since = None;
-            return None;
+    /// the command that set it. **Where the viewer has not answered yet** the window arms nothing and
+    /// the count goes on: the answer's arrival is the next asking, and what passed meanwhile is the
+    /// timer's (ADR 10459).
+    pub fn wake(&mut self, viewer: &dyn Answering, now: Instant) -> Option<Duration> {
+        let due = match viewer.ask(Query::TimerDue) {
+            Ok(Answer::TimerDue(Some(due))) => due,
+            Ok(_) => {
+                self.since = None;
+                return None;
+            }
+            Err(NotYet) => return None,
         };
         let since = *self.since.get_or_insert(now);
         let passed = now.saturating_duration_since(since);

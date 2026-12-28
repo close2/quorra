@@ -16,7 +16,7 @@ file's widths are restated into it so no glyph moves. Three dictionaries take it
 - a `Type1` dictionary that states a descriptor and no program: the face goes into that descriptor;
 - a `TrueType` one of the same kind, re-filed as `Type1`, because Table 124 admits a bare CFF program
   under no key of a `TrueType` dictionary and §9.6.3 lets the two hold the same entries (ADR 2938);
-- one of the standard fourteen stated by name alone: it is given a descriptor measured off the pack
+- a font that states no descriptor, the standard fourteen by name alone among them: it is given a descriptor measured off the pack
   face, and the widths Table 109 then requires — the ones the page is laid out by (ADR 2938).
 
 An `Adobe-Identity` composite font re-keyed from its `/ToUnicode` (ADR 2378) asks it last, after the
@@ -28,9 +28,9 @@ descriptor's `/FontName` (`XXXXXX+NotoSerif-Regular`), and held to the whole fac
 (ADR 2939). The composite route writes its own CID-keyed subset (ADR 2378).
 
 The face is the pack's and neither the producer's nor the one the window drew, which is the loss
-`machine-face` (ADR 2162): `at-least-a-scan` discards it, `as-shown` stops. Ahead of it, where the
-profile withholds that loss, comes the machine's own face the window drew the font from, where its
-licence permits (ADR 2773). The viewer does not read the pack.
+`machine-face` (ADR 2162): `at-least-a-scan` discards it, `as-shown` stops. Ahead of it, under every
+profile, comes the face the window drew the font from, where its licence permits (ADR 10018), and
+ahead of that one the operator named with `--font`. The viewer does not read the pack.
 
 An italic fixed-pitch request takes one of the two obliques the script makes: Noto Sans Mono is
 published in no italic, and an upright face is not the italic Table 121's `Italic` flag asks for, so
@@ -38,10 +38,9 @@ the upright instance is slanted by 12 degrees, the `ItalicAngle` of the standard
 obliques' metrics (`data/standard-fonts/afm/Courier-Oblique.afm`), and the report names it as a face
 this program slanted (ADR 3048).
 
-Not answered, each refused by its sentence as before: a sans-serif request
-(Liberation Sans already covers Latin, Greek and Cyrillic), a font outside the fourteen that states
-no descriptor (its layout is this viewer's or its own `/Widths`, ADRs 2898 and 3047), and a standard font the conversion
-itself defines for a name a content stream uses with no font resource (ADR 2522).
+Not answered: a sans-serif request, because Liberation Sans already covers Latin, Greek and Cyrillic.
+A font outside the fourteen that states no descriptor, and a standard font a content stream names and
+nothing defines, are answered as the others are (ADR 10389).
 
 ## Layout
 

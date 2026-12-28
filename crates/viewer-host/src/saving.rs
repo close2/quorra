@@ -365,11 +365,13 @@ pub fn extracted(
     name: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
+    // The document's own name for the file, escaped and bounded (ADR 10413).
+    let shown = crate::untrusted::said(name, crate::untrusted::SENTENCE_BYTES);
     crate::may_write_extracted(asked)
-        .map_err(|refusal| format!("the embedded file {name:?}: {refusal}"))?;
+        .map_err(|refusal| format!("the embedded file \"{shown}\": {refusal}"))?;
     let Some(directory) = directory else {
         return Err(format!(
-            "cannot write the embedded file {name:?}: the document is not in a known directory"
+            "cannot write the embedded file \"{shown}\": the document is not in a known directory"
         ));
     };
     let (target, cleaned) = extraction_target(directory, name)?;
@@ -379,7 +381,7 @@ pub fn extracted(
     if !cleaned.changes.is_empty() {
         let _ = write!(
             sentence,
-            " — the document named it {name:?}, and {}",
+            " — the document named it \"{shown}\", and {}",
             cleaned.changes.join(", ")
         );
     }

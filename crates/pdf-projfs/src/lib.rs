@@ -66,12 +66,13 @@ use std::sync::{Mutex, PoisonError};
 
 use pdf_vfs::generation::Generation;
 use pdf_vfs::layout::{Kind, Write};
-use pdf_vfs::{Committed, Errno, Handle, StagedId, Vfs, VfsError};
+use pdf_vfs::{Committed, Errno, Handle, StagedId, Vfs, VfsError, untrusted};
 use windows_projection::{
     Entry, Listing, Operation, Projection, ProjectionError, Provider, Refusal, Unwritten,
 };
 
-/// Where a refusal's sentence goes.
+/// Where a refusal's sentence goes. Every line it is handed is safe to print and at most
+/// [`untrusted::SENTENCE_BYTES`] long: the provider sees to both.
 pub type Sink = Box<dyn Fn(&str) + Send + Sync>;
 
 /// A document's tree, as a projection's provider.
@@ -109,7 +110,12 @@ impl Projected {
     pub fn new(vfs: Vfs, sink: Sink) -> Self {
         Self {
             vfs,
-            sink,
+            // Every line is escaped and bounded here, whatever it was made of — a caller's path, a
+            // document's name, a worker's sentence — so no caller of the sink has to remember to
+            // (ADR 10413).
+            sink: Box::new(move |line: &str| {
+                sink(&untrusted::said(line, untrusted::SENTENCE_BYTES));
+            }),
             told: Mutex::new(BTreeSet::new()),
             open: Mutex::new(HashMap::new()),
             created: Mutex::new(BTreeSet::new()),

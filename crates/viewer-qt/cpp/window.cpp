@@ -2819,6 +2819,26 @@ void MainWindow::runThePrintDialogue()
     const auto upCount =
         static_cast<std::uint8_t>(byPageSize ? 1 : perSheet->currentData().toInt());
     const auto resolution = static_cast<float>(printer.resolution());
+    // A job written to a file: no printer marks it, so no edge of it is out of reach.
+    const bool toAFile =
+        printer.outputFormat() == QPrinter::PdfFormat || !printer.outputFileName().isEmpty();
+    // What the printer cannot mark of the sheet it has in. Qt answers the upright paper's margins for a
+    // landscape sheet where it asks CUPS or macOS (`printableMargins` leaves its orientation unused in
+    // both), and the turned sheet's where it asks a Windows driver, whose device context is turned.
+    const auto sayWhatIsOutOfReach = [&] {
+        QPageLayout layout = printer.pageLayout();
+        layout.setUnits(QPageLayout::Point);
+        const QMarginsF hard = toAFile ? QMarginsF() : layout.minimumMargins();
+#ifdef Q_OS_WIN
+        const bool turned = false;
+#else
+        const bool turned = layout.orientation() == QPageLayout::Landscape;
+#endif
+        host_->print_margins(static_cast<float>(hard.top()), static_cast<float>(hard.bottom()),
+                             static_cast<float>(hard.left()), static_cast<float>(hard.right()),
+                             turned);
+    };
+    sayWhatIsOutOfReach();
     // The sheet ISO 32000-2 §12.5.6.22 places a watermark against, composed on the Rust side from
     // these same numbers so that the cells below and the media cannot disagree (ADR 1204).
     host_->print_paper(paperWidth, paperHeight, resolution, mode, upCount);
@@ -2832,8 +2852,6 @@ void MainWindow::runThePrintDialogue()
 
     // Which pages print is chosen here and by nobody after: a page set or a range left to the print
     // system is counted over the spool, whose order is this job's own (ADR 9864).
-    const bool toAFile =
-        printer.outputFormat() == QPrinter::PdfFormat || !printer.outputFileName().isEmpty();
     const PagesLeftToThePrintSystem left =
         toAFile ? pagesTheDialogueShows(dialog) : takePagesFromPrintSystem(printer);
     if (!left.taken || !left.legible) {
@@ -3006,6 +3024,8 @@ void MainWindow::runThePrintDialogue()
                                           own.landscape ? QPageLayout::Landscape
                                                         : QPageLayout::Portrait,
                                           QMarginsF()));
+        sayWhatIsOutOfReach();
+        host_->print_page_on_its_paper(page);
         return printer.pageLayout().fullRect(QPageLayout::Point);
     };
 

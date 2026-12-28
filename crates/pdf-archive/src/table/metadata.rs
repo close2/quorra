@@ -542,7 +542,7 @@ pub(crate) fn metadata_population<'o>(
 ) -> BTreeSet<ObjectId> {
     let mut named = BTreeSet::new();
     for (_, object) in objects.clone() {
-        metadata_entries(object, 0, &mut named);
+        metadata_entries(document, object, 0, &mut named);
     }
     objects
         .filter_map(|(id, object)| {
@@ -559,7 +559,12 @@ pub(crate) fn metadata_population<'o>(
 }
 
 /// Every object a `/Metadata` entry inside `value` names, references not followed.
-fn metadata_entries(value: &Object, depth: usize, out: &mut BTreeSet<ObjectId>) {
+fn metadata_entries(
+    document: &Document,
+    value: &Object,
+    depth: usize,
+    out: &mut BTreeSet<ObjectId>,
+) {
     if depth > MAX_METADATA_DEPTH {
         return;
     }
@@ -567,7 +572,7 @@ fn metadata_entries(value: &Object, depth: usize, out: &mut BTreeSet<ObjectId>) 
     let dict = match value {
         Object::Array(items) => {
             for item in items.iter() {
-                metadata_entries(item, deeper, out);
+                metadata_entries(document, item, deeper, out);
             }
             return;
         }
@@ -577,11 +582,11 @@ fn metadata_entries(value: &Object, depth: usize, out: &mut BTreeSet<ObjectId>) 
     };
     for (key, entry) in dict.iter() {
         if key.as_bytes() == b"Metadata"
-            && let Some(id) = entry.as_reference()
+            && let Some(id) = crate::named(document, entry)
         {
             out.insert(id);
         }
-        metadata_entries(entry, deeper, out);
+        metadata_entries(document, entry, deeper, out);
     }
 }
 
@@ -594,10 +599,11 @@ fn metadata_entries(value: &Object, depth: usize, out: &mut BTreeSet<ObjectId>) 
 /// [`catalog_metadata_stream`]'s.
 fn metadata_streams_state_their_type(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    let catalog_stream = document
-        .catalog()
-        .ok()
-        .and_then(|catalog| catalog.get("Metadata").and_then(Object::as_reference));
+    let catalog_stream = document.catalog().ok().and_then(|catalog| {
+        catalog
+            .get("Metadata")
+            .and_then(|value| crate::named(document, value))
+    });
     for_each_metadata_stream(exam, |id, stream| {
         if Some(id) == catalog_stream {
             return;

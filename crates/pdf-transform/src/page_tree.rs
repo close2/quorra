@@ -215,7 +215,7 @@ fn walk(
     if depth > MAX_DEPTH || walked.examined > MAX_NODES_VISITED || !walked.nodes.insert(node) {
         return Ok(());
     }
-    let value = document.value_of(node);
+    let (node, value) = document.place_of(node);
     let Some(dict) = value.as_dict() else {
         return Ok(());
     };

@@ -1021,6 +1021,59 @@ fn each_printed_page_is_placed_by_its_own_extent() {
     );
 }
 
+/// A page is fitted inside what the printer can mark, on a landscape sheet too, whose margins Qt
+/// states for the paper upright; and where a page at its own size, or on its own paper, loses its edges
+/// the window says so (reviews 3188 S2 and 3212 R01, ADRs 9605 and 10711).
+#[test]
+fn a_printed_page_is_fitted_to_what_the_printer_marks_and_a_cut_is_said() {
+    let directory =
+        std::env::temp_dir().join(format!("quorra-qt-print-margins-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let path = directory.join("landscape.pdf");
+    std::fs::write(
+        &path,
+        written(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] >>",
+        ]),
+    )
+    .expect("the document is written");
+    let mut host = opened_under(&path, viewer_core::RestrictionLevel::Off);
+    let _ = std::fs::remove_dir_all(&directory);
+    host.key(0x50, true, false);
+    let cut = viewer_host::printing::cut_at_the_edges(0);
+
+    // The strips of A4 upright, 36 points at the bottom, on a sheet turned either way.
+    host.print_margins(12.0, 36.0, 12.0, 18.0, true);
+    for (scaling, per_sheet) in [(1, 1), (2, 1), (1, 2), (0, 2)] {
+        host.print_paper(842.0, 595.0, 300.0, scaling, per_sheet);
+        let cell = host.print_page_cell(0, 0);
+        assert!(
+            cell.x >= 36.0 - 0.01
+                && cell.y >= 18.0 - 0.01
+                && cell.x + cell.width <= 842.0 - 36.0 + 0.01
+                && cell.y + cell.height <= 595.0 - 18.0 + 0.01,
+            "{scaling} {per_sheet}: {cell:?}"
+        );
+        assert_ne!(host.status(), cut, "nothing of it is lost");
+    }
+    host.print_paper(842.0, 595.0, 300.0, 0, 1);
+    let cell = host.print_page_cell(0, 0);
+    assert_eq!((cell.x, cell.width), (0.0, 842.0), "at its own size");
+    assert_eq!(host.status(), cut);
+
+    // A file has no strip that cannot be marked, and a page's own paper has the printer's.
+    host.print_margins(0.0, 0.0, 0.0, 0.0, true);
+    host.print_page_paper(0, 300.0);
+    host.say("nothing yet");
+    host.print_page_on_its_paper(0);
+    assert_eq!(host.status(), "nothing yet");
+    host.print_margins(12.0, 36.0, 12.0, 18.0, true);
+    host.print_page_on_its_paper(0);
+    assert_eq!(host.status(), cut);
+}
+
 /// One page of the job drawn as the window's print loop draws it: started, then waited for on
 /// the window's poll until its draw is over (ADR 4127). Bounded, for `drawn`'s reason.
 fn printed_page(host: &mut Host, page: usize) -> Vec<u32> {

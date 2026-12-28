@@ -136,9 +136,12 @@ pub(super) fn written(
     proved(document, used, font, made, (descriptor, row, entries))?;
     // The caller holds no target, and a private-use value asked no more of the page before.
     let shown = used.shown.keys().flatten().copied().collect();
-    if let Some(cmap) =
-        super::super::to_unicode::for_a_removed_encoding((document, None), &used.dict, font, &shown)
-    {
+    if let Some(cmap) = super::super::to_unicode::for_a_removed_encoding(
+        (document, None),
+        &used.dict,
+        font,
+        &shown,
+    )? {
         let at = spare
             .take(document)
             .ok_or(Because::NotBuiltYet(super::NO_SPARE_OBJECT))?;

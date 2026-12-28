@@ -605,7 +605,7 @@ mod tests {
         );
         spaces.insert(
             Name::new(b"Bad".to_vec()),
-            Object::Array(vec![Object::Name(Name::new(b"Separation".to_vec()))].into()),
+            Object::Array(vec![Object::Name(Name::new(b"NoFamily".to_vec()))].into()),
         );
         let mut resources = Dictionary::new();
         resources.insert(

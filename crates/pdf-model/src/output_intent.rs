@@ -23,10 +23,11 @@
 //! print that way a document prepared for a press is owed the sentence (RFC 0009 §2.6,
 //! `doc/questions/A254`).
 
-use pdf_syntax::{Dictionary, Document, Object};
+use pdf_syntax::{Dictionary, Document, Object, Site};
 
-use crate::colour::{ColourSpace, GreyReading};
+use crate::colour::{ColourSpace, GreyReading, ProfileRead};
 use crate::page::Pages;
+use crate::refusal::{Fallback, Refusal, Refused, Told};
 
 /// The output intent the colour of a page is drawn through, as a person would recognise it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +78,20 @@ pub(crate) struct Selected {
     pub(crate) space: ColourSpace,
 }
 
+/// One thing reading a page's output intents had to say, and which colours it is about.
+///
+/// The page is told it where it paints one of them, and not otherwise: §14.11.5 leaves a processor
+/// "free to disregard" an intent, and a page the intent decides nothing of has lost nothing
+/// (ADR 10523).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct News {
+    /// What there is to say.
+    pub(crate) told: Told,
+    /// How many components the intent's profile has, or its stream states in `/N` where the profile
+    /// was not used: whose device colours it decides. `None` where neither says.
+    pub(crate) components: Option<usize>,
+}
+
 /// Reads the output intent in force for this page, where one names a usable profile.
 ///
 /// Only a profile whose own space is one a PDF can name is useful here; an output intent
@@ -108,22 +123,27 @@ pub(crate) struct Selected {
 /// the catalog's — another press — is not borrowed in its place: the page draws through no
 /// intent's profile (`None`) and [`in_force_on_pages`] names the page's condition.
 pub(crate) fn selected(document: &Document, page: Option<&Dictionary>) -> Option<Selected> {
-    selected_remembering(document, page, None)
+    selected_remembering(document, page, None, &mut Vec::new())
 }
 
 /// [`selected`], with each profile asked of the open document's memo before it is decoded and
 /// parsed, and kept there after (review 2327 H02, ADR 3999): every page of a PDF/A or PDF/X file
 /// names the same intent, and its profile is commonly a press's of a megabyte or more. `across` is
 /// the interpretation's per-document cache, whose memo is made only where a profile is asked for.
+///
+/// What reading the profiles had to say is added to `told`: one that is damaged or no profile leaves
+/// the device colours it was to decide without the statement their producer made of them, which the
+/// reader of a page that paints one is owed (ADR 10477, [`News`]).
 pub(crate) fn selected_remembering(
     document: &Document,
     page: Option<&Dictionary>,
     across: Option<&crate::content::FontCache>,
+    told: &mut Vec<News>,
 ) -> Option<Selected> {
     if let Some(page) = page {
         let own = document.get_key(page, "OutputIntents");
         if first_intent(document, &own).is_some() {
-            return first_usable(document, &own, across);
+            return first_usable(document, &own, across, told);
         }
     }
     // not a repair: an unreadable catalog declines (None), the answer for a document with no
@@ -134,6 +154,7 @@ pub(crate) fn selected_remembering(
         document,
         &document.get_key(&catalog, "OutputIntents"),
         across,
+        told,
     )
 }
 
@@ -193,13 +214,20 @@ pub(crate) fn grey_reading(selected: &Selected) -> GreyReading {
 /// > 32000-2 and therefore PDF intentionally does not include a selector for choosing a
 /// > particular output intent from within the PDF file.
 ///
-/// With no selector stated, the first usable one is taken.
+/// With no selector stated, the first usable one is taken. A profile whose stream decoded to its
+/// end is usable whatever a check value says of it: an intent states no alternative to draw
+/// instead, so declining it would lose what the producer said of every device colour (ADR 10522).
+/// A profile passed over because it is damaged is said in `told` whether or not a later intent's
+/// is used; one this reader's own limits refused is said where none is, since the page is then
+/// drawn without any.
 fn first_usable(
     document: &Document,
     intents: &Object,
     across: Option<&crate::content::FontCache>,
+    told: &mut Vec<News>,
 ) -> Option<Selected> {
     use crate::content::document_memo::ProfileKey;
+    let mut refused = Vec::new();
     for intent in intents.as_array()? {
         let intent = document.resolve(intent);
         let Some(dict) = intent.as_dict() else {
@@ -209,37 +237,90 @@ fn first_usable(
         // name, and a profile written in place is in no other page's dictionary anyway.
         let remembered = across.zip(dict.get("DestOutputProfile").and_then(Object::as_reference));
         if let Some((fonts, id)) = remembered
-            && let Some(space) = fonts.memo().profile(document, ProfileKey::Intent(id))
+            && let Some((space, said)) = fonts.memo().profile(document, ProfileKey::Intent(id))
         {
+            let components = Some(space.components());
+            told.extend(said.into_iter().map(|told| News { told, components }));
             return Some(Selected {
                 dictionary: dict.clone(),
                 space,
             });
         }
-        let profile = document.get_key(dict, "DestOutputProfile");
-        let Some(stream) = profile.as_stream() else {
+        // not a repair: Table 401 makes the entry optional, and an intent without one names its
+        // condition alone.
+        let Some(stated) = dict.get("DestOutputProfile") else {
             continue;
         };
-        if let Some(data) = document.decoded_stream_data(stream)
-            && let Some(parsed) = crate::icc::Profile::parse(&data)
-        {
+        let site = stated.as_reference().map_or(Site::WholeFile, Site::Object);
+        let mut said = Vec::new();
+        let resolved = document.resolve(stated);
+        let read = match &resolved {
+            // not a repair: §7.3.9 makes a null value and an absent entry the same.
+            Object::Null => continue,
             // The bytes ride along, shared with the decoded stream, for a print job that sends a
             // `DeviceCMYK` colour under the profile it was drawn through (ADR 4621), as an
             // `ICCBased` space's do (ADR 4625 point 2).
-            let space = ColourSpace::Icc {
-                profile: std::sync::Arc::new(parsed.with_source(std::sync::Arc::clone(&data))),
-            };
-            if let Some((fonts, id)) = remembered {
-                fonts
-                    .memo()
-                    .keep_profile(document, ProfileKey::Intent(id), &space);
-            }
-            return Some(Selected {
-                dictionary: dict.clone(),
-                space,
-            });
+            Object::Stream(stream) => ColourSpace::read_profile_stream(document, stated, stream),
+            _ => ProfileRead {
+                profile: None,
+                over: None,
+                repaired: vec![&pdf_colour::repair::ICC_PROFILE_UNUSABLE],
+                doubted: false,
+            },
+        };
+        let mut repaired = read.repaired;
+        if read.doubted && read.profile.is_some() {
+            repaired.push(&crate::repair::OUTPUT_INTENT_PROFILE_DOUBTED);
         }
+        if let Some(over) = read.over {
+            document.record_cut(over.cut_at(site));
+        }
+        for class in &repaired {
+            // The class of an `ICCBased` space's profile says that its alternate was drawn, which
+            // an intent has none of.
+            let class = if class.name == pdf_colour::repair::ICC_PROFILE_UNUSABLE.name {
+                &crate::repair::OUTPUT_INTENT_PROFILE_UNUSABLE
+            } else {
+                *class
+            };
+            document.record_repair(class, site);
+            said.push(Told::Repaired(class));
+        }
+        let Some(profile) = read.profile else {
+            let components = resolved
+                .as_stream()
+                .and_then(|stream| document.integer_key(&stream.dict, "N"))
+                // not a repair: an `/N` Table 65 does not admit says nothing of the count.
+                .and_then(|count| usize::try_from(count).ok())
+                .filter(|count| matches!(count, 1 | 3 | 4));
+            if said.is_empty() {
+                let told = Told::Refused(Refusal {
+                    refused: Refused::Profile,
+                    bound: read.over.map(|over| over.bound.name),
+                    fallback: Fallback::WithoutTheIntent,
+                });
+                refused.push(News { told, components });
+            }
+            told.extend(said.into_iter().map(|told| News { told, components }));
+            continue;
+        };
+        let components = Some(profile.channels());
+        // An `ICCBased` space may name the same stream, and its colours are not the family's.
+        let space = ColourSpace::Icc {
+            profile: profile.of_its_own(),
+        };
+        if let Some((fonts, id)) = remembered {
+            fonts
+                .memo()
+                .keep_profile(document, ProfileKey::Intent(id), &space, &said);
+        }
+        told.extend(said.into_iter().map(|told| News { told, components }));
+        return Some(Selected {
+            dictionary: dict.clone(),
+            space,
+        });
     }
+    told.extend(refused);
     None
 }
 
@@ -323,7 +404,12 @@ pub fn in_force_on_pages(document: &Document) -> Vec<OutputIntent> {
         .catalog()
         .ok()
         .and_then(|catalog| {
-            first_usable(document, &document.get_key(&catalog, "OutputIntents"), None)
+            first_usable(
+                document,
+                &document.get_key(&catalog, "OutputIntents"),
+                None,
+                &mut Vec::new(),
+            )
         })
         .map(|selected| OutputIntent::named(document, &selected.dictionary));
     let pages = Pages::new(document);
@@ -335,7 +421,7 @@ pub fn in_force_on_pages(document: &Document) -> Vec<OutputIntent> {
         // The page's own where it states one, read as [`selected`] reads it: the intent it is
         // drawn through, or its first where it names no profile this tree reads.
         let stated = document.get_key(&page.dict, "OutputIntents");
-        let own = first_usable(document, &stated, None)
+        let own = first_usable(document, &stated, None, &mut Vec::new())
             .map(|selected| selected.dictionary)
             .or_else(|| first_intent(document, &stated))
             .map(|dictionary| OutputIntent::named(document, &dictionary));

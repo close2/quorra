@@ -17,6 +17,8 @@ repository.workspace = true
 [dependencies]
 pdf-model.workspace = true
 pdf-render.workspace = true
+# For `untrusted`, the one escape a document's words are printed through (ADR 10413).
+pdf-sandbox.workspace = true
 pdf-syntax.workspace = true
 png.workspace = true
 raster-gpu.workspace = true

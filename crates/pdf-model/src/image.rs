@@ -300,6 +300,10 @@ pub struct Parts {
     /// alone (ADR 6941), and [`Self::placement`] puts them where they lay. `None` for a picture of
     /// the whole image.
     pub within: Option<pdf_render::Transform>,
+    /// What the codec's own colour had to say: a JPEG 2000 image's ICC profile that was not used
+    /// (§7.4.9), which only the decode reads. Carried with the raster for [`Self::shortfall`]'s
+    /// reason.
+    pub told: Vec<crate::refusal::Told>,
 }
 
 impl Parts {

@@ -1,5 +1,7 @@
 //! Reports, viewer preferences and structured readback for a C caller.
 
+use std::borrow::Cow;
+
 use super::Session;
 use crate::answers::{Collection, Miniature, Structure};
 use crate::events::Events;
@@ -78,7 +80,7 @@ impl Session {
     /// # Errors
     ///
     /// [`Status::NoAnswer`] where no document is focused.
-    pub fn trusted_list_references(&self) -> Result<&[String], Status> {
+    pub fn trusted_list_references(&self) -> Result<Cow<'_, [String]>, Status> {
         match self.viewer.query(Query::TrustedListReferences) {
             Answer::TrustedListReferences(locations) => Ok(locations),
             _ => Err(Status::NoAnswer),
@@ -100,7 +102,7 @@ impl Session {
     pub fn revocation_locations(&self) -> Result<Vec<String>, Status> {
         match self.viewer.query(Query::RevocationLocations) {
             Answer::RevocationLocations(wanted) => {
-                Ok(viewer_host::revocation_fetch::RevocationLocations::of(wanted).urls)
+                Ok(viewer_host::revocation_fetch::RevocationLocations::of(&wanted).urls)
             }
             _ => Err(Status::NoAnswer),
         }
@@ -375,12 +377,13 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused, [`Status::OutOfRange`] for an entry past
     /// [`Self::text_pages`].
-    pub fn page_text(&self, entry: usize) -> Result<&str, Status> {
+    pub fn page_text(&self, entry: usize) -> Result<Cow<'_, str>, Status> {
         let Answer::Text(pages) = self.viewer.query(Query::Text) else {
             return Err(Status::NoAnswer);
         };
         pages
-            .get(entry)
+            .into_iter()
+            .nth(entry)
             .map(|page| page.text)
             .ok_or(Status::OutOfRange)
     }

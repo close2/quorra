@@ -32,6 +32,7 @@ pub mod gdi;
 mod image;
 pub mod job;
 mod jpeg;
+pub mod reach;
 pub mod sheet;
 pub mod ticket;
 pub mod xgc;

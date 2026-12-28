@@ -22,8 +22,9 @@ use pdf_syntax::Document;
 use pdf_syntax::object::Dictionary;
 
 use super::super::shown_fonts::distinct_codes;
+use super::chain::Stated;
 use super::unknown::asks_for_a_replacement;
-use super::{UNUSABLE, characters_for, from_stated_encoding, said_unknown, subtype_is, usable};
+use super::{UNUSABLE, characters_for, from_stated_encoding, subtype_is};
 
 /// What the archive may say of one code.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,8 +63,8 @@ pub(in super::super) struct Source<'a> {
     dict: &'a Dictionary,
     /// The target whose rule about private-use values binds, where a showing of the code is asked about.
     target: Option<Target>,
-    /// What the font's own `/ToUnicode` maps, where it states one.
-    producer: Option<&'a ToUnicode>,
+    /// What the font's own `/ToUnicode` maps with its whole chain, where it states one.
+    producer: Option<&'a Stated>,
     by: By<'a>,
 }
 
@@ -73,7 +74,7 @@ impl<'a> Source<'a> {
         (document, target): (&'a Document, Target),
         dict: &'a Dictionary,
         font: &'a LoadedFont,
-        producer: Option<&'a ToUnicode>,
+        producer: Option<&'a Stated>,
     ) -> Self {
         Self {
             document,
@@ -88,7 +89,7 @@ impl<'a> Source<'a> {
     pub(super) fn of_type3(
         (document, target): (&'a Document, Target),
         dict: &'a Dictionary,
-        producer: Option<&'a ToUnicode>,
+        producer: Option<&'a Stated>,
     ) -> Self {
         Self {
             document,
@@ -109,7 +110,7 @@ impl<'a> Source<'a> {
     /// A private-use value of the producer's map is the producer's. One this conversion would add asks
     /// more of the page than the page states at Level A (ADR 10220), so there it is no answer.
     pub(in super::super) fn says(&self, code: Code, read_back: bool) -> Said {
-        if let Some(kept) = self.producer.and_then(|map| usable(map, code)) {
+        if let Some(kept) = self.producer.and_then(|map| map.usable(code)) {
             return Said::Stated(kept);
         }
         let private = |text: &str| self.asks_for_a_replacement(text, read_back);
@@ -122,12 +123,11 @@ impl<'a> Source<'a> {
                     && !private(&text))
                 .then_some(text)
             }
-            By::Names(_) => self
-                .by_name(code)
-                .filter(|text| !private(text))
-                .or_else(|| said_unknown(self.producer?, code)),
+            By::Names(_) => self.by_name(code).filter(|text| !private(text)),
         };
         stated
+            // The file's own word that it is unknown, which any other source answers before.
+            .or_else(|| self.producer?.said_unknown(code))
             .map(Said::Stated)
             .or_else(|| self.counted(code).map(Said::Counted))
             .unwrap_or(Said::Unknown)
@@ -156,13 +156,13 @@ impl<'a> Source<'a> {
     /// The characters this reader reads for `code` by counting on: only where it does, since a name it
     /// assumed or the program's own word is read before the count (`pdf_font::LoadedFont::text`).
     fn counted(&self, code: Code) -> Option<String> {
-        let counted = counted_by(self.producer?, code)?;
+        let counted = counted_by(self.producer?.read(), code)?;
         let read = match &self.by {
             By::Font(font) => {
                 let mut read = String::new();
                 font.text(code, &mut read) && read == counted
             }
-            By::Names(_) => !self.producer?.states(code) && self.by_name(code).is_none(),
+            By::Names(_) => !self.producer?.read().states(code) && self.by_name(code).is_none(),
         };
         read.then_some(counted)
     }
@@ -178,7 +178,7 @@ pub(super) fn before_the_encoding_goes(
     (document, target): (&Document, Option<Target>),
     dict: &Dictionary,
     font: &LoadedFont,
-    producer: Option<&ToUnicode>,
+    producer: Option<&Stated>,
     shown: &BTreeSet<u8>,
 ) -> Vec<(Code, Said)> {
     let source = Source {
@@ -192,7 +192,7 @@ pub(super) fn before_the_encoding_goes(
     (0..=u8::MAX)
         .map(|byte| {
             let (code, read_back) = (Code::single_byte(byte), shown.contains(&byte));
-            if let Some(unknown) = producer.and_then(|map| said_unknown(map, code)) {
+            if let Some(unknown) = producer.and_then(|map| map.said_unknown(code)) {
                 return (code, Said::Stated(unknown));
             }
             let said = match source.says(code, read_back) {
@@ -229,7 +229,7 @@ pub(super) struct ShownCode {
 pub(super) fn every_shown_code(
     document: &Document,
     used: &SelectedFont,
-    producer: Option<&ToUnicode>,
+    producer: Option<&Stated>,
     target: Target,
 ) -> Option<Vec<ShownCode>> {
     let read_back = || {

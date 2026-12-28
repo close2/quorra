@@ -25,7 +25,7 @@
 use std::sync::Arc;
 
 use pdf_model::Page;
-use pdf_model::content::base_transform;
+use pdf_model::content::{Unsupported, base_transform};
 use pdf_render::geom::{Point, Rect};
 use pdf_render::{Command, Transform};
 use pdf_syntax::Document;
@@ -78,7 +78,12 @@ pub(super) fn measured_marks(
     probe.resources = Arc::new(resources);
 
     let interpretation = super::interpret_allowed(document, &probe, form_entries);
-    if let Some(first) = interpretation.unsupported.first() {
+    // A colour that could not be read is drawn in another, and marks where the file has it.
+    let undrawn = interpretation
+        .unsupported
+        .iter()
+        .find(|note| !matches!(note, Unsupported::ColourSpace { .. }));
+    if let Some(first) = undrawn {
         return Err(refused(&format!(
             "running it left part of it undrawn ({first:?})"
         )));
@@ -130,4 +135,73 @@ fn bounds(commands: &[Command]) -> Result<Option<Rect>, String> {
         }
     }
     Ok(union)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use super::super::{OnRefusal, RedactPlan};
+    use crate::{Budget, MemorySinks, Plan, Policy, Source, apply};
+
+    /// A page of one Type 3 glyph that states no box, painted in `colour` where the page's
+    /// `/DefaultRGB` is an ink space whose function gives one value and not three.
+    fn a_glyph_in(colour: &str) -> Vec<u8> {
+        let stream = |entries: &str, data: &str| {
+            let length = data.len();
+            format!("<< {entries} /Length {length} >>\nstream\n{data}\nendstream")
+        };
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+             /Annots [5 0 R] /Resources << /Font << /F 6 0 R >> /ColorSpace << /DefaultRGB \
+             [/Separation /A /DeviceRGB << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] \
+             /N 1 >>] >> >> >>"
+                .to_owned(),
+            stream("", "BT /F 15 Tf 30 100 Td (a) Tj ET"),
+            "<< /Type /Annot /Subtype /Redact /Rect [68 95 74 120] >>".to_owned(),
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix \
+             [0.001 0 0 0.001 0 0] /CharProcs << /bar 7 0 R >> /Encoding << /Type /Encoding \
+             /Differences [97 /bar] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>"
+                .to_owned(),
+            stream("", &format!("1000 0 d0 {colour} 0 0 3000 750 re f")),
+        ];
+        let mut out = "%PDF-2.0\n".to_owned();
+        let mut table = String::new();
+        for (index, object) in objects.iter().enumerate() {
+            let _ = write!(table, "{:010} 00000 n \n", out.len());
+            let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index.saturating_add(1));
+        }
+        let at = out.len();
+        let _ = write!(
+            out,
+            "xref\n0 8\n0000000000 65535 f \n{table}trailer\n<< /Size 8 /Root 1 0 R >>\n\
+             startxref\n{at}\n%%EOF\n"
+        );
+        out.into_bytes()
+    }
+
+    /// A glyph whose colour could not be read marks where it did, so its box is measured and the
+    /// redaction applies (ADR 10524).
+    #[test]
+    fn a_colour_that_could_not_be_read_leaves_the_glyph_measured() {
+        for colour in ["/DeviceRGB cs 0 0 1 sc", "0 0 1 rg"] {
+            let sinks = MemorySinks::new();
+            let report = apply(
+                &Plan::Redact(RedactPlan {
+                    source: 0,
+                    names: "out.pdf".parse().expect("a pattern"),
+                    image_samples: None,
+                    on_refusal: OnRefusal::WriteNothing,
+                }),
+                &[Source::new(a_glyph_in(colour))],
+                &sinks,
+                &Policy::default(),
+                &Budget::default(),
+            )
+            .expect("the redaction applies");
+            assert!(report.refused.is_empty(), "{colour}: {:?}", report.refused);
+        }
+    }
 }

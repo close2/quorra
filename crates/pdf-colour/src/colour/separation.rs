@@ -5,10 +5,11 @@ use pdf_syntax::{Dictionary, Document, Name, Object};
 use super::cie::{D50, srgb_to_xyz_d50};
 use super::device_cmyk::channel;
 use super::entries::{colourant_names, named};
+use super::spots::PROCESS_COLOURANTS;
 use super::{ColourSpace, Reading, Separations, Tints};
 use crate::function::Function;
 use crate::icc::Rendering;
-use crate::refusal::{Fallback, Refusal, Refused};
+use crate::refusal::{Fallback, Refusal, Refusals, Refused, Told};
 
 /// The most colourants §10.8.3's simulation combines in one `NChannel` space; a space naming more
 /// keeps its tint transform (ADR 5811).
@@ -80,7 +81,8 @@ impl ColourSpace {
         let process = process.as_dict()?;
 
         let stated = document.get_key(process, "ColorSpace");
-        let space = Self::parse_at(
+        let space = Self::parse_or_else(
+            (Refused::InkDescription, Fallback::WithoutTheDescription),
             document,
             &stated,
             resources,
@@ -196,33 +198,262 @@ impl ColourSpace {
                 tints: Tints::Process(from),
             });
         }
-        let alternate = Self::parse_at(
-            document,
-            items.get(2)?,
-            resources,
-            reading,
-            depth.saturating_add(1),
-        )?;
-        // A refused tint transform refuses the space whole, and the reason — the function
-        // budget's bound by name, or none for a function this reader does not build — goes where
-        // the reading reports rather than being dropped (review 2495's L08, ADR 5958).
-        let transform = match Function::parse(document, items.get(3)?) {
-            Ok(transform) => transform,
-            Err(error) => {
-                reading.refused(Refusal {
-                    refused: Refused::TintTransform,
-                    bound: error.bound(),
-                    fallback: Fallback::Refused,
-                });
-                return None;
-            }
+        // What is left needs both parameters, and where either names no colour the inks are drawn
+        // without them and the page is told which one it was (ADR 10474).
+        let by_its_inks = |refused: Refused, bound: Option<&'static str>| {
+            reading.refused(Refusal {
+                refused,
+                bound,
+                fallback: Fallback::Inks,
+            });
+            // Only a `DeviceN` has an attributes dictionary (§8.6.6.5).
+            let attributes = items.get(4).filter(|_| !is_separation);
+            Self::drawn_by_its_inks(document, attributes, &names, resources, reading, depth)
         };
+        let Some(alternate) = items.get(2).and_then(|item| {
+            Self::parse_at(document, item, resources, reading, depth.saturating_add(1))
+        }) else {
+            return Some(by_its_inks(Refused::AlternateSpace, None));
+        };
+        // The reason a tint transform is refused — the function budget's bound by name, or none for
+        // a function this reader does not build — goes where the reading reports rather than being
+        // dropped (review 2495's L08, ADR 5958).
+        // not a repair: a transform that is absent is refused just below, as one that is null is.
+        let stated = items.get(3).unwrap_or(&Object::Null);
+        let transform = match Function::parse(document, stated) {
+            Ok(transform) => transform,
+            Err(error) => return Some(by_its_inks(Refused::TintTransform, error.bound())),
+        };
+        // §8.6.6.4: the function "shall return the corresponding colour component values", whose
+        // number "shall depend on the alternate colour space", and §8.6.6.5 says the same of a
+        // `DeviceN`. One that gives another number names no colour in that space, whichever values
+        // were left out or filled in, so it is refused as one that cannot be read is (ADR 10422).
+        if transform
+            .outputs()
+            .is_some_and(|outputs| outputs != alternate.components())
+        {
+            return Some(by_its_inks(Refused::TintOutputs, None));
+        }
         Some(Self::Separation {
             inputs,
             names: named(&names),
             alternate: Box::new(alternate),
             tints: Tints::Transform(Box::new(transform)),
         })
+    }
+
+    /// The space a `Separation` or `DeviceN` is drawn in where its alternate space or its tint
+    /// transform cannot be used: each of its inks on its own, and together by §10.8.3's multiply.
+    ///
+    /// The standard names no colour for this, so what is drawn is a choice (ADR 10474). It keeps
+    /// what the file does still say:
+    ///
+    /// - **a process ink is itself**: §8.6.6.5 has the names `Cyan`, `Magenta`, `Yellow` and
+    ///   `Black` "reserved to name the subtractive process colourants of a CMYK device", and an
+    ///   `NChannel` space's process dictionary names the components of its process space;
+    /// - **an ink Table 70's `/Colorants` describes is drawn as described there**;
+    /// - **any other is the grey `1 − tint`.** §8.6.6.4 and §8.6.6.5 both have tints "always be
+    ///   treated as subtractive colours", 1.0 being "the darkest", which is the opposite of
+    ///   `DeviceGray`'s convention.
+    ///
+    /// So more of an ink is never lighter, and the space takes as many values as it has names.
+    /// Inks past [`MAX_SIMULATED_COLOURANTS`] are counted and not drawn.
+    fn drawn_by_its_inks(
+        document: &Document,
+        attributes: Option<&Object>,
+        names: &[Vec<u8>],
+        resources: &Dictionary,
+        reading: Reading<'_>,
+        depth: usize,
+    ) -> Self {
+        // What the parts below refuse is not the page's news: the space is refused and said.
+        let unheard = Refusals::new();
+        let within = reading.inks_alone();
+        let part = reading.reading_an_ink().reporting_to(&unheard);
+        let attributes = attributes
+            .filter(|_| !within)
+            .map(|attributes| document.resolve(attributes));
+        let attributes = attributes.as_ref().and_then(Object::as_dict);
+
+        let process = attributes
+            .and_then(|attributes| {
+                Self::process_of_the_inks(document, attributes, names, resources, part, depth)
+            })
+            .or_else(|| {
+                Self::reserved_inks(names, || {
+                    if within {
+                        return None;
+                    }
+                    let device = Object::Name(Name::new(b"DeviceCMYK".to_vec()));
+                    Self::parse_at(document, &device, resources, part, depth.saturating_add(1))
+                })
+            });
+        let colorants = attributes.map(|attributes| document.get_key(attributes, "Colorants"));
+        let colorants = colorants.as_ref().and_then(Object::as_dict);
+
+        let mut from = process
+            .as_ref()
+            .map_or_else(Vec::new, |(_, components)| vec![None; components.len()]);
+        let mut spots: Vec<Option<Self>> = Vec::with_capacity(names.len());
+        for (tint, name) in names.iter().enumerate() {
+            let component = process
+                .as_ref()
+                .and_then(|(_, components)| components.iter().position(|entry| entry == name));
+            spots.push(if name == b"None" {
+                None
+            } else if let Some(slot) = component.and_then(|at| from.get_mut(at)) {
+                *slot = Some(tint);
+                None
+            } else if tint < MAX_SIMULATED_COLOURANTS {
+                let described = colorants.and_then(|colorants| {
+                    Self::described_ink(document, colorants, name, resources, part, depth)
+                });
+                // not a repair: the space is refused already, and this is what is drawn for it.
+                Some(described.unwrap_or_else(|| Self::ink_as_a_grey(name)))
+            } else {
+                None
+            });
+        }
+        // One ink, or process inks alone, need no multiply.
+        if let ([_], [Some(_)]) = (names, spots.as_slice())
+            && let Some(Some(ink)) = spots.pop()
+        {
+            return ink;
+        }
+        let process = process
+            .filter(|_| from.iter().any(Option::is_some))
+            .map(|(space, _)| Self::Separation {
+                inputs: names.len(),
+                names: named(names),
+                alternate: Box::new(space),
+                tints: Tints::Process(from),
+            });
+        match process {
+            Some(process) if spots.iter().all(Option::is_none) => process,
+            process => Self::Simulated {
+                names: named(names),
+                process: process.map(Box::new),
+                spots,
+            },
+        }
+    }
+
+    /// [`Self::parse_at`] for a place where the standard has something better than a refused space's
+    /// inks: `None` for a `Separation` or `DeviceN` space that would be drawn by them, told to the
+    /// page as what was `refused` in that place, with `fallback` drawn.
+    pub(super) fn parse_or_else(
+        (refused, fallback): (Refused, Fallback),
+        document: &Document,
+        object: &Object,
+        resources: &Dictionary,
+        reading: Reading<'_>,
+        depth: usize,
+    ) -> Option<Self> {
+        let heard = Refusals::new();
+        let space = Self::parse_at(
+            document,
+            object,
+            resources,
+            reading.reporting_to(&heard),
+            depth,
+        );
+        let mut is_refused = false;
+        for told in heard.take() {
+            match told {
+                Told::Refused(refusal) if refusal.fallback == Fallback::Inks => {
+                    is_refused = true;
+                    reading.refused(Refusal {
+                        refused,
+                        bound: refusal.bound,
+                        fallback,
+                    });
+                }
+                told => reading.told(told),
+            }
+        }
+        space.filter(|_| !is_refused)
+    }
+
+    /// Table 71's process colour space and its component names, where a `DeviceN` space's tints can
+    /// be read into it. §8.6.6.5 has the values of an `NChannel` space's additive process colours in
+    /// "their natural form" and every other tint subtractive, so an additive process space is used
+    /// of an `NChannel` space alone, and only where the names supply all of it.
+    fn process_of_the_inks(
+        document: &Document,
+        attributes: &Dictionary,
+        names: &[Vec<u8>],
+        resources: &Dictionary,
+        reading: Reading<'_>,
+        depth: usize,
+    ) -> Option<(Self, Vec<Vec<u8>>)> {
+        let process = document.get_key(attributes, "Process");
+        let (space, components) =
+            Self::process_components(document, process.as_dict()?, resources, reading, depth)?;
+        let natural = document
+            .get_key(attributes, "Subtype")
+            .as_name()
+            .is_some_and(|subtype| subtype.as_bytes() == b"NChannel")
+            && components.iter().all(|component| names.contains(component));
+        (natural || Self::is_cmyk_process(&space)).then_some((space, components))
+    }
+
+    /// `DeviceCMYK` as `read` reads it on this page, and §8.6.6.5's four reserved names, where one of
+    /// them is among `names`.
+    fn reserved_inks(
+        names: &[Vec<u8>],
+        read: impl FnOnce() -> Option<Self>,
+    ) -> Option<(Self, Vec<Vec<u8>>)> {
+        if !names
+            .iter()
+            .any(|name| PROCESS_COLOURANTS.contains(&name.as_slice()))
+        {
+            return None;
+        }
+        // not a repair: a choice of what a refused space is drawn in. A `/DefaultCMYK` may be any
+        // space (§8.6.5.6), and only one of four components has one for each ink.
+        let space = read()
+            .filter(|space| space.components() == PROCESS_COLOURANTS.len())
+            .unwrap_or(Self::Cmyk);
+        let reserved = PROCESS_COLOURANTS.iter().map(|name| name.to_vec());
+        Some((space, reserved.collect()))
+    }
+
+    /// The `Separation` space Table 70's `/Colorants` holds for the ink `name`, where it holds one
+    /// over a device or CIE-based alternate.
+    fn described_ink(
+        document: &Document,
+        colorants: &Dictionary,
+        name: &[u8],
+        resources: &Dictionary,
+        reading: Reading<'_>,
+        depth: usize,
+    ) -> Option<Self> {
+        let entry = document.resolve(colorants.get_by_name(&Name::new(name.to_vec()))?);
+        let items = entry.as_array()?;
+        let is_name = |at: usize, wanted: &[u8]| {
+            items
+                .get(at)
+                .map(|item| document.resolve(item))
+                .is_some_and(|item| item.as_name().is_some_and(|name| name.as_bytes() == wanted))
+        };
+        if !(is_name(0, b"Separation") && is_name(1, name)) {
+            return None;
+        }
+        Self::parse_at(document, &entry, resources, reading, depth.saturating_add(1)).filter(
+            |space| {
+                matches!(space, Self::Separation { inputs: 1, alternate, .. } if !alternate.is_special())
+            },
+        )
+    }
+
+    /// One ink nothing describes, as the grey `1 − tint`.
+    fn ink_as_a_grey(name: &[u8]) -> Self {
+        Self::Separation {
+            inputs: 1,
+            names: named(&[name.to_vec()]),
+            alternate: Box::new(Self::Gray),
+            tints: Tints::Transform(Box::new(Function::darkness_of_a_tint())),
+        }
     }
 
     /// Whether this is one of §8.6.6's special families — `Pattern`, `Indexed`, `Separation` or
@@ -273,7 +504,8 @@ impl ColourSpace {
         depth: usize,
     ) -> Option<(Self, Vec<Vec<u8>>)> {
         let stated = document.get_key(process, "ColorSpace");
-        let space = Self::parse_at(
+        let space = Self::parse_or_else(
+            (Refused::InkDescription, Fallback::WithoutTheDescription),
             document,
             &stated,
             resources,
@@ -431,7 +663,8 @@ impl ColourSpace {
                 spots.push(Some(space.clone()));
                 continue;
             }
-            let space = Self::parse_at(
+            let space = Self::parse_or_else(
+                (Refused::InkDescription, Fallback::WithoutTheDescription),
                 document,
                 &entry,
                 resources,

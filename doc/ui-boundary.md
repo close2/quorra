@@ -110,6 +110,11 @@ What follows is why each later addition passed the test.
 
 #### Shapes changed and fields added
 
+- `Answer::Reports`, `Answer::Text`, `Answer::TrustedListReferences` and `Answer::RevocationLocations` carry
+  a `Cow`: this crate lends them, and a host whose viewer is behind a pipe can own them. `Answer::Frame`
+  stays a borrow, because whoever answers it holds the pixels between two paints (ADR 10458).
+- `RenderToken` is minted by a host too, for a render the viewer did not ask for
+  (`RenderToken::of_the_host`, ADR 10460).
 - `Command::Zoom` gained the viewport point to hold still (ADR 0166). `Answer::Field` gained
   §14.9.3's second name (ADR 0167) and then `pdf_model::view::ShownValue`, Table 231 bit 14's
   `obscured` beside the characters, which `Answer::Fields` shares (ADR 0247).

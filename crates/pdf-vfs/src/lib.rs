@@ -100,6 +100,11 @@ use crate::generation::{Backing, Generation};
 use crate::layout::{Kind, Route, Write, WriteMapping};
 use crate::worker::{Answer, WorkerError, Workers};
 
+/// The one escape for a document's and a worker's words, for a face that prints them (ADR 4040).
+///
+/// Re-exported for [`Secret`]'s reason.
+pub use confined_transport::untrusted;
+
 pub use crate::commit::{Abandoned, Committed, Errno, Pending, Provenance, StagedId};
 pub use crate::confined::{Confined, ConfinedWorkers};
 pub use crate::consent::Questions;
@@ -410,6 +415,8 @@ struct Current {
     metadata: Mutex<Option<bool>>,
     /// Whose edit produced this generation.
     provenance: Provenance,
+    /// The mount's [`Config::max_entries`], which bounds what a worker's answer may list.
+    max_entries: usize,
 }
 
 /// One embedded file, under the name it takes in the tree.

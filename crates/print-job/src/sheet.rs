@@ -56,7 +56,7 @@ impl PagesPerSheet {
     }
 
     /// How the sheet is divided, as (across, up) for a sheet of these proportions.
-    fn grid(self, paper: (f32, f32)) -> (usize, usize) {
+    pub(crate) fn grid(self, paper: (f32, f32)) -> (usize, usize) {
         match self {
             Self::One => (1, 1),
             Self::Two if paper.0 >= paper.1 => (2, 1),
@@ -194,7 +194,7 @@ pub fn placement(
     clippy::cast_precision_loss,
     reason = "a grid's dimension is 1 or 2, and every integer below 2^24 is exact in an f32"
 )]
-fn as_f32(value: usize) -> f32 {
+pub(crate) fn as_f32(value: usize) -> f32 {
     value as f32
 }
 

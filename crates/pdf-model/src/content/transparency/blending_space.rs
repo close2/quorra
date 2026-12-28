@@ -490,6 +490,8 @@ impl Interpreter<'_> {
         resources: &Dictionary,
     ) -> Option<ColourSpace> {
         let stated = if group.isolated {
+            self.hear_blending_space(&group.colour_space);
+            self.hear_the_intent_as_a_press(&group.colour_space, resources);
             let document = self.document;
             stated_cmyk_group(document, &group.colour_space, resources, |entry| {
                 self.blending_space_of(entry)
@@ -500,6 +502,26 @@ impl Interpreter<'_> {
         match stated {
             Some(space) => self.cmyk_group.replace(space),
             None => self.cmyk_group.clone(),
+        }
+    }
+
+    /// Says what reading the page group's own `/CS` had to say ([`Interpreter::hear_blending_space`]).
+    /// The page's compositing was chosen from it before there was a report to say it in.
+    pub(in crate::content) fn hear_page_blending_space(&mut self, page: &Page) {
+        let document = self.document;
+        let group = document.get_key(&page.dict, "Group");
+        if let Some(space) = page_group_attributes(document, &group, page)
+            .and_then(|attributes| attributes.get("CS"))
+        {
+            self.hear_blending_space(space);
+            self.hear_the_intent_as_a_press(space, &page.resources);
+        }
+        // A page drawn for the press its intent describes is drawn in that press whatever it paints
+        // (§11.4.7, §10.8.3).
+        if self.view.output_device() == crate::view::OutputDevice::IntentPress
+            || self.view.separation_simulation()
+        {
+            self.hear_the_intent(&ColourSpace::Cmyk);
         }
     }
 

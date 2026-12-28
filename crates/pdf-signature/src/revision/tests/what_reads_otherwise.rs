@@ -869,3 +869,615 @@ fn a_damaged_object_stated_again_is_a_change_no_table_lists() {
     bytes.extend_from_slice(b"8 0 obj\n<< /a 10 0 R /b 9 0 R /Bad ] >>\nendobj\n");
     refused_at_every_level(&bytes);
 }
+
+/// The signed file with an annotation (11) that runs a script (12) and a text field (13) whose value is an
+/// object of its own (14), both of them members of object stream 50.
+fn signed_with_members() -> Vec<u8> {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [11 0 R 13 0 R] >>";
+    let link = "<< /Type /Annot /Subtype /Link /A 12 0 R /Rect [2 2 3 3] >>";
+    let field = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Town) /V 14 0 R /Rect [0 0 9 9] >>";
+    let members = [(12, "<< /S /URI /URI (a) >>"), (14, "(Ada)")];
+    let stream = packed(&members, "");
+    signed_with_a_stream(page, &[(11, link), (13, field)], &[12, 14], &stream)
+}
+
+/// **Null is what an object is that an update wrote as null, and not one this reader could not read**
+/// (review 3390 C03): a program that repairs the dictionary has the script it holds.
+#[test]
+fn an_object_an_update_wrote_unreadably_is_not_taken_away() {
+    let script = "<< /S /JavaScript /JS (app.alert(1)) /Bad ] >>";
+    for (number, first) in [
+        (12, Modification::FormFillingAndAnnotation),
+        (14, Modification::FormFilling),
+    ] {
+        // Damaged where it stands, and damaged in an object stream of the update.
+        let mut plain = signed_with_members();
+        under_a_table_stream(&mut plain, &[(number, script)], &[], "");
+        refused_at_every_level(&plain);
+        let mut in_a_stream = signed_with_members();
+        let stream = packed(&[(number, script)], "");
+        under_a_table_stream(
+            &mut in_a_stream,
+            &[(51, &stream)],
+            &[(number, 2, 51, 0)],
+            "",
+        );
+        refused_at_every_level(&in_a_stream);
+        // Written as null in either way, or freed.
+        let mut null = signed_with_members();
+        under_a_table_stream(&mut null, &[(number, "null")], &[], "");
+        let mut null_in_a_stream = signed_with_members();
+        let stream = packed(&[(number, "null")], "");
+        under_a_table_stream(
+            &mut null_in_a_stream,
+            &[(51, &stream)],
+            &[(number, 2, 51, 0)],
+            "",
+        );
+        let mut freed = signed_with_members();
+        under_a_table_stream(&mut freed, &[], &[(number, 0, 0, 1)], "");
+        for bytes in [null, null_in_a_stream, freed] {
+            permitted(&compared(bytes), first);
+        }
+    }
+    // What an annotation of the update names is no plain value where it cannot be read.
+    let link = "<< /Type /Annot /Subtype /Link /A << /S /URI /URI (b) /IsMap 60 0 R >> \
+                /Rect [2 2 3 3] >>";
+    for (body, is_read) in [("true", true), ("<< /Bad ] >>", false)] {
+        let mut bytes = signed_with_page(
+            CATALOG,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>",
+            &["<< /Type /Annot /Subtype /Link /Rect [2 2 3 3] >>"],
+        );
+        update(&mut bytes, &[(6, link), (60, body)], &[], 1);
+        let comparison = compared(bytes);
+        let level = Modification::FormFillingAndAnnotation;
+        if is_read {
+            permitted(&comparison, level);
+        } else {
+            refused_or_not_ranked(&comparison, level);
+        }
+    }
+}
+
+/// **An object the update wrote unreadably is not the signed one written again**, though this reader falls
+/// back to that one, whose header is the last it can read: another program shows what the update wrote.
+/// An entry that is some bytes off its own object leads to it all the same.
+#[test]
+fn a_signed_object_read_in_place_of_a_damaged_one_is_changed() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+    let signed = || signed_with_page(CATALOG, page, &[CONTENT, note]);
+    for (number, damaged) in [
+        (
+            3,
+            page.replace("6 0 R", "8 0 R").replace(" >>", " /Bad ] >>"),
+        ),
+        (7, note.replace("Paid", "Owed").replace(" >>", " /Bad ] >>")),
+    ] {
+        let mut bytes = signed();
+        update(&mut bytes, &[(number, &damaged)], &[], 1);
+        refused_at_every_level(&bytes);
+        // Nor is what an earlier update wrote, where a later one wrote it unreadably.
+        let mut twice = signed();
+        let whole = if number == 3 { page } else { note };
+        update(&mut twice, &[(number, whole)], &[], 1);
+        permitted(&compared(twice.clone()), Modification::None);
+        update(&mut twice, &[(number, &damaged)], &[], 1);
+        refused_at_every_level(&twice);
+        // A later update that writes it whole is the one that counts.
+        update(&mut bytes, &[(number, whole)], &[], 1);
+        permitted(&compared(bytes), Modification::None);
+    }
+    let mut bytes = signed();
+    update(&mut bytes, &[(7, note)], &[], 1);
+    let mut text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind("7 0 obj").expect("the copy");
+    text = text.replace(
+        &format!("{at:010} 00000 n"),
+        &format!("{:010} 00000 n", at + 3),
+    );
+    permitted(&compared(text.into_bytes()), Modification::None);
+}
+
+/// **Nor is one that is no dictionary.** A page's content is written again as an array that does not
+/// parse and that names what the update draws, and the reader answers with an older array: the signed
+/// one, or the one an update before wrote.
+#[test]
+fn an_older_array_or_string_read_in_place_of_a_damaged_one_is_changed() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 8 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents 9 0 R /Rect [1 1 2 2] >>";
+    let signed = || signed_with_page(CATALOG, page, &[CONTENT, note, "[6 0 R]", "(Paid)"]);
+    let other = "<< /Length 9 >>\nstream\n9 9 99 99\nendstream";
+    for (number, whole, damaged) in [(8, "[6 0 R]", "[10 0 R >> ]"), (9, "(Paid)", ") (Owed)")] {
+        let mut once = signed();
+        update(&mut once, &[(number, damaged), (10, other)], &[], 1);
+        refused_at_every_level(&once);
+        let mut twice = signed();
+        update(&mut twice, &[(number, whole)], &[], 1);
+        permitted(&compared(twice.clone()), Modification::None);
+        update(&mut twice, &[(number, damaged), (10, other)], &[], 1);
+        refused_at_every_level(&twice);
+        // The damaged one counts where its entry leads to it, whatever stands after it.
+        let mut covered = signed();
+        let hidden = format!("{damaged}\nendobj\n{number} 0 obj\n{whole}");
+        update(&mut covered, &[(number, &hidden), (10, other)], &[], 1);
+        refused_at_every_level(&covered);
+        // A later update that writes it whole is the one that counts.
+        update(&mut once, &[(number, whole)], &[], 1);
+        permitted(&compared(once), Modification::None);
+    }
+}
+
+/// **Nor are the members of an older object stream those of a damaged one**: the update's stream does
+/// not parse, and the reader finds the signed stream of that number by its header.
+#[test]
+fn members_of_an_older_stream_read_in_place_of_a_damaged_one_are_changed() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+    let signed = || signed_with_a_stream(page, &[(6, CONTENT)], &[7], &packed(&[(7, note)], ""));
+    let owed = note.replace("Paid", "Owed");
+    for (extra, body, is_read) in [
+        ("", note, true),
+        ("/Bad ]", note, false),
+        ("/Bad ]", owed.as_str(), false),
+        // It parses, and does not decode.
+        ("/Filter /FlateDecode", owed.as_str(), false),
+    ] {
+        let mut bytes = signed();
+        let stream = packed(&[(7, body)], extra);
+        under_a_table_stream(&mut bytes, &[(50, &stream)], &[(7, 2, 50, 0)], "");
+        if is_read {
+            permitted(&compared(bytes), Modification::None);
+        } else {
+            refused_at_every_level(&bytes);
+        }
+    }
+}
+
+/// **What looks like a header in a string is no writing of its object** where the entry was only off.
+#[test]
+fn what_looks_like_a_header_after_an_object_is_no_newer_writing() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (see 7 0 obj [) /Rect [1 1 2 2] >>";
+    let mut bytes = signed_with_page(CATALOG, page, &[CONTENT, note]);
+    update(&mut bytes, &[(7, note)], &[], 1);
+    let mut text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind("7 0 obj\n<< /Type").expect("the copy");
+    text = text.replace(
+        &format!("{at:010} 00000 n"),
+        &format!("{:010} 00000 n", at + 3),
+    );
+    permitted(&compared(text.into_bytes()), Modification::None);
+}
+
+/// `bytes` with the newest entry of the last object that begins with `header` naming a place some
+/// bytes past the last `to` instead.
+fn led_past(bytes: Vec<u8>, header: &str, to: &str) -> Vec<u8> {
+    let text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind(header).expect("the object");
+    let near = text.rfind(to).expect("the place").saturating_add(3);
+    text.replace(&format!("{at:010} 00000 n"), &format!("{near:010} 00000 n"))
+        .into_bytes()
+}
+
+/// **Nor is one in a string that is itself the object, in a string of another object, or in a
+/// comment** (ISO 32000-2 §7.3.4.2, §7.2.4): what is an object's header is the syntax's to say.
+#[test]
+fn what_looks_like_a_header_in_any_string_or_comment_is_no_writing() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents 8 0 R /Rect [1 1 2 2] >>";
+    let of_itself = "(see 8 0 obj [)";
+    let of_the_note = "(see 7 0 obj [)";
+    for (text, written, moved) in [
+        (of_itself, vec![(8, of_itself)], "8 0 obj\n("),
+        (
+            of_the_note,
+            vec![(7, note), (8, of_the_note)],
+            "7 0 obj\n<<",
+        ),
+        // The string's object states no `endobj`, and the comment stands between two objects.
+        (
+            "(see it)",
+            vec![(7, note), (60, "(see 7 0 obj [)\n61 0 obj\ntrue")],
+            "7 0 obj\n<<",
+        ),
+        (
+            "(see it)",
+            vec![(7, note), (60, "true\nendobj\n% 7 0 obj [\n61 0 obj\ntrue")],
+            "7 0 obj\n<<",
+        ),
+    ] {
+        let mut bytes = signed_with_page(CATALOG, page, &[CONTENT, note, text]);
+        update(&mut bytes, &written, &[], 1);
+        permitted(&compared(led_past(bytes, moved, moved)), Modification::None);
+    }
+}
+
+/// **What a string only seems to hold is a writing all the same.** A string that nothing closes holds
+/// nothing of what stands after it, and an entry that leads into a string or a comment shows what stands
+/// there to a program that looks for the header near it. Nor does what this reader repairs, or what is
+/// itself in a stream or a comment, hide an object (ADR 10499).
+#[test]
+fn a_damaged_writing_after_an_open_string_or_where_the_entry_leads_is_a_change() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+    let owed = "7 0 obj << /Type /Annot /Subtype /Text /Contents (Owed) /Rect [1 1 2 2] /Bad ] >>";
+    let own = "7 0 obj\n<<";
+    let cases = [
+        (format!("(never closed\nendobj\n{owed}"), own),
+        (format!("(see {owed} )"), "7 0 obj <<"),
+        (
+            format!("true\nendobj\n%{owed}\n61 0 obj\ntrue"),
+            "7 0 obj <<",
+        ),
+        // An object with no value has not the next one's number for its value (§7.3.10).
+        (owed.to_owned(), own),
+        (format!("61 0 obj\n{owed}"), own),
+        // What stands between these brackets is no hexadecimal digits (§7.3.4.3).
+        (format!("<\nendobj\n{owed}"), own),
+        (format!("[ <41\nendobj\n{owed}\nendobj\n> ]"), own),
+        // A stream is an object of its own (§7.3.8.1).
+        (
+            format!("[ << >>\nstream\n\nendobj\n{owed}\nendobj\nendstream ]"),
+            own,
+        ),
+        (
+            format!("<< /A << >>\nstream\n\nendobj\n{owed}\nendobj\nendstream >>"),
+            own,
+        ),
+        // A header in a stream's data or in a comment begins no object, so no string either.
+        (
+            format!(
+                "<< /Length 10 >>\nstream\n61 0 obj (\nendstream\nendobj\n{owed}\nendobj\n%)\n\
+                 62 0 obj\ntrue"
+            ),
+            own,
+        ),
+        (
+            format!(
+                "<< /Length 0 >>\nstream\n\nendstream\nendobj\n%61 0 obj (\n{owed}\nendobj\n%)\n\
+                 62 0 obj\ntrue"
+            ),
+            own,
+        ),
+        // Nor one in a stream whose extent two readers may take otherwise.
+        (
+            format!(
+                "<< /Length 10 /Length 0 >>\nstream\n61 0 obj (\nendstream\nendobj\n{owed}\nendobj\n\
+                 %)\n62 0 obj\ntrue"
+            ),
+            own,
+        ),
+        (
+            format!(
+                "<< /Length 63 0 R >>\nstream\n61 0 obj (\nendstream\nendobj\n{owed}\nendobj\n%)\n\
+                 62 0 obj\ntrue"
+            ),
+            own,
+        ),
+        // Nor one in a string of a trailer.
+        (
+            format!(
+                "true\nendobj\ntrailer\n<< /A (\n61 0 obj [%) >>\n{owed}\nendobj\n%\n62 0 obj\ntrue"
+            ),
+            own,
+        ),
+    ];
+    // Every case is asked, so that a failure names all that pass for no change.
+    let let_through: Vec<String> = cases
+        .into_iter()
+        .filter(|(body, to)| {
+            let mut bytes = signed_with_page(CATALOG, page, &[CONTENT, note]);
+            update(&mut bytes, &[(7, note), (60, body)], &[], 1);
+            let comparison = compared(led_past(bytes, own, to));
+            LEVELS.into_iter().any(|level| {
+                !matches!(
+                    comparison.against(level),
+                    Judgement::NotPermitted { .. } | Judgement::NotClassified { .. }
+                )
+            })
+        })
+        .map(|(body, _)| body)
+        .collect();
+    assert!(let_through.is_empty(), "{let_through:#?}");
+}
+
+/// **An entry some bytes off leads to the writing nearest to it**, readable or not, and one that leads
+/// nowhere near the updates does not take away what they wrote (ADR 10499). This reader takes the last
+/// writing it can read, and another may take either.
+#[test]
+fn a_writing_the_entry_leads_nearer_to_is_a_change_and_so_is_one_with_an_entry_elsewhere() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+    let owed = "<< /Type /Annot /Subtype /Text /Contents (Owed) /Rect [1 1 2 2] >>";
+    let damaged = owed.replace(">>", "/Bad ] >>");
+    let after_another = |body: &str| format!("true\nendobj\n7 0 obj {body}");
+    // Where the update's entry for object 7 leads: past the start of its own header, past the other's, or
+    // into the signed bytes.
+    let (own, other, signed) = (Some("7 0 obj\n<<"), Some("7 0 obj <<"), None);
+    let cases = [
+        (
+            vec![(60, after_another(&damaged)), (7, note.to_owned())],
+            other,
+            false,
+        ),
+        (
+            vec![(60, after_another(owed)), (7, note.to_owned())],
+            other,
+            false,
+        ),
+        (
+            vec![(7, note.to_owned()), (60, after_another(&damaged))],
+            signed,
+            false,
+        ),
+        (vec![(7, damaged.clone())], signed, false),
+        // A comment is white-space between any two tokens (§7.2.4), a header's among them.
+        (
+            vec![
+                (7, note.to_owned()),
+                (60, format!("true\nendobj\n7 %9\n0 obj {damaged}")),
+            ],
+            own,
+            false,
+        ),
+        (
+            vec![
+                (7, note.to_owned()),
+                (60, format!("true\nendobj\n7 0 % %\r%\nobj {damaged}")),
+            ],
+            own,
+            false,
+        ),
+        (
+            vec![
+                (7, note.to_owned()),
+                (
+                    60,
+                    "true\nendobj\n% 7 0 %\n61 0 obj (7 %\n0 obj)".to_owned(),
+                ),
+            ],
+            own,
+            true,
+        ),
+        (vec![(7, note.to_owned())], signed, true),
+        (
+            vec![(60, after_another(note)), (7, note.to_owned())],
+            own,
+            true,
+        ),
+    ];
+    let wrong: Vec<_> = cases
+        .into_iter()
+        .filter(|(written, to, is_unchanged)| {
+            let mut bytes = signed_with_page(CATALOG, page, &[CONTENT, note]);
+            let written: Vec<(u32, &str)> = written
+                .iter()
+                .map(|(number, body)| (*number, body.as_str()))
+                .collect();
+            update(&mut bytes, &written, &[], 1);
+            let bytes = if let Some(to) = to {
+                led_past(bytes, "7 0 obj\n<<", to)
+            } else {
+                let text = String::from_utf8(bytes).expect("ascii");
+                let at = text.rfind("7 0 obj\n<<").expect("the object");
+                text.replace(&format!("{at:010} 00000 n"), "0000000003 00000 n")
+                    .into_bytes()
+            };
+            let comparison = compared(bytes);
+            LEVELS.into_iter().any(|level| {
+                let is_said = matches!(
+                    comparison.against(level),
+                    Judgement::NotPermitted { .. } | Judgement::NotClassified { .. }
+                );
+                is_said == *is_unchanged
+            })
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The signed bytes end in a comment, `%%EOF`, and it goes on to the end of its line (§7.2.4): what an
+/// update writes there begins no object, and hides none.
+#[test]
+fn a_header_in_the_comment_the_signed_bytes_end_in_hides_nothing() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+    let owed = "7 0 obj << /Type /Annot /Subtype /Text /Contents (Owed) /Rect [1 1 2 2] /Bad ] >>";
+    for (is_damaged, body) in [
+        (true, format!("true\nendobj\n{owed}")),
+        (false, "true".to_owned()),
+    ] {
+        let mut bytes = signed_with_page(CATALOG, page, &[CONTENT, note]);
+        // The line the signature covers has no end of its own.
+        assert_eq!(bytes.pop(), Some(b'\n'));
+        fill_in_the_range(&mut bytes);
+        bytes.extend_from_slice(b" 61 0 obj (\n");
+        let body = format!("{body}\nendobj\n%)\n62 0 obj\ntrue");
+        update(&mut bytes, &[(7, note), (60, &body)], &[], 1);
+        let bytes = led_past(bytes, "7 0 obj\n<<", "7 0 obj\n<<");
+        if is_damaged {
+            refused_at_every_level(&bytes);
+        } else {
+            permitted(&compared(bytes), Modification::None);
+        }
+    }
+}
+
+/// Whether some level lets what changed in `bytes` pass.
+fn is_let_through(bytes: Vec<u8>) -> bool {
+    let comparison = compared(bytes);
+    LEVELS.into_iter().any(|level| {
+        !matches!(
+            comparison.against(level),
+            Judgement::NotPermitted { .. } | Judgement::NotClassified { .. }
+        )
+    })
+}
+
+/// A page with an annotation (7), and that annotation as it was signed and as another person would have it.
+const NOTED: &str =
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+const PAID: &str = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+const OWED: &str = "<< /Type /Annot /Subtype /Text /Contents (Owed) /Rect [1 1 2 2] >>";
+
+/// **Wherever the updates may have written an object after the one found, the one found is not shown to be
+/// what they say** (review 3454 C01 to C04): readable and stepped over, in an object stream no table names,
+/// under a header spelled as only some readers take it, or in a comment of the object found. What the syntax
+/// has inside something else is no writing, and the twin of each row that says so is no change.
+#[test]
+fn a_later_place_that_may_be_the_object_is_a_change_wherever_it_stands() {
+    let own = "7 0 obj\n<<";
+    let damaged = OWED.replace(" >>", " /Bad ] >>");
+    let after = |header: &str, body: &str| format!("true\nendobj\n{header} {body}");
+    let cases = [
+        // C01: a stream that lies about its length, or states none, is stepped over with what is in it.
+        (
+            format!(
+                "<< /Length 0 >>\nstream\nendobj\n7 0 obj {OWED}\nendobj\n61 0 obj\n<< /Length 0 >>\n\
+                 stream\n\nendstream"
+            ),
+            false,
+        ),
+        (
+            format!(
+                "<< /Length {} >>\nstream\n7 0 obj {OWED}\nendobj\n\nendstream",
+                OWED.len() + 16
+            ),
+            true,
+        ),
+        (
+            format!(
+                "<< /Length {} >>\nstream\n7 0 obj {damaged}\nendobj\n\nendstream",
+                damaged.len() + 16
+            ),
+            true,
+        ),
+        // C02: an object stream that no table names, whole, undecodable, or not parsed at all.
+        (packed(&[(7, OWED)], ""), false),
+        (packed(&[(8, OWED)], ""), true),
+        (packed(&[(8, OWED)], "/Filter /FlateDecode"), false),
+        (packed(&[(8, OWED)], "/Bad ]"), false),
+        (packed(&[(8, OWED)], "").replace("/ObjStm", "61 0 R"), false),
+        // C03: this reader's parser takes each of these for object 7 at generation 0.
+        (after("7 4294967296 obj", &damaged), false),
+        (after("7 +0 obj", &damaged), false),
+        (after("7 -0 obj", &damaged), false),
+        (after("7 0 obj", "true"), false),
+        (after("8 0 obj", "[ >> ]"), true),
+        // Past any number an object can have, and a program that cuts it to 32 bits has 7.
+        (after("4294967303 0 obj", OWED), false),
+        // C08: an honest stream before the string hides nothing of it, and one that lies does.
+        (
+            "<< /Length 3 >>\nstream\nabc\nendstream\nendobj\n61 0 obj\n(see 7 0 obj [)".to_owned(),
+            true,
+        ),
+        (
+            format!(
+                "<< /Length 9 >>\nstream\n61 0 obj (\nendstream\nendobj\n7 0 obj {damaged}\nendobj\n\
+                 %)\n62 0 obj\ntrue"
+            ),
+            false,
+        ),
+        (
+            format!(
+                "<< /Length 7 >>\nstream\n61 0 obj (\nendstream\nendobj\n7 0 obj {damaged}\nendobj\n\
+                 %)\n62 0 obj\ntrue"
+            ),
+            false,
+        ),
+        // Found by the scan after a letter.
+        (after("x7 0 obj", &damaged), false),
+    ];
+    let wrong: Vec<_> = cases
+        .into_iter()
+        .filter(|(body, is_unchanged)| {
+            let mut bytes = signed_with_page(CATALOG, NOTED, &[CONTENT, PAID]);
+            update(&mut bytes, &[(7, PAID), (60, body)], &[], 1);
+            is_let_through(led_past(bytes, own, own)) != *is_unchanged
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// **A comment is compared with nothing** (review 3454 C04): one in the object found, where the entry leads
+/// to what stands in it; and one that this reader found the object in, with another before it.
+#[test]
+fn what_stands_in_a_comment_beside_the_object_was_not_compared() {
+    let own = "7 0 obj\n<<";
+    let damaged = OWED.replace(" >>", " /Bad ] >>");
+    let mut bytes = signed_with_page(CATALOG, NOTED, &[CONTENT, PAID]);
+    let commented = format!("%7 0 obj {damaged}\n{PAID}");
+    update(&mut bytes, &[(7, &commented)], &[], 1);
+    let in_the_object = is_let_through(led_past(bytes, "7 0 obj\n%7", "7 0 obj <<"));
+
+    let mut bytes = signed_with_page(CATALOG, NOTED, &[CONTENT, PAID]);
+    let hidden = format!("true\nendobj\n%7 0 obj {PAID}");
+    update(&mut bytes, &[(7, OWED), (60, &hidden)], &[], 1);
+    let around_it = is_let_through(led_past(bytes, own, "7 0 obj <<"));
+    assert_eq!((in_the_object, around_it), (false, false));
+}
+
+/// **An entry that was wrong when the file was signed leads nowhere in either state**, so what an update
+/// writes without an entry of its own is what a program finds (review 3454 C05).
+#[test]
+fn a_later_writing_of_an_object_signed_off_its_entry_is_a_change() {
+    let damaged = OWED.replace(" >>", " /Bad ] >>");
+    // Off its own header, and an object that did not parse when it was signed.
+    for (note, is_off) in [(PAID, true), ("[ (Paid) >> ]", false), (PAID, false)] {
+        for (body, is_a_writing) in [
+            ("true".to_owned(), false),
+            (format!("true\nendobj\n7 0 obj {damaged}"), true),
+            ("true\nendobj\n8 0 obj [ >> ]".to_owned(), false),
+            (packed(&[(7, OWED)], ""), true),
+        ] {
+            let mut bytes = signed_with_page(CATALOG, NOTED, &[CONTENT, note]);
+            if is_off {
+                bytes = led_past(bytes, "7 0 obj\n<<", "7 0 obj\n<<");
+            }
+            update(&mut bytes, &[(60, &body)], &[], 1);
+            // Where the entry was right and led to an object, every program goes by it.
+            let is_unchanged = !is_a_writing || !is_off && note == PAID;
+            assert_eq!(
+                is_let_through(bytes),
+                is_unchanged,
+                "{note} {is_off} {body}"
+            );
+        }
+    }
+}
+
+/// **The members of an object stream found away from its entry are looked for beside it**, whether the
+/// update moved the stream or its entry was wrong when the file was signed.
+#[test]
+fn a_later_writing_of_a_member_of_a_stream_off_its_entry_is_a_change() {
+    let own = packed(&[(7, PAID)], "");
+    for (body, is_unchanged) in [
+        ("true".to_owned(), true),
+        (packed(&[(7, OWED)], ""), false),
+        (packed(&[(8, OWED)], ""), true),
+        (format!("true\nendobj\n7 0 obj {OWED}"), false),
+    ] {
+        for is_moved in [false, true] {
+            let mut bytes = signed_with_a_stream(NOTED, &[(6, CONTENT)], &[7], &own);
+            if is_moved {
+                under_a_table_stream(&mut bytes, &[(50, &own)], &[(7, 2, 50, 0)], "");
+            }
+            let text = String::from_utf8(bytes).expect("ascii");
+            let at = text.rfind("50 0 obj").expect("the stream");
+            let off = format!("01{:08x}", at.saturating_add(3));
+            let mut bytes = text.replace(&format!("01{at:08x}"), &off).into_bytes();
+            under_a_table_stream(&mut bytes, &[(70, &body)], &[], "");
+            assert_eq!(is_let_through(bytes), is_unchanged, "{body} {is_moved}");
+        }
+    }
+}

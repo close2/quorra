@@ -1112,8 +1112,7 @@ impl<'a> Walk<'a> {
         };
         let pages = Pages::new(document);
         walk.survey.pages = pages.len();
-        // One walk of the tree rather than one lookup per page (ADR 1953).
-        for (index, page) in pages.every().into_iter().enumerate() {
+        for (index, page) in crate::every_page(document).enumerate() {
             let Some(page) = page else {
                 continue;
             };
@@ -2334,8 +2333,10 @@ fn space_too_deep(document: &Document, depth: usize) -> bool {
 
 /// Resolves a colour space operand to the object that defines it.
 ///
-/// A `cs` operand is either one of §8.6.8's four family names — which name the space directly —
-/// or a key into the `/ColorSpace` subdictionary of the resources (§7.8.3).
+/// A `cs` operand is either one of §8.6.8's four family names — which name the space directly, and
+/// are [`pdf_model::colour::reserved`]'s to list — or a key into the `/ColorSpace` subdictionary of
+/// the resources (§7.8.3). A key that reaches nothing is answered as it stands, so that a name this
+/// reader draws as a device family all the same, `/RGB`, is still classified as that family.
 fn resolve_space(
     document: &Document,
     object: &Object,
@@ -2349,7 +2350,7 @@ fn resolve_space(
     let Some(name) = resolved.as_name() else {
         return resolved;
     };
-    if names_a_family(name.as_bytes()) {
+    if pdf_model::colour::reserved(name.as_bytes()) {
         return resolved;
     }
     let table = document.get_key(resources, "ColorSpace");
@@ -2357,14 +2358,6 @@ fn resolve_space(
         return resolved;
     };
     resolve_space(document, entry, resources, depth.saturating_add(1))
-}
-
-/// Whether a `cs` operand is one of the family names §8.6.8 lets a content stream use directly.
-fn names_a_family(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK" | b"Pattern" | b"G" | b"RGB" | b"CMYK"
-    )
 }
 
 /// Whether a resolved colour space is a `Pattern` space: §8.7.3.
@@ -2686,7 +2679,7 @@ fn collect_icc(
 /// The second element of an `ICCBased` array, as the profile it names.
 fn icc_entry(document: &Document, entry: Option<&Object>) -> Option<IccProfile> {
     let entry = entry?;
-    let id = entry.as_reference();
+    let id = crate::named(document, entry);
     let Object::Stream(stream) = document.resolve(entry) else {
         return None;
     };
@@ -2717,7 +2710,7 @@ fn icc_profile(
     match family.as_slice() {
         b"ICCBased" => {
             let entry = items.get(1)?;
-            let id = entry.as_reference();
+            let id = crate::named(document, entry);
             let Object::Stream(stream) = document.resolve(entry) else {
                 return None;
             };
@@ -3827,23 +3820,15 @@ mod tests {
         assert!(Survey::of(&unused).icc_selections().is_empty());
     }
 
-    /// The names a `cs` operand may be without a resource entry are the three device families and
-    /// `Pattern`, which take no parameters, and the three inline-image abbreviations of ISO 32000-2
-    /// Table 92; every other family is an array that a `ColorSpace` resource has to supply, and so
-    /// is a resource name.
+    /// The names a `cs` operand may be without a resource entry are ISO 32000-2 §8.6.8's four: the
+    /// three device families and `Pattern`, which take no parameters. Every other family is an array
+    /// that a `ColorSpace` resource has to supply, and so is a resource name, as Table 92's three
+    /// abbreviations are outside an inline image (§8.9.7, review 3171's G05).
     #[test]
     fn the_family_names_are_the_ones_the_base_standard_lets_a_stream_use_directly() {
-        for direct in [
-            &b"DeviceGray"[..],
-            b"DeviceRGB",
-            b"DeviceCMYK",
-            b"Pattern",
-            b"G",
-            b"RGB",
-            b"CMYK",
-        ] {
+        for direct in [&b"DeviceGray"[..], b"DeviceRGB", b"DeviceCMYK", b"Pattern"] {
             assert!(
-                super::names_a_family(direct),
+                pdf_model::colour::reserved(direct),
                 "{}",
                 String::from_utf8_lossy(direct)
             );
@@ -3858,9 +3843,12 @@ mod tests {
             b"Separation",
             b"DeviceN",
             b"devicergb",
+            b"G",
+            b"RGB",
+            b"CMYK",
         ] {
             assert!(
-                !super::names_a_family(resource),
+                !pdf_model::colour::reserved(resource),
                 "{}",
                 String::from_utf8_lossy(resource)
             );

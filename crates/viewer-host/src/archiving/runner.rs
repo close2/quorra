@@ -22,7 +22,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -628,7 +628,9 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
         said: Said {
             sender,
             partial: String::new(),
+            cut: false,
             lines: Vec::new(),
+            left_out: 0,
             wake,
         },
         committed: Arc::clone(&committed),
@@ -736,32 +738,71 @@ fn worker_s(line: &str) -> String {
     crate::untrusted::said(line, crate::untrusted::SENTENCE_BYTES)
 }
 
+/// The most lines of a worker's this window keeps and shows; a conversion says a line for each
+/// thing it changed or could not, and a person reads none past this many (ADR 10414).
+const MOST_LINES: usize = 10_000;
+
+/// The most bytes of outputs one pass holds in this process's memory (ADR 10414): two gigabytes,
+/// the most a frame carries, which is past what a window's document may be.
+const MOST_HELD: usize = 1 << 31;
+
 /// What the worker says, as whole lines on the window's channel.
 struct Said {
     sender: Sender<Arrived>,
     /// The part of a line the worker has not ended yet.
     partial: String,
-    /// Every line, for [`Converted::lines`].
+    /// Whether the line being read has been said as far as a line is, so that the rest of it is
+    /// passed over until it ends.
+    cut: bool,
+    /// Every line, for [`Converted::lines`]: at most [`MOST_LINES`] of the worker's.
     lines: Vec<String>,
+    /// How many lines past that were left out, which [`Said::flush`] says.
+    left_out: u64,
     wake: Wake,
 }
 
 impl Said {
+    /// Takes `text`, saying each line it ends. What is kept of an unended line is one byte past a
+    /// sentence's bound at most, so a worker that never ends one costs this process nothing.
     fn text(&mut self, text: &str) {
-        self.partial.push_str(text);
-        while let Some(end) = self.partial.find('\n') {
-            let line: String = self.partial.drain(..=end).collect();
-            let line = line.trim_end_matches(['\n', '\r']);
-            if !line.trim().is_empty() {
-                self.line(worker_s(line));
+        for piece in text.split_inclusive('\n') {
+            let (body, ended) = piece
+                .strip_suffix('\n')
+                .map_or((piece, false), |body| (body, true));
+            if !self.cut {
+                let room = crate::untrusted::SENTENCE_BYTES
+                    .saturating_add(1)
+                    .saturating_sub(self.partial.len());
+                let end = body.ceil_char_boundary(room);
+                self.partial.push_str(&body[..end]);
+                self.cut = self.partial.len() > crate::untrusted::SENTENCE_BYTES;
+            }
+            if ended {
+                self.end_line();
             }
         }
     }
 
+    /// Says the line read so far, and starts the next.
+    fn end_line(&mut self) {
+        let line = std::mem::take(&mut self.partial);
+        self.cut = false;
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            return;
+        }
+        if self.lines.len() < MOST_LINES {
+            self.line(worker_s(line));
+        } else {
+            self.left_out = self.left_out.saturating_add(1);
+        }
+    }
+
     fn flush(&mut self) {
-        if !self.partial.trim().is_empty() {
-            let line = std::mem::take(&mut self.partial);
-            self.line(worker_s(&line));
+        self.end_line();
+        if self.left_out > 0 {
+            let left_out = std::mem::take(&mut self.left_out);
+            self.line(format!("{left_out} more lines are left out"));
         }
     }
 
@@ -845,10 +886,7 @@ impl World for WindowWorld {
     }
 
     fn sinks(&self, _to_stdout: bool) -> Box<dyn Sinks> {
-        Box::new(Staged {
-            pass: Mutex::new(Vec::new()),
-            committed: Arc::clone(&self.committed),
-        })
+        Box::new(Staged::holding(MOST_HELD, Arc::clone(&self.committed)))
     }
 
     fn execute(&mut self, request: &ToolRequest) -> Result<ToolResult, String> {
@@ -870,7 +908,20 @@ impl World for WindowWorld {
 /// failed, or a worker that was killed, leaves nothing (ADR 3812's rule, on this side).
 struct Staged {
     pass: Mutex<Vec<(String, Growing)>>,
+    /// How many bytes more the pass may write, over all its outputs.
+    room: Arc<AtomicUsize>,
     committed: Outputs,
+}
+
+impl Staged {
+    /// A pass whose outputs hold at most `most` bytes together.
+    fn holding(most: usize, committed: Outputs) -> Self {
+        Self {
+            pass: Mutex::new(Vec::new()),
+            room: Arc::new(AtomicUsize::new(most)),
+            committed,
+        }
+    }
 }
 
 impl Sinks for Staged {
@@ -880,14 +931,24 @@ impl Sinks for Staged {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((name.to_owned(), Arc::clone(&bytes)));
-        Ok(Box::new(Writer(bytes)))
+        Ok(Box::new(Writer {
+            bytes,
+            room: Arc::clone(&self.room),
+        }))
     }
 
     fn discard(&self, name: &str) -> std::io::Result<()> {
         self.pass
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(held, _)| held != name);
+            .retain(|(held, bytes)| {
+                let taken_back = held == name;
+                if taken_back {
+                    let length = bytes.lock().unwrap_or_else(PoisonError::into_inner).len();
+                    self.room.fetch_add(length, Ordering::SeqCst);
+                }
+                !taken_back
+            });
         Ok(())
     }
 
@@ -911,11 +972,24 @@ impl Sinks for Staged {
 }
 
 /// An output being written into memory.
-struct Writer(Growing);
+struct Writer {
+    bytes: Growing,
+    room: Arc<AtomicUsize>,
+}
 
 impl Write for Writer {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        self.0
+        self.room
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |room| {
+                room.checked_sub(data.len())
+            })
+            .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::QuotaExceeded,
+                    "the conversion wrote more than a window holds in memory".to_owned(),
+                )
+            })?;
+        self.bytes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend_from_slice(data);

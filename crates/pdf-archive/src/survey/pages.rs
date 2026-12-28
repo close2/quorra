@@ -209,9 +209,8 @@ impl Walk<'_> {
             ..State::default()
         };
         for annotation in annotations.iter() {
-            let written = annotation
-                .as_reference()
-                .and_then(|id| constructed.get(&id));
+            let written =
+                crate::named(self.document, annotation).and_then(|id| constructed.get(&id));
             let Object::Dictionary(annotation) = self.document.resolve(annotation) else {
                 continue;
             };
@@ -285,7 +284,7 @@ impl Walk<'_> {
             };
             artwork = stream;
         }
-        let Some(id) = artwork.as_reference() else {
+        let Some(id) = crate::named(document, &artwork) else {
             return;
         };
         let Object::Stream(stream) = document.resolve(&artwork) else {
@@ -383,14 +382,14 @@ impl Walk<'_> {
 
     /// One `/AP` entry, which is either the stream itself or a dictionary of appearance states.
     fn appearance(&mut self, entry: &Object, index: usize, state: &State) {
-        let id = entry.as_reference();
+        let id = crate::named(self.document, entry);
         match self.document.resolve(entry) {
             Object::Stream(stream) => {
                 self.form(&stream, id, index, 0, state, Via::Appearance, false);
             }
             Object::Dictionary(states) => {
                 for (_, one) in states.iter() {
-                    let id = one.as_reference();
+                    let id = crate::named(self.document, one);
                     if let Object::Stream(stream) = self.document.resolve(one) {
                         self.form(&stream, id, index, 0, state, Via::Appearance, false);
                     }

@@ -677,13 +677,15 @@ remedy = "discard"
 # shapes are not the producer's, and they are what the window showed. A face of this machine whose
 # licence forbids embedding is not written so.
 #
+# `unknown-character`: see "fonts/non-symbolic-truetype-uses-a-standard-encoding" below.
+#
 # Two losses of this site are named by no step, because each may show another shape than the window
 # did: `machine-face` and `substitute-stretch`. No step is `picture:page` either: a page whose text
 # can be extracted would lose that text, which the window offered.
 # ---------------------------------------------------------------------------------------------
 
 [site."fonts/font-programs-embedded"]
-try = ["discard:text-as-image", "discard:glyphs-from-to-unicode", "discard:unreadable-program", "discard:layout-from-this-viewer", "discard:refused-map-as-drawn", "discard:stand-in-outlines"]
+try = ["discard:text-as-image", "discard:glyphs-from-to-unicode", "discard:unreadable-program", "discard:layout-from-this-viewer", "discard:refused-map-as-drawn", "discard:stand-in-outlines", "discard:unknown-character"]
 
 # A composite font whose DescendantFonts is not the "one-element array specifying the CIDFont
 # dictionary" ISO 32000-2 Table 119 requires. It is answered by the embedding the row above decides, at the same losses, and it is asked at
@@ -728,7 +730,13 @@ remedy = "discard"
 # and part 4 the font is made symbolic instead, with no encoding, and keeps it. At Levels U and A such a
 # font owes a character for the code, so U+FFFD is written for it, the loss `unknown-character`, each
 # font and how many of its codes in the report.
+# The same is asked where a TrueType font over a CFF program is written as Type1, at
+# "fonts/font-programs-filed-by-their-format", and where a face is embedded for a font that states no encoding, at
+# "fonts/font-programs-embedded": the names that select the glyphs answer for the code there too (doc/adr/10514).
 [site."fonts/non-symbolic-truetype-uses-a-standard-encoding"]
+remedy = "discard"
+
+[site."fonts/font-programs-filed-by-their-format"]
 remedy = "discard"
 
 # A code the pages show of which neither the file nor the program it embeds states a character, such
@@ -839,7 +847,8 @@ remedy = "discard"
 #                                  than the window did, the loss substitute-stretch (A566,
 #                                  doc/adr/2262), and the stop stays;
 #                                  a page photographed for text no reader can name is answered
-#                                  above, by text-as-image alone (doc/adr/2394), and an
+#                                  above, by text-as-image (doc/adr/2394), with picture-incomplete
+#                                  where a simple font's text is not in it (doc/adr/10389), and an
 #                                  Adobe-Identity font proved to draw as the window drew it by
 #                                  glyphs-from-to-unicode alone (A832, doc/adr/2829)
 #   fonts/*                        the window drew glyphs; a refusal no row above answers stays. A

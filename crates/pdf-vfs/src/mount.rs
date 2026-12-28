@@ -136,6 +136,7 @@ impl Vfs {
             attachments: Mutex::new(None),
             metadata: Mutex::new(None),
             provenance,
+            max_entries: self.config.max_entries,
         });
         held.current = Some(Arc::clone(&current));
         Ok(current)

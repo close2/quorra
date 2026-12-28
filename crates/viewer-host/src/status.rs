@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(on_screen(&[]), "");
         let quiet = [PageReports {
             page: 0,
-            notes: &[],
+            notes: (&[]).into(),
         }];
         assert_eq!(on_screen(&quiet), "");
     }
@@ -246,15 +246,15 @@ mod tests {
         let pages = [
             PageReports {
                 page: 1,
-                notes: &second,
+                notes: (&second).into(),
             },
             PageReports {
                 page: 2,
-                notes: &third,
+                notes: (&third).into(),
             },
             PageReports {
                 page: 3,
-                notes: &[],
+                notes: (&[]).into(),
             },
         ];
         assert_eq!(

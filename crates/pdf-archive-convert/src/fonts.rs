@@ -66,6 +66,7 @@
 //! glyph look like* being unable to answer *which character is this code*.
 
 mod as_read;
+mod assumed_names;
 mod bystanders;
 mod cff_notdef_glyph;
 mod cid_cff_notdef_glyph;
@@ -746,6 +747,15 @@ fn digest_of(font: &Dictionary) -> u64 {
 /// The font programs to embed, and the fonts they belong to.
 #[derive(Debug, Default)]
 pub(super) struct Substitutes {
+    /// The target the conversion is for, which decides what a map beside an encoding holds; `None`
+    /// where nothing is embedded yet.
+    target: Option<pdf_archive::Target>,
+    /// The report's line for each map written beside an encoding whose names this reader assumed
+    /// ([`assumed_names`]), by the font it is for.
+    pub(super) said: Vec<(Outcome, String)>,
+    /// The fonts where such a name answers for a code this reader counted on to a character for, which
+    /// the archive then does not give.
+    pub(super) unknown: Vec<(Outcome, super::to_unicode::unknown::UnknownCharacters)>,
     /// The annotations the photographs were drawn with, whose marks are in them and which no page
     /// of the output lists (`super::fenced::TakenAlong`).
     pub(super) along: BTreeSet<ObjectId>,
@@ -919,8 +929,17 @@ impl Substitutes {
             .done
             .iter()
             .flat_map(|font| font.losses.iter())
-            .fold(Losses::default(), Losses::with);
+            .fold(self.losses_of_assumed_names(), Losses::with);
         self.photograph_losses().iter().fold(losses, Losses::with)
+    }
+
+    /// What the names this reader gave the codes of a face cost ([`assumed_names`]).
+    fn losses_of_assumed_names(&self) -> Losses {
+        if self.unknown.is_empty() {
+            Losses::default()
+        } else {
+            Losses::one(Loss::UnknownCharacter)
+        }
     }
 
     /// The losses the fonts themselves incur: those of every face embedded, and of each page only a
@@ -931,7 +950,7 @@ impl Substitutes {
             .done
             .iter()
             .flat_map(|font| font.losses.iter())
-            .fold(Losses::default(), Losses::with);
+            .fold(self.losses_of_assumed_names(), Losses::with);
         faces.and(self.losses_of_pages(|page| page.requirements.is_empty()))
     }
 
@@ -1700,12 +1719,13 @@ fn disagrees(stated: f32, program: f32) -> bool {
 ///
 /// # Photographing around a font (A694 item 1)
 ///
-/// Where the gate is `anywhere`, a font that any of the routes below refuses — except one whose
-/// refusal is about the font's own widths — is held for the photographed page instead, and the
+/// A font that any of the routes below refuses — except one whose refusal is about the font's own
+/// widths — is held for the photographed page instead, whichever gate the profile opened, and the
 /// pass is made again without it: a route that failed part-way has written objects for the font
-/// that nothing should now point at, and a pass that never began the font writes none. At most
-/// [`MAX_FONTS_PHOTOGRAPHED_AROUND`] fonts are held that way, so a document of hostile fonts costs
-/// that many passes and no more.
+/// that nothing should now point at, and a pass that never began the font writes none. Past
+/// [`MAX_FONTS_PHOTOGRAPHED_AROUND`] fonts every font after the refused one that needs a face is held
+/// with it, so a document of hostile fonts costs that many passes and one more, and is refused for
+/// none of them (ADR 10389).
 ///
 /// # A machine's face whose `cmap` cannot be written
 ///
@@ -1721,8 +1741,10 @@ pub(super) fn embed_faces(
 ) -> Result<Substitutes, Because> {
     let gate = routes.gate;
     let fonts = shown_fonts::each_font_once(survey);
-    let mut around: BTreeMap<Outcome, Because> = BTreeMap::new();
+    let mut around: BTreeMap<Asked, Because> = BTreeMap::new();
     let mut without: BTreeMap<ObjectId, Because> = BTreeMap::new();
+    // The refusal of the first font held for the photographed page.
+    let mut before: Option<Because> = None;
     loop {
         let mut failing = None;
         let pass = embed_pass(
@@ -1755,19 +1777,46 @@ pub(super) fn embed_faces(
             }
             Err(refusal) => refusal,
         };
-        let held = gate.offered
-            && gate.anywhere
-            && around.len() < MAX_FONTS_PHOTOGRAPHED_AROUND
-            && photographable(&refusal);
-        let font = failing.and_then(|index: usize| fonts.get(index));
-        match font {
-            Some(used) if held => {
-                around.insert(selected(used), refusal);
+        let held = gate.offered && photographable(&refusal);
+        let Some(font) = failing.filter(|font| held && !around.contains_key(font)) else {
+            // Through the narrow gate a page is a picture only where no reader can read it, and
+            // where it is not, the font's own refusal says what an operator can do about it.
+            return Err(match before.take() {
+                Some(first) if !gate.anywhere => first,
+                _ => refusal,
+            });
+        };
+        before.get_or_insert_with(|| refusal.clone());
+        if around.len() >= MAX_FONTS_PHOTOGRAPHED_AROUND {
+            for asked in the_rest_after(&font, &fonts) {
+                around
+                    .entry(asked)
+                    .or_insert(Because::NotBuiltYet(PAST_THE_FONTS_HELD));
             }
-            _ => return Err(refusal),
         }
+        around.insert(font, refusal);
     }
 }
+
+/// The fonts [`embed_pass`] comes to after `font`.
+fn the_rest_after<'a>(
+    font: &Asked,
+    fonts: &'a [Cow<'_, SelectedFont>],
+) -> impl Iterator<Item = Asked> + 'a {
+    let after = fonts
+        .iter()
+        .position(|used| Asked::Defined(selected(used)) == *font)
+        .map_or(0, |at| at.saturating_add(1));
+    fonts
+        .iter()
+        .skip(after)
+        .map(|used| Asked::Defined(selected(used)))
+}
+
+/// What a font is held for that [`embed_faces`] comes to past its bound.
+const PAST_THE_FONTS_HELD: &str = "this document shows more fonts that no face goes in for than \
+    this program tries one after another, so the fonts after those that need a face are not tried; \
+    a page that shows one is kept as a picture where every loss of that is authorised";
 
 /// What the routes of [`embed_pass`] are given besides the document.
 #[derive(Clone, Copy)]
@@ -1810,8 +1859,8 @@ fn photographable(refusal: &Because) -> bool {
     !matches!(refusal, Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH))
 }
 
-/// One pass over the rendered fonts, leaving in `failing` the position in `fonts` of the font a
-/// refusal came from, and `None` for a refusal that is no font's.
+/// One pass over the rendered fonts, leaving in `failing` the font a refusal came from, and `None` for
+/// a refusal that is no font's.
 ///
 /// `fonts` is the survey's, equal direct dictionaries one entry ([`shown_fonts::each_font_once`]),
 /// so each is asked about every code any page shows in it.
@@ -1824,21 +1873,22 @@ fn embed_pass(
     (survey, fonts): (&Survey, &[Cow<'_, SelectedFont>]),
     spare: &mut Spare,
     routes: &Routes<'_>,
-    (around, without): (&BTreeMap<Outcome, Because>, &BTreeMap<ObjectId, Because>),
-    failing: &mut Option<usize>,
+    (around, without): (&BTreeMap<Asked, Because>, &BTreeMap<ObjectId, Because>),
+    failing: &mut Option<Asked>,
 ) -> Result<Substitutes, Because> {
     let Routes {
         supplied,
         pack,
         lgc,
-        target,
         gate,
         defined,
-        write_fitting,
         shipped_over_the_machines,
-        input: _,
+        ..
     } = *routes;
-    let mut substitutes = Substitutes::default();
+    let mut substitutes = Substitutes {
+        target: Some(routes.target),
+        ..Substitutes::default()
+    };
     let mut drawn_whole = false;
     // **The standard fourteen this conversion itself defined**, each an object of its own that
     // every definition of its name references: the face is embedded once for the name, from the
@@ -1851,25 +1901,48 @@ fn embed_pass(
             id: Some(*id),
             ..drawn.clone()
         };
+        let asked = Asked::Undefined(drawn.name.as_bytes().to_vec());
+        if let Some(refusal) = around.get(&asked) {
+            photographed::defer(
+                document,
+                (&used, asked),
+                refusal.clone(),
+                gate.anywhere,
+                &mut substitutes,
+            );
+            continue;
+        }
+        *failing = Some(asked);
         substitutes.added_fonts.insert(*id);
-        described::describe(
+        // The same search as for a font the file defines without a descriptor: the operator's face,
+        // the one the window drew, the pack's where the shipped one lacks a code, and the shipped
+        // one (ADR 10389).
+        let subtype = name_of(document, &used.dict, "Subtype").unwrap_or_default();
+        embed_simple(
             document,
             &used,
+            (None, &subtype),
             spare,
-            &mut substitutes,
-            (target, write_fitting),
+            routes,
             true,
+            &mut substitutes,
         )?;
     }
-    for (index, used) in fonts.iter().map(Cow::as_ref).enumerate() {
+    for used in fonts.iter().map(Cow::as_ref) {
         // A Type 0 font naming no `CIDFont` is given one that draws nothing, in any mode, since
         // the row it answers binds every font a page uses (ADR 3109).
         if no_descendant::lacks_one(document, used) {
-            if let Some(refusal) = around.get(&selected(used)) {
-                photographed::defer(document, used, refusal.clone(), true, &mut substitutes);
+            if let Some(refusal) = around.get(&Asked::Defined(selected(used))) {
+                photographed::defer(
+                    document,
+                    of_the_file(used),
+                    refusal.clone(),
+                    gate.anywhere,
+                    &mut substitutes,
+                );
                 continue;
             }
-            *failing = Some(index);
+            *failing = Some(Asked::Defined(selected(used)));
             no_descendant::written(document, used, spare, &mut substitutes)?;
             continue;
         }
@@ -1901,29 +1974,35 @@ fn embed_pass(
                     continue;
                 }
                 Shortfall::NotAsRead => {
-                    if let Some(refusal) = around.get(&selected(used)) {
+                    if let Some(refusal) = around.get(&Asked::Defined(selected(used))) {
                         photographed::defer(
                             document,
-                            used,
+                            of_the_file(used),
                             refusal.clone(),
-                            true,
+                            gate.anywhere,
                             &mut substitutes,
                         );
                         continue;
                     }
-                    *failing = Some(index);
+                    *failing = Some(Asked::Defined(selected(used)));
                     return Err(Because::NotBuiltYet(as_read::NOT_WRITTEN_AS_READ));
                 }
                 Shortfall::None => continue,
             }
         };
         if !around.is_empty()
-            && let Some(refusal) = around.get(&selected(used))
+            && let Some(refusal) = around.get(&Asked::Defined(selected(used)))
         {
-            photographed::defer(document, used, refusal.clone(), true, &mut substitutes);
+            photographed::defer(
+                document,
+                of_the_file(used),
+                refusal.clone(),
+                gate.anywhere,
+                &mut substitutes,
+            );
             continue;
         }
-        *failing = Some(index);
+        *failing = Some(Asked::Defined(selected(used)));
         let subtype = name_of(document, &used.dict, "Subtype").unwrap_or_default();
         if subtype == "Type3" {
             continue;
@@ -2056,32 +2135,13 @@ fn embed_simple(
                 (named, program),
             );
         }
-        // A standard font whose shown codes only the pack's face draws is given that face and
-        // a descriptor measured off it (`doc/adr/2938`).
-        if lgc.is_some() {
-            let font = LoadedFont::load(document, &used.dict, &used.name)
-                .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
-            let shipped = pdf_font::standard::shipped_face(document, &used.dict, &used.name).ok();
-            if let Some((face, wanted)) =
-                pack_answers(document, used, &font, shipped.as_ref(), lgc)?
-                && described::described_from_pack(
-                    document,
-                    used,
-                    spare,
-                    substitutes,
-                    (&face, wanted),
-                )?
-            {
-                return Ok(());
-            }
-        }
         return described::describe(
             document,
             used,
             spare,
             substitutes,
             (target, write_fitting),
-            machine_first,
+            (machine_first, lgc),
         );
     }
     // The descriptor as the file states it, an object of its own or written directly inside
@@ -2107,13 +2167,13 @@ fn embed_simple(
     // and it is never a default: a font nobody named takes the shipped route exactly as
     // before (`doc/adr/1209`, `doc/questions/A47`). Then the machine's face the viewer drew the
     // font from, where that face's own licence permits (`doc/adr/2773`, `doc/adr/10018`).
-    let font = LoadedFont::load(document, &reading.dict, &reading.name)
-        .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
+    let operators = named_program(supplied, &requested).map(|(_, program)| program);
+    let (font, by_the_window) = loaded_for_a_face(document, reading, operators, lgc)?;
     // A font the window drew as nothing is written drawing nothing, so no face of the machine's
     // is carried for it (`doc/adr/2830`); one it drew from a substitute is the font a file
     // naming no program states, and may carry the face it was drawn from (`doc/adr/2870`).
     let emptied = cut.as_ref().is_some_and(|cut| cut.drawn_as_nothing);
-    let machine = (machine_first && !emptied).then_some(&font);
+    let machine = (machine_first && !emptied && by_the_window).then_some(&font);
     let face = face_for(
         document,
         supplied,
@@ -2188,9 +2248,8 @@ fn embed_simple(
                 dict: twins.dict.clone(),
                 ..reading.clone()
             };
-            let font = LoadedFont::load(document, &renamed.dict, &renamed.name)
-                .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
-            let machine = (machine_first && !emptied).then_some(&font);
+            let (font, by_the_window) = loaded_for_a_face(document, &renamed, operators, lgc)?;
+            let machine = (machine_first && !emptied && by_the_window).then_some(&font);
             let face = face_for(
                 document,
                 supplied,
@@ -2721,13 +2780,17 @@ fn embed_at_descriptor(
 /// Nothing documents the contrary for an entry of a resource dictionary's `/Font` subdictionary,
 /// so the page selects the same font by the same name and no reader can draw the difference
 /// (`doc/adr/2162`).
+///
+/// Where the face is selected by names nobody stated, a map beside it says so
+/// ([`assumed_names`]).
 pub(super) fn gains(
     document: &Document,
     used: &SelectedFont,
-    entries: Dictionary,
+    mut entries: Dictionary,
     spare: &mut Spare,
     substitutes: &mut Substitutes,
 ) -> Result<(), Because> {
+    assumed_names::said_unknown(document, used, &mut entries, spare, substitutes)?;
     if let Some(font) = used.id {
         if substitutes.added_fonts.contains(&font) {
             let mut written = used.dict.clone();
@@ -2803,6 +2866,56 @@ fn row_for(
     Ok((restatement.row, Some(restatement)))
 }
 
+/// `used` as this program's window draws it, or, where no face this machine offers draws a code the
+/// font declares, as `face` draws it.
+///
+/// What the machine offers decides what the window draws, and not whether a face the profile allows
+/// draws the font: on a machine without fonts a font of Greek letters alone loads over no face of
+/// this program's, and the pack's holds every one (ADR 10389).
+fn loaded_over(
+    document: &Document,
+    used: &SelectedFont,
+    face: &std::sync::Arc<[u8]>,
+) -> Result<LoadedFont, pdf_font::FontError> {
+    match LoadedFont::load(document, &used.dict, &used.name) {
+        Err(pdf_font::FontError::NoSubstitute { .. }) => {
+            LoadedFont::load_standing_in(document, &used.dict, &used.name, face)
+        }
+        loaded => loaded,
+    }
+}
+
+/// [`loaded_over`] the face the search for one would come to, the operator's or the pack's, and
+/// whether it is the window's own drawing.
+fn loaded_for_a_face(
+    document: &Document,
+    used: &SelectedFont,
+    named: Option<&std::sync::Arc<[u8]>>,
+    lgc: Option<&LgcPack>,
+) -> Result<(LoadedFont, bool), Because> {
+    let not_read = |error| Because::not_built_yet_from(FONT_NOT_READ, error);
+    let refused = match LoadedFont::load(document, &used.dict, &used.name) {
+        Ok(font) => return Ok((font, true)),
+        Err(refused @ pdf_font::FontError::NoSubstitute { .. }) => refused,
+        Err(error) => return Err(not_read(error)),
+    };
+    let face = match named {
+        Some(program) => std::sync::Arc::clone(program),
+        None => match pack_face(document, used, lgc)? {
+            Some((face, _)) => face.program,
+            None => {
+                return Err(Because::not_built_yet_from(
+                    NO_SHIPPED_FACE_COVERS_IT,
+                    refused,
+                ));
+            }
+        },
+    };
+    LoadedFont::load_standing_in(document, &used.dict, &used.name, &face)
+        .map(|font| (font, false))
+        .map_err(not_read)
+}
+
 /// The face a substitution embeds for `reading`: the operator's where they named one for
 /// `requested`; where `drawn` is given, the machine's face the viewer drew it from, where it drew
 /// it from one and that face's licence permits embedding it; this program's otherwise, and where
@@ -2816,12 +2929,10 @@ fn face_for(
     (drawn, font, lgc): (Option<&LoadedFont>, &LoadedFont, Option<&LgcPack>),
 ) -> Result<Face, Because> {
     let named = named_program(supplied, requested);
-    // The machine's face is held to the shipped face it stands in for, so where there is no
-    // shipped face for the font the pack's is asked instead, below.
     if named.is_none()
         && let Some(font) = drawn
         && let Ok(shipped) =
-            pdf_font::standard::shipped_face(document, &reading.dict, &reading.name)
+            pdf_font::standard::stood_in_for(document, &reading.dict, &reading.name)
         && let Some(face) = machine_face(document, reading, font, &shipped)?
     {
         return Ok(face);
@@ -2901,9 +3012,12 @@ fn pack_face(
         Err(PackGap::Absent) => return Ok(None),
         Err(PackGap::NotThisPack) => return Err(Because::NotBuiltYet(LGC_PACK_NOT_THIS_PACK)),
     };
-    let face = pdf_font::standard::supplied_face(document, &reading.dict, &reading.name, program)
-        .map_err(|_| Because::NotBuiltYet(LGC_PACK_FACE_NOT_READ))?;
-    Ok(Some((face, wanted)))
+    match pdf_font::standard::supplied_face(document, &reading.dict, &reading.name, program) {
+        Ok(face) => Ok(Some((face, wanted))),
+        // A face that draws nothing the font declares is no answer, and the search goes on.
+        Err(pdf_font::FontError::NoSubstitute { .. }) => Ok(None),
+        Err(_) => Err(Because::NotBuiltYet(LGC_PACK_FACE_NOT_READ)),
+    }
 }
 
 /// The machine's face the viewer drew `font` from, as a face to embed, where it drew it from one
@@ -3678,6 +3792,34 @@ fn selected(used: &SelectedFont) -> Outcome {
         || Outcome::Direct(format!("{:?}", Object::Dictionary(used.dict.clone()))),
         Outcome::Reference,
     )
+}
+
+/// A font of the file and the way its pages select it.
+fn of_the_file(used: &SelectedFont) -> (&SelectedFont, Asked) {
+    (used, Asked::Defined(selected(used)))
+}
+
+/// The font a refusal is about, as the pages that show it select it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Asked {
+    /// One the file defines.
+    Defined(Outcome),
+    /// One of the standard fourteen a content stream names and no resource dictionary defines, by
+    /// that name.
+    Undefined(Vec<u8>),
+}
+
+impl Asked {
+    /// Whether `selection` is of this font.
+    fn is_selected_by(&self, selection: &pdf_model::content::ledger::Selection) -> bool {
+        selection.category == "Font"
+            && match self {
+                Self::Defined(outcome) => selection.outcome == *outcome,
+                Self::Undefined(name) => {
+                    selection.outcome == Outcome::Missing && selection.name == *name
+                }
+            }
+    }
 }
 
 /// The `/BaseFont` a font dictionary names, for a report that has to say what was asked for.

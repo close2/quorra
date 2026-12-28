@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use super::super::steps;
+use super::what_reads_otherwise::{packed, signed_with_a_stream, under_a_table_stream};
 use super::*;
 
 /// The entries the comparison of `bytes` with what its first signature signed reads, beside it.
@@ -138,6 +139,33 @@ fn what_fields_share_is_followed_once_for_all_of_them() {
             .map(|number| (number, "<< /Type /Font /BaseFont /Symbol >>".to_owned()))
             .collect();
         updated(signed(&catalog, page, &extra), &fonts)
+    });
+}
+
+/// The fields below one that states their value, an array whose every member an update wrote again.
+#[test]
+fn a_value_many_fields_inherit_is_followed_once_for_all_of_them() {
+    grows_with_the_file("fields that take one value from above", |count| {
+        let catalog = CATALOG.replace("[5 0 R]", "[5 0 R 6 0 R]");
+        let kids = references(7, count);
+        let values = references(7 + count, count);
+        let mut extra = vec![format!("<< /FT /Ch /T (a) /V [{values}] /Kids [{kids}] >>")];
+        extra.extend((0..count).map(|index| format!("<< /T (f{index}) /Parent 6 0 R >>")));
+        extra.extend((0..count).map(|_| "(one)".to_owned()));
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+        let members: Vec<(u32, String)> = (7 + count..7 + 2 * count)
+            .map(|number| (number, "(another)".to_owned()))
+            .collect();
+        let bytes = updated(signed(&catalog, page, &extra), &members);
+        let last = format!("a.f{}", count - 1);
+        let (_, comparison) = counted(bytes.clone());
+        steps::taken();
+        let judged = comparison.against_transform(&transform(FieldSelection::Include(vec![last])));
+        let read = steps::taken();
+        let objects = u64::from(count);
+        assert_eq!(judged, Ok(FieldJudgement::CoveredFieldChanged { objects }));
+        assert!(read <= u64::from(count) * 20, "{read} for {count}");
+        bytes
     });
 }
 
@@ -508,7 +536,7 @@ fn an_object_stream_expanded_counts_as_held() {
             "<< /Type /ObjStm /N 2 /First 70 0 R /Length {} >>\nstream\n{data}\nendstream",
             data.len()
         );
-        let mut bytes = what_reads_otherwise::signed_with_a_stream(
+        let mut bytes = signed_with_a_stream(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
             &[
                 (70, "10"),
@@ -517,7 +545,7 @@ fn an_object_stream_expanded_counts_as_held() {
             &[30, 31],
             &stream,
         );
-        what_reads_otherwise::under_a_table_stream(&mut bytes, &[(90, "null")], &[], "");
+        under_a_table_stream(&mut bytes, &[(90, "null")], &[], "");
         steps::opened();
         let (_, comparison) = counted(bytes);
         assert_eq!(comparison.changes().redefined.count, 0);
@@ -715,4 +743,113 @@ fn a_kids_array_many_filled_buttons_share_is_read_once() {
             .collect();
         updated(signed(&catalog, page, &extra), &objects)
     });
+}
+
+/// Fields that all have one item of one shared list, whose names are as long as there are fields; and
+/// check boxes that all name one value as long.
+#[test]
+fn a_long_name_many_fields_share_is_read_once() {
+    for button in [false, true] {
+        grows_with_the_file("fields sharing a long name", |count| {
+            let long = "n".repeat(usize::try_from(count).expect("a small count") * 4096);
+            let (shared, field, filled) = if button {
+                (
+                    format!("({long})"),
+                    "/FT /Btn /AS /Off /AP << /N << /Yes 6 0 R /Off 6 0 R >> >>",
+                    "/V 6 0 R",
+                )
+            } else {
+                (
+                    format!("[[(x) ({long})]]"),
+                    "/FT /Ch /Opt 6 0 R",
+                    "/V (x) /I [0]",
+                )
+            };
+            let widget = format!("{field} /T (a) /Rect [0 0 5 5]");
+            let catalog = CATALOG.replace("[5 0 R]", &format!("[5 0 R {}]", references(7, count)));
+            let mut extra = vec![shared];
+            extra.extend((0..count).map(|_| format!("<< {widget} >>")));
+            let objects: Vec<(u32, String)> = (7..7 + count)
+                .map(|number| (number, format!("<< {widget} {filled} >>")))
+                .collect();
+            let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+            let bytes = updated(signed(&catalog, page, &extra), &objects);
+            let judgement = counted(bytes.clone()).1.against(Modification::FormFilling);
+            assert!(
+                matches!(judgement, Judgement::WithinWhatIsPermitted { .. }),
+                "{judgement:?}"
+            );
+            bytes
+        });
+    }
+}
+
+/// `bytes` with the newest entry of each object of `numbers`, whose text there begins with `begins`, one
+/// byte off.
+fn led_one_byte_off(bytes: Vec<u8>, numbers: std::ops::Range<u32>, begins: &str) -> Vec<u8> {
+    let mut text = String::from_utf8(bytes).expect("ascii");
+    for number in numbers {
+        let header = format!("\n{number} 0 obj\n{begins}");
+        let before = text.rfind(&header).expect("the object");
+        let at = before.saturating_add(1);
+        let off = format!("{:010} 00000 n", at.saturating_add(1));
+        text = text.replace(&format!("{at:010} 00000 n"), &off);
+    }
+    text.into_bytes()
+}
+
+/// **What looks like a header is looked for once for all the objects found away from their entries**
+/// (review 3454 C06). An update that begins with places where a comment may part an `obj` from its
+/// numbers, each of which may be any object's, and writes as many objects again with every entry off;
+/// and one that writes an object stream so, behind as many writings of its number as it has members.
+#[test]
+fn places_that_may_be_any_objects_are_not_walked_for_each_object() {
+    let page = |count: u32| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Kept [{}] >>",
+            references(10, count)
+        )
+    };
+    grows_with_the_file("objects off their entries after comments", |count| {
+        let mut extra = vec!["null".to_owned(); 4];
+        extra.extend((0..count).map(|_| "(a)".to_owned()));
+        let mut bytes = signed(CATALOG, &page(count), &extra);
+        for _ in 0..count * 10 {
+            bytes.extend_from_slice(b"%\nobj");
+        }
+        bytes.push(b'\n');
+        let again: Vec<(u32, String)> = (10..10 + count)
+            .map(|number| (number, "(a)".to_owned()))
+            .collect();
+        let bytes = led_one_byte_off(updated(bytes, &again), 10..10 + count, "(a)");
+        let comparison = counted(bytes.clone()).1;
+        assert!(matches!(
+            comparison.against(Modification::None),
+            Judgement::WithinWhatIsPermitted { .. }
+        ));
+        bytes
+    });
+    // Thirty members, and two thousand writings of their stream's number.
+    let numbers: Vec<u32> = (10..40).collect();
+    let members: Vec<(u32, &str)> = numbers.iter().map(|&number| (number, "(a)")).collect();
+    let stream = packed(&members, "");
+    let mut bytes = signed_with_a_stream(&page(30), &[], &numbers, &stream);
+    bytes.extend_from_slice("50 0 obj 1 endobj\n".repeat(2_000).as_bytes());
+    let entries: Vec<(u32, u8, usize, u32)> = (0..)
+        .zip(&numbers)
+        .map(|(index, &number)| (number, 2, 50, index))
+        .collect();
+    under_a_table_stream(&mut bytes, &[(50, &stream)], &entries, "");
+    let text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind("50 0 obj\n<<").expect("the stream");
+    let text = text.replace(
+        &format!("01{at:08x}"),
+        &format!("01{:08x}", at.saturating_add(1)),
+    );
+    let (read, comparison) = counted(text.into_bytes());
+    assert!(matches!(
+        comparison.against(Modification::None),
+        Judgement::WithinWhatIsPermitted { .. }
+    ));
+    assert!(read <= 3 * 2_000, "{read} entries read for 2,000 headers");
 }

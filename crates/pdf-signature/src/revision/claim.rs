@@ -314,6 +314,11 @@ fn of_an_entry(
     dict: &Dictionary,
     key: &[u8],
 ) -> Place {
+    if stands == Stands::InAList
+        && let Some(part) = Part::of_an_annotation(key)
+    {
+        return Place::Of(part);
+    }
     match stands {
         Stands::InAList => match key {
             // Of a signature field a signature, and of any other what a person filled in. A `/DV` that
@@ -328,14 +333,10 @@ fn of_an_entry(
             // colours and captions are written there.
             b"AP" | b"DR" | b"MK" => Place::Shown,
             b"Parent" | b"P" | b"Dest" => Place::Beside,
-            b"A" | b"PA" => Place::Of(Part::Action),
-            b"AA" => Place::Of(Part::Triggers),
             b"Lock" => Place::Of(Part::Lock),
             b"SV" => Place::Of(Part::Seed),
-            b"RV" | b"RC" => Place::Of(Part::Text),
+            b"RV" => Place::Of(Part::Text),
             b"I" | b"TI" => Place::Of(Part::Plain),
-            b"FS" | b"AF" => Place::Of(Part::File),
-            b"Sound" => Place::Of(Part::Sound),
             key if names_an_annotation(dict, key) => Place::Beside,
             _ => Place::Elsewhere,
         },

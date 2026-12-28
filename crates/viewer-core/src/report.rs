@@ -19,20 +19,49 @@ use pdf_model::Unsupported;
 fn colour_space(name: &str, refusal: Option<&pdf_model::refusal::Refusal>) -> String {
     use pdf_model::refusal::{Fallback, Refused};
     let Some(refusal) = refusal else {
-        return format!("the colour space {name} could not be read, and DeviceGray was drawn");
+        return format!(
+            "the colour space {name} could not be read, and a grey was drawn in its place"
+        );
     };
     let what = match refusal.refused {
         Refused::Profile => "its ICC profile",
-        Refused::TintTransform => "its tint transform",
+        Refused::TintTransform | Refused::TintOutputs => "its tint transform",
+        Refused::AlternateSpace => "its alternate space",
+        Refused::InkDescription => "what its attributes dictionary gives for one of its inks",
+        Refused::DefaultSpace => "the default space the page gives for a device space",
+    };
+    let unread = match refusal.refused {
+        Refused::TintOutputs => "does not give the components of its alternate space",
+        Refused::AlternateSpace => "is missing or could not be read",
+        Refused::Profile
+        | Refused::TintTransform
+        | Refused::InkDescription
+        | Refused::DefaultSpace => "is not one this reader reads",
     };
     let why = refusal.bound.map_or_else(
-        || "is not one this reader reads".to_owned(),
+        || unread.to_owned(),
         |bound| format!("passed this reader's bound {bound}"),
     );
     let instead = match refusal.fallback {
         Fallback::Alternate => "its /Alternate was drawn (§8.6.5.5)",
         Fallback::DeviceOfComponents => "the device space of its /N was drawn (§8.6.5.5)",
-        Fallback::Refused => "DeviceGray was drawn",
+        Fallback::Inks => {
+            "each of its inks was drawn on its own, as a grey where the file says nothing else of it"
+        }
+        Fallback::WithoutTheDescription => "it was drawn without that (§8.6.6.5)",
+        Fallback::WithoutTheDefault => "the device space itself was drawn (§8.6.5.6)",
+        // The name is of the intent's own entry, and of the image, rather than of a space.
+        Fallback::WithoutTheIntent => {
+            return format!(
+                "{name} {why}, and the page's device colours were drawn without it (§14.11.5)"
+            );
+        }
+        Fallback::NextSpecification => {
+            return format!(
+                "the image {name}: {what} {why}, and its next colour specification, or the device \
+                 space of its channels, was drawn (§7.4.9)"
+            );
+        }
     };
     format!("the colour space {name}: {what} {why}, and {instead}")
 }
@@ -305,7 +334,7 @@ fn colour_operands(stroking: bool, given: usize, takes: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{damaged_content_stream, describe_repair};
+    use super::{colour_space, damaged_content_stream, describe_repair};
     use pdf_model::content::DamagedStream;
     use pdf_syntax::Damage;
 
@@ -330,6 +359,45 @@ mod tests {
         assert!(
             checked.contains("may not be what the producer wrote"),
             "{checked}"
+        );
+    }
+
+    /// Review 3384's C06 and C04 (ADRs 10474 and 10477): the sentence names the part that was not
+    /// used and what was drawn, and of an output intent or an image it speaks as of one.
+    #[test]
+    fn a_refused_space_is_said_with_what_was_drawn_in_its_place() {
+        use pdf_model::refusal::{Fallback, Refusal, Refused};
+        let said = |name: &str, refused, fallback| {
+            let refusal = Refusal {
+                refused,
+                bound: None,
+                fallback,
+            };
+            colour_space(name, Some(&refusal))
+        };
+        assert_eq!(
+            said("/Cs1", Refused::AlternateSpace, Fallback::Inks),
+            "the colour space /Cs1: its alternate space is missing or could not be read, and each \
+             of its inks was drawn on its own, as a grey where the file says nothing else of it"
+        );
+        assert_eq!(
+            said(
+                "the output intent's /DestOutputProfile",
+                Refused::Profile,
+                Fallback::WithoutTheIntent
+            ),
+            "the output intent's /DestOutputProfile is not one this reader reads, and the page's \
+             device colours were drawn without it (§14.11.5)"
+        );
+        assert_eq!(
+            said("/Cs1", Refused::DefaultSpace, Fallback::WithoutTheDefault),
+            "the colour space /Cs1: the default space the page gives for a device space is not one \
+             this reader reads, and the device space itself was drawn (§8.6.5.6)"
+        );
+        assert_eq!(
+            said("/Im1", Refused::Profile, Fallback::NextSpecification),
+            "the image /Im1: its ICC profile is not one this reader reads, and its next colour \
+             specification, or the device space of its channels, was drawn (§7.4.9)"
         );
     }
 

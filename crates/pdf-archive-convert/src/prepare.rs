@@ -748,8 +748,12 @@ impl FailedRows {
         provenance: &Provenance<'_>,
         remedies: &super::remedies::Remedies,
     ) -> Self {
-        let mut failed: BTreeSet<&'static str> =
-            input.failures().map(|judgement| judgement.id).collect();
+        // A row whose every object the file written whole left out has nothing to prepare (ADR 10691).
+        let mut failed: BTreeSet<&'static str> = input
+            .failures()
+            .filter(|judgement| !judgement.is_left_out())
+            .map(|judgement| judgement.id)
+            .collect();
         if provenance.packet_takes_no_entry {
             failed.insert(metadata::PACKET_ROW);
         }
@@ -3075,7 +3079,7 @@ impl Prepared {
         // The source's header, where it named no version ISO 32000-2 defines: the output's header
         // states the target's, and the record of what the producer wrote there is a condition of
         // writing it (`doc/adr/2558`, `doc/adr/2692`). Read off the source, not a structure this program rebuilt from it.
-        let header_history = super::header::history(source, plan.target);
+        let header_history = super::header::history((document, source), plan.target);
         let parent_tree_history = parent_tree
             .as_ref()
             .ok()
@@ -3584,6 +3588,7 @@ impl Prepared {
             font_maps,
             metrics: metrics.as_ref().ok(),
             unshown_programs,
+            to_unicode: to_unicode.as_ref().ok(),
         };
         let owed = Owed::of(
             plan,
@@ -4373,6 +4378,7 @@ impl Owed {
             font_maps,
             metrics,
             unshown_programs,
+            to_unicode,
         } = already;
         let TrueTypeRoutes {
             symbolic_encodings,
@@ -4443,7 +4449,14 @@ impl Owed {
             // Prepared below, once every other program written at a font's object is.
             cid_keyed_programs: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
             font_files: asked(wanted(Rewrite::FontProgramRefiled), || {
-                super::font_files::refiled(document, truetype_input, spare)
+                let mut refiled = super::font_files::refiled(document, truetype_input, spare)?;
+                refiled.keep_the_characters(
+                    (document, plan.target),
+                    survey,
+                    (to_unicode, wanted(Rewrite::FontMapsAsRead)),
+                    spare,
+                )?;
+                Ok(refiled)
             }),
             collections: asked(wanted(Rewrite::CollectionRestated), || {
                 super::collections::restated(document, input)
@@ -4711,6 +4724,8 @@ pub(super) struct Already<'a> {
     /// The damaged font programs no page shows text with, found before the packet that records
     /// them (ADR 9815).
     unshown_programs: super::unshown_programs::Unshown,
+    /// The maps the rows about `/ToUnicode` write, where they write any.
+    to_unicode: Option<&'a DerivedMaps>,
 }
 
 /// The preparations that put a rendered TrueType font's codes on §9.6.5.4's route.

@@ -144,6 +144,7 @@ impl Interpreter<'_> {
             self.shape_only_glyph = false;
         }
         if let Some(source) = &tiling.tint {
+            self.hear_the_intent(&source.space);
             let binding = Rc::new(super::TintBinding {
                 source: source.clone(),
                 rendering: mark.rendering(),

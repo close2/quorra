@@ -1,5 +1,5 @@
 //! A walk of one Type 1 charstring, through its `Subrs` calls and a `seac`'s two components, far
-//! enough to tell whether it reaches 2345-T01, T04 or T08 (ADR 4027).
+//! enough to tell whether it reaches 2345-T01, T04, T08 or T09 (ADR 4027, ADR 10425).
 //!
 //! The walk reads the plain charstring (Adobe Type 1 Font Format chapter 6's encoding, after
 //! chapter 7's decryption) and asks the dependency's parsed program for the subroutines and the
@@ -14,12 +14,16 @@
 use skrifa::raw::ps::cs::CharstringContext;
 use skrifa::raw::ps::type1::Type1Font;
 
-use super::Defect;
+use super::{Defect, curves_of_four};
 use crate::cff::{EVALUATOR_STACK, ProgramBudget, small_operand};
 
 /// How deep `callsubr` nests before the walk stops following: the Type 1 Font Format's limit of
 /// ten levels for subroutine calls.
 const MAX_DEPTH: usize = 10;
+
+/// What the interpreter's stack holds at the end of a flex: the moves' seven coordinate pairs,
+/// the control height and the end point (chapter 8).
+const FLEX_OPERANDS: usize = 17;
 
 /// Why a run of bytes ended.
 enum Flow {
@@ -55,6 +59,9 @@ struct Walk<'f> {
     /// The last `OtherSubrs` call the interpreter drops the results of, until the operator after
     /// its `pop`s.
     pending: Option<Pending>,
+    /// The operands the interpreter's stack holds beneath [`Self::stack`] while a flex is open, its
+    /// moves adding theirs instead of moving (chapter 8); `None` outside one.
+    flex: Option<usize>,
     /// The side bearing the glyph's `hsbw` or `sbw` stated, which a `seac`'s placement uses.
     sbx: f64,
     /// Whether the run is a `seac` accent placed away from the base's origin.
@@ -87,11 +94,6 @@ pub(crate) fn defect(
     font: &Type1Font,
     program: &mut ProgramBudget,
 ) -> Option<Defect> {
-    // T01 needs `seac` and T08 `callothersubr`, both behind the escape byte 12, and T04 a
-    // `callsubr`, 10; a charstring with neither byte anywhere reaches none of them.
-    if !charstring.iter().any(|byte| matches!(byte, 10 | 12)) {
-        return None;
-    }
     let allowance = program.allowance();
     let mut walk = Walk::new(font, allowance);
     // Whatever the walk ends in, the defect it met on the way is the answer.
@@ -109,6 +111,7 @@ impl<'f> Walk<'f> {
             stack: Vec::new(),
             results: Vec::new(),
             pending: None,
+            flex: None,
             sbx: 0.0,
             offset_accent: false,
             point_set: false,
@@ -145,6 +148,42 @@ impl<'f> Walk<'f> {
     /// Pops one operand, or `Stop` where the stack is empty.
     fn pop(&mut self) -> Result<f64, Stop> {
         self.stack.pop().ok_or(Stop)
+    }
+
+    /// Clears the operand stack, as most operators do, and with it whatever an open flex had
+    /// gathered there.
+    fn clear(&mut self) {
+        self.stack.clear();
+        if let Some(gathered) = &mut self.flex {
+            *gathered = 0;
+        }
+    }
+
+    /// Notes `operator` where the stack holds fewer operands than it takes and the interpreter
+    /// would draw from numbers left over from before ([`Defect::Operands`]).
+    ///
+    /// `hsbw` and `sbw` are not asked: each is a glyph's first command, before which the
+    /// interpreter's stack holds only the zeros it began with. A move inside a flex adds what it
+    /// has to the flex's count, which the flex's end is asked of.
+    fn ask_operands(&mut self, operator: u16) {
+        let held = self.stack.len();
+        let (name, drawn) = match operator {
+            VMOVETO => ("vmoveto", self.flex.is_some() || held >= 1),
+            HMOVETO => ("hmoveto", self.flex.is_some() || held >= 1),
+            RMOVETO => ("rmoveto", self.flex.is_some() || held >= 2),
+            RLINETO => ("rlineto", held.is_multiple_of(2)),
+            VHCURVETO => ("vhcurveto", curves_of_four(held)),
+            HVCURVETO => ("hvcurveto", curves_of_four(held)),
+            CALLSUBR => ("callsubr", held >= 1),
+            DIV => ("div", held >= 2),
+            CALLOTHERSUBR => ("callothersubr", held >= 2),
+            SEAC => ("seac", held >= 5),
+            SETCURRENTPOINT => ("setcurrentpoint", held >= 2),
+            _ => return,
+        };
+        if !drawn {
+            self.found(Defect::Operands(name));
+        }
     }
 
     /// Runs `code` from its first byte, following calls.
@@ -196,6 +235,7 @@ impl<'f> Walk<'f> {
             if operator != POP {
                 self.settle(operator == CALLSUBR);
             }
+            self.ask_operands(operator);
             match operator {
                 CALLSUBR => {
                     if depth >= MAX_DEPTH {
@@ -225,7 +265,7 @@ impl<'f> Walk<'f> {
                 HSBW | SBW => {
                     // not a repair: `hsbw` with no operands moves nothing in the interpreter either.
                     self.sbx = self.stack.first().copied().unwrap_or(0.0);
-                    self.stack.clear();
+                    self.clear();
                 }
                 SEAC => {
                     self.seac(depth)?;
@@ -246,21 +286,35 @@ impl<'f> Walk<'f> {
                 }
                 SETCURRENTPOINT => {
                     self.point_set |= self.offset_accent;
-                    self.stack.clear();
+                    self.clear();
                 }
                 RMOVETO | HMOVETO | VMOVETO | RLINETO | HLINETO | VLINETO | RRCURVETO
                 | VHCURVETO | HVCURVETO => {
                     if self.point_set {
                         self.found(Defect::AccentPointWithoutOffset);
                     }
-                    self.stack.clear();
+                    self.path(operator);
                 }
                 // The hints, `closepath`, `dotsection` and every reserved operator: each clears
                 // the interpreter's stack, and none moves a point.
-                _ => self.stack.clear(),
+                _ => self.clear(),
             }
         }
         Ok(Flow::Returned)
+    }
+
+    /// Empties the stack after a path operator; a move inside a flex leaves its operands to the
+    /// flex, two of them whichever move it is, since the interpreter adds the 0 of a horizontal
+    /// or vertical one.
+    fn path(&mut self, operator: u16) {
+        let held = self.stack.len();
+        if let (Some(gathered), RMOVETO | HMOVETO | VMOVETO) = (&mut self.flex, operator) {
+            let zero = usize::from(operator != RMOVETO);
+            *gathered = gathered.saturating_add(held).saturating_add(zero);
+            self.stack.clear();
+        } else {
+            self.clear();
+        }
     }
 
     /// `callothersubr`: `arg1 … argn n othersubr# callothersubr` (chapter 8), the calls the
@@ -270,10 +324,19 @@ impl<'f> Walk<'f> {
         // not a repair: a count that is no index ends the walk (`Stop`).
         let count = integral(self.pop()?).and_then(|n| usize::try_from(n).ok());
         let count = count.ok_or(Stop)?;
+        let entry = integral(which);
+        if (entry, count) == (Some(0), 3) {
+            // Chapter 8: seven coordinate pairs, then the control height and the end point.
+            // not a repair: with no flex open, the interpreter's stack holds this walk's alone.
+            let gathered = self.flex.take().unwrap_or(0);
+            if gathered.saturating_add(self.stack.len()) < FLEX_OPERANDS {
+                self.found(Defect::Operands("callothersubr"));
+            }
+        }
         let from = self.stack.len().checked_sub(count).ok_or(Stop)?;
         let arguments = self.stack.split_off(from);
         self.results.clear();
-        match (integral(which), count) {
+        match (entry, count) {
             // The end of a flex: the interpreter draws the two curves and leaves the end point
             // for the two `pop`s and `setcurrentpoint`, as entry 0 does.
             (Some(0), 3) => {
@@ -281,9 +344,9 @@ impl<'f> Walk<'f> {
                 self.results.extend([y, x]);
             }
             // The start of a flex, which returns nothing.
-            (Some(1), 0) => {}
+            (Some(1), 0) => self.flex = Some(0),
             // Counter control: the interpreter clears the stack.
-            (Some(12 | 13), _) => self.stack.clear(),
+            (Some(12 | 13), _) => self.clear(),
             // A multiple master blend, which the interpreter computes; the walk does not.
             (Some(14..=18), _) if self.font.weight_vector().len() > 1 => return Err(Stop),
             // Every other entry, hint replacement's 3 among them: the interpreter drops the
@@ -305,6 +368,11 @@ impl<'f> Walk<'f> {
     /// `asb adx ady bchar achar seac`: the base and then the accent, each run from an empty
     /// stack, the accent placed at `adx − asb` plus the glyph's own side bearing across and `ady`
     /// up, as the interpreter places it.
+    ///
+    /// That is the format's reading, corrected: Adobe Technical Note #5015's errata (section 6)
+    /// make `adx` and `ady` the offset between the two characters' left sidebearing points, where
+    /// the book wrote their origins. The base's sidebearing is the accented character's own, which
+    /// the book requires to be the same, and the accent's is `asb` (ADR 10425).
     fn seac(&mut self, depth: usize) -> Result<(), Stop> {
         if self.in_seac {
             return Err(Stop);
@@ -325,6 +393,7 @@ impl<'f> Walk<'f> {
         self.in_seac = true;
         for (component, offset) in [(base, false), (accent, placed)] {
             self.stack.clear();
+            self.flex = None;
             self.results.clear();
             self.offset_accent = offset;
             self.point_set = false;

@@ -476,6 +476,40 @@ fn a_truetype_font_drawn_only_in_mode_three_with_no_entries_is_given_a_descripto
     }
 }
 
+/// A font drawn only in mode 3 whose one code no face this program ships draws, and a face of the machine
+/// does: a Cyrillic letter in a serif. The dictionary owes the four entries all the same (ISO 32000-2 Table 109),
+/// and the shipped face of the family states them, since its measures are what is asked and not its
+/// letters.
+#[test]
+fn a_font_drawn_only_in_mode_three_from_a_face_of_the_machine_is_given_a_descriptor() {
+    let source = a_page_drawing(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /TimesNewRoman /FirstChar 65 /LastChar 65 \
+         /Widths [700] /Encoding << /Type /Encoding /Differences [65 /afii10024] >> >>",
+        b"BT /F1 12 Tf 3 Tr 10 100 Td (A) Tj ET",
+    );
+    let held = Document::open_with_limits(source.clone(), Limits::DEFAULT).expect("opens");
+    let dict = held.get(ObjectId::new(6, 0));
+    let dict = dict.as_dict().expect("the font object");
+    assert!(
+        matches!(
+            pdf_font::standard::shipped_face(&held, dict, "F1"),
+            Err(pdf_font::FontError::NoSubstitute { .. })
+        ),
+        "no shipped face draws the letter"
+    );
+    let drawn = LoadedFont::load(&held, dict, "F1");
+    assert!(
+        drawn.is_ok(),
+        "this machine draws no Cyrillic letter, so nothing was judged: install fonts-dejavu-core"
+    );
+    for target in [
+        Target::Two(Level::B),
+        Target::Four(pdf_archive::Flavour::Plain),
+    ] {
+        described_without_a_program(&source, target, b"TimesNewRoman", 34, the_layout_granted());
+    }
+}
+
 /// Every loss granted but none: then `layout-from-this-viewer`.
 fn the_layout_granted() -> Authorisations {
     let mut authorised = Authorisations::default();

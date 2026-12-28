@@ -267,6 +267,35 @@ fn a_radial_cone_is_a_named_region() {
     assert_eq!(regions(&list), [Construct::Shading]);
 }
 
+/// Review 3174's H15: circles that touch from inside put the brush's origin on its ellipse, where
+/// section 18.3.1.2 calls the outside "rendered inconsistently"; §8.7.4.5.4 paints nothing past
+/// their common tangent, so the family is the region. Circles a little apart keep the brush.
+#[test]
+fn circles_that_touch_from_inside_are_a_named_region() {
+    let family = |start: Point| {
+        let mut list = page();
+        list.push(fill_under(
+            rectangle(0.0, 0.0, 200.0, 100.0),
+            Transform::IDENTITY,
+            shaded(
+                ShadingKind::Radial {
+                    start,
+                    start_radius: 0.0,
+                    end: Point::new(80.3, 50.0),
+                    end_radius: 10.1,
+                    ramp: three(1.0),
+                    extend: (true, true),
+                },
+                Transform::IDENTITY,
+            ),
+        ));
+        regions(&list)
+    };
+    assert_eq!(family(Point::new(70.2, 50.0)), [Construct::Shading]);
+    assert_eq!(family(Point::new(90.4, 50.0)), [Construct::Shading]);
+    assert_eq!(family(Point::new(71.2, 50.0)), []);
+}
+
 /// A ramp of 256 stops along a curve is re-stopped under 100 within a quarter level, and so
 /// reads back within one.
 #[test]

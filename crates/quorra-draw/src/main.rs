@@ -54,6 +54,7 @@ use pdf_model::Pages;
 use pdf_model::content::FontCache;
 use pdf_model::view::ViewState;
 use pdf_render::{Raster, Rasterizer as _, TargetSpec};
+use pdf_sandbox::untrusted;
 use pdf_syntax::Document;
 use render_raster::QuorraRasterizer;
 
@@ -134,12 +135,20 @@ fn main() -> ExitCode {
         Ok((_, warnings)) if warnings.is_empty() => ExitCode::SUCCESS,
         Ok((request, warnings)) => {
             for warning in &warnings {
-                eprintln!("quorra-draw: warning: page {}: {warning}", request.page);
+                // A warning names what the page asked for, in the document's words (ADR 10413).
+                eprintln!(
+                    "quorra-draw: warning: page {}: {}",
+                    request.page,
+                    untrusted::said(warning, untrusted::SENTENCE_BYTES)
+                );
             }
             ExitCode::from(WRITTEN_WITH_WARNINGS)
         }
         Err(failure) => {
-            eprintln!("quorra-draw: {failure}");
+            eprint!(
+                "{}",
+                untrusted::lines(format!("quorra-draw: {failure}\n").as_bytes())
+            );
             ExitCode::from(failure.status())
         }
     }

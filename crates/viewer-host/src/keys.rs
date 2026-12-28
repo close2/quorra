@@ -137,10 +137,9 @@
 use pdf_model::view::{FieldName, Markup};
 use pdf_syntax::ObjectId;
 
+use crate::answering::{Answering, NOT_ANSWERED_YET, NotYet};
 use crate::attaching::Files;
-use viewer_core::{
-    Answer, Command, Edit, FocusMove, PageTarget, Query, Retrace, Selection, Viewer, Zoom,
-};
+use viewer_core::{Command, Edit, FocusMove, PageTarget, Retrace, Selection, Zoom};
 
 /// A key this program has a meaning for.
 ///
@@ -893,11 +892,13 @@ pub enum Decided {
 /// **One function rather than the same twenty lines in four hosts.** Three windows and the C ABI
 /// each made these decisions beside the one [`meaning`] they shared, worded the markup's sentence
 /// four times and ordered the focused button four times; the fourth copy is where two of them would
-/// have stopped agreeing. What a host keeps is what its toolkit must do with the answer: give the
+/// have stopped agreeing. **Where the viewer has not answered yet** what the focus is on or what is
+/// selected, [`NOT_ANSWERED_YET`] is said and nothing is done: Space on a check box nobody has heard
+/// of yet would otherwise turn the page (ADR 10459). What a host keeps is what its toolkit must do with the answer: give the
 /// keyboard to where a tab walk landed, scroll its own view, present.
 #[must_use]
 pub fn decide(
-    viewer: &Viewer,
+    viewer: &dyn Answering,
     key: Key,
     held: Modifiers,
     mode: Mode,
@@ -905,17 +906,19 @@ pub fn decide(
     keyboard: Keyboard,
 ) -> Decided {
     let focused = match keyboard {
-        Keyboard::Page => crate::pressed(viewer, key, held),
-        Keyboard::Control => None,
+        Keyboard::Page => crate::form::operated_by(viewer, key, held),
+        Keyboard::Control => Ok(None),
     };
-    if let Some(pressed) = focused {
-        return operated(pressed);
+    match focused {
+        Ok(Some(pressed)) => return operated(pressed),
+        Ok(None) => {}
+        Err(NotYet) => return Decided::Say(NOT_ANSWERED_YET.to_owned()),
     }
     match meaning(key, held, mode, waiting) {
         None => Decided::Nothing,
         Some(Meaning::Window(act)) => Decided::Window(act),
-        Some(Meaning::Send(Command::Edit(Edit::Markup { .. }))) if !selected(viewer) => {
-            Decided::Say(SELECT_FIRST.to_owned())
+        Some(Meaning::Send(markup @ Command::Edit(Edit::Markup { .. }))) => {
+            crate::answering::mark_up(viewer, markup)
         }
         Some(Meaning::Send(command)) => Decided::Send(command),
     }
@@ -980,12 +983,6 @@ fn operated(pressed: crate::Pressed) -> Decided {
             said.map_or(Decided::Nothing, Decided::Say)
         }
     }
-}
-
-/// Whether anything on the page is selected for §12.5.6.10's markup to mark up.
-fn selected(viewer: &Viewer) -> bool {
-    matches!(viewer.query(Query::Selection),
-        Answer::Selected(selection) if !selection.quads.is_empty())
 }
 
 /// The message [`WindowAct::ScrollBy`]'s distance comes to in a window whose display scale is

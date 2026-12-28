@@ -1,6 +1,7 @@
 //! What the viewer answers when asked: [`Viewer::query`] and the printed-page and layer answers it
 //! assembles from the open documents. Nothing here changes the state.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -265,7 +266,7 @@ impl Viewer {
                     .filter_map(|on_screen| {
                         Some(PageReports {
                             page: on_screen.page,
-                            notes: &on_screen.interpreted.as_ref()?.reports,
+                            notes: Cow::Borrowed(&on_screen.interpreted.as_ref()?.reports),
                         })
                     })
                     .collect(),
@@ -296,17 +297,17 @@ impl Viewer {
                     .filter_map(|on_screen| {
                         Some(PageText {
                             page: on_screen.page,
-                            text: &on_screen.readback(open)?.text,
+                            text: Cow::Borrowed(&on_screen.readback(open)?.text),
                         })
                     })
                     .collect(),
             ),
             Query::TrustedListReferences => {
-                Answer::TrustedListReferences(&open.about(&self.trust).references)
+                Answer::TrustedListReferences(Cow::Borrowed(&open.about(&self.trust).references))
             }
             Query::Signatures => Answer::Signatures(crate::viewer::signed_revision::named(open)),
             Query::RevocationLocations => {
-                Answer::RevocationLocations(&open.about(&self.trust).revocation)
+                Answer::RevocationLocations(Cow::Borrowed(&open.about(&self.trust).revocation))
             }
         }
     }

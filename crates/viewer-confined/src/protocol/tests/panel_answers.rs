@@ -1414,9 +1414,12 @@ fn every_panel_answer_round_trips() {
     let shown = vec![
         viewer_core::PageText {
             page: 3,
-            text: "Caf\u{e9}\nna\u{ef}ve",
+            text: "Caf\u{e9}\nna\u{ef}ve".into(),
         },
-        viewer_core::PageText { page: 4, text: "" },
+        viewer_core::PageText {
+            page: 4,
+            text: "".into(),
+        },
     ];
     let Reply::Text(read) = round_trip(&Answer::Text(shown)) else {
         panic!("a page's text comes back as one");
@@ -1442,7 +1445,8 @@ fn every_panel_answer_round_trips() {
         "https://tl.example/a.xml".to_owned(),
         "http://tl.example/b%20c.xml".to_owned(),
     ];
-    let Reply::TrustedListReferences(read) = round_trip(&Answer::TrustedListReferences(&locations))
+    let Reply::TrustedListReferences(read) =
+        round_trip(&Answer::TrustedListReferences((&locations).into()))
     else {
         panic!("the references come back as themselves");
     };
@@ -1457,7 +1461,9 @@ fn every_panel_answer_round_trips() {
         ocsp: vec!["http://ocsp.example.test/r/MEMw%2BA%3D%3D".to_owned()],
         certificates: vec!["http://ca.example.test/signer.der".to_owned()],
     }];
-    let Reply::RevocationLocations(read) = round_trip(&Answer::RevocationLocations(&wanted)) else {
+    let Reply::RevocationLocations(read) =
+        round_trip(&Answer::RevocationLocations((&wanted).into()))
+    else {
         panic!("the locations come back as themselves");
     };
     assert_eq!(read, wanted, "every certificate, every location");
@@ -1469,11 +1475,11 @@ fn every_panel_answer_round_trips() {
     let said = vec![
         viewer_core::PageReports {
             page: 2,
-            notes: &first,
+            notes: (&first).into(),
         },
         viewer_core::PageReports {
             page: 5,
-            notes: &second,
+            notes: (&second).into(),
         },
     ];
     let Reply::Reports(read) = round_trip(&Answer::Reports(said)) else {

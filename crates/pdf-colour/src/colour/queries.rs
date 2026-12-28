@@ -7,6 +7,7 @@ use super::device_cmyk::channel;
 use super::grey_route::GreyIdentity;
 use super::rgb_route::RgbIdentity;
 use super::{ColourSpace, MAX_DEPTH, Reading, Tints};
+use crate::refusal::{Fallback, Refused};
 
 impl ColourSpace {
     /// Table 88's default `/Decode` pair for one component of an image in this space.
@@ -129,7 +130,57 @@ impl ColourSpace {
         }
         let table = document.get_key(resources, "ColorSpace");
         let entry = table.as_dict()?.get(key)?;
-        Self::parse_at(document, entry, resources, reading, depth.saturating_add(1))
+        // A default that is refused stands in for nothing: the device family it was to replace says
+        // more of its colours than the default's inks would.
+        Self::parse_or_else(
+            (Refused::DefaultSpace, Fallback::WithoutTheDefault),
+            document,
+            entry,
+            resources,
+            reading,
+            depth.saturating_add(1),
+        )
+    }
+
+    /// Whether an output intent whose profile has `components` decides a colour of this space, read
+    /// on a page whose intent in force is `in_force`: ISO 32000-2 §14.11.5, ADR 10523.
+    ///
+    /// Asked of an intent that was not used, or was used with something to say. A device space that
+    /// a default, a group's CMYK space or an intent answered for is no longer in the space at all
+    /// (`Self::device_family`), so one that is still there is one the intent in question would have
+    /// answered for where the counts agree. A `DeviceGray` beside four components is the press's
+    /// black ink ([`super::GreyReading::IntentBlack`]). `components` is `None` where nothing says
+    /// how many the profile has, and it might then have decided any.
+    ///
+    /// What stands in for an `ICCBased` space's profile is not counted: §8.6.5.5 has the alternate
+    /// drawn, and that is the space's news. Neither is a `Pattern`'s underlying space, which paints
+    /// only where an uncoloured pattern does.
+    #[must_use]
+    pub fn an_intent_decides(&self, components: Option<usize>, in_force: Option<&Self>) -> bool {
+        let of = |counts: &[usize]| components.is_none_or(|count| counts.contains(&count));
+        let within = |space: &Self| space.an_intent_decides(components, in_force);
+        match self {
+            Self::Gray => of(&[1, 4]),
+            Self::Rgb => of(&[3]),
+            Self::Cmyk => of(&[4]),
+            Self::Icc { profile } => {
+                of(&[profile.channels()])
+                    && matches!(in_force, Some(Self::Icc { profile: intent })
+                        if std::sync::Arc::ptr_eq(intent, profile))
+            }
+            Self::Indexed { base, .. } => within(base),
+            Self::Separation { alternate, .. } => within(alternate),
+            Self::Simulated { process, spots, .. } => {
+                process.as_deref().is_some_and(within) || spots.iter().flatten().any(within)
+            }
+            Self::Lab { .. }
+            | Self::CalGray { .. }
+            | Self::CalRgb { .. }
+            | Self::AllColourants
+            | Self::NoColourant { .. }
+            | Self::IccAlternate { .. }
+            | Self::Pattern { .. } => false,
+        }
     }
 
     /// The identity of this space's profile, where the space is an [`Self::Icc`].

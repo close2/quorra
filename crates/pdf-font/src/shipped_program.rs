@@ -743,8 +743,11 @@ fn differences_are_listed_names(document: &Document, encoding: &Dictionary) -> b
 /// The source's code-to-name table, written as an encoding dictionary on `base`.
 ///
 /// §9.6.5.1 makes an encoding exactly that table, so this restates it rather than changing it:
-/// `/Differences` names, for every code whose glyph name the source's encoding states and the
-/// base does not, the name the source gave it. With no base, every named code is listed, which is
+/// `/Differences` names, for every code whose glyph this reader selects by a name and the base does
+/// not give that name, the name it selects by. That is the name the source's encoding states where it
+/// states one, and this reader's own choice where it does not: a caller that writes the result says in
+/// a `/ToUnicode` which characters nobody stated, since ISO 32000-2 §9.10.2 reads text by these names.
+/// With no base, every named code is listed, which is
 /// what a symbolic face needs: §9.6.5.1 makes the base of a dictionary without `/BaseEncoding` the
 /// *program's* built-in encoding, and the Annex D.5 and D.6 table the viewer read the source's
 /// names from is not the shipped program's. A caller that embeds the result checks that each

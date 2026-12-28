@@ -155,8 +155,8 @@ impl Form {
             }
             form.cut |= shown.written_in_a_page;
             form.parts = vec![
-                Parts::of(current, now.numbers),
-                Parts::of(signed, then.numbers),
+                Parts::of(current, now, &form.fields),
+                Parts::of(signed, then, &form.fields),
             ];
         }
         form
@@ -212,6 +212,7 @@ impl Form {
         let index = self.fields.len();
         self.of.entry(number).or_default().insert(index);
         walked.numbers.insert(number);
+        walked.indices.push(index);
         walked.fields = walked.fields.saturating_add(1);
         self.fields.push(Field {
             name,
@@ -239,17 +240,26 @@ impl Form {
             .collect();
         let fields = owners.clone();
         for parts in &self.parts {
-            let mut order: Vec<(usize, u32)> = parts
+            let mut order: Vec<(usize, Source)> = parts
                 .fields
                 .iter()
-                .filter_map(|number| Some((*fields.get(number)?, *number)))
+                .filter_map(|number| Some((*fields.get(number)?, Source::Object(*number))))
                 .collect();
+            for (&index, takes) in &parts.takes {
+                if holds.get(index).copied().unwrap_or(false) {
+                    order.extend(takes.iter().map(|&from| (index, from)));
+                }
+            }
             order.sort_unstable();
             let mut entered: BTreeSet<u32> = BTreeSet::new();
-            for (index, field) in order {
-                let mut waiting = vec![field];
-                while let Some(number) = waiting.pop() {
-                    for &part in parts.leads.get(&number).into_iter().flatten() {
+            let mut taken: BTreeSet<Source> = BTreeSet::new();
+            for (index, from) in order {
+                if !taken.insert(from) {
+                    continue;
+                }
+                let mut waiting = vec![from];
+                while let Some(from) = waiting.pop() {
+                    for &part in parts.leads.get(&from).into_iter().flatten() {
                         steps::step();
                         if entered.insert(part) {
                             // An object that is a field in the other state is that field alone.
@@ -257,7 +267,7 @@ impl Form {
                                 let owner = owners.entry(part).or_insert(index);
                                 *owner = (*owner).min(index);
                             }
-                            waiting.push(part);
+                            waiting.push(Source::Object(part));
                         }
                     }
                 }
@@ -379,6 +389,7 @@ impl Form {
             walked.numbers.insert(id.number);
             self.of.entry(id.number).or_default().insert(index);
         }
+        walked.indices.push(index);
         walked.fields = walked.fields.saturating_add(1);
         self.fields.push(Field {
             name: name.clone(),
@@ -428,19 +439,40 @@ pub(super) struct Shown<'a> {
     pub(super) written_in_a_page: bool,
 }
 
+/// What names a part of a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    /// A field's own object, or a part of one.
+    Object(u32),
+    /// An entry of [`INHERITED`], by its place there, in the object that states it for the fields below.
+    Entry(u32, usize),
+    /// A field written in its parent's array, by its place in [`Form::fields`].
+    InPlace(usize),
+}
+
 /// What the fields of one state lead to.
 #[derive(Debug, Default)]
 struct Parts {
     /// The fields and widgets, by object number.
     fields: BTreeSet<u32>,
+    /// What a field has beside what its own object names, by its place in [`Form::fields`]: the entries
+    /// it takes from above, and what it names where it is no object itself.
+    ///
+    /// §12.7.4.1 has a field below inherit such an entry, so the entry's object is as much the value of
+    /// each field that takes it as of the one that states it (ADR 10498). It is followed once, however
+    /// many take it.
+    takes: BTreeMap<usize, BTreeSet<Source>>,
     /// What each field, and each part of one, names that is no field itself.
-    leads: BTreeMap<u32, Vec<u32>>,
+    leads: BTreeMap<Source, Vec<u32>>,
 }
 
 impl Parts {
-    /// What `fields` lead to in `document`, each object read once however many of them share it.
-    fn of(document: &Document, fields: BTreeSet<u32>) -> Self {
-        let mut leads: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    /// What the fields `walked` in `document`, among `all`, lead to, each object read once however many
+    /// of them share it.
+    fn of(document: &Document, walked: Walked, all: &[Field]) -> Self {
+        let fields = walked.numbers;
+        let mut leads: BTreeMap<Source, Vec<u32>> = BTreeMap::new();
+        let mut takes: BTreeMap<usize, BTreeSet<Source>> = BTreeMap::new();
         let mut entered: BTreeSet<Led> = BTreeSet::new();
         let mut waiting: Vec<Led> = fields
             .iter()
@@ -449,6 +481,49 @@ impl Parts {
                 within: Within::Field,
             })
             .collect();
+        let mut above = Above::default();
+        for index in walked.indices {
+            let Some((field, dict)) = all
+                .get(index)
+                .and_then(|field| Some((field, field.dictionary(document)?)))
+            else {
+                continue;
+            };
+            let mut sources: Vec<(Source, Vec<Led>)> = Vec::new();
+            for (holder, entry) in above.taken_by(document, field, &dict) {
+                let from = Source::Entry(holder, entry);
+                let mut names = Vec::new();
+                if !leads.contains_key(&from)
+                    && let Object::Dictionary(states) = document.get(document.defined_id(holder))
+                    && let Some(value) = INHERITED.get(entry).and_then(|key| states.get(key))
+                {
+                    leads_to(value, Within::Field, &mut names);
+                }
+                sources.push((from, names));
+            }
+            if let Some(direct) = &field.direct {
+                let mut names = Vec::new();
+                leads_to(
+                    &Object::Dictionary(direct.clone()),
+                    Within::Field,
+                    &mut names,
+                );
+                sources.push((Source::InPlace(index), names));
+            }
+            for (from, names) in sources {
+                takes.entry(index).or_default().insert(from);
+                let of_it = leads.entry(from).or_default();
+                for next in names {
+                    steps::step();
+                    if !fields.contains(&next.to) {
+                        of_it.push(next.to);
+                        if entered.insert(next) {
+                            waiting.push(next);
+                        }
+                    }
+                }
+            }
+        }
         while let Some(at) = waiting.pop() {
             let mut names = Vec::new();
             leads_to(
@@ -461,13 +536,100 @@ impl Parts {
                 if fields.contains(&next.to) {
                     continue;
                 }
-                leads.entry(at.to).or_default().push(next.to);
+                leads
+                    .entry(Source::Object(at.to))
+                    .or_default()
+                    .push(next.to);
                 if entered.insert(next) {
                     waiting.push(next);
                 }
             }
         }
-        Self { fields, leads }
+        Self {
+            fields,
+            takes,
+            leads,
+        }
+    }
+}
+
+/// The object that states each entry of [`INHERITED`] for a field, where one does.
+type Stated = [Option<u32>; INHERITED.len()];
+
+/// Where the fields of one state find the entries they may inherit, each object asked once.
+#[derive(Debug, Default)]
+struct Above {
+    /// By object number, what it states or takes itself.
+    stated: BTreeMap<u32, Stated>,
+}
+
+impl Above {
+    /// The entries `field`, which is `dict`, takes from above, each by the object that states it and
+    /// its place in [`INHERITED`].
+    ///
+    /// The field above is the one `/Parent` names, and the one whose `/Kids` led here where a file has
+    /// the two disagree: a reader may go by either.
+    fn taken_by(
+        &mut self,
+        document: &Document,
+        field: &Field,
+        dict: &Dictionary,
+    ) -> BTreeSet<(u32, usize)> {
+        let named = dict.get("Parent").and_then(Object::as_reference);
+        let listed = field.under.get(usize::from(field.direct.is_none()));
+        let above: BTreeSet<u32> = named
+            .map(|id| id.number)
+            .into_iter()
+            .chain(listed.copied())
+            .collect();
+        let mut taken = BTreeSet::new();
+        for number in above {
+            for (entry, holder) in self.stated(document, number).into_iter().enumerate() {
+                if let Some(holder) = holder
+                    && INHERITED
+                        .get(entry)
+                        .is_some_and(|key| document.get_key(dict, key).is_null())
+                {
+                    taken.insert((holder, entry));
+                }
+            }
+        }
+        taken
+    }
+
+    /// What object `number` states of [`INHERITED`], or takes from the objects its `/Parent` leads to.
+    fn stated(&mut self, document: &Document, number: u32) -> Stated {
+        let mut chain: Vec<(u32, Dictionary)> = Vec::new();
+        let mut passed = BTreeSet::new();
+        let mut next = Some(number);
+        let mut found = Stated::default();
+        while let Some(number) = next {
+            steps::step();
+            if let Some(stated) = self.stated.get(&number) {
+                found = *stated;
+                break;
+            }
+            let Object::Dictionary(dict) = document.get(document.defined_id(number)) else {
+                break;
+            };
+            if !passed.insert(number) {
+                break;
+            }
+            next = dict
+                .get("Parent")
+                .and_then(Object::as_reference)
+                .map(|id| id.number);
+            chain.push((number, dict));
+        }
+        for (number, dict) in chain.into_iter().rev() {
+            for (holder, key) in found.iter_mut().zip(INHERITED) {
+                if !document.get_key(&dict, key).is_null() {
+                    *holder = Some(number);
+                }
+            }
+            self.stated.insert(number, found);
+        }
+        found
     }
 }
 
@@ -482,6 +644,8 @@ struct Walked {
     numbers: BTreeSet<u32>,
     /// How many fields and widgets, direct ones included.
     fields: usize,
+    /// Where each of them stands in [`Form::fields`].
+    indices: Vec<usize>,
 }
 
 /// Whether two directly written fields say the same.

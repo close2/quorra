@@ -19,10 +19,13 @@ use std::collections::BTreeSet;
 use pdf_syntax::{Dictionary, Object};
 
 use super::claim::{Claim, Claims, Place, Stands, written};
-use super::{Evidence, Kind, name, named_in, steps};
+use super::{
+    Bucket, Evidence, Exercise, Kind, Operation, can_be_a_value, field_type, is_another_annotation,
+    name, named_in, steps,
+};
 
 /// What an entry holds that may be, or has to be, an object of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Part {
     /// A signature field lock dictionary (Table 236).
     Lock,
@@ -97,6 +100,10 @@ const SOUND: [&str; 11] = [
 
 /// Table 5's entries likewise.
 const TEXT: [&str; 4] = ["Length", "Filter", "DecodeParms", "DL"];
+
+/// The entries of such a stream that say how its data is read, and what an embedded file states of
+/// itself: values, and no names a resource dictionary chose.
+pub(super) const STREAM_ENTRIES: [&str; 5] = ["Length", "Filter", "DecodeParms", "DL", "Params"];
 
 /// Table 197's triggers.
 pub(super) const TRIGGERS: [&str; 10] = ["E", "X", "D", "U", "Fo", "Bl", "PO", "PC", "PV", "PI"];
@@ -176,6 +183,26 @@ impl Part {
                 name(dict, "Type").as_deref() != Some("Page")
             }
             _ => false,
+        }
+    }
+
+    /// The part that the entry `key` of an annotation holds (Tables 166, 172, 176, 187 and 188).
+    pub(super) fn of_an_annotation(key: &[u8]) -> Option<Self> {
+        match key {
+            b"A" | b"PA" => Some(Self::Action),
+            b"AA" => Some(Self::Triggers),
+            b"RC" => Some(Self::Text),
+            b"FS" | b"AF" => Some(Self::File),
+            b"Sound" => Some(Self::Sound),
+            _ => None,
+        }
+    }
+
+    /// The part that the entry `key` of this part holds.
+    pub(super) fn holds(self, key: &[u8]) -> Option<Self> {
+        match self.place(key) {
+            Place::Of(part) => Some(part),
+            _ => None,
         }
     }
 
@@ -284,6 +311,72 @@ pub(super) fn is_a_form(object: &Object) -> bool {
         }
 }
 
+/// Places each unplaced object that the signed revision had as a [`Part`] of an annotation, or as a
+/// field's value, and that an update wrote again as that or took away; and gives the fields whose
+/// value it was.
+///
+/// Table 257's level 3 permits "annotation creation, deletion, and modification" and its level 2
+/// "filling in forms", and neither is another operation where a producer numbered what the annotation
+/// or the field holds (§7.3.10, ADR 10470). Every entry of the signed revision that names the object
+/// has it be that part, so nothing else of the document changed with it. What an update names it by is
+/// asked with every other name an update writes ([`Claims::take_back`]).
+pub(super) fn place_what_stood(evidence: &Evidence<'_>, claims: &mut Claims) -> BTreeSet<u32> {
+    let mut fields = BTreeSet::new();
+    for number in claims.of_kind(Kind::Unclassified) {
+        let (Some(&bucket), Some(ways)) = (evidence.buckets.get(&number), evidence.ways(number))
+        else {
+            continue;
+        };
+        let now = match bucket {
+            Bucket::Removed => Object::Null,
+            Bucket::Redefined if !evidence.is_out_of_reach(number) => evidence.after(number),
+            _ => continue,
+        };
+        let is_a_value = ways.only_a_value();
+        let Some(part) = ways.only_as_a_part().or(is_a_value.then_some(Part::Value)) else {
+            continue;
+        };
+        if !part.is(&evidence.before(number)) || !(now.is_null() || part.is(&now)) {
+            continue;
+        }
+        let holders = || evidence.reached.named_by(number);
+        let (kind, operation) = if is_a_value {
+            if !can_be_a_value(evidence.current, &now)
+                || !holders().all(|field| is_the_value_of(evidence, number, field))
+            {
+                continue;
+            }
+            fields.extend(holders());
+            (Kind::FieldFilledIn, Operation::FormFilledIn)
+        } else if bucket == Bucket::Removed
+            && holders().all(|holder| evidence.buckets.get(&holder) == Some(&Bucket::Removed))
+        {
+            (Kind::Annotation, Operation::AnnotationDeleted)
+        } else {
+            (Kind::Annotation, Operation::AnnotationModified)
+        };
+        claims.place_object(
+            number,
+            Claim::standing(kind, Exercise::Did(operation), Stands::As(part)),
+        );
+    }
+    fields
+}
+
+/// Whether object `number` is what the signed revision's object `field` states as its value, and that
+/// one is a field and no signature field.
+fn is_the_value_of(evidence: &Evidence<'_>, number: u32, field: u32) -> bool {
+    steps::step();
+    let Object::Dictionary(dict) = evidence.before(field) else {
+        return false;
+    };
+    dict.get("V")
+        .and_then(Object::as_reference)
+        .is_some_and(|value| value.number == number)
+        && !is_another_annotation(&dict)
+        && field_type(evidence.signed, &dict).is_some_and(|kind| kind != "Sig")
+}
+
 /// Places each unplaced object that an admitted one names as a [`Part`] of itself, and what that
 /// names in turn, as the change the naming one is.
 ///
@@ -292,7 +385,7 @@ pub(super) fn place_the_parts(evidence: &Evidence<'_>, claims: &mut Claims) {
     let mut waiting: Vec<(u32, Claim)> = claims
         .objects()
         .filter(|(_, claim)| {
-            claim.stands == Stands::InAList
+            matches!(claim.stands, Stands::InAList | Stands::As(_))
                 && matches!(
                     claim.kind,
                     Kind::FieldFilledIn | Kind::Signing | Kind::Annotation

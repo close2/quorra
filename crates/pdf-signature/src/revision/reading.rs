@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 
+use pdf_syntax::xref::Location;
 use pdf_syntax::{Document, Object, repair};
 
 use super::{NotComparable, changed_keys, same_value, steps};
@@ -76,6 +77,42 @@ pub(super) fn are_read_within_the_files(
     true
 }
 
+/// What [`read_otherwise`] found.
+#[derive(Debug, Default)]
+pub(super) struct Readings {
+    /// Those that do not read alike in the two states.
+    pub(super) otherwise: Vec<u32>,
+    /// Those that the current state reads by a header and not by their entry, or as members of a stream
+    /// that it reads so, or as null.
+    pub(super) away_from_their_entries: BTreeSet<u32>,
+}
+
+impl Readings {
+    /// Takes those of `numbers` that the reader of the current state found by their headers.
+    fn keep_those_misfiled(
+        &mut self,
+        readers: Option<&(Document, Document)>,
+        current: &Document,
+        numbers: &[u32],
+    ) {
+        let reader = readers.map_or(current, |(_, after)| after);
+        let misfiled: BTreeSet<u32> = reader.misfiled_objects().into_iter().collect();
+        if misfiled.is_empty() {
+            return;
+        }
+        let is_away = |number: u32| {
+            steps::step();
+            misfiled.contains(&number)
+                || matches!(
+                    current.xref().location(number),
+                    Some(Location::InStream { stream, .. }) if misfiled.contains(&stream)
+                )
+        };
+        let away = numbers.iter().copied().filter(|&number| is_away(number));
+        self.away_from_their_entries.extend(away);
+    }
+}
+
 /// Those of `numbers`, whose entries place them alike in both states, that do not read alike.
 ///
 /// An object the two tables give one entry, and whose reading stays inside the bytes both states
@@ -94,7 +131,7 @@ pub(super) fn read_otherwise(
     signed: &Document,
     current: &Document,
     numbers: &[u32],
-) -> Result<Vec<u32>, NotComparable> {
+) -> Result<Readings, NotComparable> {
     let end = signed.bytes().len();
     let is_plain = signed.trailer().get("Encrypt").is_none();
     let numbers: Vec<u32> = numbers
@@ -108,7 +145,7 @@ pub(super) fn read_otherwise(
         })
         .collect();
     if numbers.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Readings::default());
     }
     let reopened = || {
         steps::open();
@@ -120,7 +157,7 @@ pub(super) fn read_otherwise(
     let mut held = 0_usize;
     // Streams that do not lie inside one another hold no more than the file between them.
     let mut left = signed.bytes().len().saturating_add(current.bytes().len());
-    let mut otherwise = Vec::new();
+    let mut readings = Readings::default();
     for &number in &numbers {
         steps::step();
         let expanded = readers.as_ref().map_or(0, |(before, after)| {
@@ -130,6 +167,7 @@ pub(super) fn read_otherwise(
         });
         if held.saturating_add(expanded) > HELD_BY_ONE_PAIR {
             is_read_one_way(readers.as_ref(), signed, current)?;
+            readings.keep_those_misfiled(readers.as_ref(), current, &numbers);
             pairs = pairs.saturating_add(1);
             if pairs > PAIRS {
                 return Err(NotComparable::NotReadOneWay);
@@ -163,11 +201,14 @@ pub(super) fn read_otherwise(
         // §7.3.10 identifies an object by its generation too: one repeated at another is not the
         // object the signed references name.
         if before.generation_of(number) != after.generation_of(number) || !same_object(&was, &is) {
-            otherwise.push(number);
+            readings.otherwise.push(number);
+        } else if is.is_null() {
+            readings.away_from_their_entries.insert(number);
         }
     }
     is_read_one_way(readers.as_ref(), signed, current)?;
-    Ok(otherwise)
+    readings.keep_those_misfiled(readers.as_ref(), current, &numbers);
+    Ok(readings)
 }
 
 /// Whether what `document` has answered is what any reader of the file answers, whatever it was

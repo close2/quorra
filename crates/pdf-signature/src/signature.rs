@@ -81,12 +81,14 @@
 #[path = "signature/security_store.rs"]
 mod collateral;
 mod legal_information;
+mod store_losses;
 
 pub use collateral::{
     MAX_STORE_BYTES, MAX_STORE_ENTRIES, MAX_STORE_REFERENCES, SecurityStore, StoreEntry,
     StoreRefusal, Vri, VriSubject, security_store, security_store_entries, vri_key,
 };
 pub use legal_information::{Legal, legal};
+pub use store_losses::StoreLosses;
 
 use std::borrow::Cow;
 
@@ -4351,7 +4353,8 @@ pub fn permissions(document: &Document) -> Permissions {
     }
 }
 
-/// The signatures earlier revisions of a file name and its current one does not.
+/// What earlier revisions of a file hold that its current one does not: the signatures they name, and
+/// what a signed one's security store held.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EarlierSignatures {
     /// Each once, the oldest revision's first, as the first revision that names it states it.
@@ -4361,6 +4364,9 @@ pub struct EarlierSignatures {
     pub usage_rights: Vec<Signature>,
     /// Whether a revision was left unread, so that one more may be there.
     pub cut: bool,
+    /// What the security store of a signed revision, or of one after it, held and the current one's does
+    /// not (§12.8.4.3).
+    pub store: StoreLosses,
 }
 
 /// How many fields and signatures [`earlier_signatures`] walks over all of a file's revisions, one
@@ -4405,7 +4411,10 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
         Unlinked::default()
     };
     found.cut = hidden.cut;
-    let mut look = |revision: &Document, found: &mut EarlierSignatures| {
+    let mut stores = store_losses::Stores::beside(document);
+    // `is_signed` is whether a revision before this one is: what a store lost before anybody signed was
+    // never part of a signed document.
+    let mut look = |revision: &Document, is_signed: &mut bool, found: &mut EarlierSignatures| {
         if walked > MAX_EARLIER_FIELDS || octets > MAX_SIGNATURE_OCTETS {
             found.cut = true;
             return;
@@ -4415,7 +4424,14 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
         let read = held.signatures.len().saturating_mul(A_SIGNATURE_READ);
         walked = walked.saturating_add(held.seen.len()).saturating_add(read);
         octets = octets.saturating_add(held.octets);
-        let certified = permissions(revision).doc_mdp_signature;
+        let permitted = permissions(revision);
+        *is_signed |= !held.signatures.is_empty()
+            || permitted.doc_mdp_signature.is_some()
+            || permitted.usage_rights_signature.is_some();
+        if *is_signed {
+            stores.look(revision);
+        }
+        let certified = permitted.doc_mdp_signature;
         for signature in held.signatures.into_iter().chain(certified) {
             let is_known = named
                 .iter()
@@ -4436,8 +4452,9 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
         .into_iter()
         .filter_map(|end| opened(document, end))
     {
+        let mut is_signed = false;
         revision.each_revision(|revision| {
-            look(revision, &mut found);
+            look(revision, &mut is_signed, &mut found);
             if let Some(rights) = stated_usage_rights_signature(revision)
                 && !found
                     .usage_rights
@@ -4449,8 +4466,10 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
         });
     }
     if leads_to_an_earlier_revision(document) {
-        document.each_revision(|revision| look(revision, &mut found));
+        let mut is_signed = false;
+        document.each_revision(|revision| look(revision, &mut is_signed, &mut found));
     }
+    found.store = stores.losses();
     found
 }
 
@@ -5285,6 +5304,9 @@ fn changes(document: &Document, dict: &Dictionary) -> Option<[i64; 3]> {
 
 #[cfg(test)]
 mod earlier_tests;
+#[cfg(test)]
+#[path = "signature/store_losses_tests.rs"]
+mod store_losses_tests;
 
 #[cfg(test)]
 mod tests {

@@ -84,9 +84,12 @@ use pdf_syntax::{Document, serialize::flate_encode};
 use super::COMPRESSION_LEVEL;
 use super::decision::Because;
 use super::prepare::Spare;
+use chain::Stated;
 
+mod added;
 pub(super) mod beside_encoding;
 pub(super) mod by_code;
+pub(super) mod chain;
 mod placeholders;
 pub(super) mod said;
 pub(super) mod unknown;
@@ -110,9 +113,10 @@ pub(super) struct DerivedMaps {
     /// The fonts whose map is the producer's own without its placeholders: the others' hold only what
     /// this reader read.
     pub(super) the_producers: BTreeSet<ObjectId>,
-    /// One line for each font whose own map was based on a map this reader did not read, where the
-    /// map written stands in its place without that base ([`base_left_out`]).
-    pub(super) bases_left_out: Vec<String>,
+    /// The report's lines on maps that stand in the place of a producer's and say other than it did: one
+    /// for each font whose own map was based on a map this reader did not read, where the map written
+    /// is without that base ([`base_left_out`]).
+    pub(super) said: Vec<String>,
 }
 
 /// How many fonts the history's entry names before it says there are more, so that a document of a
@@ -222,7 +226,7 @@ pub(super) fn derive(
         written: BTreeMap::new(),
         unknown: BTreeMap::new(),
         the_producers: BTreeSet::new(),
-        bases_left_out: Vec::new(),
+        said: Vec::new(),
     };
     for id in fonts {
         let used = complete.get(id).copied();
@@ -247,7 +251,7 @@ pub(super) fn derive(
                 written.stream
             }
         };
-        maps.bases_left_out
+        maps.said
             .extend(base_left_out(document, *id, &stream, as_read));
         let at = spare
             .take(document)
@@ -527,7 +531,7 @@ fn derive_one(
         return Err(Because::NotThisTarget(NOT_A_SIMPLE_FONT));
     }
     let naming = Naming::of(document, used).map_err(Because::NotBuiltYet)?;
-    let stated = producer_map(document, &used.dict);
+    let stated = Stated::of(document, &used.dict);
     let source = naming.source((document, target), used, stated.as_ref());
     let mut out = BTreeMap::new();
     for (text, around) in &used.shown {
@@ -539,7 +543,7 @@ fn derive_one(
             };
             if stated
                 .as_ref()
-                .is_none_or(|stated| usable(stated, code).is_none())
+                .is_none_or(|stated| stated.usable(code).is_none())
             {
                 let name = naming
                     .name(code)
@@ -610,7 +614,7 @@ impl Naming {
         &'a self,
         (document, target): (&'a Document, Target),
         used: &'a pdf_archive::survey::SelectedFont,
-        producer: Option<&'a ToUnicode>,
+        producer: Option<&'a Stated>,
     ) -> said::Source<'a> {
         match self {
             Self::Loaded(font) => said::Source::of((document, target), &used.dict, font, producer),
@@ -647,13 +651,6 @@ fn subtype_is(document: &Document, font: &Dictionary, name: &[u8]) -> bool {
         .get_key(font, "Subtype")
         .as_name()
         .is_some_and(|subtype| subtype.as_bytes() == name)
-}
-
-/// What the producer's `/ToUnicode` `CMap` maps, the map it is based on included (§9.10.3), where
-/// the font states one.
-fn producer_map(document: &Document, font: &Dictionary) -> Option<ToUnicode> {
-    document.get_key(font, "ToUnicode").as_stream()?;
-    Some(pdf_font::to_unicode(document, font))
 }
 
 /// The character the producer's own `CMap` gives one code, where it gives one.
@@ -753,9 +750,14 @@ pub(super) fn from_stated_encoding(
     (!mapping.is_empty()).then_some(mapping)
 }
 
+/// Why a font keeps an `/Encoding` an archive does not admit: what the encoding says of its text is not
+/// kept beside its own map.
+pub(super) const NAMES_NOT_KEPT: &str = "taking this font's Encoding away takes the characters its \
+    names stand for, which ISO 32000-2 \u{a7}9.10.2 reads the font's text by, and no ToUnicode CMap \
+    could be written that says them beside everything the font's own CMap says of the codes shown";
+
 /// The `/ToUnicode` that says what the simple font `dict`, loaded as `font`, says by the `/Encoding` a
-/// conversion takes from it; `None` where its own map says all of that, and where that map holds an
-/// entry this reader did not read, which would go with it.
+/// conversion takes from it; `None` where its own map says all of that.
 ///
 /// **What it is for**: §9.10.2's second method reads a font's text by the names of its encoding, so a
 /// route that removes one — the symbolic font's removal (ADR 4854), the restatement that makes a font
@@ -767,37 +769,52 @@ pub(super) fn from_stated_encoding(
 /// font's glyphs selected without its encoding, so the program's word for the glyph drawn is read
 /// before the name beside the code. A code neither says anything of is left out, and the output's own
 /// check asks for it where the target does.
+///
+/// **A map this reader did not read whole is no reason to say nothing** (ADR 10390). An entry of it that
+/// could not be read costs the loss its own row asks for, `fonts/font-maps-read-as-written`, and the
+/// map written holds what was read. Where the producer's map holds entries past a bound of this
+/// reader's, it stays and the names go in beside them ([`added`]), as they do where a count this reader
+/// goes on with for a shown code can be written no other way.
+///
+/// # Errors
+///
+/// [`NAMES_NOT_KEPT`] where neither map says all of it.
 pub(super) fn for_a_removed_encoding(
     (document, target): (&Document, Option<Target>),
     dict: &Dictionary,
     font: &LoadedFont,
     shown: &BTreeSet<u8>,
-) -> Option<Object> {
-    let producer = producer_map(document, dict);
+) -> Result<Option<Object>, Because> {
+    let producer = Stated::of(document, dict);
     let producer = producer.as_ref();
-    if producer
-        .is_some_and(|map| map.damaged() || map.truncated().is_some() || map.unread_map().is_some())
-    {
-        return None;
-    }
     let said = said::before_the_encoding_goes((document, target), dict, font, producer, shown);
     let says_more = said.iter().any(|(code, said)| {
         said.stated().is_some()
             && producer.is_none_or(|map| {
-                usable(map, *code)
-                    .or_else(|| said_unknown(map, *code))
+                usable(map.read(), *code)
+                    .or_else(|| said_unknown(map.read(), *code))
                     .is_none()
             })
     });
     if !says_more {
-        return None;
+        return Ok(None);
     }
-    let written = by_code::gathered(producer, &said, |_| false, false)?;
-    written
-        .lost
-        .is_empty()
-        .then(|| written.program.map(stream_object))
+    let holds_more = producer.is_some_and(added::holds_more);
+    let is_shown = |code: u32| u8::try_from(code).is_ok_and(|code| shown.contains(&code));
+    let gathered = (!holds_more)
+        .then(|| by_code::gathered(producer.map(Stated::read), &said, |_| false, false))
         .flatten()
+        .filter(|written| !written.lost.iter().any(|(_, code)| is_shown(*code)))
+        .and_then(|written| written.program)
+        .map(stream_object);
+    gathered
+        .or_else(|| {
+            producer
+                .filter(|map| !map.is_cut())
+                .and_then(|map| added::beside_the_producers(document, dict, map.read(), &said))
+        })
+        .map(Some)
+        .ok_or(Because::NotBuiltYet(NAMES_NOT_KEPT))
 }
 
 /// One `/ToUnicode` `CMap` stream, in the shape §9.10.3 requires of one.

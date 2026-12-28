@@ -288,10 +288,7 @@ fn a_missing_worker_asks_and_a_yes_converts_here() {
 #[test]
 fn a_pass_reaches_the_window_only_at_its_commit() {
     let committed = Arc::new(Mutex::new(Vec::new()));
-    let staged = Staged {
-        pass: Mutex::new(Vec::new()),
-        committed: Arc::clone(&committed),
-    };
+    let staged = Staged::holding(MOST_HELD, Arc::clone(&committed));
     staged
         .open("archive.pdf")
         .expect("open")
@@ -312,10 +309,7 @@ fn a_pass_reaches_the_window_only_at_its_commit() {
         *committed.lock().expect("lock"),
         vec![("archive.pdf".to_owned(), b"%PDF-".to_vec())]
     );
-    let dropped = Staged {
-        pass: Mutex::new(Vec::new()),
-        committed: Arc::new(Mutex::new(Vec::new())),
-    };
+    let dropped = Staged::holding(MOST_HELD, Arc::new(Mutex::new(Vec::new())));
     dropped
         .open("archive.pdf")
         .expect("open")
@@ -454,4 +448,50 @@ fn the_workers_a_test_requires_are_the_ones_their_packages_name() {
         (TRANSFORM.program, TRANSFORM.variable),
         (WORKER_PROGRAM, WORKER_PATH_VARIABLE)
     );
+}
+
+/// Review 3208's B14: what a window keeps of a worker's words is bounded by the window: a line is
+/// a sentence long however long the worker makes it, and past a stated count the lines are counted
+/// rather than kept.
+#[test]
+fn a_worker_s_words_are_kept_to_the_window_s_bound() {
+    let (sender, arrived) = channel();
+    let mut said = Said {
+        sender,
+        partial: String::new(),
+        cut: false,
+        lines: Vec::new(),
+        left_out: 0,
+        wake: None,
+    };
+    for _ in 0..1000 {
+        said.text(&"é".repeat(1000));
+        assert!(said.partial.len() <= crate::untrusted::SENTENCE_BYTES + 2);
+    }
+    said.text("\nshort\r\n");
+    assert_eq!(said.lines.len(), 2);
+    assert!(said.lines[0].len() <= crate::untrusted::SENTENCE_BYTES);
+    assert!(said.lines[0].ends_with('…'));
+    assert_eq!(said.lines[1], "short");
+    for _ in 0..MOST_LINES {
+        said.text("again\n");
+    }
+    said.flush();
+    assert_eq!(said.lines.len(), MOST_LINES + 1);
+    assert_eq!(said.lines[MOST_LINES], "2 more lines are left out");
+    assert_eq!(arrived.try_iter().count(), MOST_LINES + 1);
+}
+
+/// Review 3208's B14: the outputs a pass holds in a window's memory have a ceiling together, and
+/// one taken back gives its bytes back.
+#[test]
+fn a_pass_holds_no_more_than_the_window_s_bound() {
+    let staged = Staged::holding(8, Arc::new(Mutex::new(Vec::new())));
+    let mut first = staged.open("first.pdf").expect("open");
+    first.write_all(b"12345").expect("within the bound");
+    let mut second = staged.open("second.pdf").expect("open");
+    let refused = second.write_all(b"6789").expect_err("past the bound");
+    assert_eq!(refused.kind(), std::io::ErrorKind::QuotaExceeded);
+    staged.discard("first.pdf").expect("taken back");
+    second.write_all(b"6789").expect("there is room again");
 }

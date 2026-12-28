@@ -688,3 +688,48 @@ fn a_pages_long_content_of_few_tokens_is_charged_for_its_length() {
     objects[2] = "<< /Length 3 >>\nstream\n0 g\nendstream".to_owned();
     assert_eq!(cuts(&report(&objects, FOUR)), [] as [&str; 0]);
 }
+
+/// Review 3171's G05. ISO 32000-2 §8.6.8 reserves four names of those `cs` takes, and `RGB` is not
+/// one: §8.9.7's abbreviations are an inline image's. So a resource a producer named so is an
+/// `ICCBased` space, whatever its name, and a name no resource defines is a resource missing (ISO
+/// 19005 section 6.2.2), whatever this reader draws for it.
+#[test]
+fn an_inline_images_word_for_a_space_is_a_resource_name_elsewhere() {
+    let defined = one_page(
+        "/Resources << /ColorSpace << /RGB [/ICCBased 5 0 R] >> >>",
+        "/RGB cs 1 0 0 sc 0 0 9 9 re f",
+        vec![stream("/N 3", "profile")],
+    );
+    let undefined = one_page(
+        "/Resources << >>",
+        "/RGB cs 1 0 0 sc 0 0 9 9 re f",
+        Vec::new(),
+    );
+    let inline = one_page(
+        "/Resources << /ColorSpace << /RGB [/ICCBased 5 0 R] >> >>",
+        "BI /W 1 /H 1 /BPC 8 /CS /RGB ID AAA EI",
+        vec![stream("/N 3", "profile")],
+    );
+    let names = "graphics/named-resources-are-defined";
+    for (target, row) in RGB {
+        assert_row(
+            &report(&defined, target),
+            row,
+            true,
+            "the resource is ICCBased",
+        );
+        assert_row(&report(&defined, target), names, true, "it is defined");
+        assert_row(
+            &report(&undefined, target),
+            names,
+            false,
+            "nothing defines it",
+        );
+        assert_row(
+            &report(&inline, target),
+            row,
+            false,
+            "an inline image's is the device's",
+        );
+    }
+}

@@ -41,10 +41,10 @@
 //! **The restriction levels**, which are menus of their own ([`crate::Restrictions`]) and are
 //! built from a policy rather than from this table.
 
-use viewer_core::{Command, Edit, Viewer};
+use viewer_core::{Command, Edit};
 
 use crate::attaching::Files;
-use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, SELECT_FIRST, Waiting, meaning};
+use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, Waiting, meaning};
 use crate::native_window::WindowState;
 
 /// A heading of the window's menu bar, in the order the bar shows them.
@@ -319,10 +319,8 @@ pub fn chosen(window: &mut WindowState, entry: &Entry) -> Chosen {
             let decided = match meaning(key, held, mode, waiting) {
                 None => Decided::Nothing,
                 Some(Meaning::Window(act)) => Decided::Window(act),
-                Some(Meaning::Send(Command::Edit(Edit::Markup { .. })))
-                    if !selected(&window.viewer) =>
-                {
-                    Decided::Say(SELECT_FIRST.to_owned())
+                Some(Meaning::Send(markup @ Command::Edit(Edit::Markup { .. }))) => {
+                    crate::answering::mark_up(&window.viewer, markup)
                 }
                 Some(Meaning::Send(command)) => Decided::Send(command),
             };
@@ -356,12 +354,6 @@ pub fn null_font_note(substitute: bool) -> String {
     } else {
         "text under a null /Font entry is not drawn (§7.3.9, A738)".to_owned()
     }
-}
-
-/// Whether the viewer has a selection a markup could mark up.
-fn selected(viewer: &Viewer) -> bool {
-    matches!(viewer.query(viewer_core::Query::Selection),
-        viewer_core::Answer::Selected(selection) if !selection.quads.is_empty())
 }
 
 #[cfg(test)]

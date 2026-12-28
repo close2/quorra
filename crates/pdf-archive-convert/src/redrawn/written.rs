@@ -36,6 +36,7 @@ use super::super::shown_fonts::distinct_codes;
 use super::super::to_unicode::by_code::{
     Gathered, codespace_text, gathered, key as code_key, lengths_by_first_byte, spelling,
 };
+use super::super::to_unicode::chain::Stated;
 use super::super::to_unicode::said::{Said, Source};
 use super::super::to_unicode::stream_object;
 use super::super::to_unicode::unknown::UNKNOWN;
@@ -177,8 +178,8 @@ pub(super) fn written(
     font: &LoadedFont,
     (spare, names): (&mut Spare, &mut SubsetNames),
 ) -> Result<Written, &'static str> {
-    let producer = pdf_font::to_unicode(document, &used.dict);
-    let source = Source::of((document, target), &used.dict, font, Some(&producer));
+    let producer = Stated::of(document, &used.dict);
+    let source = Source::of((document, target), &used.dict, font, producer.as_ref());
     let shown = every_code(used, font, &source)?;
     let lengths =
         lengths_by_first_byte(shown.iter().map(|shown| shown.code)).ok_or(NOT_ONE_READING)?;
@@ -268,7 +269,8 @@ pub(super) fn written(
         .collect();
     let Gathered {
         program: map, lost, ..
-    } = gathered(Some(&producer), &said, |_| false, false).ok_or(NOT_ONE_READING)?;
+    } = gathered(producer.as_ref().map(Stated::read), &said, |_| false, false)
+        .ok_or(NOT_ONE_READING)?;
     if let Some(map) = map {
         objects.insert(to_unicode, stream_object(map));
         dict.insert(key("ToUnicode"), Object::Reference(to_unicode));
@@ -579,8 +581,8 @@ fn name_object(name: &str) -> Object {
 }
 
 /// Whether the font `written` in `after` splits, spaces, measures, draws and reads every string `used`
-/// shows as `source` does in the file, the codes it lost the character of excepted: those read as
-/// none.
+/// shows as `source` does in the file. The codes it lost the character of read as none, and so does a
+/// code the file says nothing of: left out of the map, or U+FFFD where a count would reach it.
 pub(super) fn stands(
     (document, target): (&Document, Target),
     source: &LoadedFont,
@@ -599,21 +601,19 @@ pub(super) fn stands(
     {
         return false;
     }
-    let (producer, map) = (
-        pdf_font::to_unicode(document, &used.dict),
-        pdf_font::to_unicode(after, dict),
-    );
-    let before = Source::of((document, target), &used.dict, source, Some(&producer));
-    let now = Source::of((after, target), dict, &font, Some(&map));
+    let (producer, map) = (Stated::of(document, &used.dict), Stated::of(after, dict));
+    let before = Source::of((document, target), &used.dict, source, producer.as_ref());
+    let now = Source::of((after, target), dict, &font, map.as_ref());
     let read_back = read_back(used, source);
     let reads_alike = |was: Code, is: Code| {
         let read_back = read_back.contains(&code_key(was));
         let is = now.says(is, read_back);
-        if written.lost.contains(&code_key(was)) {
+        let was_said = before.says(was, read_back);
+        if written.lost.contains(&code_key(was)) || was_said == Said::Unknown {
             matches!(&is, Said::Unknown) || is.stated() == Some(UNKNOWN)
         } else {
             // Both ways: a character the source does not state is not in the archive either.
-            before.says(was, read_back) == is
+            was_said == is
         }
     };
     let mut held: BTreeSet<(u8, u32)> = BTreeSet::new();

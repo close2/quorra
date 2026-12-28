@@ -888,12 +888,39 @@ fn run_pass(
 
     // Stage 1: the validator is the reading. Nothing below re-reads ISO 19005.
     let input = pdf_archive::check(document, plan.target);
-    // A repair edits objects by number, so what one may have to edit and the source wrote inside
-    // its parent is given a number first, and everything below reads the document holding them
-    // ([`numbered`], ADR 9853). A source that conforms, or holds none, is read as it is.
-    let (numbered, input) = match numbered::numbered(document, &input, plan.target) {
-        Some((numbered, judged)) => (Some(numbered), judged),
-        None => (None, input),
+    // **A source that already conforms is copied, not rewritten.** A conversion is a rewrite,
+    // and a rewrite of a file that needs nothing changed can only lose: every byte offset
+    // moves, so a signature the source carries — which ISO 19005-2 6.4.3 permits and Annex
+    // B.1 holds to "the entire file" — no longer covers the bytes it sits in, and the output
+    // fails a requirement the source met. That is exactly what the output's own verdict caught
+    // the day `signatures/digest-covers-the-whole-file` became checkable (ADR 1006), and until
+    // then this verb had been writing conforming signed sources as files whose signatures
+    // lied. The identity conversion is the honest one: nothing moves, nothing is lost, and
+    // the report says the document conformed already. A *non*-conforming signed source takes
+    // `doc/pdf-a-conversion-limits.md` section 3.6's route instead — [`signatures`] — and its
+    // report says what each signature asserted before the value went.
+    // A rebuilt file is not copied as it stands: the output must say that its structure was written
+    // here, and the identity conversion records nothing in the file's history.
+    // A trailer naming no object conforms (§7.3.9 makes the key absent), but the copy would carry
+    // the reference on into the archive; the rewrite writes no such key ([`copied_whole`]).
+    // A copy carries the source's PDF/UA claim as it stands, so a claim the source does not meet
+    // goes through the conversion instead, which cuts it (ADR 4369).
+    let stands = input.verdict() == Verdict::Conforms
+        && recovered_note.is_none()
+        && redrawn.is_none()
+        && copied_whole(document)
+        && accessibility::unshown(document, &BTreeSet::new(), false, plan.target).is_empty();
+    // A repair edits objects by number, so a reference through a link is made to name the object that
+    // holds the value, what a repair may have to edit and the source wrote inside its parent is given
+    // a number, and everything below reads the document holding them ([`numbered`], ADRs 9853 and
+    // 10388). A source that stands as it is, or holds neither, is read as it is.
+    let (numbered, input) = if stands {
+        (None, input)
+    } else {
+        match numbered::numbered(document, &input, plan.target)? {
+            Some((numbered, judged)) => (Some(numbered), judged),
+            None => (None, input),
+        }
     };
     let document = numbered.as_ref().unwrap_or(document);
     // More places than one check lists are answered in rounds, each round answering the ones
@@ -984,30 +1011,7 @@ fn run_pass(
     // claim what it has not earned. `--claim-conformance` is the second, separate switch that keeps
     // the claim anyway. Nothing departs unless the caller named a departure that covered the file.
     let omit_identification = !departed_ids.is_empty() && !plan.claim_conformance;
-    // **A source that already conforms is copied, not rewritten.** A conversion is a rewrite,
-    // and a rewrite of a file that needs nothing changed can only lose: every byte offset
-    // moves, so a signature the source carries — which ISO 19005-2 6.4.3 permits and Annex
-    // B.1 holds to "the entire file" — no longer covers the bytes it sits in, and the output
-    // fails a requirement the source met. That is exactly what the output's own verdict caught
-    // the day `signatures/digest-covers-the-whole-file` became checkable (ADR 1006), and until
-    // then this verb had been writing conforming signed sources as files whose signatures
-    // lied. The identity conversion is the honest one: nothing moves, nothing is lost, and
-    // the report says the document conformed already. A *non*-conforming signed source takes
-    // `doc/pdf-a-conversion-limits.md` section 3.6's route instead — [`signatures`] — and its
-    // report says what each signature asserted before the value went.
-    // A rebuilt file is not copied as it stands: the output must say that its structure was written
-    // here, and the identity conversion records nothing in the file's history.
-    // A trailer naming no object conforms (§7.3.9 makes the key absent), but the copy would carry
-    // the reference on into the archive; the rewrite writes no such key ([`copied_whole`]).
-    // A copy carries the source's PDF/UA claim as it stands, so a claim the source does not meet
-    // goes through the conversion instead, which cuts it (ADR 4369).
-    if input.verdict() == Verdict::Conforms
-        && recovered_note.is_none()
-        && numbered.is_none()
-        && redrawn.is_none()
-        && copied_whole(document)
-        && accessibility::unshown(document, &BTreeSet::new(), false, plan.target).is_empty()
-    {
+    if stands {
         let (mut conversion, _, _) = decide_every_failure(
             plan,
             document,
@@ -1304,8 +1308,9 @@ fn rebuild_a_declined_structure(
         Err(refusal @ Refusal::Reconstructed(_))
             if plan.authorised.grants(Loss::RecoveredStructure) =>
         {
+            let straightened = numbered::straightened(document, plan.target)?;
             recovered::rebuild(
-                document,
+                straightened.as_ref().unwrap_or(document),
                 &refusal,
                 plan.target,
                 plan.authorised.grants(Loss::PageNotHeld),
@@ -2033,6 +2038,10 @@ fn decision_for(
     judgement: &pdf_archive::Judgement,
     prepared: &Prepared,
 ) -> Decision {
+    // Every object it failed at is one the file, written whole, does not hold (ADR 10691).
+    if judgement.is_left_out() {
+        return Decision::Mechanical(Rewrite::WholeFileRewritten);
+    }
     decided_by_the_file(judgement.id, prepared)
         .or_else(|| decision::kept_as_a_picture(judgement, plan, prepared))
         .or_else(|| appended_pages(remedies, judgement.id, prepared))
@@ -3402,6 +3411,12 @@ fn apply_the_decisions(
     {
         conversion.substituted.clone_from(&substitutes.done);
         conversion
+            .restated_font_maps
+            .extend(substitutes.said.iter().map(|(_, line)| line.clone()));
+        conversion
+            .unknown_characters
+            .extend(substitutes.unknown.iter().map(|(_, lost)| lost.clone()));
+        conversion
             .photographed
             .clone_from(&substitutes.photographed);
         // **`doc/rfc/0007` section 5b.1's obligation, which `supply` carries and no other
@@ -3446,7 +3461,7 @@ fn apply_the_decisions(
             .extend(maps.unknown.values().cloned());
         conversion
             .restated_font_maps
-            .extend(maps.bases_left_out.iter().cloned());
+            .extend(maps.said.iter().cloned());
     }
     if wanted.contains(&Rewrite::StandardTrueTypeEncoding)
         && let Ok(encodings) = &prepared.owed.standard_encodings
@@ -3457,6 +3472,16 @@ fn apply_the_decisions(
         conversion
             .unknown_characters
             .extend(encodings.unknown.values().cloned());
+    }
+    if wanted.contains(&Rewrite::FontProgramRefiled)
+        && let Ok(refiled) = &prepared.owed.font_files
+    {
+        conversion
+            .restated_font_maps
+            .extend(refiled.said.iter().cloned());
+        conversion
+            .unknown_characters
+            .extend(refiled.unknown.values().cloned());
     }
     if (wanted.contains(&Rewrite::RestateFontMetrics)
         || wanted.contains(&Rewrite::RestateVerticalFontMetrics))
@@ -4294,7 +4319,7 @@ fn named(left: &[SignatureAt]) -> String {
 fn copied_whole(document: &Document) -> bool {
     let names_nothing = document.trailer().iter().any(|(_, value)| {
         matches!(value, pdf_syntax::object::Object::Reference(id)
-            if matches!(document.get(*id), pdf_syntax::object::Object::Null))
+            if document.value_of(*id) == pdf_syntax::object::Object::Null)
     });
     !names_nothing || !signatures::remaining(document).is_empty()
 }

@@ -28,7 +28,7 @@ impl Walk<'_> {
         let Some(entry) = self.look_up("XObject", name, context, context.what) else {
             return;
         };
-        let id = entry.as_reference();
+        let id = crate::named(self.document, &entry);
         let Object::Stream(stream) = self.document.resolve(&entry) else {
             return;
         };

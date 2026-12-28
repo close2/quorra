@@ -569,6 +569,93 @@ fn a_value_a_locked_field_inherits_is_its_own() {
     );
 }
 
+/// **The same of a value that is an object of its own** (§7.3.10, review 3390 C02), and of every other
+/// entry a field takes from the field above it (§12.7.4.1; Tables 226, 228, 232 and 234): the update
+/// writes the entry's object and touches no field.
+#[test]
+fn an_object_a_locked_field_inherits_is_its_own() {
+    for (key, was, now) in [
+        ("V", "(1)", "(2)"),
+        ("V", "[(1) 10 0 R]", "[(1) (2)]"),
+        ("DV", "(1)", "(2)"),
+        ("FT", "/Tx", "/Ch"),
+        ("Ff", "0", "1"),
+        ("DA", "(/Helv 9 Tf)", "(/Helv 0.1 Tf)"),
+        ("Q", "0", "2"),
+        ("MaxLen", "9", "1"),
+        ("Opt", "[(a) (b)]", "[(b) (a)]"),
+    ] {
+        let kind = if key == "FT" { "" } else { "/FT /Tx" };
+        let above = format!("<< {kind} /T (Form) /{key} 9 0 R /Kids [8 0 R 11 0 R] >>");
+        // The field that takes the entry stands two below the one that states it.
+        let signed = signed_with_page(
+            FORM,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+            &[
+                CONTENT,
+                &above,
+                "<< /T (Part) /Parent 7 0 R /Kids [12 0 R] >>",
+                was,
+                "(three)",
+                &format!("<< /T (Own) /{key} 13 0 R /Parent 7 0 R >>"),
+                "<< /T (Total) /Parent 8 0 R >>",
+                was,
+            ],
+        );
+        let comparison = after(signed, &[(9, now)]);
+        let judged = |selection| {
+            comparison
+                .against_transform(&transform(selection))
+                .expect("a transform scoped to the catalog")
+        };
+        let named = |name: &str| vec![name.to_owned()];
+        let changed = FieldJudgement::CoveredFieldChanged { objects: 1 };
+        let total = named("Form.Part.Total");
+        assert_eq!(judged(FieldSelection::Include(total)), changed, "{key}");
+        let others = vec!["Form".to_owned(), "Form.Part".to_owned()];
+        assert_eq!(judged(FieldSelection::Exclude(others)), changed, "{key}");
+        // One that states its own takes nothing from above, and the lock on it says nothing.
+        assert!(
+            matches!(
+                judged(FieldSelection::Include(named("Form.Own"))),
+                FieldJudgement::NoCoveredFieldChanged { .. }
+            ),
+            "{key}"
+        );
+    }
+}
+
+/// A member of an inherited array is the field's too, and so is what a field takes from the field its
+/// `/Parent` names, whether or not the form lists that one.
+#[test]
+fn what_a_locked_field_takes_from_beside_the_form_is_its_own() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+    let signed = |parent: &str| {
+        signed_with_page(
+            FORM,
+            page,
+            &[
+                CONTENT,
+                &format!("<< /T (Total) /Parent {parent} 0 R >>"),
+                "<< /FT /Ch /V 9 0 R >>",
+                "[10 0 R]",
+                "(1)",
+            ],
+        )
+    };
+    for (number, body) in [(9, "[(2)]"), (10, "(2)")] {
+        assert_eq!(
+            total_locked(signed("8"), &[(number, body)]),
+            FieldJudgement::CoveredFieldChanged { objects: 1 },
+            "object {number}"
+        );
+        assert!(matches!(
+            total_locked(signed("6"), &[(number, body)]),
+            FieldJudgement::NoCoveredFieldChanged { .. }
+        ));
+    }
+}
+
 /// **A form deeper than the walk is judged as cut**: what changed below the cut is not said to be
 /// outside the transform. The control is the same chain inside the bound.
 #[test]

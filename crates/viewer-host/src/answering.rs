@@ -20,20 +20,60 @@
 //! sentences are [`crate::finding`], and what is under the pointer is [`crate::Under::at`] and
 //! [`crate::form::field_at`], asked about the pointer's point (ADR 5101).
 
-use viewer_core::{Answer, Query, Viewer};
+use viewer_core::{Answer, Command, Query, Viewer};
+
+use crate::keys::{Decided, SELECT_FIRST};
 
 /// A viewer a window can ask questions of: in this process, or behind a confined worker's pipe.
 ///
-/// The one method is [`viewer_core::Viewer::query`]'s signature, so the in-process answer is the
+/// [`Self::query`] is [`viewer_core::Viewer::query`]'s signature, so the in-process answer is the
 /// viewer's own and a decision written against this reads the same either side of the pipe.
 pub trait Answering {
     /// What the viewer answers to `query` — [`Answer::None`] where it has nothing to say.
     fn query(&self, query: Query<'_>) -> Answer<'_>;
+
+    /// [`Self::query`] for an asker that would do something wrong on a silence: "there is nothing"
+    /// is an [`Answer::None`] and "nobody has said yet" is [`NotYet`] (ADR 10459).
+    ///
+    /// A viewer in this process always knows, which is what is written here. **Whoever answers for a
+    /// viewer behind a pipe writes this one itself**, and never waits in it for the worker: a window's
+    /// thread returns from every question at once.
+    ///
+    /// # Errors
+    ///
+    /// [`NotYet`] where the viewer has not been heard on this question since what it is about last
+    /// changed.
+    fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
+        Ok(self.query(query))
+    }
 }
+
+/// The viewer behind the pipe has not answered this question yet, which says nothing of what the
+/// answer is.
+///
+/// Not a failure: the window asks again when the viewer has been heard from, as it does after every
+/// command, and until then does nothing on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotYet;
+
+/// What a window says of a key or a menu entry that would have been decided out of an answer it does
+/// not have yet.
+pub const NOT_ANSWERED_YET: &str = "the document is still being read, so nothing was done; \
+                                    try this again in a moment";
 
 impl Answering for Viewer {
     fn query(&self, query: Query<'_>) -> Answer<'_> {
         Viewer::query(self, query)
+    }
+}
+
+/// What a window does with `markup`, one of §12.5.6.10's, which mark up a selection: sends it where
+/// something is selected, and says so where nothing is.
+pub(crate) fn mark_up(viewer: &dyn Answering, markup: Command) -> Decided {
+    match viewer.ask(Query::Selection) {
+        Ok(Answer::Selected(selection)) if !selection.quads.is_empty() => Decided::Send(markup),
+        Ok(_) => Decided::Say(SELECT_FIRST.to_owned()),
+        Err(NotYet) => Decided::Say(NOT_ANSWERED_YET.to_owned()),
     }
 }
 

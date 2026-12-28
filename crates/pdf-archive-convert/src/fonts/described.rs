@@ -73,7 +73,7 @@ mod from_operator;
 mod from_pack;
 mod undrawn;
 pub(super) use from_operator::described_from_operator;
-pub(super) use from_pack::described_from_pack;
+use from_pack::described_from_pack;
 pub(crate) use undrawn::undrawn;
 
 /// What the conversion wrote for one font that stated no descriptor, for the report.
@@ -478,7 +478,7 @@ pub(super) fn pack_restated(
     document: &Document,
     used: &SelectedFont,
     subtype: &str,
-    program: &[u8],
+    program: &std::sync::Arc<[u8]>,
 ) -> Result<Option<Restatement>, Because> {
     if subtype != "TrueType" {
         return Ok(None);
@@ -486,7 +486,7 @@ pub(super) fn pack_restated(
     let Some(row) = key_for("Type1", program) else {
         return Ok(None);
     };
-    let source = LoadedFont::load(document, &used.dict, &used.name)
+    let source = super::loaded_over(document, used, program)
         .map_err(|error| Because::not_built_yet_from(super::FONT_NOT_READ, error))?;
     let mut entries = Dictionary::new();
     entries.insert(
@@ -941,10 +941,10 @@ pub(super) fn describe(
     spare: &mut Spare,
     substitutes: &mut Substitutes,
     (target, write_fitting): (pdf_archive::Target, bool),
-    machine_first: bool,
+    (machine_first, lgc): (bool, Option<&super::LgcPack>),
 ) -> Result<(), Because> {
-    // The machine's face the window drew the font from, before the one this program ships
-    // (`doc/questions/A2746`); what refused it is named on the entry the shipped face gets.
+    // The machine's face the window drew the font from, before the pack's and the one this program
+    // ships (`doc/questions/A2746`); what refused it is named on the entry the other face gets.
     let refused = if machine_first {
         match from_machine::described_from_machine(document, used, spare, substitutes) {
             Ok(true) => return Ok(()),
@@ -955,9 +955,39 @@ pub(super) fn describe(
         None
     };
     let before = substitutes.done.len();
-    describe_from_the_shipped_face(document, used, spare, substitutes, (target, write_fitting))?;
+    if !described_from_the_packs(document, used, spare, substitutes, lgc)? {
+        describe_from_the_shipped_face(
+            document,
+            used,
+            spare,
+            substitutes,
+            (target, write_fitting),
+        )?;
+    }
     super::machine_bar::name_what_was_left(document, used, refused.as_ref(), substitutes, before);
     Ok(())
+}
+
+/// [`describe`]'s font given the pack's face and a descriptor measured off it, where the page shows a
+/// code the shipped face lacks and the pack's draws every one (`doc/adr/2938`); whether it was.
+fn described_from_the_packs(
+    document: &Document,
+    used: &SelectedFont,
+    spare: &mut Spare,
+    substitutes: &mut Substitutes,
+    lgc: Option<&super::LgcPack>,
+) -> Result<bool, Because> {
+    if lgc.is_none() {
+        return Ok(false);
+    }
+    let (font, _) = super::loaded_for_a_face(document, used, None, lgc)?;
+    let shipped = pdf_font::standard::shipped_face(document, &used.dict, &used.name).ok();
+    let Some((face, wanted)) = super::pack_answers(document, used, &font, shipped.as_ref(), lgc)?
+    else {
+        return Ok(false);
+    };
+    described_from_pack(document, used, spare, substitutes, (&face, wanted))?;
+    Ok(true)
 }
 
 /// [`describe`]'s font drawn from the face this program ships.

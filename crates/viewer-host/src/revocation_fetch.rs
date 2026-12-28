@@ -98,9 +98,9 @@ impl RevocationLocations {
 /// The locations the focused document's certificates name, each once and at most
 /// [`MOST_REVOCATION_FETCHES`] of them ([`RevocationLocations::of`]); none where nothing is open.
 #[must_use]
-pub fn revocation_locations(viewer: &viewer_core::Viewer) -> RevocationLocations {
+pub fn revocation_locations(viewer: &dyn crate::answering::Answering) -> RevocationLocations {
     match viewer.query(viewer_core::Query::RevocationLocations) {
-        viewer_core::Answer::RevocationLocations(wanted) => RevocationLocations::of(wanted),
+        viewer_core::Answer::RevocationLocations(wanted) => RevocationLocations::of(&wanted),
         _ => RevocationLocations::default(),
     }
 }

@@ -77,6 +77,7 @@ use std::sync::Arc;
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 use crate::colour::{ColourSpace, DeviceSpots, PROCESS_COLOURANTS, Plane, Press, Reading};
+use crate::refusal::{Fallback, Refusals, Told};
 use crate::resource_walk::{Annotations, ResourceWalk};
 
 /// How many spot planes one page is given: sixteen, forty-eight colourants.
@@ -207,11 +208,11 @@ impl SpotColourants {
     /// which step b) cannot convert because the file states no appearance for it — a
     /// `Separation` whose tint transform is not the function §8.6.6.4 requires, say.
     ///
-    /// Such a space is no colour space to the interpreter either: a mark set in it is painted in
-    /// the space `set_colour_space` substitutes and reported there, so no mark paints the
-    /// colourant through it. The colourant keeps no plane rather than taking the page's separation
-    /// with it, and a mark reaching it through some other space reverts and is named, as one past
-    /// the bound is (ADR 1329).
+    /// What a mark set in such a space is painted in is this reader's choice for the ink
+    /// (`Fallback::Inks`, ADR 10474) and is reported there, and a press is not told a choice as
+    /// though the file had stated it. The colourant keeps no plane rather than taking the page's
+    /// separation with it, and a mark reaching it through some other space reverts and is named, as
+    /// one past the bound is (ADR 1329).
     pub(crate) fn readable(
         &self,
         document: &Document,
@@ -223,7 +224,13 @@ impl SpotColourants {
             let space = match source {
                 Source::Separation(space) | Source::DeviceN { space, .. } => space,
             };
-            if ColourSpace::parse_under(document, space, resources, reading).is_some() {
+            let refusals = Refusals::new();
+            let reading = reading.reporting_to(&refusals);
+            let parsed = ColourSpace::parse_under(document, space, resources, reading);
+            let chosen = refusals.take().iter().any(
+                |told| matches!(told, Told::Refused(refusal) if refusal.fallback == Fallback::Inks),
+            );
+            if parsed.is_some() && !chosen {
                 readable.names.push(name.clone());
                 readable.sources.push(source.clone());
             } else {

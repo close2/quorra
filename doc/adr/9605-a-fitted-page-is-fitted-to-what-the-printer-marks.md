@@ -1,6 +1,6 @@
 # 9605 — A fitted page is fitted to what the printer can mark
 
-Status: accepted. Session 3188. Amends ADR 7863. Answers review 3185's L03. Clauses: ISO 32000-2 §12.2,
+Status: accepted, amended by ADR 10711. Session 3188. Amends ADR 7863. Answers review 3185's L03. Clauses: ISO 32000-2 §12.2,
 Table 147; §12.5.6.22, Table 194. Code: `placed_on` in `crates/viewer-gtk/src/host/printing.rs`.
 
 ## Context

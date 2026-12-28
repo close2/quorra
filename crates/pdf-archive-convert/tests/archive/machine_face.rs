@@ -349,3 +349,57 @@ fn a_code_on_notdef_drawn_from_a_machines_face_is_given_an_empty_glyph() {
     );
     eprintln!("{converted} conversions gave the line feed an empty glyph");
 }
+
+/// A font the file neither embeds nor gives an `/Encoding` is drawn by names this reader chooses, and
+/// the face embedded for it is selected by those names. ISO 32000-2 §9.10.2 reads text by them too, and
+/// nobody stated the character, so the archive says that it is unknown; the letter stays drawn. An
+/// encoding the file states needs no such map.
+#[test]
+fn a_name_this_reader_chose_is_not_written_as_the_files_word_for_a_character() {
+    no_character_is_said_that_the_file_does_not_state();
+}
+
+/// The same of the face this program ships, which goes in under the symbolic `TrueType` dictionary as it
+/// is: §9.6.5.4 gives that font no encoding, and its program's `cmap` is what would say the character.
+#[test]
+fn a_character_a_shipped_face_was_chosen_by_is_not_the_files_word_for_it() {
+    if judged_without_machine_faces(
+        a_character_a_shipped_face_was_chosen_by_is_not_the_files_word_for_it,
+    ) {
+        return;
+    }
+    no_character_is_said_that_the_file_does_not_state();
+}
+
+fn no_character_is_said_that_the_file_does_not_state() {
+    let given = a_font_named("TrueType", "AuditMystery");
+    // Each as long as what it replaces, so that the cross-reference table stays exact.
+    let mut nothing = given.clone();
+    for (stated, instead) in [
+        (&b"/Encoding /WinAnsiEncoding"[..], &[b' '; 26][..]),
+        (b"/Flags 32", b"/Flags 4 "),
+    ] {
+        let at = nothing
+            .windows(stated.len())
+            .position(|window| window == stated)
+            .expect("the fixture states it");
+        nothing.splice(at..at.saturating_add(stated.len()), instead.iter().copied());
+    }
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        for (source, states) in [(&given, true), (&nothing, false)] {
+            let plan = annotation_flags::shipped("at-least-a-scan", target);
+            let (report, output) = convert_with_plan(source, &plan);
+            let output = written(&report, output);
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            let held = Document::open_with_limits(output.clone(), Limits::DEFAULT);
+            let held = held.expect("it opens");
+            let font = held.get(ObjectId::new(6, 0));
+            let font = font.as_dict().expect("object 6 is the font");
+            let said = pdf_font::to_unicode(&held, font).char_for(0x41);
+            assert_eq!(said, (!states).then_some('\u{FFFD}'), "{target}");
+            let maps = &conversion(&report).restated_font_maps;
+            assert_eq!(maps.is_empty(), states, "{maps:?}");
+            assert_eq!(drawn_a(source).0, drawn_a(&output).0, "{target}");
+        }
+    }
+}

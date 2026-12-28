@@ -754,7 +754,11 @@ fn associated_specifications(exam: &Examination<'_>) -> BTreeSet<ObjectId> {
         let Some(items) = listed.as_array() else {
             continue;
         };
-        out.extend(items.iter().filter_map(Object::as_reference));
+        out.extend(
+            items
+                .iter()
+                .filter_map(|value| crate::named(document, value)),
+        );
     }
     out
 }
@@ -965,7 +969,7 @@ fn judge_specification(
     let verdicts = document.derived::<EmbeddedVerdicts>();
     let mut seen = BTreeSet::new();
     for (key, entry) in embedded_streams(document, specification) {
-        let id = entry.as_reference();
+        let id = crate::named(document, &entry);
         // One stream filed under two keys is one embedded file, and reporting it twice would
         // count two faults against a document that has one.
         if let Some(id) = id
@@ -1199,7 +1203,7 @@ fn for_each_configuration(document: &Document, mut visit: impl FnMut(Where, &Dic
         return;
     };
 
-    let place = |entry: &Object, name: &str| match entry.as_reference() {
+    let place = |entry: &Object, name: &str| match crate::named(document, entry) {
         Some(id) => Where::object(id),
         None => Where::file().named(name),
     };
@@ -1295,12 +1299,12 @@ fn order_entries(
         if walk.is_cut() {
             return;
         }
-        if let Some(id) = entry.as_reference() {
+        if let Some(id) = crate::named(document, entry) {
             out.insert(id);
         }
         // A nested array groups the entries under the label before it, and may itself be an
         // indirect object, so it is resolved inside the walk before being descended into.
-        let _ = walk.enter(entry.as_reference(), |walk| {
+        let _ = walk.enter(crate::named(document, entry), |walk| {
             if let Some(nested) = document.resolve(entry).as_array() {
                 order_entries(document, nested, walk, out);
             }
@@ -1337,7 +1341,12 @@ fn order_lists_every_group(exam: &Examination<'_>, findings: &mut Findings) {
     let listed: BTreeSet<ObjectId> = document
         .get_key(properties, "OCGs")
         .as_array()
-        .map_or_default(|array| array.iter().filter_map(Object::as_reference).collect());
+        .map_or_default(|array| {
+            array
+                .iter()
+                .filter_map(|value| crate::named(document, value))
+                .collect()
+        });
     let groups: BTreeSet<ObjectId> = optional_content_groups(document)
         .into_iter()
         .filter(|id| document.get(*id).as_dict().is_some())
@@ -1347,7 +1356,7 @@ fn order_lists_every_group(exam: &Examination<'_>, findings: &mut Findings) {
     }
     for missing in groups.difference(&listed) {
         findings.record(
-            Where::file().named(format!("object {} {}", missing.number, missing.generation)),
+            Where::file().speaking_of("", *missing),
             "the OCProperties dictionary's OCGs array does not list an optional content group the \
              file references",
         );
@@ -1365,9 +1374,7 @@ fn order_lists_every_group(exam: &Examination<'_>, findings: &mut Findings) {
         };
         for missing in groups.difference(&referenced) {
             findings.record(
-                place
-                    .clone()
-                    .named(format!("object {} {}", missing.number, missing.generation)),
+                place.clone().speaking_of("", *missing),
                 "an Order array does not reference every optional content group in the file",
             );
         }
@@ -1402,7 +1409,10 @@ pub fn optional_content_groups(document: &Document) -> Vec<ObjectId> {
                 .as_array()
                 .map(<[Object]>::to_vec)
         }) {
-            for id in listed.iter().filter_map(Object::as_reference) {
+            for id in listed
+                .iter()
+                .filter_map(|value| crate::named(document, value))
+            {
                 if seen.insert(id) {
                     out.push(id);
                 }
@@ -1414,11 +1424,11 @@ pub fn optional_content_groups(document: &Document) -> Vec<ObjectId> {
         let object = document.get(document.defined_id(number));
         group_references(&object, GroupStanding::Elsewhere, 0, &mut referenced);
     }
-    for id in referenced {
+    for named in referenced {
+        let (id, object) = document.place_of(named);
         if seen.contains(&id) {
             continue;
         }
-        let object = document.get(id);
         if object.as_dict().is_some_and(|dict| {
             document
                 .get_key(dict, "Type")

@@ -542,8 +542,7 @@ struct ImportedFrame<'a> {
     document: &'a Document,
     across: Option<&'a super::FontCache>,
     fonts: std::collections::BTreeMap<super::FontKey, Option<super::Font>>,
-    icc_spaces:
-        std::collections::BTreeMap<(pdf_syntax::ObjectId, Option<u128>), super::ColourSpace>,
+    icc_spaces: super::icc_spaces::IccSpaces,
     named_spaces: super::named_spaces::NamedSpaces,
     shadings: crate::shading::Cache,
     resource_tables:
@@ -557,6 +556,7 @@ struct ImportedFrame<'a> {
         std::sync::Arc<crate::structure::ParentTree>,
     >,
     output_intent: Option<super::ColourSpace>,
+    of_the_intent: Vec<crate::output_intent::News>,
     grey: crate::colour::GreyReading,
     optional_content: Option<crate::optional_content::OptionalContent>,
     page_resources: std::sync::Arc<Dictionary>,
@@ -848,11 +848,13 @@ impl<'a> Interpreter<'a> {
         // this state holds, §12.6.4.11's overrides and the annotations a person added, is filed
         // under an `ObjectId` of the containing document and means nothing here.
         // No memo: this is another document's intent, and the open one's memo is bound to it.
+        let mut imported_news = Vec::new();
         let (imported_intent, imported_grey) = super::colour::output_intent_reading(
             document,
             Some(&page.dict),
             self.view.separation_simulation(),
             None,
+            &mut imported_news,
         );
         let mut view = crate::view::ViewState::of(document);
         view.set_magnification(self.view.magnification());
@@ -886,6 +888,7 @@ impl<'a> Interpreter<'a> {
             // §14.11.5's output intent describes the document whose colours it calibrates, and
             // the imported page's colours are the target document's.
             output_intent: std::mem::replace(&mut self.output_intent, imported_intent),
+            of_the_intent: std::mem::replace(&mut self.of_the_intent, imported_news),
             // And what its `DeviceGray` means beside that intent, read from the same selection
             // (ADR 2765).
             grey: std::mem::replace(&mut self.grey, imported_grey),
@@ -933,6 +936,7 @@ impl<'a> Interpreter<'a> {
             enclosing,
             stream_structures,
             output_intent,
+            of_the_intent,
             grey,
             optional_content,
             page_resources,
@@ -956,6 +960,7 @@ impl<'a> Interpreter<'a> {
         self.enclosing = enclosing;
         self.stream_structures = stream_structures;
         self.output_intent = output_intent;
+        self.of_the_intent = of_the_intent;
         self.grey = grey;
         self.optional_content = optional_content;
         self.page_resources = page_resources;

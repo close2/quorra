@@ -1,4 +1,4 @@
-//! The four interpreter defects of review 2345, each twice: once as the dependency draws it today,
+//! The interpreter defects of review 2345, each twice: once as the dependency draws it today,
 //! which is the reproducer its draft under `doc/upstream/` carries, and once as this crate refuses
 //! it, with `.notdef` drawn and the refusal naming the defect (A1264, ADR 4027).
 //!
@@ -588,7 +588,7 @@ fn a_type1_program_with_such_a_glyph_is_not_written_as_cff() {
 }
 
 /// The faces this program ships and substitutes for an unembedded font are its own, so they are
-/// proved free of the four defects here, once, over their bytes, and the drawing path never walks
+/// proved free of the defects here, once, over their bytes, and the drawing path never walks
 /// them (ADR 4027). The Foxit faces are bare CFF programs; the Liberation faces are `glyf` outlines,
 /// which the charstring interpreter never reads.
 #[test]
@@ -635,23 +635,29 @@ fn no_shipped_face_reaches_a_defect() {
             include_bytes!("../../../../data/standard-fonts/FoxitSymbol.pfb"),
         ),
     ];
+    let mut plainly = 0usize;
     for (name, data) in faces {
         let glyphs = skrifa::raw::ps::cff::CffFontRef::new_cff(data, 0, None)
             .expect("a shipped face is a CFF program")
             .num_glyphs();
         assert!(glyphs > 1, "{name} holds glyphs");
         for glyph in 0..u16::try_from(glyphs).expect("a CFF holds at most 65 535 glyphs") {
+            let (defect, plain) = crate::cff::walked_whole(data, glyph).unwrap_or_else(|| {
+                panic!("{name} glyph {glyph} is walked to its end, so the answer covers all of it")
+            });
             assert_eq!(
-                crate::cff::upstream_defect(data, glyph, None),
-                None,
+                defect, None,
                 "{name} glyph {glyph} reaches a defect: walk it at run time, or draw it otherwise"
             );
-            assert!(
-                crate::cff::walked_whole(data, glyph),
-                "{name} glyph {glyph} is walked to its end, so the answer covers all of it"
-            );
+            plainly += usize::from(plain);
         }
     }
+    // One loop over the bytes answered for some of these as the walk did (ADR 10578): were it to
+    // answer for none, the comparison above would be of nothing.
+    assert!(
+        plainly > 500,
+        "{plainly} glyphs were answered for without a walk"
+    );
 }
 
 #[test]
@@ -672,6 +678,180 @@ fn a_shared_clean_subroutine_is_walked_once_and_the_defect_after_it_still_found(
     let mut table = clean.lock().expect("not poisoned");
     let (global, _) = table.tables(0);
     assert_eq!(global.first(), Some(&true), "the leaf is noted clean");
+}
+
+// ---------------------------------------------------------------------------------------------
+// 2345-T09: an operator stated without its operands.
+// ---------------------------------------------------------------------------------------------
+
+/// `100 200 rmoveto hmoveto 50 0 rlineto 0 50 rlineto endchar`: Technical Note #5177 section 4.1
+/// gives `hmoveto` one operand, and this one has none.
+const MOVED_BY_NOTHING: [u8; 12] = [239, 247, 92, 21, 22, 189, 139, 5, 139, 189, 5, 14];
+
+/// The CFF reproducer of `doc/upstream/read-fonts-missing-operands.md`.
+#[test]
+fn upstream_t09_an_operand_missing_from_the_stack_is_taken_from_an_earlier_operator() {
+    let drawn = cff_drawn(&cff(&MOVED_BY_NOTHING, &[]));
+    // The second move states no distance. The locked read-fonts moves by the first move's 100, the
+    // number its bottom stack slot still holds. When this fails, upstream has made an empty stack
+    // an error: retire `Defect::Operands`.
+    assert!(
+        drawn.contains(&Command::Move(200.0, 200.0)),
+        "read-fonts moves by a number the operator does not state (2345-T09): {drawn:?}"
+    );
+}
+
+#[test]
+fn a_type2_operator_without_its_operands_draws_notdef_and_says_so() {
+    // Each after `100 200 rmoveto`: `hmoveto` with no operand; `10 rlineto` and `10 20 30 rlineto`,
+    // which takes pairs; `hhcurveto` with six operands, where the note gives `{dxa dxb dyb dxc}+`
+    // and one more in front; `flex` with one of its thirteen; `10 20 endchar`, whose accented form
+    // takes four; and `callgsubr` with no subroutine number.
+    let moved = [239, 247, 92, 21];
+    let cases: [(&str, &[u8]); 7] = [
+        ("hmoveto", &[22, 14]),
+        ("rlineto", &[149, 5, 14]),
+        ("rlineto", &[149, 159, 169, 5, 14]),
+        ("hhcurveto", &[149, 149, 149, 149, 149, 149, 27, 14]),
+        ("flex", &[149, 12, 35, 14]),
+        ("endchar", &[149, 159, 14]),
+        ("callgsubr", &[29, 14]),
+    ];
+    for (operator, rest) in cases {
+        let font = cff_font(&cff(&[&moved, rest].concat(), &[vec![11]]));
+        assert_stood_in(&font, CODE_EXCLAM, Defect::Operands(operator));
+    }
+}
+
+#[test]
+fn a_type2_operator_with_operands_the_note_gives_it_is_drawn() {
+    // The widths of section 4.1's Note 4, the odd counts the note's section 4.1 gives the curve
+    // operators, and an operand left over beneath a move, which no operator takes from anywhere
+    // but the stack.
+    let cases: [&[u8]; 6] = [
+        // `50 100 200 rmoveto 10 hlineto endchar`.
+        &[189, 239, 247, 92, 21, 149, 6, 14],
+        // `50 100 hmoveto 10 10 10 10 10 hhcurveto endchar`.
+        &[189, 239, 22, 149, 149, 149, 149, 149, 27, 14],
+        // `100 hmoveto 10 10 10 10 10 10 10 10 10 hvcurveto endchar`.
+        &[239, 22, 149, 149, 149, 149, 149, 149, 149, 149, 149, 31, 14],
+        // `100 hmoveto` and `rcurveline` with eight.
+        &[239, 22, 149, 149, 149, 149, 149, 149, 149, 149, 24, 14],
+        // `100 hmoveto 10 0 callgsubr endchar`, where global subroutine 0 is `10 rlineto`: a
+        // subroutine finishes a line whose first operand its caller pushed.
+        &[239, 22, 149, 32, 29, 14],
+        // `100 hmoveto 1 2 3 hmoveto 10 hlineto endchar`.
+        &[239, 22, 140, 141, 142, 22, 149, 6, 14],
+    ];
+    for case in cases {
+        let font = cff_font(&cff(case, &[vec![149, 5, 11]]));
+        assert_eq!(font.outline_refusal(CODE_EXCLAM), None, "{case:?}");
+        assert!(font.outline(CODE_EXCLAM).is_some(), "{case:?}");
+    }
+}
+
+#[test]
+fn a_subroutine_clean_on_an_empty_stack_is_walked_again_under_an_operand() {
+    // Global subroutine 0 is `10 0 rlineto return`: clean where the caller left nothing on the
+    // stack, and an `rlineto` of three operands where the caller left one.
+    let subr = vec![149, 139, 5, 11];
+    let exclam = [139, 22, 32, 29, 149, 32, 29, 14];
+    let program = cff(&exclam, &[subr]);
+    let clean = std::sync::Mutex::default();
+    for _ in 0..2 {
+        assert_eq!(
+            crate::cff::upstream_defect(&program, 2, Some(&clean)),
+            Some(Defect::Operands("rlineto"))
+        );
+    }
+}
+
+#[test]
+fn a_type1_operator_without_its_operands_draws_notdef_and_says_so() {
+    let line = [op(&[100, 200], RMOVETO), op(&[50, 0], RLINETO)].concat();
+    let cases: [(&str, Vec<u8>); 5] = [
+        ("rmoveto", op(&[100], RMOVETO)),
+        ("rlineto", op(&[100], RLINETO)),
+        ("div", escaped(&[100], 12)),
+        ("setcurrentpoint", escaped(&[100], SETCURRENTPOINT)),
+        // The end of a flex no `OtherSubrs` 1 began and no move filled: chapter 8 gives it seven
+        // coordinate pairs.
+        (
+            "callothersubr",
+            escaped(&[50, 90, 100, 3, 0], CALLOTHERSUBR),
+        ),
+    ];
+    for (operator, short) in cases {
+        let glyph = [
+            op(&[0, 600], HSBW),
+            line.clone(),
+            short,
+            vec![CLOSEPATH, ENDCHAR],
+        ]
+        .concat();
+        let (font, _) = type1_font(&glyph, &[], &[]);
+        assert_stood_in(&font, CODE_A, Defect::Operands(operator));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 2345-T05: the two readings ADR 10425 records.
+// ---------------------------------------------------------------------------------------------
+
+/// `seac`'s `adx` and `ady` lead from the base's left sidebearing point to the accent's (Adobe
+/// Technical Note #5015 section 6, which corrects the Type 1 Font Format's "origin"; ADR 10425).
+///
+/// `A` is `15 600 hsbw 93 195 40 110 196 seac` over `n`, whose sidebearing is 15 as the accented
+/// character's is, and `tilde`, whose own is 93. The accent's sidebearing point is then at
+/// (15 + 195, 0 + 40), and its first point `0 100 rmoveto` above that.
+#[test]
+fn an_accent_is_placed_by_its_sidebearing_point() {
+    let square = |sidebearing: i32| {
+        [
+            op(&[sidebearing, 500], HSBW),
+            op(&[0, 100], RMOVETO),
+            op(&[50, 0], RLINETO),
+            op(&[0, 50], RLINETO),
+            vec![CLOSEPATH, ENDCHAR],
+        ]
+        .concat()
+    };
+    let a = [
+        op(&[15, 600], HSBW),
+        escaped(&[93, 195, 40, 110, 196], SEAC),
+    ]
+    .concat();
+    let (font, data) = type1_font(&a, &[("n", square(15)), ("tilde", square(93))], &[]);
+    let drawn = type1_drawn(&data, "A").expect("the accented character draws");
+    let starts: Vec<Command> = drawn
+        .iter()
+        .copied()
+        .filter(|command| matches!(command, Command::Move(..)))
+        .collect();
+    assert_eq!(
+        starts,
+        [Command::Move(15.0, 100.0), Command::Move(210.0, 140.0)],
+        "the base where its sidebearing puts it, the accent by the two sidebearing points"
+    );
+    assert_eq!(font.outline_refusal(CODE_A), None);
+}
+
+/// A flex is drawn as its two curves at every size (ADR 10425): the outline is made once, in
+/// character space, and is the same whatever the control height in front of it says.
+#[test]
+fn a_flex_is_drawn_as_its_two_curves() {
+    // `tilde`'s flex is ten units high under a control height of 50 hundredths of a pixel.
+    let (font, data) = type1_font(&flexed_tilde(), &[], &[]);
+    let drawn = type1_drawn(&data, "A").expect("the glyph draws");
+    let curves = drawn
+        .iter()
+        .filter(|command| matches!(command, Command::Curve(..)))
+        .count();
+    assert_eq!(
+        curves, 2,
+        "both curves, and no line in their place: {drawn:?}"
+    );
+    assert_eq!(font.outline_refusal(CODE_A), None);
 }
 
 #[path = "../../../../tools/conformance/test-support/hostile_shapes.rs"]

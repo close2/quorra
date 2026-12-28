@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pdf_projfs::Projected;
-use pdf_vfs::{ConfinedWorkers, FileBacking, Vfs};
+use pdf_vfs::{ConfinedWorkers, FileBacking, Vfs, untrusted};
 use windows_projection::{Projection, ProjectionError};
 
 mod install;
@@ -44,7 +44,7 @@ fn main() -> std::process::ExitCode {
     match run(&PathBuf::from(document), &PathBuf::from(root)) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(why) => {
-            eprintln!("quorrafs-projected: {why}");
+            eprintln!("quorrafs-projected: {}", untrusted::lines(why.as_bytes()));
             std::process::ExitCode::FAILURE
         }
     }
@@ -73,7 +73,9 @@ fn run(document: &std::path::Path, root: &std::path::Path) -> Result<(), String>
         return Err(format!("{} is not a file", document.display()));
     }
     windows_projection::available().map_err(|why| refused(&why))?;
-    let named = document.display().to_string();
+    // The document's name is whoever's who made the file, and it stands before every line the
+    // provider logs, which makes the rest of the line safe (ADR 10413).
+    let named = untrusted::said(&document.display().to_string(), untrusted::SENTENCE_BYTES);
     let vfs = Vfs::new(
         Box::new(FileBacking::new(document.to_path_buf())),
         Box::new(ConfinedWorkers::default()),
@@ -118,7 +120,10 @@ fn run(document: &std::path::Path, root: &std::path::Path) -> Result<(), String>
                     let now = face.generation();
                     if now != seen {
                         if let Err(why) = face.forget_all(&projection) {
-                            eprintln!("quorrafs-projected: {why}");
+                            eprintln!(
+                                "quorrafs-projected: {}",
+                                untrusted::lines(why.to_string().as_bytes())
+                            );
                         }
                         seen = now;
                     }

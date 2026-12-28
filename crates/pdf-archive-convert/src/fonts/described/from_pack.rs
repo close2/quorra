@@ -1,5 +1,5 @@
-//! A standard font stated by name alone, whose shown codes the shipped face cannot all draw, given
-//! the Latin-Greek-Cyrillic pack's face and a descriptor read off that face (`doc/adr/2938`).
+//! A font stating no descriptor, whose shown codes the shipped face cannot all draw, given the
+//! Latin-Greek-Cyrillic pack's face and a descriptor read off that face (`doc/adr/2938`).
 //!
 //! ISO 32000-2 §9.6.2.1's Table 109 lets one of §9.6.2.2's fourteen state no `/FontDescriptor`
 //! and no `/Widths`; ISO 19005-2 section 6.2.11.4.1 asks an embedded program of it all the same,
@@ -17,9 +17,9 @@
 //! rule the window applies — the width is the painted glyph's (ISO 32000-2 §9.2.4), the glyph
 //! §9.6.5.2 selects by name — applied to the face this file draws (`doc/adr/2942`).
 //!
-//! Only the standard's layout is taken: a font outside the fourteen that states no descriptor is
-//! laid out by this viewer's choice (ADR 2898) or by its own `/Widths` (ADR 3047), and it keeps
-//! [`super::describe`]'s route.
+//! A font outside the fourteen that states no descriptor is laid out by its own `/Widths` (ADR 3047),
+//! or by this viewer's choice (ADR 2898) at the loss `layout-from-this-viewer`, exactly as beside the
+//! shipped face: which face draws the glyphs moves none of them (ADR 10389).
 
 use std::collections::BTreeMap;
 
@@ -40,13 +40,11 @@ use super::super::{
     subtype_dictionary,
 };
 use super::{
-    Described, Layout, Measured, PROGRAM_NOT_MEASURED, Restated, layout_of, pack_face_proved,
-    pack_face_subset, restated_encoding, restated_entries, state_widths,
+    Described, Measured, PROGRAM_NOT_MEASURED, Restated, keep_stated_widths, layout_of,
+    pack_face_proved, pack_face_subset, restated_encoding, restated_entries, state_widths,
 };
 
-/// Embeds the pack's face for `used`, a standard font stated by name alone, with a descriptor of
-/// its own; `Ok(false)` where the font is not one of the fourteen under the standard's layout, and
-/// the caller takes [`super::describe`]'s route.
+/// Embeds the pack's face for `used`, a font stating no descriptor, with one of its own.
 ///
 /// # Errors
 ///
@@ -58,20 +56,17 @@ use super::{
     reason = "one font's substitution, its record written field by field as `SubstitutedFont` \
               states it, beside the steps that fill it"
 )]
-pub(in crate::fonts) fn described_from_pack(
+pub(super) fn described_from_pack(
     document: &Document,
     used: &SelectedFont,
     spare: &mut Spare,
     substitutes: &mut Substitutes,
     (pack, wanted): (&SuppliedFace, LgcFace),
-) -> Result<bool, Because> {
+) -> Result<(), Because> {
     let requested = base_font(document, &used.dict);
     let stated_subtype = name_of(document, &used.dict, "Subtype").unwrap_or_default();
     let layout = layout_of(document, used, &stated_subtype, &requested)?;
-    if !matches!(layout, Layout::Standard) {
-        return Ok(false);
-    }
-    let source = LoadedFont::load(document, &used.dict, &used.name)
+    let source = super::super::loaded_over(document, used, &pack.program)
         .map_err(|error| Because::not_built_yet_from(super::super::FONT_NOT_READ, error))?;
     let face = Face::Pack(pack.clone(), wanted);
     let FaceWidths {
@@ -116,6 +111,7 @@ pub(in crate::fonts) fn described_from_pack(
         &source,
     );
     state_widths(&mut entries, &laid_out);
+    keep_stated_widths(document, &used.dict, &mut entries);
     let whole = pack_face_proved(
         document,
         used,
@@ -159,7 +155,11 @@ pub(in crate::fonts) fn described_from_pack(
             Described::Type1
         }),
         // Neither the producer's face nor the one the window drew (`doc/adr/2934`).
-        losses: Losses::one(Loss::MachineFace),
+        losses: if layout.is_this_viewers() {
+            Losses::one(Loss::MachineFace).with(Loss::LayoutFromThisViewer)
+        } else {
+            Losses::one(Loss::MachineFace)
+        },
         fitting: None,
         empty_glyphs: Vec::new(),
         unreached_glyphs: Vec::new(),
@@ -170,7 +170,7 @@ pub(in crate::fonts) fn described_from_pack(
         machine_face_left: None,
         font: selected(used),
     });
-    Ok(true)
+    Ok(())
 }
 
 /// The pack face's own advance, in text-space units, for each shown code the window advanced by its

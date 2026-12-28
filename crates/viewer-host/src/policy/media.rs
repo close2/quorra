@@ -151,13 +151,20 @@ pub enum Handed {
 }
 
 impl Handed {
-    /// What is handed over, in a phrase for a sentence.
+    /// What is handed over, in a phrase for a sentence: every string the document chose escaped
+    /// and bounded (ADR 10413), and a name in quotation marks.
     #[must_use]
     pub fn describe(&self) -> String {
         match self {
-            Self::File { name, path } => format!("the file {name:?} ({})", path.display()),
-            Self::Url(url) => url.clone(),
-            Self::Written { .. } | Self::Here { .. } => self.described(|name| format!("{name:?}")),
+            Self::File { name, path } => format!(
+                "the file \"{}\" ({})",
+                super::said(name),
+                super::said(&path.display().to_string())
+            ),
+            Self::Url(url) => super::said(url),
+            Self::Written { .. } | Self::Here { .. } => {
+                self.described(|name| format!("\"{}\"", super::said(name)))
+            }
         }
     }
 
@@ -246,7 +253,11 @@ pub fn handing(
         viewer_core::Media::File(name) => match resolve_import(directory, &name) {
             Ok(path) => Handed::File { name, path },
             Err(refusal) => {
-                return Handing::Refuse(declined(document, &name, &refusal.to_string()));
+                return Handing::Refuse(declined(
+                    document,
+                    &super::said(&name),
+                    &super::said(&refusal.to_string()),
+                ));
             }
         },
         viewer_core::Media::Url(url) => {
@@ -255,7 +266,7 @@ pub fn handing(
             {
                 return Handing::Refuse(declined(
                     document,
-                    &url,
+                    &super::said(&url),
                     &format!(
                         "it names no scheme this reader hands a player ({}), and a document does \
                          not get to choose which of this machine's handlers runs",
@@ -806,6 +817,8 @@ pub fn hand_media(
 /// (ADRs 3217, 3219).
 #[must_use]
 pub fn not_opened(opener: &str, handled: &str, why: &str) -> String {
+    // `handled` is a URI or a path the document chose, and `why` another program's words.
+    let (handled, why) = (super::said(handled), super::said(why));
     format!("{handled} was handed to {opener}, which did not open it: {why}")
 }
 

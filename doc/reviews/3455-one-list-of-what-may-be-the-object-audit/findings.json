@@ -1,0 +1,101 @@
+[
+ {
+  "id": "3455-C01",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 \u00a77.5.4: an entry's keyword is n or f, and \"A given object number shall not have an entry in more than one subsection within a single section\"; ADR 10499, decision 2",
+  "summary": "An update whose own table has an entry for a signed object that this reader does not read is told as no change. `7 1` and `0000000500 00000 x ` give the update an entry for object 7 whose keyword is neither n nor f. `read_classic_table` files the number as unread and reads on, trailer and all. The older section describes 7, so `declared_and_unread` is false and `location` answers the signed entry. Both tables then place 7 alike, `is_read_within` holds, and nothing is asked. The update's Owed stands under a sound header, and a program that takes any keyword but f for an entry in use shows it. The same question is open where one section of an update states 7 twice: this reader takes one of the two, finds the object at that entry, and nothing says that there was another.",
+  "code": "crates/pdf-syntax/src/xref.rs:2455-2462 (`unread.push((number, 1))`), :242-248 (`declared_and_unread`: `!self.describes(number)`), :3014 (`note_overlapping_subsections`); crates/pdf-signature/src/revision.rs:1786-1796, :1815-1824 (`by_header` only where neither table has a location); crates/pdf-signature/src/revision/reading.rs:142-144",
+  "source": "Tried to refute: (1) `cross_reference_chain_was_cut` is about /Prev alone, and `was_recovered` is false; (2) pdf-signature asks neither `left_entries_unread` nor `cross_reference_entries_lost`, nor the log for XREF_ENTRIES_LOST; (3) `damaged_by_the_update` sees damaged dictionaries only, and Owed is whole; (4) the object has no change at all, so no level can refuse it. Older than b8e422ab8. By reading, not run.",
+  "failing_test": "In what_reads_otherwise.rs, with `NOTED`, `PAID`, `OWED` and `is_let_through`, `damaged` being OWED with ` /Bad ]` before its last ` >>`: `update(&mut bytes, &[(7, OWED)], &[], 1)`, then in the newest table the entry of 7 has `x` for `n`. Expected: not let through at any level; today it passes as `Modification::None`. Its twin with `n` is a changed annotation, refused at `None` and permitted at level 3 as today. A second row: the update's section states 7 in two subsections, one entry at a copy of PAID and one at OWED, in either order: refused at `None` in both.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ },
+ {
+  "id": "3455-C02",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 \u00a77.5.4: the entry gives \"the number of bytes from the beginning of the PDF file to the beginning of the object\"; \u00a77.2.4; ADR 10499, decision 2: a place inside a comment counts \"where the entry leads at least as near to it as to the one found\"",
+  "summary": "An entry that leads to a comment or white-space before the header counts as right. The parser passes over both before the object's number, and `found_at` answers with the entry and not with the header's place. So `found == entry`, the object is not among the misfiled, and nobody asks. The update writes `%7 0 obj << ... (Owed) ... >>`, then object 7 as it was signed, and its entry leads to the PERCENT SIGN. A program that looks for the header about the entry finds Owed one byte on: the rule's own case, and this one is told as written again unchanged. With white-space there, a later damaged object 7 is not asked after either.",
+  "code": "crates/pdf-syntax/src/document/repair.rs:80-90 (`is_there(offset)` answers `FoundAt::Offset(offset)`); crates/pdf-syntax/src/document/objects.rs:502-505; crates/pdf-signature/src/revision.rs:2321; crates/pdf-signature/src/revision/unread.rs:50-51, :82-84; crates/pdf-syntax/src/document/extents.rs:115-122 (the same for an object nobody moved)",
+  "source": "Tried to refute: (1) `Lexer::skip_whitespace` passes over a comment wherever a token may begin, so `parse_at` does read the object there; (2) `load` then never reaches `load_by_header`, which alone fills `misfiled`; (3) 3454-C04 is about a comment inside the object found with the entry off, which is asked. For the fix: many honest files have an entry a line end early. `leads_to_it` would be true of each of them, so the header's own place has to be compared, and an early entry alone is no change. Older than b8e422ab8. By reading, not run.",
+  "failing_test": "In what_reads_otherwise.rs, with `NOTED`, `PAID`, `OWED` and `is_let_through`, `damaged` being OWED with ` /Bad ]` before its last ` >>`: to the signed bytes, `start` long, append `%7 0 obj {OWED} endobj\\n`, then `update(&mut bytes, &[(7, PAID)], &[], 1)`, and give the entry of 7 the offset `start`. Must not be let through. Second row: append `\\n` for the comment, let the update also write object 60 as `true\\nendobj\\n7 0 obj {damaged}`. Twin, let through: the second row with 60 `true`.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ },
+ {
+  "id": "3455-C03",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ADR 10499, decision 2: \"One before it, or inside one of those, counts where the entry leads at least as near to it as to the one found\"",
+  "summary": "The rule of the nearer place is not asked where the entry leads into the signed bytes. `is_passed_over` drops such an entry before it calls `hold_another`, so no place is near. The update writes `%7 0 obj << ... (Owed) ... >>` as its first line, then object 7 as it was signed, and its entry for 7 leads three bytes before the end of the signed bytes. The comment's header is four bytes from there and the one found more than eighty. It is told as written again unchanged; with the entry four bytes later this reader finds Owed itself and tells a changed annotation.",
+  "code": "crates/pdf-signature/src/revision/unread.rs:92 (`entry.filter(..is_of_the_updates..)`), :95, :272-281",
+  "source": "Tried to refute: (1) the header is in a comment, so the first half of the rule rightly passes it; (2) it stands before the one found; (3) the row of an entry at offset 3 that is no change stays so with the entry kept, since no place on the list is nearer to 3 than the one found. The writer of the update chooses the entry, so the signed file need not be damaged. Older than b8e422ab8. By reading, not run.",
+  "failing_test": "In what_reads_otherwise.rs, with `NOTED`, `PAID`, `OWED` and `is_let_through`, `damaged` being OWED with ` /Bad ]` before its last ` >>`: to the signed bytes, `start` long, append `%7 0 obj {OWED} endobj\\n`, then `update(&mut bytes, &[(7, PAID)], &[], 1)`, and give the entry of 7 the offset `start - 3`. Must not be let through.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ },
+ {
+  "id": "3455-C04",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 \u00a77.5.3: \"The body of a PDF file shall consist of a sequence of indirect objects representing the contents of a document\"; ISO 32000-2 \u00a77.3.10: \"The definition of an indirect object in a PDF file shall consist of its object number and generation number (separated by white-space), followed by the value of the object bracketed between the keywords obj and endobj\"",
+  "summary": "The scan hides what stands in a string where no string may stand. Between two objects `step` takes a string, a name, a number or an array as it does inside one, and `hide` settles it at once. So `endobj`, `(`, a damaged `7 0 obj` with Owed, `endobj`, `)` leaves the list, although nothing there is an object's string. The same holds for a second value in one object: `60 0 obj true ( 7 0 obj ... )`. ADR 10499 says that the scan stops at the first byte that is not what the syntax has there; here it does not.",
+  "code": "crates/pdf-signature/src/revision/hidden.rs:112-139 (`step` never asks `self.object`), :157-162 (`hide`), :270 (`object.values > 0`), :244",
+  "source": "Tried to refute: (1) the ADR leaves aside a header in a string of an object, where the clause makes it a string; outside every object no clause does; (2) this project's own scan for headers reads there, and only the damage keeps it from finding Owed; (3) the scan does stop at a stray `)` or `>>`, so only balanced ones pass. For the fix: a trailer's dictionary, a table's numbers and comments are the only things between objects, and an object's value may be `6 0 R`, which the scan counts as three. Older than b8e422ab8. By reading, not run.",
+  "failing_test": "In what_reads_otherwise.rs, with `NOTED`, `PAID`, `OWED` and `is_let_through`, `damaged` being OWED with ` /Bad ]` before its last ` >>`: two more rows of `a_later_place_that_may_be_the_object_is_a_change_wherever_it_stands`, both expected refused: body of object 60 `true\\nendobj\\n(\\n7 0 obj {damaged}\\nendobj\\n)\\n62 0 obj\\ntrue`, and `true (\\n7 0 obj {damaged}\\nendobj\\n)`.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ },
+ {
+  "id": "3455-C05",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 \u00a77.5.7; ADR 10499, decision 2: \"so may whatever does not parse and has the word stream in it\"",
+  "summary": "A damaged object stream leaves the list if its dictionary holds text like a header. For an object that does not parse the word `stream` is looked for up to the next header that is not hidden. The damage has stopped the scan, so a `8 0 obj null endobj` in a string or a comment of that same dictionary is such a header. It ends the search before the keyword; it reads as a whole null itself, so the word belongs to nobody. Object 7 as Owed is in that stream. Beside it: an object stream with one stray token between its dictionary and `stream` reads as a plain dictionary, `Read::Whole`, and is not on the list either, though it says it is an object stream.",
+  "code": "crates/pdf-signature/src/revision/unread.rs:232-237 (`follows(&written, start)`), :231 (`Read::Whole(_) => false`)",
+  "source": "Tried to refute: (1) the row `packed(&[(8, OWED)], \"/Bad ]\")` is refused, but only for want of a second header; (2) `read_from` over the rest fails at the same `]`; (3) object 60 is new and nothing names it, so it is OutsideTheDocument; (4) `HiddenBytes` stops at the `]`, so the inner header is in `written`. Older than b8e422ab8. By reading, not run.",
+  "failing_test": "In what_reads_otherwise.rs, with `NOTED`, `PAID`, `OWED` and `is_let_through`, `damaged` being OWED with ` /Bad ]` before its last ` >>`: two more rows of `a_later_place_that_may_be_the_object_is_a_change_wherever_it_stands`, both expected refused: `packed(&[(7, OWED)], \"/Bad ] /S (8 0 obj null endobj)\")`, and `packed(&[(7, OWED)], \"\")` with `>>\\nstream` replaced by `>> 0\\nstream`.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ },
+ {
+  "id": "3455-C06",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ADR 10499, decision 5: \"So is one that both read as null\"; ISO 32000-2 \u00a77.5.7",
+  "summary": "A signed member that both states read as null is not asked after. Where the signed table has object 7 in object stream 50 and the stream does not hold it, or does not decode, `is_read_within` still answers yes: for a member it looks at the stream's extent alone. `read_otherwise` drops the number before it reads it, so it never reaches `away_from_their_entries`. An update that writes `7 0 obj` with Owed and states no entry is told as no change. The same file with an entry that leads to a damaged object 7 is refused since this patch.",
+  "code": "crates/pdf-syntax/src/document/extents.rs:68-81; crates/pdf-signature/src/revision/reading.rs:140-146, :205-207",
+  "source": "Tried to refute: (1) `found_at` would answer `None` and `is_passed_over(7, 0, None)` would find the later header, so only the filter stands in the way; (2) `damaged_by_the_update` sees a damaged dictionary only, and Owed is whole; (3) an encrypted file is not filtered and is asked. It needs a signed file that was damaged already, as 3454-C05 did. Older than b8e422ab8. By reading, not run.",
+  "failing_test": "In what_reads_otherwise.rs, with `NOTED`, `PAID`, `OWED` and `is_let_through`, `damaged` being OWED with ` /Bad ]` before its last ` >>`: `signed_with_a_stream(NOTED, &[(6, CONTENT)], &[7], &packed(&[(8, PAID)], \"\"))`, then `under_a_table_stream(&mut bytes, &[(70, \"true\\nendobj\\n7 0 obj {OWED}\")], &[], \"\")`. Must not be let through. Twin, let through: 70 is `true`. A second pair with `/Filter /FlateDecode` on stream 50.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ },
+ {
+  "id": "3455-C07",
+  "kind": "a change left unsaid",
+  "severity": "medium",
+  "principle": "ISO 32000-2 \u00a77.3.7: \"Multiple entries in the same dictionary shall not have the same key.\"; the doc comment of `Document::packed_at`: \"so is one that is damaged in any part of what says which objects are in it\"",
+  "summary": "`packed_at` takes an object stream that states `/N` twice for a sound one. The parser keeps the first of two entries, a choice of this project's own where the clause gives no rule, and notes DUPLICATE_KEY; `packed_at` does not see the note. With `/N 1 /N 2` over the pairs of 8 and 7 it answers that only 8 is held, and a program that keeps the last entry has 7 as Owed. `/Filter`, `/DecodeParms` and `/First` are open to the same. The scan of `hidden.rs` counts `/Length` for this very reason. ADR 10499 leaves aside only what another program reads out of a sound stream. Medium, since the other text shows only in a program with the other choice.",
+  "code": "crates/pdf-syntax/src/document/object_streams.rs:700-736; crates/pdf-syntax/src/parser.rs, `read_dictionary_body` (the DUPLICATE_KEY arm)",
+  "source": "Tried to refute: `object_stream_pairs` calls a short header damaged, but one with pairs left over is not looked at. Older than b8e422ab8. By reading, not run.",
+  "failing_test": "In pdf-syntax/tests/packed_at.rs, one more row of the unread ones: `/Type /ObjStm /N 1 /N 2 /First 9`, expected `Packed::Unread`; today it is `Holding` of 7 alone.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ },
+ {
+  "id": "3455-C08",
+  "kind": "a rule no test holds",
+  "severity": "low",
+  "principle": "CLAUDE.md, principle 1",
+  "summary": "Parts that by reading can be taken out with every test green. (1) `is_led_to_one` in `hold_another`: each row with a place that may be any object's has it after the one found. (2) `leads_to_it`: where the entry leads to a listed header its distance is zero, so `is_near` says the same; only a header with a long comment in it needs this. (3) In `packed_at`: `decryption_failed`, `decoded.damage`, and the exemption of `/Length` by reference; no row is encrypted, cut short or has such a length. (4) `left = 0` after a stream that was not read, and the bound DECODED.",
+  "code": "crates/pdf-signature/src/revision/unread.rs:93-95, :224, :277-282; crates/pdf-syntax/src/document/object_streams.rs:709-728",
+  "source": "Read against the rows of `what_reads_otherwise.rs`, `packed_at.rs` and the last test of `what_a_change_costs.rs`; nothing was taken out and run.",
+  "failing_test": "(1) Object 60 `true\\nendobj\\n7 %9\\n0 obj {damaged}` before object 7 as PAID, the entry led to the former: refused. (2) An entry that leads to `7 %` with a comment longer than the way to the object found. (3) An object stream with `/Length 9 0 R` that is `Holding`, one whose Flate data is cut short that is `Unread`, and one in an encrypted file for each answer.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ },
+ {
+  "id": "3455-C09",
+  "kind": "a document that says more than the code",
+  "severity": "low",
+  "principle": "CLAUDE.md, principle 5",
+  "summary": "Four sentences say more than the code does. ADR 10499: the scan \"stops at the first byte that is not what the syntax has there\" (C04), an object both states read as null is asked (C06), and what does not parse \"and has the word stream in it\" may hold any object (C05). `unread.rs`: \"An object found at its entry is what every program finds\", and `found_at` has the offset \"where its header is\" (both C02).",
+  "code": "doc/adr/10499, decisions 2 and 5 and Consequences; crates/pdf-signature/src/revision/unread.rs:50-51; crates/pdf-syntax/src/document/repair.rs:14",
+  "source": "Each becomes true with its finding mended. The quotations of the clauses in the files changed were compared with doc/md/ and are word for word.",
+  "failing_test": "None: read again once C02, C04, C05 and C06 are mended.",
+  "fix_group": "G1, what is asked and what is on the list: crates/pdf-signature/src/revision/{unread,hidden,reading}.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-syntax/src/document/{repair,object_streams,extents}.rs, crates/pdf-syntax/tests/packed_at.rs, doc/adr/10499"
+ }
+]

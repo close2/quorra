@@ -1168,9 +1168,9 @@ impl Loss {
                  same pages in another order"
             }
             Self::TextAsImage => {
-                "a page showing an Adobe-Identity composite font the file does not embed, whose \
-                 codes no ToUnicode CMap names, is replaced by a photograph of itself as this \
-                 viewer's window draws it, the marks of that font blank as the window leaves them: \
+                "a page showing a font the file does not embed and no route of this program can \
+                 carry, whose codes nothing names, is replaced by a photograph of itself as this \
+                 viewer's window draws it, a code the window draws no glyph for blank in it too: \
                  the graphics, the images and every other mark survive as pixels rather than as \
                  content. Only a page whose text no reader can extract is photographed, so no \
                  letter anybody could copy becomes a picture. Name the producer's program with --font to keep the \
@@ -1372,8 +1372,9 @@ impl Loss {
             Self::DestinationProfileReplaced => {
                 "the output intent's destination profile, which the archive may not name and which \
                  cannot take the page's default colour space, is replaced by the profile named with \
-                 --output-intent-profile or by one this program ships, so the device colours drawn \
-                 through it are drawn through another profile and may look different; the report \
+                 --output-intent-profile or by one this program ships, so device colours are \
+                 drawn through another profile than before, or through one where this program \
+                 could not read the file's own, and may look different; the report \
                  and the file's history name the profile, and PDF/A-4f and PDF/A-4e keep it as a \
                  file where the document states when it was last modified"
             }
@@ -3007,7 +3008,7 @@ fn row_answer(
 /// of the source's carried but the objects they name — so such a value is one the output does not
 /// hold. The four rows read objects and trailers, and only a trailer is a place with neither an
 /// object nor a page. A list cut at its bound says nothing of the places past it.
-fn only_the_trailer_is_past_a_limit(judgement: &Judgement) -> bool {
+pub(super) fn only_the_trailer_is_past_a_limit(judgement: &Judgement) -> bool {
     const READ_IN_TRAILERS: [&str; 4] = [
         "implementation-limits/integer-values",
         "implementation-limits/name-lengths",
@@ -3385,6 +3386,21 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 prepared,
             )
         }
+        // ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section 6.2.10.4.1: so does the encoding of the
+        // `Type1` font a `TrueType` one over a CFF program is written as (ADR 10514).
+        Answer::Mechanical(Rewrite::FontProgramRefiled)
+            if prepared
+                .owed
+                .font_files
+                .as_ref()
+                .is_ok_and(|refiled| !refiled.unknown.is_empty()) =>
+        {
+            answer_of(
+                Answer::Loses(Loss::UnknownCharacter, Rewrite::FontProgramRefiled),
+                authorised,
+                prepared,
+            )
+        }
         // ISO 19005-2 section 6.6.2.3.3: a misspelled field is respelled, and a field the file
         // states nowhere costs the container and the properties it described, which the
         // preparation found per packet — so the row is the loss's where it did, as `CONDITIONAL`
@@ -3685,8 +3701,7 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
     }
 }
 
-/// The producer's destination profile the archive's intent stops naming, where this reader drew
-/// through it.
+/// The producer's destination profile the archive's intent stops naming.
 fn rejected_destination(prepared: &Prepared) -> Option<&super::rejected_destination::Rejected> {
     prepared
         .replaced_destination
@@ -3695,7 +3710,7 @@ fn rejected_destination(prepared: &Prepared) -> Option<&super::rejected_destinat
         .and_then(|replaced| replaced.rejected.as_ref())
 }
 
-/// The answer to a destination profile this reader draws through: its place taken by a profile the
+/// The answer to a destination profile neither part admits: its place taken by a profile the
 /// part admits, at no loss where every colour is still drawn as it was and at
 /// `destination-profile-replaced` where one is not. The profile is named in the file's history and
 /// filed where the target holds it (ADR 9816).
@@ -3718,11 +3733,7 @@ fn destination_drawn_through(prepared: &Prepared, authorised: Authorisations) ->
     }
     Decision::Stated {
         rewrite,
-        reinterprets: if rejected.moved.is_some() {
-            super::rejected_destination::MOVED
-        } else {
-            super::rejected_destination::NOTHING_THROUGH_IT
-        },
+        reinterprets: rejected.reinterprets(),
     }
 }
 

@@ -707,3 +707,24 @@ fn a_name_the_document_does_not_have_is_not_a_refusal() {
         "a probe for a name that is not there has nothing to say"
     );
 }
+
+/// Review 3208's B10: a line the mount logs is one line, with nothing in it a terminal obeys and
+/// no longer than a sentence, whatever name it is about.
+#[test]
+fn a_logged_line_writes_no_escape_and_forges_no_line() {
+    use pdf_vfs::untrusted::{SENTENCE_BYTES, escaped};
+
+    let (_, face, journal) = mounted(FIVE_PAGES);
+    let hostile = format!("\u{1b}[2J\nquorrafs: d.pdf: committed {}", "x".repeat(8192));
+    let root = 1;
+    let _ = face.rename(root, &hostile, root, "\u{202e}fdp.a");
+    let said = journal
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert!(!said.is_empty(), "a refusal is logged");
+    for line in &said {
+        assert!(!line.chars().any(escaped), "{line:?}");
+        assert!(line.len() <= SENTENCE_BYTES, "{} bytes", line.len());
+    }
+}

@@ -1038,6 +1038,35 @@ pub enum Stopped {
     /// build writes under it: too little, or bytes after its end (review 2385's W08).
     #[error("the confined worker sent a frame of kind {0:#04x} that this build did not write")]
     Malformed(u8),
+    /// The worker sent more lines than a run is given (ADR 10414).
+    #[error(
+        "the confined worker said more than the {} bytes a run may print",
+        Said::MOST
+    )]
+    SaidTooMuch,
+}
+
+/// The bytes of lines one run has printed, which the broker counts itself: every line reaches a
+/// terminal, a log, or a window's memory in this process, and none of the three holds a worker
+/// that never stops talking (ADR 10414).
+#[derive(Debug, Default)]
+struct Said {
+    bytes: usize,
+}
+
+impl Said {
+    /// The most bytes of lines a run prints. The longest honest run is a report as JSON with a
+    /// few entries for each page, and this leaves a document of a million pages 256 bytes a page.
+    const MOST: usize = 256 << 20;
+
+    /// Counts `payload`, or ends the run at the bound.
+    fn admit(&mut self, payload: &[u8]) -> Result<(), Stopped> {
+        self.bytes = self.bytes.saturating_add(payload.len());
+        if self.bytes > Self::MOST {
+            return Err(Stopped::SaidTooMuch);
+        }
+        Ok(())
+    }
 }
 
 /// Serves a worker the program `arguments` describes, from `world`, through `fences`, until it
@@ -1057,6 +1086,7 @@ pub fn serve(
         host,
         world,
         fences,
+        said: Said::default(),
     };
     loop {
         let (kind, payload) = broker.host.receive()?;
@@ -1079,18 +1109,22 @@ pub fn serve(
 /// The outputs one pass opened, which the broker counts and names itself rather than take the
 /// worker's requests as they come (review 2385's W06, ADR 4041).
 ///
-/// Two rules. **No name is opened twice in a pass**: each open stages a hidden file of its own,
+/// Four rules. **No name is opened twice in a pass**: each open stages a hidden file of its own,
 /// and the commit renames each onto the name, so a second open would silently replace the first.
-/// And **no more than [`Self::MOST_OPEN`] are open at once**: every open writer holds a descriptor
+/// **No more than [`Self::MOST_OPEN`] are open at once**: every open writer holds a descriptor
 /// in this process, which is unconfined, and a worker that opened without closing would exhaust
-/// them. How many outputs a pass writes in all stays the verb's, as it is on the in-process
-/// route, where the document's page count decides it.
+/// them. **No more than [`Self::MOST_NAMED`] are opened in all**, each under a name of at most
+/// [`Self::LONGEST_NAME`] bytes, because this process keeps every name until the pass ends. And
+/// **no more than [`Self::MOST_WRITTEN`] bytes are written in all**, because the disk they go to is
+/// the person's (ADR 10414).
 #[derive(Debug, Default)]
 struct OpenedSinks {
     /// Every name this pass opened.
     names: std::collections::HashSet<String>,
     /// How many of them are open now.
     open: usize,
+    /// How many bytes were written to them together.
+    written: u64,
 }
 
 impl OpenedSinks {
@@ -1100,8 +1134,57 @@ impl OpenedSinks {
     /// the 1 024 descriptors a process is usually allowed.
     const MOST_OPEN: usize = 256;
 
+    /// The most outputs one pass opens: two for each page of the largest document this program
+    /// reads. A chosen number, for the verb that writes a file for each image as well.
+    const MOST_NAMED: usize = 2 * pdf_model::page::MOST_PAGES;
+
+    /// The longest name an output has, in bytes: Linux's `PATH_MAX`, past which no file opens.
+    const LONGEST_NAME: usize = 4096;
+
+    /// The most bytes one pass writes: sixty-four gigabytes. No clause bounds an output; this is
+    /// chosen far past what a document makes and short of a disk.
+    const MOST_WRITTEN: u64 = 64 << 30;
+
+    /// Counts `length` bytes about to be written, or refuses them.
+    fn write(&mut self, length: usize) -> std::io::Result<()> {
+        let written = self
+            .written
+            .saturating_add(u64::try_from(length).unwrap_or(u64::MAX));
+        if written > Self::MOST_WRITTEN {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::QuotaExceeded,
+                format!(
+                    "the confined worker asked to write more than {} bytes in one pass",
+                    Self::MOST_WRITTEN
+                ),
+            ));
+        }
+        self.written = written;
+        Ok(())
+    }
+
     /// Whether `name` may be opened now.
     fn admit(&self, name: &str) -> std::io::Result<()> {
+        if name.len() > Self::LONGEST_NAME {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidFilename,
+                format!(
+                    "the confined worker asked to write a name of {} bytes, and a name has at \
+                     most {}",
+                    name.len(),
+                    Self::LONGEST_NAME
+                ),
+            ));
+        }
+        if self.names.len() >= Self::MOST_NAMED {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::QuotaExceeded,
+                format!(
+                    "the confined worker asked to write more than {} outputs in one pass",
+                    Self::MOST_NAMED
+                ),
+            ));
+        }
         if self.names.contains(name) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
@@ -1138,6 +1221,8 @@ struct Broker<'a> {
     world: &'a mut dyn World,
     /// What the command line named.
     fences: &'a Fences,
+    /// What the worker has printed so far.
+    said: Said,
 }
 
 impl Broker<'_> {
@@ -1231,7 +1316,9 @@ impl Broker<'_> {
                     }
                     let done = match (writer.as_mut(), data) {
                         (None, _) => Err(std::io::Error::other("this output was closed")),
-                        (Some(writer), Some(data)) => writer.write_all(data),
+                        (Some(writer), Some(data)) => opened
+                            .write(data.len())
+                            .and_then(|()| writer.write_all(data)),
                         (Some(writer), None) => writer.flush(),
                     };
                     match done {
@@ -1258,13 +1345,15 @@ impl Broker<'_> {
         let reply = match kind {
             // The worker's words reach the person's terminal, so they arrive escaped: a document
             // the worker read must not write an escape sequence there (review 2385's W02, ADR
-            // 4040). Each is bounded by the frame, and their count by the verb.
+            // 4040), and their bytes are counted over the run (ADR 10414).
             ask::OUT => {
+                self.said.admit(payload)?;
                 self.world
                     .print(&confined_transport::untrusted::lines(payload));
                 return Ok(());
             }
             ask::ERR => {
+                self.said.admit(payload)?;
                 self.world
                     .say(&confined_transport::untrusted::lines(payload));
                 return Ok(());
@@ -1411,7 +1500,10 @@ pub fn exit(code: u8) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Encoder, Reading, ask, request};
-    use super::{Fences, OpenedSinks, decode_error, decode_request, decode_result, encode_error};
+    use super::{
+        Fences, OpenedSinks, Said, Stopped, decode_error, decode_request, decode_result,
+        encode_error,
+    };
     use super::{encode_request, encode_result, seconds_of, written_at};
     use crate::tool::{Bounds, Delivery, Tool, ToolOutcome, ToolRequest, ToolResult};
     use std::path::{Path, PathBuf};
@@ -1493,6 +1585,38 @@ mod tests {
         }
         assert_eq!(admitted, OpenedSinks::MOST_OPEN);
         const { assert!(OpenedSinks::MOST_OPEN < 1024) };
+    }
+
+    /// Review 3208's B14: what a pass opens and writes, and what a run prints, end at bounds this
+    /// side holds, however small each request is.
+    #[test]
+    fn a_worker_s_requests_are_bounded_in_all_as_well_as_each() {
+        let mut opened = OpenedSinks::default();
+        let long = "x".repeat(OpenedSinks::LONGEST_NAME + 1);
+        assert!(opened.admit(&long).is_err());
+        let mut admitted = 0;
+        for page in 0..=OpenedSinks::MOST_NAMED {
+            let name = format!("{page}");
+            if opened.admit(&name).is_err() {
+                break;
+            }
+            opened.opened(name);
+            opened.open = 0;
+            admitted += 1;
+        }
+        assert_eq!(admitted, OpenedSinks::MOST_NAMED);
+
+        let piece = 1 << 30;
+        let whole = (0..1000)
+            .take_while(|_| opened.write(piece).is_ok())
+            .count();
+        assert_eq!(whole, 64);
+
+        let mut said = Said::default();
+        let line = vec![b'x'; 1 << 20];
+        let lines = (0..1000).take_while(|_| said.admit(&line).is_ok()).count();
+        assert_eq!(lines, 256);
+        assert!(matches!(said.admit(&line), Err(Stopped::SaidTooMuch)));
     }
 
     /// Review 2385's W02: what the worker prints reaches the broker's terminal escaped, its lines

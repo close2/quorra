@@ -878,6 +878,7 @@ fn a_short_one_byte_raster_is_completed_as_its_twin() {
             contradiction: None,
             stated_height: Some(7),
             within: None,
+            told: Vec::new(),
         };
         match parts.completed().picture {
             super::Picture::Complete(image) | super::Picture::Masked { base: image, .. } => image,

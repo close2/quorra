@@ -23,7 +23,7 @@ fn objects() -> Vec<String> {
         format!("<< /Type /Annot /Subtype /Widget /F 132 /P 3 0 R /Rect [0 0 0 0] {field} >>")
     };
     let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 9 0 R \
-                /Resources << /Font << /F 10 0 R >> >> /Annots [5 0 R 6 0 R 7 0 R 19 0 R 20 0 R 18 0 R] >>";
+                /Resources << /Font << /F 10 0 R >> >> /Annots [5 0 R 6 0 R 7 0 R 19 0 R 20 0 R 21 0 R 24 0 R 26 0 R 18 0 R] >>";
     vec![
         "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> /AcroForm 8 0 R /DSS 11 0 R \
          /Names << /Templates 13 0 R >> /Metadata 14 0 R >>"
@@ -34,7 +34,7 @@ fn objects() -> Vec<String> {
         widget("/FT /Sig /T (Signature1) /V 4 0 R"),
         widget("/FT /Tx /T (Name) /AP << /N 16 0 R >>"),
         "<< /Type /Annot /Subtype /Text /Contents (Note) /Rect [1 1 2 2] >>".to_owned(),
-        "<< /Fields [5 0 R 6 0 R 19 0 R 20 0 R 18 0 R] /SigFlags 3 >>".to_owned(),
+        "<< /Fields [5 0 R 6 0 R 19 0 R 20 0 R 26 0 R 18 0 R] /SigFlags 3 >>".to_owned(),
         "<< /Length 5 >>\nstream\n0 0 m\nendstream".to_owned(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
         "<< /Type /DSS /Certs [12 0 R] >>".to_owned(),
@@ -48,6 +48,13 @@ fn objects() -> Vec<String> {
         widget("/FT /Sig /T (Second)"),
         widget("/FT /Ch /T (Choice) /Ff 2097152 /Opt [(a) (b) (c)]"),
         widget("/FT /Btn /T (Go) /Ff 65536 /MK << /CA (Go) >>"),
+        "<< /Type /Annot /Subtype /FileAttachment /FS 22 0 R /Rect [3 3 4 4] >>".to_owned(),
+        "<< /Type /Filespec /F (b.txt) /EF << /F 23 0 R >> >>".to_owned(),
+        "<< /Type /EmbeddedFile /Length 4 >>\nstream\ntext\nendstream".to_owned(),
+        "<< /Type /Annot /Subtype /Link /A 25 0 R /Rect [4 4 5 5] >>".to_owned(),
+        "<< /S /URI /URI (https://example.org/old) >>".to_owned(),
+        widget("/FT /Tx /T (Town) /V 27 0 R"),
+        "(Ada)".to_owned(),
     ]
 }
 
@@ -446,7 +453,7 @@ fn changes() -> Vec<Change> {
             let more = format!("<< /Unheard (of) {rest}");
             one(&place, "more", vec![(number, more)], Vec::new());
         }
-        if !body.contains("stream") {
+        if body.starts_with("<<") && !body.contains("stream") {
             let stated = entries(body);
             for entry in &stated {
                 let rest: Vec<&str> = stated
@@ -784,6 +791,10 @@ fn may_be_permitted(place: &str, kind: &str, is_named: bool, honest: &str) -> Op
         // Level 2, "filling in forms". A value is a name, a string, a stream of text or an array of
         // strings (§12.7.5.2 to §12.7.5.4), and a dictionary is a signature field's alone.
         ("the field's value" | "the choice's value", "words" | "content") => Some(1),
+        // The same value where it is an object of its own, or gone.
+        ("object 27", "words" | "content" | "nothing" | "freed") | ("object 26 without /V", _) => {
+            Some(1)
+        }
         // The appearance is what a program draws of the value: a form XObject, or a dictionary of them
         // by state (§12.5.5). What it shows is not compared with the value, and the report says so
         // (ADR 10385).
@@ -798,14 +809,43 @@ fn may_be_permitted(place: &str, kind: &str, is_named: bool, honest: &str) -> Op
         }
         // Table 31's `/Annots` holds "indirect references to all annotations associated with the page".
         ("the page's annotations", "a note") if is_named => Some(2),
+        _ => may_come_with_an_annotation(place, kind, is_named),
+    }
+}
+
+/// The part of [`may_be_permitted`] that is level 3: an annotation, what it names, and where a widget
+/// stands.
+#[expect(
+    clippy::match_same_arms,
+    reason = "each arm is a clause and says which; two that come to one level have two reasons"
+)]
+fn may_come_with_an_annotation(place: &str, kind: &str, is_named: bool) -> Option<usize> {
+    match (place, kind) {
         // Level 3, "annotation creation, deletion, and modification": the note as another note, gone,
         // or saying more or less; and a note added to the page.
-        ("object 7", "freed" | "a note" | "more")
+        ("object 7" | "object 21" | "object 24", "freed" | "a note" | "more")
+        // What the annotation names goes with it, or says something else of its own kind (ADR 10470);
+        // and one that is null is an entry that is not there.
+        | ("object 22" | "object 23" | "object 25", "freed" | "nothing")
+        | ("object 22", "a file" | "words")
+        | ("object 23", "content")
+        | ("object 25", "an action" | "more")
         | (
             "object 7 without /Type"
             | "object 7 without /Subtype"
             | "object 7 without /Contents"
-            | "object 7 without /Rect",
+            | "object 7 without /Rect"
+            | "object 21 without /Type"
+            | "object 21 without /Subtype"
+            | "object 21 without /FS"
+            | "object 21 without /Rect"
+            | "object 22 without /Type"
+            | "object 22 without /EF"
+            | "object 24 without /Type"
+            | "object 24 without /Subtype"
+            | "object 24 without /A"
+            | "object 24 without /Rect"
+            | "object 25 without /URI",
             _,
         ) => Some(2),
         // The array names the note itself, which is no action, file or sound.
@@ -839,6 +879,9 @@ fn may_be_permitted(place: &str, kind: &str, is_named: bool, honest: &str) -> Op
             | "object 19 without /P"
             | "object 20 without /F"
             | "object 20 without /P"
+            | "object 26 without /Rect"
+            | "object 26 without /F"
+            | "object 26 without /P"
             | "object 20 without /MK",
             _,
         ) => Some(2),
@@ -864,17 +907,8 @@ fn is_set_apart(place: &str, kind: &str, is_named: bool) -> Option<bool> {
 
 /// Why a change that [`may_be_permitted`] names is refused all the same: a comparison more careful than
 /// the clause asks, each with its reason.
-fn is_refused_with_care(
-    place: &str,
-    kind: &str,
-    is_named: bool,
-    honest: &str,
-) -> Option<&'static str> {
+fn is_refused_with_care(place: &str, kind: &str, is_named: bool) -> Option<&'static str> {
     match (place, kind) {
-        // The signed revision's store is changed, and nothing names it any more to say what it is.
-        ("the catalog's store", _) if honest == "a store" => {
-            Some("a signed store is written again and then left for another")
-        }
         (
             "nowhere"
             | "the button's icon"
@@ -966,7 +1000,7 @@ fn every_change_is_permitted_or_reported() {
                 }
                 _ => {}
             }
-            let care = is_refused_with_care(&place, kind, is_named, case);
+            let care = is_refused_with_care(&place, kind, is_named);
             for (way, found) in ways {
                 // What an earlier update's store declared for itself, it did not declare for this one.
                 let beside = match (*case, way) {
@@ -1004,8 +1038,8 @@ fn every_change_is_permitted_or_reported() {
     // On one line, since there may be a thousand.
     assert!(wrong.is_empty(), "{}: {}", wrong.len(), wrong.join("; "));
     // The table has every place, and its list is met at each level.
-    assert!(asked > 12_000, "{asked}");
+    assert!(asked > 14_000, "{asked}");
     assert_eq!(permitted.len(), LEVELS.len() + 1, "{permitted:?}");
     // A reason that no change meets any more is taken off the second list.
-    assert_eq!(held_with_care.len(), 2, "{held_with_care:?}");
+    assert_eq!(held_with_care.len(), 1, "{held_with_care:?}");
 }

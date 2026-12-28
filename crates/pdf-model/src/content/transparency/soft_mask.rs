@@ -199,6 +199,7 @@ impl Interpreter<'_> {
     ) -> MaskScope {
         let stated = match self.transparency_group(&request.group.dict) {
             Some(group) => {
+                self.hear_blending_space(&group.colour_space);
                 let document = self.document;
                 stated_cmyk_group(document, &group.colour_space, resources, |entry| {
                     self.blending_space_of(entry)

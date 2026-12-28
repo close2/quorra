@@ -855,7 +855,7 @@ fn a_shading_whose_space_is_refused_whole_is_reported_as_a_colour_space() {
         [Some(Refusal {
             refused: Refused::TintTransform,
             bound: Some("colour/function-tree-functions"),
-            fallback: Fallback::Refused,
+            fallback: Fallback::Inks,
         })]
     );
 }
@@ -889,7 +889,7 @@ fn a_tint_transform_refused_at_the_function_budget_is_reported_by_its_bound() {
         [Some(Refusal {
             refused: Refused::TintTransform,
             bound: Some("colour/function-tree-functions"),
-            fallback: Fallback::Refused,
+            fallback: Fallback::Inks,
         })]
     );
 }

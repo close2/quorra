@@ -35,6 +35,7 @@
 //! come back closed), finite, and within ±1 023 ems so that a 16.16 difference between two points
 //! fits. Anything else stays the path it was.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -185,12 +186,12 @@ pub(crate) fn build(name: &str, glyphs: &[FontGlyph]) -> Vec<u8> {
         unit_i16(bounds[3].ceil()),
     ];
     let count = u16::try_from(glyphs.len().saturating_add(1)).unwrap_or(u16::MAX);
-    let mut characters: Vec<(u16, u16)> = Vec::new();
+    let mut characters: BTreeMap<u16, u16> = BTreeMap::new();
     for (index, glyph) in glyphs.iter().enumerate() {
         let Some(character) = glyph.character else {
             continue;
         };
-        // Format 4 maps the Basic Multilingual Plane; a character past it is named by the run's
+        // The table maps the Basic Multilingual Plane; a character past it is named by the run's
         // `UnicodeString` and reached by index.
         let (Ok(code), Ok(id)) = (
             u16::try_from(u32::from(character)),
@@ -198,11 +199,12 @@ pub(crate) fn build(name: &str, glyphs: &[FontGlyph]) -> Vec<u8> {
         ) else {
             continue;
         };
-        if code != 0xFFFF && !characters.iter().any(|(known, _)| *known == code) {
-            characters.push((code, id));
+        if code != 0xFFFF {
+            // The first glyph to show a character is the one the table names.
+            characters.entry(code).or_insert(id);
         }
     }
-    characters.sort_unstable();
+    let characters: Vec<(u16, u16)> = characters.into_iter().collect();
     let advance_max = metrics
         .iter()
         .map(|(advance, _)| *advance)
@@ -375,15 +377,64 @@ fn os2(characters: &[(u16, u16)], bbox: [i16; 4]) -> Vec<u8> {
     out
 }
 
-/// `cmap` with one subtable, platform 3 encoding 1 (ECMA-388 section 9.1.7.5's Table 9–8 prefers
-/// it after 3,10), format 4: a segment per character, each an `idDelta` to its glyph, and the
-/// closing 0xFFFF segment the format requires.
+/// The most characters a format 4 subtable of a segment each states: its `length` field is 16
+/// bits wide, and the subtable is 16 bytes and eight for each segment, the closing one included.
+const MOST_IN_FORMAT_4: usize = (0xFFFF - 16) / 8 - 1;
+
+/// `cmap` with one subtable: format 4 under platform 3 encoding 1, or, for more characters than
+/// that format's length can state, format 12 under platform 3 encoding 10, which ECMA-388 section
+/// 9.1.7.5's Table 9–8 prefers (ADR 10412).
+fn cmap(characters: &[(u16, u16)]) -> Vec<u8> {
+    let (encoding, subtable) = if characters.len() <= MOST_IN_FORMAT_4 {
+        (1, format_4(characters))
+    } else {
+        (10, format_12(characters))
+    };
+    let mut out = Vec::new();
+    out.extend_from_slice(&be16(0)); // version
+    out.extend_from_slice(&be16(1)); // numTables
+    out.extend_from_slice(&be16(3));
+    out.extend_from_slice(&be16(encoding));
+    out.extend_from_slice(&12_u32.to_be_bytes());
+    out.extend_from_slice(&subtable);
+    out
+}
+
+/// A format 12 subtable: a group for each run of characters whose glyphs run beside them. Its
+/// length and counts are 32 bits wide, past anything a font's 65 535 glyphs need.
+fn format_12(characters: &[(u16, u16)]) -> Vec<u8> {
+    let runs: Vec<&[(u16, u16)]> = characters
+        .chunk_by(|(code, glyph), (next, beside)| {
+            code.checked_add(1) == Some(*next) && glyph.checked_add(1) == Some(*beside)
+        })
+        .collect();
+    let mut groups = Vec::new();
+    for run in &runs {
+        if let ([(first, glyph), ..], [.., (last, _)]) = (*run, *run) {
+            for value in [first, last, glyph] {
+                groups.extend_from_slice(&u32::from(*value).to_be_bytes());
+            }
+        }
+    }
+    let field = |value: usize| u32::try_from(value).unwrap_or(u32::MAX).to_be_bytes();
+    let mut subtable = Vec::new();
+    subtable.extend_from_slice(&be16(12));
+    subtable.extend_from_slice(&be16(0)); // reserved
+    subtable.extend_from_slice(&field(groups.len().saturating_add(16)));
+    subtable.extend_from_slice(&0_u32.to_be_bytes()); // language
+    subtable.extend_from_slice(&field(runs.len()));
+    subtable.extend_from_slice(&groups);
+    subtable
+}
+
+/// A format 4 subtable of at most [`MOST_IN_FORMAT_4`] characters: a segment per character, each an
+/// `idDelta` to its glyph, and the closing 0xFFFF segment the format requires.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "sizes and offsets of a font this module lays out: at most 65 535 glyphs whose \
               charstrings are bounded by `carried`'s points, far inside usize, u16 and i64"
 )]
-fn cmap(characters: &[(u16, u16)]) -> Vec<u8> {
+fn format_4(characters: &[(u16, u16)]) -> Vec<u8> {
     let segments = characters.len() + 1;
     let mut power = 1_usize;
     let mut selector = 0_u16;
@@ -416,14 +467,7 @@ fn cmap(characters: &[(u16, u16)]) -> Vec<u8> {
     subtable.extend_from_slice(&starts);
     subtable.extend_from_slice(&deltas);
     subtable.extend_from_slice(&vec![0; segments * 2]); // idRangeOffsets
-    let mut out = Vec::new();
-    out.extend_from_slice(&be16(0)); // version
-    out.extend_from_slice(&be16(1)); // numTables
-    out.extend_from_slice(&be16(3));
-    out.extend_from_slice(&be16(1));
-    out.extend_from_slice(&12_u32.to_be_bytes());
-    out.extend_from_slice(&subtable);
-    out
+    subtable
 }
 
 /// `name`, format 0: family, subfamily, unique, full and PostScript names, Windows platform,
@@ -1182,5 +1226,52 @@ mod tests {
         assert!(!carried(&path));
         assert!(carried(&square(0.0, 0.0, 1.0)));
         assert!(!carried(&square(0.0, 0.0, 2000.0)));
+    }
+
+    /// The one `cmap` subtable's encoding and bytes, from a table [`cmap`] wrote.
+    fn subtable(table: &[u8]) -> (u16, &[u8]) {
+        assert_eq!(table[..6], [0, 0, 0, 1, 0, 3], "one table, for Windows");
+        assert_eq!(table[8..12], 12_u32.to_be_bytes());
+        (u16::from_be_bytes([table[6], table[7]]), &table[12..])
+    }
+
+    /// Review 3174's H21: past what format 4's 16-bit length can state, the subtable is format 12
+    /// and states its own length, and each character still reaches its glyph.
+    #[test]
+    fn a_character_map_states_its_true_length_however_many_characters_it_holds() {
+        // Every other glyph beside its character, so that runs of one and of two are both written.
+        let characters: Vec<(u16, u16)> =
+            (0..9000_u16).map(|n| (0x4E00 + n + n / 2, n + 1)).collect();
+        let most = &characters[..MOST_IN_FORMAT_4];
+        let table = cmap(most);
+        let (encoding, at_most) = subtable(&table);
+        assert_eq!((encoding, &at_most[..2]), (1, &[0, 4][..]));
+        assert_eq!(
+            usize::from(u16::from_be_bytes([at_most[2], at_most[3]])),
+            at_most.len()
+        );
+        for past in [MOST_IN_FORMAT_4 + 1, characters.len()] {
+            let table = cmap(&characters[..past]);
+            let (encoding, bytes) = subtable(&table);
+            assert_eq!((encoding, &bytes[..4]), (10, &[0, 12, 0, 0][..]));
+            let words: Vec<usize> = bytes[4..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|word| usize::try_from(u32::from_be_bytes(*word)).expect("a u32"))
+                .collect();
+            assert_eq!(words[0], bytes.len(), "the length the subtable states");
+            let (groups, rest) = words[3..].as_chunks::<3>();
+            assert_eq!((words[2], rest.len()), (groups.len(), 0));
+            let mapped: Vec<(usize, usize)> = groups
+                .iter()
+                .flat_map(|[first, last, glyph]| (*first..=*last).zip(*glyph..))
+                .collect();
+            let expected: Vec<(usize, usize)> = characters[..past]
+                .iter()
+                .map(|(code, glyph)| (usize::from(*code), usize::from(*glyph)))
+                .collect();
+            assert_eq!(mapped, expected);
+        }
     }
 }

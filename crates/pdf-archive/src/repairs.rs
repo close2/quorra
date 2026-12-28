@@ -24,7 +24,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pdf_syntax::{Document, Object, ObjectId, Repair, Site, Stream};
+use pdf_syntax::{Cut, Document, Object, ObjectId, Repair, Site, Stream};
 
 use crate::examination::Examination;
 use crate::finding::{Findings, Where};
@@ -382,6 +382,24 @@ pub static MAPPING: &[Mapped] = &[
     // `pdf_colour`'s readers (ADR 6397). A shading is built where a page is drawn, so this class
     // reaches a check on the terms of the interpreter's own tolerances above.
     base("colour/shading-matrix-malformed"),
+    // A colour space's own entries and its profile, each replaced or used as written and said on the
+    // page (ADRs 10418 to 10424): the file's departures from the base standard's clause 8.6.
+    base("colour/icc-profile-unusable"),
+    base("colour/icc-components-mismatched"),
+    base("colour/icc-table-passed-over"),
+    base("colour/icc-device-class"),
+    base("colour/white-point-unusable"),
+    base("colour/white-point-not-unit"),
+    base("colour/indexed-table-short"),
+    base("colour/indexed-hival-past-255"),
+    // The same of a profile stream's /N, its alternate, an output intent's profile and a JPEG 2000
+    // image's own (ADRs 10477 and 10478).
+    base("colour/icc-components-unusable"),
+    base("colour/icc-alternate-mismatched"),
+    base("model/output-intent-profile-unusable"),
+    base("model/output-intent-profile-doubted"),
+    base("colour/family-named-in-short"),
+    base("model/jpx-profile-unusable"),
 ];
 
 /// Section 6.2.11.4.1's row: every font a content stream renders embeds its program.
@@ -662,6 +680,61 @@ pub fn rows_named() -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// The classes of repair that are about an indirect object's own definition and name that object: where
+/// its entry places it, and a value in an object stream that is a reference alone (ISO 32000-2 §7.5.4,
+/// §7.5.7). What is wrong inside a definition's bytes, its header or its `endobj`, is placed by its
+/// offset in the file.
+const OF_A_DEFINITION: &[&str] = &[
+    "syntax/xref-offset-searched",
+    "syntax/object-stream-member-a-reference",
+];
+
+/// The document's log with each repair placed at the object that holds the value (ADR 10388).
+///
+/// The reader records a repair of a value under the number it was asked for, which may be a link to
+/// the object the repair was made in (ISO 32000-2 §7.3.10). A repair of the link's own definition stays
+/// at the link ([`OF_A_DEFINITION`]).
+pub(crate) fn placed_at_the_value(document: &Document) -> Vec<Repair> {
+    let mut told = BTreeSet::new();
+    document
+        .repairs()
+        .into_iter()
+        .map(|repair| {
+            if OF_A_DEFINITION.contains(&repair.class.name) {
+                repair
+            } else {
+                Repair::new(repair.class, at_the_value(document, repair.at))
+            }
+        })
+        // The log holds one entry for a class at a place, and two links may lead to one.
+        .filter(|repair| told.insert((repair.class.name, repair.at)))
+        .collect()
+}
+
+/// Where the document's readings stopped at a bound, each placed at the object that holds the value,
+/// as [`placed_at_the_value`] places a repair.
+pub(crate) fn cuts_at_the_value(document: &Document) -> Vec<Cut> {
+    let mut told: Vec<Cut> = Vec::new();
+    for mut cut in document.cuts() {
+        cut.at = at_the_value(document, cut.at);
+        if !told.contains(&cut) {
+            told.push(cut);
+        }
+    }
+    told
+}
+
+/// `site` with the object it names, if any, the one that holds the value.
+fn at_the_value(document: &Document, site: Site) -> Site {
+    let place = |named| document.place_of(named).0;
+    match site {
+        Site::Object(id) => Site::Object(place(id)),
+        Site::Within(id, offset) => Site::Within(place(id), offset),
+        Site::Content(Some(id)) => Site::Content(Some(place(id))),
+        Site::WholeFile | Site::Offset(_) | Site::Content(None) => site,
+    }
+}
+
 /// Records, against the requirement `row`, every repair in the document's log that breaches it.
 ///
 /// The document is read whole first ([`Examination::read_whole`]), because the reader records a
@@ -669,7 +742,7 @@ pub fn rows_named() -> BTreeSet<&'static str> {
 /// file was would be the log of whatever earlier rows happened to look at.
 pub(crate) fn record_logged(exam: &Examination<'_>, row: &str, findings: &mut Findings) {
     exam.read_whole();
-    for repair in exam.document.repairs() {
+    for repair in placed_at_the_value(exam.document) {
         record_repair(&repair, row, findings);
     }
 }
@@ -693,7 +766,7 @@ pub(crate) fn record_logged_at(
     findings: &mut Findings,
 ) {
     exam.read_whole();
-    for repair in exam.document.repairs() {
+    for repair in placed_at_the_value(exam.document) {
         let placed = match repair.at {
             Site::Object(id) | Site::Within(id, _) | Site::Content(Some(id)) => Some(id),
             Site::Offset(_) | Site::WholeFile | Site::Content(None) => None,

@@ -136,6 +136,15 @@ pub enum VfsError {
         /// The ceiling.
         ceiling: usize,
     },
+    /// A file joined of many answers — `text/document.txt` — that would pass the most one of a
+    /// document's streams may hold, `pdf_syntax::Limits::max_stream_len`.
+    #[error("{path}: this file would hold more than {ceiling} bytes, which is the most one may")]
+    TooLong {
+        /// Which file.
+        path: String,
+        /// The ceiling.
+        ceiling: usize,
+    },
 }
 
 impl VfsError {
@@ -190,7 +199,7 @@ impl VfsError {
                 | WorkerError::Mismatched { .. }
                 | WorkerError::Transport(_) => Errno::InputOutput,
             },
-            Self::TooManyEntries { .. } => Errno::Overflow,
+            Self::TooManyEntries { .. } | Self::TooLong { .. } => Errno::Overflow,
             Self::Changed { .. } | Self::Rewritten { .. } => Errno::Stale,
             // The file system's own answer to a change of group or an attribute this process
             // may not set.

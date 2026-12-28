@@ -22,7 +22,7 @@ use rayon::slice::ParallelSliceMut as _;
 
 use crate::colour::{ColourSpace, Compositing, Conversion, GreyReading, Separations};
 use crate::function::{Function, Value};
-use crate::refusal::{Refusal, Refusals};
+use crate::refusal::{Refusals, Told};
 
 /// The most cells a function-based shading's grid will carry, whatever the device asks for.
 ///
@@ -86,7 +86,7 @@ pub enum ShadingError {
     #[error("the shading's /ColorSpace was refused by the colour layer")]
     ColourSpace {
         /// What the colour layer refused on the way, in the order it refused them.
-        refused: Vec<Refusal>,
+        refused: Vec<Told>,
     },
 }
 
@@ -212,7 +212,7 @@ pub struct Cache {
     /// such a group is two spaces (ADR 2012). And by the resources' `/ColorSpace` entry, for
     /// the reason the type's own documentation gives: a reference to `/DeviceRGB` is remapped by
     /// the dictionary in force.
-    spaces: BTreeMap<SpaceKey, (ColourSpace, Vec<Refusal>)>,
+    spaces: BTreeMap<SpaceKey, (ColourSpace, Vec<Told>)>,
     /// Every `/Function` group stated by reference, parsed once for the cache's life; see
     /// [`Parsed`].
     functions: Parsed,
@@ -398,7 +398,7 @@ struct Built {
     /// [`Shaded::coarse`].
     coarse: bool,
     /// What the colour layer refused reading the shading's colour space; see [`Shaded::refused`].
-    refused: Vec<Refusal>,
+    refused: Vec<Told>,
 }
 
 /// A built shading, and what a bound this program set cost it.
@@ -436,7 +436,7 @@ pub struct Shaded {
     /// stopped, a tint transform it would not build — each with what stood in, for the
     /// interpreter to report as it reports a `cs` operand's (review 2495's L08, ADRs 5958 and
     /// 6009). Empty where the space was read whole.
-    pub refused: Vec<Refusal>,
+    pub refused: Vec<Told>,
 }
 
 impl Cache {
@@ -758,12 +758,12 @@ fn kind_of(
             space
         } else {
             let refused = refusals.take();
-            return Err(if refused.is_empty() {
+            return Err(if refused.iter().any(Told::is_refusal) {
+                ShadingError::ColourSpace { refused }
+            } else {
                 ShadingError::Malformed {
                     detail: "unsupported /ColorSpace".to_owned(),
                 }
-            } else {
-                ShadingError::ColourSpace { refused }
             });
         }
     };

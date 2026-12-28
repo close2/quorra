@@ -66,19 +66,21 @@ pub use inks_profile::{
     A2B_SIDE, B2A_SIDE, DESCRIPTION as INKS_PROFILE_DESCRIPTION, assumed_inks_profile,
 };
 pub use intent_grey::GreyReading;
+pub use parsing::reserved;
 pub use press::{
     NoPress, PRESS_BYTES, Press, PressIdentity, Presses, assumed_press, device_cmyk_blending_space,
     device_ink_press, press_for_profile, presses_cached, presses_sampled,
 };
+pub use profiles::ProfileRead;
 pub use rgb_route::{RgbIdentity, RgbRoute};
 pub use spots::{DeviceSpots, PROCESS_COLOURANTS, separation_conversions};
 
 use std::sync::Arc;
 
-use pdf_syntax::Name;
+use pdf_syntax::{Document, Name, RepairClass, Site};
 
 use crate::function::Function;
-use crate::refusal::{Refusal, Refusals};
+use crate::refusal::{Refusal, Refusals, Told};
 
 /// How deep a chain of colour space references may nest.
 ///
@@ -168,8 +170,10 @@ pub enum ColourSpace {
     /// by that clause's four steps, rather than the whole space reverting through one tint
     /// transform.
     ///
-    /// Built only under [`Separations::Simulated`], which is a host's answer to §10.8.3's own
-    /// condition; without it such a space is a [`Self::Separation`]. ADR 1229.
+    /// Built under [`Separations::Simulated`], which is a host's answer to §10.8.3's own condition;
+    /// without it such a space is a [`Self::Separation`] (ADR 1229). And built, whatever the host
+    /// answered, for a `DeviceN` whose alternate space or tint transform cannot be used, which is
+    /// then drawn by its inks (ADR 10474).
     Simulated {
         /// The space's `names` array, one entry per tint component, for the reason
         /// [`Self::Separation`] carries it.
@@ -501,6 +505,9 @@ pub struct Reading<'a> {
     /// Where the parse leaves what it refused, for a caller with a report; `None` where the
     /// caller reports nothing of the space it parses.
     refusals: Option<&'a Refusals>,
+    /// Whether what is read is one ink of a `DeviceN` space already refused. A `DeviceN` met there
+    /// is not looked into in its turn, or each level of nesting would multiply the last (ADR 10474).
+    an_ink: bool,
 }
 
 impl<'a> Reading<'a> {
@@ -513,7 +520,20 @@ impl<'a> Reading<'a> {
             separations: Separations::Alternate,
             grey: GreyReading::Device,
             refusals: None,
+            an_ink: false,
         }
+    }
+
+    /// The same reading for one ink of a refused `DeviceN` space, which nothing simulates.
+    fn reading_an_ink(mut self) -> Self {
+        self.an_ink = true;
+        self.separations = Separations::Alternate;
+        self
+    }
+
+    /// Whether this reads one ink of a refused `DeviceN` space.
+    fn inks_alone(&self) -> bool {
+        self.an_ink
     }
 
     /// The same reading, leaving in `refusals` what its parse refuses (review 2495's L08).
@@ -526,7 +546,23 @@ impl<'a> Reading<'a> {
     /// Leaves `refusal` where this reading reports, if it reports anywhere.
     pub(crate) fn refused(&self, refusal: Refusal) {
         if let Some(refusals) = self.refusals {
-            refusals.push(refusal);
+            refusals.push(Told::Refused(refusal));
+        }
+    }
+
+    /// Leaves what another reading was `told` where this one reports, if it reports anywhere.
+    pub(crate) fn told(&self, told: Told) {
+        if let Some(refusals) = self.refusals {
+            refusals.push(told);
+        }
+    }
+
+    /// Records a repair of `class` made reading the object at `at`: on the document's channel,
+    /// whoever reads the space, and to the page this reading reports to (ADR 10418).
+    pub(crate) fn repaired(&self, document: &Document, class: &'static RepairClass, at: Site) {
+        document.record_repair(class, at);
+        if let Some(refusals) = self.refusals {
+            refusals.push(Told::Repaired(class));
         }
     }
 

@@ -4818,6 +4818,7 @@ version = "0.1.0"
 dependencies = [
  "pdf-model",
  "pdf-render",
+ "pdf-sandbox",
  "pdf-syntax",
  "png",
  "raster-gpu",

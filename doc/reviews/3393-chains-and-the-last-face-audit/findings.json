@@ -1,0 +1,110 @@
+[
+ {
+  "id": "3393-C01",
+  "kind": "another face than the window drew",
+  "severity": "medium",
+  "principle": "doc/questions/A2746 and ADR 10018 (\"Every profile embeds the face the window drew, wherever that face's licence and its form permit it.\"); ISO 19005-2 section 6.2.11.4.1",
+  "summary": "A simple font without a /FontDescriptor, whose shown codes the shipped face cannot all draw, now takes the Latin-Greek-Cyrillic pack's face before the machine's face the window drew it from. Until this commit the pack stood first only for the standard fourteen; every other such font went on to describe(), which asks the machine's face first. Old TrueType fonts in Cyrillic or Greek without a descriptor are the ordinary case: a TrueType dictionary is never the standard's layout, whatever its name. With the pack installed and the machine holding the font, the archive now has other letters at the loss machine-face, and the profiles that stop at machine-face (as-shown, refuse-any-loss, only-metadata-loss, keep-everything, no-data-loss) refuse a file they converted without a loss. The report then says of the machine's face that no route writes it, which is not so: none was tried.",
+  "code": "crates/pdf-archive-convert/src/fonts.rs:2115-2139 (embed_simple, the lgc branch before described::describe; machine_first is not asked, and whether the window drew the font is thrown away); src/fonts/described/from_pack.rs (the Layout::Standard guard taken out); src/fonts/machine_bar.rs:105 and :148, NO_ROUTE_WRITES_IT",
+  "source": "Read. Tried to refute: machine_face_first runs the route a second time only when the first refuses, and the pack's answer is Ok; the route for a font with a descriptor has the order right (face_for asks machine_face before pack_answers). pack_answers never asks what the window drew. Undefined standard fonts, new to this route, have the same order. For the fourteen as Type1 it was so before.",
+  "failing_test": "archive_machine_face_renamed.rs, beside a_font_no_face_of_the_machine_draws_takes_the_face_the_operator_named: a TrueType font /AuditSans with /Widths and no descriptor, a page showing A and beta, the port's sans-serif face holding both, and an LgcPack over a synthetic directory whose face holds both. Expected FaceAuthority of the machine and no loss, under Authorisations::default(). By the code read it is the pack's face at machine-face, and no file. If a pack cannot be synthesised, the same in lgc_pack.rs with the real one.",
+  "change": "Ask described_from_machine before the pack where machine_first and by_the_window are true, for every layout, and the pack only after it. describe() already does the first half, so the pack belongs inside it, between the machine's face and the shipped one.",
+  "fix_group": "G1-the-search-for-a-face (crates/pdf-archive-convert/src/fonts.rs, crates/pdf-archive-convert/tests/archive_machine_face_renamed.rs, crates/pdf-archive-convert/tests/archive/lgc_pack.rs, doc/adr/10389)"
+ },
+ {
+  "id": "3393-C02",
+  "kind": "a document refused that was converted",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.3.10 (\"any object value may be a direct or an indirect reference; the semantics are equivalent\"); ISO 32000-2 §7.3.3; ADR 10388; the owner's second message in converter-principles.md",
+  "summary": "A file whose cross-reference table was rebuilt and that holds one link is refused under every profile where an object naming the link also holds a real of whole value (0.0, 612.0), or is a stream whose /Length is a reference. The straightened source is accepted only if each object reads back equal to the edit. The writer spells 612.0 as 612, which reads back as an integer, and states /Length directly, so the two are never equal. Before, that None left the conversion over the source; without() now turns it into Refusal::Assembly. It also comes before the rebuild of a lost structure, so recovered-structure does not help.",
+  "code": "crates/pdf-archive-convert/src/numbered.rs:333-338 (written, the filter on read.get(*id) == *value), :311-330 (without), src/lib.rs rebuild_a_declined_structure (straightened); crates/pdf-syntax/src/write.rs:123-135 (/Length), real_number",
+  "source": "Read. Tried to refute: Object and Stream derive PartialEq, so Real(612.0) is not Integer(612); the lexer's own test has 4.0 as Real(4.0); a recovered document whose catalog and page tree read is not refused by the declining checks, so it reaches numbered(). ISO 32000-2 lets an integer stand wherever a real is expected, so the two spellings are one value. The filter is older than this commit, where it cost only the numbering, in silence.",
+  "failing_test": "tests/archive/numbered.rs: a one-page file with a wrong startxref, /MediaBox [0.0 0.0 612.0 792.0], /Resources 8 0 R, 8 0 obj << >>, /Contents 6 0 R, 6 0 obj 7 0 R, 7 the content stream, failing one row that as-shown repairs. Written, as the same file with /Contents 7 0 R is. Red by the code read: Refusal::Assembly. A second with a form whose /Length is a reference and whose /Resources is a link.",
+  "change": "Compare what the edit writes, not what it holds: read back the edit's own bytes and compare with that, or compare with whole reals and /Length set equal. Where it still does not hold, fall back to written_whole before refusing.",
+  "fix_group": "G2-the-source-written-straight (crates/pdf-archive-convert/src/numbered.rs, crates/pdf-archive-convert/src/numbered/links.rs, crates/pdf-archive-convert/tests/archive/numbered.rs, crates/pdf-archive-convert/tests/archive_chains.rs, doc/adr/10388)"
+ },
+ {
+  "id": "3393-C03",
+  "kind": "a link still in use is written as null",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.3.10, NOTE (\"PDF syntax thus permits chains of such objects.\"); §7.5.7; §7.6.2",
+  "summary": "A link is written as null unless something that is not written again names it. That is asked one step deep, and not of every such thing. (a) An object stream whose /N, /First or /Filter goes through two links: 10 names 11, 11 names 12. The stream keeps naming 10, 10 is kept, and 11 becomes null. The stream then reads as holding nothing, and every object compressed in it is null in the document that is converted. (b) The encryption dictionary is left out of the walk altogether, so a link that one of its entries names is written as null even at one step. With /StmF through a link the key is unchanged, the update opens, and each stream not written again is read under Identity: as ciphertext. Nothing compares the straightened document with the source outside a recovered file.",
+  "code": "crates/pdf-archive-convert/src/numbered.rs:461-480 (left_naming, the encryption filter), :494-498 (the links written as null)",
+  "source": "Read. Tried to refute: an /Encrypt entry that itself goes through two links makes the update fail to open, and written_whole then answers rightly, unencrypted; so does an entry that enters the key (/O, /P, /EncryptMetadata of revision 4). /StmF, /StrF and /CF do not enter it for the standard handler, and Encryption::new reads each through the document. The reader follows the chain for an object stream (get_key, stated_chain), so the source itself reads whole. Such files are rare; what is lost is the content and not a detail.",
+  "failing_test": "tests/archive/numbered.rs: (a) a file with its page and font in an object stream, /N 10 0 R, 10 0 obj 11 0 R, 11 0 obj 12 0 R, 12 0 obj the count; converted as with /N direct. (b) an RC4 or AESV2 file of an empty user password with /StmF 20 0 R, 20 0 obj 21 0 R, 21 0 obj /StdCF; the page's content in the archive decodes to the source's. Both red by the code read.",
+  "change": "Gather left_naming from the encryption dictionary too, and close it over the links: a kept link keeps the one it names.",
+  "fix_group": "G2-the-source-written-straight (crates/pdf-archive-convert/src/numbered.rs, crates/pdf-archive-convert/src/numbered/links.rs, crates/pdf-archive-convert/tests/archive/numbered.rs, crates/pdf-archive-convert/tests/archive_chains.rs, doc/adr/10388)"
+ },
+ {
+  "id": "3393-C04",
+  "kind": "a character that the producer's map says otherwise",
+  "severity": "low",
+  "principle": "ISO 32000-2 Table 118, UseCMap (\"the referencing CMap shall specify only the character mappings that differ from the referenced CMap\"); §9.10.2; ADR 10390",
+  "summary": "Where a /ToUnicode chain goes past the depth this reader follows, the names of the removed encoding are added to the first map of the chain. ADR 10390 and the module say that an entry this reader did not come to still answers last. In one map it does. In a chain it does not: the map that refers states what differs from the map referred to, so the added entry stands over the unread base's for every reader. For a code that the unread base maps to B and the encoding names A, the source says B by the standard and the archive says A, unsaid.",
+  "code": "crates/pdf-archive-convert/src/to_unicode/added.rs:9-10 and :25-83 (beside_the_producers); src/to_unicode.rs:806-808 (holds_more takes PastTheDepth)",
+  "source": "Read. Tried to refute: the read-back compares with this reader's own reading, which does not reach the base. The published predefined maps end their chains sooner, so it takes a chain built of streams. For a map cut at the bound on entries the order is this program's choice, since the standard does not say which of two entries for one code answers.",
+  "failing_test": "characters_of_a_given_encoding.rs: a font of flags 4 with /Differences [33 /A], its /ToUnicode a chain of streams one longer than the depth followed, the last mapping 21 to B. The added map is not to state 21, or the report says that the unread map may have.",
+  "change": "Read the chain on for the codes in question, or name the codes in the report as read by the encoding while a map was not read. Correct the sentence in the module and the ADR.",
+  "fix_group": "G3-names-beside-a-map (crates/pdf-archive-convert/src/to_unicode.rs, crates/pdf-archive-convert/src/to_unicode/added.rs, crates/pdf-archive-convert/tests/archive/characters_of_a_given_encoding.rs, doc/adr/10390)"
+ },
+ {
+  "id": "3393-C05",
+  "kind": "a missing part that is not named",
+  "severity": "low",
+  "principle": "doc/profiles/as-shown.toml, picture-incomplete (\"a font no face stands for\", \"with every part that is missing named in the report and in xmpMM:History\"); ADR 10058",
+  "summary": "Any font may now be held through the narrow gate, and every font held so is passed over when the parts missing from the picture are gathered. That was made for the Adobe-Identity fonts, whose blank is the loss text-as-image itself. A simple font no face stands for, on a page no reader can read, now gives a picture without its text, possibly an empty one, at text-as-image alone. picture-incomplete is neither asked nor reported, although as-shown.toml names exactly this font as its case, and a profile that takes text-as-image and not picture-incomplete no longer stops. The report names the font and says in general that it is left blank; it does not say what is missing.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed.rs:1338-1383 (missing_from, left_blank by !anywhere) and its comment, which says that a font that merely took no face is named; src/fonts.rs:1761 (held, whichever gate)",
+  "source": "Read. Tried to refute: the loss's own sentence was widened (\"a code the window draws no glyph for blank in it too\"), so the loss is not wholly unsaid; that is why this is low. Undefined standard fonts are not passed over, so two fonts of one state are reported in two ways.",
+  "failing_test": "photographed.rs, a_simple_font_no_face_goes_in_for_is_photographed_through_the_narrow_gate with as-shown: PhotographedPage::missing names /F1 and losses() holds PictureIncomplete. Control: an Adobe-Identity font without a map stays text-as-image alone.",
+  "change": "Mark at defer() whether the blank is the loss itself (the Adobe-Identity case) and pass over those alone.",
+  "fix_group": "G4-what-a-picture-leaves-out (crates/pdf-archive-convert/src/fonts/photographed.rs, crates/pdf-archive-convert/src/report.rs, crates/pdf-archive-convert/tests/archive/photographed.rs, doc/profiles/as-shown.toml)"
+ },
+ {
+  "id": "3393-C06",
+  "kind": "a finding placed at an object that has no fault",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.5.7 (\"An object in an object stream shall not consist solely of an object reference.\"); ADR 10388",
+  "summary": "placed_at_the_value moves every logged repair from a link to the object that holds the value. Some repairs are about the link itself: a compressed member that is only a reference, a missing endobj or a misspelt object number of the link's own definition. The report then names an object that is written correctly, and two links with the same fault are one finding.",
+  "code": "crates/pdf-archive/src/repairs.rs:675-714 (placed_at_the_value, at_the_value); crates/pdf-syntax/src/document/object_streams.rs:522-527 (the member's number is the link's)",
+  "source": "Read. The verdict is unmoved: the row still fails. The place and the count are what an operator goes by.",
+  "failing_test": "file_structure_rows.rs: an object stream whose member 12 is 3 0 R. The finding of the base standard's row is at object 12; by the code read it is at 3.",
+  "change": "Leave where they are the classes that are about the definition of an indirect object. The class table is the place for it.",
+  "fix_group": "G5-where-a-links-own-fault-is (crates/pdf-archive/src/repairs.rs, crates/pdf-archive/tests/file_structure_rows.rs)"
+ },
+ {
+  "id": "3393-C07",
+  "kind": "a cut that is no longer said",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.3.10, NOTE; CLAUDE.md, principle 1 (no silent swallowing)",
+  "summary": "A chain longer than the 64 links this reader follows is legal and is read as null, which the source's check says as the cut syntax/reference-chain-depth. The straightened source has the start of the chain as null, so its check has no cut, and with_the_sources_findings carries over failed rows and not cuts. The report of the conversion, which prints the cuts of the judged document, no longer says that a value was not read.",
+  "code": "crates/pdf-archive-convert/src/numbered.rs:293-295 (the report of read), :359-378 (with_the_sources_findings); src/numbered/links.rs:58-63 (to_nothing); src/lib.rs:1033 and :1364 (cuts: input.cuts)",
+  "source": "Read. A ring is the file's fault and rightly null; the two are not told apart in to_nothing.",
+  "failing_test": "numbered.rs: a page whose /Annots goes through 70 links, in a file that fails one other row. The conversion's cuts name syntax/reference-chain-depth. Empty by the code read.",
+  "change": "Add the source's reference-chain cuts to the judged report.",
+  "fix_group": "G2-the-source-written-straight (crates/pdf-archive-convert/src/numbered.rs, crates/pdf-archive-convert/src/numbered/links.rs, crates/pdf-archive-convert/tests/archive/numbered.rs, crates/pdf-archive-convert/tests/archive_chains.rs, doc/adr/10388)"
+ },
+ {
+  "id": "3393-C08",
+  "kind": "what the tests do not reach",
+  "severity": "low",
+  "principle": "CLAUDE.md, principle 5; ADRs 10388 and 10389",
+  "summary": "archive_chains.rs builds every spelling as an incremental update of a sound file, and its written_again gives up on a recovered one. So these are never met: a rebuilt cross-reference table (C02), an object stream or encryption dictionary that names a link (C03; the fixture leaves both as they are), a source that asks for a password and is written whole, a generation other than 0, a ring, a chain to nothing and one past the bound. The plan names no operator's face and no pack, so no chain meets those routes. The pack's half of ADR 10389 has one test, and it is ignored without a download: C01 passed every gate.",
+  "code": "crates/pdf-archive-convert/tests/archive_chains.rs:108-160 (written_again, encryption), :257-290 (the plan); tests/archive/lgc_pack.rs (a_font_no_face_of_the_machine_draws_takes_the_packs, #[ignore])",
+  "source": "Read. What it does hold is good: an assertion that each file fails its rule, both spellings under eight profiles, the trailer through links, the list held complete against the table. Taking the straightening out turns it red by the round's own record (67 to 84 of 174); taking out one of the validator's calls does so only where that rule's file goes through it. Not run.",
+  "failing_test": "The tests of C01 to C03 and C07, and three small files: a ring in /Annots, a link to an undefined object, an object at generation 1 named through a link.",
+  "change": "Only tests.",
+  "fix_group": "G2-the-source-written-straight (crates/pdf-archive-convert/src/numbered.rs, crates/pdf-archive-convert/src/numbered/links.rs, crates/pdf-archive-convert/tests/archive/numbered.rs, crates/pdf-archive-convert/tests/archive_chains.rs, doc/adr/10388)"
+ },
+ {
+  "id": "3393-C09",
+  "kind": "a font said to be refused that was not tried",
+  "severity": "low",
+  "principle": "ADR 10389, Decision; converter-principles.md (a mitigation that keeps more is preferred)",
+  "summary": "Past 256 refused fonts, every later font that needs a face is held with the refused one, sound ones included, and a page that shows only sound ones becomes a picture. ADR 10389 chooses that. The report does not say it: the sentence for it, PAST_THE_FONTS_HELD, is a refusal and is printed only where no picture is taken, and the page's line says a font this program cannot embed a face into.",
+  "code": "crates/pdf-archive-convert/src/fonts.rs:1772-1778, :1797-1801 (PAST_THE_FONTS_HELD); src/report.rs:3370-3376; src/fonts/photographed.rs (Deferred::refusal, not carried into PhotographedPage)",
+  "source": "Read. The work is bounded: one pass for each held font, 257 and a few, then one with all the rest held.",
+  "failing_test": "photographed.rs, beside a_document_of_more_refused_fonts_than_are_tried_one_by_one_is_written: 257 refused fonts on page 1 and one with a good face on page 2. The report says of page 2 that its font was not tried.",
+  "change": "Carry the reason of each held font into the page's record.",
+  "fix_group": "G4-what-a-picture-leaves-out (crates/pdf-archive-convert/src/fonts/photographed.rs, crates/pdf-archive-convert/src/report.rs, crates/pdf-archive-convert/tests/archive/photographed.rs, doc/profiles/as-shown.toml)"
+ }
+]

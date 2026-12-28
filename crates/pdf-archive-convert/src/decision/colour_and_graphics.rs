@@ -390,15 +390,15 @@ pub(super) const REMEDIES: &[Remedy] = &[
     // -----------------------------------------------------------------------------------------
 
     // ISO 19005-2 section 6.2.3, ISO 19005-4 section 6.2.3: a destination profile of a class or a
-    // colour space neither part admits. Where this reader does not draw through it and the slot is
-    // RGB the replacement states what it drew (`doc/adr/2007`); where it does, `answer_of` moves the
-    // profile to the default colour space or takes a loss, as `CONDITIONAL` says (ADR 9816).
+    // colour space neither part admits. `answer_of` moves one this reader draws through to the
+    // default colour space, or takes a loss, as `CONDITIONAL` says (ADR 9816); one it could not
+    // read is replaced, at a loss where a colour moves (ADR 10527).
     Remedy {
         requirement: "graphics/destination-profile-class-and-colour-space",
         answer: Answer::Stated(
             None,
             Rewrite::DestinationProfileReplaced,
-            DESTINATION_REPLACED_REINTERPRETS,
+            super::super::rejected_destination::UNREAD,
         ),
     },
     // ISO 19005-2 section 6.2.3, ISO 19005-4 section 6.2.3: the tag and identifier rows, where
@@ -893,16 +893,6 @@ const HALFTONE_PHASE_REINTERPRETS: &str = "a graphics state in this file states 
      defines: PDF 1.3 removed it. ISO 32000-2 Annex I.3 makes an entry the specification does not \
      describe change nothing a processor does, so the entry is removed and no processor of the \
      base standard, press or screen, behaves otherwise";
-
-/// What writing a profile over an unreadable destination profile asserts (`doc/adr/2007`).
-const DESTINATION_REPLACED_REINTERPRETS: &str = "the destination profile this file's own output \
-     intent names is not an output or a monitor profile over grey, RGB or CMYK, and this reader \
-     cannot draw through it, so it drew the page as though no intent were stated - which ISO \
-     32000-2 14.11.5 permits, the intent being for informational purposes only. The profile a \
-     file stating no intent would be given is written at the object every entry names, so the \
-     device colours are stated as this reader showed them. What changes is for a processor that \
-     could read the producer's profile, and the producer's own identification of the output \
-     condition is kept beside a profile it did not choose. The report names the profile written";
 
 /// What restating a destination profile's header asserts (`doc/adr/2021`).
 const DESTINATION_RESTATED_REINTERPRETS: &str = "the destination profile this file's own output \

@@ -2544,3 +2544,54 @@ fn a_shared_list_makes_a_bounded_number_of_nodes() {
     assert_eq!(options(16), (16, 65_536, false));
     assert_eq!(options(64), (64, 65_536, true));
 }
+
+/// Review 3174's H12: the headers of a page's cells are a product of what the file states, and
+/// what is said of them is not. Each of 400 cells names all 400 headers, each of a kilobyte and a
+/// half: said whole that is a quarter of a gigabyte. What is left out is counted, and it is the
+/// end of the list, which the clause's order makes the most general.
+#[test]
+fn what_a_page_of_cells_says_of_its_headers_is_bounded_and_the_cut_is_said() {
+    let count = 400;
+    let nodes: Vec<AccessibilityNode> = (0..count)
+        .map(|at| {
+            let mut cell = header(None, "long", Some(HeaderScope::Column));
+            cell.short = Some(format!("{at:03} {}", "é".repeat(750)));
+            cell.headers = (0..count).collect();
+            cell
+        })
+        .collect();
+    let update = built(view(&nodes, &[]));
+    let said: Vec<&str> = (0..count)
+        .filter_map(|at| {
+            node(&update, NodeId(16 + u64::try_from(at).expect("small"))).description()
+        })
+        .collect();
+    assert_eq!(said.len(), count);
+    let summed: usize = said.iter().map(|said| said.len()).sum();
+    assert!(summed <= count * (4 * 1024 + 64), "{summed} bytes are said");
+    let one = said[0];
+    assert!(
+        one.starts_with("headers, most specific first: 000 é") && one.contains("…, 001 é"),
+        "{one}"
+    );
+    assert!(one.ends_with("…, and 397 more"), "{one}");
+}
+
+/// Headers inside headers each hold all the text below them, so each is read no further than what
+/// is said of it.
+#[test]
+fn a_header_of_headers_is_said_no_longer_than_one() {
+    let mut nodes: Vec<AccessibilityNode> = (0..300_usize)
+        .map(|at| header(at.checked_sub(1), "twelve bytes", Some(HeaderScope::Row)))
+        .collect();
+    let mut cell = element(None, "TD", "1.4 million");
+    cell.headers = vec![0, 298, 299];
+    nodes.push(cell);
+    let update = built(view(&nodes, &[]));
+    let said = node(&update, NodeId(16 + 300))
+        .description()
+        .expect("the cell's headers");
+    let (outer, inner) = said.split_once("…, ").expect("the outermost is cut");
+    assert!(outer.len() <= 1024 + 64, "{} bytes", outer.len());
+    assert_eq!(inner, "twelve bytes twelve bytes, twelve bytes");
+}

@@ -132,7 +132,7 @@ pub fn descendant(
         return None;
     };
     let first = fonts.first()?;
-    let id = first.as_reference();
+    let id = first.as_reference().map(|named| document.place_of(named).0);
     match document.resolve(first) {
         Object::Dictionary(dict) => Some((id, dict)),
         _ => None,

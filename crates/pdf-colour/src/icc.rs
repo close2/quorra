@@ -59,7 +59,7 @@
 use std::sync::{Arc, OnceLock};
 
 use pdf_render::Color;
-use pdf_syntax::{BoundClass, Cut, Site};
+use pdf_syntax::{BoundClass, Cut, RepairClass, Site};
 
 /// Largest profile this will parse, in bytes.
 ///
@@ -89,7 +89,7 @@ pdf_syntax::bound_classes! {
     /// Points of one sampled curve in an ICC profile ([`MAX_CURVE_POINTS`]).
     ICC_CURVE_POINTS = "colour/icc-curve-points",
         "points, per sampled curve of one ICC profile",
-        "a tone curve past it is read as the identity, and a table holding one refuses the profile";
+        "the profile is refused, and Table 65's /Alternate or the device space of /N stands in";
 }
 
 /// Most points one sampled `curv` tag may hold: 2^17, twice a 16-bit curve's every code.
@@ -97,10 +97,9 @@ const MAX_CURVE_POINTS: usize = 1 << 17;
 
 /// The first of this reader's bounds a profile's reading reached, and what it asked for.
 ///
-/// Kept beside the `Option` the parse returns rather than in place of it, because a reading that
-/// reaches a bound is not always refused — a tone curve past `MAX_CURVE_POINTS` is read as the
-/// identity — and the cut is owed to the document's channel either way (`doc/questions/A1746`,
-/// review 2495's L08, ADR 5958).
+/// Kept beside the `Option` the parse returns, because the parse of a profile that is only applied
+/// has no use for it, and the cut is owed to the document's channel (`doc/questions/A1746`, review
+/// 2495's L08, ADR 5958).
 #[derive(Debug, Clone, Copy)]
 pub struct Overrun {
     /// The bound that was reached.
@@ -133,6 +132,17 @@ impl Overrun {
             limit: self.limit,
         }
     }
+}
+
+/// What reading a profile met beside the profile itself: [`Profile::parse_reporting`].
+#[derive(Debug, Clone, Default)]
+pub struct Met {
+    /// The first of this reader's bounds the reading reached. It refused the profile where none was
+    /// read, and otherwise a table of it that is not the transform a colour takes by default.
+    pub over: Option<Overrun>,
+    /// Where a profile that *is* read departs from the specification, each with what was read in
+    /// its place, for a caller holding the document to record (ADR 10420).
+    pub repaired: Vec<&'static RepairClass>,
 }
 
 /// Keeps the first overrun in `over` and refuses what reached it.
@@ -284,6 +294,9 @@ impl Rendering {
 }
 
 /// A parsed ICC profile, ready to convert colours.
+///
+/// A clone shares its tables, the ones parsed on first use included, with the profile it was cloned
+/// from: [`Profile::of_its_own`] says what that is for.
 #[derive(Debug, Clone)]
 pub struct Profile {
     /// How many components a colour in this profile's space has.
@@ -314,7 +327,7 @@ pub struct Profile {
     lab_data: bool,
     /// `A2B1`, or `A2B0` where the profile states no `A2B1`: the one [`A2b::Colorimetric`]
     /// selects outright, and the route [`Profile::route`] ends at for the other intents.
-    colorimetric: Route,
+    colorimetric: Arc<Route>,
     /// `A2B0`, where the profile states one [`Profile::colorimetric`] did not already take.
     perceptual: Alternate,
     /// `A2B2`, where the profile states one.
@@ -389,7 +402,7 @@ struct Alternate {
     tag: Option<Arc<[u8]>>,
     /// The parsed route, once something has asked for it. `Some(None)` for a tag that failed
     /// to parse, which [`Profile::route`] passes over like an absent one.
-    route: OnceLock<Option<Route>>,
+    route: Arc<OnceLock<Option<Route>>>,
 }
 
 /// Where a profile's perceptual (`B2A0`) or saturation (`B2A2`) "from CIE" transform comes from.
@@ -409,7 +422,7 @@ enum IntentInverse {
         /// The tag's bytes.
         tag: Arc<[u8]>,
         /// The parsed table, once something has asked for it.
-        table: OnceLock<Option<Arc<Lut>>>,
+        table: Arc<OnceLock<Option<Arc<Lut>>>>,
     },
 }
 
@@ -646,8 +659,7 @@ fn parametric(kind: u16, v: &[f32; 7], x: f32) -> f32 {
                 c * x + f
             }
         }
-        // An unknown type is better treated as the identity than as zero: the curve is
-        // usually near-linear, and black is never the right guess for a colour.
+        // [`parse_curve`] keeps no other type, so this arm answers no colour.
         _ => x,
     };
     if value.is_finite() {
@@ -1010,14 +1022,40 @@ impl Profile {
     /// unreadable profile should still render.
     #[must_use]
     pub fn parse(data: &[u8]) -> Option<Self> {
-        Self::parse_reporting(data, &mut None)
+        Self::parse_reporting(data, &mut Met::default())
     }
 
-    /// [`Self::parse`], keeping in `over` the first of this reader's bounds the reading reached,
-    /// whether or not the profile was refused for it, so a caller holding the document records
-    /// the cut and says which bound stood between the profile and the page.
+    /// [`Self::parse_reporting`] for a profile a document carries: where none is read, `met` holds
+    /// why and nothing else, the class `colour/icc-profile-unusable` unless a bound of this reader's
+    /// refused it or it is a sound one of a later version than ISO 32000-2 §8.6.5.5's Table 66
+    /// names, which that clause itself has a reader replace.
     #[must_use]
-    pub fn parse_reporting(data: &[u8], over: &mut Option<Overrun>) -> Option<Self> {
+    pub fn parse_stated(data: &[u8], met: &mut Met) -> Option<Self> {
+        let parsed = Self::parse_reporting(data, met);
+        if parsed.is_none() {
+            // What a refused profile holds besides is no news: nothing of it is drawn.
+            met.repaired.clear();
+            if met.over.is_none() && !states_a_later_version(data) {
+                met.repaired.push(&crate::repair::ICC_PROFILE_UNUSABLE);
+            }
+        }
+        parsed
+    }
+
+    /// [`Self::parse`], keeping in `met` the bound of this reader's that refused the profile and
+    /// the departures a profile that was read holds, so that a caller holding the document records
+    /// both and says what stood between the profile and the page.
+    ///
+    /// **A profile is read where the transform a colour takes is whole, and refused where it is
+    /// not.** A tone curve that is absent or is no curve, or a table that does not run from the
+    /// profile's own components to three of the connection space, leaves no transform the profile
+    /// states, and ISO 32000-2 §8.6.5.5's Table 65 names what is drawn then. What is *not* the
+    /// transform taken — another intent's table, a table into the profile's space — is passed over
+    /// where it is malformed, as ICC.1:2022 clause 8.10.2 passes over an absent one, and
+    /// [`Met::repaired`] says so (ADR 10420).
+    #[must_use]
+    pub fn parse_reporting(data: &[u8], met: &mut Met) -> Option<Self> {
+        let over = &mut met.over;
         if data.len() > MAX_PROFILE {
             return reached(over, &ICC_PROFILE_BYTES, data.len(), MAX_PROFILE);
         }
@@ -1059,28 +1097,28 @@ impl Profile {
         // embedded ICC profile." So such a profile is refused, which sends an `ICCBased` space to
         // the alternate the clause names — not a repair, the clause's own instruction. A
         // version 2 or 4 profile's field is D50 by ICC.1:2022 clause 7.2.16 and is not read.
-        if data.get(8).copied().unwrap_or(2) >= 5 && !states_d50(data) {
+        if states_a_later_version(data) && !states_d50(data) {
             return None;
         }
+        // The class says what the tables run between, and §8.6.5.5's Table 67 admits the four that
+        // run from a device to the connection space. In the other three ICC.1:2022 defines, the
+        // same tag is another transform — `'link'` into a second device's space, `'abst'` from the
+        // connection space to itself, and `'nmcl'` a list of names (clauses 8.6 to 8.9) — so no
+        // table of theirs is evaluated. A field that names no class at all says nothing about the
+        // tables, and the profile is read by what its tags are (ADR 10419).
+        match data.get(12..16)? {
+            b"scnr" | b"mntr" | b"prtr" | b"spac" => {}
+            b"link" | b"abst" | b"nmcl" => return None,
+            _ => met.repaired.push(&crate::repair::ICC_DEVICE_CLASS),
+        }
 
-        let count = usize::try_from(u32_at(data, 128)?).ok()?;
-        if count > MAX_TAGS {
-            return reached(over, &ICC_TAGS, count, MAX_TAGS);
-        }
-        let mut tags = Vec::with_capacity(count);
-        for index in 0..count {
-            let at = 132usize.checked_add(index.checked_mul(12)?)?;
-            let signature = data.get(at..at.checked_add(4)?)?.to_vec();
-            let offset = usize::try_from(u32_at(data, at.checked_add(4)?)?).ok()?;
-            let length = usize::try_from(u32_at(data, at.checked_add(8)?)?).ok()?;
-            tags.push((signature, offset, length));
-        }
+        let tags = tag_directory(data, over)?;
         // Located before it is sliced, so that a tag can be recognised as one another tag
         // already took: two signatures pointing at one offset are one table under two names,
         // which is what [`Alternate`] refuses to keep a second copy of.
         let locate = |name: &[u8]| {
             tags.iter()
-                .find(|(signature, ..)| signature == name)
+                .find(|(signature, ..)| *signature == name)
                 .map(|(_, offset, length)| (*offset, *length))
         };
         let slice =
@@ -1094,28 +1132,22 @@ impl Profile {
         // round renders every dark colour too light — this profile's registration black
         // came out at (28,27,23) where every other reader shows (0,0,0).
         let colorimetric_at = locate(b"A2B1").or_else(|| locate(b"A2B0"));
-        let transform = if let Some(table) = colorimetric_at.and_then(slice) {
-            Transform::Lut(Box::new(lut_of(table, lab_pcs, lab_data, over)?))
+        let transform = if let Some(at) = colorimetric_at {
+            let table = slice(at)?;
+            Transform::Lut(Box::new(lut_of(
+                table,
+                channels,
+                (lab_pcs, lab_data),
+                over,
+            )?))
         } else if channels == 3 && !lab_data {
             // The matrix-and-curve shorthand is an `'RGB '` profile's: its stages are the
             // three colourant tags below, which a `'Lab '` profile does not carry. One with no
             // `A2B` table at all therefore fails to parse and falls to Table 65's `/Alternate`,
             // where a profile this reader cannot evaluate has always gone.
-            let curves = [b"rTRC", b"gTRC", b"bTRC"]
-                .into_iter()
-                .map(|name| tone_curve(find(name), over))
-                .collect();
-            let column = |name: &[u8]| -> Option<[f32; 3]> {
-                let tag = find(name)?;
-                Some([fixed_at(tag, 8)?, fixed_at(tag, 12)?, fixed_at(tag, 16)?])
-            };
-            let (r, g, b) = (column(b"rXYZ")?, column(b"gXYZ")?, column(b"bXYZ")?);
-            Transform::Matrix {
-                curves,
-                columns: [r, g, b],
-            }
+            matrix_of_tags(find, over)?
         } else if channels == 1 {
-            Transform::Grey(tone_curve(find(b"kTRC"), over))
+            Transform::Grey(parse_curve(find(b"kTRC")?, over)?)
         } else {
             return None;
         };
@@ -1130,9 +1162,26 @@ impl Profile {
             tag: locate(name)
                 .filter(|at| Some(*at) != colorimetric_at)
                 .and_then(slice)
+                .filter(|tag| {
+                    states_a_table(tag, false, channels) && matches!(body_of(tag), Body::Whole)
+                })
                 .map(Arc::from),
-            route: OnceLock::new(),
+            route: Arc::default(),
         };
+        let mut passed_over = false;
+        for body in tables_beside_the_first(locate, slice, channels) {
+            match body {
+                Body::Whole => {}
+                Body::Unread => passed_over = true,
+                // A refusal of this reader's and no departure of the file's.
+                Body::Past(bound, stated, admitted) => {
+                    reached::<()>(over, bound, stated, admitted);
+                }
+            }
+        }
+        if passed_over {
+            met.repaired.push(&crate::repair::ICC_TABLE_PASSED_OVER);
+        }
         let media_white = media_white_of(data.get(12..16)?, find(b"wtpt"));
 
         let profile = Self {
@@ -1140,10 +1189,10 @@ impl Profile {
             range,
             lab_pcs,
             lab_data,
-            colorimetric: Route {
+            colorimetric: Arc::new(Route {
                 transform,
                 black: OnceLock::new(),
-            },
+            }),
             perceptual: alternate(b"A2B0"),
             saturation: alternate(b"A2B2"),
             inverse,
@@ -1330,7 +1379,7 @@ impl Profile {
         table
             .get_or_init(|| {
                 parse_lut(tag, self.lab_pcs, true, &mut None)
-                    .filter(|parsed| parsed.inputs() == 3 && parsed.outputs >= self.channels)
+                    .filter(|parsed| parsed.inputs() == 3 && parsed.outputs == self.channels)
                     .map(Arc::new)
             })
             .as_deref()
@@ -1426,8 +1475,8 @@ impl Profile {
             .get_or_init(|| {
                 let table = lut_of(
                     alternate.tag.as_ref()?,
-                    self.lab_pcs,
-                    self.lab_data,
+                    self.channels,
+                    (self.lab_pcs, self.lab_data),
                     &mut None,
                 )?;
                 Some(Route {
@@ -1449,6 +1498,24 @@ impl Profile {
     pub fn with_source(mut self, source: Arc<[u8]>) -> Self {
         self.source = Some(source);
         self
+    }
+
+    /// The same profile in an allocation of its own, which shares the tables of this one.
+    ///
+    /// The content interpreter tells the profile `DeviceCMYK` is read through — an output intent's,
+    /// a group's — from the same profile named by an `ICCBased` space, whose colours no group
+    /// redefines (ISO 32000-2 §11.7.2), and it tells them apart by their allocations. So a profile
+    /// read once for several uses is handed to each as its own.
+    #[must_use]
+    pub fn of_its_own(self: &Arc<Self>) -> Arc<Self> {
+        Arc::new(Self::clone(self))
+    }
+
+    /// Where the tables this profile shares with its clones are held: equal for two profiles that
+    /// were read once between them, and no other profile's while either stands.
+    #[must_use]
+    pub fn tables_at(&self) -> usize {
+        Arc::as_ptr(&self.colorimetric).addr()
     }
 
     /// The bytes [`Profile::with_source`] kept, if any.
@@ -1517,7 +1584,7 @@ impl Profile {
             // ISO/CD 18619 (2013) section 4.2.2.2's vertex set is stated in device values, so
             // a range that moved moves the black point found at its ends. Clearing the cell
             // is how a `OnceLock` is reset: the next caller computes it over the new range.
-            self.colorimetric.black = OnceLock::new();
+            Arc::make_mut(&mut self.colorimetric).black = OnceLock::new();
         }
         self
     }
@@ -1597,9 +1664,8 @@ impl Profile {
     /// parse into.
     ///
     /// What a [`crate::colour::Presses`] charges beside a press's grids for the profile the press
-    /// keeps to convert *in* (ISO 32000-2 §8.6.5.5). A clone of a profile deep-copies the tables
-    /// it has parsed and shares the tags' bytes only with the profile it was cloned from, which a
-    /// press outlives, so all of it is the press's. The alternate tables are parsed on first use,
+    /// keeps to convert *in* (ISO 32000-2 §8.6.5.5). A clone of a profile shares its tables with
+    /// the profile it was cloned from, which a press outlives, so all of it is the press's. The alternate tables are parsed on first use,
     /// and the charge is made before that: a tag's byte holds one sample at most, a sample parses
     /// into one `f32`, so the parsed table is at most `PARSED_BYTES_PER_TAG_BYTE` times the tag
     /// and the tag's bytes stay. A function of the profile alone, so that the refusal does not
@@ -1625,6 +1691,14 @@ impl Profile {
             .saturating_add(own_inverse)
             .saturating_add(self.perceptual.owned_bytes())
             .saturating_add(self.saturation.owned_bytes())
+    }
+
+    /// [`Self::owned_bytes`] and the bytes the profile was read from, where it keeps them
+    /// ([`Self::with_source`]): what a memo that keeps the profile keeps alive.
+    #[must_use]
+    pub fn held_bytes(&self) -> usize {
+        self.owned_bytes()
+            .saturating_add(self.source().map_or(0, |source| source.len()))
     }
 
     /// Converts a colour in this profile's space to sRGB, with black point compensation.
@@ -1766,17 +1840,10 @@ impl Profile {
     /// advance.
     #[must_use]
     pub fn to_device(&self, xyz: [f32; 3], rendering: Rendering) -> Option<[f32; MAX_OUTPUTS]> {
-        let mut xyz = xyz;
-        if rendering.transform() == A2b::Absolute {
-            for ((value, white), medium) in xyz.iter_mut().zip(WHITE).zip(self.media_white) {
-                // Positive by construction — `parse` keeps no media white with a zero axis.
-                *value *= white / medium;
-            }
-        }
         // A matrix profile's conversion in is its own two stages run backwards — ISO 15076-1
         // states the PCS-to-device direction of a three-component matrix profile as the
-        // inverse of the matrix followed by the inverse of each tone curve — and a display
-        // profile's black point is zero, so section 4.2.6's map on it is the identity. A
+        // inverse of the matrix followed by the inverse of each tone curve — after what
+        // `rendering` asked of the conversion out is undone, which [`Self::matrix_light`] does. A
         // colour the device cannot reach is clamped to its range per component after the
         // matrix, which is the clamp §8.6.5.3 applies to a component "falling outside that
         // range" and the only answer the two stages define.
@@ -1789,18 +1856,7 @@ impl Profile {
             return Some(out);
         }
         let inverse = self.inverse_for(rendering.transform())?;
-        // Section 4.2.7's map run backwards, on the route the colour was produced *under*
-        // rather than on the colorimetric one: this is a round trip and not a second
-        // compensation, so what it has to undo is whatever [`Self::to_xyz_with`] applied.
-        if let Some(black) = self
-            .black_of(self.route(rendering.transform()))
-            .filter(|_| rendering.black_point())
-        {
-            let (scale, offset) = compensation(black);
-            for (value, shift) in xyz.iter_mut().zip(offset) {
-                *value = (*value - shift) / scale;
-            }
-        }
+        let xyz = self.as_the_table_stated(xyz, rendering);
         let pcs = if self.lab_pcs {
             crate::colour::xyz_to_lab(xyz)
         } else {
@@ -1811,6 +1867,32 @@ impl Profile {
             *value = 0.0;
         }
         Some(self.decoded(out))
+    }
+
+    /// The connection-space colour the selected transform gave before [`Self::to_xyz_with`]
+    /// applied what `rendering` asks: the media white and the black point compensation undone.
+    ///
+    /// The two never meet: §8.6.5.9 turns the compensation off under the absolute intent, which
+    /// [`Rendering::new`] holds. The compensation is ISO/CD 18619 (2013) section 4.2.7's map run
+    /// backwards, on the route the colour was produced *under* rather than on the colorimetric
+    /// one: this is a round trip and not a second compensation.
+    fn as_the_table_stated(&self, mut xyz: [f32; 3], rendering: Rendering) -> [f32; 3] {
+        if rendering.transform() == A2b::Absolute {
+            for ((value, white), medium) in xyz.iter_mut().zip(WHITE).zip(self.media_white) {
+                // Positive by construction — `parse` keeps no media white with a zero axis.
+                *value *= white / medium;
+            }
+        }
+        if let Some(black) = self
+            .black_of(self.route(rendering.transform()))
+            .filter(|_| rendering.black_point())
+        {
+            let (scale, offset) = compensation(black);
+            for (value, shift) in xyz.iter_mut().zip(offset) {
+                *value = (*value - shift) / scale;
+            }
+        }
+        xyz
     }
 
     /// The linear values a matrix profile's inverse matrix gives a D50 XYZ, before the tone
@@ -1829,14 +1911,7 @@ impl Profile {
         let Transform::Matrix { columns, .. } = &self.colorimetric.transform else {
             return None;
         };
-        let mut xyz = xyz;
-        if rendering.transform() == A2b::Absolute {
-            for ((value, white), medium) in xyz.iter_mut().zip(WHITE).zip(self.media_white) {
-                // Positive by construction — `parse` keeps no media white with a zero axis.
-                *value *= white / medium;
-            }
-        }
-        crate::colour::solve_three(columns, xyz)
+        crate::colour::solve_three(columns, self.as_the_table_stated(xyz, rendering))
     }
 
     /// The device value on `channel` whose light a matrix profile's tone curve makes `light`.
@@ -2116,6 +2191,218 @@ fn states_d50(data: &[u8]) -> bool {
     })
 }
 
+/// The signature, the offset and the length of each tag the profile's table lists, in its order
+/// (ICC.1:2022 clause 7.3), or `None` where the table does not lie inside the data or, with the
+/// bound in `over`, lists more tags than this reader reads.
+fn tag_directory<'a>(
+    data: &'a [u8],
+    over: &mut Option<Overrun>,
+) -> Option<Vec<(&'a [u8], usize, usize)>> {
+    // not a repair: a number no memory can hold lies outside the profile, and is refused as one.
+    let number = |at: usize| usize::try_from(u32_at(data, at)?).ok();
+    let count = number(128)?;
+    if count > MAX_TAGS {
+        return reached(over, &ICC_TAGS, count, MAX_TAGS);
+    }
+    let mut tags = Vec::with_capacity(count);
+    for index in 0..count {
+        let at = 132usize.checked_add(index.checked_mul(12)?)?;
+        let signature = data.get(at..at.checked_add(4)?)?;
+        let offset = number(at.checked_add(4)?)?;
+        let length = number(at.checked_add(8)?)?;
+        tags.push((signature, offset, length));
+    }
+    Some(tags)
+}
+
+/// Whether a profile's header states a major version past ICC.1's fourth, which is the last one
+/// ISO 32000-2 §8.6.5.5's Table 66 names: ICC.2's, whose profiles this reader reads only so far
+/// as they are written as a fourth-version one is. Bytes without the signature every header carries
+/// are no profile, of any version.
+fn states_a_later_version(data: &[u8]) -> bool {
+    data.get(36..40) == Some(b"acsp") && data.get(8).is_some_and(|major| *major >= 5)
+}
+
+/// The matrix-and-curve transform of an `'RGB '` profile: its three tone curves and its three
+/// colourants, or `None` where one of the six is absent or does not read (ADR 10420).
+fn matrix_of_tags<'t>(
+    find: impl Fn(&[u8]) -> Option<&'t [u8]>,
+    over: &mut Option<Overrun>,
+) -> Option<Transform> {
+    let curves = [b"rTRC", b"gTRC", b"bTRC"]
+        .into_iter()
+        .map(|name| parse_curve(find(name)?, over))
+        .collect::<Option<Vec<_>>>()?;
+    let column = |name: &[u8]| -> Option<[f32; 3]> {
+        let tag = find(name)?;
+        Some([fixed_at(tag, 8)?, fixed_at(tag, 12)?, fixed_at(tag, 16)?])
+    };
+    let columns = [column(b"rXYZ")?, column(b"gXYZ")?, column(b"bXYZ")?];
+    Some(Transform::Matrix { curves, columns })
+}
+
+/// What a glance at a lookup table's stated sizes says of its body.
+enum Body {
+    /// The tag holds every value it states.
+    Whole,
+    /// It does not, or states a size no table has.
+    Unread,
+    /// It states more than a bound of this reader's: the bound, what is stated, what is admitted.
+    Past(&'static BoundClass, usize, usize),
+}
+
+/// What there is to say of each table the profile states for another intent, or into its own space:
+/// one that does not run between the profile's components and the connection space
+/// ([`states_a_table`]), lies outside the profile, or does not hold what it states ([`body_of`]) is
+/// passed over.
+///
+/// Asked while the profile is read and not where a table is parsed, which is at the first colour
+/// that asks for its intent and far from the document.
+fn tables_beside_the_first<'t>(
+    locate: impl Fn(&[u8]) -> Option<(usize, usize)>,
+    slice: impl Fn((usize, usize)) -> Option<&'t [u8]>,
+    channels: usize,
+) -> impl Iterator<Item = Body> {
+    [
+        (b"A2B0", false),
+        (b"A2B2", false),
+        (b"B2A0", true),
+        (b"B2A1", true),
+        (b"B2A2", true),
+    ]
+    .into_iter()
+    .filter_map(move |(name, from_pcs)| {
+        let tag = slice(locate(name)?).filter(|tag| states_a_table(tag, from_pcs, channels));
+        Some(tag.map_or(Body::Unread, body_of))
+    })
+}
+
+/// Whether the tag of a lookup table holds what its own header states, by arithmetic on the sizes
+/// it states and with no value read: [`parse_lut`]'s refusals, at the cost of a few bytes looked at.
+fn body_of(tag: &[u8]) -> Body {
+    let four = tag.get(..4);
+    let body = match four {
+        Some(b"mft1") => body_of_mft(tag, 1),
+        Some(b"mft2") => body_of_mft(tag, 2),
+        _ => body_of_v4(tag, four == Some(b"mBA ")),
+    };
+    // not a repair: the table is passed over, and `parse_reporting` says so by its class.
+    body.unwrap_or(Body::Unread)
+}
+
+/// [`body_of`] for the `lut8Type` and `lut16Type` tags (ICC.1:2022 clauses 10.10 and 10.11):
+/// input tables, then the lookup table, then output tables, with nothing between.
+fn body_of_mft(tag: &[u8], width: usize) -> Option<Body> {
+    let [inputs, outputs, points] = [8, 9, 10].map(|at| tag.get(at).map(|n| usize::from(*n)));
+    let (inputs, outputs, points) = (inputs?, outputs?, points?);
+    let (first, last, start) = if width == 1 {
+        (256, 256, 48)
+    } else {
+        (
+            usize::from(u16_at(tag, 48)?),
+            usize::from(u16_at(tag, 50)?),
+            52,
+        )
+    };
+    if points < 2 || first < 2 || last < 2 {
+        return Some(Body::Unread);
+    }
+    // not a repair: a count of one byte, which always fits.
+    let inputs_power = u32::try_from(inputs).ok()?;
+    let total = points.checked_pow(inputs_power)?.checked_mul(outputs)?;
+    if total > MAX_CLUT {
+        return Some(Body::Past(&ICC_CLUT_ENTRIES, total, MAX_CLUT));
+    }
+    let count = inputs
+        .checked_mul(first)?
+        .checked_add(total)?
+        .checked_add(outputs.checked_mul(last)?)?;
+    holds(tag, start, count, width).map(|()| Body::Whole)
+}
+
+/// [`body_of`] for the version 4 tags (ICC.1:2022 clauses 10.12 and 10.13), whose five elements lie
+/// where five offsets say. `from_pcs` is the direction, which says how many channels each set of
+/// curves has.
+fn body_of_v4(tag: &[u8], from_pcs: bool) -> Option<Body> {
+    let [inputs, outputs] = [8, 9].map(|at| tag.get(at).map(|n| usize::from(*n)));
+    let (inputs, outputs) = (inputs?, outputs?);
+    // not a repair: an offset no memory can hold lies outside the tag, and is refused as one.
+    let offset = |at: usize| usize::try_from(u32_at(tag, at)?).ok();
+    let (b_at, matrix_at, m_at, clut_at, a_at) = (
+        offset(12)?,
+        offset(16)?,
+        offset(20)?,
+        offset(24)?,
+        offset(28)?,
+    );
+    if matrix_at != 0 {
+        holds(tag, matrix_at, 12, 4)?;
+    }
+    if clut_at == 0 {
+        if inputs != outputs {
+            return Some(Body::Unread);
+        }
+    } else {
+        let width = usize::from(*tag.get(clut_at.checked_add(16)?)?);
+        let grid = tag.get(clut_at..clut_at.checked_add(inputs)?)?;
+        if !(1..=2).contains(&width) || grid.iter().any(|points| *points < 2) {
+            return Some(Body::Unread);
+        }
+        let total = grid
+            .iter()
+            .try_fold(outputs, |all, points| all.checked_mul(usize::from(*points)))?;
+        if total > MAX_CLUT {
+            return Some(Body::Past(&ICC_CLUT_ENTRIES, total, MAX_CLUT));
+        }
+        holds(tag, clut_at.checked_add(20)?, total, width)?;
+    }
+    // The B curves are on the connection space's side and the A curves on the device's; the M
+    // curves are beside the matrix, on the connection space's.
+    let (device, connection) = if from_pcs {
+        (outputs, inputs)
+    } else {
+        (inputs, outputs)
+    };
+    for (start, count) in [(b_at, connection), (m_at, connection), (a_at, device)] {
+        let mut at = start;
+        for _ in 0..if start == 0 { 0 } else { count } {
+            let curve = tag.get(at..)?;
+            // not a repair: a count no memory can hold runs past the tag, and is refused as one.
+            let points = usize::try_from(u32_at(curve, 8)?).ok()?;
+            if curve.get(..4)? == b"curv" && points > MAX_CURVE_POINTS {
+                return Some(Body::Past(&ICC_CURVE_POINTS, points, MAX_CURVE_POINTS));
+            }
+            let length = curve_length(curve)?;
+            holds(curve, 0, length, 1)?;
+            at = at.checked_add(length)?;
+            at = at.checked_add(at.wrapping_neg() % 4)?;
+        }
+    }
+    Some(Body::Whole)
+}
+
+/// Whether a table's own header states a lookup table of the direction asked for, between
+/// `channels` components and the connection space's three.
+///
+/// ICC.1:2022 gives a table one input channel per component of the space it runs from and one
+/// output channel per component of the space it runs to (clauses 10.10 to 10.13, Table 41), at
+/// bytes 8 and 9 of every one of the four types.
+fn states_a_table(tag: &[u8], from_pcs: bool, channels: usize) -> bool {
+    let typed = match tag.get(..4) {
+        Some(b"mft1" | b"mft2") => true,
+        Some(b"mAB ") => !from_pcs,
+        Some(b"mBA ") => from_pcs,
+        _ => false,
+    };
+    let (inputs, outputs) = if from_pcs {
+        (3, channels)
+    } else {
+        (channels, 3)
+    };
+    let states = |at: usize, count: usize| tag.get(at).is_some_and(|n| usize::from(*n) == count);
+    typed && states(8, inputs) && states(9, outputs)
+}
+
 /// The D50 white point, which is the connection space's own.
 const WHITE: [f32; 3] = crate::colour::D50;
 
@@ -2137,7 +2424,7 @@ fn from_pcs_tables<'a>(
     let inverse = inverse_at
         .and_then(&slice)
         .and_then(|table| parse_lut(table, lab_pcs, true, &mut None))
-        .filter(|table| table.inputs() == 3 && table.outputs >= channels)
+        .filter(|table| table.inputs() == 3 && table.outputs == channels)
         .map(Arc::new);
     let [perceptual, saturation] = [b"B2A0", b"B2A2"].map(|name| {
         locate(name)
@@ -2145,7 +2432,7 @@ fn from_pcs_tables<'a>(
             .and_then(&slice)
             .map_or(IntentInverse::Inverse, |tag| IntentInverse::Own {
                 tag: Arc::from(tag),
-                table: OnceLock::new(),
+                table: Arc::default(),
             })
     });
     (inverse, perceptual, saturation)
@@ -2203,13 +2490,8 @@ fn compensation(lightness: f32) -> (f32, [f32; 3]) {
     (scale, WHITE.map(|white| (1.0 - scale) * white))
 }
 
-/// A tone-reproduction curve tag, or the identity where the profile states none this reads.
-fn tone_curve(tag: Option<&[u8]>, over: &mut Option<Overrun>) -> Curve {
-    tag.and_then(|tag| parse_curve(tag, over))
-        .unwrap_or(Curve::None)
-}
-
-/// Parses a `curv` or `para` tag.
+/// Parses a `curv` or `para` tag, or answers `None` for one that states no curve: another type, a
+/// parametric function ICC.1:2022 clause 10.18 does not define, or a tag shorter than it says.
 fn parse_curve(tag: &[u8], over: &mut Option<Overrun>) -> Option<Curve> {
     match tag.get(..4)? {
         b"curv" => {
@@ -2241,7 +2523,7 @@ fn parse_curve(tag: &[u8], over: &mut Option<Overrun>) -> Option<Curve> {
                 2 => 4,
                 3 => 5,
                 4 => 7,
-                _ => return Some(Curve::None),
+                _ => return None,
             };
             let mut values = [0.0f32; 7];
             for (index, slot) in values.iter_mut().enumerate().take(needed) {
@@ -2278,11 +2560,23 @@ fn media_white_of(class: &[u8], wtpt: Option<&[u8]>) -> [f32; 3] {
 
 /// Parses an `A2B` tag, with the one stage a `'Lab '` data colour space takes out of it.
 ///
+/// A table that does not run from `channels` components to the connection space's three is refused
+/// before it is read: a component the table does not take, or one it takes and nobody states, makes
+/// a colour the file does not ([`states_a_table`]).
+///
 /// ISO 15076-1 section 10.10 confines an `mft` tag's matrix to an input colour space of
 /// PCSXYZ. For a "from CIE" table [`parse_lut`] answers that from the connection space, which
 /// is that table's input; for a "to CIE" table the input is the *data* colour space, and the
 /// one such space §8.6.5.5 Table 67 admits that is not a device space is `'Lab '`.
-fn lut_of(tag: &[u8], lab_pcs: bool, lab_data: bool, over: &mut Option<Overrun>) -> Option<Lut> {
+fn lut_of(
+    tag: &[u8],
+    channels: usize,
+    (lab_pcs, lab_data): (bool, bool),
+    over: &mut Option<Overrun>,
+) -> Option<Lut> {
+    if !states_a_table(tag, false, channels) {
+        return None;
+    }
     let mut table = parse_lut(tag, lab_pcs, false, over)?;
     if lab_data {
         table.matrix = None;

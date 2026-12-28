@@ -882,7 +882,7 @@ impl ReadingAnswers {
                     .iter()
                     .map(|reported| PageReports {
                         page: reported.page,
-                        notes: &reported.notes,
+                        notes: Cow::Borrowed(&reported.notes),
                     })
                     .collect(),
             ),

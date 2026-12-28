@@ -1,0 +1,42 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /StructTreeRoot << /Type /StructTreeRoot /ParentTree << /Nums [0 [<< /S /Span >>] 1 [<< /S /Span /ActualText (x) >>]] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R /StructParents 0 /Resources << /Font << /T << /Type /Font /Subtype /Type3 /FontBBox [0 0 9 9] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 6 0 R >> /Encoding << /Type /Encoding /Differences [65 /a] >> /FirstChar 65 /LastChar 65 /Widths [500] /Resources << >> /ToUnicode 5 0 R >> >> >> >>
+endobj
+4 0 obj
+<< /Length 48  >>
+stream
+/Span << /MCID 0 >> BDC BT /T 9 Tf (A) Tj ET EMC
+endstream
+endobj
+5 0 obj
+<< /Length 42  >>
+stream
+1 beginbfrange <20> <7E> <F020> endbfrange
+endstream
+endobj
+6 0 obj
+<< /Length 29  >>
+stream
+500 0 0 0 9 9 d1 0 0 9 9 re f
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000182 00000 n 
+0000000239 00000 n 
+0000000613 00000 n 
+0000000712 00000 n 
+0000000805 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+885
+%%EOF

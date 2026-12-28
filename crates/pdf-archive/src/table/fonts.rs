@@ -612,14 +612,21 @@ fn programs_filed_under(exam: &Examination<'_>, key: &str) -> BTreeSet<ObjectId>
             Object::Stream(stream) => &stream.dict,
             _ => continue,
         };
-        programs.extend(dict.get(key).and_then(Object::as_reference));
+        programs.extend(
+            dict.get(key)
+                .and_then(|value| crate::named(document, value)),
+        );
     }
     for_each_font(exam, |_, font| {
         let direct_descendant = descendant(document, font).filter(|(id, _)| id.is_none());
         for holder in std::iter::once(font).chain(direct_descendant.as_ref().map(|(_, dict)| dict))
         {
             if let Some(descriptor) = descriptor(document, holder) {
-                programs.extend(descriptor.get(key).and_then(Object::as_reference));
+                programs.extend(
+                    descriptor
+                        .get(key)
+                        .and_then(|value| crate::named(document, value)),
+                );
             }
         }
     });
@@ -705,16 +712,11 @@ impl FontSite {
         if self.own {
             Where::object(self.object).named(entry)
         } else {
-            Where::file().named(format!("{entry}, in {}", self.held()))
+            Where::file().speaking_of(
+                &format!("{entry}, in a font written directly inside "),
+                self.object,
+            )
         }
-    }
-
-    /// The words that say where a direct font is.
-    fn held(self) -> String {
-        format!(
-            "a font written directly inside object {} {}",
-            self.object.number, self.object.generation
-        )
     }
 }
 
@@ -839,8 +841,8 @@ fn held_fonts(
 ) {
     for key in FONT_HOLDING_KEYS {
         match (key, dict.get(key)) {
-            (_, Some(Object::Reference(holder))) => {
-                indirect_holders.insert((*holder, key));
+            (_, Some(value @ Object::Reference(_))) => {
+                indirect_holders.extend(crate::named(document, value).map(|holder| (holder, key)));
             }
             ("Font", Some(Object::Dictionary(map))) => {
                 for (_, element) in map.iter() {
@@ -869,7 +871,9 @@ fn positioned_font(
 ) {
     match element {
         Object::Reference(font) => {
-            population.by_position.insert(font.number);
+            population
+                .by_position
+                .insert(document.place_of(*font).0.number);
         }
         Object::Dictionary(font) if !is_a_font(document, font) => {
             population.direct.push((object, font.clone()));
@@ -1948,7 +1952,10 @@ fn embedded_cmaps(exam: &Examination<'_>) -> BTreeMap<ObjectId, Arc<Stream>> {
     }
     for_each_font(exam, |_, font| {
         if subtype(document, font).as_deref() == Some("Type0") {
-            wanted.extend(font.get("Encoding").and_then(Object::as_reference));
+            wanted.extend(
+                font.get("Encoding")
+                    .and_then(|value| crate::named(document, value)),
+            );
         }
     });
     let mut cmaps = BTreeMap::new();
@@ -1959,7 +1966,12 @@ fn embedded_cmaps(exam: &Examination<'_>) -> BTreeMap<ObjectId, Arc<Stream>> {
         let Object::Stream(stream) = document.get(id) else {
             continue;
         };
-        wanted.extend(stream.dict.get("UseCMap").and_then(Object::as_reference));
+        wanted.extend(
+            stream
+                .dict
+                .get("UseCMap")
+                .and_then(|value| crate::named(document, value)),
+        );
         cmaps.insert(id, stream);
     }
     cmaps
@@ -2046,7 +2058,10 @@ fn encoding_cmap_maps_codes_to_cids(exam: &Examination<'_>, findings: &mut Findi
         if subtype(document, font).as_deref() != Some("Type0") {
             return;
         }
-        let Some(at) = font.get("Encoding").and_then(Object::as_reference) else {
+        let Some(at) = font
+            .get("Encoding")
+            .and_then(|value| crate::named(document, value))
+        else {
             return;
         };
         if !read.insert(at) {
@@ -2108,7 +2123,11 @@ fn font_programs_embedded(exam: &Examination<'_>, findings: &mut Findings) {
             };
             PROGRAM_KEYS
                 .into_iter()
-                .filter_map(|key| descriptor.get(key).and_then(Object::as_reference))
+                .filter_map(|key| {
+                    descriptor
+                        .get(key)
+                        .and_then(|value| crate::named(document, value))
+                })
                 .collect()
         }),
         findings,
@@ -2206,8 +2225,11 @@ fn font_maps_read_as_written(exam: &Examination<'_>, findings: &mut Findings) {
         }
         let Some(at) = font
             .get("Encoding")
-            .and_then(Object::as_reference)
-            .or_else(|| font.get("FontDescriptor").and_then(Object::as_reference))
+            .and_then(|value| crate::named(document, value))
+            .or_else(|| {
+                font.get("FontDescriptor")
+                    .and_then(|value| crate::named(document, value))
+            })
         else {
             return;
         };
@@ -2221,7 +2243,7 @@ fn font_maps_read_as_written(exam: &Examination<'_>, findings: &mut Findings) {
     });
     let answered_elsewhere: BTreeSet<ObjectId> = truetype.difference(&other).copied().collect();
     exam.read_whole();
-    for repair in document.repairs() {
+    for repair in crate::repairs::placed_at_the_value(document) {
         if repair.class.name == pdf_font::repair::ENCODING_NAME_STANDARD.name
             && matches!(repair.at, pdf_syntax::Site::Object(id) if answered_elsewhere.contains(&id))
         {
@@ -2246,11 +2268,15 @@ pub fn program_read_repaired(
     document: &Document,
     descriptor: &Dictionary,
 ) -> Option<(&'static str, Vec<&'static str>)> {
-    let (key, at) = PROGRAM_KEYS
-        .into_iter()
-        .find_map(|key| Some((key, descriptor.get(key).and_then(Object::as_reference)?)))?;
-    let classes: Vec<&'static str> = document
-        .repairs()
+    let (key, at) = PROGRAM_KEYS.into_iter().find_map(|key| {
+        Some((
+            key,
+            descriptor
+                .get(key)
+                .and_then(|value| crate::named(document, value))?,
+        ))
+    })?;
+    let classes: Vec<&'static str> = crate::repairs::placed_at_the_value(document)
         .into_iter()
         .filter(|repair| {
             matches!(repair.at, pdf_syntax::Site::Object(id) | pdf_syntax::Site::Within(id, _) if id == at)
@@ -2531,29 +2557,32 @@ pub(crate) fn programs_not_judged(exam: &Examination<'_>, findings: &mut Finding
             _ => continue,
         };
         for key in ["FontFile", "FontFile2", "FontFile3"] {
-            if let Some(Object::Reference(at)) = dict.get(key) {
+            if let Some(at) = dict
+                .get(key)
+                .and_then(|value| crate::named(exam.document, value))
+            {
                 // A bare CFF's layout and its charstrings are judged by their own row (ADR 7173,
                 // ADR 7317); only a program whose charstrings that row could not run whole is
                 // left unjudged, and the place says why rather than naming the whole program.
-                let what = if key == "FontFile3" && filed_as_bare_compact(exam.document, *at) {
-                    match compact_charstrings_unjudged(exam.document, *at) {
+                let what = if key == "FontFile3" && filed_as_bare_compact(exam.document, at) {
+                    match compact_charstrings_unjudged(exam.document, at) {
                         Some(why) => why,
                         None => continue,
                     }
-                } else if key == "FontFile" && filed_as_type1(exam.document, *at) {
+                } else if key == "FontFile" && filed_as_type1(exam.document, at) {
                     // A Type 1 program's structure and charstrings are judged by their own row
                     // (ADR 7237, ADR 7373); only a program whose charstrings that row could not
                     // run whole is left unjudged here.
-                    match type1_charstrings_unjudged(exam.document, *at) {
+                    match type1_charstrings_unjudged(exam.document, at) {
                         Some(why) => why,
                         None => continue,
                     }
-                } else if let Some(data) = sfnt_data(exam.document, key, *at) {
+                } else if let Some(data) = sfnt_data(exam.document, key, at) {
                     sfnt_unjudged(&data)
                 } else {
                     "a font program, judged against no format specification of its own"
                 };
-                findings.record(Where::object(*at).named(key), what);
+                findings.record(Where::object(at).named(key), what);
             }
         }
     }
@@ -3569,7 +3598,11 @@ fn widths_agree_with_the_program(exam: &Examination<'_>, findings: &mut Findings
         &rendered_font_objects(exam, |holder| {
             ["Widths", "W", "W2", "FontDescriptor"]
                 .into_iter()
-                .filter_map(|key| holder.get(key).and_then(Object::as_reference))
+                .filter_map(|key| {
+                    holder
+                        .get(key)
+                        .and_then(|value| crate::named(document, value))
+                })
                 .collect()
         }),
         findings,

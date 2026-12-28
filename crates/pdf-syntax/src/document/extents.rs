@@ -128,18 +128,20 @@ impl Document {
 /// `/Extends` (ISO 32000-2 §7.5.7, Table 16) names another object stream, and no member is looked
 /// for there.
 pub(super) fn refers_to_nothing_read(dict: &Dictionary) -> bool {
-    fn refers(object: &Object) -> bool {
-        match object {
-            Object::Reference(_) => true,
-            Object::Array(items) => items.iter().any(refers),
-            Object::Dictionary(dict) => dict.iter().any(|(_, value)| refers(value)),
-            Object::Stream(stream) => stream.dict.iter().any(|(_, value)| refers(value)),
-            _ => false,
-        }
-    }
     !dict
         .iter()
         .any(|(key, value)| key.as_bytes() != b"Extends" && refers(value))
+}
+
+/// Whether `object` refers to another, wherever in it the reference stands.
+pub(super) fn refers(object: &Object) -> bool {
+    match object {
+        Object::Reference(_) => true,
+        Object::Array(items) => items.iter().any(refers),
+        Object::Dictionary(dict) => dict.iter().any(|(_, value)| refers(value)),
+        Object::Stream(stream) => stream.dict.iter().any(|(_, value)| refers(value)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
+use super::part::{Part, STREAM_ENTRIES, TRIGGERS};
 use super::reading::{has_one_answer, has_read_too_much};
-use super::{all_named, is_annotation, name, steps};
+use super::{WIDGET_ENTRIES, all_named, is_annotation, name, named_in, steps};
 
 /// The bytes of stream data one reader of the walk may hold before the next takes over.
 ///
@@ -68,6 +69,12 @@ pub(super) struct Ways {
     /// As the page an annotation or a structure element says it is on, where the revision defines
     /// no such object ([`names_its_page`]).
     pub(super) no_page: bool,
+    /// The [`Part`] of an annotation it is named as, or of another part of one: the first heard.
+    part: Option<Part>,
+    /// As anything but that one part.
+    besides: bool,
+    /// As an action or a part of one.
+    pub(super) acts: bool,
 }
 
 impl Ways {
@@ -86,7 +93,8 @@ impl Ways {
         !self.store && !self.listed && !self.otherwise && !self.value && !self.serves_the_document()
     }
 
-    /// Whether nothing but the document security store reaches the object.
+    /// Whether nothing but the document security store, if that, reaches the object: what an update
+    /// adds to a store has no way here at all. [`Self::was_the_stores`] asks that the store does.
     pub(super) fn only_the_store(&self) -> bool {
         !self.drawn
             && !self.properties
@@ -95,6 +103,14 @@ impl Ways {
             && !self.appearance
             && !self.listed
             && !self.value
+    }
+
+    /// Whether the revision had the object in its document security store and nowhere else.
+    ///
+    /// An entry that says which page something is on names an object too ([`Self::no_page`]). It is no
+    /// other use of an object the store holds, and it does not put one there.
+    pub(super) fn was_the_stores(&self) -> bool {
+        self.store && !self.no_page && self.only_the_store()
     }
 
     /// Whether every entry that reaches the object is one that reaches an annotation or a field:
@@ -123,6 +139,11 @@ impl Ways {
     /// Whether nothing but a field's `/V` reaches the object.
     pub(super) fn only_a_value(&self) -> bool {
         !self.store && !self.listed && !self.otherwise && !self.for_another_use()
+    }
+
+    /// The part of an annotation that every entry reaching the object has it be.
+    pub(super) fn only_as_a_part(&self) -> Option<Part> {
+        self.part.filter(|_| !self.besides)
     }
 
     /// Whether the revision names the object for anything but the place of an annotation or a
@@ -160,8 +181,12 @@ pub(super) struct Reached {
     pub(super) ways: BTreeMap<u32, Ways>,
     /// Every object the revision's trailer leads to.
     entered: BTreeSet<u32>,
+    /// Those of them that its document security store leads to.
+    of_the_store: BTreeSet<u32>,
     /// What its annotations show.
     appearances: Appearances,
+    /// The objects that name each watched object as a field's value or as a [`Part`].
+    named_by: BTreeMap<u32, BTreeSet<u32>>,
     /// The objects standing in a place for an annotation or a field that state a field's `/FT` or
     /// the `/Parent` a widget has.
     pub(super) of_the_form: BTreeSet<u32>,
@@ -174,6 +199,12 @@ pub(super) struct Reached {
 }
 
 impl Reached {
+    /// The objects of the signed revision that name object `number` as a field's value or as a part
+    /// of an annotation.
+    pub(super) fn named_by(&self, number: u32) -> impl Iterator<Item = u32> + '_ {
+        self.named_by.get(&number).into_iter().flatten().copied()
+    }
+
     /// The objects that the `/AP` of an object not among `owners` leads to.
     pub(super) fn shown_by_others(&self, owners: &BTreeSet<u32>) -> BTreeSet<u32> {
         let mut entered: BTreeSet<Shown> = self
@@ -214,6 +245,9 @@ enum Through {
     Form,
     /// An entry that names an annotation or a field and is no place for one, and what stands there.
     Beside,
+    /// An entry of an annotation, or of a part of one, that holds this part; and whether an action
+    /// is it or holds it.
+    As(Part, bool),
     /// Everything else.
     Elsewhere,
 }
@@ -293,9 +327,7 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> O
         Some(&Object::Reference(id)) => id,
         _ => ObjectId::new(0, 0),
     };
-    if let Some(ways) = walk.ways_of(root) {
-        ways.drawn = true;
-    }
+    walk.heard(root, |ways| ways.drawn = true);
     for (key, value) in signed.trailer().iter() {
         match key.as_bytes() {
             b"Root" => {}
@@ -363,6 +395,12 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> O
     walk.found.is_doubtful |= reader.as_ref().is_ok_and(|reader| !has_one_answer(reader));
     walk.found.entered = walk.entered.iter().map(|&(number, _)| number).collect();
     walk.found.entered.insert(root.number);
+    walk.found.of_the_store = walk
+        .entered
+        .iter()
+        .filter(|(_, through)| *through == Through::Store)
+        .map(|&(number, _)| number)
+        .collect();
     Some(walk.found)
 }
 
@@ -378,6 +416,11 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> O
 /// it so: such an object was the document's, and its change is judged as one. An object the update
 /// left alone is entered only where the signed revision did not reach it, so the walk costs what
 /// was changed. `None` where those lie inside one another and `current` [`has_read_too_much`].
+///
+/// What the signed revision had in its document security store alone is the exception: a store is
+/// written again with more in it, and may be left for another, and what no reader is led to any more
+/// is no longer the document's (ADR 10471). So where such an object changed, the store is entered
+/// from the catalog as it now stands, whatever of it the update left alone.
 pub(super) fn still_reached(
     current: &Document,
     reached: &Reached,
@@ -385,10 +428,20 @@ pub(super) fn still_reached(
     besides: impl Iterator<Item = u32>,
 ) -> Option<BTreeSet<u32>> {
     let since = current.bytes_parsed();
+    let is_the_stores = |number: &u32| reached.ways.get(number).is_some_and(Ways::was_the_stores);
     let mut found: BTreeSet<u32> = reached.ways.keys().copied().collect();
+    let all = found.len();
+    found.retain(|number| !is_the_stores(number));
+    let asks_the_store = found.len() < all;
     let mut entered = BTreeSet::new();
+    let besides = besides.filter(|number| !is_the_stores(number));
     let mut waiting: Vec<u32> = found.iter().copied().chain(besides).collect();
     let mut named = Vec::new();
+    if asks_the_store
+        && let Some(store) = current.catalog().ok().and_then(|it| it.get("DSS").cloned())
+    {
+        all_named(&store, &mut named);
+    }
     for (_, value) in current.trailer().iter() {
         all_named(value, &mut named);
     }
@@ -398,7 +451,9 @@ pub(super) fn still_reached(
             let is_new = if changed(number) {
                 found.insert(number)
             } else {
-                !reached.entered.contains(&number) && entered.insert(number)
+                let was_entered = reached.entered.contains(&number)
+                    && !(asks_the_store && reached.of_the_store.contains(&number));
+                !was_entered && entered.insert(number)
             };
             if is_new {
                 waiting.push(number);
@@ -418,6 +473,25 @@ pub(super) fn still_reached(
 /// the `/Parent` a widget names its field in (Tables 191 and 226).
 fn is_of_a_form(dict: &Dictionary) -> bool {
     ["FT", "Parent"].iter().any(|key| dict.get(key).is_some())
+}
+
+/// What the entry `key` of `dict`, reached `through`, holds a part as, where it is an annotation or
+/// a part of one and the entry has one.
+fn part_at(dict: &Dictionary, through: Through, key: &[u8]) -> Option<Through> {
+    let (part, acts) = match through {
+        Through::Listed | Through::Beside if is_annotation(dict) => {
+            let is_a_fields = is_of_a_form(dict);
+            // Of a widget that is its field's too, only what is no entry of the field.
+            let part = Part::of_an_annotation(key)
+                .filter(|_| !is_a_fields || named_in(&WIDGET_ENTRIES, key))?;
+            (part, false)
+        }
+        Through::As(Part::Triggers, _) if !named_in(&TRIGGERS, key) => return None,
+        Through::As(part, acts) => (part.holds(key)?, acts),
+        _ => return None,
+    };
+    let acts = acts || matches!(part, Part::Action | Part::Triggers);
+    Some(Through::As(part, acts))
 }
 
 /// What the walk has found and has still to enter.
@@ -442,6 +516,15 @@ impl Walk<'_> {
             .then(|| self.found.ways.entry(id.number).or_default())
     }
 
+    /// Marks how the object `id` names is reached, where it is wanted and as anything but a part of
+    /// an annotation.
+    fn heard(&mut self, id: ObjectId, mark: impl FnOnce(&mut Ways)) {
+        if let Some(ways) = self.ways_of(id) {
+            ways.besides = true;
+            mark(ways);
+        }
+    }
+
     /// Whether `value`, the page an object says it is on, names an object only an update defines.
     /// It is recorded, since the object may turn out to be a page.
     fn names_nothing(&mut self, value: &Object) -> bool {
@@ -451,9 +534,7 @@ impl Walk<'_> {
         if !matches!(self.watched.get(&id.number), Some(Some(_))) {
             return false;
         }
-        if let Some(ways) = self.ways_of(*id) {
-            ways.no_page = true;
-        }
+        self.heard(*id, |ways| ways.no_page = true);
         true
     }
 
@@ -470,9 +551,7 @@ impl Walk<'_> {
         let Object::Reference(id) = value else {
             return self.object(document, value, Through::Elsewhere, holder);
         };
-        if let Some(ways) = self.ways_of(*id) {
-            ways.properties = true;
-        }
+        self.heard(*id, |ways| ways.properties = true);
         self.enter(id.number, Through::Elsewhere);
     }
 
@@ -480,8 +559,10 @@ impl Walk<'_> {
     fn object(&mut self, document: &Document, object: &Object, through: Through, holder: u32) {
         match object {
             Object::Reference(id) => {
-                if let Some(ways) = self.ways_of(*id) {
-                    match through {
+                if let Through::As(part, acts) = through {
+                    self.part(*id, part, acts, holder);
+                } else {
+                    self.heard(*id, |ways| match through {
                         Through::PageTree => {
                             ways.drawn = true;
                             ways.in_the_tree = true;
@@ -493,12 +574,12 @@ impl Walk<'_> {
                         Through::Store => ways.store = true,
                         Through::Listed => ways.listed = true,
                         Through::Beside => ways.elsewhere = true,
-                        Through::Shown | Through::Form | Through::Elsewhere => {
+                        Through::Shown | Through::Form | Through::Elsewhere | Through::As(..) => {
                             ways.elsewhere = true;
                             ways.otherwise = true;
                             ways.drawn_with |= through == Through::Shown;
                         }
-                    }
+                    });
                 }
                 self.enter(id.number, through);
             }
@@ -507,8 +588,26 @@ impl Walk<'_> {
                     self.object(document, item, through, holder);
                 }
             }
+            // An embedded file is a stream, so a dictionary there is one of several files, by the
+            // keys that name them (Table 43's `/EF`).
+            Object::Dictionary(files) if matches!(through, Through::As(Part::FileData, _)) => {
+                for (_, file) in files.iter() {
+                    self.object(document, file, through, holder);
+                }
+            }
             Object::Dictionary(dict) => self.dictionary(document, dict, through, holder),
             Object::Stream(stream) => {
+                if let Through::As(_, acts) = through {
+                    for (key, value) in stream.dict.iter() {
+                        let next = if named_in(&STREAM_ENTRIES, key.as_bytes()) {
+                            Through::As(Part::Plain, acts)
+                        } else {
+                            Through::Shown
+                        };
+                        self.object(document, value, next, holder);
+                    }
+                    return;
+                }
                 let through = match through {
                     Through::Elsewhere | Through::Form | Through::Beside | Through::Listed => {
                         Through::Shown
@@ -519,6 +618,27 @@ impl Walk<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Marks that `holder` names the object `id` as `part`, within an action or not.
+    fn part(&mut self, id: ObjectId, part: Part, acts: bool, holder: u32) {
+        let Some(ways) = self.ways_of(id) else {
+            return;
+        };
+        ways.elsewhere = true;
+        ways.otherwise = true;
+        ways.acts |= acts;
+        ways.besides |= *ways.part.get_or_insert(part) != part;
+        self.is_named_by(id.number, holder);
+    }
+
+    /// Records that `holder` names `number`, a changed object.
+    fn is_named_by(&mut self, number: u32, holder: u32) {
+        self.found
+            .named_by
+            .entry(number)
+            .or_default()
+            .insert(holder);
     }
 
     /// [`Self::object`] for a dictionary, whose keys say what each entry is reached as.
@@ -538,6 +658,12 @@ impl Walk<'_> {
         }
         for (key, value) in dict.iter() {
             let key = key.as_bytes();
+            let part = part_at(dict, through, key);
+            // What a part holds beside its own parts is reached as anything else is.
+            let through = match through {
+                Through::As(..) => Through::Elsewhere,
+                through => through,
+            };
             if matches!(
                 through,
                 Through::Elsewhere | Through::Form | Through::Beside | Through::Listed
@@ -561,10 +687,8 @@ impl Walk<'_> {
                     Through::Elsewhere | Through::Form | Through::Beside | Through::Listed,
                     b"Stm",
                 ) => {
-                    if let Object::Reference(id) = value
-                        && let Some(ways) = self.ways_of(*id)
-                    {
-                        ways.otherwise = true;
+                    if let Object::Reference(id) = value {
+                        self.heard(*id, |ways| ways.otherwise = true);
                     }
                     continue;
                 }
@@ -593,14 +717,21 @@ impl Walk<'_> {
                 }
                 (through, _) => through,
             };
+            let next = match (next, part) {
+                (Through::Elsewhere, Some(part)) => part,
+                (next, _) => next,
+            };
             if let Object::Reference(id) = value
-                && let Some(ways) = self.ways_of(*id)
+                && self.watched.contains_key(&id.number)
             {
                 match (through, key) {
-                    (Through::PageTree, b"Annots") => ways.annots = true,
-                    (Through::Form | Through::Beside, b"Fields") => ways.fields = true,
+                    (Through::PageTree, b"Annots") => self.heard(*id, |ways| ways.annots = true),
+                    (Through::Form | Through::Beside, b"Fields") => {
+                        self.heard(*id, |ways| ways.fields = true);
+                    }
                     (Through::Listed | Through::Beside, b"V") => {
-                        ways.value = true;
+                        self.heard(*id, |ways| ways.value = true);
+                        self.is_named_by(id.number, holder);
                         self.enter(id.number, Through::Elsewhere);
                         continue;
                     }
@@ -630,9 +761,7 @@ impl Walk<'_> {
                 steps::step();
                 let mut within = within;
                 if let Object::Reference(id) = entry {
-                    if let Some(ways) = self.ways_of(id) {
-                        ways.appearance = true;
-                    }
+                    self.heard(id, |ways| ways.appearance = true);
                     let shown = (id.number, depth);
                     let appearances = &mut self.found.appearances;
                     let is_new = !appearances.shown_by.contains_key(&shown);

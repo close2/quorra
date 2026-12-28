@@ -114,6 +114,7 @@ fn an_answer_is_judged_by_what_was_true_when_it_was_asked() -> Result<(), Box<dy
         .for_each(drop);
     assert_eq!(said(viewer.prepared(under_the_old)), Vec::<String>::new());
     assert!(viewer.report_waits(), "the person still waits");
+    assert!(viewer.checks_signatures(), "and was told for what");
     let under_the_new = made_beside(&viewer)?;
     viewer.handle(Command::Undo).for_each(drop);
     assert!(says(&said(viewer.prepared(under_the_new)), VERIFIED));
@@ -285,6 +286,7 @@ fn an_unsigned_files_report_reads_no_more_of_a_longer_file() -> Result<(), Box<d
         asked.is_empty(),
         "nothing says that it was signed: {asked:?}"
     );
+    assert!(viewer.report_waits() && !viewer.checks_signatures());
     let landed = said(viewer.prepared(made_beside(&viewer)?));
     assert!(says(&landed, "took that signature out"), "{landed:?}");
     // Judged anew, it is not looked through again.

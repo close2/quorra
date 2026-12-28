@@ -122,7 +122,7 @@ enum Machine {
 fn names_a_family(name: &[u8]) -> bool {
     matches!(
         name,
-        b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK" | b"Pattern" | b"G" | b"RGB" | b"CMYK"
+        b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK" | b"Pattern"
     )
 }
 

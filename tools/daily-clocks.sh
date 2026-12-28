@@ -65,6 +65,8 @@
 # directory of `user-<uid>.slice` cpusets, `DAILY_CLOCKS_ALLOWED` the processors this process may run
 # on, and `DAILY_CLOCKS_STAT` a directory whose `before` and `after` are two readings of `/proc/stat`.
 # `DAILY_CLOCKS_SETTLE` is the least a run waits before a walk, in seconds, in place of 300.
+# `DAILY_CLOCKS_CLOCK` names a program the drain asks the time of (`now`, answered in seconds) and
+# waits through (`wait <s>`), in place of `date` and `sleep` (ADR 10416).
 
 set -euo pipefail
 task_budget=$("$(dirname "${BASH_SOURCE[0]}")/bounded.sh" --task-budget)
@@ -243,16 +245,20 @@ walk_prefix() {
 # The setting that asks a walk for its clocks, from its variable's name; nothing for `-`.
 asking() { [ "$1" = - ] || printf '%s=1 ' "$1"; }
 
+# The time in seconds, and a wait of `$1` of them: the machine's, or a planted clock's.
+now() { if [ -n "${DAILY_CLOCKS_CLOCK:-}" ]; then "$DAILY_CLOCKS_CLOCK" now; else date +%s; fi; }
+wait_for() { if [ -n "${DAILY_CLOCKS_CLOCK:-}" ]; then "$DAILY_CLOCKS_CLOCK" wait "$1"; else sleep "$1"; fi; }
+
 # `quiet`, re-read every thirty seconds for up to `$1` seconds.
 drained_within() {
-    local deadline=$(( $(date +%s) + $1 )) left
+    local deadline=$(( $(now) + $1 )) left
     until quiet; do
-        left=$(( deadline - $(date +%s) ))
+        left=$(( deadline - $(now) ))
         if [ "$left" -le 0 ]; then
             say "the machine was not drained in time"
             return 75
         fi
-        sleep "$(( left < 30 ? left : 30 ))"
+        wait_for "$(( left < 30 ? left : 30 ))"
     done
 }
 

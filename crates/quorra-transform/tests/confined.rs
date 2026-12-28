@@ -309,3 +309,18 @@ fn a_merge_past_the_descriptor_ceiling_reads_every_input() {
     );
     assert_eq!(confined, run(&arguments, Some("--in-process")));
 }
+
+/// Review 3208's B10: a name in a sentence reaches the terminal through one escape whichever
+/// process reads the document, so the two routes print it alike and neither writes a control.
+#[test]
+fn a_name_with_an_escape_sequence_is_printed_alike_by_both_routes() {
+    let arguments = ["optimize", "no\u{1b}[31mfile\u{202e}.pdf", "-o", "out.pdf"];
+    for route in [None, Some("--in-process")] {
+        let said = run(&arguments, route).stderr;
+        assert!(said.contains("no\\u{1b}[31mfile\\u{202e}.pdf"), "{said:?}");
+        assert!(
+            !said.contains(['\u{1b}', '\u{202e}']),
+            "{route:?} wrote a control: {said:?}"
+        );
+    }
+}

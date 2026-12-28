@@ -1105,7 +1105,7 @@ fn stream_filters_are_standard(exam: &Examination<'_>, findings: &mut Findings) 
     // still the file's, written in its bytes, and this row reads it there as section 6.1.7.1's
     // rows read the stream keywords (`doc/adr/6871`).
     exam.read_whole();
-    for repair in document.repairs() {
+    for repair in crate::repairs::placed_at_the_value(document) {
         let Site::Object(id) = repair.at else {
             continue;
         };
@@ -2118,7 +2118,7 @@ fn inherited_rectangle(document: &Document, page: &Dictionary, key: &str) -> Opt
             return rectangle(document, &stated);
         }
         let parent = node.get("Parent")?;
-        if let Some(id) = parent.as_reference()
+        if let Some(id) = crate::named(document, parent)
             && !seen.insert(id)
         {
             return None;
@@ -2731,7 +2731,7 @@ pub(crate) fn hexadecimal_spans(exam: &Examination<'_>) -> Vec<HexadecimalSpan> 
             _ => vec![listed].into(),
         };
         for item in items.iter() {
-            if let Some(id) = item.as_reference()
+            if let Some(id) = crate::named(document, item)
                 && !seen.insert(id)
             {
                 continue;
@@ -2743,11 +2743,11 @@ pub(crate) fn hexadecimal_spans(exam: &Examination<'_>) -> Vec<HexadecimalSpan> 
             record_content_span(
                 document,
                 || {
-                    (item.as_reference().and_then(&mut held))
+                    (crate::named(document, item).and_then(&mut held))
                         .or_else(|| document.decoded_stream_data(stream))
                 },
                 || Dictionary::clone(&page.resources),
-                item.as_reference().and_then(|id| surveyed.get(&id)),
+                crate::named(document, item).and_then(|id| surveyed.get(&id)),
                 Where::page(index),
                 &mut out,
             );
@@ -2825,13 +2825,16 @@ fn object_stream_spans(
 /// Read from the population already fetched rather than by resolving anything, for the reason
 /// [`states_object_stream`] gives.
 pub(crate) fn syntax_stream_ids(exam: &Examination<'_>) -> std::collections::BTreeSet<ObjectId> {
+    let document = exam.document;
     let mut ids = std::collections::BTreeSet::new();
     for page in exam.pages() {
         match page.dict.get("Contents") {
-            Some(Object::Reference(id)) => {
-                ids.insert(*id);
-            }
-            Some(Object::Array(items)) => ids.extend(items.iter().filter_map(Object::as_reference)),
+            Some(value @ Object::Reference(_)) => ids.extend(crate::named(document, value)),
+            Some(Object::Array(items)) => ids.extend(
+                items
+                    .iter()
+                    .filter_map(|value| crate::named(document, value)),
+            ),
             _ => {}
         }
     }
@@ -2840,7 +2843,11 @@ pub(crate) fn syntax_stream_ids(exam: &Examination<'_>) -> std::collections::BTr
         if let Object::Array(items) = object
             && ids.contains(id)
         {
-            ids.extend(items.iter().filter_map(Object::as_reference));
+            ids.extend(
+                items
+                    .iter()
+                    .filter_map(|value| crate::named(document, value)),
+            );
         }
     }
     ids.extend(
@@ -3038,7 +3045,7 @@ fn past_the_tree_bounds(document: &Document, entry: &Object, depth: usize, visit
     let count = |figure| u64::try_from(figure).unwrap_or(u64::MAX);
     document.record_cut(pdf_syntax::Cut {
         bound,
-        at: entry.as_reference().map_or(Site::WholeFile, Site::Object),
+        at: crate::named(document, entry).map_or(Site::WholeFile, Site::Object),
         spent: count(spent),
         limit: count(limit),
     });
@@ -3069,10 +3076,11 @@ fn each_page_tree_node(document: &Document, visit: &mut dyn FnMut(Where, &Dictio
         }
         let (place, value) = match &entry {
             Object::Reference(id) => {
-                if !seen.insert(*id) {
+                let (id, value) = document.place_of(*id);
+                if !seen.insert(id) {
                     continue;
                 }
-                (Where::object(*id), document.get(*id))
+                (Where::object(id), value)
             }
             Object::Dictionary(_) => (
                 Where::file().named("a page tree node written inside its parent's Kids"),
@@ -3134,9 +3142,9 @@ fn page_tree_root_states_no_parent(exam: &Examination<'_>, findings: &mut Findin
     let Some(root) = catalog.get("Pages") else {
         return;
     };
-    let place = match root {
-        Object::Reference(id) => Where::object(*id),
-        _ => Where::file().named("the page tree's root, written inside the catalog"),
+    let place = match crate::named(document, root) {
+        Some(id) => Where::object(id),
+        None => Where::file().named("the page tree's root, written inside the catalog"),
     };
     let resolved = document.resolve(root);
     let Some(node) = resolved.as_dict() else {
@@ -3213,10 +3221,10 @@ fn page_object_states_type_page(exam: &Examination<'_>, findings: &mut Findings)
             if declared == Some(b"Page") {
                 continue;
             }
-            let place = match kid {
-                Object::Reference(id) if named.insert(*id) => Where::object(*id),
-                Object::Reference(_) => continue,
-                _ => Where::file().named("a page object written inside its parent's Kids"),
+            let place = match crate::named(document, kid) {
+                Some(id) if named.insert(id) => Where::object(id),
+                Some(_) => continue,
+                None => Where::file().named("a page object written inside its parent's Kids"),
             };
             findings.record(
                 place,
@@ -3299,7 +3307,10 @@ impl LeafWalk<'_, '_> {
             return None;
         }
         let (id, value) = match entry {
-            Object::Reference(id) => (Some(*id), self.document.get(*id)),
+            Object::Reference(id) => {
+                let (id, value) = self.document.place_of(*id);
+                (Some(id), value)
+            }
             Object::Dictionary(_) => (None, entry.clone()),
             _ => return Some(0),
         };
@@ -3323,9 +3334,7 @@ impl LeafWalk<'_, '_> {
         self.path.extend(id);
         let mut count = Some(0_usize);
         for kid in &kids {
-            if let Object::Reference(kid) = kid
-                && self.path.contains(kid)
-            {
+            if crate::named(self.document, kid).is_some_and(|kid| self.path.contains(&kid)) {
                 continue;
             }
             let beneath = self.leaves(kid, depth.saturating_add(1));
@@ -3368,14 +3377,11 @@ fn page_tree_holds_a_page_it_counts(exam: &Examination<'_>, findings: &mut Findi
     let Some(none_held) = crate::NoPageHeld::given(document, !exam.pages().is_empty()) else {
         return;
     };
-    let place = match document
+    let place = document
         .catalog()
         .ok()
-        .and_then(|catalog| catalog.get("Pages").cloned())
-    {
-        Some(Object::Reference(id)) => Where::object(id),
-        _ => Where::file(),
-    };
+        .and_then(|catalog| crate::named(document, catalog.get("Pages")?))
+        .map_or_else(Where::file, Where::object);
     findings.record(place, none_held.to_string());
 }
 
