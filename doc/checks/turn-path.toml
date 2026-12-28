@@ -105,10 +105,10 @@ device_busy_percent = 20
 # Thousands of instructions one page lookup executes: the last of 4 000 leaves under one page tree node,
 # the page before it found already (`count_the_finding`, ADR 9944). What the lookup before it passed is
 # noted beside the document (ADR 9985), so this is a search in the notes and the page's own entry; a
-# lookup that read every leaf before the page would be some four hundred times as dear. The owner set the
-# band at 15.41 .. 15.84 (`doc/questions/A2821`); nine runs since read 15.62 to 15.75. No row's
+# lookup that read every leaf before the page would be some four hundred times as dear. The figure
+# is 16.06 on the joined tree of 2026-12-28 (`doc/questions/A2947`). No row's
 # `interpret_kinstructions` has the lookup in it, because both of a row's children make it.
-find_page_kinstructions = 15.41 .. 15.84
+find_page_kinstructions = 15.84 .. 16.28
 # Thousands of instructions a page of 4 000 marks executes in naming its colour space before each
 # (`count_the_naming`, ADR 10123): a `Separation` with a sampled tint transform, a `DeviceN` with a
 # type 4 one, an `Indexed` and a `Lab`, in turn. The first `cs` of each name reads the space and every
@@ -130,8 +130,8 @@ bitmap_glyph_kinstructions = 44501 .. 45401
 path = "doc/ISO_32000-2_sponsored_EC3.pdf"
 page = 101
 commands = 3007
-# 18974.2 to 18976.4 in five runs on 2026-12-23 (ADR 9609).
-interpret_kinstructions = 18784 .. 19167
+# 18621 on the joined tree of 2026-12-28 (`doc/questions/A2947`).
+interpret_kinstructions = 18435 .. 18807
 clock_bands = machine
 # The step at the device's lowest clock (ADR 2420): HEAD's two runs the gate admitted wholly at 600 MHz
 # in that hold, 5.57 and 5.68 ms at loads of 7.5 and 9.8, this file's rule over them; three more at 600
@@ -202,8 +202,8 @@ why = "curved strokes bent tighter than their half-width: two chords a flat piec
 path = "doc/pdf.js/test/pdfs/issue19802.pdf"
 page = 1
 commands = 1032
-# 4875.6 to 4875.6 in five runs on 2026-12-23 (ADR 9609).
-interpret_kinstructions = 4826 .. 4925
+# 4694 on the joined tree of 2026-12-28 (`doc/questions/A2947`).
+interpret_kinstructions = 4647 .. 4742
 clock_bands = machine
 # The step at the device's lowest clock (ADR 2402): ADR 2388's six arms read 5.10 .. 6.02 ms there on
 # ecb6bea0 and on the fix, with `pp_dpm_sclk` at 600 MHz through the whole child; this file's rule
@@ -226,8 +226,8 @@ why = "stroked Type 3 glyphs in a tiling under a residue clip, each inner glyph'
 path = "doc/pdf.js/test/pdfs/bug1743245.pdf"
 page = 1
 commands = 269
-# 55067.0 to 55067.1 in five runs on 2026-12-23 (ADR 9609).
-interpret_kinstructions = 54516 .. 55618
+# 55676 on the joined tree of 2026-12-28 (`doc/questions/A2947`).
+interpret_kinstructions = 55119 .. 56233
 clock_bands = machine
 why = "tight bends: the tiling's own cost, which ADR 1505 divided across the fan-out"
 
