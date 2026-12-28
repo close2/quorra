@@ -42,11 +42,11 @@ No editor keeps to one way: each has a search box beside it, which is an admissi
 |---|---|---|
 | file | Ctrl+O, S, P, W; Ctrl+Shift+S save as | SumatraPDF: Ctrl+S is Save As |
 | editing | Ctrl+Z, C, X, V, A, F | redo: Ctrl+Y or Ctrl+Shift+Z; the careful ones take both |
-| view | Ctrl++, Ctrl+−; **Ctrl+0, 1, 2** for page, actual size, width in all six editors and SumatraPDF | GNOME's rule: Ctrl+0 is normal size |
+| view | Ctrl++, Ctrl+−; **Ctrl+0, 1, 2** for page, actual size, width in Foxit, PDF-XChange, PDFelement, Power PDF and SumatraPDF | GNOME's rule: Ctrl+0 is normal size; Acrobat's and Nitro's pages list none |
 | go to page | none: Ctrl+Shift+N, Ctrl+G, Ctrl+L, no key | Ctrl+G is *find next* in GNOME, macOS and Acrobat |
 | back, forward | Alt+Left, Alt+Right | |
 | pages of the file | Ctrl+Shift+I insert, D delete, T blank | |
-| properties, settings | Ctrl+D, Ctrl+K in the editors on Windows | Alt+Return on Linux; Ctrl+, and ⌘, by the systems' own rules |
+| properties, settings | Ctrl+D in four, Ctrl+K in five of the editors on Windows | Alt+Return on Linux; Ctrl+, and ⌘, by the systems' own rules |
 | letters alone | off as delivered in Acrobat and Foxit; on in Papers and SumatraPDF | |
 
 ## The same thing under two names, and two things under one
@@ -74,7 +74,7 @@ Not found: complaints about the ribbons of Foxit, Nitro or Power PDF. Apple's an
 
 ## Settings: what is worth having
 
-Counted roughly: Foxit 33 pages, PDF-XChange 34, Power PDF 17, Acrobat over 20 categories, Okular 7, Preview 4, SumatraPDF one dialogue of ten options and a text file, Papers and the browsers none.
+Counted roughly: Foxit 33 pages, PDF-XChange 34, Power PDF 17, Acrobat (its list was not found), Okular 7, Preview 4, SumatraPDF one dialogue of ten options and a text file, Papers and the browsers none.
 The systems' own advice agrees: Apple, "Minimize the number of settings you offer" (<https://developer.apple.com/design/human-interface-guidelines/settings>); Microsoft, four or five in all (<https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings>); KDE, a switch that only turns a feature on or off is a warning sign (<https://develop.kde.org/hig/powerful_when_needed/>).
 
 | worth having | why |
