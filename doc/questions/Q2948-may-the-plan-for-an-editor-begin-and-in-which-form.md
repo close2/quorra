@@ -28,6 +28,7 @@ ten times what the 74 rounds of 26 to 28 December read together. A smaller plan 
 | 10 | **The menu *Document* becomes *File*,** and *Document* then holds combine, split, shrink, archive, check | Yes, now and only once | Later it costs more: people complain most about places that moved |
 | 11 | **One small file of settings read before page one** (window size, page colours)? Principle 2 forbids it today | Yes, if the counted start stays inside its present bands | Otherwise a dark page flashes white |
 | 12 | **The archive converter for many files, from the window's *Do the same to other files…*,** and a look at the changed pages before saving? On 2026-12-23 you kept batch runs and comparisons outside the converter | Yes to both: the converter itself stays one file in, one out | The entry is there for every task; the look writes nothing |
+| 13 | **Which trust lists are on as delivered?** a) none, and the first signed document offers the system's and the EU's (ADR 10910 as written); b) the EU's lists are on, with a copy shipped in the program | **b** | With none on, a good signature is shown as *not confirmed* until somebody agrees to a list |
 
 ## Decided as proposed, unless you say otherwise
 
@@ -43,7 +44,6 @@ ten times what the 74 rounds of 26 to 28 December read together. A smaller plan 
 | **The signature layer** ([design](../products/signature-layer.md)) | on as delivered; quiet when nothing changed; *View > Signature Layer* turns it off |
 | A frame that only looks like a signature | told once, in calm grey, after a round has measured how often it comes up on real files |
 | A signed document that asks for full screen | does not get it by its own wish; a person always can |
-| Which trust lists are on as delivered | none; the first signed document offers the system's and the EU's |
 | Adobe's trust list | left out until somebody asks Adobe |
 | Word files out of a PDF | not made; tables and text first |
 | Flowing text on the screen | built; it writes no page |
