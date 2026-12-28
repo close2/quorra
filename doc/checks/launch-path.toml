@@ -805,7 +805,9 @@ open_kinstructions = 168 .. 173
 # round 2713 on 2026-12-10, 3199.9 before the shared names, 3178.0 on 2026-12-09; this file's rule. The text
 # list's checks inside a show and a CFF's names shared per string are principle 3's, and a
 # shared name's table is indexed by its identifier rather than searched (ADR 5909).
-frame_kinstructions = 3194 .. 3260
+# Moved for the joined tree of 2026-12-28 (`doc/questions/A2947`): 3163 thousand, a font loaded once a
+# page among it; this file's rule.
+frame_kinstructions = 3131 .. 3195
 script_first_run_kinstructions = none
 why = "the population's missing case: large **and** signed. Three megabytes, one page, and a §12.8 signature — so opening it used to read 1304 KiB in 118 calls and execute 47.6 M instructions, against the 99 KiB, 26 calls and 1.80 M that page one actually needs. None of the other four rows is signed, so none of them could see it (round 1027, ADR 1044)"
 
@@ -870,7 +872,9 @@ open_kinstructions = 306 .. 313
 # round 2713 on 2026-12-10, 2888.0 before the shared names, 2870.0 on 2026-12-09; this file's rule. The text
 # list's checks inside a show and a CFF's names shared per string are principle 3's, and a
 # shared name's table is indexed by its identifier rather than searched (ADR 5909).
-frame_kinstructions = 2860 .. 2918
+# Moved for the joined tree of 2026-12-28 (`doc/questions/A2947`): 2845 thousand, a font loaded once a
+# page among it; this file's rule.
+frame_kinstructions = 2817 .. 2874
 # What the open sequence's first run executes in its own object (ADR 3934): the realm constructed
 # with the bridge installed and `0;` run, collected inside that function alone in
 # `pdf-script-worker`'s example `script_first_run`. 1449.3 thousand in five runs of HEAD on
