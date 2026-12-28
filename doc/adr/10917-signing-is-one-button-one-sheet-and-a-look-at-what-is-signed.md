@@ -1,6 +1,6 @@
 # 10917 — Signing is one button, one sheet, and a look at what is signed
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.8.1, §12.8.3.4,
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.8.1, §12.8.3.4,
 §7.5.6.
 
 ## Context
@@ -36,11 +36,9 @@ whether one can sign at all. A signature is made under a page whose scripts chan
 **Systems.** The sheet's place only. **Beneath.** A writer for §12.8.3 in `pdf-signature`; a digest is sent to whoever holds the key, by a trait;
 no key ever enters the confined worker. **Size:** 4 rounds with 10918's file.
 
-**Scope.** CLAUDE.md: what a user does to a document already open is not authoring. A signature fills a field and is appended by §7.5.6. If its
-box shows words, those are marks we set; `doc/scope-ratifications.md` would need a line beside the variable-text fields for *a signature's
-appearance, made of the certificate's name and the time*.
+**Scope.** Ratified on 2026-12-28, `doc/scope-ratifications.md`: *The box of a signature*, and what a person does to a document already open.
 
-**Left to the owner.** Is making signatures wanted at all? It is the largest thing in this group.
+**Answered** (`doc/questions/A2948`). Yes: first with a file or the Windows store, cards later, a cloud only if the owner names a provider (item 7).
 
 **In charge.** This ADR for signing; the place of every signing command is the *Sign* heading, as the menu maps have it. The line of trust sources,
 reports and marks is in the ADRs it names.

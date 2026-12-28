@@ -1,6 +1,6 @@
 # 10969 — Steps that were done once can be done to a folder
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

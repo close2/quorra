@@ -1,6 +1,6 @@
 # 10953 — A doubtful word is shown beside its picture
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §9.3.6. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Clauses: ISO 32000-2 §9.3.6. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

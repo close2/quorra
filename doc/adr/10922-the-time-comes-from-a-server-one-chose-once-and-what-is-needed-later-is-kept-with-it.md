@@ -1,6 +1,6 @@
 # 10922 — The time comes from a server one chose once, and what is needed later is kept with it
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: RFC 3161; ISO 32000-2 §12.8.4, §12.8.5; ETSI
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3460. Clauses: RFC 3161; ISO 32000-2 §12.8.4, §12.8.5; ETSI
 EN 319 142-1.
 
 ## Context
@@ -27,8 +27,8 @@ Ctrl+Shift+R).
 4. **The server does not answer**: nothing is signed yet; *Try again* · *Another server* · *Sign with this computer's clock*. The last one is
    never taken by itself.
 5. **The stamp is checked before it is written**, with our own judge.
-6. ***Add a time stamp*** without signing: §12.8.5's document stamp, for *this existed on that day*. No certificate is needed. Acrobat has it as
-   *Timestamp* among the certificate tools [A-stamp], where nobody without a certificate looks.
+6. ***Add a time stamp*** without signing: §12.8.5's document stamp, for *this existed on that day*. No certificate is needed. It stands in *Sign*
+   beside *Sign…* and says that it needs none, since who looks for it has no certificate.
 7. A company fixes the server by 10911.
 
 **Systems.** None. **Beneath.** RFC 3161's request over the way a submission takes, with its levels; the check exists

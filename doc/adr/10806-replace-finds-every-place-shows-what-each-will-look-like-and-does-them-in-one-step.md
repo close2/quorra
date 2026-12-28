@@ -1,6 +1,6 @@
 # 10806 — Replace finds every place, shows what each will look like, and does them in one step
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §9.10.2, §14.9.4. Stands on 10800, 10801, 10802.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §9.10.2, §14.9.4. Stands on 10800, 10801, 10802.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 10954 — A redaction is marked, looked at and then made, in the window
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §12.5.6.23. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Clauses: ISO 32000-2 §12.5.6.23. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 
@@ -17,7 +17,7 @@ It says too that the width of a removed word stays.
 Yes, and early: the machinery is better than what is sold and nobody can find it.
 
 1. **Edit > Redact…** turns the pointer into a marker. Marked places show a red frame with the text still readable, and black while the pointer is on
-   them, as in PDFelement [W-redact].
+   them: one sees what will go before it goes.
 2. A bar stays as long as marks exist: **3 places marked. Nothing is removed yet.** with Remove and save as…, and Discard the marks. Closing with
    marks asks.
 3. Removing never writes over the original. The new name is proposed.
@@ -31,12 +31,11 @@ Yes, and early: the machinery is better than what is sold and nobody can find it
 removal runs in the confined worker of `quorra-transform`.
 
 **Scope.** None of `CLAUDE.md` needs to change for removal (`doc/questions/A64-is-applying-a-redaction-owed-or-excluded.md`). A fill colour and words
-over the gap are composed marks: `doc/scope-ratifications.md` keeps them on the far side, and a black box there is what people expect. Changing that
-needs its own amendment.
+over the gap are composed marks. `doc/scope-ratifications.md` lets in a plain fill of one colour, drawn after the content is gone; words stay on the far side.
 
 **Size.** Three rounds.
 
-**Left to the owner.** Whether a plain black fill over the gap is allowed. Proposed: yes, of one colour, without words.
+**Answered** (`doc/questions/A2948`). Yes: one colour, no words, after the content is gone.
 
 ## Not chosen
 

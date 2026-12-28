@@ -1,6 +1,6 @@
 # 11106 — A real signature is tied to the window and answers a click
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3464. Clauses: ISO 32000-2 §12.7.5.5, §12.5.5, §12.8.1.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.7.5.5, §12.5.5, §12.8.1.
 
 Takes the place of ADR 10904, points 2 and 3; the rest of 10904 stands.
 

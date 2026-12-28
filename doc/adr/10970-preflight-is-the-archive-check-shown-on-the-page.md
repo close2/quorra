@@ -1,6 +1,6 @@
 # 10970 — Preflight is the archive check, shown on the page
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 19005-1, ISO 19005-2, ISO 19005-4; ISO 15930. Keys in square brackets are rows of
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3461. Clauses: ISO 19005-1, ISO 19005-2, ISO 19005-4; ISO 15930. Keys in square brackets are rows of
 `doc/products/selling-features-sources.md`.
 
 ## Context

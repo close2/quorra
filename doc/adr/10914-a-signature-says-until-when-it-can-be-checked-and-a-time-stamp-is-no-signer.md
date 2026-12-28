@@ -1,6 +1,6 @@
 # 10914 — A signature says until when it can be checked, and a time stamp is no signer
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.4, §12.8.5; ETSI EN 319
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.4, §12.8.5; ETSI EN 319
 142-1; RFC 3161 section 2.3.
 
 ## Context
@@ -32,7 +32,7 @@ as an unnamed signer's refused signature (F3), and one that is not established t
 **Systems.** None. **Beneath.** 9337's levels; the update for §12.8.4 exists as *Save the fetched revocation material*; the stamp needs 10922.
 **Size:** 2 rounds; F3 is a small part.
 
-**Scope.** In scope: material and a stamp mark nothing on a page. **Left to the owner.** F3 ahead of the plan?
+**Scope.** In scope: material and a stamp mark nothing on a page. **Answered** (`doc/questions/A2948`). Yes, in stage 0.
 
 ## Not chosen
 

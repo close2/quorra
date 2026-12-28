@@ -1,7 +1,7 @@
 # The scope of an editor: a proposal, word for word
 
-By round 3463, 2026-12-28. **Status: a proposal.** Neither `CLAUDE.md` nor `doc/scope-ratifications.md` is changed. The owner is asked in
-[Q2948](../questions/Q2948-may-the-plan-for-an-editor-begin-and-in-which-form.md); each part below can be taken or refused by itself.
+By round 3463, 2026-12-28. **Status: taken on 2026-12-28** ([A2948](../questions/A2948-may-the-plan-for-an-editor-begin-and-in-which-form.md)), but for *a paragraph set again*, which is
+asked when its stage is near. **The words in force are those of `CLAUDE.md` and [`scope-ratifications.md`](../scope-ratifications.md)**; this page keeps what was asked.
 
 ## Why the old test does not fit an editor
 

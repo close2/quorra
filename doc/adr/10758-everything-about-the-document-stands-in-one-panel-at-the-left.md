@@ -1,6 +1,6 @@
 # 10758 — Everything about the document stands in one panel at the left
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADR 10750.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10750.
 
 ## Context
 
@@ -17,7 +17,7 @@ links have none.
 
 ## Decision
 
-1. **One panel, left, nine lists in a fixed order**: Contents, Pages, Comments (10832), Signatures (10903), Layers, Files, Read, Things (10810),
+1. **One panel, on the side where reading begins**, because one looks there for what leads into the text, and because a second panel would take the page's width. **Nine lists in a fixed order**: Contents, Pages, Comments (10832), Signatures (10903), Layers, Files, Read, Things (10810),
    About. Links (10818) stands in *Things*, *What I Changed* (10840) in *About*.
 2. **A list that would be empty is dimmed and says why** (*No layers in this document*). It keeps its place.
 3. **One key opens and shuts it** at the list last used. It does not open by itself, unless the document asks (§7.7.2 `/PageMode`) or a certificate
@@ -38,4 +38,4 @@ keys.
 
 ## Not chosen
 
-*Two panels*, as Acrobat had: the page loses. *A choice of side*: a setting for something nobody needs, except where the system offers it by itself.
+*Two panels*: the page loses. *A choice of side*: a setting for something nobody needs, except where the system offers it by itself.

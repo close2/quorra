@@ -1,6 +1,6 @@
 # 10911 — A company sets its root once for all machines, and the person sees that it did
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: RFC 5280 section 6.1.1.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3460. Clauses: RFC 5280 section 6.1.1.
 
 ## Context
 

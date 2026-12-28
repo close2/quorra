@@ -1,6 +1,6 @@
 # 10964 — A page or a part of it is saved as a picture
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §8.9. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3461. Clauses: ISO 32000-2 §8.9. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 
@@ -18,7 +18,7 @@ Yes; it is nearly free.
 1. **Copy as a picture** for a frame drawn with a key held: the drawing is made again at 300 dots an inch rather than taken from the screen.
 2. **Save pages as pictures…**: which pages, dots per inch, PNG or JPEG, with the size in pixels shown beside.
 3. On a picture in the page, the context menu has **Save this picture…**, as the producer stored it where that is a format others can open, and says
-   so where it has to be converted.
+   so where it has to be converted. ***Save All Pictures…*** does the same for the whole document, as `images` does by command, and lists what it could not write.
 
 **By system.** The clipboard takes a picture on each system in its own way; the hosts copy text only today (`crates/viewer-host/src/copying.rs:126`).
 

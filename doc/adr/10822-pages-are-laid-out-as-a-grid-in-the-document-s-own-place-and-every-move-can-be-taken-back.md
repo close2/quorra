@@ -1,6 +1,6 @@
 # 10822 — Pages are laid out as a grid in the document's own place, and every move can be taken back
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.7.3.2, §7.7.3.4, §7.5.6, §12.4.2, §12.3.2.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §7.7.3.2, §7.7.3.4, §7.5.6, §12.4.2, §12.3.2.
 
 ## Context
 

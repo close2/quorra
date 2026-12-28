@@ -1,6 +1,6 @@
 Status: complete
-Given: 2026-12-28, in conversation — transcribed by the orchestrator
-Owes: round 3468 amends the plan, its ADRs and the scope text by these words; the rounds of the smaller plan then build it, stage by stage (`doc/products/plan.md`)
+Given: 2026-12-28, in conversation — transcribed by the round
+Owes: the rounds of the smaller plan build it, stage by stage (`doc/products/plan.md`); round 3468 amended the plan, its ADRs and the scope text
 
 > regarding the plan.. Acrobat similarity is not the goal (i consider Acrobat very unintuitive).
 > I think we will need ribbon icons and "normal" icons to make everybody happy.

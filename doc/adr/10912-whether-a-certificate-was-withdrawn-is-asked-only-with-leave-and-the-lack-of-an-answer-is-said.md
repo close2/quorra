@@ -1,6 +1,6 @@
 # 10912 — Whether a certificate was withdrawn is asked only with leave, and the lack of an answer is said
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: RFC 5280 section 6.3, RFC 6960; ISO 32000-2
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: RFC 5280 section 6.3, RFC 6960; ISO 32000-2
 §12.8.4.
 
 ## Context

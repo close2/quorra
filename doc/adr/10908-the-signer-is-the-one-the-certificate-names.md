@@ -1,6 +1,6 @@
 # 10908 — The signer is the one the certificate names
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 Table 255, §12.8.3.3; RFC 5280
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 Table 255, §12.8.3.3; RFC 5280
 section 4.1.2.6.
 
 ## Context
@@ -31,7 +31,7 @@ P-code]; which one was not found. Acrobat: not found.
 **Systems.** None. **Beneath.** `pdf-pki` reads the subject already for the listed level's report (`notes.rs:4604`). **Size:** 1 round; it mends
 F2.
 
-**Scope.** In scope. **Left to the owner.** F2 ahead of the plan?
+**Scope.** In scope. **Answered** (`doc/questions/A2948`). Yes, in stage 0.
 
 ## Not chosen
 

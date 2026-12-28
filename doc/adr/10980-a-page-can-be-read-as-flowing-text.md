@@ -1,6 +1,6 @@
 # 10980 — A page can be read as flowing text
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §14.8. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`); built in stage 9. Session 3461. Clauses: ISO 32000-2 §14.8. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 
@@ -30,7 +30,7 @@ doubt.
 
 **Size.** Five rounds.
 
-**Left to the owner.** The sentence under Scope.
+**Answered** (`doc/questions/A2948`). Built; it writes no page.
 
 ## Not chosen
 

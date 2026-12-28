@@ -1,6 +1,6 @@
 # 11100 — An agent suggests, a person takes, and one task is one step of undo
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3463, at the owner's word of 2026-12-28. Clauses: ISO 32000-2 §7.5.6. Stands on 10987, 10802 and 10840.
+Status: accepted (`doc/questions/A2948`); agents, after the smaller plan. Session 3463, at the owner's word of 2026-12-28. Clauses: ISO 32000-2 §7.5.6. Stands on 10987, 10802 and 10840.
 
 ## Context
 

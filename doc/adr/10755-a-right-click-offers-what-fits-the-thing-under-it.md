@@ -1,6 +1,6 @@
 # 10755 — A right click offers what fits the thing under it
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADR 10750. Touches ADR 4046 (the Qt page answers the primary button alone).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10750. Touches ADR 4046 (the Qt page answers the primary button alone).
 
 ## Context
 

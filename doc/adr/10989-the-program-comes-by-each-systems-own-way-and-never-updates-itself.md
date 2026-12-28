@@ -1,6 +1,6 @@
 # 10989 — The program comes by each system's own way and never updates itself
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 
@@ -32,7 +32,7 @@ Yes to packages; nothing else decides so early whether anybody tries us.
 
 **Size.** Flatpak two, Windows two, macOS two.
 
-**Left to the owner.** Certificates for signing cost money and need a legal name. Which licence and price.
+**Answered** (`doc/questions/A2948`). No money now. Linux first; Windows when stage 5 is near and the owner has used that window; Apple when there is a Mac (item 4).
 
 ## Not chosen
 

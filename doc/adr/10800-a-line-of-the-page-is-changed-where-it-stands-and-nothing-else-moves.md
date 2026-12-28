@@ -1,6 +1,6 @@
 # 10800 — A line of the page is changed where it stands, and nothing else moves
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.8.2, §9.4.3, §9.4.4, §14.9.4. Takes draft RFC 0005 further. Evidence:
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.8.2, §9.4.3, §9.4.4, §14.9.4. Takes draft RFC 0005 further. Evidence:
 `doc/products/editing-text.md`.
 
 ## Context
@@ -43,11 +43,9 @@ the result again.
 **Beneath.** The walk of `redact/` made into one that edits as well as deletes, in a crate both use. **Size:** about 8 rounds, 3 of them the shared
 walk.
 
-**Scope.** `CLAUDE.md`: "a page composed solely of content the document already holds" and the four other amendments do not cover it. The sentence
-"What a *user* does to a document already open — an annotation added, a field filled — is not authoring" would have to name *a line of the page
-changed*.
+**Scope.** Ratified on 2026-12-28, `doc/scope-ratifications.md`: *What a person does to a document already open*.
 
-**Left to the owner.** That sentence. Whether one visit or one letter is the step of undo (RFC 0005 leaned to the letter).
+**Left to the owner.** Whether one visit or one letter is the step of undo (RFC 0005 leaned to the letter).
 
 ## Not chosen
 

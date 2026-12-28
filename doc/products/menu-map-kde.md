@@ -1,6 +1,6 @@
 # The menus of our window on KDE (Qt)
 
-The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-system-s-own-way-to-hold-it.md) to 10761; what the products do in [`menus-compared.md`](menus-compared.md); what ours has, with file and line, in [`our-windows.md`](our-windows.md). By round 3458, 2026-12-28. **Status: a proposal; nothing here is built or decided.**
+The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-system-s-own-way-to-hold-it.md) to 10761; what the products do in [`menus-compared.md`](menus-compared.md); what ours has, with file and line, in [`our-windows.md`](our-windows.md). By round 3458, 2026-12-28. **Status: taken by the owner on 2026-12-28 (`doc/questions/A2948`), first the entries of the smaller [plan](plan.md); nothing of it is built.** The ribbon, which holds the same entries, is in [`ribbon.md`](ribbon.md).
 
 ## What KDE asks for
 
@@ -11,7 +11,7 @@ The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-syste
 | entries that cannot be used are dimmed, not hidden | <https://develop.kde.org/hig/layout_and_nav/> | as here |
 | dialogues and words | <https://develop.kde.org/hig/getting_input/>, <https://develop.kde.org/hig/text_and_labels/> | "…" where something is still to be asked |
 
-From the top: menu bar · row · task bar if one is chosen · tabs · message line · panel at the left, page. KDE has a *Settings* menu, which holds what other maps put into File and View.
+From the top: menu bar · row · task bar if one is chosen (or, if the person chooses it, the ribbon in place of both, ADR 11127) · tabs · message line · panel at the left, page. KDE has a *Settings* menu, which holds what other maps put into File and View.
 
 How the state is said: **there**; **there elsewhere** (in another menu, or by a key only); **missing in this window only** (another window of ours has it);
 **missing, though beneath it is there** (the program can do it, no window offers it); **missing beneath** (nothing in the program does it). A dot is a line between groups.
@@ -28,7 +28,7 @@ How the state is said: **there**; **there elsewhere** (in another menu, or by a 
 
 ## The menus
 
-A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the chord a person coming from elsewhere will try, *key today* what works now. Where both stand, both will work.
+A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work.
 
 ### File
 
@@ -261,7 +261,7 @@ Open…, Open Recent ▸ · Save, Print… · Undo, Redo · Find…, *Find a Com
 | zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | missing; every zoom is there beneath |
 | Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | missing in the row |
 | Find… | button or field | there elsewhere: menu and key |
-| the task | choice: Read, Comment, Edit, Pages, Form, Sign | missing beneath |
+| the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | missing beneath |
 | Save, Print… | buttons | there elsewhere: menu and key |
 
 ## The bar of a task
@@ -274,6 +274,7 @@ Open…, Open Recent ▸ · Save, Print… · Undo, Redo · Find…, *Find a Com
 | Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
 | Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
+| Document | Combine…, Split…, Make Smaller…, Recognise Text…, Make an Archive Copy…, Check… | ADR 10967, 11053 to 11057 |
 
 All bars are missing today; the tools that exist are reached as the tables above say. ADR 10752: a bar offers tools and locks nothing. Text can be marked, links followed and fields filled whatever bar is up. Esc puts the tool down, a second Esc the bar away.
 

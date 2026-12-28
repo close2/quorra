@@ -1,12 +1,16 @@
 # One feature, one ADR in charge
 
-By round 3463, 2026-12-28; the two rows on signatures by round 3464. The five studies met in some places. Here is which ADR decides; the others point to it with a line *In charge*. Status: all
-`proposed`, with [Q2948](../questions/Q2948-may-the-plan-for-an-editor-begin-and-in-which-form.md).
+By round 3463, 2026-12-28; the two rows on signatures by round 3464. The five studies met in some places. Here is which ADR decides; the others point to it with a line *In charge*. Each ADR's status
+says whether it is in the smaller plan ([A2948](../questions/A2948-may-the-plan-for-an-editor-begin-and-in-which-form.md)); rows by round 3468: the first four, the start page and straightening.
 
 **Places.** Where an entry stands is decided by ADR 10750 and the five menu maps, for every feature. An ADR that named another heading was corrected.
 
 | Feature | In charge | Points to it | What was settled |
 |---|---|---|---|
+| What an easy window is | 11126 | 10750 to 10761 | ten sentences with checks; no product is the model |
+| Ribbon or plain row | 11127 | 10750, 10752 | one table for both; what stands where: [ribbon.md](ribbon.md) |
+| Pictures of commands | 11128 | 11127 | – |
+| Errands without a document | 11130 | 10760 | *Next…* after an errand; steps kept as tasks: 11050 |
 | Sign… | 10917 | – | heading *Sign*, not *Document* |
 | Copy with a password | 10974 window, 11063 command | each other | heading *File*, beside the other copies |
 | Title, author, keywords | 10837 window, 11062 command | 10990 | *File > Details…*, and the panel *About*; the second page there is *About this document* |
@@ -29,7 +33,8 @@ By round 3463, 2026-12-28; the two rows on signatures by round 3464. The five st
 | Earlier states | 11071 | 10842 | heading *Document* |
 | What a file says beside its pages | 10956 | 10842, 10837 | – |
 | Exit statuses | 11065 | 11055 | 7 cannot be read, 8 password, 9 not what it claims; the two ADRs had given 7 two meanings |
-| Make smaller | 11056 document, 10813 one picture | each other | one walk finds the size shown |
+| Make smaller | 11056 document, 10813 one picture | each other | one walk finds the size shown; a heavy page drawn as a picture is 11056's |
+| Crooked scans | 11129 | 10952 | the page is turned, the picture's bytes stay |
 | List of comments | 10832 | 10957 | counted once |
 | Bar at marked words | 10829 | 10957 | – |
 | Comments written out | 10958 | 10832 | no PDF of comments: that would be composing |

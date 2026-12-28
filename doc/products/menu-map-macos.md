@@ -1,6 +1,6 @@
 # The menus of our window on macOS
 
-The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-system-s-own-way-to-hold-it.md) to 10761; what the products do in [`menus-compared.md`](menus-compared.md); what ours has, with file and line, in [`our-windows.md`](our-windows.md). By round 3458, 2026-12-28. **Status: a proposal; nothing here is built or decided.**
+The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-system-s-own-way-to-hold-it.md) to 10761; what the products do in [`menus-compared.md`](menus-compared.md); what ours has, with file and line, in [`our-windows.md`](our-windows.md). By round 3458, 2026-12-28. **Status: taken by the owner on 2026-12-28 (`doc/questions/A2948`), first the entries of the smaller [plan](plan.md); nothing of it is built.** The ribbon, which holds the same entries, is in [`ribbon.md`](ribbon.md).
 
 ## What Apple asks for
 
@@ -9,7 +9,7 @@ The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-syste
 | the order: application, File, Edit, Format, View, the program's own, Window, Help; always the same entries, dimmed and never hidden; every command there | <https://developer.apple.com/design/human-interface-guidelines/the-menu-bar> | the full menu bar below. No *Format*: the look of words stands on the bar of what is held (ADR 10808) |
 | ⌘, opens the settings, which stand in the application menu and **not** in the toolbar; few of them | <https://developer.apple.com/design/human-interface-guidelines/settings> | as here |
 | Undo and Redo say what they undo | <https://developer.apple.com/design/human-interface-guidelines/undo-and-redo> | *Undo Highlight* (ADR 10840) |
-| the toolbar can be changed by the person | <https://developer.apple.com/design/human-interface-guidelines/toolbars> | *Customize Toolbar…* |
+| the toolbar can be changed by the person, and is not crowded | <https://developer.apple.com/design/human-interface-guidelines/toolbars> | *Customize Toolbar…* |
 | Help holds a search that finds menu entries and points at them | <https://developer.apple.com/design/human-interface-guidelines/the-menu-bar> | this **is** *Find a Command…* here: one search, the system's |
 | the keys | <https://developer.apple.com/design/human-interface-guidelines/keyboards> | ⌘G find next, ⌘I details, ⌃⌘F full screen, ⌘M minimise |
 
@@ -32,7 +32,7 @@ How the state is said: **there**; **there elsewhere** (in another menu, or by a 
 
 ## The menus
 
-A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the chord a person coming from elsewhere will try, *key today* what works now. Where both stand, both will work. The column *confined* is `quorra-confined`.
+A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work. The column *confined* is `quorra-confined`.
 
 ### Quorra (the application menu)
 
@@ -272,7 +272,7 @@ The system's search field first, then:
 | zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | missing; every zoom is there beneath |
 | Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | missing in the row |
 | Find… | button or field | there elsewhere: by its key |
-| the task | choice: Read, Comment, Edit, Pages, Form, Sign | missing beneath |
+| the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | missing beneath |
 | Save, Print… | buttons | there elsewhere: by its key |
 
 ## The bar of a task
@@ -285,6 +285,7 @@ The system's search field first, then:
 | Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
 | Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
+| Document | Combine…, Split…, Make Smaller…, Recognise Text…, Make an Archive Copy…, Check… | ADR 10967, 11053 to 11057 |
 
 All bars are missing today; the tools that exist are reached as the tables above say. ADR 10752: a bar offers tools and locks nothing. Text can be marked, links followed and fields filled whatever bar is up. Esc puts the tool down, a second Esc the bar away.
 

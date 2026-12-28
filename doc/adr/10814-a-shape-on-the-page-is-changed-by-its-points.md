@@ -1,6 +1,6 @@
 # 10814 — A shape on the page is changed by its points
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §8.4.3, §8.5.2, §8.5.3, §8.5.4, §8.7.4. Stands on 10810.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3459. Clauses: ISO 32000-2 §8.4.3, §8.5.2, §8.5.3, §8.5.4, §8.7.4. Stands on 10810.
 
 ## Context
 

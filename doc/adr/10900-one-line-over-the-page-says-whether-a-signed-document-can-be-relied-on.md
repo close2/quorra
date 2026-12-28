@@ -1,6 +1,6 @@
 # 10900 — One line over the page says whether a signed document can be relied on
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.1.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 10962 — Forms are not sent out and followed by us
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §12.7.6.2. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`): not made, as it says. Session 3461. Clauses: ISO 32000-2 §12.7.6.2. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

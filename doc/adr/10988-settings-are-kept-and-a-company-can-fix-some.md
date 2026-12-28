@@ -1,6 +1,6 @@
 # 10988 — Settings are kept, and a company can fix some
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 
@@ -35,7 +35,7 @@ need the owner's word.
 
 **Size.** Three rounds.
 
-**Left to the owner.** Whether a company may take a document's restrictions out of the reader's hands. Proposed: no.
+**Answered** (`doc/questions/A2948`). No: a company may fix our settings, not that.
 
 **In charge.** This ADR for the two files and the company; ADR 10754 for which settings there are, for the dialogue, and for the few values read
 before page one.

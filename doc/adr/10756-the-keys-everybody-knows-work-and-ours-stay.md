@@ -1,6 +1,6 @@
 # 10756 — The keys everybody knows work, and ours stay
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Reopens ADR 8887 (three chords for attached files) and adds to ADRs 0526, 1192, 4191.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Reopens ADR 8887 (three chords for attached files) and adds to ADRs 0526, 1192, 4191.
 
 ## Context
 
@@ -18,11 +18,13 @@ nothing ([`our-windows.md`](../products/our-windows.md)). Ctrl+D attaches a file
 
 ## Decision
 
-1. **The usual chords are added** as the maps give them, before any new feature. It is the cheapest gain of this study.
+1. **The usual chords are added** as the maps give them, before any new feature. The reason is that they are the systems' own: a person's fingers do Ctrl+Z and Ctrl+S
+   in every program of the day, whichever PDF program they had before. It is the cheapest gain of this study.
 2. **Our letters stay and stay on.** One switch, *Letters alone choose tools*, turns off those that change something: Z, Y, H, K, T, E, U, N, Del
    keeps its meaning. The first time a letter alone changes a document in a session, the message line says what was done and *Undo*.
-3. **Ctrl+D and Ctrl+Shift+D leave the attachments.** ADR 8887 gave them because Ctrl+D was free in our table; four of the editors read here use it
-   for the properties and delete pages with the other. New: *Details…* and *Delete Pages*. The attachments keep their entries in menus and panel, and
+3. **Ctrl+D and Ctrl+Shift+D leave the attachments.** ADR 8887 gave them because Ctrl+D was free in our table. A chord hit by mistake should open
+   something to look at or something one sees and can undo; one that writes a file into the document does neither, and attaching is too seldom for two chords. New: *Details…*, beside the systems' own
+   Alt+Return, and *Delete Pages*; most editors read here agree. The attachments keep their entries in menus and panel, and
    Ctrl+Del.
 4. ***Preferences…* is Ctrl+,** and keeps Ctrl+Shift+P for those who learnt it.
 5. **Actual size, page, width**: Ctrl+1, 0, 2 on Windows. On GNOME and KDE Ctrl+0 is *normal size* by GNOME's rule and Okular's neighbours; the page
@@ -39,10 +41,9 @@ system's dialogue.
 
 **Scope.** None.
 
-**Left to the owner.** **Letters on or off as delivered.** We suggest on: they are what makes the program quick, and undo is one key. And giving up
-the two chords of ADR 8887.
+**Answered** (`doc/questions/A2948`). Letters are on as delivered; the two chords of ADR 8887 are given up.
 
 ## Not chosen
 
-*Letters off as delivered*, as Acrobat: people who chose this program lose what they have. *Asking at the first letter*: a question in the middle of
+*Letters off as delivered*: people who chose this program lose what they have. *Asking at the first letter*: a question in the middle of
 reading. *Copying one product's whole key list*: ours are few and learnt, and it would take them away.

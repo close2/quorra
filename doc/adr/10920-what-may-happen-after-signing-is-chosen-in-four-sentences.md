@@ -1,6 +1,6 @@
 # 10920 — What may happen after signing is chosen in four sentences
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.2.2, Table 257, §12.8.2.4,
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3460. Clauses: ISO 32000-2 §12.8.2.2, Table 257, §12.8.2.4,
 §12.7.5.5 Table 236.
 
 ## Context

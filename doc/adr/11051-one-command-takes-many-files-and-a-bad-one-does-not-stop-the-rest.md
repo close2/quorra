@@ -1,6 +1,6 @@
 # 11051 — One command takes many files, and a bad one does not stop the rest
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462.
 Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
@@ -38,8 +38,7 @@ failure (6) (`crates/pdf-transform/src/lib.rs:1317`), a JSON report.
 
 **Size.** 3 rounds; the window's list is counted in ADR 10969.
 
-**Left to the owner.** His word of 2026-12-23, that only the conversion itself is our concern, named a batch run among the things not to build. Does it
-hold for the *window* that does any task to many files, when the task is *archive*? Proposed: the general list may run it, and sorts nothing.
+**Answered** (`doc/questions/A2948`). Yes, from the window's *Do the same to other files…*; the converter itself stays one file in, one out (item 12).
 
 **In charge.** This ADR for the command and its report; ADR 10969 for the window, which is point 6 here.
 

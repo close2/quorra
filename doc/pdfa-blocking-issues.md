@@ -17,7 +17,7 @@ archive it?* — and the owner's rule that if we can see the document we will us
 archive it, with genuine exceptions such as an embedded office file. What a profile is, and what
 `as-shown` and `at-least-a-scan` may each lose, is `doc/profiles/README.md`'s to say; ADR 2394's
 photographed page is the last resort it names. So every remedy below names the loss it takes and the
-profile it falls under. None invents a mark: each test is CLAUDE.md's — does the operation invent marks?
+profile it falls under. None gives a page a mark of this program's own: each test is `CLAUDE.md`'s — who gives the marks?
 
 - **documents/alone**: documents a reason (or remedy) stops, and of those the ones it is the *only*
   stop of, so the ones building it alone would free.

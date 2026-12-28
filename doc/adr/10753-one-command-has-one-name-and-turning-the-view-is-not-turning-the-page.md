@@ -1,6 +1,6 @@
 # 10753 — One command has one name, and turning the view is not turning the page
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Clauses: ISO 32000-2 §7.7.3.3 (`Rotate`). Follows ADR 10750; touches the labels ADR 4140 set.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Clauses: ISO 32000-2 §7.7.3.3 (`Rotate`). Follows ADR 10750; touches the labels ADR 4140 set.
 
 ## Context
 

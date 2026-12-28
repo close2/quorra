@@ -1,6 +1,6 @@
 # 11055 — A program says whether a file is what it claims
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: accepted (`doc/questions/A2948`); a verdict on Parts 1 and 3 stays out, `A17` and `A60`. Session 3462.
 Clauses: ISO 19005-2 section 6.6.4; ISO 19005-4 section 6.7.3; ISO 14289-1 section 5.
 Keys in square brackets are rows of `doc/products/tools-sources.md`.
 

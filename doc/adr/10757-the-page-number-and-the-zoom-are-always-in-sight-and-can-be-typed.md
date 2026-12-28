@@ -1,6 +1,6 @@
 # 10757 — The page number and the zoom are always in sight and can be typed
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Clauses: ISO 32000-2 §12.4.2 (page labels). Follows ADR 10750; touches ADR 4046 (the names of the tool buttons).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Clauses: ISO 32000-2 §12.4.2 (page labels). Follows ADR 10750; touches ADR 4046 (the names of the tool buttons).
 
 ## Context
 
@@ -17,7 +17,8 @@ nowhere be typed, though `PageTarget::Index` (`crates/viewer-core/src/command.rs
 
 ## Decision
 
-1. **One row, always there, in this order**: *Side Panel* · back, forward · **page** · ‹ › · − **zoom** + · Highlight, Note, Text Box · *(space)* ·
+1. **One row, always there** in the plain form; in the ribbon page and zoom stand at the end of the line of tabs and stay when it is folded (11127). They are in sight because
+   *where am I* and *how large is it* are asked on every page (11126, sentence 1). **In this order**: *Side Panel* · back, forward · **page** · ‹ › · − **zoom** + · Highlight, Note, Text Box · *(space)* ·
    *Find…* · the task · Save, Print · more.
 2. **The page field** shows the name the document gives the page and its place: *iv (4 of 212)*. It takes either; when both fit (*4* is a label and a
    place), the label wins, and the tip says so. A wrong entry stays in the field, marked, and the page does not move.

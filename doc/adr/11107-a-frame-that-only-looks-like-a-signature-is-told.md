@@ -1,6 +1,6 @@
 # 11107 — A frame that only looks like a signature is told, calmly
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3464. Clauses: ISO 32000-2 §12.7.5.5, §12.8.1.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.7.5.5, §12.8.1.
 
 Corrects ADR 10925, point 6, and ADR 10900, point 1.
 
@@ -35,7 +35,7 @@ or found that a click did nothing [H-human]. The authors advise that a viewer sa
 
 **Systems.** As ADR 11102. **Beneath.** The text of pages already interpreted, never of pages nobody looked at. **Size:** 2 rounds, one of them measuring.
 
-**Scope.** In scope. **Left to the owner.** Point 1, said unasked: proposed, yes.
+**Scope.** In scope. **Answered** (`doc/questions/A2948`). Yes: told once, in calm grey, after a round has measured how often it comes up on real files.
 
 ## Not chosen
 

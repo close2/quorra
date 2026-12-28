@@ -1,6 +1,6 @@
 # 10801 — A letter the font does not hold is looked for in four places, and the page shows where it came from
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §9.6.5, §9.7.4, §9.9.1, §9.9.2, §9.10.3. Differs from draft RFC 0005 §5.2.3. Stands on 10800.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §9.6.5, §9.7.4, §9.9.1, §9.9.2, §9.10.3. Differs from draft RFC 0005 §5.2.3. Stands on 10800.
 
 ## Context
 
@@ -40,7 +40,7 @@ for faces.
 
 **Scope.** As 10800.
 
-**Left to the owner.** Whether step 4 may be switched to *always ask nothing and take the nearest*, for people who mend many files.
+**Answered** (`doc/questions/A2948`). No: another font only after the person has seen it, each time.
 
 ## Not chosen
 

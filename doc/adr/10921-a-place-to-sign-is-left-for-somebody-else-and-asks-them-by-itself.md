@@ -1,6 +1,6 @@
 # 10921 — A place to sign is left for somebody else, and asks them by itself
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, Table 235, Table 237.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, Table 235, Table 237.
 
 ## Context
 

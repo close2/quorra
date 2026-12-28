@@ -1,6 +1,6 @@
 # 11103 — Objects tell that a page changed; pictures, words and strokes tell where
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3464. Clauses: ISO 32000-2 §7.5.6, §12.8.1, §12.8.2.2.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §7.5.6, §12.8.1, §12.8.2.2.
 
 Takes the place of ADR 10905, point 3.
 

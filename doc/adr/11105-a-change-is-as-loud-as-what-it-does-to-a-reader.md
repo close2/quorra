@@ -1,6 +1,6 @@
 # 11105 — A change is as loud as what it does to a reader, and some words are never said
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3464. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2, Table 257.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2, Table 257.
 
 Takes the place of the table in ADR 10905, point 2.
 

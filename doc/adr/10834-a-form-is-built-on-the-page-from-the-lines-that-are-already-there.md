@@ -1,6 +1,6 @@
 # 10834 — A form is built on the page, from the lines that are already there
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.5.6.19, §12.7.3, §12.7.4.2, §12.7.4.3, §12.7.5, §14.9.3. Uses 10833.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3459. Clauses: ISO 32000-2 §12.5.6.19, §12.7.3, §12.7.4.2, §12.7.4.3, §12.7.5, §14.9.3. Uses 10833.
 
 ## Context
 

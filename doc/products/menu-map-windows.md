@@ -1,18 +1,18 @@
 # The menus of our window on Windows
 
-The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-system-s-own-way-to-hold-it.md) to 10761; what the products do in [`menus-compared.md`](menus-compared.md); what ours has, with file and line, in [`our-windows.md`](our-windows.md). By round 3458, 2026-12-28. **Status: a proposal; nothing here is built or decided.**
+The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-system-s-own-way-to-hold-it.md) to 10761; what the products do in [`menus-compared.md`](menus-compared.md); what ours has, with file and line, in [`our-windows.md`](our-windows.md). By round 3458, 2026-12-28. **Status: taken by the owner on 2026-12-28 (`doc/questions/A2948`), first the entries of the smaller [plan](plan.md); nothing of it is built.** The ribbon, which holds the same entries, is in [`ribbon.md`](ribbon.md).
 
 ## What Windows asks for
 
 | the rule | where it is said | what follows here |
 |---|---|---|
-| a menu bar at the top of the window, for a program with several menus of its own | <https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/menus> | a `MenuBar`, always shown, *Menu Bar* in View hides it and F9 or Alt brings it back |
+| a menu bar at the top of the window, for a program with several menus of its own | <https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/menus> | a `MenuBar`, shown in the plain form, *Menu Bar* in View hides it and F9 or Alt brings it back |
 | the commands used most in a bar, the rest behind its dots; near the top on a large screen | <https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/command-bar> | one `CommandBar`: the row below |
 | tabs may stand in the title bar, and a search box in its middle | <https://learn.microsoft.com/en-us/windows/apps/design/basics/titlebar-design> | documents as tabs there; *Find a Command…* at the right of the row, so that the two do not fight for one place |
 | commands for what is marked as a small row, more of them beneath | <https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/menus-and-context-menus> | `CommandBarFlyout` at marked words |
 | settings last behind the dots or at the foot of the navigation, four or five in all, *About* at their foot | <https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings> | *Preferences…* at the foot of File **and** behind the dots; we have more than five, grouped into six pages |
 
-No ribbon (ADR 10750). From the top: title bar with tabs · menu bar · row · task bar if one is chosen · message line if there is something to say · panel at the left, page.
+Two forms (ADR 11127). First the ribbon: title bar with tabs · line of tabs · body. In the plain form: title bar with tabs · menu bar · row · task bar if one is chosen · message line if there is something to say · panel at the left, page.
 
 How the state is said: **there**; **there elsewhere** (in another menu, or by a key only); **missing in this window only** (another window of ours has it);
 **missing, though beneath it is there** (the program can do it, no window offers it); **missing beneath** (nothing in the program does it). A dot is a line between groups.
@@ -31,7 +31,7 @@ Today this window has no menu at all: three buttons, a list of panels, and keys 
 
 ## The menus
 
-A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the chord a person coming from elsewhere will try, *key today* what works now. Where both stand, both will work.
+A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work.
 
 ### File
 
@@ -251,7 +251,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | missing; every zoom is there beneath |
 | Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | missing in the row |
 | Find… | button or field | missing in this window only |
-| the task | choice: Read, Comment, Edit, Pages, Form, Sign | missing beneath |
+| the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | missing beneath |
 | Save, Print… | buttons | there elsewhere: by its key |
 
 ## The bar of a task
@@ -264,6 +264,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
 | Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
+| Document | Combine…, Split…, Make Smaller…, Recognise Text…, Make an Archive Copy…, Check… | ADR 10967, 11053 to 11057 |
 
 All bars are missing today; the tools that exist are reached as the tables above say. ADR 10752: a bar offers tools and locks nothing. Text can be marked, links followed and fields filled whatever bar is up. Esc puts the tool down, a second Esc the bar away.
 

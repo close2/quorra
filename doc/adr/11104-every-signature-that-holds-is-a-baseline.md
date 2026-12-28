@@ -1,6 +1,6 @@
 # 11104 — Every signature that holds is a baseline, not only the last
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3464. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
 
 Completes ADR 10901's table.
 

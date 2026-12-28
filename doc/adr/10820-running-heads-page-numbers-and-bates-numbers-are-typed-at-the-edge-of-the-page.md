@@ -1,6 +1,6 @@
 # 10820 — Running heads, page numbers and Bates numbers are typed at the edge of the page
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.4.2, §14.6, §14.8.2.2.2, §8.10. Reopens the far side of the authoring line drawn in
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3459. Clauses: ISO 32000-2 §12.4.2, §14.6, §14.8.2.2.2, §8.10. Reopens the far side of the authoring line drawn in
 `CLAUDE.md` and RFC 0009 §5; not built without the owner's word.
 
 ## Context

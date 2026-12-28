@@ -1,6 +1,6 @@
 # 10835 — Sums are set by pointing at the fields, and the order of keys by clicking through them
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.5.1, §12.6.3, §12.7.3 (`/CO`), §7.7.3.3 (`/Tabs`). Stands on 10834.
+Status: accepted (`doc/questions/A2948`); built in stage 10. Session 3459. Clauses: ISO 32000-2 §12.5.1, §12.6.3, §12.7.3 (`/CO`), §7.7.3.3 (`/Tabs`). Stands on 10834.
 
 ## Context
 
@@ -36,7 +36,7 @@ here with a script **does not add up here** unless a person allows it.
 **Scope.** Writing a script: `CLAUDE.md` speaks of running them, not of writing. ISO 21757-1 defines the names used. Say it in the same sentence as
 10834.
 
-**Left to the owner.** Whether to write scripts at all.
+**Answered** (`doc/questions/A2948`). Only in the few forms every reader knows.
 
 ## Not chosen
 

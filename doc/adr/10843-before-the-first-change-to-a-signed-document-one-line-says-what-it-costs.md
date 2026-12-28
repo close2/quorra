@@ -1,6 +1,6 @@
 # 10843 — Before the first change to a signed document, one line says what it costs
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2 (Table 257), §12.8.2.4, §12.8.6, §7.5.6. What signatures *say* is round
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2 (Table 257), §12.8.2.4, §12.8.6, §7.5.6. What signatures *say* is round
 3460's; this is only the moment before an edit.
 
 ## Context
@@ -37,7 +37,7 @@ after 3460's words are settled.
 
 **Scope.** None.
 
-**Left to the owner.** Whether *warn* is the level for ordinary signatures out of the box. RFC 0005 leaned to warn and allow, and so do we.
+**Answered** (`doc/questions/A2948`). One line and the work goes on; asked only where the signer forbade the change.
 
 **In charge.** ADR 10926. This one stays for the words by kind of change (point 2) and for the count of changes (point 5).
 

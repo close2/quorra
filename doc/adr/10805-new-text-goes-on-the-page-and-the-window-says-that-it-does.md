@@ -1,6 +1,6 @@
 # 10805 — New text goes on the page, and the window says that it does
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.8.2, §7.8.3, §9.4.2, §12.5.6.6, §14.8.2.2. Stands on 10801.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §7.8.2, §7.8.3, §9.4.2, §12.5.6.6, §14.8.2.2. Stands on 10801.
 
 ## Context
 
@@ -30,8 +30,7 @@ goes right to left.
 
 **Beneath.** The appearance writer of free text gives the operators already. **Size:** 2 rounds, 1 more for tags.
 
-**Scope.** Text above the page is in scope today. Text in the page is "authoring content" only if it is nobody's; here a user types it into a document
-already open. The sentence of 10800 covers it if it also says *or added*.
+**Scope.** Ratified on 2026-12-28, `doc/scope-ratifications.md`: *What a person does to a document already open*.
 
 **Left to the owner.** Which of the two is the default.
 

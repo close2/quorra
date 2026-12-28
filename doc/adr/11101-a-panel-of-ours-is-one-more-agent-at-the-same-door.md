@@ -1,6 +1,6 @@
 # 11101 — A panel of ours is one more agent at the same door
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3463, at the owner's word of 2026-12-28. Stands on 10987 and 11100.
+Status: accepted (`doc/questions/A2948`); agents, after the smaller plan; Anthropic is asked before point 4 is shipped. Session 3463, at the owner's word of 2026-12-28. Stands on 10987 and 11100.
 
 ## Context
 
@@ -49,7 +49,7 @@ runtime is not needed for one conversation.
 **Size.** About eleven rounds, estimated: the loop and the first adapter two, the panel in Qt and GTK three, in Windows two, keys one, an installed agent one, Anthropic's key and the
 ChatGPT plan two.
 
-**Left to the owner.** Asking Anthropic about point 4: the question goes out in the owner's name or not at all.
+**Answered** (`doc/questions/A2948`). Anthropic is asked about point 4 before it is shipped, by the owner or with their leave.
 
 ## Not chosen
 

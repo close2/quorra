@@ -1,6 +1,6 @@
 # 10810 — A thing on the page is picked by pointing, and a list tells which of several was meant
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.8.2, §8.2, §8.3.4, §8.10, §14.6. The hand for 10811, 10814 and 10815; uses the walk of 10800.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3459. Clauses: ISO 32000-2 §7.8.2, §8.2, §8.3.4, §8.10, §14.6. The hand for 10811, 10814 and 10815; uses the walk of 10800.
 
 ## Context
 

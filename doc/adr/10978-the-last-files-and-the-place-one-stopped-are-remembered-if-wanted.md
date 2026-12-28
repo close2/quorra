@@ -1,6 +1,6 @@
 # 10978 — The last files and the place one stopped are remembered, if wanted
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 
@@ -34,7 +34,7 @@ identifiers, so the place survives renaming.
 
 **Size.** Two rounds.
 
-**Left to the owner.** Whether the switch is on or asked for. Proposed: asked.
+**Answered** (`doc/questions/A2948`). Asked: remembered only after a yes.
 
 ## Not chosen
 
