@@ -529,6 +529,9 @@ const NO_FILES: &str = "No files in this document or on this page.";
 /// What the panel of §12.4.3's threads says where there are none.
 const NO_ARTICLES: &str = "No articles in this document.";
 
+/// What the panel says of a document that states nothing of itself (§14.3.2, §14.3.3).
+const NO_INFORMATION: &str = "No title, author or other details.";
+
 /// What the panel of pages says where there are none.
 const NO_PAGES: &str = "No pages in this document.";
 
@@ -1895,10 +1898,9 @@ pub fn property_rows(
             })
         })
         .collect();
-    if out.is_empty() {
-        out.push(PanelRow::saying(
-            "This document states no §14.3.3 information.",
-        ));
+    // Where the metadata under it states them, the sentence would be untrue.
+    if out.is_empty() && metadata.is_none() {
+        out.push(PanelRow::saying(NO_INFORMATION));
     }
     metadata_rows(metadata, &mut out);
     out
@@ -1917,7 +1919,7 @@ fn metadata_rows(metadata: Option<&Result<Xmp, XmpError>>, out: &mut Vec<PanelRo
         Ok(xmp) => xmp,
         Err(error) => {
             out.push(PanelRow::saying(&format!(
-                "§14.3.2's metadata stream could not be read: {error}"
+                "The metadata of this document could not be read: {error}."
             )));
             return;
         }
@@ -1935,7 +1937,7 @@ fn metadata_rows(metadata: Option<&Result<Xmp, XmpError>>, out: &mut Vec<PanelRo
         ("xmp:ModifyDate", xmp.modified().map(str::to_owned)),
     ];
     let shown = stated.iter().filter(|(_, value)| value.is_some()).count();
-    out.push(PanelRow::saying("§14.3.2 (XMP):"));
+    out.push(PanelRow::saying("In the metadata (XMP):"));
     for (label, value) in stated {
         let Some(value) = value else { continue };
         out.push(PanelRow {
@@ -1945,7 +1947,11 @@ fn metadata_rows(metadata: Option<&Result<Xmp, XmpError>>, out: &mut Vec<PanelRo
     }
     let rest = xmp.properties().len().saturating_sub(shown);
     if rest > 0 {
-        out.push(PanelRow::saying(&format!("and {rest} other propert(ies).")));
+        out.push(PanelRow::saying(&if rest == 1 {
+            "and one other property.".to_owned()
+        } else {
+            format!("and {rest} other properties.")
+        }));
     }
 }
 
@@ -2793,6 +2799,14 @@ mod tests {
         let rows = property_rows(&Information::default(), None);
         assert_eq!(rows.len(), 1);
         assert!(rows[0].note);
+        // A metadata stream that says it, or could not be read, is said and not that nothing is there.
+        let refused = Err(pdf_model::xmp::XmpError::NotText);
+        let with_a_stream = property_rows(&Information::default(), Some(&refused));
+        assert_eq!(with_a_stream.len(), 1);
+        for row in rows.iter().chain(&with_a_stream) {
+            assert!(!row.label.contains('\u{a7}'), "{}", row.label);
+        }
+        assert_ne!(rows[0].label, with_a_stream[0].label);
     }
 
     /// Table 349's stated default for `/Trapped` is `Unknown`, so it is not a row.

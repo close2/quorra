@@ -15,7 +15,7 @@ It has two halves. The page's content stream runs first and asks the view state 
 
 | what changed | what may read differently |
 |---|---|
-| a layer, the purpose, the device, an import's pages, the document or a file it refers to | every page, whole |
+| a layer, the purpose, the device, an import's pages, the way the view is turned, the document or a file it refers to | every page, whole |
 | who draws the widgets, the target paper, the read-only flags | the annotations of every page |
 | a value, a script's formatting, the pointer, a mark added, moved, retyped, deleted, hidden, a clip playing | the annotations of the pages that list that one |
 | nothing of these | nothing |

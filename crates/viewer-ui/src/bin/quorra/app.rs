@@ -2156,13 +2156,10 @@ impl App {
         // and whose metadata stream this reader refused, which is the one situation where the
         // fallback to §14.3.3's `/Info /Title` is still a substitution rather than the clause.
         if let Some(Err(error)) = self.metadata.as_ref() {
-            viewer_host::tell!(
-                "note: this document's §14.3.2 metadata stream could not be read: {error}"
-            );
+            viewer_host::tell!("note: this document's metadata could not be read: {error}");
             if self.display_doc_title() {
                 viewer_host::tell!(
-                    "note: it also asks for its title in the title bar (§12.2's \
-                     /DisplayDocTitle), which names XMP's dc:title; §14.3.3's /Info /Title is \
+                    "note: it asks for the title stated there in the title bar; its other title is \
                      shown instead"
                 );
             }
