@@ -169,7 +169,13 @@ fn the_keyboard_opens_it() {
     assert!(!host.borrow_mut().menu_key(Key::F10, ModifierType::empty()));
     assert_eq!(menus(&host).len(), 0);
     assert!(host.borrow_mut().menu_key(Key::Menu, ModifierType::empty()));
-    assert_eq!(menus(&host).len(), 1);
+    let first = menus(&host).pop().expect("the menu is open");
+    // An open menu holds the keyboard once the display has shown it, and its keys are its own.
+    first.popdown();
+    turn_until(&host, "gave the keyboard back", |host| {
+        GtkWindowExt::focus(&host.ui.window)
+            .is_none_or(|at| at.ancestor(gtk4::Popover::static_type()).is_none())
+    });
     marked(&host);
     assert!(
         host.borrow_mut()
