@@ -54,6 +54,7 @@ mod printing;
 mod questions;
 mod react;
 mod restrictions;
+mod ribbon;
 mod stand_in;
 mod tabs;
 #[cfg(test)]
@@ -78,6 +79,7 @@ pub(crate) use input::wheel_in_pixels;
 pub(crate) use input::{command_not_found, command_prompt};
 pub(crate) use notes::{leader_cycles, reached_stop, rule_pieces, rule_thickness};
 pub(crate) use panels::outline_ink;
+pub(crate) use ribbon::in_two_lines;
 
 use forms::Placement;
 use panels::Flat;

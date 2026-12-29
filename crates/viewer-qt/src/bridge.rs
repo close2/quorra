@@ -42,8 +42,8 @@
 //! that one promise in one place, with a test on it, is what keeps it.
 
 use crate::host::{
-    Host, command_not_found, command_prompt, leader_cycles, outline_ink, reached_stop, rule_pieces,
-    rule_thickness, wheel_in_pixels,
+    Host, command_not_found, command_prompt, in_two_lines, leader_cycles, outline_ink,
+    reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
 };
 
 /// The generated bridge.
@@ -910,6 +910,14 @@ pub mod ffi {
     /// What the buttons and the two fields show at one moment: `viewer_host::tools::Look`.
     #[derive(Debug, Clone)]
     struct QtTools {
+        /// Whether they have their large form, the ribbon.
+        large: bool,
+        /// The open tab of that form, as its place in `ribbon_tabs`.
+        tab: usize,
+        /// Where its groups are: 0 beneath the tabs, 1 folded away, 2 over the page.
+        body: u8,
+        /// Which letters it shows: 0 none, 1 the tabs', 2 those of the open tab.
+        letters: u8,
         /// The task chosen, as its place in `tasks`.
         task: usize,
         /// Every command with a button in sight, `checked` where it is on or its tool in the hand.
@@ -926,6 +934,56 @@ pub mod ffi {
         size: String,
         /// Which of `sizes` is on, or -1.
         chosen: i32,
+    }
+
+    /// One group of a tab: `viewer_host::ribbon::Group`.
+    #[derive(Debug, Clone)]
+    struct QtGroup {
+        /// What stands beneath it.
+        name: String,
+        /// Whose picture stands for all of it where it is one button.
+        pictured: String,
+        /// Large pictures with their words beneath.
+        large: Vec<QtToolPlace>,
+        /// Small pictures with their words beside.
+        small: Vec<QtToolPlace>,
+        /// What the group's name opens.
+        behind: Vec<QtToolPlace>,
+        /// All of it, as a menu.
+        whole: Vec<QtToolPlace>,
+    }
+
+    /// What stays in the line of tabs: `viewer_host::ribbon::Line`.
+    #[derive(Debug, Clone)]
+    struct QtTabLine {
+        /// Whether the tabs are one button.
+        one_tab: bool,
+        /// Which of the places are there.
+        stays: Vec<bool>,
+    }
+
+    /// A letter and what it reaches: `viewer_host::ribbon::Reach`.
+    #[derive(Debug, Clone)]
+    struct QtReach {
+        /// The letter, or nothing where this answers a key.
+        letter: String,
+        /// 0 the command at `index` in the table, 1 the group at `index`, 2 the menu called `menu`.
+        kind: u8,
+        /// The command or the group.
+        index: usize,
+        /// The menu.
+        menu: String,
+    }
+
+    /// What a key was to the ribbon: `viewer_host::ribbon::Step`.
+    #[derive(Debug, Clone)]
+    struct QtRibbonStep {
+        /// Whether the key was the ribbon's.
+        taken: bool,
+        /// Whether the *File* menu opens.
+        file: bool,
+        /// The menu that opens: one, or none.
+        opens: Vec<QtReach>,
     }
 
     /// Which pieces of this window's chrome may be shown — `viewer_host::Chrome`, and the window
@@ -1187,8 +1245,49 @@ pub mod ffi {
         /// The tool in the hand is put down.
         fn put_the_tool_down(self: &mut Host);
         /// The picture of the command called `label`, as steps and coordinates in a square of
-        /// twenty, the part that is red after a step of 4; empty where it stands with its words.
-        fn tool_picture(self: &Host, label: &str, right_to_left: bool) -> Vec<f32>;
+        /// twenty, or of thirty-two where it is `large`, the part that is red after a step of 4;
+        /// empty where it stands with its words.
+        fn tool_picture(self: &Host, label: &str, large: bool, right_to_left: bool) -> Vec<f32>;
+        /// What stands in the line of tabs of the tools' large form.
+        fn ribbon_line(self: &Host) -> Vec<QtToolPlace>;
+        /// The tabs, each followed by what it is for.
+        fn ribbon_tabs(self: &Host) -> Vec<String>;
+        /// The groups of the tab at `tab` in `ribbon_tabs`.
+        fn ribbon_groups(self: &Host, tab: usize) -> Vec<QtGroup>;
+        /// What *File* opens, with the commands of `ribbon_line` there is no room for, by their
+        /// places in it.
+        fn ribbon_file(self: &Host, lost: &[usize]) -> Vec<QtToolPlace>;
+        /// What stays of `ribbon_line` in `room` pixels.
+        fn ribbon_fit_line(self: &Host, widths: &[i32], one_tab: i32, room: i32) -> QtTabLine;
+        /// The shape of each group in `room` pixels, where it is as wide as `widths` says, three
+        /// for each: 0 large, 1 small, 2 one button, 3 behind *more*.
+        fn ribbon_fit(self: &Host, widths: &[i32], room: i32, more: i32) -> Vec<u8>;
+        /// A tab was pressed, or reached with the arrows.
+        fn press_tab(self: &mut Host, tab: usize);
+        fn reach_tab(self: &mut Host, tab: usize);
+        /// The letters of *File* and of the tabs, one after another.
+        fn ribbon_tab_letters(self: &Host) -> Vec<String>;
+        /// What the menu called `label` holds, one of those that stand in a bar or a group.
+        fn menu_inside(self: &Host, label: &str) -> Vec<QtCommandEntry>;
+        /// The letters of what is in the open tab.
+        fn ribbon_letters(self: &Host) -> Vec<QtReach>;
+        /// A key before anything else in the window has it. `press`: 0 Alt, 1 Alt let go, 2
+        /// Escape, 3 another key, whose `Qt::Key` and place are those of `key_at`, 4 one held with
+        /// Control.
+        fn ribbon_key(
+            self: &mut Host,
+            press: u8,
+            code: u32,
+            alt: bool,
+            place: u8,
+            position: u32,
+        ) -> QtRibbonStep;
+        /// Ctrl+F1 folds the groups away and brings them back.
+        fn ribbon_fold(self: &mut Host) -> bool;
+        /// Something else was pressed: letters, and groups over the page, are put away.
+        fn put_the_ribbon_away(self: &mut Host);
+        /// The words beneath a large picture, on one line or two.
+        fn in_two_lines(label: &str) -> String;
         /// Every control the window has just placed, with the minimum its style gives it.
         ///
         /// Sent once per placement rather than once per control: the answer is the *worst* ratio

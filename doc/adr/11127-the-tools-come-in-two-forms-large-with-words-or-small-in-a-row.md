@@ -1,6 +1,6 @@
 # 11127 — The tools come in two forms: a ribbon with large pictures and words, or one plain row
 
-Status: accepted. Session 3468. The owner's word in `doc/questions/A2948`: "I think we will need ribbon icons and "normal" icons to make everybody happy." Amends ADRs 10750 and 10752, which had ruled a
+Status: accepted; points 1, 2, 8 and 9 amended, and both forms built for GTK and Qt, by [11188](11188-the-ribbon-is-the-same-table-drawn-large.md). Session 3468. The owner's word in `doc/questions/A2948`: "I think we will need ribbon icons and "normal" icons to make everybody happy." Amends ADRs 10750 and 10752, which had ruled a
 ribbon out; stands on 10751, 10757, 10761, 10988 and 11126. The contents, group by group: [`ribbon.md`](../products/ribbon.md).
 
 ## Context

@@ -26,9 +26,10 @@ COMMIT = "acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "crates/viewer-host/src/pictures"
 
-# Commands the page names only in its first table, which states no family names, and which ADR 11128
-# point 6 names among the pictures that stand without words.
-IN_SIGHT = [("Undo", "Arrow Undo"), ("Redo", "Arrow Redo"), ("more", "More Horizontal")]
+# Commands the page names only in its first table, which states no family names, and which stand
+# without words (ADR 11128 point 6, ADR 11188).
+IN_SIGHT = [("Undo", "Arrow Undo"), ("Redo", "Arrow Redo"), ("more", "More Horizontal"),
+            ("Large with Words", "Panel Top Expand"), ("Small in One Row", "Panel Top Contract")]
 
 # Those whose meaning turns with the direction of the language (ADR 11128 point 8).
 MIRRORED = {"Back", "Forward", "Side Panel", "Undo", "Redo", "First Page", "Last Page", "Reply",

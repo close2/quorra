@@ -17,14 +17,18 @@ use gtk4::{gdk, gio, glib, pango};
 use pdf_render::{Path, PathCommand};
 use viewer_host::menu::{ENTRIES, Entry};
 use viewer_host::picture::PictureSize;
-use viewer_host::tools::{self, Aim, Look, Place, TASKS};
+use viewer_host::tools::{self, Aim, Form, Look, Place, TASKS};
 
-use super::commands::{MENU_ACTIONS, accelerator, action_name};
+use super::commands::{accelerator, item, tick_as_it_opens};
 use super::input::SYSTEM;
+use super::ribbon::RibbonWidgets;
 use super::{Host, with};
 
 /// The action group the choice of a task and of a size live in, inserted on the window.
-const TOOL_ACTIONS: &str = "tools";
+pub(super) const TOOL_ACTIONS: &str = "tools";
+
+/// The room at each end of a bar, in logical pixels.
+pub(super) const MARGIN: i32 = 6;
 
 /// The height of the foot and of a task's bar, in logical pixels: a button of Adwaita's and the
 /// room around it.
@@ -34,14 +38,21 @@ const BAR_HEIGHT: i32 = 42;
 /// line stands under it too.
 const STYLE: &str = "\
     .quorra-tool { min-height: 24px; min-width: 24px; padding: 4px 6px; }\
+    menubutton.quorra-tool { padding: 0; }\
+    menubutton.quorra-tool > button { min-height: 24px; min-width: 24px; padding: 4px 6px; }\
     .quorra-tool:checked { box-shadow: inset 0 -3px currentColor; }\
-    .quorra-tool.quorra-faint { opacity: 0.45; }";
+    .quorra-tool.quorra-faint { opacity: 0.45; }\
+    .quorra-tab { min-height: 24px; padding: 4px 10px; border-radius: 6px 6px 0 0; }\
+    .quorra-tab:checked { box-shadow: inset 0 -3px currentColor; font-weight: bold; }\
+    .quorra-words { font-size: 0.92em; }\
+    .quorra-group, .quorra-group > button { font-size: 0.86em; min-height: 0; padding: 0 4px; }\
+    .quorra-over { box-shadow: 0 3px 6px alpha(black, 0.4); }";
 
 /// The entry of [`ENTRIES`] at `index` as a button.
 #[derive(Clone, Debug)]
-struct Lamp {
-    index: usize,
-    button: gtk4::Button,
+pub(super) struct Lamp {
+    pub(super) index: usize,
+    pub(super) button: gtk4::Button,
 }
 
 /// One place of a task's bar, with the width it asks for.
@@ -118,7 +129,7 @@ fn has_the_keyboard(entry: &gtk4::Entry) -> bool {
 
 /// What is there once page one is on the screen.
 #[derive(Clone, Debug)]
-struct Filled {
+pub(super) struct Filled {
     lamps: Vec<Lamp>,
     /// The entries whose button is there while words are marked, and not otherwise.
     for_marked_words: Vec<usize>,
@@ -129,6 +140,25 @@ struct Filled {
     hand: gtk4::Button,
     hand_child: gtk4::Box,
     actions: gio::SimpleActionGroup,
+    /// What both forms of the tools show, with its place in each.
+    shared: Vec<Shared>,
+}
+
+/// A field, or the tool in the hand, which both forms have: one widget that stands in whichever is
+/// shown, so that what a person has typed in it is there after a change of form.
+#[derive(Clone, Debug)]
+struct Shared {
+    place: Place,
+    widget: gtk4::Widget,
+    /// What holds it in the small form.
+    home: gtk4::Box,
+}
+
+/// A box that holds one shared widget, or none.
+pub(super) fn stand_for_one() -> gtk4::Box {
+    let stand = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    stand.set_valign(gtk4::Align::Center);
+    stand
 }
 
 /// The rooms the tools stand in, and the tools once they are there.
@@ -147,6 +177,10 @@ pub(super) struct ToolWidgets {
     held: gtk4::Box,
     ground: gtk4::DrawingArea,
     filled: RefCell<Option<Filled>>,
+    /// The tools in their large form, empty until a person chooses it.
+    pub(super) ribbon: RibbonWidgets,
+    /// The form they have.
+    form: Cell<Form>,
     /// The bar's own things, its *more*, and the task they are of.
     stands: RefCell<Vec<Stand>>,
     lamps: RefCell<Vec<Lamp>>,
@@ -191,6 +225,8 @@ impl ToolWidgets {
             held,
             ground,
             filled: RefCell::default(),
+            ribbon: RibbonWidgets::new(),
+            form: Cell::default(),
             stands: RefCell::default(),
             lamps: RefCell::default(),
             more: RefCell::default(),
@@ -203,6 +239,11 @@ impl ToolWidgets {
     #[cfg(test)]
     pub(super) fn is_filled(&self) -> bool {
         self.filled.borrow().is_some()
+    }
+
+    /// The task whose bar or tab was last shown.
+    pub(super) fn shown_task(&self) -> Option<viewer_host::menu::Task> {
+        self.look.borrow().as_ref().map(|look| look.task)
     }
 
     /// Every button that is a command and is there now, in the bar or behind its *more*, with the command's name.
@@ -230,12 +271,15 @@ impl ToolWidgets {
 
     /// Shown or hidden as §12.2's `/HideToolbar` and the person's own *Tool Bar* ask.
     pub(super) fn set_visible(&self, visible: bool) {
+        let small = visible && self.form.get() == Form::Small;
         for room in [&self.start, &self.end, &self.foot_start, &self.foot_end] {
-            room.set_visible(visible);
+            room.set_visible(small);
         }
         let read = viewer_host::menu::Task::Read;
         self.bar
-            .set_visible(visible && self.task.get().is_some_and(|task| task != read));
+            .set_visible(small && self.task.get().is_some_and(|task| task != read));
+        self.ribbon
+            .set_visible(visible && self.form.get() == Form::Large);
     }
 
     /// Which things of the bar its width has room for; the rest go behind *more*.
@@ -288,18 +332,18 @@ impl ToolWidgets {
     }
 }
 
-/// The picture of the command called `label`, drawn in the colour of the words around it.
-pub(super) fn picture(label: &'static str) -> Option<gtk4::DrawingArea> {
+/// The picture of the command called `label` at `size`, drawn in the colour of the words around it.
+pub(super) fn picture(label: &'static str, size: PictureSize) -> Option<gtk4::DrawingArea> {
     let area = gtk4::DrawingArea::new();
     let mirrored = area.direction() == gtk4::TextDirection::Rtl;
-    let shapes = viewer_host::picture::picture(label)?.shapes(PictureSize::Row, mirrored);
+    let shapes = viewer_host::picture::picture(label)?.shapes(size, mirrored);
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the side of a small square in whole logical pixels"
     )]
-    let side = PictureSize::Row.extent() as i32;
-    area.set_content_width(side);
-    area.set_content_height(side);
+    let extent = size.extent() as i32;
+    area.set_content_width(extent);
+    area.set_content_height(extent);
     area.set_valign(gtk4::Align::Center);
     area.set_halign(gtk4::Align::Center);
     // Its button says what it is.
@@ -344,14 +388,19 @@ fn fill(cr: &gtk4::cairo::Context, path: &Path, colour: gdk::RGBA) {
 
 /// The picture and the words of `entry` as a button shows them, `words` where it must have them.
 fn face(entry: &Entry, words: bool) -> gtk4::Box {
+    face_of(entry.label, words || !tools::stands_without_words(entry))
+}
+
+/// The picture called `label` and beside it that name, `words` where it is wanted; the name alone
+/// where there is no picture.
+pub(super) fn face_of(label: &'static str, words: bool) -> gtk4::Box {
     let face = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-    let picture = picture(entry.label);
-    let words = words || picture.is_none() || !tools::stands_without_words(entry);
+    let picture = picture(label, PictureSize::Row);
     if let Some(picture) = &picture {
         face.append(picture);
     }
-    if words {
-        face.append(&gtk4::Label::new(Some(entry.label)));
+    if words || picture.is_none() {
+        face.append(&gtk4::Label::new(Some(label)));
     }
     face
 }
@@ -368,13 +417,13 @@ fn tip(entry: &Entry, about: &str) -> String {
 }
 
 /// `places` as a menu whose entries are the command menus' own actions.
-fn menu_of(places: &[Place]) -> gio::Menu {
+pub(super) fn menu_of(places: &[Place]) -> gio::Menu {
     let menu = gio::Menu::new();
     let mut section = gio::Menu::new();
     for place in places {
         match place {
             Place::Command(index) => {
-                section.append(Some(ENTRIES[*index].label), Some(&command(*index)));
+                section.append_item(&item(*index, &ENTRIES[*index]));
             }
             Place::Menu(inner) => section.append_submenu(Some(inner.label), &submenu(inner)),
             Place::Line if section.n_items() > 0 => {
@@ -391,19 +440,14 @@ fn menu_of(places: &[Place]) -> gio::Menu {
 }
 
 /// The entries inside `inner`.
-fn submenu(inner: &'static viewer_host::menu::Submenu) -> gio::Menu {
+pub(super) fn submenu(inner: &'static viewer_host::menu::Submenu) -> gio::Menu {
     let menu = gio::Menu::new();
     for (index, entry) in ENTRIES.iter().enumerate() {
         if entry.within == Some(inner) {
-            menu.append(Some(entry.label), Some(&command(index)));
+            menu.append_item(&item(index, entry));
         }
     }
     menu
-}
-
-/// The detailed name of the action that chooses the entry at `index`.
-fn command(index: usize) -> String {
-    format!("{MENU_ACTIONS}.{}", action_name(index))
 }
 
 /// Puts the style sheet of the tools on the display.
@@ -420,17 +464,22 @@ fn style() {
 }
 
 /// Things made for the tools, each reaching the host through `me`.
-struct Maker<'a> {
-    me: &'a Weak<RefCell<Host>>,
-    lamps: Vec<Lamp>,
+pub(super) struct Maker<'a> {
+    pub(super) me: &'a Weak<RefCell<Host>>,
+    pub(super) lamps: Vec<Lamp>,
 }
 
 impl Maker<'_> {
-    /// The button of the entry at `index`.
-    fn button(&mut self, index: usize) -> gtk4::Button {
+    /// The button of the entry at `index` as the small form has it.
+    pub(super) fn button(&mut self, index: usize) -> gtk4::Button {
+        self.dressed(index, &face(&ENTRIES[index], false))
+    }
+
+    /// The button of the entry at `index`, showing `face`.
+    pub(super) fn dressed(&mut self, index: usize, face: &gtk4::Box) -> gtk4::Button {
         let entry = &ENTRIES[index];
         let button = gtk4::Button::new();
-        button.set_child(Some(&face(entry, false)));
+        button.set_child(Some(face));
         button.add_css_class("flat");
         button.add_css_class("quorra-tool");
         button.set_valign(gtk4::Align::Center);
@@ -482,7 +531,7 @@ impl Maker<'_> {
 }
 
 /// A button that opens a menu, called `name` for who cannot see it.
-fn opens(name: &str, tip: &str, menu: &gio::Menu) -> gtk4::MenuButton {
+pub(super) fn opens(name: &str, tip: &str, menu: &gio::Menu) -> gtk4::MenuButton {
     let button = gtk4::MenuButton::new();
     button.set_menu_model(Some(menu));
     button.set_tooltip_text(Some(tip));
@@ -491,6 +540,25 @@ fn opens(name: &str, tip: &str, menu: &gio::Menu) -> gtk4::MenuButton {
     button.set_focus_on_click(false);
     button.update_property(&[gtk4::accessible::Property::Label(name)]);
     button
+}
+
+/// The sizes to choose from.
+fn sizes_menu() -> gio::Menu {
+    let sizes = gio::Menu::new();
+    for (at, (label, _)) in tools::SIZES.iter().enumerate() {
+        sizes.append(Some(label), Some(&format!("{TOOL_ACTIONS}.size({at})")));
+    }
+    sizes
+}
+
+/// The tasks the row has a bar for.
+fn tasks_menu() -> gio::Menu {
+    let tasks = gio::Menu::new();
+    for (at, task) in TASKS.iter().enumerate() {
+        let action = format!("{TOOL_ACTIONS}.task({at})");
+        tasks.append(Some(task.title()), Some(&action));
+    }
+    tasks
 }
 
 impl Host {
@@ -504,17 +572,6 @@ impl Host {
         self.ui
             .window
             .insert_action_group(TOOL_ACTIONS, Some(&actions));
-        let sizes = gio::Menu::new();
-        for (at, (label, _)) in tools::SIZES.iter().enumerate() {
-            sizes.append(Some(label), Some(&format!("{TOOL_ACTIONS}.size({at})")));
-        }
-        let tasks = gio::Menu::new();
-        for (at, task) in TASKS.iter().enumerate() {
-            tasks.append(
-                Some(task.title()),
-                Some(&format!("{TOOL_ACTIONS}.task({at})")),
-            );
-        }
         let me = self.me.clone();
         let page = Typed::new("Page", tools::PAGE_TIP, 5);
         EntryExt::set_alignment(&page.entry, 0.5);
@@ -529,7 +586,7 @@ impl Host {
             page,
             of: gtk4::Label::new(None),
             size,
-            task: opens("Tools", tools::TASK_TIP, &tasks),
+            task: opens("Tools", tools::TASK_TIP, &tasks_menu()),
             hand: gtk4::Button::builder()
                 .child(&hand_child)
                 .css_classes(["flat", "quorra-tool"])
@@ -539,6 +596,7 @@ impl Host {
                 .build(),
             hand_child,
             actions,
+            shared: Vec::new(),
         };
         // Beside the levels' menu, which has one.
         filled.task.set_has_frame(true);
@@ -552,6 +610,17 @@ impl Host {
         };
         let widgets = &self.ui.tools;
         let layout = tools::layout(SYSTEM);
+        let mut shared = Vec::new();
+        let mut share = |place: Place, widget: &gtk4::Widget, into: &gtk4::Box| {
+            let home = stand_for_one();
+            home.append(widget);
+            into.append(&home);
+            shared.push(Shared {
+                place,
+                widget: widget.clone(),
+                home,
+            });
+        };
         for (places, start, end) in [
             (layout.row, &widgets.start, &widgets.end),
             (layout.foot, &widgets.foot_start, &widgets.foot_end),
@@ -562,22 +631,24 @@ impl Host {
                     Place::Space => into = end,
                     Place::Command(index) => into.append(&maker.button(index)),
                     Place::Page => {
-                        into.append(&filled.page.entry);
-                        into.append(&filled.of);
+                        let field = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+                        field.append(&filled.page.entry);
+                        field.append(&filled.of);
+                        share(place, field.upcast_ref(), into);
                     }
                     Place::Size => {
                         let linked = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
                         linked.add_css_class("linked");
                         linked.set_valign(gtk4::Align::Center);
                         linked.append(&filled.size.entry);
-                        let choice = opens("Choose a Size", tools::SIZE_TIP, &sizes);
+                        let choice = opens("Choose a Size", tools::SIZE_TIP, &sizes_menu());
                         choice.set_has_frame(true);
                         linked.append(&choice);
-                        into.append(&linked);
+                        share(place, linked.upcast_ref(), into);
                     }
                     Place::Task => into.append(&filled.task),
-                    Place::Hand => into.append(&filled.hand),
-                    Place::Line | Place::Menu(_) => {}
+                    Place::Hand => share(place, filled.hand.upcast_ref(), into),
+                    Place::Line | Place::Menu(_) | Place::File | Place::Tabs | Place::Search => {}
                 }
             }
         }
@@ -585,6 +656,7 @@ impl Host {
         *widgets.filled.borrow_mut() = Some(Filled {
             lamps: maker.lamps,
             for_marked_words,
+            shared,
             ..filled
         });
         let listener = me;
@@ -613,6 +685,15 @@ impl Host {
             }
         });
         actions.add_action(&task);
+        let tab = gio::SimpleAction::new("tab", Some(glib::VariantTy::INT32));
+        let listener = self.me.clone();
+        tab.connect_activate(move |_, chosen| {
+            let tab = which(chosen).and_then(|at| viewer_host::ribbon::tabs().nth(at));
+            if let Some(task) = tab {
+                with(&listener, |host| host.press_the_tab(task));
+            }
+        });
+        actions.add_action(&tab);
         let size = gio::SimpleAction::new("size", Some(glib::VariantTy::INT32));
         let listener = self.me.clone();
         size.connect_activate(move |_, chosen| {
@@ -724,11 +805,22 @@ impl Host {
         if before.as_ref() == Some(&look) {
             return;
         }
-        if before.as_ref().map(|look| look.task) != Some(look.task) {
-            self.bring_the_bar(&filled, look.task);
+        let form = before.as_ref().map(|look| look.form);
+        if form != Some(look.form) {
+            self.take_the_form(&filled, look.form);
+        }
+        match look.form {
+            Form::Small => {
+                let shown = before.as_ref().map(|look| (look.form, look.task));
+                if shown != Some((look.form, look.task)) {
+                    self.bring_the_bar(&filled, look.task);
+                }
+            }
+            Form::Large => self.show_the_ribbon(before.as_ref(), &look),
         }
         let lamps = self.ui.tools.lamps.borrow().clone();
-        for lamp in filled.lamps.iter().chain(&lamps) {
+        let of_the_ribbon = self.ui.tools.ribbon.lamps();
+        for lamp in filled.lamps.iter().chain(&lamps).chain(&of_the_ribbon) {
             if let Some(lit) = look.lit.iter().find(|lit| lit.entry == lamp.index) {
                 light(&lamp.button, *lit);
             }
@@ -768,6 +860,33 @@ impl Host {
         if before.as_ref().map(|look| look.hidden) != Some(look.hidden) {
             self.apply_chrome();
         }
+        // The words beside a field and the tool in the hand take room in the line of tabs.
+        self.ui.tools.ribbon.fit();
+    }
+
+    /// The tools change to `form`: the fields move into it, and the other's rooms are empty.
+    fn take_the_form(&self, filled: &Filled, form: Form) {
+        let widgets = &self.ui.tools;
+        widgets.form.set(form);
+        if form == Form::Large {
+            self.build_the_ribbon();
+        }
+        for shared in &filled.shared {
+            let stand = match form {
+                Form::Small => Some(shared.home.clone()),
+                Form::Large => widgets.ribbon.stand_of(shared.place),
+            };
+            let Some(stand) = stand else {
+                continue;
+            };
+            if shared.widget.parent().as_ref() != Some(stand.upcast_ref()) {
+                if let Some(old) = shared.widget.parent().and_downcast::<gtk4::Box>() {
+                    old.remove(&shared.widget);
+                }
+                stand.append(&shared.widget);
+            }
+        }
+        widgets.set_visible(self.state.presenting.chrome().tool_bar && !self.state.tools.hidden);
     }
 
     /// The bar of `task` in place of the one that stands, and the choice saying so.
@@ -787,6 +906,7 @@ impl Host {
                 Place::Command(index) => Some(maker.button(index).upcast()),
                 Place::Menu(menu) => {
                     let button = opens(menu.label, menu.tip, &submenu(menu));
+                    tick_as_it_opens(&button, &self.me);
                     button.set_label(menu.label);
                     button.set_always_show_arrow(true);
                     Some(button.upcast())
@@ -804,7 +924,8 @@ impl Host {
             "More Tools\nThe tools there is no room for here.",
             &gio::Menu::new(),
         );
-        match picture(tools::MORE) {
+        tick_as_it_opens(&more, &self.me);
+        match picture(tools::MORE, PictureSize::Row) {
             Some(dots) => more.set_child(Some(&dots)),
             None => more.set_label("More Tools"),
         }

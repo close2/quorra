@@ -200,20 +200,26 @@ impl Host {
         if self.stopped.is_some() {
             return Some(STOPPED);
         }
-        let here = !matches!(entry.does, Does::ToolBar | Does::NullFontSubstitute)
-            && match meant(entry) {
-                Decided::Send(Command::Select(Selection::All | Selection::None)) => false,
-                Decided::Send(_) => true,
-                Decided::Window(act) => has(act),
-                _ => false,
-            };
+        let here = !matches!(
+            entry.does,
+            Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute
+        ) && match meant(entry) {
+            Decided::Send(Command::Select(Selection::All | Selection::None)) => false,
+            Decided::Send(_) => true,
+            Decided::Window(act) => has(act),
+            _ => false,
+        };
         if !here {
             return Some(ELSEWHERE);
         }
         entry.missing(match entry.needs {
             Needs::LongDraw => self.waiting.is_some(),
             Needs::Conversion => self.converter.is_running(),
-            Needs::Nothing | Needs::MarkedWords | Needs::HeldThing | Needs::AnotherDocument => true,
+            Needs::Nothing
+            | Needs::MarkedWords
+            | Needs::HeldThing
+            | Needs::AnotherDocument
+            | Needs::LargeTools => true,
         })
     }
 }

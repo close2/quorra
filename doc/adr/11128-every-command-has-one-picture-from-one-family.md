@@ -1,6 +1,6 @@
 # 11128 — Every command has one picture, from one family drawn by one hand
 
-Status: accepted. Session 3468; points 7 and 8 and the count in point 1 corrected by session 3475, after the pictures were built ([11160](11160-the-pictures-are-a-table-of-outlines-in-the-window-s-shared-half.md)). Follows ADR 11127. The licence was read at its source on 2026-12-28.
+Status: accepted. Session 3468; points 7 and 8 and the count in point 1 corrected by session 3475, after the pictures were built ([11160](11160-the-pictures-are-a-table-of-outlines-in-the-window-s-shared-half.md)); point 6 amended by [11188](11188-the-ribbon-is-the-same-table-drawn-large.md), point 5. Follows ADR 11127. The licence was read at its source on 2026-12-28.
 
 ## Context
 

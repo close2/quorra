@@ -3,7 +3,7 @@
 use super::{Outline, Picture};
 
 /// Every command with a picture, sorted by its name.
-pub(super) static TABLE: [Picture; 131] = [
+pub(super) static TABLE: [Picture; 133] = [
     Picture { command: "Actual Size", mirrored: false, menu: &RATIO_ONE_TO_ONE_20, row: &RATIO_ONE_TO_ONE_20, ribbon: None },
     Picture { command: "Add Comments from Files…", mirrored: false, menu: &COMMENT_ADD_16, row: &COMMENT_ADD_20, ribbon: None },
     Picture { command: "Add Text to the Page", mirrored: false, menu: &TEXT_ADD_T_20, row: &TEXT_ADD_T_20, ribbon: Some(&TEXT_ADD_T_32) },
@@ -57,6 +57,7 @@ pub(super) static TABLE: [Picture; 131] = [
     Picture { command: "Insert", mirrored: false, menu: &DOCUMENT_ADD_16, row: &DOCUMENT_ADD_20, ribbon: Some(&DOCUMENT_ADD_24) },
     Picture { command: "Is This Signed?", mirrored: false, menu: &SHIELD_QUESTION_16, row: &SHIELD_QUESTION_20, ribbon: Some(&SHIELD_QUESTION_32) },
     Picture { command: "Keys", mirrored: false, menu: &KEYBOARD_16, row: &KEYBOARD_20, ribbon: None },
+    Picture { command: "Large with Words", mirrored: false, menu: &PANEL_TOP_EXPAND_20, row: &PANEL_TOP_EXPAND_20, ribbon: None },
     Picture { command: "Last Page", mirrored: true, menu: &ARROW_NEXT_16, row: &ARROW_NEXT_20, ribbon: None },
     Picture { command: "Lay a Page Over…", mirrored: false, menu: &LAYER_20, row: &LAYER_20, ribbon: None },
     Picture { command: "Link…", mirrored: false, menu: &LINK_16, row: &LINK_20, ribbon: None },
@@ -117,6 +118,7 @@ pub(super) static TABLE: [Picture; 131] = [
     Picture { command: "Side Panel", mirrored: true, menu: &PANEL_LEFT_16, row: &PANEL_LEFT_20, ribbon: Some(&PANEL_LEFT_32) },
     Picture { command: "Sign Several…", mirrored: false, menu: &OWN_SIGN_SEVERAL_20, row: &OWN_SIGN_SEVERAL_20, ribbon: None },
     Picture { command: "Sign…", mirrored: false, menu: &SIGNATURE_16, row: &SIGNATURE_20, ribbon: Some(&SIGNATURE_32) },
+    Picture { command: "Small in One Row", mirrored: false, menu: &PANEL_TOP_CONTRACT_20, row: &PANEL_TOP_CONTRACT_20, ribbon: None },
     Picture { command: "Split", mirrored: false, menu: &SPLIT_VERTICAL_16, row: &SPLIT_VERTICAL_20, ribbon: None },
     Picture { command: "Split…", mirrored: false, menu: &DOCUMENT_SPLIT_HINT_16, row: &DOCUMENT_SPLIT_HINT_20, ribbon: Some(&DOCUMENT_SPLIT_HINT_24) },
     Picture { command: "Stamp", mirrored: false, menu: &OWN_STAMP_20, row: &OWN_STAMP_20, ribbon: Some(&OWN_STAMP_24) },
@@ -1208,6 +1210,18 @@ static PANEL_LEFT_20: Outline = Outline {
 static PANEL_LEFT_32: Outline = Outline {
     grid: 32,
     ink: &[0, 3072, 1536, 1, 3072, 6656, 1, 6528, 6656, 2, 6881, 6656, 7168, 6369, 7168, 6016, 1, 7168, 2176, 2, 7168, 1823, 6881, 1536, 6528, 1536, 1, 3072, 1536, 3, 0, 2560, 1536, 1, 1664, 1536, 2, 1311, 1536, 1024, 1823, 1024, 2176, 1, 1024, 6016, 2, 1024, 6369, 1311, 6656, 1664, 6656, 1, 2560, 6656, 1, 2560, 1536, 3, 0, 512, 2176, 2, 512, 1540, 1028, 1024, 1664, 1024, 1, 6528, 1024, 2, 7164, 1024, 7680, 1540, 7680, 2176, 1, 7680, 6016, 2, 7680, 6652, 7164, 7168, 6528, 7168, 1, 1664, 7168, 2, 1028, 7168, 512, 6652, 512, 6016, 1, 512, 2176, 3],
+    destructive: &[],
+};
+
+static PANEL_TOP_CONTRACT_20: Outline = Outline {
+    grid: 20,
+    ink: &[0, 2688, 2259, 1, 2912, 2515, 2, 2958, 2568, 3039, 2574, 3092, 2527, 2, 3145, 2481, 3151, 2400, 3104, 2346, 1, 2656, 1834, 2, 2632, 1807, 2597, 1791, 2560, 1791, 2, 2523, 1791, 2488, 1807, 2464, 1834, 1, 2016, 2346, 2, 1969, 2400, 1975, 2481, 2028, 2527, 2, 2081, 2574, 2162, 2568, 2208, 2515, 1, 2432, 2259, 1, 2432, 3201, 2, 2432, 3272, 2489, 3329, 2560, 3329, 2, 2631, 3329, 2688, 3272, 2688, 3201, 1, 2688, 2259, 3, 0, 1024, 4096, 2, 741, 4096, 512, 3867, 512, 3584, 1, 512, 1536, 2, 512, 1253, 741, 1024, 1024, 1024, 1, 4096, 1024, 2, 4379, 1024, 4608, 1253, 4608, 1536, 1, 4608, 3584, 2, 4608, 3867, 4379, 4096, 4096, 4096, 1, 1024, 4096, 3, 0, 768, 3584, 2, 768, 3725, 883, 3840, 1024, 3840, 1, 4096, 3840, 2, 4237, 3840, 4352, 3725, 4352, 3584, 1, 4352, 2304, 1, 3371, 2304, 2, 3355, 2259, 3330, 2216, 3297, 2178, 1, 3183, 2048, 1, 4352, 2048, 1, 4352, 1536, 2, 4352, 1395, 4237, 1280, 4096, 1280, 1, 1024, 1280, 2, 883, 1280, 768, 1395, 768, 1536, 1, 768, 2048, 1, 1937, 2048, 1, 1823, 2178, 2, 1790, 2216, 1765, 2259, 1749, 2304, 1, 768, 2304, 1, 768, 3584, 3],
+    destructive: &[],
+};
+
+static PANEL_TOP_EXPAND_20: Outline = Outline {
+    grid: 20,
+    ink: &[0, 2688, 2861, 1, 2912, 2605, 2, 2958, 2552, 3039, 2546, 3092, 2593, 2, 3145, 2639, 3151, 2720, 3104, 2774, 1, 2656, 3286, 2, 2632, 3313, 2597, 3329, 2560, 3329, 2, 2523, 3329, 2488, 3313, 2464, 3286, 1, 2016, 2774, 2, 1969, 2720, 1975, 2639, 2028, 2593, 2, 2081, 2546, 2162, 2552, 2208, 2605, 1, 2432, 2861, 1, 2432, 1919, 2, 2432, 1848, 2489, 1791, 2560, 1791, 2, 2631, 1791, 2688, 1848, 2688, 1919, 1, 2688, 2861, 3, 0, 1024, 4096, 2, 741, 4096, 512, 3867, 512, 3584, 1, 512, 1536, 2, 512, 1253, 741, 1024, 1024, 1024, 1, 4096, 1024, 2, 4379, 1024, 4608, 1253, 4608, 1536, 1, 4608, 3584, 2, 4608, 3867, 4379, 4096, 4096, 4096, 1, 1024, 4096, 3, 0, 768, 3584, 2, 768, 3725, 883, 3840, 1024, 3840, 1, 4096, 3840, 2, 4237, 3840, 4352, 3725, 4352, 3584, 1, 4352, 2304, 1, 2944, 2304, 1, 2944, 2048, 1, 4352, 2048, 1, 4352, 1536, 2, 4352, 1395, 4237, 1280, 4096, 1280, 1, 1024, 1280, 2, 883, 1280, 768, 1395, 768, 1536, 1, 768, 2048, 1, 2176, 2048, 1, 2176, 2304, 1, 768, 2304, 1, 768, 3584, 3],
     destructive: &[],
 };
 

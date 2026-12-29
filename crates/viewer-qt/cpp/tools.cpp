@@ -4,6 +4,7 @@
 // that show it.
 
 #include "parts.h"
+#include "ribbon.h"
 #include "tools.h"
 #include "window.h"
 
@@ -52,8 +53,8 @@ namespace {
 class PictureEngine : public QIconEngine
 {
 public:
-    PictureEngine(QPainterPath shape, QPainterPath red)
-        : shape_(std::move(shape)), red_(std::move(red))
+    PictureEngine(QPainterPath shape, QPainterPath red, int side)
+        : shape_(std::move(shape)), red_(std::move(red)), side_(side)
     {
     }
 
@@ -64,8 +65,8 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->translate(rect.topLeft());
-        painter->scale(static_cast<qreal>(rect.width()) / kPicture,
-                       static_cast<qreal>(rect.height()) / kPicture);
+        painter->scale(static_cast<qreal>(rect.width()) / side_,
+                       static_cast<qreal>(rect.height()) / side_);
         const QPalette palette = QGuiApplication::palette();
         const QColor words = palette.color(group, QPalette::ButtonText);
         painter->fillPath(shape_, words);
@@ -87,15 +88,18 @@ public:
         return drawn;
     }
 
-    QIconEngine* clone() const override { return new PictureEngine(shape_, red_); }
+    QIconEngine* clone() const override { return new PictureEngine(shape_, red_, side_); }
 
 private:
     QPainterPath shape_;
     QPainterPath red_;
+    /// The side of the square both are written in.
+    int side_;
 };
 
-/// The picture `Host::tool_picture` states, or a null icon where it states none.
-QIcon pictureOf(const rust::Vec<float>& steps)
+} // namespace
+
+QIcon pictureOf(const rust::Vec<float>& steps, int side)
 {
     if (steps.empty()) {
         return {};
@@ -133,8 +137,10 @@ QIcon pictureOf(const rust::Vec<float>& steps)
         }
         index += taken;
     }
-    return QIcon(new PictureEngine(shapes[0], shapes[1]));
+    return QIcon(new PictureEngine(shapes[0], shapes[1], side));
 }
+
+namespace {
 
 /// The keys of an entry in the row: Enter takes what was typed and Escape leaves it, and neither
 /// reaches the page, where Enter presses a push-button and Escape clears what is marked.
@@ -213,7 +219,8 @@ QString tipOf(const QtCommandEntry& entry)
     return QStringLiteral("%1\n%2").arg(name, text(entry.tip));
 }
 
-/// `entry` in a button that has its picture, or its words, already.
+} // namespace
+
 void light(ToolButton* button, const QtCommandEntry& entry)
 {
     // A button that switches nothing is no switch to an assistive technology either, until its
@@ -225,6 +232,8 @@ void light(ToolButton* button, const QtCommandEntry& entry)
     button->setEnabled(entry.enabled);
     button->setToolTip(plainTip(tipOf(entry)));
 }
+
+namespace {
 
 constexpr int kGap = 2;
 constexpr int kMargin = 4;
@@ -330,10 +339,32 @@ void ToolStrip::setItems(std::vector<Item> items, bool more)
     }
     items_ = std::move(items);
     always_ = more;
-    // Tab goes through them as they stand.
+    chain();
+    arrange();
+    updateGeometry();
+}
+
+void ToolStrip::adopt()
+{
+    for (const Item& item : items_) {
+        if (item.widget != nullptr && !holds(item)) {
+            item.widget->setParent(this);
+        }
+    }
+    chain();
+    arrange();
+}
+
+bool ToolStrip::holds(const Item& item) const
+{
+    return item.widget != nullptr && item.widget->parentWidget() == this;
+}
+
+void ToolStrip::chain()
+{
     QWidget* before = nullptr;
     for (const Item& item : items_) {
-        if (item.widget != nullptr) {
+        if (holds(item)) {
             if (before != nullptr) {
                 setTabOrder(before, item.widget);
             }
@@ -343,8 +374,6 @@ void ToolStrip::setItems(std::vector<Item> items, bool more)
     if (before != nullptr) {
         setTabOrder(before, more_);
     }
-    arrange();
-    updateGeometry();
 }
 
 void ToolStrip::setWanted(std::size_t index, bool wanted)
@@ -364,13 +393,14 @@ void ToolStrip::arrange()
     std::vector<int> widths;
     widths.reserve(items_.size());
     for (const Item& item : items_) {
-        const bool there = item.wanted && item.widget != nullptr;
+        const bool there = item.wanted && holds(item);
         widths.push_back(!there                    ? 0
                          : item.kind == Kind::Line ? kLineRoom
                                                    : item.widget->sizeHint().width() + kGap);
     }
     const int more = more_->sizeHint().width() + kGap;
     const int room = width() - 2 * kMargin - (always_ ? more : 0);
+    const std::vector<std::size_t> before = hidden_;
     const std::vector<bool> stays = fit_(widths, room, always_ ? 0 : more);
     hidden_.clear();
     int taken = 0;
@@ -381,7 +411,7 @@ void ToolStrip::arrange()
             hidden_.push_back(at);
         }
     }
-    const bool shows = always_ || !hidden_.empty();
+    const bool shows = !lost && (always_ || !hidden_.empty());
     int spare = std::max(0, room - taken - (shows && !always_ ? more : 0));
     int x = kMargin;
     const auto place = [this](QWidget* widget, int left, int wide, int tall) {
@@ -394,7 +424,7 @@ void ToolStrip::arrange()
             x += std::exchange(spare, 0);
             continue;
         }
-        if (item.widget == nullptr) {
+        if (!holds(item)) {
             continue;
         }
         const bool shown = stays[at] && item.wanted;
@@ -413,6 +443,9 @@ void ToolStrip::arrange()
     }
     more_->setVisible(shows);
     arranging_ = false;
+    if (lost && before != hidden_) {
+        lost(hidden_);
+    }
 }
 
 QSize ToolStrip::sizeHint() const
@@ -451,7 +484,7 @@ void MainWindow::buildTools()
         bar->setMovable(false);
         auto* held = new ToolStrip(
             bar, height,
-            [this, row](const std::vector<int>& widths, int room, int more) {
+            [this, row](std::vector<int>& widths, int room, int more) {
                 const rust::Vec<bool> stays = host_->tools_fit(
                     row, rust::Slice<const std::int32_t>(widths.data(), widths.size()), room, more);
                 return std::vector<bool>(stays.begin(), stays.end());
@@ -462,6 +495,11 @@ void MainWindow::buildTools()
         bar->addWidget(held);
         return std::pair(bar, held);
     };
+    // The other form of the row and the bar, which one of the two is there at a time.
+    ribbonBar_ = addToolBar(QStringLiteral("Ribbon"));
+    ribbonBar_->setMovable(false);
+    ribbonBar_->hide();
+    addToolBarBreak();
     std::tie(navigate_, row_) = strip(QStringLiteral("Tools"), true);
     addToolBarBreak();
     std::tie(taskBar_, bar_) = strip(QStringLiteral("Task"), false);
@@ -476,7 +514,7 @@ void MainWindow::fillTools()
     if (pageEntry_ != nullptr) {
         return;
     }
-    const QIcon more = pictureOf(host_->tool_picture("more", false));
+    const QIcon more = pictureOf(host_->tool_picture("more", false, false));
     row_->more()->setIcon(more);
     bar_->more()->setIcon(more);
     std::vector<ToolStrip::Item> items;
@@ -484,6 +522,7 @@ void MainWindow::fillTools()
         items.push_back({static_cast<Kind>(place.kind), toolWidget(place, row_)});
     }
     row_->setItems(std::move(items), false);
+    qApp->installEventFilter(new ToolKeys(this));
     showTools();
 }
 
@@ -496,7 +535,7 @@ void MainWindow::fillTaskBar()
     bar_->setItems(std::move(items), !host_->tool_bar(true).empty());
 }
 
-QWidget* MainWindow::toolWidget(const QtToolPlace& place, QWidget* parent)
+QWidget* MainWindow::toolWidget(const QtToolPlace& place, QWidget* parent, Face face)
 {
     const Kind kind = static_cast<Kind>(place.kind);
     switch (kind) {
@@ -520,13 +559,17 @@ QWidget* MainWindow::toolWidget(const QtToolPlace& place, QWidget* parent)
     const QString label = text(place.label);
     button->setAccessibleName(label);
     button->setToolTip(plainTip(QStringLiteral("%1\n%2").arg(label, text(place.tip))));
-    const QIcon picture =
-        pictureOf(host_->tool_picture(place.label, layoutDirection() == Qt::RightToLeft));
+    const bool large = face == Face::Large;
+    const int side = large ? kLargePicture : kPicture;
+    const QIcon picture = pictureOf(
+        host_->tool_picture(place.label, large, layoutDirection() == Qt::RightToLeft), side);
     button->setIcon(picture);
-    button->setText(label);
-    button->setToolButtonStyle(picture.isNull() ? Qt::ToolButtonTextOnly
-                               : place.words    ? Qt::ToolButtonTextBesideIcon
-                                                : Qt::ToolButtonIconOnly);
+    button->setIconSize(QSize(side, side));
+    button->setText(large ? text(in_two_lines(place.label)) : label);
+    button->setToolButtonStyle(picture.isNull()                        ? Qt::ToolButtonTextOnly
+                               : large                                 ? Qt::ToolButtonTextUnderIcon
+                               : place.words || face == Face::Beside   ? Qt::ToolButtonTextBesideIcon
+                                                                       : Qt::ToolButtonIconOnly);
     if (kind == Kind::Command) {
         const std::size_t index = place.entries.front().index;
         button->setProperty("quorraEntry", QVariant::fromValue<qulonglong>(index));
@@ -577,15 +620,11 @@ QWidget* MainWindow::toolWidget(const QtToolPlace& place, QWidget* parent)
         });
     } else {
         // Read again as it opens: what can be done has changed since the button was made.
-        const QString label = text(place.label);
-        connect(menu, &QMenu::aboutToShow, this, [this, menu, label] {
+        button->setProperty("quorraMenu", label);
+        connect(menu, &QMenu::aboutToShow, this, [this, menu, inside = place.label] {
             menu->clear();
-            for (const QtToolPlace& now : host_->tool_bar(false)) {
-                if (static_cast<Kind>(now.kind) == Kind::Menu && text(now.label) == label) {
-                    for (const QtCommandEntry& entry : now.entries) {
-                        addCommand(menu, entry);
-                    }
-                }
+            for (const QtCommandEntry& entry : host_->menu_inside(inside)) {
+                addCommand(menu, entry);
             }
         });
     }
@@ -694,6 +733,7 @@ void MainWindow::showTools()
         return;
     }
     const QtTools look = host_->tools_look();
+    showBars();
     const int task = static_cast<int>(look.task);
     if (task != taskShown_) {
         taskShown_ = task;
@@ -703,8 +743,12 @@ void MainWindow::showTools()
             QStringLiteral("%1: %2").arg(taskButton_->accessibleName(), text(tasks[look.task * 2])));
         row_->arrange();
     }
-    taskBar_->setVisible(task != 0 && host_->chrome().tool_bar);
-    for (const ToolStrip* strip : {row_, bar_}) {
+    taskBar_->setVisible(!look.large && task != 0 && host_->chrome().tool_bar);
+    std::vector<ToolStrip*> strips = {row_, bar_};
+    if (ribbon_ != nullptr) {
+        strips.push_back(ribbon_->line);
+    }
+    for (const ToolStrip* strip : strips) {
         for (const ToolStrip::Item& item : strip->items()) {
             if (item.kind != Kind::Command) {
                 continue;
@@ -723,14 +767,16 @@ void MainWindow::showTools()
             handButton_->setText(text(held.label));
             handButton_->setAccessibleName(text(held.label));
             handButton_->setIcon(pictureOf(
-                host_->tool_picture(held.label, layoutDirection() == Qt::RightToLeft)));
+                host_->tool_picture(held.label, false, layoutDirection() == Qt::RightToLeft)));
             handButton_->setChecked(true);
             handButton_->setToolTip(plainTip(QStringLiteral("%1\nPuts this tool down.").arg(text(held.label))));
         }
-        const std::vector<ToolStrip::Item>& items = row_->items();
-        for (std::size_t at = 0; at < items.size(); ++at) {
-            if (items[at].kind == Kind::Hand) {
-                row_->setWanted(at, !look.apart.empty());
+        for (ToolStrip* strip : strips) {
+            const std::vector<ToolStrip::Item>& items = strip->items();
+            for (std::size_t at = 0; at < items.size(); ++at) {
+                if (items[at].kind == Kind::Hand) {
+                    strip->setWanted(at, !look.apart.empty());
+                }
             }
         }
     }
@@ -741,50 +787,57 @@ void MainWindow::showTools()
     const QString of = text(look.of);
     if (pageOf_->text() != of) {
         pageOf_->setText(of);
-        row_->arrange();
+        for (ToolStrip* strip : strips) {
+            strip->arrange();
+        }
     }
     QLineEdit* size = sizeEntry_->lineEdit();
     if (!size->isModified()) {
         sizeEntry_->setCurrentIndex(look.chosen);
         restoreTyped(size, text(look.size));
     }
+    if (look.large) {
+        showRibbon(look);
+    }
+}
+
+void MainWindow::addPlace(QMenu* menu, const QtToolPlace& place)
+{
+    switch (static_cast<Kind>(place.kind)) {
+    case Kind::Command:
+        addCommand(menu, place.entries.front());
+        break;
+    case Kind::Menu: {
+        QMenu* inner = menu->addMenu(text(place.label));
+        inner->setToolTipsVisible(true);
+        for (const QtCommandEntry& entry : place.entries) {
+            addCommand(inner, entry);
+        }
+        break;
+    }
+    case Kind::Size:
+        addSizes(menu->addMenu(text(place.label)));
+        break;
+    case Kind::Task: {
+        QMenu* inner = menu->addMenu(text(place.label));
+        inner->setToolTipsVisible(true);
+        addTasks(inner);
+        break;
+    }
+    case Kind::Line:
+        menu->addSeparator();
+        break;
+    default:
+        break;
+    }
 }
 
 void MainWindow::fillMore(QMenu* menu, bool row, const std::vector<std::size_t>& hidden)
 {
-    const auto add = [this, menu](const QtToolPlace& place) {
-        switch (static_cast<Kind>(place.kind)) {
-        case Kind::Command:
-            addCommand(menu, place.entries.front());
-            break;
-        case Kind::Menu: {
-            QMenu* inner = menu->addMenu(text(place.label));
-            inner->setToolTipsVisible(true);
-            for (const QtCommandEntry& entry : place.entries) {
-                addCommand(inner, entry);
-            }
-            break;
-        }
-        case Kind::Size:
-            addSizes(menu->addMenu(text(place.label)));
-            break;
-        case Kind::Task: {
-            QMenu* inner = menu->addMenu(text(place.label));
-            inner->setToolTipsVisible(true);
-            addTasks(inner);
-            break;
-        }
-        case Kind::Line:
-            menu->addSeparator();
-            break;
-        default:
-            break;
-        }
-    };
     const rust::Vec<QtToolPlace> places = row ? host_->tool_row() : host_->tool_bar(false);
     for (const std::size_t at : hidden) {
         if (at < places.size()) {
-            add(places[at]);
+            addPlace(menu, places[at]);
         }
     }
     if (!row) {
@@ -792,7 +845,7 @@ void MainWindow::fillMore(QMenu* menu, bool row, const std::vector<std::size_t>&
             menu->addSeparator();
         }
         for (const QtToolPlace& place : host_->tool_bar(true)) {
-            add(place);
+            addPlace(menu, place);
         }
     }
 }
@@ -1166,9 +1219,55 @@ private:
 
 } // namespace
 
+QListWidget* commandList(QWidget* parent)
+{
+    auto* list = new QListWidget(parent);
+    list->setItemDelegate(new CommandDelegate(list));
+    list->setUniformItemSizes(true);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setAccessibleName(QStringLiteral("Commands"));
+    return list;
+}
+
+std::optional<std::size_t> commandChosen(const QListWidget* list)
+{
+    const QListWidgetItem* item = list->currentItem();
+    if (item == nullptr || !item->data(kCommandEnabled).toBool()) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(item->data(kCommandIndex).toULongLong());
+}
+
+void MainWindow::listCommands(QListWidget* list, QLabel* none, const QString& typed)
+{
+    const QByteArray utf8 = typed.toUtf8();
+    const rust::Str words(utf8.constData(), static_cast<std::size_t>(utf8.size()));
+    list->clear();
+    for (const QtCommandLine& line : host_->command_lines(words)) {
+        auto* item = new QListWidgetItem(
+            pictureOf(host_->tool_picture(line.name, false, layoutDirection() == Qt::RightToLeft)),
+            text(line.name), list);
+        const QString beneath = text(line.beneath);
+        const QString key = text(line.key);
+        item->setData(kCommandIndex, QVariant::fromValue<qulonglong>(line.index));
+        item->setData(kCommandKey, key);
+        item->setData(kCommandBeneath, beneath);
+        item->setData(kCommandEnabled, line.enabled);
+        item->setData(Qt::AccessibleTextRole,
+                      QStringList{text(line.name), key, beneath}.join(QStringLiteral(". ")));
+    }
+    list->setCurrentRow(0);
+    none->setText(text(command_not_found(words)));
+    none->setVisible(list->count() == 0);
+}
+
 void MainWindow::findACommand()
 {
     if (busy_) {
+        return;
+    }
+    if (ribbon_ != nullptr && ribbon_->search->isVisible()) {
+        ribbon_->search->setFocus(Qt::ShortcutFocusReason);
         return;
     }
     QDialog dialog(this);
@@ -1178,11 +1277,7 @@ void MainWindow::findACommand()
     field->setPlaceholderText(text(command_prompt()));
     field->setAccessibleName(dialog.windowTitle());
     field->setClearButtonEnabled(true);
-    auto* list = new QListWidget(&dialog);
-    list->setItemDelegate(new CommandDelegate(list));
-    list->setUniformItemSizes(true);
-    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    list->setAccessibleName(QStringLiteral("Commands"));
+    QListWidget* list = commandList(&dialog);
     // Labels of this window's own words; what was typed is shown as the characters it is.
     QLabel* none = plainLabel({}, &dialog);
     none->setWordWrap(true);
@@ -1191,34 +1286,13 @@ void MainWindow::findACommand()
     layout->addWidget(none);
     layout->addWidget(list);
 
-    const auto fill = [this, list, none](const QString& typed) {
-        const QByteArray utf8 = typed.toUtf8();
-        const rust::Str words(utf8.constData(), static_cast<std::size_t>(utf8.size()));
-        list->clear();
-        for (const QtCommandLine& line : host_->command_lines(words)) {
-            auto* item = new QListWidgetItem(
-                pictureOf(host_->tool_picture(line.name, layoutDirection() == Qt::RightToLeft)),
-                text(line.name), list);
-            const QString beneath = text(line.beneath);
-            const QString key = text(line.key);
-            item->setData(kCommandIndex, QVariant::fromValue<qulonglong>(line.index));
-            item->setData(kCommandKey, key);
-            item->setData(kCommandBeneath, beneath);
-            item->setData(kCommandEnabled, line.enabled);
-            item->setData(Qt::AccessibleTextRole,
-                          QStringList{text(line.name), key, beneath}.join(QStringLiteral(". ")));
-        }
-        list->setCurrentRow(0);
-        none->setText(text(command_not_found(words)));
-        none->setVisible(list->count() == 0);
-    };
+    const auto fill = [this, list, none](const QString& typed) { listCommands(list, none, typed); };
     fill({});
     connect(field, &QLineEdit::textChanged, &dialog, fill);
     std::optional<std::size_t> chosen;
     const auto choose = [&chosen, &dialog, list] {
-        const QListWidgetItem* item = list->currentItem();
-        if (item != nullptr && item->data(kCommandEnabled).toBool()) {
-            chosen = static_cast<std::size_t>(item->data(kCommandIndex).toULongLong());
+        chosen = commandChosen(list);
+        if (chosen.has_value()) {
             dialog.accept();
         }
     };

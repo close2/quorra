@@ -77,6 +77,8 @@ mod opening_panel_tests;
 #[cfg(test)]
 mod print_losses_tests;
 #[cfg(test)]
+mod ribbon_tests;
+#[cfg(test)]
 mod search_tests;
 #[cfg(test)]
 mod signature_report_tests;
@@ -108,6 +110,7 @@ mod react;
 mod replaced_file;
 mod requests;
 mod restrictions;
+mod ribbon;
 mod rich_text;
 #[cfg(test)]
 mod shown_here;

@@ -2,7 +2,7 @@
 
 By round 3468, 2026-12-28. ADR [11127](../adr/11127-the-tools-come-in-two-forms-large-with-words-or-small-in-a-row.md) has the two forms and their reasons, ADR
 [11128](../adr/11128-every-command-has-one-picture-from-one-family.md) the pictures, ADR [10750](../adr/10750-one-list-of-commands-and-each-system-s-own-way-to-hold-it.md) the one table. This page is that table's new
-columns: names are those of the five maps, which say what is there today. The table, the pictures and the plain row are built; the ribbon is not. A name in Fluent UI System Icons stands beside each command; *(own)* is one we draw, *(words)* one without a picture.
+columns: names are those of the five maps, which say what is there today. The table, the pictures and both forms are built for GTK and Qt (ADR 11188); *Pages* comes with its first command. A name in Fluent UI System Icons stands beside each command; *(own)* is one we draw, *(words)* one without a picture.
 
 ## In sight in both forms
 

@@ -471,6 +471,11 @@ the page. The page's field shows the name the document gives the page (§12.4.2)
 moving; the size's field takes a number or a name from its list. *Read*, *Comment* and *Document* are the tasks; a tool taken up brings its bar and Escape
 goes back a step at a time. What stands where is `viewer_host::tools`'s, and the widgets come after page one (ADR 11164). The other windows have the menus or the keys alone.
 
+**The same tools large, with words: a ribbon.** *View ▸ Tools* or the button at the end of the row changes the form at once, and the page, the tool and what is being typed stay. The ribbon
+has *File*, a tab for each task that has a command, the page and the size, and a field in which a command is found; a narrow window makes its groups small, then one button each. Ctrl+F1 or a press on the
+open tab folds it to one line. Alt shows its letters, and F6 goes from the tools to the panel to the page. What stands where is `viewer_host::ribbon`'s, off the one table; nothing of it is made until a person
+chooses it (ADR 11188). The form lasts as long as the window.
+
 **Every command is found by typing what one wants.** Alt+Q puts a list up in `quorra-qt`, `quorra-gtk`, `quorra` and `quorra-confined`; *bookmarks* leads to
 the *Contents*, a command that can do nothing now says why, and the five used last stand first. In the two windows without menus the list is the menu, so
 attaching a file is in reach there, and a right click opens it too. What is found and in which order is `viewer_host::command_search`'s (ADR 11166).

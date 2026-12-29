@@ -44,13 +44,15 @@ fn every_name_in_a_row_is_in_the_table() {
 #[test]
 fn the_one_row_is_the_table_s() {
     let row = layout(System::Kde).row;
-    let commands: Vec<&str> = row
+    let mut commands: Vec<&str> = row
         .iter()
         .filter_map(|place| match place {
             Place::Command(index) => Some(ENTRIES[*index].label),
             _ => None,
         })
         .collect();
+    // At its end, the button to the other form.
+    assert_eq!(commands.pop(), Some(LARGE));
     let stated: Vec<&str> = plain_row().iter().map(|entry| entry.label).collect();
     assert_eq!(commands, stated);
 }
@@ -196,11 +198,11 @@ fn a_narrow_row_gives_up_its_last_things_first_and_the_page_last() {
     let row = layout(System::Kde).row;
     let whole = left(&row, 1000);
     assert_eq!(whole.first().map(String::as_str), Some("Side Panel"));
-    assert_eq!(whole.last().map(String::as_str), Some("Print…"));
-    // 15 buttons and fields are 150 wide and the five lines 5; one less has no room for all.
-    assert_eq!(left(&row, 155), whole);
-    let narrower = left(&row, 154);
-    assert_eq!(narrower.last().map(String::as_str), Some("[Task]"));
+    assert_eq!(whole.last().map(String::as_str), Some(LARGE));
+    // 16 buttons and fields are 160 wide and the five lines 5; one less has no room for all.
+    assert_eq!(left(&row, 165), whole);
+    let narrower = left(&row, 164);
+    assert_eq!(narrower.last().map(String::as_str), Some("Save"));
     let narrow = left(&row, 60);
     assert_eq!(
         narrow,
@@ -289,7 +291,7 @@ fn four_pages() -> Vec<u8> {
 }
 
 /// A window of 600 by 400 over [`four_pages`], with no toolkit.
-fn window() -> WindowState {
+pub(crate) fn window() -> WindowState {
     let mut viewer: Viewer = crate::loading::viewer((600, 400));
     let events: Vec<_> = viewer
         .handle(Command::Open {
@@ -328,7 +330,7 @@ fn window() -> WindowState {
     window
 }
 
-fn looked(window: &mut WindowState) -> Look {
+pub(crate) fn looked(window: &mut WindowState) -> Look {
     look(window, System::Kde, 1.0, false)
 }
 

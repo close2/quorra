@@ -1,6 +1,6 @@
 //! The tools beside the page: which form they have, which task is chosen, which tool is in the
 //! hand, and what stands in the row and in the bar beneath it now (ADRs 10752, 10757, 11127,
-//! 11164).
+//! 11164). What stands in the other form is [`crate::ribbon`]'s.
 //!
 //! A window asks three things of this module and decides none of them itself:
 //!
@@ -16,7 +16,7 @@
 //! widths a window measured and says which places go behind *more*.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use viewer_core::{Answer, Command, PageTarget, Query, Zoom};
 
@@ -24,6 +24,7 @@ use crate::answering::Answering;
 use crate::keys::{ACTUAL_SIZE, System, WindowAct};
 use crate::menu::{ENTRIES, Entry, Submenu, Task, Weight};
 use crate::native_window::WindowState;
+use crate::ribbon::{self, Letters};
 
 /// Which of the two forms the tools have (ADR 11127). Both hold the same commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -43,8 +44,14 @@ pub struct Tools {
     pub form: Form,
     /// The task whose bar stands beneath the row, or whose tab is open.
     pub task: Task,
-    /// Whether the person hid the row and the bar.
+    /// Whether the person hid the tools, whichever form they have.
     pub hidden: bool,
+    /// Where the groups of the open tab are, in the form that has tabs.
+    pub body: Body,
+    /// Which letters the ribbon shows.
+    pub(crate) letters: Letters,
+    /// Whether Alt went down and nothing was pressed since.
+    pub(crate) alt_alone: bool,
     /// The tool that was in the hand when [`look`] last looked, so that one taken up since is known
     /// from one held all along.
     hand: Option<Tool>,
@@ -56,6 +63,9 @@ impl Default for Tools {
             form: Form::Small,
             task: Task::Read,
             hidden: false,
+            body: Body::Open,
+            letters: Letters::Hidden,
+            alt_alone: false,
             hand: None,
         }
     }
@@ -131,6 +141,12 @@ pub enum Place {
     Line,
     /// Room that pushes what follows to the far end.
     Space,
+    /// The button that opens the *File* menu, which stands in the ribbon alone, as the next two do.
+    File,
+    /// The tabs, one for each task.
+    Tabs,
+    /// The field in which a command is looked for.
+    Search,
 }
 
 /// What stands where in the small form on one system.
@@ -153,6 +169,10 @@ enum Slot {
 }
 
 use Slot::{Is, Named};
+
+/// The button at the end of the row, which changes to the form with words. It stands in the row and
+/// in no column of the table, since the row has it for what it is and not for what it does.
+const LARGE: &str = "Large with Words";
 
 /// The row where one row holds everything (ADR 10757 point 1).
 const ONE_ROW: &[Slot] = &[
@@ -178,6 +198,7 @@ const ONE_ROW: &[Slot] = &[
     Is(Place::Line),
     Named("Save"),
     Named("Print…"),
+    Named(LARGE),
 ];
 
 /// GNOME's header bar, whose guide wants few controls in it.
@@ -188,6 +209,7 @@ const HEADER: &[Slot] = &[
     Is(Place::Space),
     Named("Find…"),
     Is(Place::Task),
+    Named(LARGE),
 ];
 
 /// GNOME's small row at the foot of the page.
@@ -202,7 +224,7 @@ const FOOT: &[Slot] = &[
 ];
 
 /// Where the entry called `label` is in the table.
-fn named(label: &str) -> Option<usize> {
+pub(crate) fn named(label: &str) -> Option<usize> {
     ENTRIES.iter().position(|entry| entry.label == label)
 }
 
@@ -298,6 +320,8 @@ pub fn stands_without_words(entry: &Entry) -> bool {
             | "Redo"
             | "Highlight"
             | "Text Box"
+            | "Large with Words"
+            | "Small in One Row"
     )
 }
 
@@ -414,19 +438,46 @@ pub enum Aim {
     Thing,
 }
 
+/// Where the groups of the open tab are, in the form that has tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Body {
+    /// Between the tabs and the page.
+    Open,
+    /// Folded away: only the tabs are there.
+    Folded,
+    /// Folded, and over the page until something is chosen.
+    OverThePage,
+}
+
+impl Body {
+    /// Where it is once what stands over the page has been put away.
+    pub(crate) fn put_away(self) -> Self {
+        match self {
+            Self::OverThePage => Self::Folded,
+            Self::Open | Self::Folded => self,
+        }
+    }
+}
+
 /// Everything the tools show at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Look {
-    /// The task chosen, whose [`bar`] stands beneath the row.
+    /// Which form they have.
+    pub form: Form,
+    /// The task chosen, whose [`bar`] stands beneath the row or whose tab is open.
     pub task: Task,
-    /// Every command that has a button in the row, at the foot or in the bar.
+    /// Where the open tab's groups are.
+    pub body: Body,
+    /// Which letters the ribbon shows.
+    pub letters: Letters,
+    /// Every command that has a button in sight.
     pub lit: Vec<Lit>,
     /// The entry of the tool in the hand where no button in sight is its own: it gets one, at
     /// [`Place::Hand`], because one has to see what is in the hand and how to put it down.
     pub apart: Option<usize>,
     /// What the pointer over the page shows.
     pub aim: Aim,
-    /// Whether the person hid the row and the bar.
+    /// Whether the person hid the tools.
     pub hidden: bool,
     /// The page's field.
     pub page: PageField,
@@ -442,16 +493,10 @@ pub struct Look {
 /// button — rather than at each of them.
 pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool) -> Look {
     let hand = one_in_the_hand(window);
-    let task = window.tools.task;
-    let layout = layout(system);
+    let task = shown_task(window.tools);
+    let body = window.tools.body;
     let mut lit: Vec<Lit> = Vec::new();
-    for place in layout
-        .row
-        .into_iter()
-        .chain(layout.foot)
-        .chain(layout.for_marked_words)
-        .chain(bar(system, task).shown)
-    {
+    for place in in_sight(system, window.tools.form, task, body) {
         if let Place::Command(index) = place {
             let entry = &ENTRIES[index];
             let on = hand.is_some_and(|tool| tool.label() == entry.label)
@@ -468,7 +513,10 @@ pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool)
         .and_then(|tool| named(tool.label()))
         .filter(|index| lit.iter().all(|lit| lit.entry != *index));
     Look {
+        form: window.tools.form,
         task,
+        body,
+        letters: window.tools.letters,
         lit,
         apart,
         aim: match hand {
@@ -479,6 +527,50 @@ pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool)
         hidden: window.tools.hidden,
         page: page_field(&window.viewer),
         size: size_field(&window.viewer, display),
+    }
+}
+
+/// Every place in sight, or where a button may come into sight by itself.
+fn in_sight(system: System, form: Form, task: Task, body: Body) -> Vec<Place> {
+    match form {
+        Form::Small => {
+            let layout = layout(system);
+            layout
+                .row
+                .into_iter()
+                .chain(layout.foot)
+                .chain(layout.for_marked_words)
+                .chain(bar(system, task).shown)
+                .collect()
+        }
+        Form::Large => {
+            let mut places = ribbon::line();
+            if body != Body::Folded {
+                for group in ribbon::groups(task) {
+                    places.extend(group.large);
+                    places.extend(group.small);
+                }
+            }
+            places
+        }
+    }
+}
+
+/// Whether the form the tools have now offers `task`.
+fn offers(form: Form, task: Task) -> bool {
+    match form {
+        Form::Small => TASKS.contains(&task),
+        Form::Large => ribbon::tabs().any(|tab| tab == task),
+    }
+}
+
+/// The task whose bar or tab is shown. One the form does not offer is kept, for the form that does,
+/// and shown as *Read*.
+pub(crate) fn shown_task(tools: Tools) -> Task {
+    if offers(tools.form, tools.task) {
+        tools.task
+    } else {
+        Task::Read
     }
 }
 
@@ -499,7 +591,7 @@ fn one_in_the_hand(window: &mut WindowState) -> Option<Tool> {
     if hand != before
         && let Some(tool) = hand
         && let Some(entry) = named(tool.label()).map(|index| &ENTRIES[index])
-        && TASKS.contains(&entry.task)
+        && offers(window.tools.form, entry.task)
     {
         window.tools.task = entry.task;
     }
@@ -548,12 +640,16 @@ pub(crate) fn show_or_hide(window: &mut WindowState) -> Option<&'static str> {
         .then_some("The tool bar is hidden. Tool Bar in the View menu brings it back.")
 }
 
-/// Escape's step back among the tools, one at each press: the thing being made, the tool, and,
-/// where nothing is marked, the bar (ADR 10752 point 4). Answers what the window says, or nothing
+/// Escape's step back among the tools, one at each press: the tab over the page, the thing being
+/// made, the tool, and, where nothing is marked, the bar (ADR 10752 point 4). Answers what the window says, or nothing
 /// where there was no step to take and Escape keeps its other meanings.
 pub fn step_back(window: &mut WindowState) -> Option<&'static str> {
     if window.presenting.full_screen() || window.warned.is_some() {
         return None;
+    }
+    if window.tools.body == Body::OverThePage {
+        window.tools.body = Body::Folded;
+        return Some("The tools are folded away again.");
     }
     if window.showing.measuring.is_on() {
         if window.showing.measuring.points().is_empty() {
@@ -574,7 +670,8 @@ pub fn step_back(window: &mut WindowState) -> Option<&'static str> {
         window.viewer.query(Query::Selection),
         Answer::Selected(selected) if !selected.quads.is_empty()
     );
-    if window.tools.task != Task::Read && !marked {
+    let bar = window.tools.form == Form::Small && shown_task(window.tools) != Task::Read;
+    if bar && !marked {
         window.tools.task = Task::Read;
         return Some("The bar is closed.");
     }

@@ -3,9 +3,10 @@
 //! 11164).
 
 use pdf_render::{Path, PathCommand};
-use viewer_host::menu::{ENTRIES, Entry, Submenu};
+use viewer_host::menu::{ENTRIES, Entry, Submenu, Task};
 use viewer_host::picture::{PictureSize, picture};
-use viewer_host::tools::{self, Aim, Place, TASKS};
+use viewer_host::ribbon::{self, Letters};
+use viewer_host::tools::{self, Aim, Body, Form, Place, TASKS};
 
 use crate::bridge::ffi::{QtCommandEntry, QtToolPlace, QtTools};
 use crate::keys;
@@ -21,6 +22,9 @@ const TASK: u8 = 4;
 const HAND: u8 = 5;
 const LINE: u8 = 6;
 const SPACE: u8 = 7;
+const FILE: u8 = 8;
+const TABS: u8 = 9;
+const SEARCH: u8 = 10;
 
 impl Host {
     /// The entry of [`ENTRIES`] at `index` as a menu or a button shows it now.
@@ -75,7 +79,7 @@ impl Host {
     }
 
     /// `place` as a value.
-    fn placed(&self, place: Place) -> QtToolPlace {
+    pub(super) fn placed(&self, place: Place) -> QtToolPlace {
         let mut said = QtToolPlace {
             kind: SPACE,
             words: false,
@@ -97,12 +101,7 @@ impl Host {
                 said.words = true;
                 menu.label.clone_into(&mut said.label);
                 menu.tip.clone_into(&mut said.tip);
-                said.entries = ENTRIES
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, entry)| entry.within == Some(menu))
-                    .map(|(index, entry)| self.entry_shown(index, entry))
-                    .collect();
+                said.entries = self.menu_inside(menu.label);
             }
             Place::Page => {
                 said.kind = PAGE;
@@ -121,9 +120,35 @@ impl Host {
             }
             Place::Hand => said.kind = HAND,
             Place::Line => said.kind = LINE,
+            Place::File => {
+                said.kind = FILE;
+                said.words = true;
+                Task::File.title().clone_into(&mut said.label);
+                tools::task_tip(Task::File).clone_into(&mut said.tip);
+            }
+            Place::Tabs => {
+                said.kind = TABS;
+                "Tools".clone_into(&mut said.label);
+                tools::TASK_TIP.clone_into(&mut said.tip);
+            }
+            Place::Search => {
+                said.kind = SEARCH;
+                "Find a Command".clone_into(&mut said.label);
+                "Find a Command…".clone_into(&mut said.tip);
+            }
             Place::Space => {}
         }
         said
+    }
+
+    /// What the menu inside a heading's called `label` holds.
+    pub(crate) fn menu_inside(&self, label: &str) -> Vec<QtCommandEntry> {
+        ENTRIES
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.within.is_some_and(|menu| menu.label == label))
+            .map(|(index, entry)| self.entry_shown(index, entry))
+            .collect()
     }
 
     /// What stands in the row, from left to right.
@@ -132,9 +157,16 @@ impl Host {
         places.into_iter().map(|place| self.placed(place)).collect()
     }
 
+    /// The task whose bar or tab is shown.
+    pub(super) fn shown_task(&self) -> Task {
+        self.look
+            .as_ref()
+            .map_or(self.state.tools.task, |look| look.task)
+    }
+
     /// What stands in the bar of the task chosen, or `behind` its *more*.
     pub(crate) fn tool_bar(&self, behind: bool) -> Vec<QtToolPlace> {
-        let bar = tools::bar(keys::SYSTEM, self.state.tools.task);
+        let bar = tools::bar(keys::SYSTEM, self.shown_task());
         let places = if behind { bar.behind } else { bar.shown };
         places.into_iter().map(|place| self.placed(place)).collect()
     }
@@ -144,7 +176,7 @@ impl Host {
         let places = if row {
             Self::row_places()
         } else {
-            tools::bar(keys::SYSTEM, self.state.tools.task).shown
+            tools::bar(keys::SYSTEM, self.shown_task()).shown
         };
         tools::fit(&places, widths, room, more)
     }
@@ -153,6 +185,10 @@ impl Host {
     pub(crate) fn tools_look(&self) -> QtTools {
         let Some(look) = self.look.as_ref() else {
             return QtTools {
+                large: false,
+                tab: 0,
+                body: 0,
+                letters: 0,
                 task: 0,
                 lit: Vec::new(),
                 apart: Vec::new(),
@@ -164,6 +200,20 @@ impl Host {
             };
         };
         QtTools {
+            large: look.form == Form::Large,
+            tab: ribbon::tabs()
+                .position(|task| task == look.task)
+                .unwrap_or_default(),
+            body: match look.body {
+                Body::Open => 0,
+                Body::Folded => 1,
+                Body::OverThePage => 2,
+            },
+            letters: match look.letters {
+                Letters::Hidden => 0,
+                Letters::Tabs => 1,
+                Letters::Commands => 2,
+            },
             task: TASKS
                 .iter()
                 .position(|task| *task == look.task)
@@ -274,15 +324,20 @@ impl Host {
         }
     }
 
-    /// The picture of the command called `label` in a square of twenty logical pixels, as runs of a
-    /// step and its coordinates: 0 begins a figure and 1 draws a line, each to a point, 2 is a
+    /// The picture of the command called `label` in the square of the row, or in the `large` one of
+    /// the ribbon ([`PictureSize`]), as runs of a step and its coordinates: 0 begins a figure and 1 draws a line, each to a point, 2 is a
     /// cubic Bézier curve of three points, 3 closes, and what follows a 4 is red. Empty where there
     /// is none.
     #[expect(
         clippy::unused_self,
         reason = "a method because the bridge declares every call into the window's `Host` on it"
     )]
-    pub(crate) fn tool_picture(&self, label: &str, right_to_left: bool) -> Vec<f32> {
+    pub(crate) fn tool_picture(&self, label: &str, large: bool, right_to_left: bool) -> Vec<f32> {
+        let size = if large {
+            PictureSize::Ribbon
+        } else {
+            PictureSize::Row
+        };
         let mut steps = Vec::new();
         let states = |steps: &mut Vec<f32>, path: &Path| {
             for command in path.commands() {
@@ -297,7 +352,7 @@ impl Host {
             }
         };
         if let Some(picture) = picture(label) {
-            let shapes = picture.shapes(PictureSize::Row, right_to_left);
+            let shapes = picture.shapes(size, right_to_left);
             states(&mut steps, &shapes.ink);
             if let Some(red) = &shapes.destructive {
                 steps.push(4.0);
