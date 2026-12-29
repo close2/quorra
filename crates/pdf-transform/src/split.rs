@@ -108,8 +108,10 @@ use rayon::prelude::{IndexedParallelIterator, IntoParallelRefIterator, ParallelI
 use crate::form_subset::FormSubset;
 use crate::pattern::{Fill, Pattern};
 use crate::range::Selection;
-use crate::structure::{CarriedPage, Carry, Host};
-use crate::{Declined, Origin, Output, Protect, Refusal, Report, Sinks, Warning, structure};
+use crate::structure::{CarriedPage, Carry, Hierarchy, Host};
+use crate::{
+    Declined, Origin, Output, Protect, Refusal, Report, Sinks, Warning, page_resources, structure,
+};
 
 /// One document into many files.
 #[derive(Debug, Clone, PartialEq)]
@@ -272,8 +274,9 @@ struct Piece<'a> {
     /// The annotations whose destination names a page outside the piece, which cross without it
     /// ([`Piece::goes_outside`]).
     cut_links: BTreeSet<ObjectId>,
-    /// Source objects the walk refuses outright: §14.7's elements that reach no kept page.
-    blocked: BTreeSet<ObjectId>,
+    /// The document's structure hierarchy: an element that reaches no page of the piece is one
+    /// the walk refuses outright, and every one that does was numbered by [`Carry::plan`].
+    hierarchy: &'a Hierarchy,
     /// Whether the document states a §14.7 structure tree this piece is carrying.
     ///
     /// Asked by [`Piece::map`] from the first object the walk reaches, before [`Carry::plan`]
@@ -298,12 +301,12 @@ impl Piece<'_> {
             self.form.count_null();
             return None;
         }
-        if self.blocked.contains(&id) || self.all_pages.contains(&id) || self.is_tree_node(id) {
-            self.dropped = self.dropped.saturating_add(1);
-            return None;
-        }
         if let Some(already) = self.assembly.copied(0, id) {
             return Some(already);
+        }
+        if self.hierarchy.holds(id) || self.all_pages.contains(&id) || self.is_tree_node(id) {
+            self.dropped = self.dropped.saturating_add(1);
+            return None;
         }
         if self.goes_outside(id) {
             self.cut_links.insert(id);
@@ -500,9 +503,9 @@ impl Host for Piece<'_> {
         drop(self.assembly.place(id, object));
     }
 
-    fn block_object(&mut self, _at: usize, id: ObjectId) {
-        self.blocked.insert(id);
-    }
+    /// Nothing to note: [`Piece::map`] asks the hierarchy, which knows every element, and an
+    /// element this piece keeps has its number already.
+    fn block_elements(&mut self, _at: usize, _elements: &mut dyn Iterator<Item = ObjectId>) {}
 }
 
 /// What one piece produced, or why it did not.
@@ -550,6 +553,16 @@ pub(crate) fn run(
     indices.extend(places);
     let outline = Outline::read(document, &pages);
     let name_trees = NameTrees::read(document, &indices);
+    let hierarchy = Hierarchy::of(document);
+    let shared = page_resources::Shared::of(
+        document,
+        &(0..pages.len())
+            .map(|index| pages.get(index).and_then(|page| page.id))
+            .map(|id| id.map(|id| document.place_of(id).0))
+            .collect::<Vec<_>>(),
+    );
+    let mut landing = BTreeMap::new();
+    outline_pages(document, &indices, &outline.items, &mut landing);
     let marks = match plan.pieces {
         Pieces::AtBookmarks(depth) => {
             let marks = bookmark_cuts(document, &pages, &outline, depth);
@@ -605,7 +618,10 @@ pub(crate) fn run(
                 all_pages: &all_pages,
                 indices: &indices,
                 outline: &outline,
+                outline_pages: &landing,
                 name_trees: &name_trees,
+                hierarchy: &hierarchy,
+                shared: &shared,
                 version,
                 form,
                 sinks,
@@ -621,11 +637,17 @@ pub(crate) fn run(
         })
         .collect();
 
+    told(done, plan.source, report)
+}
+
+/// What each piece came to, in the pieces' own order: the outputs, the refusals and the warnings
+/// in the report, and the first sink that failed as the run's own end.
+fn told(done: Vec<Done>, source: usize, report: &mut Report) -> Result<(), Refusal> {
     for Done { outcome, warnings } in done {
         report.warnings.extend(warnings);
         match outcome {
             Ok((output, settlement)) => {
-                report.settled(plan.source, &output.name, settlement);
+                report.settled(source, &output.name, settlement);
                 report.outputs.push(output);
             }
             Err(Problem::Declined(declined)) => report.refused.push(declined),
@@ -652,8 +674,14 @@ struct Job<'a> {
     indices: &'a BTreeMap<ObjectId, usize>,
     /// §12.3.3's outline, read once for the whole split.
     outline: &'a Outline,
+    /// The page each of its items lands on, by the item ([`outline_pages`]).
+    outline_pages: &'a BTreeMap<ObjectId, usize>,
     /// The name trees and the catalog `/Dests`, read once for the whole split.
     name_trees: &'a NameTrees,
+    /// §14.7's hierarchy, read once for the whole split.
+    hierarchy: &'a Hierarchy,
+    /// Which pages have their resources in common, read once for the whole split.
+    shared: &'a page_resources::Shared,
     /// The header's version.
     version: Version,
     /// Which cross-reference form.
@@ -857,6 +885,30 @@ fn write_piece(job: &Job<'_>) -> Done {
     }
 }
 
+/// Every page of the piece, built under its number with the resources it uses.
+fn place_pages(piece: &mut Piece<'_>, job: &Job<'_>, tree: ObjectId) -> Result<(), String> {
+    for (source, placed) in piece.mine.clone() {
+        let index = job.indices.get(&source).copied();
+        let used = index.and_then(|index| {
+            let stated = page_resources::stated(job.document, source);
+            page_resources::used(
+                job.document,
+                job.pages,
+                job.shared,
+                stated.as_ref(),
+                index,
+                job.piece,
+            )
+        });
+        let page = build_page(piece, source, tree, used);
+        piece
+            .assembly
+            .place(placed, page)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// The piece's object table — its pages, their closure, its page tree and its catalog — and what
 /// became of the source's PDF/UA claim in it.
 ///
@@ -881,7 +933,7 @@ fn assemble<'a>(
         indices: job.indices,
         held: job.piece,
         cut_links: BTreeSet::new(),
-        blocked: BTreeSet::new(),
+        hierarchy: job.hierarchy,
         tagged: structure::states_a_tree(Some(job.document)),
         structure: None,
         unsigned: job.unsigning.fields(),
@@ -921,13 +973,7 @@ fn assemble<'a>(
 
     piece.structure = plan_structure(&mut piece, job, warnings).map_err(|e| e.to_string())?;
 
-    for (source, placed) in piece.mine.clone() {
-        let page = build_page(&mut piece, source, tree);
-        piece
-            .assembly
-            .place(placed, page)
-            .map_err(|error| error.to_string())?;
-    }
+    place_pages(&mut piece, job, tree)?;
 
     let mut root = build_catalog(&mut piece, job, tree, name, warnings);
     let mut settlement = pdfua::Settlement::Unclaimed;
@@ -1098,12 +1144,26 @@ fn plan_structure(
         })
         .collect();
     let source = job.plan.source;
-    Carry::plan(piece, &[0], &carried, warnings, &|_| source)
+    Carry::plan(
+        piece,
+        &[0],
+        &carried,
+        warnings,
+        &|_| source,
+        Some(job.hierarchy),
+    )
 }
 
 /// One emitted page: the source's dictionary, its `/Parent` replaced, §7.7.3.4's inheritance
-/// flattened onto it, and every reference in it mapped into the piece.
-fn build_page(piece: &mut Piece<'_>, source: ObjectId, tree: ObjectId) -> Object {
+/// flattened onto it, and every reference in it mapped into the piece. `used` is the resources
+/// the page is written with where it has them in common with a page left behind
+/// ([`page_resources::used`]).
+fn build_page(
+    piece: &mut Piece<'_>,
+    source: ObjectId,
+    tree: ObjectId,
+    used: Option<Dictionary>,
+) -> Object {
     let structure_key = piece
         .mine
         .iter()
@@ -1116,10 +1176,13 @@ fn build_page(piece: &mut Piece<'_>, source: ObjectId, tree: ObjectId) -> Object
         });
     // §7.7.3.3 makes a page a dictionary, and `Pages` would not have counted anything else as
     // one — so an empty dictionary here is a page the reader already disowned, not a panic.
-    let dict = match piece.document.get(source) {
+    let mut dict = match piece.document.get(source) {
         Object::Dictionary(dict) => dict,
         _ => Dictionary::new(),
     };
+    if let Some(used) = used {
+        dict.insert(Name::new(&b"Resources"[..]), Object::Dictionary(used));
+    }
     let mut out = Dictionary::new();
     for (key, value) in dict.iter() {
         // Table 31 makes a page's `/DPart` "( Required, if this page is within the range of a
@@ -1177,6 +1240,9 @@ fn build_catalog(
             let carried = if key == "AcroForm" {
                 let (carried, left) = carry_form(piece, job, value);
                 xfa_left = left;
+                let Some(carried) = carried else {
+                    continue;
+                };
                 carried
             } else {
                 piece.carry(value, 0)
@@ -1235,20 +1301,32 @@ fn build_catalog(
 /// the XFA resource" — which is the reading `merge` takes for the same reason. Pruning the
 /// packet's own nodes instead would be a rewrite of the producer's XML that this verb does not
 /// make. The second value says the packet was left.
-fn carry_form(piece: &mut Piece<'_>, job: &Job<'_>, value: &Object) -> (Object, bool) {
+///
+/// **A piece without fields carries no form dictionary** (ADR 11059), as a merge without fields
+/// states none: Table 224 makes `/Fields` the form's whole contents, and the rest of the
+/// dictionary is defaults for them. Two things keep it all the same: a widget the field tree does
+/// not name, and a note of text with no appearance, whose font §12.7.4.3 resolves in `/DR` — for
+/// the note only the entries its appearance is made from cross. Where the dictionary does cross,
+/// its `/DR` holds what the piece asks for ([`FormSubset::default_resources`]), and not every font
+/// of a form whose fields are on other pages.
+fn carry_form(piece: &mut Piece<'_>, job: &Job<'_>, value: &Object) -> (Option<Object>, bool) {
     let resolved = job.document.resolve(value);
     let Some(form) = resolved.as_dict() else {
-        return (piece.carry(value, 0), false);
+        return (Some(piece.carry(value, 0)), false);
     };
     let mut edited = form.clone();
     let mut changed = false;
     let mut xfa_left = false;
+    let mut fields = 0_usize;
     for key in ["Fields", "CO"] {
         let stated = job.document.get_key(form, key);
         let Some(entries) = stated.as_array() else {
             continue;
         };
         let kept = piece.form.filter(entries);
+        if key == "Fields" {
+            fields = kept.len();
+        }
         if kept.len() < entries.len() {
             // `/CO` is optional and an empty order says nothing; `/Fields` is required.
             if key == "CO" && kept.is_empty() {
@@ -1262,17 +1340,42 @@ fn carry_form(piece: &mut Piece<'_>, job: &Job<'_>, value: &Object) -> (Object, 
             }
         }
     }
-    if let Some(stated) = job.document.integer_key(form, "SigFlags") {
+    // A packet that stays is a form of its own (Annex K), whatever `/Fields` holds.
+    if fields == 0 && edited.get("XFA").is_none() {
+        if !piece.form.asks_for_the_form() {
+            return (None, xfa_left);
+        }
+        if !piece.form.shows_a_widget() {
+            let mut defaults = Dictionary::new();
+            defaults.insert(Name::new(&b"Fields"[..]), Object::Array(Vec::new().into()));
+            for key in ["DA", "DR", "Q"] {
+                if let Some(stated) = edited.get(key) {
+                    defaults.insert(Name::new(key.as_bytes()), stated.clone());
+                }
+            }
+            edited = defaults;
+            changed = true;
+        }
+    }
+    if let Some(stated) = job.document.integer_key(&edited, "SigFlags") {
         let flags = job.unsigning.flags(stated);
         if flags != stated {
             edited.insert(Name::new(&b"SigFlags"[..]), Object::Integer(flags));
             changed = true;
         }
     }
-    if !changed {
-        return (piece.carry(value, 0), false);
+    let defaults = job.document.get_key(form, "DR");
+    if let Some(asked) = defaults
+        .as_dict()
+        .and_then(|stated| piece.form.default_resources(job.document, stated))
+    {
+        edited.insert(Name::new(&b"DR"[..]), Object::Dictionary(asked));
+        changed = true;
     }
-    (piece.carry(&Object::Dictionary(edited), 0), xfa_left)
+    if !changed {
+        return (Some(piece.carry(value, 0)), false);
+    }
+    (Some(piece.carry(&Object::Dictionary(edited), 0)), xfa_left)
 }
 
 /// The warning naming every entry of the source's catalog a piece does not state.
@@ -1770,11 +1873,10 @@ fn keep_items(job: &Job<'_>, held: &BTreeSet<usize>, items: &[Item]) -> Vec<Kept
     let mut out = Vec::new();
     for item in items {
         let children = keep_items(job, held, &item.children);
-        let lands_here = item
-            .destination
-            .as_ref()
-            .and_then(|destination| destination.page_index_with(job.document, job.indices))
-            .is_some_and(|index| held.contains(&index));
+        let lands_here = job
+            .outline_pages
+            .get(&item.id)
+            .is_some_and(|index| held.contains(index));
         if !lands_here && children.is_empty() {
             continue;
         }
@@ -1787,6 +1889,25 @@ fn keep_items(job: &Job<'_>, held: &BTreeSet<usize>, items: &[Item]) -> Vec<Kept
         });
     }
     out
+}
+
+/// The page each outline item's destination lands on, resolved once for the whole split.
+fn outline_pages(
+    document: &Document,
+    indices: &BTreeMap<ObjectId, usize>,
+    items: &[Item],
+    out: &mut BTreeMap<ObjectId, usize>,
+) {
+    for item in items {
+        if let Some(index) = item
+            .destination
+            .as_ref()
+            .and_then(|destination| destination.page_index_with(document, indices))
+        {
+            out.insert(item.id, index);
+        }
+        outline_pages(document, indices, &item.children, out);
+    }
 }
 
 /// Every kept item, pre-order, which is the order the slots are handed out in.

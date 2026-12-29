@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::{Carry, Host, LIST_VALUED};
@@ -173,7 +174,16 @@ impl Carry {
             else {
                 return;
             };
+            let named = self
+                .pruned
+                .contains(&at)
+                .then(|| self.classes_named(document, at));
             dict.iter()
+                .filter(|(key, _)| {
+                    named
+                        .as_ref()
+                        .is_none_or(|named| named.contains(key.as_bytes()))
+                })
                 .map(|(key, value)| (key.as_bytes().to_vec(), document.resolve(value)))
                 .collect::<Vec<(Vec<u8>, Object)>>()
         };
@@ -254,8 +264,32 @@ fn renamed_value(value: &Object, renames: &BTreeMap<Vec<u8>, Vec<u8>>) -> Object
 }
 
 impl Carry {
+    /// The classes the elements kept of one source name in Table 355's `/C`: a name, or an array
+    /// of names and revision numbers.
+    fn classes_named(&self, document: &Document, at: usize) -> BTreeSet<Vec<u8>> {
+        let mut named = BTreeSet::new();
+        for element in self.elements.iter().filter(|element| element.at == at) {
+            let Object::Dictionary(dict) = document.value_of(element.source) else {
+                continue;
+            };
+            let stated = document.get_key(&dict, "C");
+            let items = stated.as_array().unwrap_or(std::slice::from_ref(&stated));
+            for item in items {
+                if let Object::Name(name) = document.resolve(item) {
+                    named.insert(name.as_bytes().to_vec());
+                }
+            }
+        }
+        named
+    }
+
     /// Table 354's `/ClassMap` for one source, merged into the output's: the module comment's
     /// second rule.
+    ///
+    /// Where some of the source's elements were dropped, the classes that cross are the ones a
+    /// kept element names. §14.7.6.2 has a class do nothing until an element's `/C` names it, and
+    /// it may hold anything: a class of ISO 32000-2's own tree names a font with its program, so
+    /// every one-page piece of it carried ten fonts no page of it draws with (ADR 11059).
     fn read_class_map(
         &mut self,
         host: &mut dyn Host,
@@ -272,7 +306,16 @@ impl Carry {
             else {
                 return;
             };
+            let named = self
+                .pruned
+                .contains(&at)
+                .then(|| self.classes_named(document, at));
             dict.iter()
+                .filter(|(key, _)| {
+                    named
+                        .as_ref()
+                        .is_none_or(|named| named.contains(key.as_bytes()))
+                })
                 .map(|(key, value)| (key.as_bytes().to_vec(), document.resolve(value)))
                 .collect::<Vec<(Vec<u8>, Object)>>()
         };

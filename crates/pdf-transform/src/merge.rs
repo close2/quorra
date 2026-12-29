@@ -872,8 +872,8 @@ impl Host for Merge<'_> {
         drop(self.assembly.place(id, object));
     }
 
-    fn block_object(&mut self, at: usize, id: ObjectId) {
-        self.blocked.insert((at, id));
+    fn block_elements(&mut self, at: usize, elements: &mut dyn Iterator<Item = ObjectId>) {
+        self.blocked.extend(elements.map(|id| (at, id)));
     }
 }
 
@@ -1759,7 +1759,7 @@ fn plan_structure(
         })
         .collect();
     let source_of = |at: usize| sources.get(at).copied().unwrap_or(at);
-    Carry::plan(merge, contributing, &carried, warnings, &source_of)
+    Carry::plan(merge, contributing, &carried, warnings, &source_of, None)
 }
 
 /// Every selected page's slot, taken before any page is built.
@@ -3370,6 +3370,13 @@ fn merge_default_resources(
     let Some(stated) = stated.as_dict() else {
         return;
     };
+    // As far as the pages taken from this source ask for them, where it is not all of them
+    // (ADR 11059).
+    let asked = merge
+        .forms
+        .get(at)
+        .and_then(|subset| subset.default_resources(document, stated));
+    let stated = asked.as_ref().unwrap_or(stated);
     let categories: Vec<(Name, Dictionary)> = stated
         .iter()
         .filter_map(|(category, value)| {

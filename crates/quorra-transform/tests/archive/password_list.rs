@@ -163,7 +163,7 @@ fn a_list_that_opens_nothing_is_refused_by_how_many_were_tried() {
     for route in ROUTES {
         let list = format!("{}\n\n{}\n", OTHERS[0], OTHERS[1]);
         let ran = archive(&dir, "locked.pdf", "-", &list, route);
-        assert_eq!(ran.status, 2, "{}", ran.said());
+        assert_eq!(ran.status, 8, "{}", ran.said());
         assert!(
             ran.stdout.contains("\"because\": \"password-required\""),
             "{}",

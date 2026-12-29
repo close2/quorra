@@ -199,17 +199,22 @@ own:
 |---|---|
 | 0 | success, no warnings |
 | 2 | error — the operation did not produce usable output; the message on stderr says why |
-| 3 | success with warnings — output written, recoverable malformations reported on stderr; `--strict` turns this into 2, `--quiet-warnings` into 0 (qpdf's `--warning-exit-0`). A loss the output embodies is such a warning: a signature a rewrite removes (ADR 3969), and every named loss a PDF/A conversion took, whether its profile granted it or a flag did (`doc/questions/A2666`, ADR 9813) |
+| 3 | success with warnings — output written, recoverable malformations reported on stderr, every verb naming what of the source had to be mended (ADR 11065); `--strict` turns this into 2, `--quiet-warnings` into 0 (qpdf's `--warning-exit-0`). A loss the output embodies is such a warning: a signature a rewrite removes (ADR 3969), and every named loss a PDF/A conversion took, whether its profile granted it or a flag did (`doc/questions/A2666`, ADR 9813) |
 | 4 | **refused by name** — the operation is well-formed but this program declines it: a policy refusal (§8), or an unsupported construct hit on the path (trap 5: unsupported input stays loud; a transform that silently dropped what it could not carry would be the quiet-corruption failure mode). Nothing was written |
 | 5 | **refused in part** — as 4, and some outputs were written: a page over the pixel budget among pages drawn, an attachment whose name is taken among attachments saved, a redaction written under `--partial-output` |
 | 6 | **this program could not run** — the confined worker is missing or does not start, the broker stopped, no thread could be started, or the program panicked: the installation or the machine failed, not the document |
+| 7 | **the input could not be read** — there is no such file, or the system does not let this program read it; nothing was looked at |
+| 8 | **a password is needed** — the document is encrypted and no password opened it |
 
 Exit 1 is left to the shell and to argument-parsing failures, following qpdf's argument.
 The distinction between 2 and 4 is the point: 2 means the *file* defeated us, 4 means *we*
 declined, and a caller scripting the suite can tell them apart without parsing stderr. 5 and 6
 are the owner's (`doc/questions/A1412`, ADR 4048): 5 tells a caller that cleans up after a
 refusal that there are files to clean up, and 6 lets a batch halt on a broken installation
-instead of setting aside, as defeated documents, the healthy ones it was given.
+instead of setting aside, as defeated documents, the healthy ones it was given. 7 and 8 are ADR 11065's:
+a caller answers the first by looking for the file and the second by asking somebody, and neither
+says anything against the document. 9 is kept for a check whose answer is that a file is not what
+it claims (ADR 11055).
 
 ### 4.5 The report
 
@@ -487,6 +492,9 @@ pdf-transform optimize in.pdf --profile email|screen|print -o out.pdf
 
 pdf-transform optimize in.pdf --linearize -o out.pdf           # phase two, see below
 ```
+
+Two flags came later with ADR 11056: `--what` lists what takes the room and writes nothing, and
+`--draw-heavy[=<dots>]` draws the paths of a page they make large (ADR 11141).
 
 The **structure-preserving school is the proposal** and re-distilling is rejected outright: gs's
 approach discards tagging, form structure, and every object it does not understand — this
