@@ -17,12 +17,13 @@ that asked?
    same form and written the same way: `CLAUDE.md` principle 2 lets the file read before page one hold what page one needs, and page one needs no word about saving. The
    second is read once page one is up, or at a save that comes sooner; `--settings` prints both. As delivered it is `ask`. It is changed
    in the list of commands under *Save Goes*, which marks the one that stands; with nothing chosen neither is marked.
-4. **The windows with a line for messages ask there; the two windows of a locked worker ask on their card**, where a yes is *into this file*. A card closed
-   unanswered says that nothing was saved.
+4. **The windows with a line for messages ask there; the two windows of a locked worker ask on their card**, whose two answers have the same names. A card closed
+   counts as *Beside It*, which leaves the file alone; one taken down because the document went says that nothing was saved.
 5. ***Save a Copy…*, Ctrl+Shift+S, asks for a name and never for this**: the copy goes where the person says, the changes in the document stay unsaved in its
    own file where they were, and a name that is the open file's own is refused in a sentence, because a copy onto itself is no copy.
 
-A window that cannot ask, the one behind the C interface as it is today, goes on saving beside the file.
+The window behind the C interface has a line and is not asked in it: no way of putting a file in place is built for its system yet, and a question with one possible answer
+is none. It saves beside the file.
 
 ## Not chosen
 

@@ -621,7 +621,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::WavyUnderline
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
         Does::ToolBar => Chosen {
-            said: crate::tools::show_or_hide(window).map(str::to_owned),
+            said: crate::tools::show_or_hide(&mut window.tools).map(str::to_owned),
             ..Decided::Nothing.into()
         },
         Does::Tools(form) => {

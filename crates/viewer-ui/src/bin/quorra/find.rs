@@ -25,6 +25,12 @@ impl App {
     /// Across the whole window rather than only the page area, which is where both native hosts
     /// put theirs: a search is about the document and not about the page pane.
     pub(crate) fn find_list(&self, width: u32) -> Option<pdf_render::DisplayList> {
+        let band = self.band_list(width)?;
+        Some(viewer_ui::chrome::moved_down(band, self.tools_height()))
+    }
+
+    /// The band across the page's top, as it is at the window's.
+    fn band_list(&self, width: u32) -> Option<pdf_render::DisplayList> {
         // The two bars share one band and are never up together, so the band is whichever is.
         if self.opener.shown {
             return self.opener_list(width);
@@ -196,7 +202,8 @@ impl App {
             bottom = bottom.max(*down);
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        let covered = self.find.covers(scale);
+        // The bar begins beneath the row of tools, and the page beneath whatever has a row.
+        let covered = self.find.covers(scale) + self.tools_height() - self.corner().1;
         if top >= covered || top > bottom {
             return;
         }

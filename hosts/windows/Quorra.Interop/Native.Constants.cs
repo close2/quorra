@@ -6,7 +6,7 @@ namespace Quorra.Interop;
 
 internal static partial class Native
 {
-    internal const uint QUORRA_ABI_VERSION = 2;
+    internal const uint QUORRA_ABI_VERSION = 3;
 
     internal const uint QUORRA_EVENT_KIND_COUNT = 39;
 
@@ -284,7 +284,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_LAYOUT = 37;
     internal const uint QUORRA_ACT_FIND_COMMAND = 38;
     internal const uint QUORRA_ACT_SAVE_COPY = 39;
-    internal const uint QUORRA_ACT_COUNT = 40;
+    internal const uint QUORRA_ACT_SAID = 40;
+    internal const uint QUORRA_ACT_COUNT = 41;
 
     internal const uint QUORRA_MENU_HEADING = 0;
     internal const uint QUORRA_MENU_LABEL = 1;
@@ -679,4 +680,16 @@ internal static partial class Native
     internal const uint QUORRA_TAB_ARTICLES = 4;
     internal const uint QUORRA_TAB_DOCUMENT = 5;
     internal const uint QUORRA_TAB_COUNT = 6;
+    internal const uint QUORRA_MESSAGE_SENTENCE = 0;
+    internal const uint QUORRA_MESSAGE_ALOUD = 1;
+    internal const uint QUORRA_MESSAGE_PICTURE = 2;
+    internal const uint QUORRA_MESSAGE_ACT = 3;
+    internal const uint QUORRA_MESSAGE_MORE = 4;
+    internal const uint QUORRA_MESSAGE_KIND_DECIDE = 0;
+    internal const uint QUORRA_MESSAGE_KIND_MAY_BE_WRONG = 1;
+    internal const uint QUORRA_MESSAGE_KIND_CAN_BE_DONE = 2;
+    internal const uint QUORRA_MESSAGE_KIND_DONE = 3;
+    internal const uint QUORRA_NOTICE_DOCUMENT = 0;
+    internal const uint QUORRA_NOTICE_SENTENCE = 1;
+    internal const uint QUORRA_NOTICE_WORDS = 2;
 }

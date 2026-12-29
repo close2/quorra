@@ -1,7 +1,8 @@
 # 11164 — The row and its bars are one description, shown by two toolkits
 
 Status: accepted, 2026-12-28. Builds ADRs 10752 and 10757 and the small form of 11127, for the Qt and the GTK window. Amends ADRs 4046 and 4142 (the
-tool buttons and their names). Clauses: ISO 32000-2 §12.2 (`/HideToolbar`, `/HideWindowUI`), §12.4.2 (page labels). Context: `doc/questions/A2948`. Code:
+tool buttons and their names). Clauses: ISO 32000-2 §12.2 (`/HideToolbar`, `/HideWindowUI`), §12.4.2 (page labels). Amended by ADR 11296 (point 4: the tasks are the ribbon's tabs) and ADR 11297 (the
+own-drawn window has them). Context: `doc/questions/A2948`. Code:
 `crates/viewer-host/src/tools.rs`, `crates/viewer-qt/cpp/tools.cpp`, `crates/viewer-gtk/src/host/tools.rs`.
 
 ## The question

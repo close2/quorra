@@ -19,6 +19,37 @@
             <Style x:Key="RibbonGroupName" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
             </Style>
+            <!-- The line above the page (MessageLine.cs), in the colours WinUI gives the kinds of its InfoBar. -->
+            <Style x:Key="MessageInforms" TargetType="Grid">
+                <Setter Property="Background" Value="{ThemeResource InfoBarInformationalSeverityBackgroundBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource InfoBarBorderBrush}" />
+                <Setter Property="BorderThickness" Value="0,0,0,1" />
+                <Setter Property="Padding" Value="12,6" />
+                <Setter Property="ColumnSpacing" Value="8" />
+                <Setter Property="MinHeight" Value="48" />
+            </Style>
+            <Style x:Key="MessageMayBeWrong" TargetType="Grid" BasedOn="{StaticResource MessageInforms}">
+                <Setter Property="Background" Value="{ThemeResource InfoBarWarningSeverityBackgroundBrush}" />
+            </Style>
+            <Style x:Key="MessageDone" TargetType="Grid" BasedOn="{StaticResource MessageInforms}">
+                <Setter Property="Background" Value="{ThemeResource InfoBarSuccessSeverityBackgroundBrush}" />
+            </Style>
+            <Style x:Key="MessagePictureInforms" TargetType="ContentControl">
+                <Setter Property="Foreground" Value="{ThemeResource InfoBarInformationalSeverityIconBackground}" />
+            </Style>
+            <Style x:Key="MessagePictureMayBeWrong" TargetType="ContentControl">
+                <Setter Property="Foreground" Value="{ThemeResource InfoBarWarningSeverityIconBackground}" />
+            </Style>
+            <Style x:Key="MessagePictureDone" TargetType="ContentControl">
+                <Setter Property="Foreground" Value="{ThemeResource InfoBarSuccessSeverityIconBackground}" />
+            </Style>
+            <Style x:Key="MessageHide" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Width" Value="32" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+            </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -68,13 +99,15 @@
             OpenPaneLength="280">
             <NavigationView.PaneCustomContent>
                 <StackPanel>
-                    <ComboBox x:Name="PanelChoice" Margin="8" HorizontalAlignment="Stretch" />
+                    <ComboBox x:Name="PanelChoice" Margin="8" HorizontalAlignment="Stretch" AutomationProperties.Name="Panel" />
+                    <TextBlock x:Name="PanelEmpty" Margin="16,4" TextWrapping="Wrap" Visibility="Collapsed" />
                     <ListView x:Name="PanelRows" IsItemClickEnabled="True" SelectionMode="None" />
                 </StackPanel>
             </NavigationView.PaneCustomContent>
+        <!-- The page, and the line above it: over the strip at its top, or in a row the page leaves it. -->
+        <Grid x:Name="PageRoom" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <local:PageArea
             x:Name="Area"
-            Grid.Row="0"
             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
             SizeChanged="OnPageSizeChanged"
             KeyDown="OnPageKeyDown"
@@ -103,6 +136,9 @@
                 </ResourceDictionary>
             </local:PageArea.Resources>
         </local:PageArea>
+        <Border x:Name="MessageOver" VerticalAlignment="Top" Visibility="Collapsed"
+            Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
+        </Grid>
         </NavigationView>
         <!-- The groups of a tab that was opened while they are folded away: over the page, which stays
              where it is. -->

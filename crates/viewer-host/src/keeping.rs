@@ -282,15 +282,18 @@ pub fn question() -> crate::Question {
             "Nothing is saved yet: choose whether Save writes into this file or beside it. You are \
                   asked once."
                 .to_owned(),
-        choice: format!(
-            "\"{}\" — into this file: it holds your changes afterwards, behind everything that was in it. \
-             \"{}\" — beside it: the file stays as it is, and another one with your changes is written \
-             next to it",
-            crate::restriction::GO_AHEAD,
-            crate::restriction::DO_NOT,
-        ),
+        choice: "Into this file: it holds your changes afterwards, behind everything that was in it. \
+                 Beside it: the file stays as it is, and another one with your changes is written next to \
+                 it."
+        .to_owned(),
     }
 }
+
+/// What its two answers are called, as the line of the other windows calls them.
+pub const ANSWERS: crate::restriction::Answers = crate::restriction::Answers {
+    yes: "Into This File",
+    no: "Beside It",
+};
 
 /// Where saves go for that answer.
 #[must_use]

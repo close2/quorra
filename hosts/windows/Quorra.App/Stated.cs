@@ -1,0 +1,87 @@
+// What the command line states, over what the person keeps in their settings file (ADR 11275): the words
+// are the library's, and this window tells its own two, the probe's and the documents, from them.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+
+namespace Quorra.App;
+
+/// <summary>A command line, read.</summary>
+/// <param name="Settings">What is kept and stated.</param>
+/// <param name="Paths">The documents, in order.</param>
+/// <param name="Probed">Whether the window says what it does as it goes (ADR 2436).</param>
+/// <param name="Refused">The sentence about the first word that was not taken, or null.</param>
+internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<string> Paths, bool Probed, string? Refused)
+{
+    /// <summary>The word that asks for the list of the settings instead of a window.</summary>
+    internal const string ListWord = "--settings";
+
+    // Asked before the file is read, since it says not to read it.
+    private const string AsDelivered = "--as-delivered";
+
+    // ATTACH_PARENT_PROCESS.
+    private const uint WhoeverStartedThis = uint.MaxValue;
+
+    /// <summary>The settings file once, and then <paramref name="arguments"/>.</summary>
+    internal static Stated Read(IReadOnlyList<string> arguments)
+    {
+        QuorraSettings settings = QuorraSettings.Kept(arguments.Contains(AsDelivered));
+        var paths = new List<string>();
+        bool probed = false;
+        string? refused = null;
+        foreach (string argument in arguments)
+        {
+            if (!argument.StartsWith("--", StringComparison.Ordinal))
+            {
+                paths.Add(argument);
+            }
+            else if (argument == WindowProbe.Word)
+            {
+                probed = true;
+            }
+            else
+            {
+                refused ??= settings.Take(argument);
+            }
+        }
+        return new Stated(settings, paths, probed, refused);
+    }
+
+    /// <summary>Each setting, its value and where that is from, on the terminal this was
+    /// started from. What the program ends with: nought where they were listed.</summary>
+    internal static int PrintTheList(IReadOnlyList<string> arguments)
+    {
+        // A program with a window has no terminal of its own; output already sent to a file or a pipe stays
+        // there, and without either the words go nowhere.
+        _ = AttachConsole(WhoeverStartedThis);
+        try
+        {
+            string? refusal = Library.Refusal();
+            if (refusal is not null)
+            {
+                Console.Error.WriteLine(refusal);
+                return 1;
+            }
+            Stated stated = Read(arguments);
+            using QuorraSettings settings = stated.Settings;
+            if (stated.Refused is string refused)
+            {
+                Console.Error.WriteLine(refused);
+                return 1;
+            }
+            Console.Out.WriteLine((settings.List() ?? "No settings file is read.").TrimEnd());
+            return 0;
+        }
+        catch (QuorraException failed)
+        {
+            Console.Error.WriteLine(failed.Message);
+            return 1;
+        }
+    }
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AttachConsole(uint process);
+}

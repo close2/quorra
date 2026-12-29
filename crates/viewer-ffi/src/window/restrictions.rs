@@ -25,9 +25,7 @@ impl Window {
             .ok_or(Status::OutOfRange)?
         {
             viewer_host::Row::Level(entry) => {
-                let command = self.state.restrictions.chose(entry.chose);
-                self.dispatch(command);
-                self.say(&viewer_host::chosen(entry.chose));
+                self.level_chosen(entry.chose);
             }
             viewer_host::Row::ActLevel(entry) => {
                 self.state.restrictions.set(entry.level);
@@ -35,6 +33,7 @@ impl Window {
                     self.dispatch(command);
                 }
                 self.say(&viewer_host::act_chosen(entry.level));
+                self.keep(viewer_host::kept_settings::Value::Act(entry.level));
             }
             _ => return Err(Status::WrongKind),
         }

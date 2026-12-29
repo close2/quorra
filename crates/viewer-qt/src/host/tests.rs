@@ -510,8 +510,19 @@ fn opened_as(
     level: viewer_core::RestrictionLevel,
     scripts: viewer_host::Scripts,
 ) -> Host {
+    opened_beside(viewer_host::Ahead::page_sized(), path, level, scripts)
+}
+
+/// The same, with the drawing beside page one's read handed in.
+fn opened_beside(
+    ahead: viewer_host::Ahead,
+    path: &Path,
+    level: viewer_core::RestrictionLevel,
+    scripts: viewer_host::Scripts,
+) -> Host {
     let restrictions = viewer_core::RestrictionPolicy::uniform(level);
-    let mut host = Host::open(
+    let mut host = Host::open_beside(
+        ahead,
         path,
         None,
         WidgetAppearances::Delegated,

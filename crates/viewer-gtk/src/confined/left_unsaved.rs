@@ -6,6 +6,7 @@ use gtk4::glib;
 use viewer_core::{Command, Edit};
 use viewer_host::kept_edits::KeptEdits;
 use viewer_host::left_unsaved::{Answered, Asks, ByQuestion, Told};
+use viewer_host::restriction::Answers;
 
 use super::ConfinedWindow;
 use super::filling::later;
@@ -71,7 +72,7 @@ impl ConfinedWindow {
     fn look_at_the_list(&mut self) {
         match self.left.look(&self.kept, &self.file) {
             Some(Told::Said(said)) => self.say(&said),
-            Some(Told::Asks(asks, words)) => self.ask_of_the_list(asks, &words),
+            Some(Told::Asks(asks, words, answers)) => self.ask_of_the_list(asks, &words, answers),
             None => {}
         }
         let free = self.worker.as_ref().is_some_and(|worker| !worker.busy);
@@ -82,7 +83,7 @@ impl ConfinedWindow {
     }
 
     /// Puts the question `words`, whose answer is for the document here now and no other.
-    fn ask_of_the_list(&mut self, asks: Asks, words: &viewer_host::Question) {
+    fn ask_of_the_list(&mut self, asks: Asks, words: &viewer_host::Question, answers: Answers) {
         let me = self.me.clone();
         let standing = self.kept.standing();
         let answer = Rc::new(move |yes: bool| {
@@ -91,13 +92,13 @@ impl ConfinedWindow {
                     window.say(viewer_host::asker::ASKER_GONE);
                     return;
                 }
-                if let Answered::Next(asks, words) = window.left.answered(asks, yes) {
-                    window.ask_of_the_list(asks, &words);
+                if let Answered::Next(asks, words, answers) = window.left.answered(asks, yes) {
+                    window.ask_of_the_list(asks, &words, answers);
                 }
                 window.keep_looking_at_the_list();
             });
         });
-        self.put_the_question("Changes That Were Not Saved", words, answer);
+        self.put_the_question_of("Changes That Were Not Saved", words, answers, answer);
     }
 
     /// The changes put back: this worker is let go, and another is started as after a death, with the

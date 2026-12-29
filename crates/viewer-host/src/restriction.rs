@@ -135,6 +135,24 @@ impl Subject {
 /// dismissed rather than answered.
 pub const DO_NOT: &str = "Do not";
 
+/// What the two buttons under a question say, or the two keys of a card. A question about more than
+/// letting something go ahead names what each does (ADR 11126, sentence 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answers {
+    /// The yes.
+    pub yes: &'static str,
+    /// The no, which a question closed without an answer has too.
+    pub no: &'static str,
+}
+
+impl Answers {
+    /// The two of a question that has none of its own.
+    pub const GO_AHEAD_OR_NOT: Self = Self {
+        yes: GO_AHEAD,
+        no: DO_NOT,
+    };
+}
+
 /// The heading a window puts over the levels that apply to every document it opens.
 pub const WINDOW: &str = "Restrictions in this window";
 

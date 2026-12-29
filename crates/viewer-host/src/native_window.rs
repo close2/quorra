@@ -1213,6 +1213,12 @@ pub trait NativeWindow {
         0
     }
 
+    /// Whether a save may go into the document's own file here, so that the person is asked where saves go
+    /// (ADR 11288). A window on a system whose way of putting a file in place is not built saves beside it.
+    fn saves_into_the_file(&self) -> bool {
+        true
+    }
+
     /// Makes the page's area shorter by a row for the line, or as tall as it was. The size the area has
     /// then is told as any other, and the page is scrolled on by
     /// [`crate::message_line::room::Change::by`] where it is `scrolled` at this moment.
@@ -1220,12 +1226,35 @@ pub trait NativeWindow {
         let _ = (change, scrolled);
     }
 
-    /// The page moves anyway, so the row of the line is what the lines of the document in front want.
+    /// How tall the bar of a task is, in device pixels; none in a window whose bar takes its place from
+    /// the page's area itself.
+    fn bar_row(&self) -> u32 {
+        0
+    }
+
+    /// How much of the top of the page's area the bar of the task takes now, in device pixels.
+    fn bar_above_the_page(&self) -> u32 {
+        let state = self.state();
+        if state.presenting.chrome().tool_bar && crate::tools::has_a_bar(state.tools) {
+            self.bar_row()
+        } else {
+            0
+        }
+    }
+
+    /// The page moves anyway, so the row above it is what the task's bar and the lines of the document in
+    /// front want (ADRs 11213, 11296).
     fn settle_the_room(&mut self, scrolled: bool) {
+        let document = self.state().documents.focused();
+        // A report with nothing to say is told by no event, and after it no line is to come.
+        if self.state().messages.expects(document) && self.state().viewer.report_is_made(document) {
+            self.state_mut().messages.expect(document, false);
+        }
         let state = self.state();
         let shown =
             !state.presenting.full_screen() && state.messages.wants_room(state.documents.focused());
-        let wanted = if shown { self.message_row() } else { 0 };
+        let line = if shown { self.message_row() } else { 0 };
+        let wanted = self.bar_above_the_page().saturating_add(line);
         if let Some(change) = self.state_mut().room.settle(wanted) {
             self.change_the_room(change, scrolled);
         }
@@ -2812,7 +2841,7 @@ pub trait NativeWindow {
         if self.state().presenting.full_screen() {
             0
         } else {
-            self.message_row()
+            self.bar_above_the_page().saturating_add(self.message_row())
         }
     }
 

@@ -132,6 +132,7 @@ impl App {
                 None => self
                     .commands
                     .aloud(&self.command_lines())
+                    .or_else(|| self.tools_aloud())
                     .or_else(|| self.line_aloud())
                     .or_else(|| self.panel_aloud()),
             };
@@ -271,7 +272,7 @@ impl App {
     /// that here and nothing is claimed instead.
     ///
     /// **Called when the answer can have changed and not otherwise**: on `WindowEvent::Moved`, on
-    /// `WindowEvent::Resized`, and when an assistive technology arrives. The two winit calls below
+    /// `WindowEvent::Resized`, when the page's corner moved in the window ([`App::resize_page`]), and when an assistive technology arrives. The two winit calls below
     /// are two synchronous X11 round trips — 1.8 to 3.2 ms — so a page turn, which cannot move the
     /// window, does not ask (ADR 0228), and with nobody attending nothing does (ADR 10298): the
     /// first frame and every step of a drag of the window went without an answer anybody read.
@@ -299,9 +300,12 @@ impl App {
             (outer_at.x.saturating_add_unsigned(outer.width)) as f32,
             (outer_at.y.saturating_add_unsigned(outer.height)) as f32,
         );
+        // A node's bounds are in the page's own viewport, which begins beneath the tools and beside the
+        // panel, so that corner and not the window's is what they are counted from.
+        let corner = self.corner();
         let inner = (
-            inner_at.x as f32,
-            inner_at.y as f32,
+            inner_at.x as f32 + corner.0,
+            inner_at.y as f32 + corner.1,
             (inner_at.x.saturating_add_unsigned(inner.width)) as f32,
             (inner_at.y.saturating_add_unsigned(inner.height)) as f32,
         );

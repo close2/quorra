@@ -1,6 +1,6 @@
 # 11214 — The line gets a row of its own only when the page moves anyway
 
-Status: accepted, 2026-12-29. Beneath ADR [11213](11213-one-line-above-the-page-its-kinds-and-the-list-that-keeps-them.md), builds point 1 of ADR
+Status: accepted, 2026-12-29; the bar of a task has the same room, above the line ([11296](11296-a-tasks-bar-lies-over-the-page-until-the-page-moves-anyway.md)). Beneath ADR [11213](11213-one-line-above-the-page-its-kinds-and-the-list-that-keeps-them.md), builds point 1 of ADR
 [10759](10759-what-the-program-has-to-say-stands-in-one-line-above-the-page.md). Code: `crates/viewer-host/src/message_line/room.rs`.
 
 ## The question
@@ -13,11 +13,13 @@ area shorter, and no row means that it lies over something. An empty row kept al
 1. **A document that will have something to say has the row from the start.** What opening the file read is enough to know it: a damaged file, a form, restrictions, a signature. The row is there before
    page one is drawn, and the line comes into it after. Nothing moves and nothing is covered, and this is by far the most common case.
 2. **Otherwise the line lies over the top of the area**, as if the page were scrolled by its height, until the page next moves: a turn to another page, a turned view, a scroll, a zoom, another size, another document. Then the row is given.
+   Another size is one of the area and the row together (`Room::another_size`): the window's, or what a panel leaves; the row's own coming and going is none.
    A page being scrolled at that moment is scrolled on by as much, so that it stays under the hand.
 3. **A line that goes leaves its row empty** until the page next moves.
 4. **The early drawing of page one is made beneath the row.** A page that is read for longer than half a second is drawn while it is read, and its first frame is finished from that drawing (ADR 1855). The
    window tells the thread that opens the document how tall its row would be; that thread knows, before anything is drawn, whether the document will have something to say, and settles the size itself
    (`viewer_host::loading::Window::line`). The half-drawn page is shown where the finished one will stand, so it does not jump when the document is taken in.
+   The tests of it hold the read until the drawing begins (`Ahead::holding_the_read`), so that no machine is too fast for them; no window does.
 5. **What is asked before page one is asked at a glance**: what opening the file read, the header, and the catalog as it stands. A version that only an earlier revision of the file states is not looked
    for there; the document's report tells it.
 

@@ -23,7 +23,8 @@ use crate::app::App;
 #[derive(Debug)]
 pub(crate) struct OpenMenu {
     pub(crate) card: ContextCard,
-    thing: Thing,
+    /// Nothing for a list the tools opened, whose commands are the document's.
+    pub(crate) thing: Option<Thing>,
 }
 
 /// Whether this window has `entry`: its fields fit already.
@@ -36,6 +37,7 @@ fn of_the_field() -> Vec<Vec<ContextLine>> {
     let line = |name: &'static str, letter: &'static str, key: &str| ContextLine {
         name: name.into(),
         key: Some(key.to_owned()),
+        dimmed: None,
         does: ContextLineDoes::InTheField(letter),
     };
     vec![vec![
@@ -59,11 +61,10 @@ impl App {
             reason = "a pointer position in this window, which is thousands of pixels"
         )]
         let at = (self.cursor.0 as f32, self.cursor.1 as f32);
-        let tab = self
-            .window()
-            .filter(|_| self.strip_shown())
-            .and_then(|(width, _, scale)| self.strip.tab_at(at, width, scale));
-        if let Some(tab) = tab {
+        if self.tool_at(at).is_some() {
+            return;
+        }
+        if let Some(tab) = self.tab_under(at) {
             self.open_the_menu(Thing::Tab(tab), at, false);
         } else if !self.over_panel() {
             let thing = under(&self.viewer, self.on_page(self.cursor));
@@ -129,6 +130,7 @@ impl App {
             let line = |&index: &usize| ContextLine {
                 name: words(&ENTRIES[index]),
                 key: ENTRIES[index].chord(SYSTEM).map(chord_words),
+                dimmed: None,
                 does: ContextLineDoes::Command(index),
             };
             let groups = offer.groups.iter();
@@ -144,7 +146,7 @@ impl App {
         }
         self.context_menu = Some(OpenMenu {
             card: ContextCard::new(thing.name(), groups, at, by_key),
-            thing,
+            thing: Some(thing),
         });
         self.redraw();
     }
@@ -192,12 +194,20 @@ impl App {
             ContextPress::Chose(does) => {
                 let open = self.context_menu.take();
                 self.redraw();
-                match (does, open) {
-                    (ContextLineDoes::InTheField(letter), _) => self.clip_in_the_field(letter),
-                    (ContextLineDoes::Command(entry), Some(open)) => {
-                        self.do_in_the_menu(open.thing, entry);
+                let thing = open.as_ref().and_then(|open| open.thing);
+                match does {
+                    ContextLineDoes::InTheField(letter) => self.clip_in_the_field(letter),
+                    ContextLineDoes::Command(entry) => match thing {
+                        Some(thing) => self.do_in_the_menu(thing, entry),
+                        None => self.do_the_command(&ENTRIES[entry]),
+                    },
+                    ContextLineDoes::Task(task) => self.choose_the_task(task),
+                    ContextLineDoes::Size(size) => self.choose_the_size(size),
+                    ContextLineDoes::Open(menu) => {
+                        if let Some(open) = open {
+                            self.open_the_menu_inside(menu, open.card.at());
+                        }
                     }
-                    (ContextLineDoes::Command(_), None) => {}
                 }
             }
         }
@@ -218,7 +228,7 @@ impl App {
             }
             Some(CarriedOut::Hold(annotation)) => {
                 tell!("note: {}", self.arranging.hold(annotation));
-                self.redraw();
+                self.mind_the_tools();
             }
             Some(CarriedOut::Find(words)) => {
                 if !self.find.shown {

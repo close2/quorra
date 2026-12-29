@@ -1530,7 +1530,9 @@ pub mod ffi {
         fn message_act(self: &mut Host, number: u64, act: usize);
         /// The line was laid out this many device pixels tall.
         fn message_measured(self: &mut Host, height: u32);
-        /// How tall the row is that the line has of its own, in device pixels.
+        /// The bar of a task is this many logical pixels tall.
+        fn bar_measured(self: &mut Host, height: u32);
+        /// How tall the row is that the bar and the line have of their own, in device pixels.
         fn message_row(self: &Host) -> u32;
         /// Which of `viewer_host::Tab`'s panels to turn to, as a tab index, answered once for each
         /// time a document asks: §7.7.2 when it opens and §12.2's `/NonFullScreenPageMode` when

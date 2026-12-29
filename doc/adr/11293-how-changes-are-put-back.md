@@ -21,7 +21,7 @@ The offer: *Put them back · Look first · Throw away*. Into which bytes, in whi
 
 ## In the windows of a locked worker
 
-They have a card with a yes and a no, and no line. The offer is a question; a no asks a second one, whether to throw them away, so that neither answer destroys
+They have a card with a yes and a no, and no line. The offer is a question whose two answers say what each does, *Put Them Back* and *Not Now* (ADR 11126); a no asks a second one, whether to throw them away, so that neither answer destroys
 anything unsaid. Putting back lets the worker go and starts another, and the list goes to it as a dead worker's changes do (ADR 9821): **the
 protocol carries nothing new**.
 

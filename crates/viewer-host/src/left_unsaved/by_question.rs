@@ -14,7 +14,7 @@ use super::{Fits, Keeper, LOOK, Shelf, Source};
 use crate::kept_edits::KeptEdits;
 use crate::message_line::{ActDoes, Reply, Saying};
 use crate::open_file::OpenFile;
-use crate::restriction::{DO_NOT, GO_AHEAD};
+use crate::restriction::Answers;
 
 /// What a yes goes ahead with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,8 +32,8 @@ pub enum Asks {
 pub enum Told {
     /// This sentence.
     Said(String),
-    /// This question.
-    Asks(Asks, crate::Question),
+    /// This question, with what its answers are called.
+    Asks(Asks, crate::Question, Answers),
 }
 
 /// What an answer comes to.
@@ -41,8 +41,8 @@ pub enum Told {
 pub enum Answered {
     /// Nothing the window has to do.
     Done,
-    /// The next question.
-    Next(Asks, crate::Question),
+    /// The next question, with what its answers are called.
+    Next(Asks, crate::Question, Answers),
     /// [`ByQuestion::put_back`] is to be called as soon as the worker is free.
     PutBack,
 }
@@ -122,6 +122,7 @@ impl ByQuestion {
                 return Answered::Next(
                     Asks::ThrowAway,
                     question("The changes are not put back.".to_owned(), Asks::ThrowAway),
+                    THROW_AWAY,
                 );
             }
             (Asks::ThrowAway, true) => self.list.throw_away(),
@@ -185,38 +186,43 @@ fn source(file: &OpenFile) -> Option<Source> {
     })
 }
 
-/// `saying`, for a card with two answers.
+/// The two answers about throwing the changes away.
+const THROW_AWAY: Answers = Answers {
+    yes: "Throw Away",
+    no: "Keep for Now",
+};
+
+/// `saying`, for a card with two answers: the yes is called what the line's button is.
 fn told(saying: &Saying) -> Told {
     let said = format!("{} {}", saying.sentence, saying.longer);
-    let acts = || saying.acts.iter().flatten();
     let asks = [
-        (Reply::PutBack, Asks::PutBack),
-        (Reply::KeepAnyway, Asks::KeepAnyway),
-        (Reply::ThrowAway, Asks::ThrowAway),
+        (Reply::PutBack, Asks::PutBack, "Not Now"),
+        (Reply::KeepAnyway, Asks::KeepAnyway, "Do Not Keep Them"),
+        (Reply::ThrowAway, Asks::ThrowAway, THROW_AWAY.no),
     ]
     .into_iter()
-    .find(|(reply, _)| acts().any(|act| act.does == ActDoes::Reply(*reply)));
+    .find_map(|(reply, asks, no)| {
+        let mut acts = saying.acts.iter().flatten();
+        let act = acts.find(|act| act.does == ActDoes::Reply(reply))?;
+        Some((asks, Answers { yes: act.label, no }))
+    });
     match asks {
-        Some((_, asks)) => Told::Asks(asks, question(said, asks)),
+        Some((asks, answers)) => Told::Asks(asks, question(said, asks), answers),
         None => Told::Said(said),
     }
 }
 
-/// `said`, and what the two answers do about it.
+/// `said`, and what is to be known before it is answered.
 fn question(said: String, asks: Asks) -> crate::Question {
-    let (yes, no) = match asks {
-        Asks::PutBack => ("the changes are put back", "they are not"),
-        Asks::ThrowAway => (
-            "what was written down of them is thrown away",
-            "it stays, and you are asked again when this document is opened again",
-        ),
-        Asks::KeepAnyway => (
-            "your changes are written down, without a password",
-            "they are not",
-        ),
+    let choice = match asks {
+        Asks::PutBack => "If you do not put this back now, you are asked whether to throw it away.",
+        Asks::ThrowAway => {
+            "Thrown away, they are gone. Kept, they are offered again when this document is opened again."
+        }
+        Asks::KeepAnyway => "They are written down without a password.",
     };
     crate::Question {
         reasons: said,
-        choice: format!("\"{GO_AHEAD}\" — {yes}. \"{DO_NOT}\" — {no}"),
+        choice: choice.to_owned(),
     }
 }

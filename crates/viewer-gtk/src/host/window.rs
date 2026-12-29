@@ -128,6 +128,7 @@ impl Host {
         self.ui
             .tools
             .set_visible(chrome.tool_bar && !self.state.tools.hidden);
+        self.stand_the_line_beneath_the_bar();
         if !chrome.tool_bar {
             self.ui.find.set_search_mode(false);
         }
@@ -464,7 +465,8 @@ pub(super) fn build_window(
     let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     column.append(&tools.ribbon.room);
     column.append(&find);
-    column.append(&tools.bar);
+    // Over the top of the page's area, which gives it a row of its own when the page next moves (ADR 11296).
+    message.around.add_overlay(&tools.bar);
     // The open tab of a folded ribbon stands over the page (ADR 11188).
     let under_the_tabs = gtk4::Overlay::new();
     under_the_tabs.set_child(Some(&documents));

@@ -98,7 +98,10 @@ pub(crate) enum Asked {
     WhereToSave,
     /// What becomes of the changes an earlier sitting left unsaved, and whether this one's are written
     /// down (ADR 11293).
-    LeftUnsaved(viewer_host::left_unsaved::Asks),
+    LeftUnsaved(
+        viewer_host::left_unsaved::Asks,
+        viewer_host::restriction::Answers,
+    ),
     /// §7.6.4.1's first prompt for a file, which has a card of its own: here only while it waits behind
     /// [`Self::GoOn`] (ADR 10706).
     Prompt {
@@ -115,6 +118,15 @@ pub(crate) enum Asked {
 }
 
 impl Asked {
+    /// What the two keys do about it.
+    const fn answers(&self) -> viewer_host::restriction::Answers {
+        match self {
+            Self::WhereToSave => viewer_host::keeping::ANSWERS,
+            Self::LeftUnsaved(_, answers) => *answers,
+            _ => viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
+        }
+    }
+
     /// Whether the question goes with the file in this window, `event` having taken that file away.
     /// The processing §12.11.6 asks about is another file's, which has not opened; and a link and a
     /// composed request outlive a close, as `viewer_host::native_window::Asked::lost_its_asker`
@@ -132,7 +144,7 @@ impl Asked {
             | Self::Media { .. }
             | Self::Fetch { .. }
             | Self::WhereToSave
-            | Self::LeftUnsaved(_)
+            | Self::LeftUnsaved(..)
             | Self::FreshCopy { .. } => true,
             // The prompt's own card stays up too: it is about the file that was to come.
             Self::Prompt { .. } => false,
@@ -248,9 +260,12 @@ impl Host {
 
     /// Puts the question on the card, which is free.
     fn put_on_the_card(&mut self, asked: Asked, words: &viewer_host::Question) {
+        let answers = asked.answers();
         self.asked = Some(asked);
-        self.question
-            .ask(&viewer_host::question_queue::in_sight(words.clone()));
+        self.question.ask_with(
+            &viewer_host::question_queue::in_sight(words.clone()),
+            answers,
+        );
         self.cards.put_up();
         self.card_changed();
     }
@@ -312,7 +327,7 @@ impl Host {
                 "note: no copy was offered — {why}; your changes are still unsaved, and the next \
                  save offers it again"
             ),
-            Asked::LeftUnsaved(_) => viewer_host::say!(
+            Asked::LeftUnsaved(..) => viewer_host::say!(
                 "note: nothing was done with the changes that are not saved — {why}"
             ),
             Asked::WhereToSave => viewer_host::say!("note: nothing was saved — {why}; save again"),
@@ -454,7 +469,7 @@ impl Host {
                 }
                 self.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
             }
-            Asked::LeftUnsaved(asks) => self.left_unsaved_answered(asks, proceed),
+            Asked::LeftUnsaved(asks, _) => self.left_unsaved_answered(asks, proceed),
             Asked::WhereToSave => self.where_to_save_answered(proceed),
             Asked::FreshCopy { document } if proceed => {
                 self.dispatch(Command::SaveFreshCopy {

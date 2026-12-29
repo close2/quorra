@@ -1284,7 +1284,7 @@ pub(crate) mod tests {
             turns_with_the_list(&mut host, |host| host.asked.is_some());
             assert!(matches!(
                 host.asked.take(),
-                Some(crate::asking::Asked::LeftUnsaved(Asks::PutBack))
+                Some(crate::asking::Asked::LeftUnsaved(Asks::PutBack, _))
             ));
             host.left_unsaved_answered(Asks::PutBack, true);
             turns_with_the_list(&mut host, |host| !host.left.is_wanted_back());

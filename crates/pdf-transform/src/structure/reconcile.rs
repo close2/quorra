@@ -158,6 +158,10 @@ impl Carry {
     /// closed. A key is renamed where its mapping, read through the renames already made, differs
     /// from the output's, and each rename asks the keys whose value names the renamed type again:
     /// they map to something else now too.
+    ///
+    /// The map crosses whole even where some of the source's elements were dropped: its entries are
+    /// names and hold nothing heavy, and a kept element's type may reach a standard one through
+    /// types no element states.
     fn read_role_map(
         &mut self,
         host: &mut dyn Host,
@@ -174,16 +178,7 @@ impl Carry {
             else {
                 return;
             };
-            let named = self
-                .pruned
-                .contains(&at)
-                .then(|| self.classes_named(document, at));
             dict.iter()
-                .filter(|(key, _)| {
-                    named
-                        .as_ref()
-                        .is_none_or(|named| named.contains(key.as_bytes()))
-                })
                 .map(|(key, value)| (key.as_bytes().to_vec(), document.resolve(value)))
                 .collect::<Vec<(Vec<u8>, Object)>>()
         };

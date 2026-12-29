@@ -268,6 +268,8 @@ fn operators(count: u64) -> String {
 #[derive(Clone)]
 pub struct Ahead {
     shared: Arc<AheadShared>,
+    /// Whether [`Self::anticipate`]'s read waits for the drawing beside it: [`Self::holding_the_read`].
+    holds_the_read: bool,
 }
 
 /// What the opening thread and the window share.
@@ -296,11 +298,11 @@ pub struct Window {
     pub height: u32,
     /// How much of its width the core is not told about — a panel's — in device pixels.
     pub inset: u32,
-    /// How much of its height, at the top, the core is not told about — the line's that says something
-    /// above the page — in device pixels.
+    /// How much of its height, at the top, the core is not told about — the tools' and the line's that says
+    /// something above the page — in device pixels.
     pub row: u32,
-    /// While a document opens: how tall the row is that the window gives above page one to a document
-    /// that will have something to say, and to no other. Only the thread that opens the document knows
+    /// While a document opens: how tall [`Self::row`] is for a document that will have something to say,
+    /// and for no other. Only the thread that opens the document knows
     /// which it is, so it settles [`Self::row`] itself (ADR 11214). `None` once a document is there.
     pub line: Option<u32>,
     /// Its scale factor.
@@ -313,7 +315,7 @@ impl Window {
     pub const fn holding(self, something_to_say: bool) -> Self {
         match self.line {
             Some(line) => Self {
-                row: if something_to_say { line } else { 0 },
+                row: if something_to_say { line } else { self.row },
                 line: None,
                 ..self
             },
@@ -397,6 +399,20 @@ impl Ahead {
                 look: Mutex::new(None),
                 drawn: Mutex::new(None),
             }),
+            holds_the_read: false,
+        }
+    }
+
+    /// The same, where [`Self::anticipate`] reads nothing of the page before the drawing beside the read
+    /// begins: how a test has a page drawn while it is read, however fast its machine reads and however
+    /// small the page is. No window asks for it. The drawing begins where it does in every window, once
+    /// [`GLIMPSE_AFTER`] has passed and the window has said its size, so a read held for a window that
+    /// never says one does not end.
+    #[must_use]
+    pub fn holding_the_read(self) -> Self {
+        Self {
+            holds_the_read: true,
+            ..self
         }
     }
 
@@ -461,6 +477,8 @@ impl Ahead {
         let parts = Parts::new();
         let reading = anticipating.reader();
         let (tell, ended) = channel();
+        let (begins, begun) = channel::<()>();
+        let holds_the_read = self.holds_the_read;
         // **The read stays on this thread and the drawing goes to a new one**, and the order is
         // a measurement: the read is the first frame's critical path, the opening thread is the
         // one a launch has already placed (`Viewer::anticipate`'s read runs here), and a new
@@ -470,7 +488,9 @@ impl Ahead {
         // before, by the figure installed on this thread.
         let (read, drawn) = std::thread::scope(|scope| {
             let (looking, handing) = (&anticipating, &parts);
-            let foresee = |window: Window| {
+            // Asked once, as the drawing begins; asked or not, `begins` goes with it.
+            let foresee = move |window: Window| {
+                let _begins = begins;
                 let window = window.holding(something_to_say);
                 let foreseen = looking.foresee(window.viewport(), window.scale)?;
                 Some((foreseen, window))
@@ -478,6 +498,10 @@ impl Ahead {
             let drawer = scope.spawn(move || self.draw_beside(foresee, handing, &ended));
             let read = {
                 let _ended = Ended(tell);
+                if holds_the_read {
+                    // Nothing is sent: what ends the wait is the other end's going.
+                    let _ = begun.recv();
+                }
                 reading.read(&parts)
             };
             (read, drawer.join())
@@ -611,7 +635,7 @@ impl Ahead {
     /// will be then.
     fn draw_beside(
         &self,
-        foresee: impl Fn(Window) -> Option<(Foreseen, Window)>,
+        foresee: impl FnOnce(Window) -> Option<(Foreseen, Window)>,
         parts: &Parts,
         read_ended: &Receiver<()>,
     ) -> Option<Underway> {
@@ -1343,21 +1367,22 @@ mod tests {
 
     /// A document's row above page one is known to the drawing before anything is drawn: a form's page
     /// is drawn ahead for the window less its line, and a page of a document with nothing to say for the
-    /// whole of it, so both are what the first frame asks for (ADR 11214).
+    /// window less what stands above every page, so both are what the first frame asks for (ADRs 11214,
+    /// 11296).
     #[test]
     fn the_window_is_the_one_the_document_that_opens_will_have() {
         let told = Window {
             width: 600,
             height: 800,
             inset: 0,
-            row: 44,
-            line: Some(40),
+            row: 40,
+            line: Some(66),
             scale: 1.0,
         };
-        assert_eq!(told.holding(true).viewport(), (600, 760));
-        assert_eq!(told.holding(false).viewport(), (600, 800));
+        assert_eq!(told.holding(true).viewport(), (600, 734));
+        assert_eq!(told.holding(false).viewport(), (600, 760));
         let standing = Window { line: None, ..told };
-        assert_eq!(standing.holding(true).viewport(), (600, 756));
+        assert_eq!(standing.holding(true).viewport(), (600, 760));
     }
 
     /// A page read inside [`GLIMPSE_AFTER`] — every page a launch gate measures — is read on the

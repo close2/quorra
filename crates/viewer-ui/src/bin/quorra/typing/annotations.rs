@@ -70,7 +70,8 @@ impl App {
                 self.drawing = Some(Drawing::From(at));
             }
             (Drawing::From(from), ElementState::Released) => {
-                self.drawing = None;
+                self.drawing = self.tool_state.kept.then_some(Drawing::Armed);
+                self.mind_the_tools();
                 let given = self
                     .drawn_on
                     .take()

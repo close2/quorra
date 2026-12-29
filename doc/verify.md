@@ -757,6 +757,8 @@ tools/drive-windows.sh [--out DIR] [--window NAME]... [--step FUNCTION]... [--bi
   # stars its worker sends as marks and its device refuses, the refusal in the title (ADR 1478).
   # The questions a window asks before it acts are answered and judged both ways: a media file, an
   # address on this machine, a document that opens full screen (ADR 11120).
+  # `--step errands` walks the errands of ADR 11126's table by mouse and by key and counts their
+  # steps: one more than the table says is `wrong`, one without a command `not offered` (ADR 11298).
   # **Release binaries first, the helper programs among them, and `pikepdf` for the fixtures** — the
   # script's header names all of them and its first lines say which are missing (ADR 11120),
   # its verdict line into `results.tsv` (a `seconds` column, which `tools/state.sh drive` reads for

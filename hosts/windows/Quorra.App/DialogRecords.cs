@@ -70,6 +70,6 @@ internal sealed unsafe partial class QuorraWindow
 
     /// <summary>A script answer carrying the actual pressed button or typed response.</summary>
     internal void AnswerScript(ulong document, uint how, uint button, string? text) =>
-        Library.Check("quorra_window_answer_script",
+        Library.CheckStillThere("quorra_window_answer_script",
             Native.quorra_window_answer_script(handle, document, how, button, text));
 }

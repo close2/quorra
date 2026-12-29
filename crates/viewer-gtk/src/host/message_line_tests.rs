@@ -3,7 +3,6 @@
 //! under `Xvfb` in the gates.
 
 use std::cell::RefCell;
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -13,7 +12,7 @@ use viewer_host::message_line::about;
 use viewer_host::native_window::NativeWindow;
 
 use super::Host;
-use super::chrome_tests::{a_window_on, a_window_opening, taken_in, turn_until};
+use super::chrome_tests::{a_window_on, a_window_opening_beside, taken_in, turn_until};
 use super::context_menu_tests::every;
 use super::print_losses_tests::written;
 
@@ -128,6 +127,52 @@ fn a_damaged_file_says_so_in_a_row_that_was_kept_for_it() {
     assert_eq!(host.borrow().ui.page_area.margin_top(), 0);
 }
 
+/// Another size of the window moves the page too: the row of a line that stands stays, and the row of one
+/// that was hidden goes, whichever side grew (ADR 11214).
+#[gtk4::test]
+fn another_size_gives_back_the_row_of_a_line_that_is_gone() {
+    for (wider, taller) in [(60, 0), (0, 60)] {
+        let host = presented(&document("another-size", "", true));
+        turn_until(&host, "laid the line out", |host| {
+            host.ui.message.line().is_some_and(|line| line.height() > 0)
+        });
+        rest();
+        let grow = || {
+            let window = host.borrow().ui.window.clone();
+            let before = (window.width(), window.height());
+            window.set_default_size(
+                before.0.saturating_add(wider),
+                before.1.saturating_add(taller),
+            );
+            turn_until(&host, "took another size", |host| {
+                (host.ui.window.width(), host.ui.window.height()) != before
+            });
+            rest();
+        };
+        grow();
+        assert!(
+            host.borrow().ui.page_area.margin_top() > 0,
+            "the line stands"
+        );
+        let front = {
+            let host = host.borrow();
+            let document = host.state.documents.focused();
+            let front = host.state.messages.front(document).expect("it stands");
+            front.message.number
+        };
+        host.borrow_mut().hide_the_line(front);
+        rest();
+        assert!(host.borrow().ui.page_area.margin_top() > 0, "nothing moved");
+        grow();
+        let host = host.borrow();
+        assert_eq!(host.ui.page_area.margin_top(), 0);
+        let area = host.state.viewport.1;
+        let whole = super::window::device(host.ui.message.around.height(), host.scale);
+        assert_eq!(Some(area), whole, "the page has the whole room");
+        host.ui.window.close();
+    }
+}
+
 #[gtk4::test]
 fn a_line_that_comes_later_takes_a_row_only_when_the_page_moves() {
     let host = presented(&document("later", "", false));
@@ -149,7 +194,40 @@ fn a_line_that_comes_later_takes_a_row_only_when_the_page_moves() {
         let around = host.ui.message.around.observe_children();
         around.n_items()
     };
-    assert_eq!(lines, 2, "the page's area and one line");
+    assert_eq!(lines, 3, "the page's area, the bar's place and one line");
+}
+
+/// The bar of a task comes and goes without the page moving, has its own row once the page moves
+/// anyway, and the line stands beneath it (ADR 11296).
+#[gtk4::test]
+fn a_tasks_bar_moves_no_page() {
+    let host = presented(&document("bar", "", false));
+    rest();
+    let mut host = host.borrow_mut();
+    let place = |host: &Host| match host.state.viewer.query(Query::PageGeometry(0)) {
+        Answer::Geometry(page) => (page.origin, page.scale, host.ui.page_area.margin_top()),
+        _ => panic!("the page is shown"),
+    };
+    let before = place(&host);
+    for task in [viewer_host::menu::Task::Edit, viewer_host::menu::Task::Read] {
+        host.state.tools.task = task;
+        host.show_the_tools();
+        assert_eq!(place(&host), before, "{task:?}");
+    }
+    host.state.tools.task = viewer_host::menu::Task::Edit;
+    host.show_the_tools();
+    let document = host.state.documents.focused();
+    host.raise(Some(document), about::written(Err("the disk is full")));
+    host.show_the_line();
+    let bar = host.ui.tools.bar_height();
+    assert_eq!(
+        host.ui.message.line().map(WidgetExt::margin_top),
+        Some(bar),
+        "the line is beneath the bar"
+    );
+    assert_eq!(place(&host), before);
+    host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+    assert!(host.ui.page_area.margin_top() > bar, "both have a row");
 }
 
 #[gtk4::test]
@@ -241,15 +319,11 @@ fn a_turned_view_is_said_in_a_row_and_the_page_fits_beneath_it() {
     assert!(page.origin.1 + page.page.height * page.scale <= tall + 1.0);
 }
 
-/// The first page of a form that is read for long is drawn while it is read, for the window less the
-/// line's row, and its first frame is finished from that drawing (ADR 11214).
+/// The first page of a form drawn while it is read is drawn for the window less the line's row, and its
+/// first frame is finished from that drawing (ADR 11214). The read is held until the drawing begins, which
+/// a slow page's is by its length, so no speed of a machine decides it.
 #[gtk4::test]
 fn the_early_drawing_of_a_forms_first_page_is_used() {
-    let mut marks = String::new();
-    for at in 0..700_000_u32 {
-        let _ = write!(marks, "{} {} 1 1 re f ", at % 300, at % 311);
-    }
-    let contents = format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len());
     let path =
         std::env::temp_dir().join(format!("quorra-gtk-early-form-{}.pdf", std::process::id()));
     std::fs::write(
@@ -258,12 +332,12 @@ fn the_early_drawing_of_a_forms_first_page_is_used() {
             "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 4 0 R >>",
-            &contents,
+            "<< /Length 16 >>\nstream\n40 40 90 90 re f\nendstream",
             "<< /FT /Tx /T (name) >>",
         ]),
     )
     .expect("the fixture is written");
-    let host = a_window_opening(&path);
+    let host = a_window_opening_beside(viewer_host::Ahead::page_sized().holding_the_read(), &path);
     taken_in(&host);
     std::fs::remove_file(&path).expect("the fixture is removed");
     assert!(host.borrow().row_of_the_line() > 0);

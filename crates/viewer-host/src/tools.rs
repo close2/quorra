@@ -86,24 +86,36 @@ impl Default for Tools {
 /// What [`crate::picture::picture`] calls the button that opens the rest of a row.
 pub const MORE: &str = "more";
 
-/// The tasks a person can choose now.
+/// The tasks a person can choose now, in either form: those that have a tab in the ribbon, so that a
+/// task is found in both forms or in neither (ADRs 11127, 11296).
 ///
-/// *Edit*, *Pages*, *Form* and *Sign* come with the first tool that is theirs alone (ADR 10752):
-/// a bar that repeats two entries of a menu would be a promise of the rest.
-pub const TASKS: [Task; 3] = [Task::Read, Task::Comment, Task::Document];
+/// *Pages* comes with its first command; an empty bar would teach a person that bars may be empty.
+pub const TASKS: [Task; 6] = [
+    Task::Read,
+    Task::Comment,
+    Task::Edit,
+    Task::Form,
+    Task::Sign,
+    Task::Document,
+];
 
 /// A tool that stays in the hand: while it does, a press on the page is the tool's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tool {
+pub enum Tool {
+    /// The next drag draws a box to write in.
     TextBox,
+    /// The next press puts the chosen file's pin on the page.
     AttachedFile,
+    /// A press takes hold of what is there.
     HeldThing,
+    /// A press is a point of what is measured.
     Measure,
 }
 
 impl Tool {
     /// The entry of the table that takes the tool up.
-    const fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::TextBox => "Text Box",
             Self::AttachedFile => "Attach a File to a Page…",
@@ -265,11 +277,23 @@ pub fn layout(system: System) -> Layout {
             foot: places(FOOT),
             for_marked_words: places(&[Named("Highlight")]),
         },
-        System::Windows | System::Kde | System::Plain => Layout {
+        System::Windows | System::Kde => Layout {
             row: places(ONE_ROW),
             foot: Vec::new(),
             for_marked_words: Vec::new(),
         },
+        // The window that draws itself has the row alone, so nothing there changes to the other form
+        // (ADR 11127 point 6).
+        System::Plain => {
+            let mut row = places(ONE_ROW);
+            let large = named(LARGE).map(Place::Command);
+            row.retain(|place| Some(*place) != large);
+            Layout {
+                row,
+                foot: Vec::new(),
+                for_marked_words: Vec::new(),
+            }
+        }
     }
 }
 
@@ -514,18 +538,74 @@ pub struct Look {
 /// button — rather than at each of them.
 pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool) -> Look {
     let hand = one_in_the_hand(window);
-    let task = shown_task(window.tools);
-    let body = window.tools.body;
+    let lamp = |entry: &Entry| Lamp {
+        dimmed: entry.dimmed(window),
+        on: entry.checked(system, window) == Some(true),
+    };
+    let steps = crate::past::Steps::of(&window.viewer, window.documents.focused());
+    let around = Around {
+        viewer: &window.viewer,
+        steps,
+        display,
+        panel,
+    };
+    look_of(&window.tools, hand, system, &around, &lamp)
+}
+
+/// Whether a command can do anything now, and whether what it switches is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lamp {
+    /// Why it can do nothing now.
+    pub dimmed: Option<&'static str>,
+    /// Whether what it switches is on.
+    pub on: bool,
+}
+
+/// What [`look_of`] reads of a window beside its tools.
+pub struct Around<'a> {
+    /// The viewer of the document in front.
+    pub viewer: &'a dyn Answering,
+    /// What *Undo* and *Redo* would do there.
+    pub steps: crate::past::Steps,
+    /// The display's device pixels for each logical one.
+    pub display: f32,
+    /// Whether the side panel is shown.
+    pub panel: bool,
+}
+
+impl std::fmt::Debug for Around<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Around")
+            .field("steps", &self.steps)
+            .field("display", &self.display)
+            .field("panel", &self.panel)
+            .finish_non_exhaustive()
+    }
+}
+
+/// [`look`] for a window that keeps no [`WindowState`]: `hand` is what [`Tools::take`] answered, and
+/// `lamp` how a command stands in that window.
+#[must_use]
+pub fn look_of(
+    tools: &Tools,
+    hand: Option<Tool>,
+    system: System,
+    around: &Around<'_>,
+    lamp: &dyn Fn(&Entry) -> Lamp,
+) -> Look {
+    let task = shown_task(*tools);
+    let body = tools.body;
     let mut lit: Vec<Lit> = Vec::new();
-    for place in in_sight(system, window.tools.form, task, body) {
+    for place in in_sight(system, tools.form, task, body) {
         if let Place::Command(index) = place {
             let entry = &ENTRIES[index];
+            let lamp = lamp(entry);
             let on = hand.is_some_and(|tool| tool.label() == entry.label)
-                || entry.checked(system, window) == Some(true)
-                || (panel && entry.acts(system) == Some(WindowAct::Panel));
+                || lamp.on
+                || (around.panel && entry.acts(system) == Some(WindowAct::Panel));
             lit.push(Lit {
                 entry: index,
-                dimmed: entry.dimmed(window),
+                dimmed: lamp.dimmed,
                 on,
             });
         }
@@ -534,10 +614,10 @@ pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool)
         .and_then(|tool| named(tool.label()))
         .filter(|index| lit.iter().all(|lit| lit.entry != *index));
     Look {
-        form: window.tools.form,
+        form: tools.form,
         task,
         body,
-        letters: window.tools.letters,
+        letters: tools.letters,
         lit,
         apart,
         aim: match hand {
@@ -545,10 +625,10 @@ pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool)
             Some(Tool::HeldThing) => Aim::Thing,
             Some(Tool::TextBox | Tool::AttachedFile | Tool::Measure) => Aim::Point,
         },
-        hidden: window.tools.hidden,
-        steps: crate::past::Steps::of(&window.viewer, window.documents.focused()),
-        page: page_field(&window.viewer),
-        size: size_field(&window.viewer, display),
+        hidden: tools.hidden,
+        steps: around.steps.clone(),
+        page: page_field(around.viewer),
+        size: size_field(around.viewer, around.display),
     }
 }
 
@@ -578,44 +658,55 @@ fn in_sight(system: System, form: Form, task: Task, body: Body) -> Vec<Place> {
     }
 }
 
-/// Whether the form the tools have now offers `task`.
-fn offers(form: Form, task: Task) -> bool {
-    match form {
-        Form::Small => TASKS.contains(&task),
-        Form::Large => ribbon::tabs().any(|tab| tab == task),
-    }
-}
-
-/// The task whose bar or tab is shown. One the form does not offer is kept, for the form that does,
-/// and shown as *Read*.
+/// The task whose bar or tab is shown. *Read* for one nobody can choose yet.
 pub(crate) fn shown_task(tools: Tools) -> Task {
-    if offers(tools.form, tools.task) {
+    if TASKS.contains(&tools.task) {
         tools.task
     } else {
         Task::Read
     }
 }
 
+/// Whether a bar stands beneath the row, so that the window gives it a place above the page.
+#[must_use]
+pub fn has_a_bar(tools: Tools) -> bool {
+    tools.form == Form::Small && !tools.hidden && shown_task(tools) != Task::Read
+}
+
+impl Tools {
+    /// Of the tools that are `on` in a window, the one that is in the hand now: the one taken up since
+    /// this was last asked, whose bar comes with it (ADR 10752 points 3 and 5). The window puts down
+    /// every other one of `on`.
+    pub fn take(&mut self, on: &[Tool]) -> Option<Tool> {
+        let before = self.hand;
+        let hand = on
+            .iter()
+            .copied()
+            .find(|tool| Some(*tool) != before)
+            .or_else(|| on.first().copied());
+        self.hand = hand;
+        if hand != before
+            && let Some(tool) = hand
+            && let Some(entry) = named(tool.label()).map(|index| &ENTRIES[index])
+            && TASKS.contains(&entry.task)
+        {
+            self.task = entry.task;
+        }
+        hand
+    }
+}
+
 /// The tool in the hand, the older of two put down and the newer one's bar brought.
 fn one_in_the_hand(window: &mut WindowState) -> Option<Tool> {
-    let before = window.tools.hand;
-    let measuring = window.showing.measuring.is_on();
-    let on_the_page = on_the_page(window);
-    if measuring && on_the_page.is_some() {
-        if before == Some(Tool::Measure) {
-            window.showing.measuring = crate::Measuring::default();
-        } else {
+    let measuring = window.showing.measuring.is_on().then_some(Tool::Measure);
+    let on: Vec<Tool> = on_the_page(window).into_iter().chain(measuring).collect();
+    let hand = window.tools.take(&on);
+    if on.len() > 1 {
+        if hand == Some(Tool::Measure) {
             window.showing.annotating.put_down();
+        } else {
+            window.showing.measuring = crate::Measuring::default();
         }
-    }
-    let hand = on_the_page_or_measuring(window);
-    window.tools.hand = hand;
-    if hand != before
-        && let Some(tool) = hand
-        && let Some(entry) = named(tool.label()).map(|index| &ENTRIES[index])
-        && offers(window.tools.form, entry.task)
-    {
-        window.tools.task = entry.task;
     }
     hand
 }
@@ -643,21 +734,23 @@ pub fn keep_in_the_hand(window: &mut WindowState) {
     window.showing.annotating.keep();
 }
 
+/// What a window says when a tool is put down.
+pub const PUT_DOWN: &str = "The tool is put down.";
+
 /// Whatever is in the hand is put down at once, which is what its button at [`Place::Hand`] does.
 /// Answers what the window says, or nothing where nothing was in it.
 pub fn put_down(window: &mut WindowState) -> Option<&'static str> {
     on_the_page_or_measuring(window)?;
     window.showing.annotating.put_down();
     window.showing.measuring = crate::Measuring::default();
-    Some("The tool is put down.")
+    Some(PUT_DOWN)
 }
 
 /// The row and the bar are hidden, or shown again. Answers how to get them back, since a person
 /// who hid them by mistake has no button left to look at.
-pub(crate) fn show_or_hide(window: &mut WindowState) -> Option<&'static str> {
-    window.tools.hidden = !window.tools.hidden;
-    window
-        .tools
+pub fn show_or_hide(tools: &mut Tools) -> Option<&'static str> {
+    tools.hidden = !tools.hidden;
+    tools
         .hidden
         .then_some("The tool bar is hidden. Tool Bar in the View menu brings it back.")
 }
@@ -669,32 +762,55 @@ pub fn step_back(window: &mut WindowState) -> Option<&'static str> {
     if window.presenting.full_screen() || window.warned.is_some() {
         return None;
     }
-    if window.tools.body == Body::OverThePage {
-        window.tools.body = Body::Folded;
+    let on_the_page = on_the_page(window).is_some();
+    let annotating = &mut window.showing.annotating;
+    let viewer = &window.viewer;
+    back_one_step(
+        &mut window.tools,
+        &mut window.showing.measuring,
+        &mut || on_the_page.then(|| annotating.step_back()),
+        &|| something_is_marked(viewer),
+    )
+}
+
+/// Whether words are marked in the document in front.
+fn something_is_marked(viewer: &dyn Answering) -> bool {
+    matches!(
+        viewer.query(Query::Selection),
+        Answer::Selected(selected) if !selected.quads.is_empty()
+    )
+}
+
+/// [`step_back`] for a window that keeps no [`WindowState`]. `give_up` takes one step back in the tool
+/// that is on the page: nothing where none is, else whether it gave up a thing begun and kept the tool.
+/// `marked` is whether words are marked, asked where the answer matters.
+pub fn back_one_step(
+    tools: &mut Tools,
+    measuring: &mut crate::Measuring,
+    give_up: &mut dyn FnMut() -> Option<bool>,
+    marked: &dyn Fn() -> bool,
+) -> Option<&'static str> {
+    if tools.body == Body::OverThePage {
+        tools.body = Body::Folded;
         return Some("The tools are folded away again.");
     }
-    if window.showing.measuring.is_on() {
-        if window.showing.measuring.points().is_empty() {
-            window.showing.measuring = crate::Measuring::default();
+    if measuring.is_on() {
+        if measuring.points().is_empty() {
+            *measuring = crate::Measuring::default();
             return Some("The measuring tool is put down.");
         }
-        window.showing.measuring.restart();
+        measuring.restart();
         return Some("The measuring starts again. Escape once more puts the tool down.");
     }
-    if on_the_page(window).is_some() {
-        return Some(if window.showing.annotating.step_back() {
+    if let Some(begun) = give_up() {
+        return Some(if begun {
             "The box is given up. Escape once more puts the tool down."
         } else {
-            "The tool is put down."
+            PUT_DOWN
         });
     }
-    let marked = matches!(
-        window.viewer.query(Query::Selection),
-        Answer::Selected(selected) if !selected.quads.is_empty()
-    );
-    let bar = window.tools.form == Form::Small && shown_task(window.tools) != Task::Read;
-    if bar && !marked {
-        window.tools.task = Task::Read;
+    if has_a_bar(*tools) && !marked() {
+        tools.task = Task::Read;
         return Some("The bar is closed.");
     }
     None

@@ -17,3 +17,17 @@
 wanted the new answer awaited, was mended, and `viewer-ui`, `-qt` and `-host` ran again at the end: 1545 run, 1545 passed. `page_one_s_marks_are_drawn_on_the_graphics_device` passed four times of four on the
 device. `launch_path`, its counted rows: 49 figures, 47 inside, and the two of Q2949 below their bands, `PDF20_AN001-BPC.pdf` at 9457.570 and `xfa_filled_imm1344e.pdf` at 3072.372. The documents' tests:
 612 run, 611 passed; the last wanted the teaching stages read, and passed once they were. Looked at in Qt and GTK, light and dark, and in the two own-drawn windows, light. Not run: every other walk, the clocks, and a real screen reader.
+
+## The join
+
+Rounds 3489, 3490, 3492 and 3493 were merged onto this one, one commit each, on `join-3`.
+
+- **What git merged without a word and was wrong.** Round 3489 asks the view state which pages a change reaches; the turned view is not in that state, so a turned page kept the reading it had. How the pages lie is compared now.
+  The test that holds every kept reading against a fresh one also turns the view, hides a note, takes lines out and goes back to them.
+- **The panel** says *No title, author or other details.* where a clause's number stood, and says it no longer above metadata that does state them.
+- **`launch_path`.** `xfa_filled_imm1344e.pdf` went from 3031 to 3072 with `359a14475`: whether the line above the page gets its row is asked before page one (ADR 11214), and that reads the form's dictionary. Neither 3489 nor
+  this round moved it: a program with 3489 alone and one with this round alone count the same.
+
+**Gates.** On the joined tree: clippy with every target and warnings as errors over ten crates, the Windows lint and formatting, exit 0. Tests of the eight viewer crates under Xvfb: 3724 run, 3724 passed; `pdf-model`'s view, forms
+and scripts with the first merge, `pdf-transform`'s `split` with the last, all passed. `launch_path`, its counted rows: 49 figures, 47 inside, and Q2949's two below their bands, 9458.255 and 3073.430. The documents' tests: 612 run,
+610 passed; the two wanted a sign spelled otherwise in a test and twenty teaching stages read, and passed after it. Looked at in Qt, GTK and the own-drawn window. Not run: every other walk, the clocks, the Windows window.

@@ -1129,3 +1129,36 @@ fn a_piece_carries_the_classes_its_elements_name() {
         assert_eq!(stated, classes, "pages {pages}");
     }
 }
+
+/// §14.7.3: an element's type is what the role map makes of it, through as many types as the map
+/// states. A piece that dropped elements still maps the types of those it kept.
+#[test]
+fn a_piece_maps_the_types_of_its_elements() {
+    let stream = "<< /Length 5 >>\nstream\nq Q n\nendstream";
+    let bytes = tagged_file(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 5 0 R /StructParents 0 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 5 0 R /StructParents 1 >>",
+        stream,
+        "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] /ParentTreeNextKey 2 \
+         /ParentTree << /Nums [0 [7 0 R] 1 [8 0 R]] >> \
+         /RoleMap << /Headline /Title /Title /H1 >> >>",
+        "<< /Type /StructElem /S /Headline /P 6 0 R /Pg 3 0 R /K [0] >>",
+        "<< /Type /StructElem /S /P /P 6 0 R /Pg 4 0 R /K [0] >>",
+    ]);
+    let (_, outputs) = split(&bytes, "1", Pieces::Groups);
+    let read = Document::open(piece(&outputs, "piece-1.pdf")).expect("it opens");
+    let catalog = read.catalog().expect("a catalog");
+    let root = read.get_key(&catalog, "StructTreeRoot");
+    let map = read.get_key(root.as_dict().expect("a tree"), "RoleMap");
+    let map = map.as_dict().expect("a role map");
+    for (from, to) in [("Headline", "Title"), ("Title", "H1")] {
+        let mapped = read.get_key(map, from);
+        assert_eq!(
+            mapped.as_name().map(|name| name.as_bytes().to_vec()),
+            Some(to.as_bytes().to_vec()),
+            "{from}"
+        );
+    }
+}

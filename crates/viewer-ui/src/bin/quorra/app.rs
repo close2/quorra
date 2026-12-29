@@ -690,6 +690,8 @@ pub(crate) struct App {
     /// to turn a document's restrictions off in, which `CLAUDE.md` says shall always be possible
     /// (ADR 1145).
     pub(crate) menu: viewer_ui::chrome::RestrictionsCard,
+    /// The row of tools, the bar of the task and the tool in the hand (ADRs 10752, 11297).
+    pub(crate) tool_state: crate::tools::ToolState,
     /// *Find a Command…*, which in this window without menus is the menu (ADRs 10761, 11166).
     pub(crate) commands: viewer_ui::chrome::CommandCard,
     /// The menu of a right click, while one is open (ADR 11212).
@@ -1244,6 +1246,7 @@ impl App {
             menu: viewer_ui::chrome::RestrictionsCard::default(),
             commands: viewer_ui::chrome::CommandCard::default(),
             context_menu: None,
+            tool_state: crate::tools::ToolState::default(),
             messages: viewer_host::message_line::Messages::default(),
             room: viewer_host::message_line::room::Room::default(),
             line: crate::message_line::LineState::default(),
@@ -1366,23 +1369,54 @@ impl App {
     }
 
     /// Tells the core how much of the window is the page's, after the panel or the line above the page
-    /// appeared or went.
+    /// appeared or went. Either moves the page, so the line's row is what the lines want now (ADR 11214).
     pub(crate) fn resize_page(&mut self) {
         let Some((width, height, scale)) = self.window() else {
             return;
         };
+        self.give_the_line_its_row();
         self.dispatch(Command::Resize {
             width: width.saturating_sub(self.inset()).max(1),
             height: height.saturating_sub(self.room.row()).max(1),
             scale,
         });
+        self.place_window();
         self.redraw();
     }
 
     /// Whether the pointer is over the panel rather than over the page.
     pub(crate) fn over_panel(&self) -> bool {
         let edge = self.corner().0;
-        edge > 0.0 && at(self.cursor).0 < edge
+        let (across, down) = at(self.cursor);
+        edge > 0.0 && across < edge && down >= self.tools_height()
+    }
+
+    /// The pointer as the panel has it, which begins beneath the row of tools.
+    pub(crate) fn in_the_panel(&self) -> (f32, f32) {
+        let (across, down) = at(self.cursor);
+        (across, down - self.tools_height())
+    }
+
+    /// How tall the panel is and at which scale, once there is a window.
+    pub(crate) fn panel_extent(&self) -> Option<(u32, f32)> {
+        let (_, height, scale) = self.window()?;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the height of a row of buttons in whole pixels, which is tens"
+        )]
+        let row = self.tools_height() as u32;
+        Some((height.saturating_sub(row), scale))
+    }
+
+    /// Which tab of the strip of open documents is at `at`, in the window's device pixels.
+    pub(crate) fn tab_under(&self, (across, down): (f32, f32)) -> Option<usize> {
+        let (width, _, scale) = self.window()?;
+        if !self.strip_shown() {
+            return None;
+        }
+        let at = (across, down - self.tools_height());
+        self.strip.tab_at(at, width, scale)
     }
 
     /// A window point in the page's own viewport, which begins where the panel ends and beneath the
@@ -1609,6 +1643,7 @@ impl App {
         self.lists_due = true;
         self.dispatch(Command::Focus(id));
         self.bring_the_presentation_forward();
+        self.mind_the_tools();
         self.retitle();
         self.redraw();
     }
@@ -1651,13 +1686,7 @@ impl App {
 
     /// A press landed on the strip of tabs, where there is one. Answers whether it did.
     pub(crate) fn pressed_the_strip(&mut self, at: (f32, f32)) -> bool {
-        let Some((width, _, scale)) = self.window() else {
-            return false;
-        };
-        if !self.strip_shown() {
-            return false;
-        }
-        let Some(index) = self.strip.tab_at(at, width, scale) else {
+        let Some(index) = self.tab_under(at) else {
             return false;
         };
         if let Some(id) = self.documents.id_at(index) {
@@ -2181,13 +2210,10 @@ impl App {
         // and whose metadata stream this reader refused, which is the one situation where the
         // fallback to §14.3.3's `/Info /Title` is still a substitution rather than the clause.
         if let Some(Err(error)) = self.metadata.as_ref() {
-            viewer_host::tell!(
-                "note: this document's §14.3.2 metadata stream could not be read: {error}"
-            );
+            viewer_host::tell!("note: this document's metadata could not be read: {error}");
             if self.display_doc_title() {
                 viewer_host::tell!(
-                    "note: it also asks for its title in the title bar (§12.2's \
-                     /DisplayDocTitle), which names XMP's dc:title; §14.3.3's /Info /Title is \
+                    "note: it asks for the title stated there in the title bar; its other title is \
                      shown instead"
                 );
             }

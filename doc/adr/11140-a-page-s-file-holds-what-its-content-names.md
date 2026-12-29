@@ -18,6 +18,7 @@ to fonts no page of the piece uses, and the time was a third matter.
 ## Decision
 
 1. **The class map keeps the classes that the elements it carries name.** Where no element was lost it stays as its producer wrote it.
+   The role map crosses whole: its entries are names, and a kept element's type may reach a standard one through types no element states (§14.7.3).
 2. **Of a dictionary that a page left behind has too, a page takes the entries its content names.** Any name in the content counts, whatever operator
    it stands under. A dictionary that only pages of the piece have crosses as it is.
 3. **What the content does not show keeps everything.** That is: content that does not decode; an inline image, whose samples are no tokens

@@ -108,7 +108,12 @@ impl ConfinedWindow {
                 }
             });
         });
-        self.put_the_question(keeping::QUESTION_TITLE, &keeping::question(), answer);
+        self.put_the_question_of(
+            keeping::QUESTION_TITLE,
+            &keeping::question(),
+            keeping::ANSWERS,
+            answer,
+        );
         true
     }
 

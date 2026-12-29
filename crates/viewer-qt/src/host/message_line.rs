@@ -19,6 +19,8 @@ const FORESEEN: f32 = 44.0;
 pub(super) struct Line {
     /// How tall the last one was laid out, in device pixels.
     measured: u32,
+    /// How tall the bar of a task is above it, in logical pixels.
+    bar: u32,
     /// How far the page is scrolled on once its area has its new height, in device pixels.
     pub(super) scrolls: Option<i32>,
     /// The sentence whose words *Notices* is asked for.
@@ -39,6 +41,18 @@ impl Line {
         )]
         let foreseen = (FORESEEN * scale).round() as u32;
         self.measured.max(foreseen)
+    }
+
+    /// How tall the bar of a task is, in device pixels.
+    pub(super) fn bar(&self, scale: f32) -> u32 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a row of buttons' height at a display's scale, as in `Self::height`"
+        )]
+        let bar = (self.bar as f32 * scale).round() as u32;
+        bar
     }
 }
 
@@ -135,7 +149,12 @@ impl Host {
         self.line.measured = height;
     }
 
-    /// How tall the row is that the line has of its own, in device pixels.
+    /// The bar of a task is `height` logical pixels tall, whichever task it is of.
+    pub(crate) fn bar_measured(&mut self, height: u32) {
+        self.line.bar = height;
+    }
+
+    /// How tall the row is that the bar and the line have of their own, in device pixels.
     pub(crate) fn message_row(&self) -> u32 {
         self.state.room.row()
     }

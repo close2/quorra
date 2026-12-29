@@ -52,7 +52,7 @@ extern "C" {
  * structs is a size an old caller has already compiled, and no diagnostic anywhere would catch
  * it — so this number moves when one of them does.
  */
-#define QUORRA_ABI_VERSION 2u
+#define QUORRA_ABI_VERSION 3u
 
 /*
  * How many event kinds the header below declares. Pass it to `quorra_abi_check` in main().
@@ -496,7 +496,8 @@ extern "C" {
 #define QUORRA_ACT_LAYOUT             37u        /* `by` is Table 29's arrangement, counted in its order */
 #define QUORRA_ACT_FIND_COMMAND       38u
 #define QUORRA_ACT_SAVE_COPY          39u /* the caller's save dialogue, then quorra_window_save_copy */
-#define QUORRA_ACT_COUNT 40u
+#define QUORRA_ACT_SAID               40u /* the caller's list of what was said, quorra_notices_read */
+#define QUORRA_ACT_COUNT 41u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -1063,6 +1064,7 @@ typedef struct quorra_viewing {
     float    scale;        /* logical pixels per user space unit, for QUORRA_ZOOM_SCALE only */
     float    scroll_x;     /* device pixels; positive has moved the content up and left */
     float    scroll_y;
+    uint32_t turned;       /* the view turned clockwise, in degrees: 0, 90, 180 or 270 (ADR 11273) */
 } quorra_viewing;
 
 /* A paragraph's tab stops (ADR 1667): how many it states, and its tab-interval where it states one.
@@ -1203,7 +1205,8 @@ int32_t quorra_scroll(quorra_viewer *viewer, float dx, float dy, quorra_events *
 
 /* Puts the reader back where `quorra_view` said they were. QUORRA_WRONG_KIND for a `zoom` this
  * build does not define, QUORRA_NUMBER_OUT_OF_RANGE for a scroll that is not finite, or for such a
- * `scale` under QUORRA_ZOOM_SCALE, and the view is then as it was (ADR 10549). */
+ * `scale` under QUORRA_ZOOM_SCALE, or for a `turned` that is no quarter turn, and the view is then as
+ * it was (ADR 10549). */
 int32_t quorra_set_view(quorra_viewer *viewer, quorra_viewing view, quorra_events **events);
 
 /*
@@ -2659,6 +2662,8 @@ typedef struct quorra_owed quorra_owed;
  * archive key asks for (ADR 2156). A new handle states none of them.
  */
 typedef struct quorra_settings quorra_settings;
+/* Everything the program said, freed with quorra_notices_free. */
+typedef struct quorra_notice_list quorra_notice_list;
 /* The commands something typed may mean, freed with quorra_commands_free. */
 typedef struct quorra_commands quorra_commands;
 
@@ -3036,6 +3041,13 @@ int32_t quorra_window_layers_read(const quorra_window *window, quorra_panel **pa
 int32_t quorra_window_attachments_read(const quorra_window *window, quorra_panel **panel);
 int32_t quorra_window_properties_read(const quorra_window *window, quorra_panel **panel);
 int32_t quorra_window_articles_read(const quorra_window *window, quorra_panel **panel);
+/* Why the list of a panel is empty, `tab` a QUORRA_TAB_*: what its tab is dimmed for and says to who
+ * rests on it, and what stands in the list. QUORRA_NO_ANSWER where it is not empty, or is not known to
+ * be while the outline is still read; QUORRA_OUT_OF_RANGE past the panels (ADR 11274). A row whose
+ * action is QUORRA_ROW_ACTIVATE leads to a place in the document, and so does one of the pages: a click
+ * leaves the keyboard in the list, and Enter gives it to the page. */
+int32_t quorra_window_panel_empty(const quorra_window *window, size_t tab, char *out, size_t cap,
+                                  size_t *needed);
 int32_t quorra_window_page_count(const quorra_window *window, size_t *pages);
 /* Shows the zero-based page a thumbnail row names; QUORRA_NO_ANSWER without a document,
  * QUORRA_OUT_OF_RANGE past its page count. A refused index leaves the current page unchanged. */
@@ -3503,6 +3515,96 @@ int32_t quorra_window_context_menu_choose(quorra_window *window, size_t row, uin
                                           float *by);
 /* The words that are looked for now; empty for none. */
 int32_t quorra_window_find_needle(const quorra_window *window, char *out, size_t cap,
+                                  size_t *needed);
+
+/* ------------------------------------------------------------------------------------------------
+ * The line above the page: what the program has to say in a person's words, and what to do about it
+ * (ADRs 11213 and 11272). One line stands and the others wait behind it.
+ *
+ * WHERE IT STANDS. The page's area begins `*row` device pixels below the top of its room, and the line
+ * is laid over that room from its top. Where no row is given yet the line lies over the top of the page
+ * until the page next moves, so that a line that comes moves nothing. A document that will have
+ * something to say has its row before page one is drawn.
+ */
+#define QUORRA_MESSAGE_SENTENCE 0u /* what it says */
+#define QUORRA_MESSAGE_ALOUD    1u /* what a screen reader says: the kind in a word, and the sentence */
+#define QUORRA_MESSAGE_PICTURE  2u /* the picture of its kind, as path data in a square of 20 */
+#define QUORRA_MESSAGE_ACT      3u /* the words of a thing to do */
+#define QUORRA_MESSAGE_MORE     4u /* "2 more", for the button that opens those behind it, or empty */
+/* What a line is about, which decides its colour. */
+#define QUORRA_MESSAGE_KIND_DECIDE       0u /* something the person has to decide */
+#define QUORRA_MESSAGE_KIND_MAY_BE_WRONG 1u /* something on the page may be wrong or missing */
+#define QUORRA_MESSAGE_KIND_CAN_BE_DONE  2u /* something that can be done with the document */
+#define QUORRA_MESSAGE_KIND_DONE         3u /* something that was done; its line goes by itself */
+/* The caller has such a line and it is `height` device pixels tall, or will be. Said before the first
+ * quorra_window_resize, and again whenever a line was laid out. A window whose caller never says it has
+ * none: its row stays 0, and everything is said in SAID records. */
+int32_t quorra_window_message_measured(quorra_window *window, uint32_t height);
+/* Asked after every call. `*moved` is whether other lines stand than at the last asking, `*count` how
+ * many there are, none in full screen, and `*row` how far down the page's area begins, in device pixels;
+ * each may be null. An area that took its new size is told with quorra_window_resize, as any other. */
+int32_t quorra_window_messages(quorra_window *window, bool *moved, size_t *count, uint32_t *row);
+/* The line at `index`, the one to show first: the number it is known by, its QUORRA_MESSAGE_KIND_*, and
+ * how many things there are to do about it, two at most. QUORRA_OUT_OF_RANGE past the lines. */
+int32_t quorra_window_message(const quorra_window *window, size_t index, uint64_t *number,
+                              uint32_t *kind, size_t *acts);
+/* Its words, `part` a QUORRA_MESSAGE_*; `act` is read for a thing to do. */
+int32_t quorra_window_message_text(const quorra_window *window, size_t index, uint32_t part,
+                                   size_t act, char *out, size_t cap, size_t *needed);
+/* Hide It. A line that has gone since is no fault, here and below. */
+int32_t quorra_window_message_hide(quorra_window *window, uint64_t number);
+/* The pointer or the keyboard is on the line, or has left it: one that goes by itself stays meanwhile. */
+int32_t quorra_window_message_hold(quorra_window *window, bool held);
+/* A thing to do was chosen. `*does` and `*by` are quorra_window_press's; QUORRA_ACT_SAID opens the list
+ * of notices at the words of this line. */
+int32_t quorra_window_message_act(quorra_window *window, uint64_t number, size_t act, uint32_t *does,
+                                  float *by);
+/* Everything the program said, the newest first, for QUORRA_ACT_SAID: one list for the process, as it
+ * stood when it was read. `*at` is in seconds since 1970, -1 for the last entry of a list whose oldest
+ * were let go, which says so; `*times` how often in a row it was said. */
+#define QUORRA_NOTICE_DOCUMENT 0u /* the name of the document it is about, or empty */
+#define QUORRA_NOTICE_SENTENCE 1u /* the line it stood as, or empty for what never stood there */
+#define QUORRA_NOTICE_WORDS    2u /* the longer words */
+int32_t quorra_notices_read(quorra_notice_list **notices);
+/* Keeps words of the caller's own there: the inner words of something that went wrong in its window, whose
+ * person is shown a plain sentence instead. */
+int32_t quorra_notices_keep(const char *words);
+void    quorra_notices_free(quorra_notice_list *notices);
+int32_t quorra_notices_count(const quorra_notice_list *notices, size_t *count);
+int32_t quorra_notices_when(const quorra_notice_list *notices, size_t index, int64_t *at,
+                            uint32_t *times);
+int32_t quorra_notices_text(const quorra_notice_list *notices, size_t index, uint32_t part, char *out,
+                            size_t cap, size_t *needed);
+
+/* ------------------------------------------------------------------------------------------------
+ * The person's own settings, for a host whose window keeps how they had it (ADRs 11240 and 11275): one
+ * file, read once before the first window, shared with this program's other windows. Under a handle of
+ * quorra_settings_new nothing is read and nothing kept.
+ */
+/* The levels and words as the file has them, to be used as a handle of quorra_settings_new is and freed
+ * the same. `width` and `height` are the inside of the window as delivered, in points. `as_delivered`,
+ * for a command line that says so, neither reads the file nor writes it. The command line's words are
+ * taken onto the handle afterwards, among them four a handle of quorra_settings_new does not know:
+ * the window's size, the form of its tools, and the two about the file. */
+int32_t quorra_settings_kept(bool as_delivered, uint32_t width, uint32_t height,
+                             quorra_settings **settings);
+/* Each setting, its value and where that is from, a line each, for a command line that asks for the
+ * list rather than for a window. QUORRA_NO_ANSWER for a handle that reads no file. */
+int32_t quorra_settings_list(const quorra_settings *settings, char *out, size_t cap, size_t *needed);
+/* The size the person left the window at, or stated, in points: QUORRA_NO_ANSWER for none. Hold it to
+ * the screen there is now, since it may have been another. */
+int32_t quorra_settings_window_size(const quorra_settings *settings, uint32_t *width,
+                                    uint32_t *height);
+/* How the ribbon stands in a window opened under these that has no document yet. */
+int32_t quorra_settings_ribbon(const quorra_settings *settings, quorra_ribbon *ribbon);
+/* The inside of the window has this size now, in points, and is neither full screen nor maximised.
+ * `window` is NULL while there is no document, and then this is said once, of the size it came up at. */
+int32_t quorra_settings_takes_size(quorra_settings *settings, quorra_window *window, uint32_t width,
+                                   uint32_t height);
+/* The window closes, at the size it has or last had while neither full screen nor maximised: kept where
+ * the person made it so. What is written is why it was not kept, or nothing. */
+int32_t quorra_settings_closes_at(const quorra_settings *settings, const quorra_window *window,
+                                  uint32_t width, uint32_t height, char *out, size_t cap,
                                   size_t *needed);
 
 #ifdef __cplusplus

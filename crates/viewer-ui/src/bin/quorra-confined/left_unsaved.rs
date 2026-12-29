@@ -17,8 +17,8 @@ impl Host {
     pub(crate) fn look_at_the_list(&mut self) {
         match self.left.look(&self.kept, &self.file) {
             Some(Told::Said(said)) => viewer_host::say!("note: {said}"),
-            Some(Told::Asks(asks, words)) => {
-                self.put_the_question(Asked::LeftUnsaved(asks), &words);
+            Some(Told::Asks(asks, words, answers)) => {
+                self.put_the_question(Asked::LeftUnsaved(asks, answers), &words);
                 self.redraw();
             }
             None => {}
@@ -30,8 +30,8 @@ impl Host {
 
     /// The person answered `asks`.
     pub(crate) fn left_unsaved_answered(&mut self, asks: Asks, yes: bool) {
-        if let Answered::Next(asks, words) = self.left.answered(asks, yes) {
-            self.put_the_question(Asked::LeftUnsaved(asks), &words);
+        if let Answered::Next(asks, words, answers) = self.left.answered(asks, yes) {
+            self.put_the_question(Asked::LeftUnsaved(asks, answers), &words);
         }
     }
 

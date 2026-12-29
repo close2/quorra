@@ -465,12 +465,13 @@ arrives as `Command::Clock` the way every other fact about the reader's machine 
 that the flows are being reviewed as mockups first; the C ABI has `quorra_attach` and `quorra_detach`,
 because an ABI has no gestures.
 
-### The tools beside the page, in the windows drawn by a toolkit
+### The tools beside the page
 
 **A row of buttons, and a bar for a task.** `quorra-qt` has the row under its menu bar; `quorra-gtk` divides it between its header bar and the foot of
 the page. The page's field shows the name the document gives the page (§12.4.2) and its place, takes either, and refuses a page that is not there without
-moving; the size's field takes a number or a name from its list. *Read*, *Comment* and *Document* are the tasks; a tool taken up brings its bar and Escape
-goes back a step at a time. What stands where is `viewer_host::tools`'s, and the widgets come after page one (ADR 11164). The Windows window has the row and its bars too, read over the C interface (ADR 11173).
+moving; the size's field takes a number or a name from its list. The tasks are the ribbon's tabs; a tool taken up brings its bar and Escape goes back a step at a
+time. The bar lies over the top of the page, which stands still, and has a row of its own once the page moves anyway (ADR 11296). `quorra` draws the row and the
+bars itself, with their tips, lists and fields, and F6 goes round them (ADR 11297). What stands where is `viewer_host::tools`'s, and the widgets come after page one (ADR 11164). The Windows window has the row and its bars too, read over the C interface (ADR 11173).
 
 **The same tools large, with words: a ribbon.** *View ▸ Tools* or the button at the end of the row changes the form at once, and the page, the tool and what is being typed stay. The ribbon
 has *File*, a tab for each task that has a command, the page and the size, and a field in which a command is found; a narrow window makes its groups small, then one button each. Ctrl+F1 or a press on the

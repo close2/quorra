@@ -87,6 +87,7 @@ pub unsafe extern "C" fn quorra_view(viewer: *const Session, view: *mut PdfvView
                 scale,
                 scroll_x: found.scroll.0,
                 scroll_y: found.scroll.1,
+                turned: u32::from(found.turned.unwrap_or_default().degrees()),
             };
             Status::Ok.code()
         }
@@ -99,7 +100,7 @@ pub unsafe extern "C" fn quorra_view(viewer: *const Session, view: *mut PdfvView
 /// [`Status::WrongKind`] for a magnification code this build does not define, which is what every
 /// other entry point taking a kind answers. `QUORRA_NUMBER_OUT_OF_RANGE` for a scroll that is not
 /// finite, and for such a `scale` where the code is the one that reads it; the view is then as it
-/// was (ADR 10549).
+/// was (ADR 10549). The same for a turn that is not one of the four quarters.
 ///
 /// # Safety
 ///
@@ -121,14 +122,28 @@ pub unsafe extern "C" fn quorra_set_view(
     {
         return Status::OutOfRange64.code();
     }
+    let Some(turned) = turned_by(view.turned) else {
+        return Status::OutOfRange64.code();
+    };
     *events = Box::into_raw(Box::new(viewer.set_view(viewer_core::Viewing {
         page: view.page,
         layout: None,
-        turned: None,
+        turned: Some(turned),
         zoom: kind.zoom(view.scale),
         scroll: (view.scroll_x, view.scroll_y),
     })));
     Status::Ok.code()
+}
+
+/// The turn of the view that is `degrees` clockwise, or `None` where a view cannot be turned so.
+const fn turned_by(degrees: u32) -> Option<viewer_core::ViewTurn> {
+    Some(match degrees {
+        0 => viewer_core::ViewTurn::None,
+        90 => viewer_core::ViewTurn::Quarter,
+        180 => viewer_core::ViewTurn::Half,
+        270 => viewer_core::ViewTurn::ThreeQuarters,
+        _ => return None,
+    })
 }
 
 /// Where a page sits on the screen and how large it is drawn.

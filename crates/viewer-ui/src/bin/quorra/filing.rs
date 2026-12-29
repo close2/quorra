@@ -183,6 +183,7 @@ impl App {
                     Err(refused) => viewer_host::tell!("note: {}", crate::said(&refused)),
                     Ok(chosen) if files == Files::AttachToPage => {
                         let said = self.arranging.carry(chosen);
+                        self.mind_the_tools();
                         viewer_host::tell!("note: {}", crate::said(&said));
                     }
                     Ok(chosen) => {

@@ -130,7 +130,7 @@ impl MenuTextKind {
 }
 
 /// The picture for `command` at `size` as path data, or nothing where it has none.
-fn drawn(command: &str, size: PictureSize) -> String {
+pub(crate) fn drawn(command: &str, size: PictureSize) -> String {
     picture(command).map_or_default(|picture| path_data(&picture.shapes(size, false).ink))
 }
 

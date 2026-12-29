@@ -353,10 +353,16 @@ impl Messages {
         }
     }
 
+    /// Whether something is still expected to be said of `document`.
+    #[must_use]
+    pub fn expects(&self, document: DocumentId) -> bool {
+        self.expected.contains(&document)
+    }
+
     /// Whether a row is to be kept for the line while `document` is in front.
     #[must_use]
     pub fn wants_room(&self, document: DocumentId) -> bool {
-        self.expected.contains(&document) || self.front(document).is_some()
+        self.expects(document) || self.front(document).is_some()
     }
 
     /// Everything that stands while `document` is in front, first line first.

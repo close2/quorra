@@ -13,7 +13,7 @@
 /// **A struct *added* does not move it**, which is the same argument as the one for a function: a
 /// caller compiled before [`PdfvViewing`] existed passes nothing of that shape and looks up neither
 /// of the two symbols that take one.
-pub const QUORRA_ABI_VERSION: u32 = 2;
+pub const QUORRA_ABI_VERSION: u32 = 3;
 
 /// The level `quorra_restrict_document_operation` takes to mean *no level at all*: this document
 /// follows the window's policy for that operation.
@@ -248,6 +248,8 @@ pub struct PdfvViewing {
     pub scroll_x: f32,
     /// The same, vertically.
     pub scroll_y: f32,
+    /// By how much the view is turned, in degrees clockwise: 0, 90, 180 or 270 (ADR 11273).
+    pub turned: u32,
 }
 
 /// What the viewer is holding, without the pixels.

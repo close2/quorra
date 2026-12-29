@@ -13,19 +13,23 @@ class QTimer;
 
 namespace quorra_qt {
 
-/// The page's area with the line above it.
+/// The page's area with what stands above it: the bar of the task, and beneath it the line.
 ///
-/// The line has a row of its own of the height the host says, and lies over the page's top for as long as
-/// that row is less than it needs.
+/// They have a row of their own of the height the host says, and lie over the page's top for as long as
+/// that row is less than they need (ADRs 11214, 11296).
 class PageRoom : public QWidget {
 public:
     explicit PageRoom(QWidget* page);
 
+    /// The bar of the task, which this widget holds from then on.
+    void setBar(QWidget* bar);
+    /// The bar appeared, went or has another height.
+    void barMoved() { place(); }
     /// The line, or none; the one before it is thrown away.
     void setLine(QWidget* line);
     /// The line that stands.
     QWidget* line() const { return line_; }
-    /// How tall the row above the page is.
+    /// How tall the row above the page is, for the bar and the line together.
     void setRow(int row);
     /// How tall the line is in this width.
     int lineHeight() const;
@@ -43,6 +47,7 @@ private:
     void place();
 
     QWidget* page_;
+    QWidget* bar_ = nullptr;
     QWidget* line_ = nullptr;
     int row_ = 0;
 };

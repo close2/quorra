@@ -64,6 +64,8 @@ pub(super) enum Dialogue {
         title: String,
         /// What it says.
         words: viewer_host::Question,
+        /// What its two buttons say.
+        answers: viewer_host::restriction::Answers,
         /// What to do with the answer.
         answer: Rc<dyn Fn(bool)>,
     },
@@ -139,9 +141,22 @@ impl ConfinedWindow {
         words: &viewer_host::Question,
         answer: Rc<dyn Fn(bool)>,
     ) {
+        let answers = viewer_host::restriction::Answers::GO_AHEAD_OR_NOT;
+        self.put_the_question_of(title, words, answers, answer);
+    }
+
+    /// [`Self::put_the_question`], where the two buttons say `answers`.
+    pub(super) fn put_the_question_of(
+        &mut self,
+        title: &str,
+        words: &viewer_host::Question,
+        answers: viewer_host::restriction::Answers,
+        answer: Rc<dyn Fn(bool)>,
+    ) {
         self.raise(Dialogue::Question {
             title: title.to_owned(),
             words: in_sight(words.clone()),
+            answers,
             answer,
         });
     }
@@ -193,6 +208,7 @@ impl ConfinedWindow {
                 self.put_up(Dialogue::Question {
                     title: IN_A_ROW_TITLE.to_owned(),
                     words: may_go_on(self.file.name()),
+                    answers: viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
                     answer: Rc::new(move |go_on| {
                         if let Some(this) = me.upgrade() {
                             this.borrow_mut().may_it_go_on(go_on);
@@ -269,11 +285,13 @@ impl ConfinedWindow {
             Dialogue::Question {
                 title,
                 words,
+                answers,
                 answer,
             } => crate::host::question_window(
                 &self.window,
                 &title,
                 &words,
+                answers,
                 Rc::new(move |proceed| {
                     gone();
                     answer(proceed);

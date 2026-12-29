@@ -12,7 +12,7 @@ use viewer_accessibility::{Asked, Part};
 use viewer_core::{Command, DocumentId};
 use viewer_host::menu::ENTRIES;
 use viewer_host::message_line::kept::{ago, so_far};
-use viewer_host::message_line::{ActDoes, Saying, Subject, about};
+use viewer_host::message_line::{ActDoes, Saying, Subject, about, room};
 use viewer_ui::chrome::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
 };
@@ -63,7 +63,7 @@ impl App {
         self.messages.forget(document);
         self.messages.expect(document, expected);
         self.line = LineState::default();
-        if self.give_the_line_its_row()
+        if self.give_the_line_its_row().is_some()
             && let Some((width, height, scale)) = self.window()
         {
             queue.push_front(Command::Resize {
@@ -121,16 +121,20 @@ impl App {
     }
 
     /// Makes the row of the line what the lines of the document in front want, without telling the core.
-    /// Whether that changed it.
-    pub(crate) fn give_the_line_its_row(&mut self) -> bool {
+    /// What that changed.
+    pub(crate) fn give_the_line_its_row(&mut self) -> Option<room::Change> {
+        let document = self.documents.focused();
+        // A report with nothing to say is told by no event, and after it no line is to come.
+        if self.messages.expects(document) && self.viewer.report_is_made(document) {
+            self.messages.expect(document, false);
+        }
         let wanted = self.row_wanted();
-        self.room.settle(wanted).is_some()
+        self.room.settle(wanted)
     }
 
     /// The page moves anyway, so the row of the line is what the lines of the document in front want.
     pub(crate) fn settle_the_room(&mut self, scrolled: bool) {
-        let wanted = self.row_wanted();
-        let Some(change) = self.room.settle(wanted) else {
+        let Some(change) = self.give_the_line_its_row() else {
             return;
         };
         self.resize_page();
@@ -144,13 +148,26 @@ impl App {
         }
     }
 
-    /// How tall the row above the page is to be, in device pixels.
+    /// How tall the row above the page is to be, in device pixels: the tools', and the bar's and the
+    /// line's where there are such.
     fn row_wanted(&self) -> u32 {
         if self.messages.wants_room(self.documents.focused()) {
-            self.line_to_come()
-        } else {
-            0
+            return self.line_to_come();
         }
+        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        let bar = self.bar_height();
+        let row = if bar > 0.0 {
+            self.above_the_line(scale) + bar
+        } else {
+            self.tools_height()
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "two rows of buttons and a strip in this window, which are hundreds of pixels"
+        )]
+        let row = row.ceil() as u32;
+        row
     }
 
     /// How tall the row is that a document with something to say has above its page, in device pixels.
@@ -172,16 +189,27 @@ impl App {
             clippy::cast_sign_loss,
             reason = "a line's height and a strip's in this window, which are hundreds of pixels"
         )]
-        let row = (self.above_the_line(place.scale) + height).ceil() as u32;
+        let row = (self.above_the_line(place.scale) + self.bar_height() + height).ceil() as u32;
         row
     }
 
-    /// How much of the window's top is the strip of open documents', which the line stands beneath.
+    /// How much of the window's top is the tools' and the strip of open documents'.
     fn above_the_line(&self, scale: f32) -> f32 {
-        if self.strip_shown() {
+        let strip = if self.strip_shown() {
             self.strip.height(scale)
         } else {
             0.0
+        };
+        self.tools_height() + strip
+    }
+
+    /// Where the bar of the task begins: beneath the strip of documents and what lies over it.
+    pub(crate) fn above_the_bar(&self, scale: f32) -> f32 {
+        let above = self.above_the_line(scale);
+        if self.find.shown || self.typed_line_is_up() {
+            above.max(self.tools_height() + viewer_ui::chrome::find_height(scale))
+        } else {
+            above
         }
     }
 
@@ -196,13 +224,9 @@ impl App {
             self.inset() as f32,
             width.saturating_sub(self.inset()) as f32,
         );
-        let mut top = self.above_the_line(scale);
-        if self.find.shown {
-            top = top.max(viewer_ui::chrome::find_height(scale));
-        }
         Some(LinePlace {
             left,
-            top,
+            top: self.above_the_bar(scale) + self.bar_height(),
             width: wide,
             scale,
         })

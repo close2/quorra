@@ -16,17 +16,20 @@
 use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKind};
 use crate::status::Status;
 
-/// The words a window follows by itself and no caller of this interface is told: its size, the form
-/// of its tools, where its saves go and which note about them it still gives, and the two about the
-/// file these are kept in.
-const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 6] = [
+/// The words of a window that keeps how the person had it: its size, the form of its tools, which note
+/// about its saves it still gives, and the two about the file they are kept in. A handle that no such
+/// window stands behind knows none of them.
+const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 5] = [
     viewer_host::kept_settings::WINDOW_SIZE,
     viewer_host::kept_settings::TOOLS,
-    viewer_host::kept_settings::SAVE,
     viewer_host::kept_settings::EARLIER_TEXT,
     viewer_host::kept_settings::AS_DELIVERED,
     viewer_host::kept_settings::SETTINGS,
 ];
+
+/// The word for where a save goes, which no handle takes: a save of a window behind this interface goes
+/// beside the file whatever is said (ADR 11288).
+const NOT_FOLLOWED_HERE: &str = viewer_host::kept_settings::SAVE;
 
 /// What a host stated, and the sentence its last word was refused with.
 #[derive(Debug, Default)]
@@ -37,9 +40,122 @@ pub struct Stated {
     refused: Option<String>,
     /// Whether the host draws a clip's pictures itself, [`Self::show_pictures`] (ADR 3578).
     shows_pictures: bool,
+    /// The person's own settings, for a host whose window keeps them ([`Self::kept`], ADR 11275).
+    kept: Option<Kept>,
+}
+
+/// What a window that keeps its settings was started with.
+#[derive(Debug)]
+struct Kept {
+    /// The file as it was read.
+    start: viewer_host::kept_settings::AtLaunch,
+    /// Where what the person changes goes.
+    keeper: viewer_host::kept_settings::Keeper,
+    /// The words taken since, for [`Stated::list`].
+    typed: Vec<std::ffi::OsString>,
 }
 
 impl Stated {
+    /// The person's own settings from their file, for a window that keeps them there: its first size is
+    /// `delivered` where they left none, in points. With `as_delivered` the file is neither read nor
+    /// written, as [`viewer_host::kept_settings::AS_DELIVERED`] asks.
+    ///
+    /// The one read of settings on the launch path. A file that cannot be read is a window as delivered,
+    /// which says so.
+    #[must_use]
+    pub fn kept(as_delivered: bool, delivered: (u32, u32)) -> Self {
+        let words: &[std::ffi::OsString] = if as_delivered {
+            &[viewer_host::kept_settings::AS_DELIVERED.into()]
+        } else {
+            &[]
+        };
+        Self::beginning(viewer_host::kept_settings::at_launch(
+            words,
+            Self::delivered(delivered),
+        ))
+    }
+
+    /// The window as delivered: its size, and the form of the tools a person meets first on this system.
+    fn delivered(window_size: (u32, u32)) -> viewer_host::kept_settings::Delivered {
+        viewer_host::kept_settings::Delivered {
+            window_size,
+            tools: Some(crate::RibbonState::first().form),
+        }
+    }
+
+    /// The settings a start begins from.
+    fn beginning(start: viewer_host::kept_settings::AtLaunch) -> Self {
+        Self {
+            words: start.words(),
+            kept: Some(Kept {
+                keeper: start.keeper(),
+                start,
+                typed: Vec::new(),
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// [`Self::kept`] of the file at `path`, for a test that has a file of its own.
+    #[cfg(test)]
+    pub(crate) fn kept_in(path: std::path::PathBuf, delivered: (u32, u32)) -> Self {
+        Self::beginning(viewer_host::kept_settings::AtLaunch::of(
+            path,
+            Self::delivered(delivered),
+        ))
+    }
+
+    /// Where a window opened now keeps what the person changes; nowhere for a handle that is not
+    /// [`Self::kept`]'s.
+    #[must_use]
+    pub fn keeper(&self) -> viewer_host::kept_settings::Keeper {
+        self.kept
+            .as_ref()
+            .map_or_else(Default::default, |kept| kept.keeper.clone())
+    }
+
+    /// The size to make the window at, in points, where the person left or stated one.
+    #[must_use]
+    pub const fn window_size(&self) -> Option<(u32, u32)> {
+        self.words.reader().look.window_size
+    }
+
+    /// How the ribbon stands in a window that has no document yet.
+    #[must_use]
+    pub fn ribbon(&self) -> crate::RibbonState {
+        let mut tools = crate::RibbonState::first();
+        tools.form = self.words.reader().look.tools.unwrap_or(tools.form); // not a repair: nothing was said.
+        crate::RibbonState::of(tools)
+    }
+
+    /// The window without a document has `size`, in points, and the person had no part in it.
+    pub const fn sized(&mut self, size: (u32, u32)) {
+        if let Some(kept) = self.kept.as_mut() {
+            kept.keeper.sized(size);
+        }
+    }
+
+    /// The window closes without a document at `size`, in points: kept where the person made it so. Why
+    /// it was not is answered, for a caller to say wherever it still can.
+    #[must_use]
+    pub fn closes_at(&self, size: (u32, u32)) -> Option<String> {
+        self.kept.as_ref()?.keeper.closes_at(size)
+    }
+
+    /// Each setting, its value and where that is from, a line each.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] for a handle that is not [`Self::kept`]'s.
+    pub fn list(&self) -> Result<String, Status> {
+        let kept = self.kept.as_ref().ok_or(Status::NoAnswer)?;
+        let mut typed = kept.typed.clone();
+        typed.push(viewer_host::kept_settings::SETTINGS.into());
+        // Each word was taken before it was kept here, so the list refuses none of them.
+        let list = kept.start.list(&typed).map_err(|_| Status::NoAnswer)?;
+        list.ok_or(Status::NoAnswer)
+    }
+
     /// The levels as they now stand.
     #[must_use]
     pub const fn settings(&self) -> viewer_host::Settings {
@@ -114,9 +230,9 @@ impl Stated {
     /// that takes no value, `2` where its value was `next`. With `next` `None`, a word that wants
     /// a value is refused as a command line ending at it is.
     ///
-    /// The words that only a window which keeps its own look can follow are none of the words here:
-    /// a caller told that one was taken would believe in a size or a form of the tools it never gets
-    /// (ADR 11240).
+    /// The words that only a window which keeps its own look can follow are none of the words unless
+    /// the handle is [`Self::kept`]'s: a caller told that one was taken would believe in a size or a form
+    /// of the tools it never gets (ADR 11240). `--save=` is none of them for any handle.
     ///
     /// # Errors
     ///
@@ -124,21 +240,26 @@ impl Stated {
     /// directory that is not one, a level its word does not take; the sentence is
     /// [`Self::refusal`], and nothing changes.
     pub fn take(&mut self, word: &str, next: Option<&str>) -> Result<usize, Status> {
-        if OF_A_WINDOW_THAT_KEEPS_ITS_LOOK
+        let for_a_kept_look = OF_A_WINDOW_THAT_KEEPS_ITS_LOOK
             .iter()
-            .any(|own| word.starts_with(own))
-        {
+            .any(|own| word.starts_with(own));
+        if word.starts_with(NOT_FOLLOWED_HERE) || (self.kept.is_none() && for_a_kept_look) {
             return Ok(0);
         }
         let mut rest = next.into_iter();
         match self.words.take(std::ffi::OsStr::new(word), &mut rest) {
             Ok(taken) => {
                 self.refused = None;
-                Ok(match taken {
+                let used = match taken {
                     None => 0,
                     Some(_) if next.is_some() && rest.next().is_none() => 2,
                     Some(_) => 1,
-                })
+                };
+                if let Some(kept) = self.kept.as_mut() {
+                    let words = std::iter::once(word).chain(next).take(used);
+                    kept.typed.extend(words.map(std::ffi::OsString::from));
+                }
+                Ok(used)
             }
             Err(refused) => Err(self.refuse(&refused)),
         }

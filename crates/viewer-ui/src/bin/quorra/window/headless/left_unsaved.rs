@@ -105,6 +105,14 @@ fn said_in(app: &App, field: &str) -> Option<String> {
     value_of(app, field).filter(|text| !text.is_empty())
 }
 
+/// The words the page on the screen is drawn with, its fields' among them.
+fn drawn(app: &App) -> String {
+    let viewer_core::Answer::Text(pages) = app.viewer.query(viewer_core::Query::Text) else {
+        panic!("the page is read");
+    };
+    pages.iter().map(|page| page.text.to_string()).collect()
+}
+
 /// Goes to the next field and types.
 fn types(app: &mut App, text: &str) {
     app.pressed(&Key::Named(NamedKey::Tab));
@@ -187,9 +195,15 @@ fn what_was_typed_is_there_after_the_window_was_killed() {
     assert_eq!(sentence, "Two changes from a moment ago were not saved.");
     assert_eq!(replies, [Reply::PutBack, Reply::ThrowAway]);
     assert_eq!(said_in(&again, "name"), None, "not before it is asked for");
+    assert!(!drawn(&again).contains("Ada"));
     again.replied(Reply::PutBack);
     assert_eq!(said_in(&again, "name").as_deref(), Some("Ada"));
     assert_eq!(said_in(&again, "town").as_deref(), Some("Wien"));
+    let page = drawn(&again);
+    assert!(
+        page.contains("Ada") && page.contains("Wien"),
+        "drawn: {page}"
+    );
     assert!(again.dirty, "and not saved");
     assert_eq!(line(&again), None);
 
@@ -199,6 +213,11 @@ fn what_was_typed_is_there_after_the_window_was_killed() {
 
     again.dispatch(Command::Undo);
     assert_eq!(said_in(&again, "town"), None, "undo takes the last one out");
+    let page = drawn(&again);
+    assert!(
+        page.contains("Ada") && !page.contains("Wien"),
+        "drawn: {page}"
+    );
     assert_eq!(said_in(&again, "name").as_deref(), Some("Ada"));
 }
 
@@ -365,10 +384,16 @@ fn what_was_saved_and_what_was_not_are_both_put_back() {
     assert_eq!(said_in(&app, "name").as_deref(), Some("Ada"));
     assert_eq!(said_in(&app, "town").as_deref(), Some("Wien"));
     assert!(app.dirty);
+    let page = drawn(&app);
+    assert!(
+        page.contains("Ada") && page.contains("Wien"),
+        "drawn: {page}"
+    );
     app.dispatch(Command::Undo);
     assert!(!app.dirty, "as it was saved");
     app.dispatch(Command::Undo);
     assert_eq!(said_in(&app, "name"), None, "and past the save");
+    assert!(!drawn(&app).contains("Ada"));
     assert!(app.dirty);
     app.dispatch(Command::Redo);
     app.dispatch(Command::Redo);

@@ -1041,6 +1041,49 @@ mod tests {
         );
     }
 
+    /// The field under a point is the one the page's table names the topmost named widget there by:
+    /// one `/Fields` lists, one whose root only the page leads to, and, over a widget no field names
+    /// (§12.7.4.2's "simply a Widget annotation"), the named one beneath it or none.
+    #[test]
+    fn the_field_under_a_point_is_the_one_the_pages_table_names() {
+        let document = document(
+            "/Fields [4 0 R 9 0 R]",
+            "4 0 R 6 0 R 7 0 R 9 0 R 10 0 R",
+            "4 0 obj << /Type /Annot /Subtype /Widget /Rect [10 10 200 40] /FT /Tx /T (Listed) \
+             >> endobj\n\
+             5 0 obj << /FT /Tx /T (Omitted) /Kids [6 0 R] >> endobj\n\
+             6 0 obj << /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [10 30 200 80] >> \
+             endobj\n\
+             7 0 obj << /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [10 70 200 120] >> \
+             endobj\n\
+             8 0 obj << /FT /Tx /Kids [7 0 R] >> endobj\n\
+             9 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /Rect [10 130 200 160] >> endobj\n\
+             10 0 obj << /Type /Annot /Subtype /Widget /Rect [10 5 200 20] /FT /Tx /T (Alone) >> \
+             endobj\n",
+        );
+        let page = page(&document);
+        let table = crate::view::widgets_on_page_by_field_name(&document, &page.dict);
+        let under = |y: f32| {
+            crate::view::field_at(&document, &page, 100.0, y).map(|name| name.qualified.to_string())
+        };
+        for (y, name) in [
+            (25.0, Some("Listed")),
+            // The omitted field's widget is drawn over the listed one's.
+            (35.0, Some("Omitted")),
+            (60.0, Some("Omitted")),
+            // A nameless widget lies over it here, and alone above.
+            (75.0, Some("Omitted")),
+            (100.0, None),
+            // An entry of `/Fields` that states no `/T`.
+            (145.0, None),
+            (15.0, Some("Alone")),
+            (300.0, None),
+        ] {
+            assert_eq!(under(y).as_deref(), name, "at {y}");
+            assert!(name.is_none_or(|name| table.contains_key(name)), "{name:?}");
+        }
+    }
+
     /// The control for the test above: the same document with the root listed changes nothing a
     /// reader sees, so the recovery is the array's omission and nothing else (trap 13).
     #[test]

@@ -739,6 +739,10 @@ impl Viewer {
                     ..
                 } = on_screen;
                 interpreted.map(|interpreted| {
+                    // The content half of a page a person worked in is a second copy of its list,
+                    // which the budget is not charged for: it goes with the page, and is kept only
+                    // where a zoom has a use for it.
+                    let replaceable = replaceable.filter(|_| interpreted.view_dependent);
                     KeptPage::left(page, (interpreted, replaceable, object), ink, magnification)
                 })
             })
