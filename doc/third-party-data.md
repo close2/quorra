@@ -1293,3 +1293,13 @@ tables carried as data and its text cited and paraphrased, never quoted. What th
 Annex F's coefficients are not carried: they are computed from clause 5.10's generator and compared with Annex F's
 first three tables in a test (ADR 2901).
 
+
+## Fluent UI System Icons, the pictures beside the commands
+
+ADR 11128 chose Microsoft's family; ADR 11160 says how it is held. Read on 2026-12-28 from a sparse checkout
+of `https://github.com/microsoft/fluentui-system-icons` at commit `acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331`:
+the file `LICENSE` at the repository's root, the **MIT License**, "Copyright (c) 2020 Microsoft Corporation".
+The licence asks for the copyright and permission notice in all copies; `/NOTICE` section 10 carries both.
+The tree holds the outlines only (`crates/viewer-host/src/pictures/table.rs`, written by `tools/icons/make.py`),
+not the family's files. The family's own `NOTICE` file lists the tools its build uses, none of which is
+taken.
