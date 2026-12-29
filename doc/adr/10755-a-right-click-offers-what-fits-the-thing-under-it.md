@@ -1,6 +1,6 @@
 # 10755 — A right click offers what fits the thing under it
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10750. Touches ADR 4046 (the Qt page answers the primary button alone).
+Status: accepted (`doc/questions/A2948`), in the smaller plan; built for three windows, and points 1, 2, 4 and 6 amended, by [11212](11212-one-menu-under-the-pointer-for-three-windows.md). Session 3458. Follows ADR 10750. Touches ADR 4046 (the Qt page answers the primary button alone).
 
 ## Context
 

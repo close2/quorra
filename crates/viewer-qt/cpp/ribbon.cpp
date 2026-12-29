@@ -13,6 +13,7 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QBoxLayout>
+#include <QContextMenuEvent>
 #include <QFrame>
 #include <QKeyEvent>
 #include <QLabel>
@@ -846,6 +847,16 @@ bool MainWindow::toolEvent(QObject* watched, QEvent* event)
         goRound((held & Qt::ShiftModifier) != 0);
         return true;
     }
+#ifndef Q_OS_WIN
+    // The menu key's other half, which Qt knows on Windows alone (ADR 11212).
+    if (key->key() == Qt::Key_F10
+        && (held & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier)) == Qt::ShiftModifier) {
+        const QPoint middle = at->rect().center();
+        QContextMenuEvent asked(QContextMenuEvent::Keyboard, middle, at->mapToGlobal(middle), held);
+        QCoreApplication::sendEvent(at, &asked);
+        return true;
+    }
+#endif
     if (!ribbon) {
         return false;
     }

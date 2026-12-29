@@ -73,6 +73,8 @@
 #include <QSyntaxHighlighter>
 #include <QMap>
 #include <QMenu>
+#include <QPointingDevice>
+#include <QContextMenuEvent>
 #include <QMenuBar>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -1899,11 +1901,16 @@ void PageArea::mousePressEvent(QMouseEvent* event)
         return;
     }
     pressed_ = true;
-    report(event->position(), 1);
+    if (!restBegins(event)) {
+        report(event->position(), 1);
+    }
 }
 
 void PageArea::mouseMoveEvent(QMouseEvent* event)
 {
+    if (pressed_ && !restGoesOn(event->position(), false)) {
+        return;
+    }
     // §12.5.5's three appearances follow the pointer, and §12.5.6.19's `/H` with them — which is
     // why a move with no button down is a command and not only a cursor question.
     const quint64 sequence = zoomProbe() ? ++probeSequence_ : 0;
@@ -1920,7 +1927,9 @@ void PageArea::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     pressed_ = false;
-    report(event->position(), 3);
+    if (restGoesOn(event->position(), true)) {
+        report(event->position(), 3);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2080,6 +2089,8 @@ MainWindow::MainWindow(rust::Box<Host> host)
     documents_->setDocumentMode(true);
     documents_->addTab(newDocumentPage(split_), QString());
     documents_->tabBar()->setVisible(false);
+    // For the menu of a tab, which no widget of this window is asked for otherwise.
+    documents_->tabBar()->installEventFilter(this);
     connect(documents_, &QTabWidget::currentChanged, this, [this](int index) {
         if (busy_ || index < 0) {
             return;
@@ -2159,6 +2170,7 @@ MainWindow::MainWindow(rust::Box<Host> host)
         if (sequence) page_->probeRecord("wheel-outcome", {{"sequence", static_cast<qint64>(sequence)}, {"outcome", "accepted"}});
         applyUpdates();
     });
+    connect(page_, &PageArea::menuAsked, this, &MainWindow::openMenuOnThePage);
     connect(page_, &PageArea::wheelZoomed, this, [this](float amount, bool pixels, float x, float y, quint64 sequence) {
         if (busy_) {
             if (sequence) page_->probeRecord("wheel-outcome", {{"sequence", static_cast<qint64>(sequence)}, {"outcome", "host-busy"}});
@@ -3195,6 +3207,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                 return true;
             }
         }
+    }
+    if (event->type() == QEvent::ContextMenu
+        && contextMenuInside(watched, static_cast<QContextMenuEvent*>(event))) {
+        return true;
     }
     if (event->type() == QEvent::Expose && watched == windowHandle()) {
         QTimer::singleShot(0, this, [this] { exposureChanged(); });
@@ -5328,7 +5344,97 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
     if (!window.row_->items().empty()) {
         fail(QStringLiteral("the row was filled before a page was shown"));
     }
+
     window.fillTools();
+
+    // The menu of a right click is there once somebody asks for it and not before, with the lines for
+    // what is under the point; it goes when it closes, and a right press put nothing on the page (ADR
+    // 11212).
+    {
+        const auto open = [&window] {
+            return window.findChildren<QMenu*>(QStringLiteral("contextMenu"), Qt::FindDirectChildrenOnly);
+        };
+        const auto lines = [](const QMenu* menu) {
+            QStringList said;
+            for (const QAction* line : menu->actions()) {
+                said.push_back(line->isSeparator() ? QStringLiteral("|")
+                                                   : line->text().section(QLatin1Char('\t'), 0, 0));
+            }
+            return said.join(QStringLiteral(", "));
+        };
+        if (!open().isEmpty()) {
+            fail(QStringLiteral("a context menu was made before anybody asked"));
+        }
+        QContextMenuEvent asked(QContextMenuEvent::Mouse, QPoint(3, 3),
+                                window.page_->mapToGlobal(QPoint(3, 3)));
+        QCoreApplication::sendEvent(window.page_, &asked);
+        const QString page = QStringLiteral("Select All, Text Box, |, Fit Page, Fit Width");
+        if (open().size() != 1 || lines(open().front()) != page) {
+            fail(QStringLiteral("a right click on the page opened %1 menus, the first with \"%2\"")
+                     .arg(open().size())
+                     .arg(open().isEmpty() ? QString() : lines(open().front())));
+            return failed;
+        }
+        QMenu* menu = open().front();
+        if (menu->accessibleName() != QStringLiteral("For the page")) {
+            fail(QStringLiteral("the menu is called \"%1\"").arg(menu->accessibleName()));
+        }
+        menu->actions().front()->trigger();
+        menu->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        if (!open().isEmpty()) {
+            fail(QStringLiteral("a context menu that closed is still there"));
+        }
+        // Everything is marked now, and Shift with F10 asks about that.
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_F10, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(window.page_, &key);
+        const QString marked =
+            QStringLiteral("Copy, |, Highlight, Underline, Strike Out, |, Find…");
+        if (open().size() != 1 || lines(open().front()) != marked) {
+            fail(QStringLiteral("Shift with F10 on marked words opened \"%1\"")
+                     .arg(open().isEmpty() ? QString() : lines(open().front())));
+            return failed;
+        }
+        open().front()->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        // A finger that stays down asks for the menu and presses nothing; one that is lifted presses.
+        const QPointingDevice finger(QStringLiteral("finger"), 77, QInputDevice::DeviceType::TouchScreen,
+                                     QPointingDevice::PointerType::Finger, QInputDevice::Capability::Position,
+                                     1, 0);
+        const auto touch = [&window, &finger, &at](QEvent::Type type) {
+            const Qt::MouseButtons down = type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton;
+            QMouseEvent event(type, at, window.page_->mapToGlobal(at), Qt::LeftButton, down, Qt::NoModifier,
+                              &finger);
+            QCoreApplication::sendEvent(window.page_, &event);
+        };
+        pressed = 0;
+        touch(QEvent::MouseButtonPress);
+        if (pressed != 0) {
+            fail(QStringLiteral("a finger's press reached the page before it was known to be one"));
+        }
+        touch(QEvent::MouseButtonRelease);
+        if (pressed != 2) {
+            fail(QStringLiteral("a finger's tap sent %1 presses and releases to the page").arg(pressed));
+        }
+        pressed = 0;
+        touch(QEvent::MouseButtonPress);
+        QElapsedTimer waited;
+        waited.start();
+        while (open().isEmpty() && waited.elapsed() < 30000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        touch(QEvent::MouseButtonRelease);
+        if (open().size() != 1 || pressed != 0) {
+            fail(QStringLiteral("a finger that stayed down opened %1 menus and sent %2 presses")
+                     .arg(open().size())
+                     .arg(pressed));
+        }
+        for (QMenu* left : open()) {
+            left->close();
+        }
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QObject::disconnect(window.page_, &PageArea::pointerAt, &window, nullptr);
+    }
     int buttons = 0;
     for (const ToolStrip::Item& item : window.row_->items()) {
         auto* button = dynamic_cast<ToolButton*>(item.widget);

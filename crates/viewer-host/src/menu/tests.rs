@@ -26,9 +26,11 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::WavyUnderline => {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
-        Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute => {
-            return None;
-        }
+        Does::FollowLink
+        | Does::ToolBar
+        | Does::Tools(_)
+        | Does::FoldTools
+        | Does::NullFontSubstitute => return None,
     };
     Some(format!("{meant:?}"))
 }
@@ -93,7 +95,11 @@ fn every_entry_is_one_meaning_of_its_own() {
     for entry in ENTRIES {
         if matches!(
             entry.does,
-            Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute
+            Does::FollowLink
+                | Does::ToolBar
+                | Does::Tools(_)
+                | Does::FoldTools
+                | Does::NullFontSubstitute
         ) {
             continue;
         }

@@ -73,3 +73,21 @@ internal readonly record struct RibbonHeights(double Line, double Small, double 
         Math.Ceiling(Math.Max(28, 16 * text + 8)),
         Math.Ceiling(16 * text) + 8);
 }
+
+/// <summary>How wide the fields of the tools and the list of commands are, in logical pixels, for the size
+/// of text the person chose in Windows' own settings.</summary>
+/// <param name="Page">The field of the page's name.</param>
+/// <param name="Size">The field of the size, with the button of its list.</param>
+/// <param name="Search">The field in which a command is found.</param>
+/// <param name="List">The list of commands, where the window has the room.</param>
+internal readonly record struct FieldWidths(double Page, double Size, double Search, double List)
+{
+    /// <summary>The widths where text is <paramref name="text"/> times its usual size: what stands beside
+    /// the words keeps its width and the words' own room grows with them. At the usual size they hold the
+    /// longest a person usually meets, as "100% · Fit Height" and "Find a Command…".</summary>
+    internal static FieldWidths For(double text) => new(
+        Math.Ceiling(24 + 40 * text),
+        Math.Ceiling(50 + 126 * text),
+        Math.Ceiling(24 + 156 * text),
+        Math.Ceiling(80 + 360 * text));
+}

@@ -131,6 +131,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | | |
 | Back |  | Alt+Left | there elsewhere: by its key only | by its key | Shift+Left |  |
 | Forward |  | Alt+Right | there elsewhere: by its key only | by its key | Shift+Right |  |
+| Follow the Link |  |  | there elsewhere: in Find a Command and the menu of a right click | there elsewhere: in Find a Command |  | 11212 |
 | Next Field |  | Tab | there elsewhere: by its key only | by its key | Tab |  |
 | Previous Field |  | Shift+Tab | there elsewhere: by its key only | by its key | Shift+Tab |  |
 | Next Comment |  |  | missing beneath | missing |  | ADR 10832 |
@@ -232,7 +233,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
-| Find a Command… |  | Alt+Q | there; a right click on the page opens it too | there | Alt+Q | ADR 10751, 11166 |
+| Find a Command… |  | Alt+Q | there; the menu of a right click on the page leads to it | there | Alt+Q | ADR 10751, 11166 |
 | Keys |  | Shift+F1 | missing beneath: a list of keys | missing |  | ADR 10756 |
 | Quorra Help |  | F1 | missing beneath | missing |  | ADR 10751 |
 | Notices |  |  | missing beneath: what the window has said | missing |  | ADR 10759 |
@@ -270,7 +271,7 @@ All bars are missing today; the tools that exist are reached as the tables above
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **None of them is there today**: in no window of ours does a right click open anything, but for three entries about attached files in GTK's confined window (`confined/annotating.rs:285`). Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width · Find a Command…*), marked words (*Copy · Highlight · Underline · Strike Out · Find…*), a comment (*Hold a Thing · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|

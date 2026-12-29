@@ -52,7 +52,57 @@ RibbonHeights large = RibbonHeights.For(2);
 Holds(usual.Small >= 16 && usual.Name >= 16 && usual.Line >= 20, "the usual text has room");
 Holds(large.Small >= 32 && large.Name >= 32 && large.Line >= 40, "text of twice the size has room");
 Holds(usual.Things == 3 * usual.Small && usual.Body == usual.Things + usual.Name + RibbonHeights.Around, "the groups' room");
+// The fields grow with the words in them: a character of 14 is about 7 wide, and 14 wide at twice the
+// size, beside an edge of 24 and, for the size, the button of its list with it, 50.
+FieldWidths narrow = FieldWidths.For(1);
+FieldWidths grown = FieldWidths.For(2);
+Holds(narrow.Size >= 50 + 7 * "100% · Fit Height".Length && grown.Size >= 50 + 14 * "100% · Fit Height".Length, "the size has room");
+Holds(narrow.Search >= 24 + 7 * "Find a Command…".Length && grown.Search >= 24 + 14 * "Find a Command…".Length, "the prompt has room");
+Holds(narrow.Page >= 24 + 7 * 5 && grown.Page >= 24 + 14 * 5, "a page number of five digits has room");
+Holds(grown.List > narrow.List, "the list grows too");
 Console.WriteLine("Tools: nothing before page one, one form at a time, room for the text passed.");
+
+// ADR 11204: words half typed in the page's field are not written over, whatever happens around them. The
+// field here is a string, and `Show` is what the window does each time it has a page to show.
+var words = new PageWords();
+string field = string.Empty;
+void Show(string page)
+{
+    if (words.MayWrite(field, page))
+    {
+        field = page;
+        words.Settled(field);
+    }
+}
+Show("1");
+Same("1", field);
+field = "7";
+Holds(words.HalfTyped(field), "typed and not given");
+Show("1"); // The keyboard went to a menu.
+Show("1"); // The tools changed their form, and changed it back.
+Show("1");
+Same("7", field);
+Show("2"); // The page was turned by a button.
+Same("7", field);
+words.Settled(field); // Given with Enter, or given up with Escape or by a press on the page.
+Holds(!words.HalfTyped(field), "done with");
+Show("3");
+Same("3", field);
+Show("4"); // Nobody typed: the field follows the page.
+Same("4", field);
+field = string.Empty; // Emptied, to type another.
+Show("4");
+Same(string.Empty, field);
+field = "5";
+Show("5"); // The page typed came by another way, so nothing is left to give.
+Holds(!words.HalfTyped(field), "the same words are done with");
+Show("6");
+Same("6", field);
+field = "4";
+field = "6"; // Typed back to what was shown.
+Show("8");
+Same("8", field);
+Console.WriteLine("The page's field: half typed words are kept passed.");
 
 // ADR 5181: the keyboard layout's language, named as the language question offers it. The language
 // identifier is the input locale identifier's low word; Windows names the default sort without a

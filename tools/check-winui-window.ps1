@@ -52,7 +52,10 @@ function Read-Elements([int]$process) {
     [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process)
   $found = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $of)
   foreach ($top in $found) {
-    foreach ($one in $top.FindAll('Subtree', [System.Windows.Automation.Condition]::TrueCondition)) {
+    # A menu or a tip is such a window, and closes when it likes.
+    $within = try { $top.FindAll('Subtree', [System.Windows.Automation.Condition]::TrueCondition) }
+    catch [System.Windows.Automation.ElementNotAvailableException] { @() }
+    foreach ($one in $within) {
       try {
         [pscustomobject]@{
           Name = $one.Current.Name
@@ -127,7 +130,10 @@ function Get-Window([int]$process) {
   # A menu or a tip can be a window of its own beside it, which cannot be given a size.
   $given = $null
   $own = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $of) |
-    Where-Object { $_.TryGetCurrentPattern($transform::Pattern, [ref]$given) -and $given.Current.CanResize } |
+    Where-Object {
+      try { $_.TryGetCurrentPattern($transform::Pattern, [ref]$given) -and $given.Current.CanResize }
+      catch [System.Windows.Automation.ElementNotAvailableException] { $false }
+    } |
     Select-Object -First 1
   if ($null -eq $own) { throw 'the window is not there' }
   @{ Element = $own; Name = $own.Current.Name; Kind = 'Window' }
@@ -170,6 +176,20 @@ if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
 $desktop = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $wide = [Math]::Min($desktop.Width, 1400)
 Write-Host "the desktop is $($desktop.Width) by $($desktop.Height)"
+
+# What has the keyboard, for the lines that say what was typed.
+function Get-Focus {
+  try {
+    $at = [System.Windows.Automation.AutomationElement]::FocusedElement.Current
+    "$($at.ControlType.ProgrammaticName -replace '^ControlType\.', '') '$($at.Name)'"
+  } catch { "nothing that can be read: $($_.Exception.Message)" }
+}
+
+# The words in the page's field, and what has the keyboard.
+function Read-Page([int]$process) {
+  $field = Wait-For $process { $_.Name -eq 'Page' -and $_.Kind -eq 'Edit' }
+  @{ Words = (Get-Pattern $field $value).Current.Value; Focus = Get-Focus; Field = $field }
+}
 
 function Test-Tab([int]$process, [string]$name) { Test-Chosen (Get-Tab $process $name) }
 
@@ -240,6 +260,8 @@ try {
     $page = Wait-For $id { $_.Name -eq 'Page' -and $_.Kind -eq 'Edit' }
     $page.Element.SetFocus()
     (Get-Pattern $page $value).SetValue('7')
+    Start-Sleep -Milliseconds 300
+    $before = Read-Page $id
     $small = Wait-For $id { $_.Name -eq 'Small in One Row' -and $_.Kind -eq 'Button' }
     Verdict ($null -ne $small) 'the ribbon ends in a button for the plain row' "$($small.Help)"
     Press $small
@@ -248,9 +270,10 @@ try {
     Verdict ($null -ne $file -and $file.Letter -match 'F' -and $null -eq $tab) `
       'in the plain row the menu bar is back, with File by Alt and F, and the tabs are gone' "$($file.Kind) $($file.Letter)"
     Start-Sleep -Seconds 1
-    $page = Wait-For $id { $_.Name -eq 'Page' -and $_.Kind -eq 'Edit' }
-    $typed = (Get-Pattern $page $value).Current.Value
-    Verdict ($typed -eq '7') 'the page number being typed is still there' "$typed"
+    $after = Read-Page $id
+    Verdict ($after.Words -eq '7') 'the page number being typed is still there' `
+      "'$($before.Words)' with the keyboard at $($before.Focus) before, '$($after.Words)' at $($after.Focus) after"
+    Verdict ($after.Focus -eq "Edit 'Page'") 'and the keyboard is in it, to go on typing' $after.Focus
   }
   Step 'the row in a wide window' {
     $next = Wait-For $id { $_.Name -eq 'Next Page' -and $_.Kind -eq 'Button' }
@@ -266,6 +289,14 @@ try {
       Verdict ($null -ne $open -and $open.Keys -eq 'Ctrl+O') 'the menu File holds Open, by Ctrl+O' "$($open.Kind) $($open.Keys)"
       Shoot 'file-menu'
     }
+    Start-Sleep -Milliseconds 500
+    $after = Read-Page $id
+    Verdict ($after.Words -eq '7') 'a menu opened and closed leaves what is typed' "'$($after.Words)' with the keyboard at $($after.Focus)"
+    $after.Field.Element.SetFocus()
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep -Milliseconds 500
+    $after = Read-Page $id
+    Verdict ($after.Words -eq '1') 'Escape gives it up, and the field says which page is shown' "'$($after.Words)' with the keyboard at $($after.Focus)"
   }
 
   Step 'the find bar' {
@@ -289,8 +320,9 @@ try {
 
   Step 'the row in a narrow window' {
     Set-Size $id 560 700
-    $next = Wait-For $id { $_.Name -eq 'Next Page' -and $_.Kind -eq 'Button' }
-    $row = Test-Row $id $next
+    # The row's first button, which a narrow window keeps.
+    $first = Wait-For $id { $_.Name -eq 'Side Panel' -and $_.Kind -eq 'Button' }
+    $row = Test-Row $id $first
     Verdict $row.Whole 'the row ends inside a narrow window' $row.Found
     $inside = Test-Inside $id
     Verdict $inside.Whole 'and so does the find bar' $inside.Found
@@ -299,6 +331,14 @@ try {
     $beside = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
     $level = $beside.Element.Current.BoundingRectangle.Top
     Press (Wait-For $id { $_.Name -eq 'Close' -and $_.Kind -eq 'Button' -and [Math]::Abs($_.Element.Current.BoundingRectangle.Top - $level) -lt 12 })
+    # The page has the keyboard once the bar has gone, and a menu opened before that would close again.
+    $gone = $false
+    for ($look = 0; $look -lt 20 -and -not $gone; $look++) {
+      Start-Sleep -Milliseconds 300
+      $gone = -not (Read-Elements $id | Where-Object { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' })
+    }
+    Verdict $gone 'Close puts the find bar away' "gone: $gone"
+    Start-Sleep -Milliseconds 500
   }
 
   # From the menu, in a window with no room for the field beside the tools: the list has its own.
@@ -383,8 +423,11 @@ function Show-Look([string]$look) {
   $id = $window.Id
   try {
     Step "the ribbon in $look" {
-      $null = Get-Pattern (Wait-For $id { $_.Name -eq 'Read' -and $_.Kind -eq 'TabItem' } 60) $selection
+      # The window may begin so narrow for its text that its tabs are one button.
+      $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 60
       Set-Size $id $wide 760
+      $tab = Wait-For $id { ($_.Kind -eq 'TabItem' -and $_.Name -eq 'Read') -or $_.Name -eq 'Tools: Read' }
+      Verdict ($null -ne $tab) "the ribbon has its tabs in $look, or the button for them" "$($tab.Kind) $($tab.Name)"
       $inside = Test-Inside $id
       Verdict $inside.Whole "the ribbon ends inside the window in $look" $inside.Found
     }

@@ -1,5 +1,6 @@
 // What a button of the tools shows: the library's picture, with words beside it or beneath it.
 
+using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -87,6 +88,16 @@ internal static class Faces
                 tip.IsOpen = false;
             }
         }
+    }
+
+    /// <summary>Whether <paramref name="one"/> is one of <paramref name="rooms"/> or stands in one.</summary>
+    internal static bool IsWithin(DependencyObject? one, params DependencyObject?[] rooms)
+    {
+        while (one is not null && Array.IndexOf(rooms, one) < 0)
+        {
+            one = VisualTreeHelper.GetParent(one);
+        }
+        return one is not null;
     }
 
     /// <summary>A button of the ribbon: no edge and no ground of its own until it is pointed at, pressed

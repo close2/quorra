@@ -23,7 +23,11 @@ show before page one, when the ribbon is what a person meets first there?
 4. **Before page one only its room is kept.** The height follows from the size of text chosen in Windows and from nothing that must be measured, so the page
    does not move when the ribbon comes. The tabs, the open tab's groups and the menus are made once the first frame is on the screen. A document that shows no
    page, being locked or broken, has them once the window rests. `ToolRooms.MayBeFilled` decides it and `Quorra.Chrome.Tests` holds it.
-5. **The fields go from form to form**, being the same elements; the typed text, the caret and the keyboard go along.
+5. **The fields go from form to form**, being the same elements; the typed text, the caret and the keyboard go along. Their width grows with the size of text chosen in Windows, and
+   what then has no room gives way in the order it always does. A button that goes with its form leaves the keyboard to the page.
+   **Words half typed in the page's field are a fact of the field**, and not of who has the keyboard: they differ from what the window last wrote there. They stay while a menu is open,
+   while the form changes and while something else turns the page. They end when Enter turns the page by them, with Escape, when another document comes to the front, and when the person
+   goes on with the page itself, by a key or a press on it: the field then says again which page that is, since a number nobody is typing any more would be read as the page's. A name that is refused stays, to be mended.
 6. **Alt's letters are the library's and their display is WinUI's own.** Each tab is a scope of access keys, so Alt shows the letters of *File* and the tabs, and
    a tab's letter shows those of its commands. What WinUI cannot show, the letter of a tab behind the one button of a narrow window, and V, G and H, the window
    answers itself. The letters of the line stand in one line at the lower edge of their buttons; a command's letter stands on its own picture and a group's on its mark, since the

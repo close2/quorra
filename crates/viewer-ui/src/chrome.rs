@@ -54,6 +54,7 @@ use listing::{Listed, Listing};
 
 mod archive;
 mod commands;
+mod context_menu;
 mod listing;
 mod print;
 mod rich;
@@ -61,6 +62,7 @@ mod spoken;
 
 pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
+pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
 pub use print::{a_page, print_card};
 pub use spoken::panel_aloud;
 

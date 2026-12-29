@@ -66,6 +66,9 @@ mod choice_rows_tests;
 mod chrome_tests;
 mod command_list;
 mod commands;
+mod context_menu;
+#[cfg(test)]
+mod context_menu_tests;
 mod drawing;
 #[cfg(test)]
 mod early_zoom_tests;

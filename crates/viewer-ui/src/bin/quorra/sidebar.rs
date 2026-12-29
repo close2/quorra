@@ -432,6 +432,10 @@ impl App {
         let travel = wheel_travel(delta, scale);
         let (across, by) = travel.distance();
         let (across, by) = (-across, -by);
+        // A menu that is open is about a place on the page, and the page stays under it.
+        if self.context_menu.is_some() {
+            return;
+        }
         if self.commands.search.shown {
             self.wheel_the_commands(by);
             return;

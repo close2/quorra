@@ -266,6 +266,38 @@ impl CommandCard {
     }
 }
 
+/// The picture of the command called `name`, where it has one, with its corner at `at`.
+pub(super) fn draw_picture(
+    list: &mut DisplayList,
+    name: &str,
+    at: (f32, f32),
+    scale: f32,
+    faint: bool,
+) {
+    let Some(picture) = picture(name) else {
+        return;
+    };
+    let shapes = picture.shapes(PictureSize::Menu, false);
+    let place = Transform::scale(scale, scale).then(Transform::translate(at.0, at.1));
+    let (ink, red) = if faint {
+        (DIMMED, DIMMED)
+    } else {
+        (CARD_INK, RED)
+    };
+    for (path, colour) in [(Some(shapes.ink), ink), (shapes.destructive, red)] {
+        let Some(path) = path else { continue };
+        list.push(Command::Fill {
+            path: Arc::new(path),
+            transform: place,
+            fill_rule: FillRule::NonZero,
+            paint: Paint::Solid(colour),
+            clip: None,
+            mask: None,
+            blend: pdf_render::BlendMode::Normal,
+        });
+    }
+}
+
 /// One command: its picture, its name with its key at the right, and what is beneath the name.
 fn draw_line(
     list: &mut DisplayList,
@@ -286,24 +318,8 @@ fn draw_line(
     };
     let padding = CARD_PADDING * scale;
     let square = PictureSize::Menu.extent() * scale;
-    if let Some(picture) = picture(line.name) {
-        let shapes = picture.shapes(PictureSize::Menu, false);
-        let place = Transform::scale(scale, scale)
-            .then(Transform::translate(x + padding, y + (tall - square) / 2.0));
-        let red = if line.dimmed.is_some() { DIMMED } else { RED };
-        for (path, colour) in [(Some(shapes.ink), ink), (shapes.destructive, red)] {
-            let Some(path) = path else { continue };
-            list.push(Command::Fill {
-                path: Arc::new(path),
-                transform: place,
-                fill_rule: FillRule::NonZero,
-                paint: Paint::Solid(colour),
-                clip: None,
-                mask: None,
-                blend: pdf_render::BlendMode::Normal,
-            });
-        }
-    }
+    let corner = (x + padding, y + (tall - square) / 2.0);
+    draw_picture(list, line.name, corner, scale, line.dimmed.is_some());
     let left = x + padding + square + 12.0 * scale;
     let right = x + wide - padding;
     let (size, small) = ((TEXT_SIZE + 1.0) * scale, (TEXT_SIZE - 1.0) * scale);
@@ -344,10 +360,10 @@ fn draw_line(
 }
 
 /// Left, top, width and height, in the window's device pixels.
-type Rectangle = (f32, f32, f32, f32);
+pub(super) type Rectangle = (f32, f32, f32, f32);
 
 /// Whether `at` is in `rectangle`.
-fn within((x, y, wide, tall): Rectangle, at: (f32, f32)) -> bool {
+pub(super) fn within((x, y, wide, tall): Rectangle, at: (f32, f32)) -> bool {
     (x..x + wide).contains(&at.0) && (y..y + tall).contains(&at.1)
 }
 

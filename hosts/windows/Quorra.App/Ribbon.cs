@@ -233,6 +233,9 @@ internal sealed class Ribbon
         GiveLetters();
     }
 
+    /// <summary>Whether <paramref name="one"/> stands in the ribbon.</summary>
+    internal bool Holds(DependencyObject? one) => Faces.IsWithin(one, rooms.Around, rooms.Over);
+
     /// <summary>The keyboard goes to the open tab, or to the button that stands for all of them.</summary>
     internal bool TakeKeyboard()
     {
@@ -321,15 +324,6 @@ internal sealed class Ribbon
         return both;
     }
 
-    private bool IsOurs(DependencyObject? one)
-    {
-        while (one is not null && one != rooms.Around && one != rooms.Over)
-        {
-            one = VisualTreeHelper.GetParent(one);
-        }
-        return one is not null;
-    }
-
     private RibbonTab MakeTab(int at)
     {
         var face = new Grid();
@@ -355,7 +349,7 @@ internal sealed class Ribbon
         {
             // The keyboard comes along from another button of the tools, which may be about to go, and
             // stays in a field or on the page.
-            if (FocusManager.GetFocusedElement(tab.XamlRoot) is ButtonBase from && IsOurs(from))
+            if (FocusManager.GetFocusedElement(tab.XamlRoot) is ButtonBase from && Holds(from))
             {
                 tab.Focus(FocusState.Programmatic);
             }
