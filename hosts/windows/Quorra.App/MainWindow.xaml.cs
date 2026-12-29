@@ -795,6 +795,7 @@ public sealed partial class MainWindow : Window
         // A key typed into a control over the page is the control's.
         if (Area.IsPage(e.OriginalSource) && !OwnKey(e))
         {
+            tools.GiveUpWords();
             PressHeld(e);
         }
     }
@@ -999,7 +1000,7 @@ public sealed partial class MainWindow : Window
             Guard("the commands shown", () =>
             {
                 ToolsShown? moved = window?.ToolsMoved(Navigation.IsPaneOpen);
-                tools.Know(moved);
+                tools.Know(moved, window?.Strip ?? default);
                 if (window is not null)
                 {
                     ribbonStands = QuorraWindow.Ribbon(window);
@@ -1105,6 +1106,8 @@ public sealed partial class MainWindow : Window
         {
             StepTheRibbon(Native.QUORRA_STEP_PUT_AWAY, 0);
         }
+        // Who goes on with the page has given up what they were typing in its field (ADR 11204).
+        tools.GiveUpWords();
         Area.Focus(FocusState.Pointer);
         // The capture keeps a drag that leaves the area reporting to it; a capture refused, as
         // another element holding the pointer can refuse it, only shortens what the drag reports.
