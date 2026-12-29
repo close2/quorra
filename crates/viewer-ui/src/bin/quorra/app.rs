@@ -673,6 +673,11 @@ pub(crate) struct App {
     /// to turn a document's restrictions off in, which `CLAUDE.md` says shall always be possible
     /// (ADR 1145).
     pub(crate) menu: viewer_ui::chrome::RestrictionsCard,
+    /// *Find a Command…*, which in this window without menus is the menu (ADRs 10761, 11166).
+    pub(crate) commands: viewer_ui::chrome::CommandCard,
+    /// Whether text under a null `/Font` entry is drawn in the substitute, held for `guidelines`'
+    /// reason.
+    pub(crate) null_font_substitute: bool,
     /// The two policies that menu edits: this window's levels, and what the open document departs
     /// from them in.
     ///
@@ -1184,6 +1189,8 @@ impl App {
             password: viewer_ui::chrome::PasswordCard::default(),
             question: viewer_ui::chrome::QuestionCard::default(),
             menu: viewer_ui::chrome::RestrictionsCard::default(),
+            commands: viewer_ui::chrome::CommandCard::default(),
+            null_font_substitute: false,
             restrictions: standing,
             submitter: viewer_host::submit::Submitter::new(),
             files: viewer_host::asker::Files::default(),
@@ -1480,6 +1487,9 @@ impl App {
         // The two cards over the page are answered for the document they were opened over, and one that
         // took the front under them was not asked about (ADR 10348).
         self.menu.hide();
+        if self.commands.search.shown {
+            self.commands.search.toggle();
+        }
         if self.archive_card.take().is_some() {
             viewer_host::tell!("note: {}", viewer_host::archiving::NOT_CHOSEN);
         }

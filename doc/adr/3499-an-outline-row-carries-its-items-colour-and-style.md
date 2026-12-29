@@ -1,6 +1,7 @@
 # 3499 — An outline row carries its item's colour and style, and every window draws them
 
-Session 2199. Status: accepted. Context: review 2197 (finding 2197-B04); ISO 32000-2 §12.3.3,
+Session 2199. Status: accepted; how a colour is drawn, and what black means, amended by
+[11165](11165-a-bookmark-s-colour-is-shown-so-that-it-can-be-read.md). Context: review 2197 (finding 2197-B04); ISO 32000-2 §12.3.3,
 Table 151 (`/C`), Table 152 (`/F`).
 
 `viewer_host::PanelRow` gains `style`, an `ItemStyle` of `ink`, `italic` and `bold`, which

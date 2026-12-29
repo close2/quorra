@@ -53,12 +53,14 @@ use viewer_core::Layer;
 use listing::{Listed, Listing};
 
 mod archive;
+mod commands;
 mod listing;
 mod print;
 mod rich;
 mod spoken;
 
 pub use archive::{ArchiveCard, ArchivePress};
+pub use commands::{CommandCard, CommandPress};
 pub use print::{a_page, print_card};
 pub use spoken::panel_aloud;
 
@@ -116,6 +118,20 @@ const BACKGROUND: Color = Color {
     b: 0.95,
     a: 1.0,
 };
+
+/// The colour an outline entry's text is drawn in on [`BACKGROUND`] (ADR 11165).
+fn readable(style: viewer_host::ItemStyle) -> Color {
+    // `BACKGROUND` in the eight bits a component has there.
+    match style.ink_on([240, 240, 242]) {
+        None => Color::BLACK,
+        Some([red, green, blue]) => Color {
+            r: f32::from(red) / 255.0,
+            g: f32::from(green) / 255.0,
+            b: f32::from(blue) / 255.0,
+            a: 1.0,
+        },
+    }
+}
 
 /// The line separating the panel from the page, and the marker's ink.
 const EDGE: Color = Color {
@@ -1794,12 +1810,7 @@ impl Sidebar {
                     bold: item.bold,
                     italic: item.italic,
                 },
-                colour: Color {
-                    r: item.colour[0],
-                    g: item.colour[1],
-                    b: item.colour[2],
-                    a: 1.0,
-                },
+                colour: readable(viewer_host::ItemStyle::of(item)),
                 marker: if item.children.is_empty() {
                     Marker::None
                 } else {

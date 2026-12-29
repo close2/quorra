@@ -190,6 +190,8 @@ pub enum Key {
     O,
     /// The letter `p` — §12.4.4's presentation.
     P,
+    /// The letter `q` — with Alt, the search for a command.
+    Q,
     /// The letter `r` — the menu of `CLAUDE.md`'s four restriction levels
     /// ([`crate::restriction`]).
     R,
@@ -310,6 +312,7 @@ impl Key {
         Self::M,
         Self::O,
         Self::P,
+        Self::Q,
         Self::R,
         Self::S,
         Self::T,
@@ -357,7 +360,7 @@ impl Key {
 ///
 /// A modifier this program does not name is not here at all: Meta and the platform key belong to a
 /// window manager, and a host that folded one of them into `ctrl` would bind a key it was not
-/// given. Alt is here for three rows ([`WindowAct::ShowPanel`] and the history of views); with any
+/// given. Alt is here for four rows ([`WindowAct::ShowPanel`], [`WindowAct::FindCommand`] and the history of views); with any
 /// other key it means nothing, since a letter with Alt opens a toolkit's menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Modifiers {
@@ -366,7 +369,7 @@ pub struct Modifiers {
     /// Control, which selects [`ctrl_meaning`]'s table instead of the unmodified one.
     pub ctrl: bool,
     /// Alt, which steps along the history of views with an arrow and shows the document's details
-    /// with Enter (ADR 10756).
+    /// with Enter (ADR 10756), and puts up the search for a command with Q (ADR 10751).
     pub alt: bool,
 }
 
@@ -672,6 +675,10 @@ pub enum WindowAct {
     /// core never sees (`doc/ui-boundary.md` rule 2). It is the act the menus' three
     /// [`crate::menu::Does::Files`] entries ask for; removing one has a chord as well.
     Files(Files),
+    /// Put up the list of every command, in which a person types what they want
+    /// ([`crate::command_search`], ADR 10751). It goes away while a presentation is running, as
+    /// every other piece of chrome does.
+    FindCommand,
 }
 
 /// Whether a draw the window has already warned about is still running.
@@ -756,7 +763,7 @@ const fn zoomed(zoom: Zoom) -> Meaning {
 /// `system` answers for the four keys the systems do not agree about ([`System`]).
 ///
 /// [`Modifiers::ctrl`] chooses the table: with Control down the answer is [`ctrl_meaning`]'s and a key
-/// that has no row there means nothing at all; [`Modifiers::alt`] does the same with its three rows.
+/// that has no row there means nothing at all; [`Modifiers::alt`] does the same with its four rows.
 /// Without either, [`Modifiers::shift`] answers §12.5.1's tab
 /// key and the print job, `mode` answers §12.4.4.2's arrow keys and Table 29's chrome, and
 /// `waiting` answers the third of Escape's three rows.
@@ -800,8 +807,8 @@ pub fn meaning(
         // Enter presses a push-button §12.5.1's focus is on, which a host asks
         // `crate::pressed` about before this table; with none focused there is nothing on the
         // page for the key to press, and turning a page on it would be a second Space.
-        // `d`, `g`, the comma and three of the digits are bound with Control alone.
-        Key::Enter | Key::D | Key::G | Key::One | Key::Two | Key::Nine | Key::Comma => {
+        // `d`, `g`, the comma and three of the digits are bound with Control alone, and `q` with Alt.
+        Key::Enter | Key::D | Key::G | Key::Q | Key::One | Key::Two | Key::Nine | Key::Comma => {
             return None;
         }
         Key::Left | Key::PageUp => Meaning::Send(Command::GoTo(PageTarget::Previous)),
@@ -901,11 +908,12 @@ pub fn meaning(
     })
 }
 
-/// What a press with Alt held down means: three rows, and nothing for any other key.
+/// What a press with Alt held down means: four rows, and nothing for any other key.
 ///
 /// The arrows step back and forward along the views as they do in a browser and in every system's
 /// file manager, and Enter shows what is known about the document, which is what Windows, GNOME and
-/// KDE show a file's properties with (ADR 10756). With Control as well it is another program's
+/// KDE show a file's properties with (ADR 10756). Q puts up the search for a command, which is where
+/// another PDF program has it too (ADR 10751). With Control as well it is another program's
 /// chord, or a character a keyboard writes with both.
 fn alt_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
     if held.ctrl || held.shift {
@@ -917,6 +925,8 @@ fn alt_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
         Key::Enter if matches!(mode, Mode::Reading) => {
             Some(Meaning::Window(WindowAct::ShowPanel(crate::Tab::Document)))
         }
+        // Chrome, which a presentation shows none of (Table 29's `FullScreen`).
+        Key::Q if matches!(mode, Mode::Reading) => Some(Meaning::Window(WindowAct::FindCommand)),
         _ => None,
     }
 }
@@ -1312,6 +1322,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             58 => Key::M,
             32 => Key::O,
             33 => Key::P,
+            24 => Key::Q,
             27 => Key::R,
             39 => Key::S,
             28 => Key::T,
@@ -1336,6 +1347,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x4d => Key::M,
             0x4f => Key::O,
             0x50 => Key::P,
+            0x51 => Key::Q,
             0x52 => Key::R,
             0x53 => Key::S,
             0x54 => Key::T,
@@ -1458,6 +1470,7 @@ mod tests {
                 | Key::M
                 | Key::O
                 | Key::P
+                | Key::Q
                 | Key::R
                 | Key::S
                 | Key::T
@@ -1502,7 +1515,7 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            48,
+            49,
             "the list is the enumeration, and no shorter"
         );
     }
@@ -1615,12 +1628,12 @@ mod tests {
         assert_eq!(read(Key::D, Modifiers::CTRL_SHIFT), "None");
     }
 
-    /// Alt has three rows and every other press with it is somebody else's: a menu's letter, a
+    /// Alt has four rows and every other press with it is somebody else's: a menu's letter, a
     /// character of the layout, a window manager's chord.
     #[test]
-    fn alt_binds_three_keys_and_no_other_press_with_it_means_anything() {
+    fn alt_binds_four_keys_and_no_other_press_with_it_means_anything() {
         for key in Key::ALL {
-            let bound = matches!(key, Key::Left | Key::Right | Key::Enter);
+            let bound = matches!(key, Key::Left | Key::Right | Key::Enter | Key::Q);
             let meant = meaning(*key, Modifiers::ALT, Mode::Reading, Waiting::Nothing);
             assert_eq!(meant.is_some(), bound, "Alt with {key:?}");
             for (shift, ctrl) in [(true, false), (false, true), (true, true)] {
@@ -1632,16 +1645,12 @@ mod tests {
                 assert!(meaning(*key, held, Mode::Reading, Waiting::Nothing).is_none());
             }
         }
-        assert!(
-            meaning(
-                Key::Enter,
-                Modifiers::ALT,
-                Mode::Presenting,
-                Waiting::Nothing
-            )
-            .is_none(),
-            "a presentation shows no panel"
-        );
+        for key in [Key::Enter, Key::Q] {
+            assert!(
+                meaning(key, Modifiers::ALT, Mode::Presenting, Waiting::Nothing).is_none(),
+                "a presentation shows no panel and no list"
+            );
+        }
     }
 
     /// §12.4.4.2's arrow keys, and the two rows [`Mode`] exists for.

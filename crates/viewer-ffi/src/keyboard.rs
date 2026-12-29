@@ -143,6 +143,8 @@ pub enum KeyKind {
     F7 = 46,
     /// F9.
     F9 = 47,
+    /// The letter `q`, bound with Alt.
+    Q = 48,
 }
 
 impl KeyKind {
@@ -152,7 +154,7 @@ impl KeyKind {
     /// the caller passes, and one this build does not define is refused by name. What the count is
     /// for is the other direction — a caller held to translating every key the library binds, as
     /// each window is held to [`Key::ALL`].
-    pub const COUNT: u32 = 48;
+    pub const COUNT: u32 = 49;
 
     /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
     #[must_use]
@@ -206,6 +208,7 @@ impl KeyKind {
             Key::F5 => Self::F5,
             Key::F7 => Self::F7,
             Key::F9 => Self::F9,
+            Key::Q => Self::Q,
         }
     }
 
@@ -261,6 +264,7 @@ impl KeyKind {
             45 => Self::F5,
             46 => Self::F7,
             47 => Self::F9,
+            48 => Self::Q,
             _ => return None,
         })
     }
@@ -317,6 +321,7 @@ impl KeyKind {
             Self::F5 => Key::F5,
             Self::F7 => Key::F7,
             Self::F9 => Key::F9,
+            Self::Q => Key::Q,
         }
     }
 }
@@ -412,12 +417,14 @@ pub enum ActKind {
     ShowPanel = 36,
     /// Change to one of Table 29's arrangements, in `by` by its place in that table's order. No key means it; a menu entry does.
     Layout = 37,
+    /// Put up the list of every command, in which a person types what they want.
+    FindCommand = 38,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 38;
+    pub const COUNT: u32 = 39;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -453,6 +460,7 @@ impl ActKind {
             WindowAct::NextDocument => Self::NextDocument,
             WindowAct::CloseDocument => Self::CloseDocument,
             WindowAct::OpenDocument => Self::OpenDocument,
+            WindowAct::FindCommand => Self::FindCommand,
             WindowAct::Separations => Self::Separations,
             WindowAct::Guidelines => Self::Guidelines,
             WindowAct::TrustedLists => Self::TrustedLists,
@@ -514,6 +522,7 @@ impl ActKind {
             35 => Self::FindPrevious,
             36 => Self::ShowPanel,
             37 => Self::Layout,
+            38 => Self::FindCommand,
             _ => return None,
         })
     }
@@ -560,6 +569,7 @@ impl ActKind {
             Self::FindPrevious => "FindPrevious\0",
             Self::ShowPanel => "ShowPanel\0",
             Self::Layout => "Layout\0",
+            Self::FindCommand => "FindCommand\0",
         }
     }
 

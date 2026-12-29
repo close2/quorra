@@ -82,7 +82,7 @@ impl Host {
             Key::Named(NamedKey::Enter) => self.permissions_choose(),
             _ => {}
         }
-        self.redraw();
+        self.card_changed();
         true
     }
 
@@ -91,9 +91,16 @@ impl Host {
         if !matches!(key.as_ref(), Key::Character("r" | "R")) {
             return false;
         }
-        self.permissions.toggle(self.permissions_rows());
-        self.redraw();
+        self.show_the_permissions();
         true
+    }
+
+    /// The menu goes up or down.
+    pub(super) fn show_the_permissions(&mut self) {
+        if self.can_draw_a_card() {
+            self.permissions.toggle(self.permissions_rows());
+            self.card_changed();
+        }
     }
 
     fn permissions_choose(&mut self) {

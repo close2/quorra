@@ -160,7 +160,8 @@ fn every_command_entry_is_an_action_with_its_chord() {
     let document = labels(document_menu().upcast_ref());
     let program = labels(program_menu().upcast_ref());
     assert_eq!(document[..3], ["Save", "Print…", "Details…"]);
-    assert_eq!(program, ["Preferences…", "Notices"]);
+    assert_eq!(program, ["Preferences…", "Third-Party Notices"]);
+    assert_eq!(document.last().map(String::as_str), Some("Find a Command…"));
     for entry in viewer_host::menu::ENTRIES {
         let label = entry.label.to_owned();
         assert_eq!(
@@ -665,6 +666,55 @@ fn a_dropped_file_opens_and_a_dropped_address_is_refused() {
     turn_until(&host, "opened the dropped file", |host| {
         host.state.documents.len() == 2
     });
+}
+
+/// *Find a Command…* does what its first line says, and has it at its head the next time (ADR 11166).
+#[gtk4::test]
+fn a_command_typed_in_the_list_is_done() {
+    let host = a_window();
+    let place = |label: &str| {
+        viewer_host::menu::ENTRIES
+            .iter()
+            .position(|entry| entry.label == label)
+            .expect("the entry is in the table")
+    };
+    host.borrow_mut().choose_command(place("Find a Command…"));
+    let dialog = dialogue(&host, "Find a Command");
+    let entry = descendant::<gtk4::SearchEntry>(dialog.upcast_ref(), &|_| true).expect("a field");
+    entry.set_text("two pages");
+    let before = host.borrow().state.showing.layout;
+    entry.emit_activate();
+    turn_until(&host, "laid the pages out", |host| {
+        host.state.showing.layout != before
+    });
+    let first = host.borrow().command_lines("").first().cloned();
+    assert_eq!(first.map(|line| line.entry), Some(place("Two Pages")));
+}
+
+/// While words are marked, *Highlight* stands at the foot, and not otherwise (ADR 11167).
+#[gtk4::test]
+fn highlight_comes_with_the_marking() {
+    let host = a_window();
+    host.borrow_mut().furnish_the_tools();
+    let foot = host.borrow().ui.tools.foot_start.clone();
+    let shown = || {
+        let mut child = foot.first_child();
+        let mut last = None;
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            last = Some(widget);
+        }
+        last.is_some_and(|button| button.get_visible())
+    };
+    assert!(!shown());
+    host.borrow_mut()
+        .dispatch(viewer_core::Command::Select(viewer_core::Selection::All));
+    host.borrow_mut().show_the_tools();
+    assert!(shown());
+    host.borrow_mut()
+        .dispatch(viewer_core::Command::Select(viewer_core::Selection::None));
+    host.borrow_mut().show_the_tools();
+    assert!(!shown());
 }
 
 /// **Control, Shift and P put the preferences dialogue up, and Set sets all three** (ADRs 4191,

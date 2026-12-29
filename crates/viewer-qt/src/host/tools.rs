@@ -2,8 +2,9 @@
 //! `viewer_host::tools` says of them, as the values the C++ side builds widgets from (ADRs 10757,
 //! 11164).
 
-use pdf_render::PathCommand;
+use pdf_render::{Path, PathCommand};
 use viewer_host::menu::{ENTRIES, Entry, Submenu};
+use viewer_host::picture::{PictureSize, picture};
 use viewer_host::tools::{self, Aim, Place, TASKS};
 
 use crate::bridge::ffi::{QtCommandEntry, QtToolPlace, QtTools};
@@ -275,24 +276,32 @@ impl Host {
 
     /// The picture of the command called `label` in a square of twenty logical pixels, as runs of a
     /// step and its coordinates: 0 begins a figure and 1 draws a line, each to a point, 2 is a
-    /// cubic Bézier curve of three points, and 3 closes. Empty where there is none.
+    /// cubic Bézier curve of three points, 3 closes, and what follows a 4 is red. Empty where there
+    /// is none.
     #[expect(
         clippy::unused_self,
         reason = "a method because the bridge declares every call into the window's `Host` on it"
     )]
     pub(crate) fn tool_picture(&self, label: &str, right_to_left: bool) -> Vec<f32> {
         let mut steps = Vec::new();
-        let Some(path) = tools::picture(label, right_to_left) else {
-            return steps;
-        };
-        for command in path.commands() {
-            match *command {
-                PathCommand::MoveTo(to) => steps.extend([0.0, to.x, to.y]),
-                PathCommand::LineTo(to) => steps.extend([1.0, to.x, to.y]),
-                PathCommand::CurveTo(a, b, to) => {
-                    steps.extend([2.0, a.x, a.y, b.x, b.y, to.x, to.y]);
+        let states = |steps: &mut Vec<f32>, path: &Path| {
+            for command in path.commands() {
+                match *command {
+                    PathCommand::MoveTo(to) => steps.extend([0.0, to.x, to.y]),
+                    PathCommand::LineTo(to) => steps.extend([1.0, to.x, to.y]),
+                    PathCommand::CurveTo(a, b, to) => {
+                        steps.extend([2.0, a.x, a.y, b.x, b.y, to.x, to.y]);
+                    }
+                    PathCommand::Close => steps.push(3.0),
                 }
-                PathCommand::Close => steps.push(3.0),
+            }
+        };
+        if let Some(picture) = picture(label) {
+            let shapes = picture.shapes(PictureSize::Row, right_to_left);
+            states(&mut steps, &shapes.ink);
+            if let Some(red) = &shapes.destructive {
+                steps.push(4.0);
+                states(&mut steps, red);
             }
         }
         steps

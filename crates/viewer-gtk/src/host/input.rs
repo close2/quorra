@@ -448,6 +448,7 @@ impl Host {
                 self.say(&viewer_host::guidelines_note(self.state.guidelines));
             }
             viewer_host::WindowAct::Notices => self.show_notices(),
+            viewer_host::WindowAct::FindCommand => self.find_a_command(),
             // **From the idle queue**: `popup` runs the button's create-popup hook synchronously,
             // and that hook fills the menu through the host this call is holding — so asked from
             // here it found the host busy, the menu stayed empty and `r` opened nothing (ADR 1453).
@@ -1144,6 +1145,7 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::w | Gdk::W => Stated::W,
         Gdk::y | Gdk::Y => Stated::Y,
         Gdk::z | Gdk::Z => Stated::Z,
+        Gdk::q | Gdk::Q => Stated::Q,
         Gdk::_0 | Gdk::KP_0 => Stated::Zero,
         Gdk::plus | Gdk::KP_Add => Stated::Plus,
         Gdk::minus | Gdk::KP_Subtract => Stated::Minus,
@@ -1223,6 +1225,7 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::W => Gdk::w,
         Stated::Y => Gdk::y,
         Stated::Z => Gdk::z,
+        Stated::Q => Gdk::q,
         Stated::Zero => Gdk::_0,
         Stated::Plus => Gdk::plus,
         Stated::Minus => Gdk::minus,

@@ -440,75 +440,13 @@ impl ApplicationHandler for App {
                 state: element,
                 button: MouseButton::Left,
                 ..
-            } => {
-                // Both modal cards take the pointer as well as the keyboard: a click that
-                // followed a link under §7.6.4.1's prompt would be acting on a document nobody has
-                // authenticated.
-                if self.about.shown || self.password.shown {
-                    return;
-                }
-                // A synchronous sound holds the reader: a press is refused and said (ADR 3343).
-                if self.refused_while_held(element == ElementState::Pressed) {
-                    return;
-                }
-                // The strip of open documents, over everything the page area holds and answered
-                // on the press for the panel's reason: a strip acting on both ends of one click
-                // would change tabs twice (ADR 1264).
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "a pointer position in this window, which is thousands of pixels"
-                )]
-                let at = (self.cursor.0 as f32, self.cursor.1 as f32);
-                // The question and the menu are modal to the pointer as they are to the keys: a
-                // press that reached the page behind a question about a form could press the
-                // button that asked it. The menu answers a press on one of its levels; the
-                // question is answered by its two keys.
-                if self.under_a_card(element) {
-                    return;
-                }
-                if self.menu.shown {
-                    if element == ElementState::Pressed {
-                        self.pressed_the_menu(at);
-                    }
-                    return;
-                }
-                if self.archive_card.shown() {
-                    // Pressed at the page, before the list was on the screen.
-                    if !self.cards.on_the_screen(self.card_up()) {
-                        return;
-                    }
-                    return self.pressed_the_archive_card(at, element);
-                }
-                // A press on a clip's controller bar is the bar's, and so is its release (ADR 3610).
-                if element == ElementState::Pressed
-                    && (self.pressed_the_strip(at) || self.press_the_bar(at))
-                {
-                    return;
-                }
-                if self.over_panel() {
-                    // Answered once, on the press: a panel that acted on both ends of a click
-                    // would follow a destination twice.
-                    if element == ElementState::Pressed {
-                        self.click_panel();
-                    }
-                    return;
-                }
-                // §12.5.1's activation, for the one subtype that takes a keyboard: a press
-                // inside a text field's rectangle is how a person says "type here". The core
-                // already raises §12.6.3's focus events from the same press; what this adds is
-                // the host's own state, because *where the keys go* is chrome and `viewer-core`
-                // has no opinion about chrome by construction (rule 5).
-                // §12.5.6.6's geometry is a *drag*, which is the whole of what this mode adds:
-                // the press puts one corner down and the release sends both. It runs before the
-                // two below because while it is armed the press means nothing else — a person who
-                // has said "draw a box here" has not said "type in the field underneath it".
-                if let Some(drawing) = self.drawing {
-                    self.draw_free_text(drawing, element);
-                    self.dragging = element == ElementState::Pressed;
-                    return;
-                }
-                self.click_page(self.on_page(self.cursor), element);
-            }
+            } => self.left_button(element),
+
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => self.other_button(),
 
             WindowEvent::Resized(size) => {
                 let scale = self.scale();
@@ -760,6 +698,83 @@ impl App {
         }));
     }
 
+    /// One end of a press of the first button: the chrome under the pointer has it, or the page.
+    fn left_button(&mut self, element: ElementState) {
+        // Both modal cards take the pointer as well as the keyboard: a click that
+        // followed a link under §7.6.4.1's prompt would be acting on a document nobody has
+        // authenticated.
+        if self.about.shown || self.password.shown {
+            return;
+        }
+        // A synchronous sound holds the reader: a press is refused and said (ADR 3343).
+        if self.refused_while_held(element == ElementState::Pressed) {
+            return;
+        }
+        // The strip of open documents, over everything the page area holds and answered
+        // on the press for the panel's reason: a strip acting on both ends of one click
+        // would change tabs twice (ADR 1264).
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a pointer position in this window, which is thousands of pixels"
+        )]
+        let at = (self.cursor.0 as f32, self.cursor.1 as f32);
+        // The question and the menu are modal to the pointer as they are to the keys: a
+        // press that reached the page behind a question about a form could press the
+        // button that asked it. The menu answers a press on one of its levels; the
+        // question is answered by its two keys.
+        if self.under_a_card(element) {
+            return;
+        }
+        if self.commands.search.shown {
+            if element == ElementState::Pressed {
+                self.pressed_the_commands(at);
+            }
+            return;
+        }
+        if self.menu.shown {
+            if element == ElementState::Pressed {
+                self.pressed_the_menu(at);
+            }
+            return;
+        }
+        if self.archive_card.shown() {
+            // Pressed at the page, before the list was on the screen.
+            if !self.cards.on_the_screen(self.card_up()) {
+                return;
+            }
+            return self.pressed_the_archive_card(at, element);
+        }
+        // A press on a clip's controller bar is the bar's, and so is its release (ADR 3610).
+        if element == ElementState::Pressed
+            && (self.pressed_the_strip(at) || self.press_the_bar(at))
+        {
+            return;
+        }
+        if self.over_panel() {
+            // Answered once, on the press: a panel that acted on both ends of a click
+            // would follow a destination twice.
+            if element == ElementState::Pressed {
+                self.click_panel();
+            }
+            return;
+        }
+        // §12.5.1's activation, for the one subtype that takes a keyboard: a press
+        // inside a text field's rectangle is how a person says "type here". The core
+        // already raises §12.6.3's focus events from the same press; what this adds is
+        // the host's own state, because *where the keys go* is chrome and `viewer-core`
+        // has no opinion about chrome by construction (rule 5).
+        // §12.5.6.6's geometry is a *drag*, which is the whole of what this mode adds:
+        // the press puts one corner down and the release sends both. It runs before the
+        // two below because while it is armed the press means nothing else — a person who
+        // has said "draw a box here" has not said "type in the field underneath it".
+        if let Some(drawing) = self.drawing {
+            self.draw_free_text(drawing, element);
+            self.dragging = element == ElementState::Pressed;
+            return;
+        }
+        self.click_page(self.on_page(self.cursor), element);
+    }
+
     /// The window's own close button: leaves, unless an unsaved document is asked about first.
     fn close_asked(&mut self) {
         if self.may_close(viewer_host::unsaved::Closing::Window) {
@@ -818,6 +833,9 @@ impl App {
             }
             _ => {}
         }
+        if card.is_none() && self.commands_key(key) {
+            return;
+        }
         // **A field being typed into takes every key, Escape included** (ADR 0201), so it is
         // asked here, before the sound, the cards and the key table that give Escape, `o`, `/`
         // and `?` meanings of their own; Escape inside a field abandons the typing (ADR 2756).
@@ -834,6 +852,7 @@ impl App {
     pub(crate) fn chrome_takes_the_keys(&self) -> bool {
         self.card_up().is_some()
             || self.menu.shown
+            || self.commands.search.shown
             || self.find.shown
             || self.about.shown
             || self.typed_line_is_up()
@@ -997,7 +1016,7 @@ impl App {
         // A field §12.5.1's focus is on takes the keys that operate it before the page does, which
         // is the keyboard's half of the click the three windows share (ADRs 1357, 10053).
         let page = viewer_host::Keyboard::Page;
-        match viewer_host::decide(
+        self.do_what_was_decided(viewer_host::decide(
             viewer_ui::winit_input::SYSTEM,
             &self.viewer,
             stated,
@@ -1005,7 +1024,12 @@ impl App {
             mode,
             waiting,
             page,
-        ) {
+        ));
+    }
+
+    /// Does what a key, or a command chosen from the list, was found to mean.
+    pub(crate) fn do_what_was_decided(&mut self, decided: viewer_host::Decided) {
+        match decided {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
@@ -1186,6 +1210,7 @@ impl App {
             viewer_host::WindowAct::Arrange | viewer_host::WindowAct::DeleteHeld => {
                 self.arranging_act(act);
             }
+            viewer_host::WindowAct::FindCommand => self.find_a_command(),
             viewer_host::WindowAct::FreeText => {
                 self.drawing = if self.drawing.is_some() {
                     tell!("note: not drawing a free text annotation after all");

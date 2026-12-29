@@ -199,12 +199,87 @@ pub struct ItemStyle {
     /// be used for the entry's text.
     ///
     /// Eight bits a component, rounded, because that is what all three toolkits draw text in.
-    /// Black included — the table's default is a colour the file states, not an absence.
+    /// As the file has it, black included; a window draws [`Self::ink_on`] its own ground.
     pub ink: [u8; 3],
     /// Table 152's bit 1, "\[i]f set to 1, display the item in italic".
     pub italic: bool,
     /// Table 152's bit 2, "\[i]f set to 1, display the item in bold".
     pub bold: bool,
+}
+
+/// The least contrast an outline entry is drawn with on the panel's ground.
+///
+/// **A choice**: the standard states no ground for the outline to stand on. 4.5 is what the W3C's
+/// WCAG 2.2 asks of text of an ordinary size (success criterion 1.4.3), and the ratio is the one
+/// it defines there.
+const LEAST_CONTRAST: f32 = 4.5;
+
+impl ItemStyle {
+    /// What an outline item states of its text.
+    #[must_use]
+    pub fn of(item: &Item) -> Self {
+        Self {
+            ink: item.colour.map(eight_bits),
+            italic: item.italic,
+            bold: item.bold,
+        }
+    }
+
+    /// The colour to draw the entry's text in on `ground`, or nothing where the window's own
+    /// colour for text is meant (ADR 11165).
+    ///
+    /// Black is Table 151's default and so what an entry has that asks for nothing: it is the
+    /// window's own. Any other colour is the file's, and is drawn as it stands wherever it can be
+    /// read; where it is too close to `ground`, its lightness is moved away from the ground's just
+    /// as far as its contrast needs, and its hue is kept.
+    #[must_use]
+    pub fn ink_on(self, ground: [u8; 3]) -> Option<[u8; 3]> {
+        if self.ink == [0, 0, 0] {
+            return None;
+        }
+        let ground = luminance(ground);
+        let read = |ink: [u8; 3]| contrast(luminance(ink), ground) >= LEAST_CONTRAST;
+        if read(self.ink) {
+            return Some(self.ink);
+        }
+        // Mixed with white or with black, which moves the lightness and leaves the hue. The end
+        // that is further from the ground, since the nearer one may never reach the contrast.
+        let end = if contrast(1.0, ground) >= contrast(0.0, ground) {
+            255
+        } else {
+            0
+        };
+        let mixed = |step: u8| {
+            self.ink.map(|component| {
+                let (from, to) = (f32::from(component), f32::from(end));
+                eight_bits((from + (to - from) * f32::from(step) / 255.0) / 255.0)
+            })
+        };
+        Some(
+            (1..=255)
+                .map(mixed)
+                .find(|ink| read(*ink))
+                .unwrap_or([end; 3]),
+        )
+    }
+}
+
+/// WCAG 2.2's relative luminance of an sRGB colour: 0 for black and 1 for white.
+fn luminance(colour: [u8; 3]) -> f32 {
+    let [red, green, blue] = colour.map(|component| {
+        let component = f32::from(component) / 255.0;
+        if component <= 0.040_45 {
+            component / 12.92
+        } else {
+            ((component + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+/// WCAG 2.2's contrast ratio of two luminances, from 1 to 21.
+fn contrast(one: f32, other: f32) -> f32 {
+    (one.max(other) + 0.05) / (one.min(other) + 0.05)
 }
 
 /// One of Table 154's schema fields, as it stands against one file.
@@ -445,11 +520,7 @@ fn row_of_item(item: &Item, language: Option<&str>) -> PanelRow {
         action: RowAction::Activate(item.id),
         note: false,
         emphasis: false,
-        style: Some(ItemStyle {
-            ink: item.colour.map(eight_bits),
-            italic: item.italic,
-            bold: item.bold,
-        }),
+        style: Some(ItemStyle::of(item)),
         cells: Vec::new(),
         picture: None,
         languages: pdf_model::structure::language_runs(language, item.title_languages.clone()),
@@ -2344,7 +2415,10 @@ mod tests {
     use pdf_model::viewer_preferences::PageMode;
     use pdf_syntax::ObjectId;
 
-    use super::{Held, KEPT_MINIATURES, Miniatures, PanelsOwed, Tab, article_rows, property_rows};
+    use super::{
+        Held, ItemStyle, KEPT_MINIATURES, LEAST_CONTRAST, Miniatures, PanelsOwed, Tab,
+        article_rows, contrast, luminance, property_rows,
+    };
     use crate::native_window::Showing;
 
     /// A window moves its switches where the list is the one it shows, and builds it again where it
@@ -2720,5 +2794,43 @@ mod tests {
         );
         assert_eq!(external[0].label, "survey.csv");
         assert!(!external[0].note);
+    }
+
+    /// Table 151 gives `/C` the "[d]efault value: [0.0 0.0 0.0]", so black asks for nothing and is
+    /// the window's own text; what a file does state is kept where it can be read, and keeps its
+    /// hue where it cannot (ADR 11165).
+    #[test]
+    fn an_entrys_colour_can_be_read_on_any_ground() {
+        let of = |ink| ItemStyle {
+            ink,
+            italic: false,
+            bold: false,
+        };
+        let grounds = [[255, 255, 255], [30, 30, 30], [48, 48, 48], [128, 128, 128]];
+        for ground in grounds {
+            assert_eq!(of([0, 0, 0]).ink_on(ground), None);
+        }
+        // A red that can be read on white is the file's own there.
+        assert_eq!(of([192, 0, 0]).ink_on([255, 255, 255]), Some([192, 0, 0]));
+        for ink in [
+            [0, 0, 139],
+            [255, 255, 0],
+            [1, 1, 1],
+            [255, 255, 255],
+            [120, 0, 0],
+        ] {
+            for ground in grounds {
+                let drawn = of(ink).ink_on(ground).expect("a colour that is stated");
+                assert!(
+                    contrast(luminance(drawn), luminance(ground)) >= LEAST_CONTRAST,
+                    "{ink:?} on {ground:?}: {drawn:?}"
+                );
+            }
+        }
+        // Dark blue on dark grey is a lighter blue, and yellow on white a darker yellow.
+        let [red, green, blue] = of([0, 0, 139]).ink_on([30, 30, 30]).expect("stated");
+        assert!(red == green && blue > red, "{red} {green} {blue}");
+        let [red, green, blue] = of([255, 255, 0]).ink_on([255, 255, 255]).expect("stated");
+        assert!(red == green && blue == 0 && red > 0, "{red} {green} {blue}");
     }
 }

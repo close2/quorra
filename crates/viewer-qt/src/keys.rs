@@ -127,6 +127,8 @@ const T: u32 = 0x54;
 const W: u32 = 0x57;
 /// `Qt::Key_Y`.
 const Y: u32 = 0x59;
+/// `Qt::Key_Q`.
+const Q: u32 = 0x51;
 /// `Qt::Key_Z`.
 const Z: u32 = 0x5a;
 
@@ -166,6 +168,7 @@ pub(crate) fn stated(code: u32) -> Option<Stated> {
         W => Stated::W,
         Y => Stated::Y,
         Z => Stated::Z,
+        Q => Stated::Q,
         ZERO => Stated::Zero,
         PLUS => Stated::Plus,
         MINUS => Stated::Minus,
@@ -245,6 +248,7 @@ pub(crate) const fn code(key: Stated) -> u32 {
         Stated::W => W,
         Stated::Y => Y,
         Stated::Z => Z,
+        Stated::Q => Q,
         Stated::Zero => ZERO,
         Stated::Plus => PLUS,
         Stated::Minus => MINUS,
@@ -325,6 +329,7 @@ mod tests {
                 Stated::W => 0x57,
                 Stated::Y => 0x59,
                 Stated::Z => 0x5a,
+                Stated::Q => 0x51,
                 Stated::Zero => 0x30,
                 Stated::Plus => 0x2b,
                 Stated::Minus => 0x2d,

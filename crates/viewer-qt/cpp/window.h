@@ -685,6 +685,9 @@ private:
     /// ADR 0526; the text is `viewer_host::NOTICE`, so that two binaries of one program do not
     /// make two claims about one obligation.
     void showNotices();
+    /// *Find a Command…* (`QtUpdate::find_command`): a list in which a person types what they want
+    /// (ADR 11166).
+    void findACommand();
     /// Runs RFC 0004 §5's `QPrintDialog` and paints the job — ISO 32000-2 §7.6.4.2's bit 3,
     /// already granted by the time this is reached.
     ///

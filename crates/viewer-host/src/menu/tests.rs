@@ -240,7 +240,8 @@ fn each_label_names_what_it_does() {
         ("Attach a File…", "Window(Files(AttachToDocument))"),
         ("Remove an Attached File…", "Window(Files(Detach))"),
         ("What This Document May Do", "Window(Restrictions)"),
-        ("Notices", "Window(Notices)"),
+        ("Find a Command…", "Window(FindCommand)"),
+        ("Third-Party Notices", "Window(Notices)"),
     ];
     let offered: Vec<_> = ENTRIES
         .iter()
@@ -455,7 +456,7 @@ fn the_table_goes_heading_by_heading() {
     assert_eq!(headings, shown);
 }
 
-/// What GNOME's second menu holds: the program's own two commands.
+/// What GNOME's second menu holds: the program's own commands.
 #[test]
 fn two_entries_are_about_the_program() {
     let of_the_program: Vec<_> = ENTRIES
@@ -463,7 +464,7 @@ fn two_entries_are_about_the_program() {
         .filter(|entry| entry.is_of_the_program())
         .map(|entry| entry.label)
         .collect();
-    assert_eq!(of_the_program, ["Preferences…", "Notices"]);
+    assert_eq!(of_the_program, ["Preferences…", "Third-Party Notices"]);
 }
 
 /// The panel's entries are the panel's tabs, all of them, under the names the tabs have, and the

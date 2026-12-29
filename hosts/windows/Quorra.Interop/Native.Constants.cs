@@ -241,7 +241,8 @@ internal static partial class Native
     internal const uint QUORRA_KEY_F5 = 45;
     internal const uint QUORRA_KEY_F7 = 46;
     internal const uint QUORRA_KEY_F9 = 47;
-    internal const uint QUORRA_KEY_COUNT = 48;
+    internal const uint QUORRA_KEY_Q = 48;
+    internal const uint QUORRA_KEY_COUNT = 49;
 
     internal const uint QUORRA_ACT_NOTHING = 0;
     internal const uint QUORRA_ACT_SAY = 1;
@@ -281,7 +282,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_FIND_PREVIOUS = 35;
     internal const uint QUORRA_ACT_SHOW_PANEL = 36;
     internal const uint QUORRA_ACT_LAYOUT = 37;
-    internal const uint QUORRA_ACT_COUNT = 38;
+    internal const uint QUORRA_ACT_FIND_COMMAND = 38;
+    internal const uint QUORRA_ACT_COUNT = 39;
 
     internal const uint QUORRA_CONTROL_ENTRY = 0;
     internal const uint QUORRA_CONTROL_CHECK = 1;

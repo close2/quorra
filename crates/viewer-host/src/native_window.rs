@@ -530,6 +530,8 @@ pub struct WindowState {
     /// Held here for [`Self::separations`]' reason, off when a window opens as A738 requires, and
     /// moved by [`crate::menu`]'s toggle (ADR 4141).
     pub null_font_substitute: bool,
+    /// The commands this window's *Find a Command…* did last, which stand at its head (ADR 11166).
+    pub recent_commands: crate::command_search::Recent,
     /// The annotation author and the document memo's budget, as the command line started them
     /// and the preferences dialogue last set them (ADR 4191).
     pub preferences: crate::Preferences,
@@ -754,6 +756,7 @@ impl WindowState {
             separations: settings.separations,
             guidelines: false,
             null_font_substitute: false,
+            recent_commands: crate::command_search::Recent::default(),
             preferences: crate::Preferences::default(),
             tools: crate::tools::Tools::default(),
         }

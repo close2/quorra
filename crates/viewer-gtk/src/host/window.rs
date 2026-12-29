@@ -674,6 +674,16 @@ pub(crate) fn chrome_layer(state: &Rc<RefCell<Chrome>>) -> gtk4::DrawingArea {
     chrome
 }
 
+/// `words`, the theme's colour for words, as a mark on the page has it: black where the theme's is light,
+/// since paper is not dark because the window is, and white on white marks nothing (ADR 11168).
+fn on_paper(words: gtk4::gdk::RGBA) -> gtk4::gdk::RGBA {
+    if words.red() + words.green() + words.blue() > 1.5 {
+        gtk4::gdk::RGBA::BLACK
+    } else {
+        words
+    }
+}
+
 /// The interactive chrome, in the platform's own colour.
 ///
 /// `doc/ui-boundary.md`: "\[e]mitting them as quads and points lets a native host draw selection in
@@ -682,13 +692,14 @@ pub(crate) fn chrome_layer(state: &Rc<RefCell<Chrome>>) -> gtk4::DrawingArea {
 /// a light or dark theme without this program knowing which is on. It is deliberately *not* the
 /// desktop's accent colour, because GTK 4.22 exposes none to application code: there is no
 /// `gtk_widget_get_accent_color`, and `@accent_bg_color` is a CSS name libadwaita defines, which
-/// is a dependency this crate did not take. ADR 0244.
+/// is a dependency this crate did not take. ADR 0244. A dark theme's is a light one, which on the
+/// page [`on_paper`] turns dark (ADR 11168).
 fn draw_chrome(
     area: &gtk4::DrawingArea,
     cr: &gtk4::cairo::Context,
     chrome: &Chrome,
 ) -> Result<(), gtk4::cairo::Error> {
-    let colour = area.color();
+    let colour = on_paper(area.color());
     let scale = if chrome.scale > 0.0 {
         chrome.scale
     } else {

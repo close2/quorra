@@ -239,10 +239,11 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
-| Find a Command… |  | Alt+Q | missing beneath |  | ADR 10751 |
+| Find a Command… |  | Alt+Q | there | Alt+Q | ADR 10751, 11166 |
 | Keys |  | Shift+F1 | missing beneath: a list of keys |  | ADR 10756 |
 | Quorra Help |  | F1 | missing beneath |  | ADR 10751 |
-| Notices |  |  | there elsewhere: in *Document* | ?, in Document |  |
+| Notices |  |  | missing beneath: what the window has said |  | ADR 10759 |
+| Third-Party Notices |  |  | there | ? |  |
 | About Quorra |  |  | missing beneath |  | ADR 10989 |
 
 ### The menu ☰, when the bar is hidden

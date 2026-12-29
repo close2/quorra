@@ -5,7 +5,7 @@
 use viewer_confined::Reply;
 use viewer_core::{Command, Edit, Entered, PageTarget, Query};
 use winit::event::ElementState;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::Host;
 use crate::exchange::tests::{document, opened_on, turns};
@@ -497,4 +497,37 @@ fn an_abort_names_the_first_change_that_went_with_the_worker() {
     host.press(&Key::Named(NamedKey::Escape));
     assert!(host.stopped.is_some());
     assert_eq!(host.edits, viewer_host::unsaved::Edits::Saved);
+}
+
+/// *Find a Command…* opens over the page and from a field, says of what this window lacks where it is,
+/// and does what is chosen (ADR 11166).
+#[test]
+fn a_command_is_found_by_its_word_in_the_confined_window() {
+    let mut host = opened_on(a_form());
+    host.modifiers = ModifiersState::ALT;
+    host.press(&Key::Character("q".into()));
+    host.modifiers = ModifiersState::empty();
+    assert!(host.commands.search.shown && !host.leaving);
+    type_(&mut host, "select all");
+    assert!(host.command_lines()[0].dimmed.is_some());
+    host.press(&Key::Named(NamedKey::Enter));
+    assert!(
+        host.commands.search.shown,
+        "nothing to do, and the reason stays"
+    );
+    for _ in 0.."select all".len() {
+        host.press(&Key::Named(NamedKey::Backspace));
+    }
+    type_(&mut host, "measure");
+    host.press(&Key::Named(NamedKey::Enter));
+    assert!(!host.commands.search.shown && host.measuring.is_on());
+}
+
+/// The restrictions menu has its faces though no card was up before it, or it took the keys unseen.
+#[test]
+fn the_menu_of_a_window_that_showed_no_card_can_be_drawn() {
+    let mut host = opened_on(a_form());
+    assert!(host.chrome.is_none());
+    host.press(&Key::Character("r".into()));
+    assert!(host.permissions.shown && host.chrome.is_some());
 }
