@@ -366,6 +366,13 @@ impl Worker {
     }
 }
 
+/// The window as delivered: a page's own size, and no tools, which it has none of.
+pub const DELIVERED: viewer_host::kept_settings::Delivered =
+    viewer_host::kept_settings::Delivered {
+        window_size: (800, 1000),
+        tools: None,
+    };
+
 /// What the window is told at its start, besides the file.
 #[derive(Debug, Clone)]
 pub struct Confining {
@@ -625,6 +632,14 @@ impl ConfinedWindow {
         strip.window.present();
         this.borrow().area.grab_focus();
         this
+    }
+
+    /// Keeps what the person changes where `keeper` says, and tells what reading it left to say.
+    pub fn keeps_in(&mut self, mut keeper: viewer_host::kept_settings::Keeper) {
+        for owed in keeper.owed() {
+            self.say(&owed);
+        }
+        *self.strip.keeper.borrow_mut() = keeper;
     }
 
     /// Documents named after the first, each opened in a worker and a tab of its own behind it
@@ -1073,6 +1088,10 @@ impl ConfinedWindow {
             return;
         }
         self.viewport = Some(viewport);
+        // Until a page is up, no person had a part in the size.
+        if self.pictures.is_empty() {
+            self.strip.takes_the_size();
+        }
         self.dispatch(Command::Resize {
             width: viewport.0,
             height: viewport.1,

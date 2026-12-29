@@ -371,6 +371,7 @@ impl Host {
     pub(super) fn close_the_window(&mut self) {
         self.state.sounds.end();
         self.state.pictures.end();
+        self.leave_the_size();
         self.ui.window.close();
     }
 

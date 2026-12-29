@@ -180,6 +180,15 @@ fn on_gtk_s_thread(call: fn()) {
 /// beside it.
 type Answered = Rc<dyn Fn(&mut Host, bool)>;
 
+/// The window as delivered: its size in logical pixels, an 800 × 1000 page
+/// viewport, `quorra`'s, with the side panel beside it and the strip and status line above and below
+/// (ADR 3105), and the form of its tools.
+pub const DELIVERED: viewer_host::kept_settings::Delivered =
+    viewer_host::kept_settings::Delivered {
+        window_size: (1000, 1100),
+        tools: Some(viewer_host::tools::Form::Small),
+    };
+
 /// Why the host could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
@@ -673,7 +682,7 @@ impl Host {
                 scale: 1.0,
                 ..Chrome::default()
             }));
-            let ui = build_window(app, path, me, &chrome);
+            let ui = build_window(app, path, me, &chrome, launch.look().window_size);
             trace.say(Topic::Launch, format_args!("window built"));
             RefCell::new(Self {
                 state: launch.state(path, trace),

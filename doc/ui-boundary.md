@@ -46,6 +46,8 @@ What follows is why each later addition passed the test.
 - **`Command::Layout(PageLayout)`** — Table 29's entry states the layout that "shall be used when
   the document is opened", and only a host knows the reader has since changed it; `Answer::Frame`
   became a `Vec<FrameView>` with it, and C gained `quorra_frame_count` to *ask* how many (ADR 0441).
+- **`Command::LayoutWhereUnstated(PageLayout)`** — the reader's own arrangement for a document whose
+  catalog states none, sent once before the first open and answered through `Query::Opening` (ADR 11241).
 - **`Query::View` and `Command::View(Viewing)`** — every command that makes a view is relative and
   the viewer clamps it, so no host can say where the reader is. **A host does not compose a
   `Viewing`; it echoes one** (ADR 0737).

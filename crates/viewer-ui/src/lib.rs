@@ -18,4 +18,5 @@
 pub mod chrome;
 pub mod clipboard;
 pub mod software;
+pub mod window_size;
 pub mod winit_input;

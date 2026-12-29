@@ -64,6 +64,7 @@ pub(super) fn end_on_close(window: &gtk4::ApplicationWindow, me: &Weak<RefCell<H
             }
             host.state.sounds.end();
             host.state.pictures.end();
+            host.leave_the_size();
         }
         glib::Propagation::Proceed
     });

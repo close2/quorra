@@ -7232,6 +7232,28 @@ fn the_catalog_says_which_panel_a_host_should_open() {
         (PageMode::UseNone, PageLayout::SinglePage)
     );
 
+    // The reader's own arrangement stands where the catalog states none, and gives way to one it
+    // does state (§7.7.2, Table 29).
+    for (bytes, laid_out) in [
+        (with_durations(), PageLayout::TwoColumnRight),
+        (specification_bytes(), PageLayout::OneColumn),
+    ] {
+        let mut kept = Viewer::new(800, 1000, 1.0);
+        kept.handle(Command::LayoutWhereUnstated(PageLayout::TwoColumnRight))
+            .for_each(drop);
+        kept.handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+        let Answer::Opening(opening) = kept.query(Query::Opening) else {
+            panic!("a document is open");
+        };
+        assert_eq!(opening.layout, laid_out);
+    }
+
     // And nothing is answered for a viewer with no document, which is the same answer every
     // other query gives.
     let empty = Viewer::new(800, 1000, 1.0);

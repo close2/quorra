@@ -113,6 +113,9 @@ impl Host {
             self.departures = standing.document();
             self.dispatch(command);
             viewer_host::say!("{}", viewer_host::chosen(chose));
+            if let Some(value) = viewer_host::kept_settings::Value::of_a_choice(chose) {
+                self.keep(value);
+            }
         } else if let Some(chosen) = self.permissions.act_level() {
             match chosen {
                 ActLevel::Submissions(level) => self.submissions = level,
@@ -130,6 +133,7 @@ impl Host {
                 }
             }
             viewer_host::say!("{}", viewer_host::act_chosen(chosen));
+            self.keep(viewer_host::kept_settings::Value::Act(chosen));
         } else {
             return;
         }

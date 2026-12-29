@@ -438,6 +438,14 @@ calibration_document = "doc/PDF20_AN001-BPC.pdf"
 # every run; a band for it is the driver's and the machine's (`doc/checks/machines/`).
 bring_up_anon_mib = none
 
+# The one read of the person's settings before page one (`CLAUDE.md` principle 2's exception, ADR 11240):
+# thousands of instructions this program executes to read a file in which every setting is changed, 650
+# bytes, beyond a start that finds none. The gate read 37.9 on 2026-12-29, and six pairs of the same two
+# children 37.2 to 38.2: one child of the twelve executed a thousand more, which is the test harness
+# around the read, met here in the start without a file. The same thousand in the other child would
+# read 39.2, so the band is 37.2 to 39.2 widened by one per cent, rounded outwards.
+settings_kinstructions = 36.8 .. 39.7
+
 # The disk's *latency*, where `io_ms` below is its throughput, timed beside every cold sample.
 #
 # **A small document's cold open is round trips rather than bytes**, and until round 938 nothing

@@ -378,6 +378,8 @@ struct Host {
     /// The level a print job that would leave out a mark is held at, as `--print-losses=` set it:
     /// the other windows' (ADR 4797).
     print_losses: viewer_host::printing::PrintLosses,
+    /// Where what the person changes is kept (ADR 11240).
+    keeper: viewer_host::kept_settings::Keeper,
 }
 
 /// A worker started, confined, and holding the document with page one interpreted: what the
@@ -509,6 +511,7 @@ impl Host {
             cursor: (0.0, 0.0),
             print: printing::Print::default(),
             print_losses: viewer_host::printing::PrintLosses::default(),
+            keeper: viewer_host::kept_settings::Keeper::default(),
         }
     }
 }
@@ -518,10 +521,9 @@ impl ApplicationHandler<Woken> for Host {
         if self.window.is_some() {
             return;
         }
-        // `quorra`'s own window, for its reason (ADR 3105).
         let attributes = Window::default_attributes()
             .with_title(format!("{} — confined", self.heading))
-            .with_inner_size(winit::dpi::LogicalSize::new(800.0, 1000.0));
+            .with_inner_size(viewer_ui::window_size::first(self.reader.look, event_loop));
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -566,6 +568,12 @@ impl ApplicationHandler<Woken> for Host {
                     .window
                     .as_ref()
                     .map_or(1.0, |window| window.scale_factor() as f32);
+                // Until a page is up, no person had a part in the size.
+                if self.presented.is_none()
+                    && let Some(size) = self.window_size()
+                {
+                    self.keeper.sized(size);
+                }
                 if let Some(Presentation::Device(device)) = self.presentation.as_mut() {
                     device.resize(extent.width, extent.height);
                 }
@@ -762,9 +770,28 @@ impl Host {
         if let Some(said) = self.closing_said() {
             viewer_host::say!("note: {said}");
         }
+        if let Some(said) = self
+            .window_size()
+            .and_then(|size| self.keeper.closes_at(size))
+        {
+            viewer_host::say!("note: {said}");
+        }
         self.drawing.superseded(false);
         self.end_a_busy_worker();
         event_loop.exit();
+    }
+
+    /// The window's inside in points, where that is a size of its own.
+    fn window_size(&self) -> Option<(u32, u32)> {
+        viewer_ui::window_size::of(self.window.as_ref()?)
+    }
+
+    /// What the person changed goes into their file of settings, or the terminal has why it does
+    /// not (ADR 11240).
+    fn keep(&self, value: viewer_host::kept_settings::Value) {
+        if let Some(said) = self.keeper.keep_or_say(value) {
+            viewer_host::say!("note: {said}");
+        }
     }
 
     /// How long the loop may sleep before something is owed a look, or `None` where nothing is:
@@ -831,7 +858,12 @@ impl Host {
 
 fn main() {
     let began = Instant::now();
-    let mut host = Host::launched_with(arguments(), began);
+    let (arguments, mut keeper) = arguments();
+    for owed in keeper.owed() {
+        viewer_host::say!("note: {owed}");
+    }
+    let mut host = Host::launched_with(arguments, began);
+    host.keeper = keeper;
     host.anticipate();
     let event_loop = EventLoop::<Woken>::with_user_event()
         .build()

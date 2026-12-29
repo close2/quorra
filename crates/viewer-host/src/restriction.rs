@@ -770,6 +770,23 @@ impl Restrictions {
         }
     }
 
+    /// The level `act` stands at.
+    #[must_use]
+    pub const fn level_of(self, act: Act) -> ActLevel {
+        match act {
+            Act::Submitting => ActLevel::Submissions(self.submissions),
+            Act::OpeningEmbedded => ActLevel::EmbeddedDocuments(self.embedded),
+            Act::RunningScripts => ActLevel::Scripts(self.scripts),
+            Act::LaunchedDocuments => ActLevel::LaunchedDocuments(self.launched),
+            Act::HandingMedia => ActLevel::MediaFiles(self.media),
+            Act::ImportingData => ActLevel::ImportedData(self.import_data),
+            Act::EnteringFullScreen => ActLevel::FullScreen(self.full_screen),
+            Act::PrintingWithLosses => ActLevel::PrintLosses(self.print_losses),
+            Act::OpeningLinks => ActLevel::Links(self.links),
+            Act::OpeningRemote => ActLevel::RemoteDocuments(self.remote_documents),
+        }
+    }
+
     /// The four levels of one act, and which of them stands.
     #[must_use]
     pub fn act_entries(self, act: Act) -> Vec<ActEntry> {
@@ -785,18 +802,7 @@ impl Restrictions {
             Act::OpeningLinks => crate::Links::ALL.map(ActLevel::Links),
             Act::OpeningRemote => crate::RemoteDocuments::ALL.map(ActLevel::RemoteDocuments),
         };
-        let stands = match act {
-            Act::Submitting => ActLevel::Submissions(self.submissions),
-            Act::OpeningEmbedded => ActLevel::EmbeddedDocuments(self.embedded),
-            Act::RunningScripts => ActLevel::Scripts(self.scripts),
-            Act::LaunchedDocuments => ActLevel::LaunchedDocuments(self.launched),
-            Act::HandingMedia => ActLevel::MediaFiles(self.media),
-            Act::ImportingData => ActLevel::ImportedData(self.import_data),
-            Act::EnteringFullScreen => ActLevel::FullScreen(self.full_screen),
-            Act::PrintingWithLosses => ActLevel::PrintLosses(self.print_losses),
-            Act::OpeningLinks => ActLevel::Links(self.links),
-            Act::OpeningRemote => ActLevel::RemoteDocuments(self.remote_documents),
-        };
+        let stands = self.level_of(act);
         levels
             .into_iter()
             .map(|level| ActEntry {

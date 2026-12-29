@@ -5,9 +5,9 @@
 use viewer_host::native_window::{Extents, FirstSize, NativeWindow, Placement, Sizing};
 use viewer_host::trace::Topic;
 
-use crate::bridge::ffi::{QtChrome, QtWindowExtents};
+use crate::bridge::ffi::{QtChrome, QtFirstSize, QtWindowExtents};
 
-use super::{Host, WINDOW, level};
+use super::{DELIVERED, Host, level};
 
 /// Qt's part of the sizes a window takes: its first is a resize, and it fits itself to Table 147's
 /// `/FitWindow` at the frame [`Host::place_window`] is asked at (ADRs 1429, 2172).
@@ -134,13 +134,31 @@ impl Host {
     /// A method on the host rather than a constant in the C++, because the two hosts asking for
     /// the same window is the thing that makes their launch numbers comparable, and a number
     /// written down twice is a number that stops agreeing.
-    #[expect(
-        clippy::unused_self,
-        reason = "`cxx` carries methods on the opaque type; a free function would need a second \
-                  entry in the bridge for a value that belongs to this host"
-    )]
-    pub(crate) fn window_size(&self) -> Vec<i32> {
-        vec![WINDOW.0, WINDOW.1]
+    ///
+    /// The person's own size where they left one (ADR 11240), and `kept` then, so that the C++ side
+    /// holds it to the screen there is now: it may have been left on a larger one.
+    pub(crate) fn window_size(&self) -> QtFirstSize {
+        let kept = self.state.look.window_size;
+        let (width, height) = kept.unwrap_or(DELIVERED.window_size); // not a repair: none is kept.
+        QtFirstSize {
+            width: width.cast_signed(),
+            height: height.cast_signed(),
+            kept: kept.is_some(),
+        }
+    }
+
+    /// The window's inside took this size, in logical pixels, neither full screen nor maximised.
+    pub(crate) fn window_takes(&mut self, width: i32, height: i32) {
+        if let Some(size) = whole(width, height) {
+            self.state.takes_size(size);
+        }
+    }
+
+    /// The window closes, its inside at this size when neither full screen nor maximised.
+    pub(crate) fn window_closes_at(&mut self, width: i32, height: i32) {
+        if let Some(size) = whole(width, height) {
+            self.state.closes_at(size);
+        }
     }
 
     /// What the page area shows where no page lies: `pdf_render::SURROUND`, as three bytes.
@@ -188,4 +206,9 @@ impl Host {
         what.clone_into(&mut self.message);
         self.update.status = true;
     }
+}
+
+/// A size in Qt's signed pixels, or `None` for one that is no size.
+fn whole(width: i32, height: i32) -> Option<(u32, u32)> {
+    Some((width.try_into().ok()?, height.try_into().ok()?))
 }

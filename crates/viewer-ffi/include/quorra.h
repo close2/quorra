@@ -2682,8 +2682,8 @@ int32_t quorra_settings_restrict(quorra_settings *settings, uint32_t operation, 
  * force, false where it is none of them: --restrictions=, --ignore-restrictions, --links=,
  * --remote-documents=, --embedded-documents=, --launched-documents=, --media-files=,
  * --import-data=, --full-screen=, --submissions=, --separations=, --print-losses=,
- * --accept-unknown-revocation, --accept-phased-out-suites and --real-time-revocation.
- * QUORRA_WRONG_KIND where it names no level its word takes, or wants the word after it, with the
+ * --page-layout=, --accept-unknown-revocation, --accept-phased-out-suites and
+ * --real-time-revocation. QUORRA_WRONG_KIND where it names no level its word takes, or wants the word after it, with the
  * sentence every window prints from quorra_settings_refusal. */
 int32_t quorra_settings_take(quorra_settings *settings, const char *word, bool *taken);
 /* One command-line word and the one after it (`next` null at the line's end): `*used` is how many

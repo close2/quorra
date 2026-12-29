@@ -83,5 +83,5 @@ mod pcm_stream;
 #[path = "../../../tools/conformance/test-support/showing.rs"]
 mod showing;
 
-pub use confined::{ConfinedDevice, ConfinedWindow, Confining};
-pub use host::{Host, HostError, Opening, device_lane};
+pub use confined::{ConfinedDevice, ConfinedWindow, Confining, DELIVERED as CONFINED_AS_DELIVERED};
+pub use host::{DELIVERED, Host, HostError, Opening, device_lane};

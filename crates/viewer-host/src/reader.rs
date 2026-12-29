@@ -82,6 +82,9 @@ pub struct ReaderWords {
     /// twice: the requests a document chooses go through it once a person agreed to each. Not a
     /// command sent at launch — the window's submitter holds it (`doc/questions/A1845`, ADR 4501).
     pub proxy: Option<crate::submit::reach::Proxy>,
+    /// The window's size, the form of its tools and the arrangement of a document that states none,
+    /// where the person said, in words or in their file of settings (ADR 11240).
+    pub look: crate::kept_settings::Look,
 }
 
 /// The word a person types to be named on the annotations they add — ISO 32000-2 §12.5.6.2,
@@ -158,13 +161,14 @@ impl Trusting {
     }
 }
 
-/// The seven commands the words became, and every file a person named that did not take.
+/// The eight commands the words became, and every file a person named that did not take.
 #[derive(Debug)]
 pub struct ReaderSupply {
     /// `Command::Trust`, `Command::References`, `Command::Audience`, `Command::Scripts`,
-    /// `Command::Recipient`, `Command::Author` and `Command::MemoBudget`, in that order, each sent
-    /// before the window's first `Command::Open`.
-    pub commands: [Command; 7],
+    /// `Command::Recipient`, `Command::Author`, `Command::MemoBudget` and
+    /// `Command::LayoutWhereUnstated`, in that order, each sent before the window's first
+    /// `Command::Open`.
+    pub commands: [Command; 8],
     /// One sentence per file in a named directory that is not an anchor or not a target document.
     ///
     /// Said rather than dropped: a person who named six files and got four would otherwise read
@@ -180,7 +184,9 @@ impl ReaderWords {
          [--scripts off|ask|warn|on] [--archive <target>:<profile>] \
          [--archive-profiles <dir>] [--recipient-certificate <file>] \
          [--recipient-key <file>] [--accept-phased-out-suites] [--real-time-revocation] \
-         [--annotation-author <name>] [--document-memo <MiB>] [--proxy <http://host:port>]";
+         [--annotation-author <name>] [--document-memo <MiB>] [--proxy <http://host:port>] \
+         [--window-size=<width>x<height>] [--tools=ribbon|row] [--page-layout=<layout>] \
+         [--as-delivered] [--settings]";
 
     /// Takes `word` if it is one of the eighteen, reading the value after it from `rest`.
     ///
@@ -340,6 +346,8 @@ impl ReaderWords {
                     self.document_memo
                         .unwrap_or(pdf_model::content::MEMO_BUDGET),
                 ),
+                // not a repair: nothing said is Table 29's own default (ADR 11241).
+                Command::LayoutWhereUnstated(self.look.layout.unwrap_or_default()),
             ],
             refused,
         }
@@ -461,7 +469,7 @@ mod tests {
         );
     }
 
-    /// Nothing typed is nothing supplied, and the three commands say so in their own defaults.
+    /// Nothing typed is nothing supplied, and the eight commands say so in their own defaults.
     #[test]
     fn no_word_is_no_anchor_no_target_and_nobody_reading() {
         let (words, left) = read(&["doc.pdf"]).expect("a document alone");
@@ -478,14 +486,17 @@ mod tests {
                 viewer_core::Command::Recipient(None),
                 viewer_core::Command::Author(None),
                 viewer_core::Command::MemoBudget(pdf_model::content::MEMO_BUDGET),
+                viewer_core::Command::LayoutWhereUnstated(
+                    pdf_model::viewer_preferences::PageLayout::SinglePage,
+                ),
             ] => {
                 assert!(trust.anchors.is_empty(), "no anchor");
                 assert!(files.files.is_empty(), "no target document");
                 assert!(audience.is_empty(), "nobody reading");
             }
             other => panic!(
-                "Trust, References, Audience, Scripts off, no Recipient, no Author, the default memo \
-                 in that order: {other:?}"
+                "Trust, References, Audience, Scripts off, no Recipient, no Author, the default memo, \
+                 Table 29's arrangement in that order: {other:?}"
             ),
         }
     }
@@ -617,7 +628,7 @@ mod tests {
             Some("127.0.0.1:8080")
         );
         assert_eq!(left, ["doc.pdf"]);
-        assert_eq!(words.commands().commands.len(), 7);
+        assert_eq!(words.commands().commands.len(), 8);
         assert!(read(&["doc.pdf"]).expect("a document").0.proxy.is_none());
         let complaint = read(&["--proxy", "socks4://127.0.0.1:1080"]).expect_err("not http");
         assert!(

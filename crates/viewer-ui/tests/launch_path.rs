@@ -33,6 +33,7 @@
 //! | **what page one holds live** | the same count in a [`HEAP_PROGRAM`] process that brings its device up, starts counting, then opens, interprets and draws page one as the high-water row's child does and joins its preparation; the median of five ([`Row::peak_heap_mib`], ADR 4533) | the device's bring-up; the driver's and the Vulkan loader's allocations, which are the C library's, and memory the device maps — the high-water row still holds those |
 //! | **bytes read** | `rchar` from `/proc/self/io` across the open, which is what principle 2's "reads the trailer and the objects page one needs — not the whole file" is a claim about | the binary's own loading, which is `mmap` rather than `read` |
 //! | **instructions an open executes** | every thread of a process that opens the document and stops, counted under callgrind in this program's own object — what principle 2's "cold open" asks about, with no clock in it (see [`open_kinstructions`]) | the disk, and how fast this machine happens to be executing today; the dynamic loader's relocation of the binary, which the link editor decides, and the C library's instructions, which the system's C library decides — both printed beside it (ADR 2666) |
+//! | **instructions the read of settings executes** | the person's one file of settings read, every setting in it changed, and the words a command line is read onto made of it, counted the same way as the difference from a start that finds no file (see [`counted_settings`], ADR 11240) | the search for the file's place, which is two environment variables; the disk |
 //! | **instructions a first frame executes** | every thread of a process that runs the program's sequence to page one's render request — the open, page one interpreted (`Viewer::anticipate`), and the first `Resize` at `quorra`'s default window, which arranges, raises Table 197's `/PV` and asks for the render — counted the same way (see [`phase_count_first_frame`], ADR 2944) | the device's encoding and draw of the request, and the window's own handling of the open's events; what the open alone executes is the row above |
 //! | **instructions the script stage's first run executes** | the open sequence's first run, made in `pdf-script-worker`'s example [`FIRST_RUN_PROGRAM`] rather than in the worker: the realm constructed under the worker's budget, its wall ceiling lifted so that the load decides nothing (ADR 4729), with the bridge installed, and the document's first script run, collected by callgrind inside that one function, in the example's own object (ADR 3934) | the worker's process, its confinement and its frames, which valgrind cannot run confined and which the clocks keep; the open before the run |
 //!
@@ -1734,6 +1735,60 @@ fn phase_count_open() {
     measured(&[("pages", pages.to_string())]);
 }
 
+/// **Phase `count-settings`**: the one read of settings on the launch path, for counting (ADR
+/// 11240): the file at the path the parent names read, each line made a level or a look, and the
+/// words a command line is read onto made of them.
+///
+/// Prints how many bytes the file has, so that a start that read nothing cannot pass for one that
+/// read every setting (trap 16).
+fn phase_count_settings() {
+    let path = document_of_the_child();
+    let start =
+        viewer_host::kept_settings::AtLaunch::of(path.clone(), viewer_ui::window_size::DELIVERED);
+    let words = start.words();
+    assert_eq!(
+        words.reader().look.window_size.is_some(),
+        path.exists(),
+        "the settings read are the file's"
+    );
+    let bytes = std::fs::metadata(&path).map_or(0, |file| file.len());
+    measured(&[("pages", bytes.to_string())]);
+}
+
+/// How many thousand instructions a start with every setting changed executes beyond one that finds
+/// no file, and how many bytes that file has.
+///
+/// The difference of two children, because the rest of the process — the harness of this binary —
+/// is no part of the read, and is more than the read is.
+fn counted_settings(into: &Path) -> Result<(f64, f64), String> {
+    use std::fmt::Write as _;
+
+    use viewer_host::kept_settings::Name;
+    let directory = into.join(format!("settings-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).map_err(|error| format!("no directory: {error}"))?;
+    let (full, absent) = (directory.join("settings.txt"), directory.join("none.txt"));
+    let mut text = String::new();
+    for name in Name::all() {
+        let value = match name {
+            Name::WindowSize => "1234x987",
+            Name::Tools => "ribbon",
+            Name::PageLayout => "two-pages-cover-alone-continuous",
+            Name::Restriction(_) | Name::Act(_) => "warn",
+        };
+        let _ = writeln!(text, "{name} = {value}"); // Writing into a string does not fail.
+    }
+    let counted = std::fs::write(&full, text)
+        .map_err(|error| format!("no file of settings: {error}"))
+        .and_then(|()| counted_kinstructions("count-settings", &full, into))
+        .and_then(|(with, _, said)| {
+            let (without, _, _) = counted_kinstructions("count-settings", &absent, into)?;
+            Ok((with - without, said.get("pages").copied().unwrap_or(0.0)))
+        });
+    // What is left behind is a directory under the build's own.
+    drop(std::fs::remove_dir_all(&directory));
+    counted
+}
+
 /// **Phase `count-first-frame`**: the program's sequence from the open to page one's render
 /// request, with nothing beside it, for counting (ADR 2944).
 ///
@@ -1933,6 +1988,7 @@ fn launch_probe() {
         "open" => phase_open(false),
         "warm-open" => phase_open(true),
         "count-open" => phase_count_open(),
+        "count-settings" => phase_count_settings(),
         FIRST_FRAME => phase_count_first_frame(),
         "bring-up" => phase_bring_up(),
         "first-page" => phase_first_page(false),
@@ -2170,6 +2226,8 @@ struct Check {
     /// much as anything: 5.4 of the 8.9 MiB it reads on the server VM are the loader's relocation
     /// of `libLLVM.so`, and a Mesa upgrade moved it by a fifth on the notebook with the tree still.
     bring_up_anon_mib: Option<Band>,
+    /// The band on what reading a full file of settings executes ([`counted_settings`]).
+    settings_kinstructions: Option<Band>,
     /// The band on a cold bring-up whose driver finds its on-disk shader cache empty
     /// ([`COLD_SHADERS`], ADR 6237).
     cold_shaders_bring_up_ms: Option<Band>,
@@ -2408,6 +2466,7 @@ fn parse(text: &str) -> Result<Check, String> {
             "calibration_first_ms" => check.calibration_first_ms = band(value, at)?.band(),
             "bring_up_ms" => check.bring_up_ms = band(value, at)?.band(),
             "bring_up_anon_mib" => check.bring_up_anon_mib = band(value, at)?.band(),
+            "settings_kinstructions" => check.settings_kinstructions = band(value, at)?.band(),
             "cold_shaders_bring_up_ms" => check.cold_shaders_bring_up_ms = band(value, at)?.band(),
             "cold_shaders_first_page_ms" => {
                 check.cold_shaders_first_page_ms = band(value, at)?.band();
@@ -4257,6 +4316,34 @@ fn the_launch_path_stays_inside_its_bands() {
             );
         }
         Err(complaint) => complaints.push(format!("cold bring-up: {complaint}")),
+    }
+
+    // The settings a person changed are read on the launch path (`CLAUDE.md` principle 2's one
+    // exception), and this is what the longest file of them costs.
+    if let (true, Some(directory)) = (callgrind::is_here(), cache_directory()) {
+        match counted_settings(&directory) {
+            Ok((value, bytes)) => {
+                println!(
+                    "launch-path: every setting changed, a file of {bytes:.0} bytes: reading it \
+                     executes {value:.1} thousand instructions in this program"
+                );
+                band_it(
+                    &mut judged,
+                    "the read of a full file of settings".to_owned(),
+                    "settings_kinstructions",
+                    value,
+                    check
+                        .settings_kinstructions
+                        .map_or(Pin::Nothing, Pin::Within),
+                    true,
+                    Sample {
+                        fields: &Vec::new(),
+                        waited: None,
+                    },
+                );
+            }
+            Err(complaint) => complaints.push(format!("the read of settings: {complaint}")),
+        }
     }
 
     // The same bring-up, and the five-page document's first page, with every driver's on-disk

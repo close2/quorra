@@ -299,6 +299,10 @@ impl Viewer {
         open.view.set_separation_simulation(self.separations);
         // §14.11.2.2's guidelines, on the same rule (ADR 2440).
         open.view.set_guidelines(self.guidelines);
+        // Table 29's arrangement where the document states none (ADR 11241).
+        if open.stated_layout.is_none() {
+            open.layout = self.layout_where_unstated;
+        }
         // The substitute for a null `/Font` entry, on the same rule (ADR 2612).
         open.view
             .set_null_font_substitute(self.null_font_substitute);

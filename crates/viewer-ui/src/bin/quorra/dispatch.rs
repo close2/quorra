@@ -2662,6 +2662,7 @@ impl App {
                 self.dispatch(command);
             }
             viewer_host::tell!("note: {}", viewer_host::act_chosen(level));
+            self.keep_setting(viewer_host::kept_settings::Value::Act(level));
             let rows = self.restrictions.rows();
             self.menu.refill(rows);
             self.redraw();
@@ -2673,6 +2674,9 @@ impl App {
         let command = self.restrictions.chose(chose);
         self.dispatch(command);
         viewer_host::tell!("note: {}", viewer_host::chosen(chose));
+        if let Some(value) = viewer_host::kept_settings::Value::of_a_choice(chose) {
+            self.keep_setting(value);
+        }
         let rows = self.restrictions.rows();
         self.menu.refill(rows);
         self.redraw();

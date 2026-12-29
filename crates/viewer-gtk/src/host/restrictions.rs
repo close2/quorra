@@ -34,6 +34,7 @@ impl Host {
             self.dispatch(command);
         }
         self.say(&viewer_host::act_chosen(level));
+        self.keep(viewer_host::kept_settings::Value::Act(level));
     }
 }
 

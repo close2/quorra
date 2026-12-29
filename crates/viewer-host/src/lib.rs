@@ -179,6 +179,7 @@ pub mod gesture;
 mod in_hand;
 pub mod in_order;
 pub mod kept_edits;
+pub mod kept_settings;
 pub mod keys;
 pub mod loading;
 pub mod machine_faces;

@@ -17,6 +17,7 @@
 
 #![expect(
     clippy::expect_used,
+    clippy::panic,
     clippy::print_stdout,
     clippy::arithmetic_side_effects,
     reason = "test code: a run that cannot read its corpus must fail loudly, its census counts \
@@ -36,6 +37,18 @@ use pdf_transform::{Budget, Listed, MemorySinks, Plan, Policy, Secret, Source, a
     reason = "the references' spelling of a password is the oracle's; this walk hands the document to nothing but this tree"
 )]
 mod corpus_passwords;
+
+/// Fails the gate if this build cannot reach the sandboxed image decoder (trap 10): both sides of
+/// this walk's comparison are drawn by the same build, so without it they would agree on pages with
+/// the images missing.
+fn require_the_sandbox() {
+    if let Err(error) = pdf_model::image::sandboxed_decoder() {
+        panic!(
+            "the sandboxed image decoder is not available, so both sides of every comparison \
+             would be drawn without CCITT, JBIG2 or JPEG 2000 images: {error}"
+        );
+    }
+}
 
 /// The corpus files, or `None` when the submodule is not checked out.
 fn corpus() -> Option<Vec<PathBuf>> {
@@ -187,6 +200,7 @@ fn name_of(path: &Path) -> String {
 #[test]
 #[ignore = "a walk over the corpus"]
 fn the_corpus_s_damaged_files() {
+    require_the_sandbox();
     let Some(files) = corpus() else {
         println!("repair: the corpus is not checked out");
         return;
@@ -261,6 +275,7 @@ fn find(bytes: &[u8], what: &[u8], from: usize) -> Option<usize> {
 #[test]
 #[ignore = "a walk over the corpus"]
 fn whole_files_damaged_here() {
+    require_the_sandbox();
     let Some(files) = corpus() else {
         println!("repair: the corpus is not checked out");
         return;

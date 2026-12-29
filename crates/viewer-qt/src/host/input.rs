@@ -385,6 +385,7 @@ impl Host {
         // A new arrangement is a new set of pages on the screen, and therefore a new set of things
         // they could not draw.
         self.restate();
+        self.keep(viewer_host::kept_settings::Value::PageLayout(layout));
     }
 
     /// The wheel turned away from the person, in logical pixels where `pixels` says so and in

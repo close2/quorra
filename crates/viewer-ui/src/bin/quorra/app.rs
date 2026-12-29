@@ -543,6 +543,10 @@ pub(crate) struct App {
     /// The *document's* value until somebody presses the key, because §7.7.2 states the layout a
     /// document opens in and says nothing about what a reader chooses afterwards.
     pub(crate) layout: pdf_model::viewer_preferences::PageLayout,
+    /// How the person had the window look, in words or in their file of settings (ADR 11240).
+    pub(crate) look: viewer_host::kept_settings::Look,
+    /// Where what the person changes is kept.
+    pub(crate) keeper: viewer_host::kept_settings::Keeper,
     /// A transition named but not yet begun, waiting for the arriving page's own display list.
     ///
     /// See [`App::arm_transition`]: the core settles after the page turn, so the render request
@@ -1070,6 +1074,10 @@ pub(crate) struct Launching {
     pub(crate) instancing: Option<std::thread::JoinHandle<raster_gpu::LaunchInstance>>,
     /// The launch's clock.
     pub(crate) launch: Launch,
+    /// [`App::look`]'s value.
+    pub(crate) look: viewer_host::kept_settings::Look,
+    /// [`App::keeper`]'s value.
+    pub(crate) keeper: viewer_host::kept_settings::Keeper,
 }
 
 impl App {
@@ -1100,8 +1108,12 @@ impl App {
             ahead,
             instancing,
             launch,
+            look,
+            keeper,
         } = launching;
         Self {
+            look,
+            keeper,
             // No viewport until the window exists. The core renders nothing into one with no
             // extent, which is exactly right: there is nothing to render into yet.
             viewer: viewer_host::loading::viewer((0, 0)),
@@ -2226,7 +2238,6 @@ impl App {
     /// `in_front` false takes the layout, which is the tab's own, and leaves the rest to
     /// `catalog_due` (ADR 1303).
     pub(crate) fn obey_page_mode(&mut self, in_front: bool) {
-        use pdf_model::viewer_preferences::PageLayout;
         let Answer::Opening(opening) = self.viewer.query(Query::Opening) else {
             return;
         };
@@ -2272,7 +2283,8 @@ impl App {
         {
             self.open_on_the_asked_panel(opening.mode);
         }
-        if opening.layout != PageLayout::SinglePage {
+        // The person's own arrangement is not one a document asked for.
+        if opening.layout != self.look.layout.unwrap_or_default() {
             viewer_host::tell!(
                 "note: this document asks for the page layout {} — press l for the next one",
                 viewer_host::layout_name(opening.layout)
@@ -2323,6 +2335,15 @@ impl App {
         self.layout = layout;
         viewer_host::tell!("{}", viewer_host::layout_note(layout));
         self.dispatch(Command::Layout(self.layout));
+        self.keep_setting(viewer_host::kept_settings::Value::PageLayout(layout));
+    }
+
+    /// What the person changed goes into their file of settings, or the terminal has why it does
+    /// not (ADR 11240).
+    pub(crate) fn keep_setting(&self, value: viewer_host::kept_settings::Value) {
+        if let Some(said) = self.keeper.keep_or_say(value) {
+            viewer_host::tell!("note: {said}");
+        }
     }
 }
 

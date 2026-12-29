@@ -1,6 +1,6 @@
 # 10988 — Settings are kept, and a company can fix some
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`. Points 1 and 5 are built by [11240](11240-what-a-person-chose-is-kept-in-one-small-file.md).
 
 ## Context
 

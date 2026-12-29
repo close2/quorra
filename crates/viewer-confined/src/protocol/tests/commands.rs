@@ -578,6 +578,8 @@ fn every_carried_command_round_trips() {
         // §14.11.2.2's guidelines, in both answers, for the bit's reason above (ADR 2440).
         Command::Guidelines(true),
         Command::Guidelines(false),
+        // The reader's arrangement for a document that states none (ADR 11241).
+        Command::LayoutWhereUnstated(pdf_model::viewer_preferences::PageLayout::TwoColumnRight),
         // The substitute for a null `/Font` entry, in both answers, for the bit's reason (ADR 2612).
         Command::NullFontSubstitute(true),
         Command::NullFontSubstitute(false),

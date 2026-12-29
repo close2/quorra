@@ -41,6 +41,24 @@ pub(crate) use magnification::raster_extent;
 /// opinion should follow the window, and one with an opinion should be obeyed.
 const INITIAL_ZOOM: Zoom = Zoom::FitPage;
 
+/// The arrangement the catalog states, or `None` where Table 29's default is what holds.
+///
+/// `pdf_model::viewer_preferences::Opening` answers `SinglePage` alike for a document that names it
+/// and for one that states nothing, so that one answer is asked again by name.
+fn stated_layout(document: &Document) -> Option<pdf_model::viewer_preferences::PageLayout> {
+    use pdf_model::viewer_preferences::{Opening, PageLayout};
+    let layout = Opening::read(document).layout;
+    let named = || {
+        document.catalog().is_ok_and(|catalog| {
+            document
+                .get_key(&catalog, "PageLayout")
+                .as_name()
+                .is_some_and(|name| name.as_bytes() == b"SinglePage")
+        })
+    };
+    (layout != PageLayout::SinglePage || named()).then_some(layout)
+}
+
 /// How far one [`Zoom::In`] or [`Zoom::Out`] step moves.
 ///
 /// A quarter larger each press, which is the step every viewer this project's owner uses has
@@ -174,6 +192,10 @@ pub(crate) struct Open {
     /// changed afterwards by [`crate::Command::Layout`], because a reader who cannot leave the
     /// arrangement a file asked for is a reader a file has taken over.
     pub(crate) layout: pdf_model::viewer_preferences::PageLayout,
+    /// The arrangement the catalog states, where it states one Table 29 names. Where it does not,
+    /// the reader's own stands in the default's place ([`crate::Command::LayoutWhereUnstated`],
+    /// ADR 11241).
+    pub(crate) stated_layout: Option<pdf_model::viewer_preferences::PageLayout>,
     /// How large the page is drawn.
     pub(crate) zoom: Zoom,
     /// Whether RFC 0008 section 6.5's open sequence has run, which [`crate::Command::Presented`]
@@ -1654,16 +1676,15 @@ impl Open {
         // by its §12.4.2 label — the caption beside it needs it — and by one descent of the
         // number tree, so a file stating a range a page is not read whole for it (ADR 9351).
         let opening_label = (page_index, PageLabels::label_of_one(&document, page_index));
-        let view = ViewState::of(&document);
         // Table 29: the layout "shall be used when the document is opened". One name off the
         // catalog dictionary, which is already resolved — no page is read for it and no tree is
         // walked, so it costs nothing on the launch path.
-        let layout = pdf_model::viewer_preferences::Opening::read(&document).layout;
+        let stated_layout = stated_layout(&document);
         Self {
             opened: Arc::clone(&document),
+            view: ViewState::of(&document),
             document,
             stood: None,
-            view,
             labels: OnceLock::new(),
             opening_label,
             outline: OnceLock::new(),
@@ -1672,7 +1693,8 @@ impl Open {
             articles: OnceLock::new(),
             page_count,
             page_index,
-            layout,
+            layout: stated_layout.unwrap_or_default(), // not a repair: Table 29's own default.
+            stated_layout,
             zoom: INITIAL_ZOOM,
             presented: false,
             report: Report::Owed,

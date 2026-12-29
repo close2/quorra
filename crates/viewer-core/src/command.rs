@@ -721,6 +721,17 @@ pub enum Command {
     /// *document's* entry and which a person may reasonably want differently for two documents
     /// open side by side.
     Layout(pdf_model::viewer_preferences::PageLayout),
+    /// The arrangement of a document whose catalog states no `/PageLayout` this program can read,
+    /// where the reader prefers another than the table's default.
+    ///
+    /// Table 29 gives the entry a default, `SinglePage`, for a document that says nothing. The
+    /// reader's own arrangement stands in the place of that default and never in the place of an
+    /// arrangement a document asks for, `SinglePage` by name included.
+    ///
+    /// Applies to every document opened after it, which is [`Self::Separations`]' rule without its
+    /// other half: a document that is open has its arrangement already, and [`Self::Layout`]
+    /// changes that one. `SinglePage` for a host that never sends it. ADR 11241.
+    LayoutWhereUnstated(pdf_model::viewer_preferences::PageLayout),
     /// Who draws §12.7's form widgets: this crate, or the host that placed real controls.
     ///
     /// **The second host-supplied policy value, and a different kind from [`Self::Restrict`].**

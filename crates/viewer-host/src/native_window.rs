@@ -541,9 +541,34 @@ pub struct WindowState {
     pub preferences: crate::Preferences,
     /// The form of the tools, the task chosen and the tool last seen in the hand ([`crate::tools`]).
     pub tools: crate::tools::Tools,
+    /// How the person had the window look before its document was known, in words or in their file
+    /// of settings: the first size a toolkit asks for, and the arrangement of a document that
+    /// states none (ADR 11240).
+    pub look: crate::kept_settings::Look,
+    /// Where what the person changes is kept, or nowhere ([`crate::kept_settings::Keeper`]).
+    pub keeper: crate::kept_settings::Keeper,
 }
 
 impl WindowState {
+    /// The window's inside is `size` now, in points, neither full screen nor maximised.
+    ///
+    /// Until the first frame is up, and while Table 147's `/FitWindow` is answered, no person has
+    /// had a part in it, so a later size is told from this one ([`Self::closes_at`]).
+    pub fn takes_size(&mut self, size: (u32, u32)) {
+        if !self.presented || self.presenting.owes_placing() {
+            self.keeper.sized(size);
+        }
+    }
+
+    /// The window closes with its inside at `size`, in points, as it is when neither full screen
+    /// nor maximised: kept where the person made it so. Why it was not is said on the terminal,
+    /// since the window is going.
+    pub fn closes_at(&self, size: (u32, u32)) {
+        if let Some(said) = self.keeper.closes_at(size) {
+            crate::say!("note: {said}");
+        }
+    }
+
     /// What the title bar says after the page's caption: ADR 1831's sentence, where a page was
     /// drawn on the processor rather than the device or the window has no device lane at all
     /// ([`NO_DEVICE_TITLE`]), the pages whose marks a draw left to the
@@ -764,6 +789,8 @@ impl WindowState {
             recent_commands: crate::command_search::Recent::default(),
             preferences: crate::Preferences::default(),
             tools: crate::tools::Tools::default(),
+            look: crate::kept_settings::Look::default(),
+            keeper: crate::kept_settings::Keeper::default(),
         }
     }
 
@@ -805,6 +832,19 @@ impl WindowState {
     pub fn preferring(self, preferences: crate::Preferences) -> Self {
         Self {
             preferences,
+            ..self
+        }
+    }
+
+    /// The same state, looking as the person had it look (ADR 11240). A form of the tools that
+    /// nobody stated stays the one the window has.
+    #[must_use]
+    pub fn with_look(self, look: crate::kept_settings::Look) -> Self {
+        let mut tools = self.tools;
+        tools.form = look.tools.unwrap_or(tools.form); // not a repair: nothing was said.
+        Self {
+            tools,
+            look,
             ..self
         }
     }
@@ -1407,6 +1447,12 @@ pub trait NativeWindow {
     /// (`placing`, ADR 2308).
     fn place_the_window(&mut self, scale: f32, extents: Extents) -> Option<Placement> {
         let placement = placing::place(self, scale, extents);
+        // The size a document asks for is not one the person gave the window (ADR 11240).
+        if let Some(Placement::Resize { width, height }) = placement
+            && let (Ok(width), Ok(height)) = (width.try_into(), height.try_into())
+        {
+            self.state_mut().keeper.sized((width, height));
+        }
         // Said on the launch topic, because the act is the toolkit's and comes later: a drive
         // reading the window's position reads it against this line (ADR 2345).
         self.state().trace.say(
@@ -2447,7 +2493,8 @@ pub trait NativeWindow {
             return;
         };
         self.state_mut().showing.layout = opening.layout;
-        if opening.layout != pdf_model::viewer_preferences::PageLayout::SinglePage {
+        // The person's own arrangement is not one a document asked for.
+        if opening.layout != self.state().look.layout.unwrap_or_default() {
             self.say(&format!(
                 "this document asks for the page layout {}",
                 crate::layout_name(opening.layout)
@@ -2643,7 +2690,12 @@ pub trait NativeWindow {
     /// **After the document's own sentences**, so that a window with one status line ends its open
     /// on the refusal rather than on a sentence about the page layout: a reader who started the
     /// window from a desktop launcher has no terminal to read it on (review 2392-Q09, trap 5).
+    ///
+    /// And what the person's file of settings held that was not understood, for the same reader.
     fn say_what_the_opening_refused(&mut self) {
+        for owed in self.state_mut().keeper.owed() {
+            self.say(&owed);
+        }
         let Some(refused) = self.state_mut().refused.take() else {
             return;
         };
@@ -4061,6 +4113,17 @@ pub trait NativeWindow {
         let command = self.state_mut().restrictions.chose(chose);
         self.dispatch(command);
         self.say(&crate::restriction::chosen(chose));
+        if let Some(value) = crate::kept_settings::Value::of_a_choice(chose) {
+            self.keep(value);
+        }
+    }
+
+    /// What the person changed goes into their file of settings, or the window says why it does
+    /// not (ADR 11240).
+    fn keep(&mut self, value: crate::kept_settings::Value) {
+        if let Some(said) = self.state().keeper.keep_or_say(value) {
+            self.say(&said);
+        }
     }
 
     /// `Event::Archiving`, the grant: the conversion starts in `quorra-transform-worker`, looked

@@ -14,6 +14,7 @@
 use std::time::Instant;
 
 use pdf_model::view::WidgetAppearances;
+use viewer_host::kept_settings::at_launch;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::{IGNORE_RESTRICTIONS, Topic, Trace, parse_topics};
 use viewer_qt::Host;
@@ -54,13 +55,16 @@ struct Arguments {
     processor: bool,
 }
 
-/// Reads the command line, or says what is wrong with it.
-fn arguments(words: impl Iterator<Item = String>) -> Result<Arguments, String> {
+/// Reads the command line onto what the person's file of settings says, or says what is wrong
+/// with it.
+fn arguments(
+    mut said: viewer_host::policy::Words,
+    words: impl Iterator<Item = String>,
+) -> Result<Arguments, String> {
     let mut documents: Vec<viewer_host::Named> = Vec::new();
     let mut topics = 0;
     let mut widget_appearances = WidgetAppearances::Delegated;
     let mut quit_after = 0;
-    let mut said = viewer_host::policy::Words::default();
     let mut proxy_pages = viewer_host::stand_in::RETAINED_PAGES;
     let mut processor = false;
     let mut words = words.into_iter();
@@ -129,7 +133,23 @@ fn arguments(words: impl Iterator<Item = String>) -> Result<Arguments, String> {
 
 fn main() -> std::process::ExitCode {
     let began = Instant::now();
-    let arguments = match arguments(std::env::args().skip(1)) {
+    // What the person changed, read once and before the words that are nearer than it (ADR 11240).
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let start = at_launch(&typed, viewer_qt::DELIVERED);
+    match start.list(&typed) {
+        Ok(None) => {}
+        Ok(Some(list)) => {
+            for line in list.lines() {
+                viewer_host::tell!("{line}");
+            }
+            return std::process::ExitCode::SUCCESS;
+        }
+        Err(refused) => {
+            viewer_host::say!("{refused}");
+            return std::process::ExitCode::FAILURE;
+        }
+    }
+    let arguments = match arguments(start.words(), std::env::args().skip(1)) {
         Ok(arguments) => arguments,
         Err(complaint) => {
             viewer_host::say!("{complaint}");
@@ -160,6 +180,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    host.state_mut().keeper = start.keeper();
     host.retain_pages(arguments.proxy_pages);
     if let Some(lane) = lane {
         host.draw_on_the_device(lane);
@@ -179,7 +200,10 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::arguments;
+    /// The command line on its own, over no file of settings.
+    fn arguments(words: impl Iterator<Item = String>) -> Result<super::Arguments, String> {
+        super::arguments(viewer_host::policy::Words::default(), words)
+    }
 
     #[test]
     fn a_fragment_is_split_off_the_path_undecoded() {

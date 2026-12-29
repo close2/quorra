@@ -570,7 +570,12 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         },
         Does::Tools(form) => {
             crate::ribbon::change_form(&mut window.tools, form);
-            Decided::Nothing.into()
+            Chosen {
+                said: window
+                    .keeper
+                    .keep_or_say(crate::kept_settings::Value::Tools(form)),
+                ..Decided::Nothing.into()
+            }
         }
         Does::FoldTools => {
             crate::ribbon::fold(&mut window.tools);

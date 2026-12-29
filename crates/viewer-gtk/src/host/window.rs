@@ -405,11 +405,12 @@ pub(super) fn build_window(
     path: &Path,
     me: &Weak<RefCell<Host>>,
     chrome_state: &Rc<RefCell<Chrome>>,
+    size: Option<(u32, u32)>,
 ) -> Ui {
     let window = gtk4::ApplicationWindow::new(app);
-    // The whole window: an 800 × 1000 page viewport, `quorra`'s, with the side panel beside it
-    // and the strip and status line above and below (ADR 3105).
-    window.set_default_size(1000, 1100);
+    // The person's own size where they left one (ADR 11240), which GTK itself holds to the screen.
+    let (width, height) = size.unwrap_or(super::DELIVERED.window_size); // not a repair: none kept.
+    window.set_default_size(width.cast_signed(), height.cast_signed());
     window.set_title(Some(&named(path)));
     super::sounds::end_on_close(&window, me);
     super::pressed_at::watch(&window);

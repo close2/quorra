@@ -90,11 +90,13 @@ use printing::{PrintJob, PrintedPage};
 /// (ADR 1553): a sentence about this window, since the document's answer is not in yet.
 const READING_THE_OUTLINE: &str = "Reading the outline.";
 
-/// The window this host asks Qt for, in logical pixels.
-///
-/// The same 1000×1100 `viewer-gtk` asks for, for the same reason: two hosts whose windows are the
-/// same size produce launch numbers that can be read side by side.
-const WINDOW: (i32, i32) = (1000, 1100);
+/// The window as delivered: its size in logical pixels, the one `viewer-gtk` has
+/// too, so that the launch numbers of the two can be read side by side, and the form of its tools.
+pub const DELIVERED: viewer_host::kept_settings::Delivered =
+    viewer_host::kept_settings::Delivered {
+        window_size: (1000, 1100),
+        tools: Some(viewer_host::tools::Form::Small),
+    };
 
 /// Why the host could not start.
 #[derive(Debug, thiserror::Error)]

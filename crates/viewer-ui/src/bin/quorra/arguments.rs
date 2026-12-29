@@ -159,6 +159,26 @@ pub(crate) struct Arguments {
     /// beside off, because the presenter's bilinear tap at half scale is an *exact* 2×2
     /// box average and anything higher would be a filter this host does not have.
     pub(crate) supersample: u32,
+    /// Where what the person changes is kept (ADR 11240).
+    pub(crate) keeper: viewer_host::kept_settings::Keeper,
+}
+
+/// What the person changed, from their file of settings, read once and before the words that are
+/// nearer than it (ADR 11240). Leaves with the list where `--settings` asked for it, and with
+/// status 2 where a word of it sets nothing.
+pub(crate) fn kept(typed: &[std::ffi::OsString]) -> viewer_host::kept_settings::AtLaunch {
+    let start = viewer_host::kept_settings::at_launch(typed, viewer_ui::window_size::DELIVERED);
+    match start.list(typed) {
+        Ok(None) => start,
+        Ok(Some(list)) => {
+            print!("{list}");
+            std::process::exit(0);
+        }
+        Err(refused) => {
+            viewer_host::say!("{refused}");
+            std::process::exit(2);
+        }
+    }
 }
 
 /// Reads the command line, applies the two settings that must be applied before anything opens a
@@ -178,11 +198,13 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
     let mut backend = DEFAULT_BACKEND;
     let mut backend_asked_for = false;
     let mut opens_at = None;
-    let mut said = viewer_host::policy::Words::default();
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let start = kept(&typed);
+    let mut said = start.words();
     let mut proxy_pages = crate::stale::PROXY_PAGES;
     let mut supersample = 2_u32;
     let mut coverage = CoverageChoice::Auto;
-    let mut arguments = std::env::args_os().skip(1);
+    let mut arguments = typed.into_iter();
     while let Some(argument) = arguments.next() {
         if argument == "--licences" || argument == "--licenses" {
             print_licences();
@@ -303,6 +325,7 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
         proxy_pages,
         coverage,
         supersample,
+        keeper: start.keeper(),
     }
 }
 
@@ -534,6 +557,23 @@ fn policy_usage() {
     eprintln!("                on asks for the colours a press making separations would produce.");
 }
 
+/// The words of the person's file of settings, and of what it holds beside the levels above.
+fn kept_usage() {
+    use viewer_host::kept_settings::{AS_DELIVERED, PAGE_LAYOUT, SETTINGS, WINDOW_SIZE};
+    viewer_host::say!("  {WINDOW_SIZE}W");
+    eprintln!("                the window's first size, as 1000x800. A size you give the window");
+    eprintln!("                yourself is kept for the next one.");
+    viewer_host::say!("  {PAGE_LAYOUT}L");
+    eprintln!("                how the pages of a document that asks for no arrangement lie:");
+    eprintln!("                single-page, continuous, two-pages, two-pages-continuous,");
+    eprintln!("                two-pages-cover-alone or two-pages-cover-alone-continuous. The one");
+    eprintln!("                you change to with l is kept for the next window.");
+    viewer_host::say!("  {AS_DELIVERED}");
+    eprintln!("                read no settings of yours and keep none: the program as it came.");
+    viewer_host::say!("  {SETTINGS}");
+    eprintln!("                print each setting, its value and where that is from, and exit.");
+}
+
 /// What the program does when it is given nothing to open.
 fn usage() {
     eprintln!("usage: quorra [--no-sandbox] <document.pdf>...");
@@ -604,6 +644,7 @@ fn usage() {
     eprintln!("                else: --trace=frames to chase a slow page, --trace=-pointer for");
     eprintln!("                everything but the flood a moving mouse makes.");
     policy_usage();
+    kept_usage();
     viewer_host::say!("  {} D", viewer_host::TRUST_ANCHORS);
     eprintln!("                believe the certification authorities in directory D, as PEM or");
     eprintln!("                DER, when answering the third of the three questions a signature");

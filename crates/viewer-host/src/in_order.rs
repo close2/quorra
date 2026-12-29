@@ -323,6 +323,7 @@ impl Given {
             | Command::TypingLanguage(_)
             | Command::Separations(_)
             | Command::Guidelines(_)
+            | Command::LayoutWhereUnstated(_)
             | Command::NullFontSubstitute(_)
             | Command::PlaysHere(_)
             | Command::ShowsVideoHere(_)

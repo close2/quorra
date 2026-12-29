@@ -478,6 +478,17 @@ pub mod ffi {
         height: f32,
     }
 
+    /// The size the window is made at, in logical pixels.
+    #[derive(Debug, Clone, Copy)]
+    struct QtFirstSize {
+        /// Its inner width.
+        width: i32,
+        /// Its inner height.
+        height: i32,
+        /// Whether it is one the person left, on a screen that may have been larger than this one.
+        kept: bool,
+    }
+
     /// A window's extents as Table 147's `/FitWindow` and `/CenterWindow` need them, in logical
     /// pixels: its inner size, what its frame adds, and the available area of its screen.
     ///
@@ -1720,8 +1731,13 @@ pub mod ffi {
         /// How much of page one has been read, in thousandths, while the document is still opening
         /// past `viewer_host::drawing::WARN`; `-1` where there is no bar to show (ADR 1811).
         fn loading_permille(self: &Host) -> i32;
-        /// The window's initial size in logical pixels: width, then height.
-        fn window_size(self: &Host) -> Vec<i32>;
+        /// The window's initial size, the person's own where they left one.
+        fn window_size(self: &Host) -> QtFirstSize;
+        /// The window's inside took this size, in logical pixels, neither full screen nor
+        /// maximised.
+        fn window_takes(self: &mut Host, width: i32, height: i32);
+        /// The window closes, its inside at this size when neither full screen nor maximised.
+        fn window_closes_at(self: &mut Host, width: i32, height: i32);
         /// Table 147's `/FitWindow` and `/CenterWindow` for the window's own extents, as
         /// `[resize, width, height, move, x, y]`, or empty where nothing is owed.
         fn place_window(self: &mut Host, extents: QtWindowExtents) -> Vec<i32>;

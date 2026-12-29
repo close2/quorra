@@ -804,6 +804,7 @@ private:
     /// a loop here is what keeps the window painting while a 1023-page document is searched.
     void pumpSearch();
     /// Gives the keyboard to the placed control a click or a key aimed it at, where one was.
+    void leaveTheSize();
     void aimTheKeyboard();
     /// Runs ISO 32000-2 §12.4.4.1's clock at whatever interval the host asks for, or stops it.
     ///

@@ -42,7 +42,7 @@ fn a_host_at(path: &str) -> Host {
 /// A host launched with `words` after `--cpu`, as [`a_host_at`] is made and for its reason.
 fn launched(words: &[String]) -> Result<Host, String> {
     let words = std::iter::once("--cpu".to_owned()).chain(words.iter().cloned());
-    let arguments = crate::arguments::read(words)?;
+    let arguments = crate::arguments::read(viewer_host::policy::Words::default(), words)?;
     let host = Host::launched_with(arguments, Instant::now());
     assert!(host.instancing.is_none(), "a test host loads no driver");
     Ok(host)
@@ -950,7 +950,8 @@ fn every_carried_act_word_is_taken_and_the_rest_refused() {
         }
         let typed = [format!("{word}ask"), "document.pdf".to_owned()];
         assert!(
-            crate::arguments::read(typed.into_iter()).is_ok(),
+            crate::arguments::read(viewer_host::policy::Words::default(), typed.into_iter())
+                .is_ok(),
             "{word} is carried"
         );
     }
@@ -959,9 +960,43 @@ fn every_carried_act_word_is_taken_and_the_rest_refused() {
         "document.pdf".to_owned(),
     ];
     assert!(
-        crate::arguments::read(typed.into_iter())
+        crate::arguments::read(viewer_host::policy::Words::default(), typed.into_iter())
             .is_err_and(|refused| refused.contains("embedded document is refused at every level"))
     );
+}
+
+/// The person's file of settings is under this window's command line, on the side that has the
+/// filesystem: its size, its arrangement and its levels are the window's, a word typed is nearer,
+/// and a script's level kept from another window changes nothing here (ADRs 1616, 11240).
+#[test]
+fn the_kept_settings_are_under_the_command_line() {
+    use viewer_host::kept_settings::AtLaunch;
+    let file = std::env::temp_dir().join(format!(
+        "quorra-confined-settings-{}.txt",
+        std::process::id()
+    ));
+    std::fs::write(
+        &file,
+        "window-size = 900x700\npage-layout = continuous\nlinks = open\nscripts = on\n\
+         restrictions.copy = ask\n",
+    )
+    .expect("the file of settings");
+    let start = AtLaunch::of(file.clone(), viewer_ui::window_size::DELIVERED);
+    let words = ["--page-layout=two-pages", "document.pdf"].map(str::to_owned);
+    let read = crate::arguments::read(start.words(), words.into_iter()).expect("read");
+    assert_eq!(read.reader.look.window_size, Some((900, 700)));
+    assert_eq!(
+        read.reader.look.layout,
+        Some(pdf_model::viewer_preferences::PageLayout::TwoPageLeft)
+    );
+    assert_eq!(read.links, viewer_host::Links::Open);
+    assert_eq!(read.reader.scripts, viewer_host::Scripts::Off);
+    assert_eq!(
+        read.restrictions
+            .level(pdf_model::restriction::Operation::Extract),
+        viewer_core::RestrictionLevel::Ask
+    );
+    drop(std::fs::remove_file(file));
 }
 
 /// A restriction at `ask` is put on the window's card, and Enter answers it (ADR 3042).
