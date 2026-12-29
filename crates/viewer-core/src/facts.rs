@@ -118,9 +118,15 @@ pub(crate) fn foreseen(open: &Open) -> bool {
     damage(document) != Damage::None
         || asks_for_a_newer_version(document)
         || !withheld_from_a_reader(document).is_empty()
-        || form
-            .as_ref()
-            .is_some_and(|form| !fields_of(document, form).is_empty())
+        || form.as_ref().is_some_and(|form| has_fields(document, form))
+}
+
+/// Whether Table 224's `/Fields` names any, asked without copying the array.
+fn has_fields(document: &Document, form: &Dictionary) -> bool {
+    document
+        .get_key(form, "Fields")
+        .as_array()
+        .is_some_and(|fields| !fields.is_empty())
 }
 
 /// What the file lost, as far as it was read.
@@ -139,10 +145,23 @@ fn damage(document: &Document) -> Damage {
     }
 }
 
-/// Whether the file states a version past the one this program implements (Annex I).
+/// Whether the file states a version past the one this program implements (Annex I), in its header or
+/// in the catalog it has now.
+///
+/// `Document::version` also reads the catalog of every earlier revision. That is asked neither here nor
+/// before page one: on the committed copy of ISO 32000-2 it executes 230 million instructions, a
+/// hundred and twenty times what a small file's whole open does (ADR 11214). A version only an earlier
+/// revision states is told by the document's report.
 fn asks_for_a_newer_version(document: &Document) -> bool {
+    let in_the_catalog = document.catalog().ok().and_then(|catalog| {
+        let stated = document.get_key(&catalog, "Version");
+        stated
+            .as_name()
+            .and_then(|name| pdf_syntax::Version::parse(name.as_bytes()))
+    });
     document
-        .version()
+        .header_version()
+        .max(in_the_catalog)
         .is_some_and(|version| version > pdf_syntax::Version::SUPPORTED)
 }
 

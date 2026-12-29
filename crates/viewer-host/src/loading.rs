@@ -299,11 +299,28 @@ pub struct Window {
     /// How much of its height, at the top, the core is not told about — the line's that says something
     /// above the page — in device pixels.
     pub row: u32,
+    /// While a document opens: how tall the row is that the window gives above page one to a document
+    /// that will have something to say, and to no other. Only the thread that opens the document knows
+    /// which it is, so it settles [`Self::row`] itself (ADR 11214). `None` once a document is there.
+    pub line: Option<u32>,
     /// Its scale factor.
     pub scale: f32,
 }
 
 impl Window {
+    /// The window as it will be once the document that opens is in it.
+    #[must_use]
+    pub const fn holding(self, something_to_say: bool) -> Self {
+        match self.line {
+            Some(line) => Self {
+                row: if something_to_say { line } else { 0 },
+                line: None,
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// The viewport the core is told about: the window less its inset.
     #[must_use]
     pub fn viewport(self) -> (u32, u32) {
@@ -331,6 +348,9 @@ pub struct Look {
     /// forecast the target was taken from ([`Foreseen::origin`]), so a window that places page
     /// rasters puts the look exactly where the frame that replaces it will be.
     pub origin: (f32, f32),
+    /// How tall the row above the viewport will be, which the window has not given yet while there is no
+    /// document: the page stands that much lower, so that it does not move when the row comes.
+    pub row: u32,
 }
 
 impl Look {
@@ -346,11 +366,16 @@ impl Look {
         geometry: impl FnOnce(usize) -> Option<viewer_core::PageGeometry>,
     ) -> crate::stand_in::Placed<'_> {
         let now = geometry(self.page);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the height of a line of words in pixels"
+        )]
+        let beneath_the_row = (self.origin.0, self.origin.1 + self.row as f32);
         crate::stand_in::scaled(
             viewer_core::FrameView {
                 page: self.page,
                 raster: &self.raster,
-                origin: now.map_or(self.origin, |placed| placed.origin),
+                origin: now.map_or(beneath_the_row, |placed| placed.origin),
             },
             now,
         )
@@ -429,6 +454,7 @@ impl Ahead {
     /// Where the interpretation panicked, as [`Viewer::anticipate`] would have; or where the
     /// drawing thread did, with its panic.
     pub fn anticipate(&self, viewer: &mut Viewer) -> Vec<Event> {
+        let something_to_say = viewer.front_may_have_something_to_say();
         let Some(anticipating) = viewer.anticipating() else {
             return viewer.anticipate().collect();
         };
@@ -444,7 +470,11 @@ impl Ahead {
         // before, by the figure installed on this thread.
         let (read, drawn) = std::thread::scope(|scope| {
             let (looking, handing) = (&anticipating, &parts);
-            let foresee = |window: Window| looking.foresee(window.viewport(), window.scale);
+            let foresee = |window: Window| {
+                let window = window.holding(something_to_say);
+                let foreseen = looking.foresee(window.viewport(), window.scale)?;
+                Some((foreseen, window))
+            };
             let drawer = scope.spawn(move || self.draw_beside(foresee, handing, &ended));
             let read = {
                 let _ended = Ended(tell);
@@ -555,7 +585,13 @@ impl Ahead {
     ) -> (T, Option<Underway>) {
         let (tell, ended) = channel();
         let (read, drawn) = std::thread::scope(|scope| {
-            let drawer = scope.spawn(move || self.draw_beside(|_| foreseen, parts, &ended));
+            let drawer = scope.spawn(move || {
+                self.draw_beside(
+                    |window| foreseen.map(|foreseen| (foreseen, window)),
+                    parts,
+                    &ended,
+                )
+            });
             let read = {
                 let _ended = Ended(tell);
                 read()
@@ -571,10 +607,11 @@ impl Ahead {
     /// The drawer's side: waits for the read to have run [`GLIMPSE_AFTER`] and for the window's
     /// size, then draws every part as it arrives and takes a look every [`GLIMPSE_EVERY`] —
     /// `None` where nothing was drawn ahead, or what was drawn is not the page. `foresee` is
-    /// where the page's first frame will be asked for a window of the size given.
+    /// where the page's first frame will be asked for a window of the size given, and that window as it
+    /// will be then.
     fn draw_beside(
         &self,
-        foresee: impl Fn(Window) -> Option<Foreseen>,
+        foresee: impl Fn(Window) -> Option<(Foreseen, Window)>,
         parts: &Parts,
         read_ended: &Receiver<()>,
     ) -> Option<Underway> {
@@ -597,7 +634,7 @@ impl Ahead {
                 break window;
             }
         };
-        let foreseen = foresee(window)?;
+        let (foreseen, window) = foresee(window)?;
         let target = (self.shared.place)(foreseen, window);
         // In strips on the pool, so that the rest of the page is drawn there once the read ends:
         // on the owner's drawing one thread finished the frame later than the pool draws the
@@ -641,6 +678,7 @@ impl Ahead {
                     commands: underway.drawn().commands,
                     page: foreseen.page,
                     origin: foreseen.origin,
+                    row: window.row,
                 });
                 looked = Some(Instant::now());
             }
@@ -1191,11 +1229,13 @@ mod tests {
             commands: 1,
             page: 0,
             origin: (20.0, 10.0),
+            row: 32,
         };
         let before = look.placed(|_| None);
         assert_eq!(
             (before.frame.origin, before.extent),
-            ((20.0, 10.0), (60, 80))
+            ((20.0, 42.0), (60, 80)),
+            "beneath the row that is not given yet"
         );
         let zoomed = viewer_core::PageGeometry {
             page: pdf_render::Size {
@@ -1289,6 +1329,25 @@ mod tests {
             .expect("a viewport asks for page one")
     }
 
+    /// A document's row above page one is known to the drawing before anything is drawn: a form's page
+    /// is drawn ahead for the window less its line, and a page of a document with nothing to say for the
+    /// whole of it, so both are what the first frame asks for (ADR 11214).
+    #[test]
+    fn the_window_is_the_one_the_document_that_opens_will_have() {
+        let told = Window {
+            width: 600,
+            height: 800,
+            inset: 0,
+            row: 44,
+            line: Some(40),
+            scale: 1.0,
+        };
+        assert_eq!(told.holding(true).viewport(), (600, 760));
+        assert_eq!(told.holding(false).viewport(), (600, 800));
+        let standing = Window { line: None, ..told };
+        assert_eq!(standing.holding(true).viewport(), (600, 756));
+    }
+
     /// A page read inside [`GLIMPSE_AFTER`] — every page a launch gate measures — is read on the
     /// opening thread's behalf and taken in exactly as `Viewer::anticipate` takes it, and nothing
     /// is drawn ahead of it (ADR 1855).
@@ -1304,6 +1363,7 @@ mod tests {
             height: 800,
             inset: 0,
             row: 0,
+            line: None,
             scale: 1.0,
         });
         let mut after = opened();

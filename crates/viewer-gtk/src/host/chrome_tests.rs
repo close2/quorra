@@ -226,6 +226,21 @@ pub(super) fn a_window() -> Rc<RefCell<Host>> {
 
 /// The GTK window over `document`, taken in.
 pub(super) fn a_window_on(document: &Path) -> Rc<RefCell<Host>> {
+    let host = a_window_opening(document);
+    host.borrow_mut().resized(400, 400);
+    taken_in(&host);
+    host
+}
+
+/// Waits until the window has taken its document in.
+pub(super) fn taken_in(host: &Rc<RefCell<Host>>) {
+    turn_until(host, "took the opened document", |host| {
+        host.state.anticipated.is_none() && host.state.awaiting.is_none()
+    });
+}
+
+/// The GTK window over `document` while it is still being opened, told no size but its own.
+pub(super) fn a_window_opening(document: &Path) -> Rc<RefCell<Host>> {
     let opening = Opening::start(
         document,
         None,
@@ -250,12 +265,7 @@ pub(super) fn a_window_on(document: &Path) -> Rc<RefCell<Host>> {
     )
     .expect("the committed document is on disk");
     let app = super::test_application::registered();
-    let host = Host::open(&app, opening, Trace::off(Instant::now()));
-    host.borrow_mut().resized(400, 400);
-    turn_until(&host, "took the opened document", |host| {
-        host.state.anticipated.is_none() && host.state.awaiting.is_none()
-    });
-    host
+    Host::open(&app, opening, Trace::off(Instant::now()))
 }
 
 /// **The Cyrillic `щ` and the panel's menu entry each move the panel**, as `o` does; without its

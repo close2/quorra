@@ -3,6 +3,7 @@
 //! under `Xvfb` in the gates.
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -12,7 +13,7 @@ use viewer_host::message_line::about;
 use viewer_host::native_window::NativeWindow;
 
 use super::Host;
-use super::chrome_tests::{a_window_on, turn_until};
+use super::chrome_tests::{a_window_on, a_window_opening, taken_in, turn_until};
 use super::context_menu_tests::every;
 use super::print_losses_tests::written;
 
@@ -203,4 +204,33 @@ fn f6_reaches_the_line_and_leaving_it_starts_its_time_again() {
         Some(gtk4::AccessibleRole::Alert),
         "read aloud when it comes"
     );
+}
+
+/// The first page of a form that is read for long is drawn while it is read, for the window less the
+/// line's row, and its first frame is finished from that drawing (ADR 11214).
+#[gtk4::test]
+fn the_early_drawing_of_a_forms_first_page_is_used() {
+    let mut marks = String::new();
+    for at in 0..700_000_u32 {
+        let _ = write!(marks, "{} {} 1 1 re f ", at % 300, at % 311);
+    }
+    let contents = format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len());
+    let path =
+        std::env::temp_dir().join(format!("quorra-gtk-early-form-{}.pdf", std::process::id()));
+    std::fs::write(
+        &path,
+        written(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 4 0 R >>",
+            &contents,
+            "<< /FT /Tx /T (name) >>",
+        ]),
+    )
+    .expect("the fixture is written");
+    let host = a_window_opening(&path);
+    taken_in(&host);
+    std::fs::remove_file(&path).expect("the fixture is removed");
+    assert!(host.borrow().row_of_the_line() > 0);
+    assert_eq!(host.borrow().state.drawing.finished_ahead(), 1);
 }

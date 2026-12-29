@@ -65,6 +65,9 @@ impl App {
                 viewer_host::tell!("note: a password field's value is not copied");
                 return true;
             }
+            // Ctrl + S is the window's: a save takes in what is typed so far (ADR 7935), and the
+            // typing goes on.
+            Key::Character(text) if self.control && text.eq_ignore_ascii_case("s") => return false,
             // Ctrl + C, X and V, which needed no message at all — see `clipped`.
             Key::Character(text) if self.control => match self.clipped(text, &current, (low, high))
             {

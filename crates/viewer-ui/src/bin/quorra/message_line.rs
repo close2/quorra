@@ -141,7 +141,16 @@ impl App {
 
     /// How tall the row above the page is to be, in device pixels.
     fn row_wanted(&self) -> u32 {
-        if self.presenting.full_screen() || !self.messages.wants_room(self.documents.focused()) {
+        if self.messages.wants_room(self.documents.focused()) {
+            self.line_to_come()
+        } else {
+            0
+        }
+    }
+
+    /// How tall the row is that a document with something to say has above its page, in device pixels.
+    pub(crate) fn line_to_come(&self) -> u32 {
+        if self.presenting.full_screen() {
             return 0;
         }
         let Some(place) = self.line_place() else {

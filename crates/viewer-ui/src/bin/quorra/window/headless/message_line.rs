@@ -1,11 +1,15 @@
 //! The line above the page in the window that draws its own (ADR 11213): nothing before page one, one line
 //! at a time, F6 and back, and everything in *Notices*.
 
+use std::fmt::Write as _;
+
+use viewer_core::{Answer, Command, DocumentId, Event, Query, Viewer};
 use viewer_host::message_line::about;
 use viewer_ui::chrome::LineDoes;
+use winit::event::ElementState;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{file_of, temporary, window_on};
+use super::{at, file_of, temporary, window_on};
 use crate::app::App;
 
 /// A window over a page with a field to fill in, whose cross-reference table is lost where `damaged`.
@@ -100,4 +104,93 @@ fn a_save_that_failed_stands_in_the_line_and_among_the_notices() {
     assert!(app.about.shown);
     let words = app.on_the_card();
     assert!(words.contains("This was not saved.") && words.contains("the disk is full"));
+}
+
+/// The first page of a form that is read for long is drawn while it is read, for the window less the
+/// line's row: the drawing is the one the window's first frame asks for (ADR 11214).
+#[test]
+fn the_early_drawing_of_a_forms_first_page_is_the_first_frames() {
+    let mut marks = String::new();
+    for at in 0..700_000_u32 {
+        let _ = write!(marks, "{} {} 1 1 re f ", at % 300, at % 311);
+    }
+    let contents = format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len());
+    let bytes = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 800] /Contents 4 0 R >>",
+        &contents,
+        "<< /FT /Tx /T (name) >>",
+    ]);
+    let row = 40;
+    let ahead = crate::drawing_ahead();
+    ahead.window_is(viewer_host::loading::Window {
+        width: 800,
+        height: 1000,
+        inset: 0,
+        row: 0,
+        line: Some(row),
+        scale: 1.0,
+    });
+    let mut viewer = Viewer::new(0, 0, 1.0);
+    drop(viewer.handle(Command::Open {
+        id: DocumentId(0),
+        bytes: bytes.into(),
+        password: None,
+        fragment: None,
+    }));
+    drop(ahead.anticipate(&mut viewer));
+    let asked = viewer
+        .handle(Command::Resize {
+            width: 800,
+            height: 1000 - row,
+            scale: 1.0,
+        })
+        .find_map(|event| match event {
+            Event::NeedsRender(request) => Some(request),
+            _ => None,
+        })
+        .expect("page one is asked for");
+    let Answer::Geometry(page) = viewer.query(Query::PageGeometry(0)) else {
+        panic!("page one is placed");
+    };
+    let target = crate::surface::in_the_window(asked.target, page.origin, (0.0, 40.0), (800, 1000));
+    assert!(ahead.holds(&asked.list, target));
+}
+
+/// Ctrl+S while a field is typed into saves the document with the letters typed so far (the string is
+/// `Ada`), and the typing goes on.
+#[test]
+fn control_s_saves_what_is_being_typed() {
+    let directory = temporary("control-s");
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let path = directory.join("form.pdf");
+    std::fs::write(
+        &path,
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] \
+             /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (name) /Rect [20 300 220 330] >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        ]),
+    )
+    .expect("write the form");
+    let mut app = window_on(&path, viewer_host::ReaderWords::default());
+    let field = at(&app, 120.0, 315.0);
+    app.click_page(field, ElementState::Pressed);
+    app.click_page(field, ElementState::Released);
+    for letter in ["A", "d", "a"] {
+        app.pressed(&Key::Character(letter));
+    }
+    app.control = true;
+    app.pressed(&Key::Character("s"));
+    app.control = false;
+    assert!(app.typing.is_some(), "the typing goes on");
+    app.pressed(&Key::Character("!"));
+    let saved = std::fs::read(directory.join("form.edited.pdf")).expect("it is saved");
+    std::fs::remove_dir_all(&directory).expect("the directory is removed");
+    let held = b"/V <416461>";
+    assert!(saved.windows(held.len()).any(|window| window == held));
 }

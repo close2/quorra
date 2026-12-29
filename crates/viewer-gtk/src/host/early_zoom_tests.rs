@@ -77,6 +77,7 @@ fn a_zoom_before_the_first_frame_moves_what_is_shown_of_the_page() {
         commands: 1,
         page: 0,
         origin: page.origin,
+        row: 0,
     });
     host.refresh();
     assert_eq!(host.placements(0).placements.len(), 1, "the look is up");

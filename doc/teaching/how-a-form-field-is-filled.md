@@ -259,7 +259,8 @@ for object 6, whose Enter is a line break — the Tab that moves §12.5.1's focu
 Escape ends it the other way, with `Command::CancelField`, which puts back what the field showed
 and commits nothing (ADR 2756). Tab
 is not a field's key in any window: `quorra`'s field declines it
-(`crates/viewer-ui/src/bin/quorra/typing/keys.rs` has no arm for it), so it reaches
+(`crates/viewer-ui/src/bin/quorra/typing/keys.rs` has no arm for it, and lets Ctrl + S go past in the
+same way, whose save takes in what is typed so far), so it reaches
 `crates/viewer-host/src/keys.rs::meaning`, whose answer is `Command::Focused`; the confined window
 sends `Command::Focused` for Tab itself, whatever has the keyboard
 (`crates/viewer-ui/src/bin/quorra-confined/typing.rs::field_key`); and

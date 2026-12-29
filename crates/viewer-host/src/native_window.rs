@@ -1870,6 +1870,13 @@ pub trait NativeWindow {
             // The lane beside the drawing thread is offered the page first, unless the drawing
             // thread is about to finish it from the page drawn while it was read (ADR 2070).
             let request = if self.state().drawing.finishes_ahead(&request) {
+                self.state().trace.say(
+                    Topic::Frames,
+                    format_args!(
+                        "page {} is finished from its drawing made while it was read",
+                        request.page.saturating_add(1)
+                    ),
+                );
                 Some(request)
             } else {
                 let shown = self.shown_of(&request);
@@ -2690,12 +2697,22 @@ pub trait NativeWindow {
         launch::sized(self, width, height, scale, sizing)
     }
 
+    /// How tall the row is that a document with something to say has above its page one, in device pixels:
+    /// none where the window presents full screen, which shows no line.
+    fn line_to_come(&self) -> u32 {
+        if self.state().presenting.full_screen() {
+            0
+        } else {
+            self.message_row()
+        }
+    }
+
     /// `resize` less the row of the line above the page, where the document that has opened will have
     /// something to say: page one is drawn beneath the line from the beginning, and the line comes to a
     /// place kept for it (ADR 11213).
     fn less_a_line(&mut self, resize: Command) -> Command {
         let document = self.state().documents.focused();
-        let row = self.message_row();
+        let row = self.line_to_come();
         match resize {
             Command::Resize {
                 width,
@@ -2703,7 +2720,6 @@ pub trait NativeWindow {
                 scale,
             } if row > 0
                 && self.state().room.row() == 0
-                && !self.state().presenting.full_screen()
                 && self.state().viewer.may_have_something_to_say(document) =>
             {
                 if let Some(change) = self.state_mut().room.settle(row) {

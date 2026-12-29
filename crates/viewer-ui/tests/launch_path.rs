@@ -1769,7 +1769,11 @@ fn phase_count_open() {
 fn phase_count_first_frame() {
     let path = document_of_the_child();
     let (mut viewer, pages) = open_document(&path, None);
+    // Whether the line above the page gets its row is asked twice before page one: by the thread that
+    // draws it early, and by the window that takes the document in (ADR 11214).
+    std::hint::black_box(viewer.front_may_have_something_to_say());
     viewer.anticipate().for_each(drop);
+    std::hint::black_box(viewer.front_may_have_something_to_say());
     // `obey_page_mode`'s one answer that reaches the core: the panel it opens, before the first
     // `Resize` is dispatched.
     let mut panel = viewer_ui::chrome::Sidebar::default();
