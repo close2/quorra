@@ -37,6 +37,18 @@ pub enum Form {
     Large,
 }
 
+impl Form {
+    /// The form a person meets first in the window made for `system` itself (ADR 11127 point 6):
+    /// on Windows the ribbon, which most programs there have, and elsewhere the row.
+    #[must_use]
+    pub const fn first(system: System) -> Self {
+        match system {
+            System::Windows => Self::Large,
+            System::Gnome | System::Kde | System::Plain => Self::Small,
+        }
+    }
+}
+
 /// What a window remembers of its tools: the choices a person made, never what follows from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tools {
@@ -141,7 +153,7 @@ pub enum Place {
     Line,
     /// Room that pushes what follows to the far end.
     Space,
-    /// The button that opens the *File* menu, which stands in the ribbon alone, as the next two do.
+    /// The button that opens the *File* menu, which stands in the ribbon alone, as the tabs do.
     File,
     /// The tabs, one for each task.
     Tabs,
@@ -328,8 +340,9 @@ pub fn stands_without_words(entry: &Entry) -> bool {
 /// Which of `places` stay in sight in a row `room` wide, where the place at an index is
 /// `widths[index]` wide and the button *more* takes `more`.
 ///
-/// The last thing goes behind *more* first; the size and then the page's number go last of all, since
-/// they say where one is (ADR 10757 point 6).
+/// The field for a command goes first, since its list opens without it too, then the last thing
+/// before the others; the size and then the page's number go last of all, since they say where one is
+/// (ADRs 10757 point 6, 11204).
 /// Lines and the room between are given up for free, a line that would stand at an end or beside
 /// another among them, so a caller gives a [`Place::Space`] the width 0.
 #[must_use]
@@ -347,9 +360,10 @@ pub fn fit(places: &[Place], widths: &[i32], room: i32, more: i32) -> Vec<bool> 
     let mut shown = vec![true; places.len()];
     if taken(&shown) > room {
         let last = |place: Place| match place {
-            Place::Page => 2,
-            Place::Size => 1,
-            _ => 0,
+            Place::Page => 3,
+            Place::Size => 2,
+            Place::Search => 0,
+            _ => 1,
         };
         let mut order: Vec<usize> = (0..places.len())
             .rev()
@@ -726,9 +740,8 @@ pub const TASK_TIP: &str =
 #[must_use]
 pub const fn task_tip(task: Task) -> &'static str {
     match task {
-        Task::Comment => "Shows the tools for writing on the page.",
-        Task::Document => "Shows the tools for the document as a whole.",
-        _ => "Shows no tools but the row, and leaves the room to the page.",
+        Task::Read => "Shows no tools but the row, and leaves the room to the page.",
+        _ => ribbon::tab_tip(task),
     }
 }
 

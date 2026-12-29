@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The menus, the tools, the find bar, the panel navigation, page area and status line. The page area delegates its controls
+<!-- The menus, the tools in either of their forms, the find bar, the panel navigation, page area and status line. The page area delegates its controls
      and popup notes to their native helpers; panels are read only while the pane is open. -->
 <Window
     x:Class="Quorra.App.MainWindow"
@@ -7,16 +7,35 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Quorra.App">
     <Grid x:Name="Root" KeyDown="OnWindowKeyDown" SizeChanged="OnRootSizeChanged">
+        <Grid.Resources>
+            <!-- What the tools draw beside WinUI's own controls. Set by styles, so that a theme changed
+                 while the window stands changes them too, high contrast included. -->
+            <Style x:Key="RibbonOpenTab" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+            </Style>
+            <Style x:Key="RibbonRule" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            </Style>
+            <Style x:Key="RibbonGroupName" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+        </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <!-- The menus and the tools are the library's, filled in by Menus.cs and Tools.cs. -->
+        <!-- The menus and the tools are the library's, filled in by Menus.cs, Tools.cs and Ribbon.cs. Of the
+             two forms of the tools one stands; before the first page is shown its room alone is kept. -->
         <StackPanel Grid.Row="0">
             <MenuBar x:Name="Menu" />
             <Button x:Name="PermissionsButton" Content="Permissions" Margin="8,4" Visibility="Collapsed" />
-            <StackPanel x:Name="Tools" Padding="8,0,8,4" Spacing="4" AutomationProperties.Name="Tools">
+            <StackPanel x:Name="RibbonBar" Visibility="Collapsed" AutomationProperties.Name="Tools">
+                <Grid x:Name="RibbonLine" Padding="8,0,4,0" />
+                <Border x:Name="RibbonBeneath" BorderThickness="0,0,0,1"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            </StackPanel>
+            <StackPanel x:Name="Tools" Visibility="Collapsed" Padding="8,0,8,4" Spacing="4" AutomationProperties.Name="Tools">
                 <Grid x:Name="ToolRow" />
                 <Grid x:Name="TaskBar" />
             </StackPanel>
@@ -56,6 +75,16 @@
             PointerReleased="OnPagePointerReleased"
             PointerWheelChanged="OnPageWheel" />
         </NavigationView>
+        <!-- The groups of a tab that was opened while they are folded away: over the page, which stays
+             where it is. -->
+        <Border x:Name="RibbonOver" Grid.Row="1" VerticalAlignment="Top" Visibility="Collapsed"
+            Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" BorderThickness="0,0,0,1"
+            BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
+        <!-- Find a Command: the list, beneath its field or with one of its own (CommandList.cs). -->
+        <Border x:Name="CommandsOver" Grid.Row="1" Grid.RowSpan="2" VerticalAlignment="Top"
+            Visibility="Collapsed" Margin="8" Padding="8" CornerRadius="8" BorderThickness="1"
+            Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+            BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
         <TextBlock
             x:Name="StatusLine"
             Grid.Row="2"

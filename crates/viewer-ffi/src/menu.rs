@@ -16,6 +16,7 @@ use pdf_render::{Path, PathCommand};
 use viewer_host::command_search::chord_words;
 use viewer_host::menu::{self, Entry, Submenu};
 use viewer_host::picture::{PictureSize, picture};
+use viewer_host::ribbon::in_two_lines;
 use viewer_host::tools;
 use viewer_host::{Key, Modifiers};
 
@@ -72,6 +73,16 @@ pub enum MenuTextKind {
     Chord = 5,
     /// The picture for a button, as path data in a square of 20, or nothing.
     Picture = 6,
+    /// The same above its words in the ribbon, in a square of 32, or nothing.
+    LargePicture = 7,
+    /// The name on the one or two lines it has beneath that picture.
+    Lines = 8,
+    /// The submenu's picture for a button, in a square of 20, or nothing.
+    SubmenuPicture = 9,
+    /// The same in a square of 32.
+    SubmenuLargePicture = 10,
+    /// The submenu's name on one or two lines, or nothing.
+    SubmenuLines = 11,
 }
 
 impl MenuTextKind {
@@ -86,6 +97,11 @@ impl MenuTextKind {
             4 => Self::SubmenuTip,
             5 => Self::Chord,
             6 => Self::Picture,
+            7 => Self::LargePicture,
+            8 => Self::Lines,
+            9 => Self::SubmenuPicture,
+            10 => Self::SubmenuLargePicture,
+            11 => Self::SubmenuLines,
             _ => return None,
         })
     }
@@ -100,10 +116,21 @@ impl MenuTextKind {
             Self::Submenu => within(|submenu| submenu.label),
             Self::SubmenuTip => within(|submenu| submenu.tip),
             Self::Chord => entry.chord(SYSTEM).map_or_default(chord_words),
-            Self::Picture => picture(entry.label)
-                .map_or_default(|picture| path_data(&picture.shapes(PictureSize::Row, false).ink)),
+            Self::Picture => drawn(entry.label, PictureSize::Row),
+            Self::LargePicture => drawn(entry.label, PictureSize::Ribbon),
+            Self::Lines => in_two_lines(entry.label),
+            Self::SubmenuPicture => drawn(&within(|submenu| submenu.label), PictureSize::Row),
+            Self::SubmenuLargePicture => {
+                drawn(&within(|submenu| submenu.label), PictureSize::Ribbon)
+            }
+            Self::SubmenuLines => in_two_lines(&within(|submenu| submenu.label)),
         }
     }
+}
+
+/// The picture for `command` at `size` as path data, or nothing where it has none.
+fn drawn(command: &str, size: PictureSize) -> String {
+    picture(command).map_or_default(|picture| path_data(&picture.shapes(size, false).ink))
 }
 
 /// The letter that opens the row's heading with Alt, and its [`MenuFlags::LINE`], and the rest of its shape in [`MenuFlags`].

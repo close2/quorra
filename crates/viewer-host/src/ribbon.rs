@@ -95,6 +95,24 @@ pub fn tabs() -> impl Iterator<Item = Task> {
     })
 }
 
+/// What *File* tells a person who rests on it.
+pub const FILE_TIP: &str = "Opens, saves, prints and closes documents.";
+
+/// What a tab tells a person who rests on it.
+#[must_use]
+pub const fn tab_tip(task: Task) -> &'static str {
+    match task {
+        Task::File => FILE_TIP,
+        Task::Read => "Shows the tools for finding one's way and for looking at the page.",
+        Task::Comment => "Shows the tools for writing on the page.",
+        Task::Edit => "Shows the tools for changing what stands on the page.",
+        Task::Pages => "Shows the tools for the pages: their order, and which there are.",
+        Task::Form => "Shows the tools for filling in a form, and for making one.",
+        Task::Sign => "Shows the tools for signing, and for learning who signed.",
+        Task::Document => "Shows the tools for the document as a whole.",
+    }
+}
+
 /// The groups of the tab of `task`, from the start of the line to its end.
 ///
 /// Within a group what the plain row shows too comes first and in the row's order, since a person
@@ -339,41 +357,69 @@ pub fn fold_key(window: &mut WindowState) -> bool {
 
 /// The body that was opened over the page is put away: something else was pressed.
 pub fn put_away(window: &mut WindowState) {
-    window.tools.body = window.tools.body.put_away();
-    window.tools.letters = Letters::Hidden;
+    window.tools.put_away();
 }
 
-/// A person pressed the tab of `task`: it opens, or, being the open one, folds the body away. With
-/// the body folded, a tab opens it over the page and the same tab closes it. Answers what the window
-/// says, for the one press that takes something away.
+/// A person pressed the tab of `task` in `window` ([`Tools::press_tab`]).
 pub fn tab_pressed(window: &mut WindowState, task: Task) -> Option<&'static str> {
-    let open = shown_task(window.tools) == task;
-    let tools = &mut window.tools;
-    tools.letters = Letters::Hidden;
-    tools.task = task;
-    match tools.body {
-        Body::Open if open => {
-            tools.body = Body::Folded;
-            Some("The tools are folded away. Ctrl+F1 brings them back.")
-        }
-        Body::Open => None,
-        Body::OverThePage if open => {
-            tools.body = Body::Folded;
-            None
-        }
-        Body::Folded | Body::OverThePage => {
-            tools.body = Body::OverThePage;
-            None
+    window.tools.press_tab(task)
+}
+
+/// Another tab was chosen with the arrows in `window` ([`Tools::reach_tab`]).
+pub fn tab_reached(window: &mut WindowState, task: Task) {
+    window.tools.reach_tab(task);
+}
+
+/// What the ribbon does by itself, whether or not the window has a document.
+impl Tools {
+    /// The body that was opened over the page is put away: something else was pressed.
+    pub fn put_away(&mut self) {
+        self.body = self.body.put_away();
+        self.letters = Letters::Hidden;
+    }
+
+    /// The body is folded away, or stands under the tabs again.
+    pub fn fold(&mut self) {
+        fold(self);
+    }
+
+    /// A person pressed the tab of `task`: it opens, or, being the open one, folds the body away.
+    /// With the body folded, a tab opens it over the page and the same tab closes it. Answers what
+    /// the window says, for the one press that takes something away.
+    pub fn press_tab(&mut self, task: Task) -> Option<&'static str> {
+        let open = shown_task(*self) == task;
+        self.letters = Letters::Hidden;
+        self.task = task;
+        match self.body {
+            Body::Open if open => {
+                self.body = Body::Folded;
+                Some("The tools are folded away. Ctrl+F1 brings them back.")
+            }
+            Body::Open => None,
+            Body::OverThePage if open => {
+                self.body = Body::Folded;
+                None
+            }
+            Body::Folded | Body::OverThePage => {
+                self.body = Body::OverThePage;
+                None
+            }
         }
     }
-}
 
-/// Another tab was chosen with the arrows, which only go from one to the next and never fold.
-pub fn tab_reached(window: &mut WindowState, task: Task) {
-    window.tools.letters = Letters::Hidden;
-    window.tools.task = task;
-    if window.tools.body == Body::Folded {
-        window.tools.body = Body::OverThePage;
+    /// Another tab was chosen with the arrows, or by its letter, which only go to it and never fold.
+    pub fn reach_tab(&mut self, task: Task) {
+        self.letters = Letters::Hidden;
+        self.task = task;
+        if self.body == Body::Folded {
+            self.body = Body::OverThePage;
+        }
+    }
+
+    /// The task whose tab is open: *Read* where the form has none for the one chosen.
+    #[must_use]
+    pub fn open_tab(&self) -> Task {
+        shown_task(*self)
     }
 }
 
@@ -544,10 +590,19 @@ pub fn press(window: &mut WindowState, press: Press) -> Step {
 /// The tab, or *File*, a letter opens: those of the menus that have no tab lead to the one that has
 /// their commands, so that a letter learnt in the menu bar is never lost.
 fn task_of(letter: char) -> Option<Task> {
-    match letter {
-        'V' | 'G' => Some(Task::Read),
-        'F' | 'H' => Some(Task::File),
-        _ => tabs().find(|task| task.letter() == letter),
+    std::iter::once(Task::File)
+        .chain(tabs())
+        .find(|task| task.letter() == letter || other_letters(*task).contains(letter))
+}
+
+/// The letters that open the tab of `task`, or *File*, beside the one that is shown: those of the
+/// menus whose commands stand there and that have no tab.
+#[must_use]
+pub const fn other_letters(task: Task) -> &'static str {
+    match task {
+        Task::Read => "VG",
+        Task::File => "H",
+        _ => "",
     }
 }
 

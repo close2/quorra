@@ -52,16 +52,26 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<uint> named = new();
     private readonly WindowMenus menus;
     private readonly WindowTools tools;
+    private readonly Ribbon ribbon;
+    private readonly CommandList commandList;
     private readonly FindBar find;
+    // The size of text the person chose in Windows' settings, kept so that it can say when it changes.
+    private readonly Windows.UI.ViewManagement.UISettings system = new();
+    private IReadOnlyList<Command> commands = Array.Empty<Command>();
+    // How the ribbon stands: the library's answer, and what a window without a document keeps itself.
+    private quorra_ribbon ribbonStands;
+    // What the document in front allows of the window; without one, everything.
+    private ChromeLayout allowed = new(true, false, true, false, true, false, false);
     // What the command line stated, which every document this window opens is opened under.
     private QuorraSettings? settings;
     // Whether the commands are to be shown again once this window is idle.
     private bool showingCommands;
-    // Whether a page has been on the screen: the menus' rows, which nobody sees before a menu is
-    // opened, wait for it.
+    // Whether a page has been on the screen, which the menus and the tools wait for (ADR 11204), or
+    // the window rests without one.
     private bool framed;
+    private bool atRest;
     private bool chromed;
-    private bool menusFilled;
+    private bool menusBuilt;
     private QuorraWindow? window;
     // Set by the --probe word alone, before the first document opens (ADR 2436).
     private WindowProbe? probe;
@@ -92,9 +102,22 @@ public sealed partial class MainWindow : Window
         dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Say);
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, () => window, Guard, Commit);
         permissions = new WindowPermissions(
-            () => Menu.Visibility == Visibility.Visible ? Menu : PermissionsButton, PermissionsButton, () => window, Guard, Commit);
+            () => Array.Find(new FrameworkElement[] { Menu, PermissionsButton, RibbonBar, Tools },
+                one => one.Visibility == Visibility.Visible) ?? Root,
+            PermissionsButton, () => window, Guard, Commit);
         menus = new WindowMenus(Menu, FromAMenu, ShowCommands);
-        tools = new WindowTools(Tools, ToolRow, TaskBar, () => window, Do, Commit, ToThePage);
+        Style Look(string name) => (Style)Root.Resources[name];
+        commandList = new CommandList(CommandsOver, Look, () => Area.ActualHeight, () => window, Guard,
+            FromAMenu, Say, ToThePage);
+        ribbon = new Ribbon(new RibbonRooms(RibbonBar, RibbonLine, RibbonBeneath, RibbonOver), Look,
+            StepTheRibbon, ToThePage);
+        tools = new WindowTools(ToolRow, TaskBar, ribbon, commandList, () => window, Do, Commit, ToThePage);
+        system.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Guard("another size of text", () =>
+        {
+            ribbon.KeepRoom(ribbonStands);
+            tools.MakeAgain();
+            ShowCommands();
+        }));
         find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
             () => window, Commit, ToThePage);
         Navigation.PaneOpened += (_, _) => ShowCommands();
@@ -181,9 +204,12 @@ public sealed partial class MainWindow : Window
         {
             Log(differences);
         }
-        IReadOnlyList<Command> commands = CommandTable.Read();
-        menus.Build(commands);
-        tools.Build(commands);
+        commands = CommandTable.Read();
+        tools.Reads(commands);
+        commandList.Reads(commands);
+        ribbonStands = QuorraWindow.Ribbon(null);
+        ribbon.KeepRoom(ribbonStands);
+        ShowRooms(false);
         // Kept with the window: a document opened from its menu opens under the same words.
         settings = QuorraSettings.Create();
         // This window draws a clip's pictures over its screen annotation (ADR 3578).
@@ -290,6 +316,7 @@ public sealed partial class MainWindow : Window
                     timer.Interval = TimeSpan.FromMilliseconds(interval);
                     timer.Start();
                 }
+                atRest = sized && interval < 0 && !presentOwed;
                 ShowCommands();
                 return;
             }
@@ -306,14 +333,12 @@ public sealed partial class MainWindow : Window
     private void ApplyChrome(WindowChrome state, int? panel)
     {
         // Until a document stands here the pane is hidden, and what it says of itself is no person's choice.
-        ChromeLayout shown = chrome.Apply(state, chromed && Navigation.IsPaneOpen, panel);
+        ChromeLayout shown = allowed = chrome.Apply(state, chromed && Navigation.IsPaneOpen, panel);
         chromed = true;
-        Menu.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
         PermissionsButton.Visibility = shown.Permissions ? Visibility.Visible : Visibility.Collapsed;
-        tools.Allowed = shown.Tools;
+        ShowRooms(false);
         if (!shown.Tools)
         {
-            Tools.Visibility = Visibility.Collapsed;
             find.Close();
         }
         ShowCommands();
@@ -606,6 +631,8 @@ public sealed partial class MainWindow : Window
             Guard("the open", () =>
             {
                 window = QuorraWindow.Open(path, words);
+                // The tools go on as they stood without a document.
+                ribbonStands = QuorraWindow.RibbonStep(window, ribbonStands, Native.QUORRA_STEP_BEGIN, 0);
                 // The first resize joins the open, and nothing else would make one now.
                 Resize();
             });
@@ -766,11 +793,10 @@ public sealed partial class MainWindow : Window
     private void OnPageKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // A key typed into a control over the page is the control's.
-        if (!Area.IsPage(e.OriginalSource))
+        if (Area.IsPage(e.OriginalSource) && !OwnKey(e))
         {
-            return;
+            PressHeld(e);
         }
-        PressHeld(e);
     }
 
     // A key pressed while the menus, the tools, the find bar or a panel have the keyboard: a chord
@@ -778,11 +804,125 @@ public sealed partial class MainWindow : Window
     // that control's, and so is every key typed into a control over the page.
     private void OnWindowKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (!e.Handled && OwnKey(e))
+        {
+            return;
+        }
         bool chord = Held(VirtualKey.Control) || Held(VirtualKey.Menu)
             || (e.Key >= VirtualKey.F1 && e.Key <= VirtualKey.F24);
         if (!e.Handled && chord && !Area.Holds(e.OriginalSource))
         {
             PressHeld(e);
+        }
+    }
+
+    // The keys that are about this window's own parts: F6 goes round them, Ctrl+F1 folds the ribbon, and
+    // Alt with a letter reaches a tab that is not in sight. Whether the press was one of them.
+    private bool OwnKey(KeyRoutedEventArgs e)
+    {
+        bool control = Held(VirtualKey.Control);
+        bool alt = Held(VirtualKey.Menu);
+        bool taken = false;
+        Guard("a key of the tools", () =>
+        {
+            if (e.Key == VirtualKey.F6 && !control && !alt)
+            {
+                GoRound(Held(VirtualKey.Shift));
+                taken = true;
+            }
+            else if (e.Key == VirtualKey.F1 && control && !alt && RibbonBar.Visibility == Visibility.Visible)
+            {
+                StepTheRibbon(Native.QUORRA_STEP_FOLD, 0);
+                taken = true;
+            }
+            else if (alt && !control && e.Key is >= VirtualKey.A and <= VirtualKey.Z)
+            {
+                taken = ribbon.Reach((char)e.Key);
+            }
+        });
+        e.Handled |= taken;
+        return taken;
+    }
+
+    // F6: the keyboard goes from the tools to the panel, to the page and round again, and backwards with
+    // Shift.
+    private void GoRound(bool backwards)
+    {
+        bool Tool() => RibbonBar.Visibility == Visibility.Visible
+            ? ribbon.TakeKeyboard()
+            : (FocusManager.FindFirstFocusableElement(Tools.Visibility == Visibility.Visible ? Tools : Menu)
+                as Microsoft.UI.Xaml.Controls.Control)?.Focus(FocusState.Keyboard) == true;
+        bool Panel() => Navigation.IsPaneOpen && PanelChoice.Focus(FocusState.Keyboard);
+        bool Page() => Area.Focus(FocusState.Keyboard);
+        var stops = new Func<bool>[] { Tool, Panel, Page };
+        var at = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
+        int from = 2;
+        for (; at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at == RibbonBar || at == RibbonOver || at == Tools || at == Menu)
+            {
+                from = 0;
+                break;
+            }
+            if (at == PanelChoice || at == PanelRows)
+            {
+                from = 1;
+                break;
+            }
+        }
+        for (int gone = 1; gone <= stops.Length; gone++)
+        {
+            if (stops[(from + (backwards ? stops.Length - gone : gone)) % stops.Length]())
+            {
+                return;
+            }
+        }
+    }
+
+    // A step the ribbon takes by itself, shown at once: a letter typed next is looked for in what stands.
+    private void StepTheRibbon(uint step, int tab) => Guard("a tab of the tools", () =>
+    {
+        ribbonStands = QuorraWindow.RibbonStep(window, ribbonStands, step, tab);
+        ribbon.Show(ribbonStands);
+        Settle();
+        ShowCommands();
+    });
+
+    // The menu bar, the row or the ribbon, as the document allows and the person chose. With `fill` what
+    // stands there is made too; without, its room is kept and nothing more.
+    private void ShowRooms(bool fill)
+    {
+        static Visibility If(bool there) => there ? Visibility.Visible : Visibility.Collapsed;
+        ToolRooms rooms = ToolRooms.Of(allowed.Menu, allowed.Tools, tools.Hidden, ribbonStands.form == 1);
+        bool back = (rooms.Row && Tools.Visibility == Visibility.Collapsed)
+            || (rooms.Ribbon && RibbonBar.Visibility == Visibility.Collapsed);
+        Menu.Visibility = If(rooms.Menu);
+        Tools.Visibility = If(rooms.Row);
+        RibbonBar.Visibility = If(rooms.Ribbon);
+        if (rooms.Menu && fill)
+        {
+            if (!menusBuilt)
+            {
+                menusBuilt = true;
+                menus.Build(commands);
+            }
+            menus.Fill();
+        }
+        if (fill && (rooms.Row || rooms.Ribbon))
+        {
+            tools.Stand(rooms.Ribbon);
+        }
+        if (rooms.Ribbon)
+        {
+            ribbon.Show(ribbonStands);
+        }
+        else
+        {
+            RibbonOver.Visibility = Visibility.Collapsed;
+        }
+        if (back)
+        {
+            tools.Fit();
         }
     }
 
@@ -858,12 +998,13 @@ public sealed partial class MainWindow : Window
             showingCommands = false;
             Guard("the commands shown", () =>
             {
-                if (!menusFilled && (window is null || framed))
-                {
-                    menusFilled = true;
-                    menus.Fill();
-                }
                 ToolsShown? moved = window?.ToolsMoved(Navigation.IsPaneOpen);
+                tools.Know(moved);
+                if (window is not null)
+                {
+                    ribbonStands = QuorraWindow.Ribbon(window);
+                }
+                ShowRooms(ToolRooms.MayBeFilled(window is not null, framed, atRest));
                 byte[] states = QuorraWindow.CommandStates(window);
                 menus.Show(states, row => QuorraWindow.WhyNot(window, row));
                 tools.Show(moved, states);
@@ -879,12 +1020,15 @@ public sealed partial class MainWindow : Window
         {
             case Native.QUORRA_ACT_NOTHING:
                 return;
-            // The two a window without a document has too.
+            // The three a window without a document has too.
             case Native.QUORRA_ACT_OPEN_DOCUMENT:
                 Begin("a file to open", OpenChosen);
                 return;
             case Native.QUORRA_ACT_NOTICES:
                 Begin("the notices", ShowNotices);
+                return;
+            case Native.QUORRA_ACT_FIND_COMMAND:
+                Guard("the list of commands", commandList.Open);
                 return;
             default:
                 if (window is QuorraWindow open)
@@ -904,9 +1048,6 @@ public sealed partial class MainWindow : Window
                 return;
             case Native.QUORRA_ACT_FIND:
                 find.Open();
-                return;
-            case Native.QUORRA_ACT_FIND_COMMAND:
-                Say("The list of commands is not in this window yet. Every command is in the menus.");
                 return;
             case Native.QUORRA_ACT_ATTACH_TO_DOCUMENT:
                 Begin("a file to attach", () => Attach(open, false));
@@ -959,6 +1100,10 @@ public sealed partial class MainWindow : Window
         if (!e.GetCurrentPoint(Area).Properties.IsLeftButtonPressed || !Area.IsPage(e.OriginalSource))
         {
             return;
+        }
+        if (ribbon.IsOverThePage)
+        {
+            StepTheRibbon(Native.QUORRA_STEP_PUT_AWAY, 0);
         }
         Area.Focus(FocusState.Pointer);
         // The capture keeps a drag that leaves the area reporting to it; a capture refused, as

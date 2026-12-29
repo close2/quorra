@@ -1,4 +1,5 @@
-// The row of buttons above the page and the bar of the task beneath it (ADR 11173). What stands
+// The tools in either of their forms: what both share, and the row of buttons above the page with the bar
+// of the task beneath it (ADRs 11173, 11204). The ribbon is Ribbon.cs. What stands
 // where, what goes behind *more* in a narrow window, what the fields show and what a person typed into
 // one means are the library's answers, the same the Qt and the GTK window show.
 
@@ -10,10 +11,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Markup;
-using Microsoft.UI.Xaml.Media;
 using Quorra.Interop;
 using Windows.Foundation;
+using DispatcherQueuePriority = Microsoft.UI.Dispatching.DispatcherQueuePriority;
 using VirtualKey = Windows.System.VirtualKey;
 
 namespace Quorra.App;
@@ -32,7 +32,7 @@ internal sealed class ToolLine
     private readonly WindowTools tools;
     private readonly List<Stand> stands = new();
     private readonly Button more;
-    private IReadOnlyList<(uint Kind, int Row)> behind = Array.Empty<(uint, int)>();
+    private IReadOnlyList<Standing> behind = Array.Empty<Standing>();
     private int task;
 
     internal ToolLine(Grid line, uint list, WindowTools tools)
@@ -54,13 +54,11 @@ internal sealed class ToolLine
     /// <summary>The line made for <paramref name="chosen"/>'s task, its buttons new.</summary>
     internal void Build(int chosen)
     {
+        Clear();
         task = chosen;
-        line.Children.Clear();
-        line.ColumnDefinitions.Clear();
-        stands.Clear();
         behind = list == Native.QUORRA_TOOLS_BAR
             ? CommandTable.Places(Native.QUORRA_TOOLS_BEHIND, chosen)
-            : Array.Empty<(uint, int)>();
+            : Array.Empty<Standing>();
         foreach ((uint kind, int row) in CommandTable.Places(list, chosen))
         {
             FrameworkElement? shown = tools.Make(kind, row);
@@ -68,6 +66,15 @@ internal sealed class ToolLine
             Put(shown, kind == Native.QUORRA_PLACE_SPACE);
         }
         Put(more, false);
+    }
+
+    /// <summary>The line without anything in it.</summary>
+    internal void Clear()
+    {
+        line.Children.Clear();
+        line.ColumnDefinitions.Clear();
+        stands.Clear();
+        behind = Array.Empty<Standing>();
     }
 
     private void Put(FrameworkElement? shown, bool room)
@@ -107,33 +114,34 @@ internal sealed class ToolLine
             {
                 shown.Visibility = fits[at] && wanted ? Visibility.Visible : Visibility.Collapsed;
             }
-            hidden |= !fits[at] && IsCommand(stands[at].Kind);
+            hidden |= !fits[at] && new Standing(stands[at].Kind, stands[at].Row).IsCommand;
         }
         more.Visibility = always || hidden ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // A collapsed element asks for no room, so each is asked while it is shown.
-    private static int Width(FrameworkElement shown)
+    internal static int Width(FrameworkElement shown)
     {
         shown.Visibility = Visibility.Visible;
         shown.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         return (int)Math.Ceiling(shown.DesiredSize.Width);
     }
 
-    private static bool IsCommand(uint kind) => kind is Native.QUORRA_PLACE_COMMAND or Native.QUORRA_PLACE_MENU;
-
     private void FillMore(MenuFlyout menu)
     {
         menu.Items.Clear();
         var hidden = stands
             .Where(stand => stand.Shown is { Visibility: Visibility.Collapsed })
-            .Select(stand => (stand.Kind, stand.Row))
+            .Select(stand => new Standing(stand.Kind, stand.Row))
             .Concat(behind);
-        tools.FillMenu(menu.Items, hidden.Where(place => IsCommand(place.Kind)));
+        tools.FillMenu(menu.Items, hidden.Where(place => place.IsCommand));
     }
 }
 
-/// <summary>The row, the bar and their fields.</summary>
+/// <summary>The tools in the form the person chose, and the fields both forms have.</summary>
+/// <remarks>Nothing of them is made before <see cref="Stand"/> is called, which is once the first page is
+/// on the screen. The two forms have the same fields and not two pairs, so that a change of form takes
+/// along whatever is being typed (ADR 11188 point 4).</remarks>
 internal sealed class WindowTools
 {
     // The room a page's name and a size are typed in, which hold the longest a person usually meets:
@@ -141,99 +149,190 @@ internal sealed class WindowTools
     private const double PageWidth = 64;
     private const double SizeWidth = 176;
 
-    private readonly StackPanel around;
     private readonly Grid barLine;
     private readonly ToolLine row;
     private readonly ToolLine bar;
+    private readonly Ribbon ribbon;
     private readonly Func<QuorraWindow?> window;
     private readonly Action<int> choose;
     private readonly Action<string, Action<QuorraWindow>> commit;
     private readonly Action leave;
     private readonly List<(ButtonBase Button, Command Command)> buttons = new();
-    private readonly TextBox page = new() { Width = PageWidth, PlaceholderText = "Page" };
-    private readonly TextBlock pageOf = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly ComboBox size = new()
-    {
-        IsEditable = true,
-        Width = SizeWidth,
-        PlaceholderText = "Size",
-    };
-    private readonly ComboBox taskChoice = new();
-    private readonly ToggleButton hand = new() { AllowFocusOnInteraction = false };
+    private readonly CommandList list;
+    // Made with the first form that stands.
+    private Fields? fields;
     private IReadOnlyList<Command> commands = Array.Empty<Command>();
     private ToolsShown? shown;
     private byte[] states = Array.Empty<byte>();
     private int built = -1;
     private double room;
     private bool showing;
+    // Which form stands: true for the ribbon, null for none yet.
+    private bool? large;
+    // While the fields go from one form to the other, what is typed in them is nobody's to write over.
+    private bool moving;
     private (int Row, long At) pressed = (-1, 0);
 
-    /// <summary>The tools in <paramref name="around"/>, whose <paramref name="leave"/> gives the page the
-    /// keyboard again.</summary>
-    internal WindowTools(StackPanel around, Grid rowLine, Grid barLine, Func<QuorraWindow?> window,
-        Action<int> choose, Action<string, Action<QuorraWindow>> commit, Action leave)
+    /// <summary>The tools, whose <paramref name="leave"/> gives the page the keyboard again.</summary>
+    internal WindowTools(Grid rowLine, Grid barLine, Ribbon ribbon, CommandList list,
+        Func<QuorraWindow?> window, Action<int> choose, Action<string, Action<QuorraWindow>> commit,
+        Action leave)
     {
-        this.around = around;
         this.barLine = barLine;
+        this.ribbon = ribbon;
+        this.list = list;
         this.window = window;
         this.choose = choose;
         this.commit = commit;
         this.leave = leave;
         row = new ToolLine(rowLine, Native.QUORRA_TOOLS_ROW, this);
         bar = new ToolLine(barLine, Native.QUORRA_TOOLS_BAR, this);
+        ribbon.Uses(this);
     }
 
-    /// <summary>What the document and the presentation allow; the person's own choice is the library's.</summary>
-    internal bool Allowed { get; set; } = true;
+    // The fields and what stands beside the page's.
+    private sealed class Fields
+    {
+        internal readonly TextBox Page = new() { Width = PageWidth, PlaceholderText = "Page" };
+        internal readonly TextBlock PageOf = new() { VerticalAlignment = VerticalAlignment.Center };
+        internal readonly StackPanel PageField = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+        internal readonly ComboBox Size = new()
+        {
+            IsEditable = true,
+            Width = SizeWidth,
+            PlaceholderText = "Size",
+        };
+        internal readonly ComboBox Task = new();
+        internal readonly ToggleButton Hand = new() { AllowFocusOnInteraction = false };
+
+        internal Fields()
+        {
+            PageField.Children.Add(Page);
+            PageField.Children.Add(PageOf);
+        }
+    }
+
+    /// <summary>Whether the person hid the tools, whichever form they have.</summary>
+    internal bool Hidden { get; private set; }
 
     /// <summary>What the pointer over the page shows: 0 what is under it, 1 a cross, 2 a hand.</summary>
     internal uint Aim => shown?.Aim ?? 0;
 
-    /// <summary>The row and its fields made once.</summary>
-    internal void Build(IReadOnlyList<Command> table)
+    /// <summary>The commands the tools show, read from the library's table.</summary>
+    internal void Reads(IReadOnlyList<Command> table) => commands = table;
+
+    /// <summary>The tools made in the form that is wanted, where they stand in the other or in none.</summary>
+    internal void Stand(bool asRibbon)
     {
-        commands = table;
-        Name(page, "Page", Native.QUORRA_TOOLS_TEXT_PAGE_TIP);
-        Name(size, "Size", Native.QUORRA_TOOLS_TEXT_SIZE_TIP);
-        Name(taskChoice, "Task", Native.QUORRA_TOOLS_TEXT_TASK_TIP);
-        size.ItemsSource = CommandTable.Words(Native.QUORRA_TOOLS_TEXT_SIZE_NAME);
+        if (large == asRibbon)
+        {
+            return;
+        }
+        fields ??= MakeFields();
+        Fields made = fields;
+        bool first = large is null;
+        bool typing = made.Page.FocusState != FocusState.Unfocused;
+        (string typed, int from, int count) =
+            (made.Page.Text, made.Page.SelectionStart, made.Page.SelectionLength);
+        moving = !first;
+        large = asRibbon;
+        buttons.Clear();
+        built = -1;
+        row.Clear();
+        bar.Clear();
+        ribbon.Clear();
+        foreach (FrameworkElement field in new FrameworkElement[]
+            { made.PageField, made.Size, made.Task, made.Hand, list.Field })
+        {
+            (field.Parent as Panel)?.Children.Remove(field);
+        }
+        if (asRibbon)
+        {
+            ribbon.Make();
+        }
+        else
+        {
+            row.Build(0);
+            ShowBar(shown?.Task ?? 0);
+        }
+        if (shown is ToolsShown now)
+        {
+            ShowHand(now.Hand);
+            showing = true;
+            made.Task.SelectedIndex = now.Task;
+            showing = false;
+        }
+        if (first)
+        {
+            ShowPage();
+            ShowSize();
+            Fit();
+            return;
+        }
+        Fit();
+        made.Page.Text = typed;
+        // Once the field stands in its new place, which is when it can have the keyboard.
+        made.Page.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (typing)
+            {
+                made.Page.Focus(FocusState.Programmatic);
+                made.Page.Select(from, count);
+            }
+            moving = false;
+            ShowPage();
+        });
+    }
+
+    private Fields MakeFields()
+    {
+        var made = new Fields();
+        Name(made.Page, "Page", Native.QUORRA_TOOLS_TEXT_PAGE_TIP);
+        Name(made.Size, "Size", Native.QUORRA_TOOLS_TEXT_SIZE_TIP);
+        Name(made.Task, "Task", Native.QUORRA_TOOLS_TEXT_TASK_TIP);
+        made.Size.ItemsSource = CommandTable.Words(Native.QUORRA_TOOLS_TEXT_SIZE_NAME);
         IReadOnlyList<string> means = CommandTable.Words(Native.QUORRA_TOOLS_TEXT_TASK_MEANS);
         foreach (string name in CommandTable.Words(Native.QUORRA_TOOLS_TEXT_TASK_NAME))
         {
             var task = new ComboBoxItem { Content = name };
-            ToolTipService.SetToolTip(task, means[taskChoice.Items.Count]);
-            AutomationProperties.SetHelpText(task, means[taskChoice.Items.Count]);
-            taskChoice.Items.Add(task);
+            ToolTipService.SetToolTip(task, means[made.Task.Items.Count]);
+            AutomationProperties.SetHelpText(task, means[made.Task.Items.Count]);
+            made.Task.Items.Add(task);
         }
-        page.KeyDown += (_, e) => PageKey(e);
-        page.GotFocus += (_, _) => page.SelectAll();
-        page.LostFocus += (_, _) => ShowPage();
-        size.TextSubmitted += (_, typed) =>
+        made.Page.KeyDown += (_, e) => PageKey(e);
+        made.Page.GotFocus += (_, _) =>
+        {
+            if (!moving)
+            {
+                made.Page.SelectAll();
+            }
+        };
+        made.Page.LostFocus += (_, _) => ShowPage();
+        made.Size.TextSubmitted += (_, typed) =>
         {
             typed.Handled = true;
             TypeSize(typed.Text);
         };
-        size.SelectionChanged += (_, _) =>
+        made.Size.SelectionChanged += (_, _) =>
         {
-            if (!showing && size.SelectedItem is string chosen && size.SelectedIndex != shown?.SizeChosen)
+            if (!showing && made.Size.SelectedItem is string chosen && made.Size.SelectedIndex != shown?.SizeChosen)
             {
                 TypeSize(chosen);
             }
         };
-        taskChoice.SelectionChanged += (_, _) =>
+        made.Task.SelectionChanged += (_, _) =>
         {
-            if (!showing && taskChoice.SelectedIndex >= 0 && taskChoice.SelectedIndex != shown?.Task)
+            if (!showing && made.Task.SelectedIndex >= 0 && made.Task.SelectedIndex != shown?.Task)
             {
-                commit("a task chosen", open => open.ChooseTask(taskChoice.SelectedIndex));
+                commit("a task chosen", open => open.ChooseTask(made.Task.SelectedIndex));
             }
         };
-        hand.Click += (_, _) =>
+        made.Hand.Click += (_, _) =>
         {
             commit("the tool put down", open => open.PutToolDown());
             leave();
         };
-        row.Build(0);
-        ShowBar(0);
+        return made;
     }
 
     /// <summary>The width the window has for a line, which decides what goes behind *more*.</summary>
@@ -247,12 +346,46 @@ internal sealed class WindowTools
         Fit();
     }
 
-    private void Fit()
+    /// <summary>The form that stands made again, for text of another size.</summary>
+    internal void MakeAgain()
     {
-        if (room > 0)
+        if (large is bool form)
+        {
+            large = !form;
+            Stand(form);
+        }
+    }
+
+    /// <summary>What gives way asked again, for tools that were out of sight.</summary>
+    internal void Fit()
+    {
+        if (room <= 0)
+        {
+            return;
+        }
+        if (large == true)
+        {
+            ribbon.Fit(room);
+        }
+        else if (large == false)
         {
             row.Fit(room);
             bar.Fit(room);
+        }
+    }
+
+    /// <summary>What decides which form stands, where the library says another thing than before; all of
+    /// it is kept for tools that are not made yet.</summary>
+    internal void Know(ToolsShown? moved)
+    {
+        if (moved is null)
+        {
+            return;
+        }
+        Hidden = moved.Hidden;
+        if (large is null)
+        {
+            shown = moved;
         }
     }
 
@@ -260,6 +393,10 @@ internal sealed class WindowTools
     internal void Show(ToolsShown? moved, byte[] now)
     {
         states = now;
+        if (fields is not Fields made)
+        {
+            return;
+        }
         if (moved is not null)
         {
             bool held = moved.Hand != (shown?.Hand ?? -1);
@@ -269,9 +406,9 @@ internal sealed class WindowTools
             ShowPage();
             ShowSize();
             showing = true;
-            taskChoice.SelectedIndex = moved.Task;
+            made.Task.SelectedIndex = moved.Task;
             showing = false;
-            bool another = ShowBar(moved.Task);
+            bool another = large == false && ShowBar(moved.Task);
             if (held)
             {
                 ShowHand(moved.Hand);
@@ -281,7 +418,6 @@ internal sealed class WindowTools
                 Fit();
             }
         }
-        around.Visibility = Allowed && shown?.Hidden != true ? Visibility.Visible : Visibility.Collapsed;
         foreach ((ButtonBase button, Command command) in buttons)
         {
             byte state = now[command.Row];
@@ -292,8 +428,14 @@ internal sealed class WindowTools
                 held.IsChecked = (state & Native.QUORRA_MENU_LIT) != 0;
             }
         }
-        hand.IsChecked = true;
+        made.Hand.IsChecked = true;
     }
+
+    /// <summary>The buttons in <paramref name="gone"/> are there no longer.</summary>
+    internal void Forget(Func<ButtonBase, bool> gone) => buttons.RemoveAll(one => gone(one.Button));
+
+    /// <summary>A button that has just been made, as the last states say.</summary>
+    internal void ShowAgain() => Show(null, states.Length == 0 ? QuorraWindow.CommandStates(window()) : states);
 
     // The bar of `task`, made where it is another than the one that stands: whether it was.
     private bool ShowBar(int task)
@@ -303,7 +445,7 @@ internal sealed class WindowTools
             return false;
         }
         built = task;
-        buttons.RemoveAll(one => barLine.Children.Contains(one.Button));
+        Forget(button => barLine.Children.Contains(button));
         bar.Build(task);
         barLine.Visibility = bar.Any ? Visibility.Visible : Visibility.Collapsed;
         return true;
@@ -315,23 +457,23 @@ internal sealed class WindowTools
     /// <summary>What stands at a place, or nothing for the room between.</summary>
     internal FrameworkElement? Make(uint kind, int about)
     {
+        fields ??= MakeFields();
         switch (kind)
         {
             case Native.QUORRA_PLACE_COMMAND:
-                return ButtonFor(commands[about]);
+                return ButtonFor(commands[about], Face(commands[about]));
             case Native.QUORRA_PLACE_MENU:
-                return MenuFor(commands[about]);
+                return MenuFor(commands[about], commands[about].Submenu);
             case Native.QUORRA_PLACE_PAGE:
-                var field = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-                field.Children.Add(page);
-                field.Children.Add(pageOf);
-                return field;
+                return fields.PageField;
             case Native.QUORRA_PLACE_SIZE:
-                return size;
+                return fields.Size;
             case Native.QUORRA_PLACE_TASK:
-                return taskChoice;
+                return fields.Task;
             case Native.QUORRA_PLACE_HAND:
-                return hand;
+                return fields.Hand;
+            case Native.QUORRA_PLACE_SEARCH:
+                return list.Field;
             case Native.QUORRA_PLACE_LINE:
                 return new AppBarSeparator();
             default:
@@ -339,15 +481,47 @@ internal sealed class WindowTools
         }
     }
 
-    /// <summary>The commands at <paramref name="places"/> as rows of a menu, a submenu as one.</summary>
-    internal void FillMenu(IList<MenuFlyoutItemBase> into, IEnumerable<(uint Kind, int Row)> places)
+    /// <summary>The button of the ribbon for a command or a submenu, with a large picture over its words
+    /// or a small one beside them.</summary>
+    internal ButtonBase InTheRibbon(Standing place, bool over)
+    {
+        Command command = commands[place.Row];
+        bool menu = place.Kind == Native.QUORRA_PLACE_MENU;
+        string Part(uint own, uint submenu) => CommandTable.Part(place.Row, menu ? submenu : own);
+        object face = over
+            ? Faces.Over(
+                Part(Native.QUORRA_MENU_LARGE_PICTURE, Native.QUORRA_MENU_SUBMENU_LARGE_PICTURE),
+                Part(Native.QUORRA_MENU_LINES, Native.QUORRA_MENU_SUBMENU_LINES))
+            : Faces.Beside(
+                Part(Native.QUORRA_MENU_PICTURE, Native.QUORRA_MENU_SUBMENU_PICTURE),
+                menu ? command.Submenu : command.Label,
+                small: true);
+        return Faces.Flat(menu ? MenuFor(command, face) : ButtonFor(command, face));
+    }
+
+    /// <summary>The picture of a place at 32, for the button that stands for its whole group.</summary>
+    internal static string LargePicture(Standing place) => CommandTable.Part(place.Row,
+        place.Kind == Native.QUORRA_PLACE_MENU
+            ? Native.QUORRA_MENU_SUBMENU_LARGE_PICTURE
+            : Native.QUORRA_MENU_LARGE_PICTURE);
+
+    /// <summary>The commands at <paramref name="places"/> as rows of a menu, a submenu as one. With
+    /// <paramref name="lines"/> the lines between them are those of the list, and else the menus' own.</summary>
+    internal void FillMenu(IList<MenuFlyoutItemBase> into, IEnumerable<Standing> places, bool lines = false)
     {
         var rows = new CommandRows(choose);
-        foreach ((uint kind, int about) in places)
+        foreach (Standing place in places)
         {
-            rows.Add(into, kind == Native.QUORRA_PLACE_MENU
-                ? Within(commands[about].Submenu)
-                : new[] { commands[about] with { Submenu = string.Empty } });
+            if (!place.IsCommand)
+            {
+                into.Add(new MenuFlyoutSeparator());
+                continue;
+            }
+            Command command = commands[place.Row];
+            uint shape = lines ? command.Shape & ~Native.QUORRA_MENU_LINE : command.Shape;
+            rows.Add(into, place.Kind == Native.QUORRA_PLACE_MENU
+                ? Within(command.Submenu)
+                : new[] { command with { Submenu = string.Empty, Shape = shape } });
         }
         rows.Show(states, WhyNot);
     }
@@ -356,11 +530,11 @@ internal sealed class WindowTools
 
     private string? WhyNot(int about) => QuorraWindow.WhyNot(window(), about);
 
-    private ButtonBase ButtonFor(Command command)
+    private ButtonBase ButtonFor(Command command, object face)
     {
         // The kind that tells a screen reader it is pressed, where it can be.
         ButtonBase button = command.Is(Native.QUORRA_MENU_HOLDS) ? new ToggleButton() : new Button();
-        button.Content = Face(command);
+        button.Content = face;
         // A press with the mouse leaves the keyboard with the page; Tab still reaches the button.
         button.AllowFocusOnInteraction = false;
         CommandLook.Name(button, command);
@@ -387,17 +561,17 @@ internal sealed class WindowTools
         }
     }
 
-    private DropDownButton MenuFor(Command first)
+    private DropDownButton MenuFor(Command first, object face)
     {
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
             menu.Items.Clear();
-            FillMenu(menu.Items, Within(first.Submenu).Select(one => (Native.QUORRA_PLACE_COMMAND, one.Row)));
+            FillMenu(menu.Items, Within(first.Submenu).Select(one => new Standing(Native.QUORRA_PLACE_COMMAND, one.Row)));
         };
         var button = new DropDownButton
         {
-            Content = first.Submenu,
+            Content = face,
             Flyout = menu,
             AllowFocusOnInteraction = false,
         };
@@ -415,30 +589,19 @@ internal sealed class WindowTools
         {
             return command.Label;
         }
-        // A PathIcon takes the button's own ink, in every theme and in high contrast.
-        var icon = new PathIcon
-        {
-            Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), picture),
-            Width = 20,
-            Height = 20,
-        };
-        if (!command.Is(Native.QUORRA_MENU_WORDS))
-        {
-            return icon;
-        }
-        var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        face.Children.Add(icon);
-        face.Children.Add(new TextBlock { Text = command.Label });
-        return face;
+        return command.Is(Native.QUORRA_MENU_WORDS)
+            ? Faces.Beside(picture, command.Label)
+            : Faces.Picture(picture);
     }
 
     private void ShowHand(int about)
     {
-        if (about < 0)
+        if (about < 0 || fields is null)
         {
             return;
         }
         Command command = commands[about];
+        ToggleButton hand = fields.Hand;
         hand.Content = Face(command);
         AutomationProperties.SetName(hand, command.Label);
         const string Means = "This tool is in your hand. Press it to put it down.";
@@ -467,13 +630,19 @@ internal sealed class WindowTools
             return;
         }
         e.Handled = true;
-        Typed(page, Native.QUORRA_TOOLS_TEXT_PAGE_TIP, open => open.TypePage(page.Text));
+        if (fields?.Page is TextBox page)
+        {
+            Typed(page, Native.QUORRA_TOOLS_TEXT_PAGE_TIP, open => open.TypePage(page.Text));
+        }
     }
 
     private void TypeSize(string typed)
     {
-        Typed(size, Native.QUORRA_TOOLS_TEXT_SIZE_TIP, open => open.TypeSize(typed));
-        ShowSize();
+        if (fields?.Size is ComboBox size)
+        {
+            Typed(size, Native.QUORRA_TOOLS_TEXT_SIZE_TIP, open => open.TypeSize(typed));
+            ShowSize();
+        }
     }
 
     // What was typed carried to the window. Refused, the field keeps the words and the keyboard, and
@@ -499,25 +668,25 @@ internal sealed class WindowTools
     // The page is written into its field unless a person is typing there.
     private void ShowPage()
     {
-        if (shown is ToolsShown now)
+        if (shown is ToolsShown now && fields is Fields made)
         {
-            pageOf.Text = now.Of;
-            if (page.FocusState == FocusState.Unfocused)
+            made.PageOf.Text = now.Of;
+            if (!moving && made.Page.FocusState == FocusState.Unfocused)
             {
-                page.Text = now.Page;
+                made.Page.Text = now.Page;
             }
         }
     }
 
     private void ShowSize()
     {
-        if (shown is not ToolsShown now)
+        if (shown is not ToolsShown now || fields is not Fields made)
         {
             return;
         }
         showing = true;
-        size.SelectedIndex = now.SizeChosen;
-        size.Text = now.Size;
+        made.Size.SelectedIndex = now.SizeChosen;
+        made.Size.Text = now.Size;
         showing = false;
     }
 }

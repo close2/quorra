@@ -1,0 +1,81 @@
+// What a button of the tools shows: the library's picture, with words beside it or beneath it.
+
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Media;
+
+namespace Quorra.App;
+
+/// <summary>The faces of the buttons.</summary>
+internal static class Faces
+{
+    /// <summary>The side of a picture in the row, in a menu's button and beside words.</summary>
+    internal const double Small = 20;
+
+    // The side of one over its words.
+    private const double Large = 32;
+
+    // The words of the ribbon, the smallest Windows' guide allows; they grow with the system's own setting.
+    private const double WordsSize = 12;
+
+    /// <summary>A picture in a square of <paramref name="side"/>, in the ink of the button it stands in,
+    /// which follows every theme and high contrast; the square alone where there is none.</summary>
+    internal static FrameworkElement Picture(string data, double side = Small) => data.Length == 0
+        ? new Border { Width = side, Height = side }
+        : new PathIcon
+        {
+            Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data),
+            Width = side,
+            Height = side,
+        };
+
+    /// <summary>A small picture with <paramref name="words"/> beside it.</summary>
+    internal static StackPanel Beside(string data, string words, bool small = false)
+    {
+        var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        face.Children.Add(Picture(data));
+        var said = new TextBlock { Text = words, VerticalAlignment = VerticalAlignment.Center };
+        if (small)
+        {
+            said.FontSize = WordsSize;
+        }
+        face.Children.Add(said);
+        return face;
+    }
+
+    /// <summary>A large picture over <paramref name="lines"/>.</summary>
+    internal static StackPanel Over(string data, string lines)
+    {
+        var face = new StackPanel { Spacing = 2 };
+        face.Children.Add(Picture(data, Large));
+        face.Children.Add(Words(lines));
+        return face;
+    }
+
+    /// <summary>Words of the ribbon, in the middle of what they stand under.</summary>
+    internal static TextBlock Words(string words) => new()
+    {
+        Text = words,
+        FontSize = WordsSize,
+        TextAlignment = TextAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>A button of the ribbon: no edge and no ground of its own until it is pointed at, pressed
+    /// or on, since fifty edges side by side are what one would see first.</summary>
+    internal static T Flat<T>(T button)
+        where T : ButtonBase
+    {
+        button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        button.BorderThickness = new Thickness(0);
+        button.Padding = new Thickness(6, 2, 6, 2);
+        button.MinWidth = 0;
+        button.MinHeight = 0;
+        // A press with the mouse leaves the keyboard with the page; Tab still reaches the button.
+        button.AllowFocusOnInteraction = false;
+        return button;
+    }
+}

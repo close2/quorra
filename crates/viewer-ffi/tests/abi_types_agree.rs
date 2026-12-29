@@ -23,7 +23,7 @@ use viewer_ffi::abi::{
     PdfvFrame, PdfvGeometry, PdfvRichLeader, PdfvRichParagraph, PdfvRichRun, PdfvRichTab,
     PdfvRichTabs, PdfvViewing,
 };
-use viewer_ffi::{WindowChrome, WindowExtents, WindowPlacement, WindowTools};
+use viewer_ffi::{RibbonState, WindowChrome, WindowExtents, WindowPlacement, WindowTools};
 
 /// Each `typedef` the header declares and the Rust type behind it: the opaque handles first, then
 /// the eleven structures a caller lays out.
@@ -60,6 +60,8 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_window_extents", "WindowExtents"),
     ("quorra_window_placement", "WindowPlacement"),
     ("quorra_window_tools", "WindowTools"),
+    ("quorra_ribbon", "RibbonState"),
+    ("quorra_commands", "FoundCommands"),
 ];
 
 /// The text of `src/abi.rs` and of every module under `src/abi/`, where the entry points are.
@@ -195,6 +197,7 @@ fn placement_layouts() -> Vec<abi_agreement::Layout> {
             WindowTools,
             [task, hidden, hand, aim, size]
         ),
+        layout!("quorra_ribbon", RibbonState, [form, tab, body]),
     ]
 }
 

@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        514,
+        528,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -239,6 +239,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_keyboard(&mut expected);
     the_window(&mut expected);
     the_menus_and_the_tools(&mut expected);
+    the_ribbon(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
 
@@ -893,7 +894,10 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
 /// What is read of the menus, the row of buttons and its fields, and the bits of their states (ADRs
 /// 11172, 11173).
 fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
-    use viewer_ffi::{FieldTextKind, MenuFlags, MenuTextKind, PlaceKind, ToolsKind, ToolsTextKind};
+    use viewer_ffi::{
+        CommandsTextKind, FieldTextKind, MenuFlags, MenuTextKind, PlaceKind, ToolsKind,
+        ToolsTextKind,
+    };
     for (name, value) in [
         ("MENU_HEADING", MenuTextKind::Heading as i64),
         ("MENU_LABEL", MenuTextKind::Label as i64),
@@ -902,6 +906,14 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("MENU_SUBMENU_TIP", MenuTextKind::SubmenuTip as i64),
         ("MENU_CHORD", MenuTextKind::Chord as i64),
         ("MENU_PICTURE", MenuTextKind::Picture as i64),
+        ("MENU_LARGE_PICTURE", MenuTextKind::LargePicture as i64),
+        ("MENU_LINES", MenuTextKind::Lines as i64),
+        ("MENU_SUBMENU_PICTURE", MenuTextKind::SubmenuPicture as i64),
+        (
+            "MENU_SUBMENU_LARGE_PICTURE",
+            MenuTextKind::SubmenuLargePicture as i64,
+        ),
+        ("MENU_SUBMENU_LINES", MenuTextKind::SubmenuLines as i64),
         ("MENU_LINE", i64::from(MenuFlags::LINE)),
         ("MENU_SWITCH", i64::from(MenuFlags::SWITCH)),
         ("MENU_WORDS", i64::from(MenuFlags::WORDS)),
@@ -922,6 +934,9 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("PLACE_HAND", PlaceKind::Hand as i64),
         ("PLACE_LINE", PlaceKind::Line as i64),
         ("PLACE_SPACE", PlaceKind::Space as i64),
+        ("PLACE_FILE", PlaceKind::File as i64),
+        ("PLACE_TABS", PlaceKind::Tabs as i64),
+        ("PLACE_SEARCH", PlaceKind::Search as i64),
         ("TOOLS_TEXT_PAGE_TIP", ToolsTextKind::PageTip as i64),
         ("TOOLS_TEXT_SIZE_TIP", ToolsTextKind::SizeTip as i64),
         ("TOOLS_TEXT_TASK_TIP", ToolsTextKind::TaskTip as i64),
@@ -932,6 +947,48 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("FIELD_OF", FieldTextKind::Of as i64),
         ("FIELD_SIZE", FieldTextKind::Size as i64),
         ("FIELD_REFUSED", FieldTextKind::Refused as i64),
+        ("COMMANDS_BENEATH", CommandsTextKind::Beneath as i64),
+        ("COMMANDS_NOTHING", CommandsTextKind::Nothing as i64),
+        ("COMMANDS_PROMPT", CommandsTextKind::Prompt as i64),
+        ("COMMANDS_KEYS", CommandsTextKind::Keys as i64),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
+}
+
+/// The ribbon's lists, words, shapes, steps and what its letters reach (ADR 11204).
+fn the_ribbon(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{ReachKind, RibbonKind, RibbonStep, RibbonTextKind, ShapeKind};
+    for (name, value) in [
+        ("RIBBON_LINE", RibbonKind::Line as i64),
+        ("RIBBON_FILE", RibbonKind::File as i64),
+        ("RIBBON_LARGE", RibbonKind::Large as i64),
+        ("RIBBON_SMALL", RibbonKind::Small as i64),
+        ("RIBBON_BEHIND", RibbonKind::Behind as i64),
+        ("RIBBON_WHOLE", RibbonKind::Whole as i64),
+        ("RIBBON_TEXT_TAB_NAME", RibbonTextKind::TabName as i64),
+        ("RIBBON_TEXT_TAB_MEANS", RibbonTextKind::TabMeans as i64),
+        ("RIBBON_TEXT_TAB_LETTERS", RibbonTextKind::TabLetters as i64),
+        ("RIBBON_TEXT_GROUP_NAME", RibbonTextKind::GroupName as i64),
+        ("RIBBON_TEXT_GROUP_LINES", RibbonTextKind::GroupLines as i64),
+        ("RIBBON_TEXT_FILE_NAME", RibbonTextKind::FileName as i64),
+        ("RIBBON_TEXT_FILE_MEANS", RibbonTextKind::FileMeans as i64),
+        (
+            "RIBBON_TEXT_FILE_LETTERS",
+            RibbonTextKind::FileLetters as i64,
+        ),
+        ("SHAPE_LARGE", ShapeKind::Large as i64),
+        ("SHAPE_SMALL", ShapeKind::Small as i64),
+        ("SHAPE_ONE", ShapeKind::One as i64),
+        ("SHAPE_MORE", ShapeKind::More as i64),
+        ("REACH_COMMAND", ReachKind::Command as i64),
+        ("REACH_MENU", ReachKind::Menu as i64),
+        ("REACH_GROUP", ReachKind::Group as i64),
+        ("STEP_PRESS_TAB", RibbonStep::PressTab as i64),
+        ("STEP_REACH_TAB", RibbonStep::ReachTab as i64),
+        ("STEP_FOLD", RibbonStep::Fold as i64),
+        ("STEP_PUT_AWAY", RibbonStep::PutAway as i64),
+        ("STEP_BEGIN", RibbonStep::Begin as i64),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }

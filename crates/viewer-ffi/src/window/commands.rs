@@ -1,5 +1,5 @@
 //! The menus, the tools and the find bar of a C caller's window: a command chosen, a field typed
-//! into, a copy saved where the person says (ADRs 11172 and 11173).
+//! into, a copy saved where the person says (ADRs 11172, 11173 and 11204).
 
 use std::path::Path;
 
@@ -10,6 +10,7 @@ use viewer_host::{Key, Mode, Modifiers, tools};
 
 use super::Window;
 use crate::keyboard::{ActKind, SYSTEM};
+use crate::ribbon::{self, RibbonState, RibbonStep};
 use crate::tools::FieldTextKind;
 use crate::{Status, menu};
 
@@ -184,6 +185,33 @@ impl Window {
         self.typed_wrong.is_empty()
     }
 
+    /// How the ribbon stands.
+    #[must_use]
+    pub fn ribbon(&self) -> RibbonState {
+        RibbonState::of(self.state.tools)
+    }
+
+    /// The ribbon takes `of_it`, and is put as `state` says first where it begins there.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] for a state or a tab that states nothing.
+    pub fn step_the_ribbon(
+        &mut self,
+        state: RibbonState,
+        of_it: RibbonStep,
+        tab: u32,
+    ) -> Result<(), Status> {
+        if of_it == RibbonStep::Begin {
+            state.put(&mut self.state.tools)?;
+        }
+        if let Some(said) = ribbon::step(&mut self.state.tools, of_it, tab)? {
+            self.say(said);
+        }
+        self.settle();
+        Ok(())
+    }
+
     /// The tool of the row at `index` is taken up and stays in the hand after each use: a double
     /// click on its button, whose first click may have put it down.
     ///
@@ -251,11 +279,12 @@ mod tests {
             .filter(|(state, _)| **state == 0)
             .map(|(_, entry)| entry.label)
             .collect();
-        assert_eq!(usable, ["Open…", "Third-Party Notices"]);
+        assert_eq!(usable, ["Open…", "Find a Command…", "Third-Party Notices"]);
         let print = menu::rows()[row("Print…")];
         assert!(menu::reason(None, print).is_some_and(|said| said.contains("No document")));
         let chosen = menu::chosen_without_a_document;
         assert_eq!(chosen(row("Open…")), Ok(ActKind::OpenDocument));
+        assert_eq!(chosen(row("Find a Command…")), Ok(ActKind::FindCommand));
         assert_eq!(chosen(row("Print…")), Err(Status::NoAnswer));
         let ctrl = |key| {
             let held = Modifiers {
@@ -282,6 +311,47 @@ mod tests {
         let picture = said("Save", MenuTextKind::Picture);
         assert!(picture.starts_with("F1 M"), "{picture}");
         assert!(picture.ends_with(" Z"), "{picture}");
+        let large = said("Next Page", MenuTextKind::LargePicture);
+        assert!(large.starts_with("F1 M") && large != said("Next Page", MenuTextKind::Picture));
+        assert_eq!(said("Previous Page", MenuTextKind::Lines), "Previous\nPage");
+        assert_eq!(
+            said("Single Page", MenuTextKind::SubmenuLines),
+            "Page\nLayout"
+        );
+        let of_the_menu = said("Single Page", MenuTextKind::SubmenuLargePicture);
+        assert!(of_the_menu.starts_with("F1 M"), "{of_the_menu}");
+        assert_eq!(said("Save", MenuTextKind::SubmenuPicture), "");
+    }
+
+    /// One command changes the form, and what the person was doing stays: the page, the task and
+    /// the tool in the hand.
+    #[test]
+    fn a_change_of_form_loses_nothing() {
+        let mut window = three_pages("form.pdf");
+        assert!(window.type_page("2"));
+        window.choose(row("Text Box")).expect("a row");
+        for (label, form) in [("Large with Words", 1), ("Small in One Row", 0)] {
+            window.choose(row(label)).expect("a row");
+            assert!(window.tools_moved(false) || form == u32::from(cfg!(windows)));
+            assert_eq!(window.ribbon().form, form, "{label}");
+            assert_eq!(page_shown(&window), 1);
+            assert!(window.state.showing.annotating.is_armed(), "{label}");
+            assert_eq!(window.state.tools.task, viewer_host::menu::Task::Comment);
+        }
+    }
+
+    /// A command chosen from the list stands at its head the next time.
+    #[test]
+    fn a_command_used_comes_first() {
+        let mut window = three_pages("used.pdf");
+        let print = row("Print…");
+        window.command_used(print).expect("a row");
+        let found = crate::FoundCommands::look(Some(&window), String::new());
+        assert_eq!(found.row(0).map(|(row, _)| row), Some(print));
+        assert_eq!(
+            window.command_used(menu::rows().len()),
+            Err(Status::OutOfRange)
+        );
     }
 
     /// A window on a document of three pages that shows one word twice on its first page, once on
@@ -522,6 +592,7 @@ mod tests {
     #[test]
     fn escape_puts_a_tool_down_before_the_bar() {
         let mut window = three_pages("escape.pdf");
+        window.choose(row("Small in One Row")).expect("a row");
         window.choose(row("Text Box")).expect("a row");
         assert!(window.state.showing.annotating.is_armed());
         assert!(window.tools_moved(false));
@@ -551,7 +622,12 @@ mod tests {
             .into_iter()
             .map(placed)
             .collect();
-        for kind in [PlaceKind::Page, PlaceKind::Size, PlaceKind::Task] {
+        for kind in [
+            PlaceKind::Page,
+            PlaceKind::Size,
+            PlaceKind::Task,
+            PlaceKind::Search,
+        ] {
             assert!(
                 row_of_buttons.iter().any(|(holds, _)| *holds == kind),
                 "{kind:?}"

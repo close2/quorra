@@ -506,6 +506,11 @@ extern "C" {
 #define QUORRA_MENU_SUBMENU_TIP 4u
 #define QUORRA_MENU_CHORD       5u
 #define QUORRA_MENU_PICTURE     6u
+#define QUORRA_MENU_LARGE_PICTURE         7u
+#define QUORRA_MENU_LINES                 8u
+#define QUORRA_MENU_SUBMENU_PICTURE       9u
+#define QUORRA_MENU_SUBMENU_LARGE_PICTURE 10u
+#define QUORRA_MENU_SUBMENU_LINES         11u
 /* The bits of a row's shape: a line above it, a tick it can wear, a button that shows its words, a
  * tool it takes up, which a double click keeps in the hand, and a button that can stand as on. */
 #define QUORRA_MENU_LINE   1u
@@ -525,7 +530,8 @@ extern "C" {
 #define QUORRA_TOOLS_BEHIND 2u
 #define QUORRA_TOOLS_FOOT   3u
 /* What a place in a list holds: a command's button, a button that opens a submenu, the page's field,
- * the size's, the choice of the task, the tool in the hand, a line, and room. */
+ * the size's, the choice of the task, the tool in the hand, a line, room, the ribbon's *File*, its
+ * tabs, and the field in which a command is looked for. */
 #define QUORRA_PLACE_COMMAND 0u
 #define QUORRA_PLACE_MENU    1u
 #define QUORRA_PLACE_PAGE    2u
@@ -534,6 +540,9 @@ extern "C" {
 #define QUORRA_PLACE_HAND    5u
 #define QUORRA_PLACE_LINE    6u
 #define QUORRA_PLACE_SPACE   7u
+#define QUORRA_PLACE_FILE    8u
+#define QUORRA_PLACE_TABS    9u
+#define QUORRA_PLACE_SEARCH  10u
 /* What quorra_tools_text reads. */
 #define QUORRA_TOOLS_TEXT_PAGE_TIP   0u
 #define QUORRA_TOOLS_TEXT_SIZE_TIP   1u
@@ -547,6 +556,50 @@ extern "C" {
 #define QUORRA_FIELD_OF      1u
 #define QUORRA_FIELD_SIZE    2u
 #define QUORRA_FIELD_REFUSED 3u
+
+/* The ribbon's lists (ADR 11204): the line of tabs, what its *File* opens, and of a group its large
+ * pictures, its small ones, what its name opens, and all of it as one menu. */
+#define QUORRA_RIBBON_LINE   0u
+#define QUORRA_RIBBON_FILE   1u
+#define QUORRA_RIBBON_LARGE  2u
+#define QUORRA_RIBBON_SMALL  3u
+#define QUORRA_RIBBON_BEHIND 4u
+#define QUORRA_RIBBON_WHOLE  5u
+/* What quorra_ribbon_text reads: a tab's name, its meaning and the letters that open it with Alt,
+ * of which the first is the one to show, a group's name on one line and on the one or two it has
+ * beneath a large picture, and the same three of *File*. */
+#define QUORRA_RIBBON_TEXT_TAB_NAME    0u
+#define QUORRA_RIBBON_TEXT_TAB_MEANS   1u
+#define QUORRA_RIBBON_TEXT_TAB_LETTERS 2u
+#define QUORRA_RIBBON_TEXT_GROUP_NAME  3u
+#define QUORRA_RIBBON_TEXT_GROUP_LINES 4u
+#define QUORRA_RIBBON_TEXT_FILE_NAME   5u
+#define QUORRA_RIBBON_TEXT_FILE_MEANS  6u
+#define QUORRA_RIBBON_TEXT_FILE_LETTERS 7u
+/* The shape of a group: with large pictures, with small ones, as one button, or behind *more*. */
+#define QUORRA_SHAPE_LARGE 0u
+#define QUORRA_SHAPE_SMALL 1u
+#define QUORRA_SHAPE_ONE   2u
+#define QUORRA_SHAPE_MORE  3u
+/* What a letter reaches: a command, a submenu's button, or what the group at a place opens. */
+#define QUORRA_REACH_COMMAND 0u
+#define QUORRA_REACH_MENU    1u
+#define QUORRA_REACH_GROUP   2u
+/* The steps the ribbon takes by itself: a tab pressed, one reached with an arrow or its letter, the
+ * groups folded away or back, what stands over the page put away, and a window that goes on where the
+ * one without a document stood. */
+#define QUORRA_STEP_PRESS_TAB 0u
+#define QUORRA_STEP_REACH_TAB 1u
+#define QUORRA_STEP_FOLD      2u
+#define QUORRA_STEP_PUT_AWAY  3u
+#define QUORRA_STEP_BEGIN     4u
+
+/* What quorra_commands_text reads (ADR 11205): what stands beneath a line's name, what an empty list
+ * says, what stands in the empty field, and what the keys do. */
+#define QUORRA_COMMANDS_BENEATH 0u
+#define QUORRA_COMMANDS_NOTHING 1u
+#define QUORRA_COMMANDS_PROMPT  2u
+#define QUORRA_COMMANDS_KEYS    3u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per
@@ -2595,6 +2648,8 @@ typedef struct quorra_owed quorra_owed;
  * archive key asks for (ADR 2156). A new handle states none of them.
  */
 typedef struct quorra_settings quorra_settings;
+/* The commands something typed may mean, freed with quorra_commands_free. */
+typedef struct quorra_commands quorra_commands;
 
 /* The acts a document asks of this machine, each at a QUORRA_LEVEL_*. */
 #define QUORRA_POLICY_LINKS              0u  /* §12.6.4.8: a URI handed to another program */
@@ -3246,10 +3301,12 @@ int32_t quorra_print_losses_sentence(const quorra_print_loss_batch *losses, size
  * A caller builds its menus from the words once, and afterwards reads only the states.
  */
 size_t  quorra_menu_count(void);
-/* The words of a row, `part` a QUORRA_MENU_HEADING to _PICTURE, by the two-call idiom; empty where
+/* The words of a row, `part` a QUORRA_MENU_HEADING to _SUBMENU_LINES, by the two-call idiom; empty where
  * the row has none: no submenu, no chord, no picture. The chord is as a person reads it,
  * "Ctrl+Shift+S"; what presses it is still quorra_window_press_held. The picture is path data as SVG
- * and XAML both read it, in a square of 20, filled by the nonzero rule, for the button's ink. */
+ * and XAML both read it, in a square of 20, filled by the nonzero rule, for the button's ink; the
+ * large one is in a square of 32. The lines are the name as it stands beneath a large picture, broken
+ * by a newline where it has two. */
 int32_t quorra_menu_text(size_t index, uint32_t part, char *out, size_t cap, size_t *needed);
 /* The letter that opens the row's heading with Alt, a character of ASCII, and the row's shape. */
 int32_t quorra_menu_entry(size_t index, uint32_t *letter, uint32_t *flags);
@@ -3334,6 +3391,71 @@ int32_t quorra_window_type_size(quorra_window *window, const char *typed);
  * and whatever is in the hand put down, for a press on the button that shows it. */
 int32_t quorra_window_keep_tool(quorra_window *window, size_t index);
 int32_t quorra_window_put_tool_down(quorra_window *window);
+
+/* ------------------------------------------------------------------------------------------------
+ * The ribbon: the tools with large pictures and their words, a tab for each task (ADR 11204). It is
+ * the other form of the row and holds every row of the menus. A person changes between the two with
+ * two rows of the menus, and a caller shows the one quorra_window_ribbon names.
+ *
+ * `list` is a QUORRA_RIBBON_*, `tab` a tab's place and `group` a group's place in it; the line and
+ * the *File* menu read neither. QUORRA_OUT_OF_RANGE for a tab, a group or a place there is none of.
+ * What a place is about is quorra_tools_place's.
+ */
+int32_t quorra_ribbon_count(uint32_t list, uint32_t tab, size_t group, size_t *count);
+int32_t quorra_ribbon_place(uint32_t list, uint32_t tab, size_t group, size_t index, uint32_t *kind,
+                            size_t *row);
+/* The words, `part` a QUORRA_RIBBON_TEXT_*. The tabs and the groups of one are lists:
+ * QUORRA_OUT_OF_RANGE ends one. */
+int32_t quorra_ribbon_text(uint32_t part, uint32_t tab, size_t group, char *out, size_t cap,
+                           size_t *needed);
+/* The letter at `index` among those of a tab, which a person types once the tab is open: a character
+ * of ASCII, with a QUORRA_REACH_* and the row, or the group's place. QUORRA_OUT_OF_RANGE ends them.
+ * A letter is the same in every width: that of a group is the button it is in a narrow window, and
+ * else the menu its name opens. */
+int32_t quorra_ribbon_letter(uint32_t tab, size_t index, uint32_t *letter, uint32_t *reach,
+                             size_t *about);
+/* The QUORRA_SHAPE_* of each of `groups` groups in `room`. `widths` holds three for each, one group
+ * after another: with large pictures, with small ones, as one button. *more* takes `more`. */
+int32_t quorra_ribbon_fit(const int32_t *widths, size_t groups, int32_t room, int32_t more,
+                          uint8_t *shapes);
+/* Which places of the line of tabs stay in `room`, one byte each, and in `*one` whether the tabs are
+ * one button, `one_tab` wide, that names the open one. `count` is the line's own. A command that went
+ * is offered in the *File* menu. */
+int32_t quorra_ribbon_fit_line(const int32_t *widths, size_t count, int32_t one_tab, int32_t room,
+                               bool *one, uint8_t *stays);
+typedef struct quorra_ribbon {
+    uint32_t form; /* 0 the row, 1 the ribbon */
+    uint32_t tab;  /* the open tab */
+    uint32_t body; /* where its groups are: 0 beneath the tabs, 1 folded away, 2 over the page */
+} quorra_ribbon;
+/* Which form the tools have and how the ribbon stands, asked after every call. With `window` NULL, how
+ * a window that has no document begins on this system. */
+int32_t quorra_window_ribbon(const quorra_window *window, quorra_ribbon *ribbon);
+/* The ribbon takes a QUORRA_STEP_*, `tab` the tab a step of a tab is about, and `*ribbon` is how it
+ * stands after it. A window without a document keeps its ribbon itself: with `window` NULL the step is
+ * taken from `*ribbon`, and QUORRA_STEP_BEGIN gives that to the window of its first document. */
+int32_t quorra_window_ribbon_step(quorra_window *window, quorra_ribbon *ribbon, uint32_t step,
+                                  uint32_t tab);
+
+/* ------------------------------------------------------------------------------------------------
+ * The list of *Find a Command…*, for QUORRA_ACT_FIND_COMMAND and for a field beside the tools (ADR
+ * 11205): the commands that what a person typed may mean, the likeliest first, and all of them for
+ * nothing typed. `window` may be NULL, for one that has no document.
+ */
+int32_t quorra_commands_find(const quorra_window *window, const char *typed,
+                             quorra_commands **commands);
+void    quorra_commands_free(quorra_commands *commands);
+int32_t quorra_commands_count(const quorra_commands *commands, size_t *count);
+/* The row of the menus a line is about, whose name, chord and picture are read as a menu's, and
+ * whether it can do nothing now, which the words beneath it then explain. */
+int32_t quorra_commands_row(const quorra_commands *commands, size_t index, size_t *row,
+                            bool *dimmed);
+/* The words, `part` a QUORRA_COMMANDS_*; `index` is the line and read for what stands beneath one. */
+int32_t quorra_commands_text(const quorra_commands *commands, uint32_t part, size_t index, char *out,
+                             size_t cap, size_t *needed);
+/* A row was chosen from the list and is done with quorra_window_menu_choose: the next list asked for
+ * with nothing typed begins with it. */
+int32_t quorra_window_command_used(quorra_window *window, size_t row);
 
 #ifdef __cplusplus
 }

@@ -149,3 +149,11 @@ internal struct quorra_window_tools
     internal uint aim;
     internal int size;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct quorra_ribbon
+{
+    internal uint form;
+    internal uint tab;
+    internal uint body;
+}

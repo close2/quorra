@@ -838,12 +838,12 @@ jobs:
 
           if ($failed.Count -gt 0) { throw "$($failed.Count) of Table 147's sentences were not held: $($failed -join ' | ')" }
 
-      # The menus, the row of tools and the find bar as a screen reader meets them: found, read and
-      # pressed through UI Automation in the published window, once on a document and once without
-      # one (ADRs 11172, 11173). It needs the desktop this runner has. The photographs are kept
+      # The menus, the tools in both forms, the list of commands and the find bar as a screen reader
+      # meets them: found, read and pressed through UI Automation in the published window, on a
+      # document, without one, and in dark, large text and high contrast (ADRs 11173, 11204, 11205). It needs the desktop this runner has. The photographs are kept
       # whatever it said, because nobody here can look at the window otherwise.
       - name: Read and press the window's commands through UI Automation
-        timeout-minutes: 10
+        timeout-minutes: 14
         shell: pwsh
         run: |
           tools/check-winui-window.ps1 -Window window-publish/Quorra.App.exe -Document doc/corpora-own/type4_pi.pdf -Shots window-shots

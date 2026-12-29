@@ -51,6 +51,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 mod collection_reads;
+mod command_list;
 mod commands;
 mod conversion;
 mod edits;
@@ -67,12 +68,14 @@ mod popup_reads;
 mod print_job;
 mod queries;
 mod rendering;
+mod ribbon_calls;
 mod shared;
 mod structure_reads;
 mod tool_calls;
 mod window_calls;
 
 pub use self::collection_reads::*;
+pub use self::command_list::*;
 pub use self::commands::*;
 pub use self::conversion::*;
 pub use self::edits::*;
@@ -89,6 +92,7 @@ pub use self::popup_reads::*;
 pub use self::print_job::*;
 pub use self::queries::*;
 pub use self::rendering::*;
+pub use self::ribbon_calls::*;
 pub use self::structure_reads::*;
 pub use self::tool_calls::*;
 pub use self::window_calls::*;

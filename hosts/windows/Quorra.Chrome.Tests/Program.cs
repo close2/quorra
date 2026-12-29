@@ -30,6 +30,30 @@ Equal(new(true, false, true, true, true, true, false), chrome.Apply(shown, false
 Equal(new(true, false, true, true, true, true, false), chrome.Apply(shown, true, -1));
 Equal(new(true, false, true, true, true, true, true), chrome.Apply(shown, true));
 
+// ADR 11204: a window that opens a document makes nothing of its tools before the first page is on the
+// screen; one that never shows a page makes them once it has come to rest, and one without a document
+// has nothing to wait for.
+Holds(!ToolRooms.MayBeFilled(document: true, pageShown: false, atRest: false), "nothing before page one");
+Holds(ToolRooms.MayBeFilled(document: true, pageShown: true, atRest: false), "the tools after page one");
+Holds(ToolRooms.MayBeFilled(document: true, pageShown: false, atRest: true), "the tools of a locked document");
+Holds(ToolRooms.MayBeFilled(document: false, pageShown: false, atRest: false), "the tools without a document");
+// One form stands. The ribbon has every command and takes the menu bar's place; hidden, or not allowed
+// by the document, it gives it back.
+Holds(ToolRooms.Of(true, true, hidden: false, large: true) == new ToolRooms(false, false, true), "the ribbon alone");
+Holds(ToolRooms.Of(true, true, hidden: false, large: false) == new ToolRooms(true, true, false), "the menus and the row");
+Holds(ToolRooms.Of(true, true, hidden: true, large: true) == new ToolRooms(true, false, false), "the menus for a hidden ribbon");
+Holds(ToolRooms.Of(true, false, hidden: false, large: true) == new ToolRooms(true, false, false), "the menus for HideToolbar");
+Holds(ToolRooms.Of(false, true, hidden: false, large: false) == new ToolRooms(false, true, false), "the row for HideMenubar");
+Holds(ToolRooms.Of(false, false, hidden: false, large: true) == new ToolRooms(false, false, false), "nothing in full screen");
+// The room kept for the ribbon holds its text: three rows of 16 and a name of 16, and twice that where
+// the person chose text of twice the size.
+RibbonHeights usual = RibbonHeights.For(1);
+RibbonHeights large = RibbonHeights.For(2);
+Holds(usual.Small >= 16 && usual.Name >= 16 && usual.Line >= 20, "the usual text has room");
+Holds(large.Small >= 32 && large.Name >= 32 && large.Line >= 40, "text of twice the size has room");
+Holds(usual.Things == 3 * usual.Small && usual.Body == usual.Things + usual.Name + RibbonHeights.Around, "the groups' room");
+Console.WriteLine("Tools: nothing before page one, one form at a time, room for the text passed.");
+
 // ADR 5181: the keyboard layout's language, named as the language question offers it. The language
 // identifier is the input locale identifier's low word; Windows names the default sort without a
 // suffix, and names no language for 0. Windows alone has the two libraries, so elsewhere the

@@ -131,6 +131,7 @@
 pub mod abi;
 
 pub mod answers;
+mod commands;
 mod events;
 pub mod form;
 mod keyboard;
@@ -139,6 +140,7 @@ mod menu;
 mod panels;
 mod printing;
 mod reads;
+mod ribbon;
 mod session;
 mod settings;
 mod shapes;
@@ -149,6 +151,7 @@ mod window;
 pub use answers::{
     Collection, ColumnFacts, Matches, Miniature, NodeFacts, NodeStyle, ObjectRef, Popups, Structure,
 };
+pub use commands::{CommandsTextKind, FoundCommands};
 pub use events::{Events, ScriptQuestionNumbers, Searched, TransitionNumbers};
 pub use form::Form;
 pub use keyboard::{ActKind, KeyKind};
@@ -167,6 +170,7 @@ pub use menu::{MenuFlags, MenuTextKind};
 pub use panels::{Outline, OutlineStyle, Panel};
 pub use printing::{PrintFindingKind, PrintLosses};
 pub use reads::Reads;
+pub use ribbon::{ReachKind, RibbonKind, RibbonState, RibbonStep, RibbonTextKind, ShapeKind};
 pub use session::{
     FrameInfo, Session, clock_date, data_format_of_media_type, rasterise, rasterise_window,
     window_for,

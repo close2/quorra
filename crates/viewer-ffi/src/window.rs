@@ -286,8 +286,10 @@ impl Window {
             Refusals::Sent(refusing),
             hearing,
         );
+        let mut state = launch.state(path, Trace::off(std::time::Instant::now()));
+        state.tools = crate::RibbonState::first();
         Ok(Self {
-            state: launch.state(path, Trace::off(std::time::Instant::now())),
+            state,
             owing: Owing::default(),
             scale: 1.0,
             status: String::new(),

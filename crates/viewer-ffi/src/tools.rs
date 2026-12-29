@@ -62,6 +62,12 @@ pub enum PlaceKind {
     Line = 6,
     /// Room that pushes what follows to the far end.
     Space = 7,
+    /// The button that opens the ribbon's *File* menu.
+    File = 8,
+    /// The ribbon's tabs.
+    Tabs = 9,
+    /// The field in which a command is looked for.
+    Search = 10,
 }
 
 /// What is read of the tools beside their state: `QUORRA_TOOLS_TEXT_*`.
@@ -162,7 +168,13 @@ pub(crate) fn task(index: u32) -> Option<Task> {
 /// What stands in one list, from left to right.
 pub(crate) fn places(list: ToolsKind, task: Task) -> Vec<Place> {
     match list {
-        ToolsKind::Row => tools::layout(SYSTEM).row,
+        ToolsKind::Row => {
+            // The field for a command before the button at the row's end, as in the ribbon: this
+            // window's one row is a line of its own, and narrower than most windows (ADR 11205).
+            let mut row = tools::layout(SYSTEM).row;
+            row.insert(row.len().saturating_sub(1), Place::Search);
+            row
+        }
         ToolsKind::Bar => tools::bar(SYSTEM, task).shown,
         ToolsKind::Behind => tools::bar(SYSTEM, task).behind,
         ToolsKind::Foot => tools::layout(SYSTEM).foot,
@@ -185,6 +197,9 @@ pub(crate) fn placed(place: Place) -> (PlaceKind, usize) {
         Place::Hand => (PlaceKind::Hand, 0),
         Place::Line => (PlaceKind::Line, 0),
         Place::Space => (PlaceKind::Space, 0),
+        Place::File => (PlaceKind::File, 0),
+        Place::Tabs => (PlaceKind::Tabs, 0),
+        Place::Search => (PlaceKind::Search, 0),
     }
 }
 

@@ -74,20 +74,23 @@ internal static unsafe class CommandTable
     /// <summary>A command's picture as path data in a square of 20, or empty where it has none.</summary>
     internal static string Picture(int row) => Text(row, Native.QUORRA_MENU_PICTURE);
 
+    /// <summary>Another part of a row the ribbon draws, a QUORRA_MENU_LARGE_PICTURE to _SUBMENU_LINES.</summary>
+    internal static string Part(int row, uint part) => Text(row, part);
+
     /// <summary>What stands in a QUORRA_TOOLS_* list of <paramref name="task"/>: each place's
     /// QUORRA_PLACE_* and the row it is about.</summary>
-    internal static IReadOnlyList<(uint Kind, int Row)> Places(uint list, int task)
+    internal static IReadOnlyList<Standing> Places(uint list, int task)
     {
         nuint count = 0;
         Library.Check("quorra_tools_count", Native.quorra_tools_count(list, checked((uint)task), &count));
-        var places = new List<(uint, int)>(checked((int)count));
+        var places = new List<Standing>(checked((int)count));
         for (nuint index = 0; index < count; index++)
         {
             uint kind = 0;
             nuint row = 0;
             Library.Check("quorra_tools_place",
                 Native.quorra_tools_place(list, checked((uint)task), index, &kind, &row));
-            places.Add((kind, checked((int)row)));
+            places.Add(new Standing(kind, checked((int)row)));
         }
         return places;
     }

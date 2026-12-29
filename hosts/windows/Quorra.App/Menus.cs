@@ -47,8 +47,12 @@ internal static class CommandLook
             return;
         }
         AutomationProperties.SetHelpText(shown, said);
-        ToolTipService.SetToolTip(shown, said);
+        // A menu's row shows its name and its keys itself; a button may show a picture alone.
+        ToolTipService.SetToolTip(shown, shown is MenuFlyoutItem ? said : Named(command) + "\n" + said);
     }
+
+    private static string Named(Command command) =>
+        command.Chord.Length == 0 ? command.Label : $"{command.Label} ({command.Chord})";
 }
 
 /// <summary>Rows of commands in menus: made once, and shown as the library's states say.</summary>

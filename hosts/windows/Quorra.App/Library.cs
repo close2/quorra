@@ -83,6 +83,11 @@ internal static unsafe class Library
     internal static string ReadTextOfAnyKind(string entryPoint, TwoCall call) =>
         ReadTextUnless(Native.QUORRA_WRONG_KIND, entryPoint, call) ?? string.Empty;
 
+    /// <summary><see cref="ReadText"/> of one of a list, whose end the library answers with
+    /// QUORRA_OUT_OF_RANGE: null there.</summary>
+    internal static string? ReadTextUntilTheEnd(string entryPoint, TwoCall call) =>
+        ReadTextUnless(Native.QUORRA_OUT_OF_RANGE, entryPoint, call);
+
     // The text, or null where the library answers `none`; any other refusal throws.
     private static string? ReadTextUnless(int none, string entryPoint, TwoCall call)
     {
