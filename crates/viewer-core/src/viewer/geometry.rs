@@ -56,7 +56,7 @@ impl Viewer {
     ///
     /// Not [`Self::selected`]'s text itself, which is a slice of the readback wherever it can be
     /// ([`Selected::text`]): a copy is a new string, and the order it is read in is the copy's.
-    pub(super) fn copied_text(open: &Open) -> Option<String> {
+    pub(crate) fn copied_text(open: &Open) -> Option<String> {
         let spans = open.spans();
         if spans.is_empty() {
             return None;

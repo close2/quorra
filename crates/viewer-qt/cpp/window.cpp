@@ -6070,9 +6070,33 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
                  .arg(country->currentText())
                  .arg(country->currentIndex()));
     }
+    // *Undo* says what it would take back, in its menu and on its button, and is dimmed with nothing
+    // to take back (ADR 11256).
+    const auto undoSays = [&window]() -> QStringList {
+        for (std::size_t heading = 0; heading < window.commands_.size(); ++heading) {
+            for (const QtCommandEntry& entry : window.host_->command_menu(heading)) {
+                const QString label = text(entry.label);
+                if (label == QLatin1String("Undo") || label.startsWith(QLatin1String("Undo:"))) {
+                    return {label, text(entry.tip), QString::number(entry.enabled)};
+                }
+            }
+        }
+        return {};
+    };
+    const QStringList nothing = undoSays();
+    if (nothing.value(0) != QLatin1String("Undo") || nothing.value(2) != QLatin1String("0")
+        || nothing.value(1) != QLatin1String("There is no change to take back.")) {
+        fail(QStringLiteral("with nothing changed, the entry says %1").arg(nothing.join(QLatin1Char('|'))));
+    }
     country->setCurrentIndex(0);
     if (held(0) != QStringLiteral("a")) {
         fail(QStringLiteral("the first option chosen left the field holding \"%1\"").arg(held(0)));
+    }
+    const QStringList afterwards = undoSays();
+    if (!afterwards.value(0).startsWith(QLatin1String("Undo: \"a\" in "))
+        || !afterwards.value(1).startsWith(QLatin1String("Takes back: \"a\" in "))
+        || afterwards.value(2) != QLatin1String("1")) {
+        fail(QStringLiteral("with an option afterwards, the entry says %1").arg(afterwards.join(QLatin1Char('|'))));
     }
     undo();
     if (!held(0).isEmpty() || country->currentIndex() != -1) {

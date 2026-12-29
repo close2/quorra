@@ -87,6 +87,8 @@ mod search_tests;
 mod signature_report_tests;
 #[cfg(test)]
 mod turned_controls_tests;
+#[cfg(test)]
+mod undo_words_tests;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).
 #[cfg(test)]
 use crate::worker_programs;

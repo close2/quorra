@@ -755,6 +755,17 @@ pub enum Command {
     /// A new edit after an undo discards what was undone, which is what a single log with a
     /// cursor means and what every editor does.
     Redo,
+    /// Undo or redo as far as this moment of [`crate::Viewer::past`], in one step.
+    ///
+    /// A moment inside a typing that has ended goes to the end of that typing, as an undo does
+    /// (ADR 7933).
+    BackTo(crate::Moment),
+    /// Take one entry of [`crate::Viewer::past`] out by itself and leave what came after it.
+    ///
+    /// An entry of the log like any edit, so [`Self::Undo`] puts back what it took out. Where
+    /// something later rests on the entry nothing is done and [`crate::Event::HeldInPlace`] says
+    /// what (ADR 11257).
+    TakeOut(crate::Moment),
     /// §7.11.4: take an embedded file's bytes out of the document.
     ///
     /// Answered with [`crate::Event::Extracted`] carrying the decoded bytes, or with

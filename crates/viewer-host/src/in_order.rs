@@ -275,6 +275,8 @@ impl Given {
             | Command::Supply { .. } => shown(None),
             Command::Undo
             | Command::Redo
+            | Command::BackTo(_)
+            | Command::TakeOut(_)
             | Command::Save
             | Command::SaveRevocation
             | Command::Archive(_)

@@ -21,9 +21,12 @@ const A_PAGE: i32 = 8;
 impl Host {
     /// The lines for what was typed.
     pub(super) fn command_lines(&self, typed: &str) -> Vec<Line> {
-        found(SYSTEM, typed, &self.state.recent_commands, &|entry| {
+        let mut lines = found(SYSTEM, typed, &self.state.recent_commands, &|entry| {
             entry.dimmed(&self.state)
-        })
+        });
+        viewer_host::past::Steps::of(&self.state.viewer, self.state.documents.focused())
+            .beneath(&mut lines);
+        lines
     }
 
     /// Puts the list up, with nothing typed: beneath the field in the line of tabs where that is in

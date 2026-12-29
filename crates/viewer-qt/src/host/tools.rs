@@ -3,7 +3,8 @@
 //! 11164).
 
 use pdf_render::{Path, PathCommand};
-use viewer_host::menu::{ENTRIES, Entry, Submenu, Task};
+use viewer_host::menu::{ENTRIES, Entry, Needs, Submenu, Task};
+use viewer_host::past::Steps;
 use viewer_host::picture::{PictureSize, picture};
 use viewer_host::ribbon::{self, Letters};
 use viewer_host::tools::{self, Aim, Body, Form, Place, TASKS};
@@ -43,7 +44,10 @@ impl Host {
             within_tip: within(|submenu| submenu.tip),
             line: entry.line,
             label: entry.label.to_owned(),
-            tip: dimmed.unwrap_or(entry.tip).to_owned(),
+            tip: dimmed.map_or_else(
+                || entry.tip_with(&self.steps_of(entry)).into_owned(),
+                str::to_owned,
+            ),
             enabled: dimmed.is_none(),
             key,
             shift: held.shift,
@@ -51,6 +55,24 @@ impl Host {
             alt: held.alt,
             checkable: checked.is_some(),
             checked: checked.unwrap_or(false),
+        }
+    }
+
+    /// The same in a menu, where *Undo* and *Redo* say in their name what they do.
+    pub(super) fn entry_in_a_menu(&self, index: usize, entry: &Entry) -> QtCommandEntry {
+        QtCommandEntry {
+            label: entry.label_with(&self.steps_of(entry)).into_owned(),
+            ..self.entry_shown(index, entry)
+        }
+    }
+
+    /// What `entry` would take back or do again in the document in front, where it is *Undo* or
+    /// *Redo*. The other entries do not ask, and there are some two hundred of them.
+    fn steps_of(&self, entry: &Entry) -> Steps {
+        if matches!(entry.needs, Needs::ToUndo | Needs::ToRedo) {
+            Steps::of(&self.state.viewer, self.state.documents.focused())
+        } else {
+            Steps::default()
         }
     }
 
@@ -147,7 +169,7 @@ impl Host {
             .iter()
             .enumerate()
             .filter(|(_, entry)| entry.within.is_some_and(|menu| menu.label == label))
-            .map(|(index, entry)| self.entry_shown(index, entry))
+            .map(|(index, entry)| self.entry_in_a_menu(index, entry))
             .collect()
     }
 

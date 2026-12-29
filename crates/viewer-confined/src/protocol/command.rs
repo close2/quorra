@@ -221,6 +221,10 @@ pub(super) mod command_kind {
     // A document open again in the worker that replaces a dead one: whether it had been shown, and
     // the person's answer about its scripts (ADR 9939).
     pub(in crate::protocol) const REOPENED: u8 = 74;
+    /// `Command::BackTo`.
+    pub(in crate::protocol) const BACK_TO: u8 = 75;
+    /// `Command::TakeOut`.
+    pub(in crate::protocol) const TAKE_OUT: u8 = 76;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -636,6 +640,12 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         }
         Command::Redo => {
             writer.u8(k::REDO);
+        }
+        Command::BackTo(at) => {
+            writer.u8(k::BACK_TO).u32(at.edits).u32(at.acts);
+        }
+        Command::TakeOut(at) => {
+            writer.u8(k::TAKE_OUT).u32(at.edits).u32(at.acts);
         }
         Command::Extract { name } => {
             writer.u8(k::EXTRACT).str(name);
@@ -1331,6 +1341,8 @@ pub(crate) fn decode_command_holding(
         k::EDIT => Command::Edit(decode_edit(&mut reader)?),
         k::UNDO => Command::Undo,
         k::REDO => Command::Redo,
+        k::BACK_TO => Command::BackTo(super::moment(&mut reader)?),
+        k::TAKE_OUT => Command::TakeOut(super::moment(&mut reader)?),
         k::EXTRACT => Command::Extract {
             name: reader.string("an attachment's name")?,
         },

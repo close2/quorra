@@ -940,6 +940,8 @@ fn works_on_the_document(command: &Command) -> bool {
             Command::Edit(_)
                 | Command::Undo
                 | Command::Redo
+                | Command::BackTo(_)
+                | Command::TakeOut(_)
                 | Command::CommitField { .. }
                 | Command::CancelField { .. }
                 | Command::AnswerScripts { .. }
@@ -1008,7 +1010,12 @@ pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Viewer) -> BTr
                     front = None;
                 }
             }
-            Command::Edit(_) | Command::Undo | Command::Redo | Command::CommitField { .. } => {
+            Command::Edit(_)
+            | Command::Undo
+            | Command::Redo
+            | Command::BackTo(_)
+            | Command::TakeOut(_)
+            | Command::CommitField { .. } => {
                 worked_on.extend(front);
             }
             _ => {}

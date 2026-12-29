@@ -22,7 +22,7 @@ use std::rc::Weak;
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
-use viewer_host::menu::{ENTRIES, Entry, Heading};
+use viewer_host::menu::{ENTRIES, Entry, Heading, Needs};
 
 use super::input::{SYSTEM, keyval};
 use super::{Host, with};
@@ -122,7 +122,13 @@ pub(super) fn tick_as_it_opens(button: &gtk4::MenuButton, me: &Weak<RefCell<Host
     let listener = me.clone();
     button.connect_active_notify(move |button| {
         if button.is_active() {
-            with(&listener, |host| host.tick_the_switches());
+            let menu = button.menu_model();
+            with(&listener, |host| {
+                host.tick_the_switches();
+                if let Some(menu) = &menu {
+                    host.say_what_is_undone(menu);
+                }
+            });
         }
     });
 }
@@ -235,6 +241,32 @@ fn sections<'a>(entries: impl Iterator<Item = (usize, &'a Entry)>) -> gio::Menu 
     menu
 }
 
+/// Puts each of `named`, an action with its label and its item, where `menu` or a menu in it has the
+/// action under another label.
+fn rename(menu: &gio::MenuModel, named: &[(String, String, gio::MenuItem)]) {
+    let said = |at: i32, attribute: &str| {
+        menu.item_attribute_value(at, attribute, None)
+            .and_then(|value| value.get::<String>())
+    };
+    for at in 0..menu.n_items() {
+        for link in [gio::MENU_LINK_SECTION, gio::MENU_LINK_SUBMENU] {
+            if let Some(inner) = menu.item_link(at, link) {
+                rename(&inner, named);
+            }
+        }
+        let action = said(at, gio::MENU_ATTRIBUTE_ACTION);
+        if let Some((_, label, new)) = named
+            .iter()
+            .find(|(name, ..)| action.as_ref() == Some(name))
+            && said(at, gio::MENU_ATTRIBUTE_LABEL).as_ref() != Some(label)
+            && let Some(menu) = menu.downcast_ref::<gio::Menu>()
+        {
+            menu.remove(at);
+            menu.insert_item(at, new);
+        }
+    }
+}
+
 /// One entry as a menu item: its label, its action and the chord shown beside it.
 pub(super) fn item(index: usize, entry: &Entry) -> gio::MenuItem {
     let item = gio::MenuItem::new(
@@ -252,6 +284,26 @@ impl Host {
     /// or when the pointer reaches the header before one (ADR 8632).
     pub(super) fn furnish_the_command_menus(&mut self) {
         self.ui.commands.furnish(&self.ui.window, &self.me);
+    }
+
+    /// Has *Undo* and *Redo* in `menu` say what they would do now. A `GMenu` item cannot be changed,
+    /// so one with another name takes its place; every other item stays the one it is.
+    pub(super) fn say_what_is_undone(&self, menu: &gio::MenuModel) {
+        let steps =
+            viewer_host::past::Steps::of(&self.state.viewer, self.state.documents.focused());
+        let named: Vec<_> = ENTRIES
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| matches!(entry.needs, Needs::ToUndo | Needs::ToRedo))
+            .map(|(index, entry)| {
+                let new = item(index, entry);
+                // An underscore of the document's is no letter to press.
+                let label = entry.label_with(&steps).replace('_', "__");
+                new.set_label(Some(&label));
+                (format!("{MENU_ACTIONS}.{}", action_name(index)), label, new)
+            })
+            .collect();
+        rename(menu, &named);
     }
 
     /// Ticks each switch's entry as the window stands.

@@ -371,6 +371,10 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    (ADRs 10106, 10146), and a press in the command after a button's value goes with that value (ADR 10319). An undo stops only where `crates/viewer-core/src/open/edits.rs::steps_at`
    allows: a field's typing and the commit that ended it are one step, so no undo leaves a field typed
    and uncommitted after the focus has left it (ADR 7933).
+   Beside each entry stands what it was in terms of the page — the field's name, what it said before, where it is
+   (`crates/viewer-core/src/open/past.rs::noted`) — of which a window makes *Undo: "30 May" to "3 June" on
+   page 1* (`crates/viewer-host/src/past.rs::sentence`, ADR 11256); and an entry may take an earlier one out,
+   which the replay then passes over (ADR 11257).
 3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` first asks
    `fields.rs::takes` whether a field of this type can take a value of this shape from a person at
    all: a push button takes nothing, a list box takes only its own options, and a radio set with
@@ -450,7 +454,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051 and ADR 10052. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256 and ADR 11257, and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 

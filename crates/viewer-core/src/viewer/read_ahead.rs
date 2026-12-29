@@ -97,6 +97,8 @@ const fn spares_the_read(command: &Command) -> bool {
         | Command::Edit(_)
         | Command::Undo
         | Command::Redo
+        | Command::BackTo(_)
+        | Command::TakeOut(_)
         | Command::CommitField { .. }
         | Command::CancelField { .. }
         | Command::OpeningList { .. }

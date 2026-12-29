@@ -250,6 +250,14 @@ fn archiving_target(word: &str) -> Result<pdf_archive::Target, ProtocolError> {
     })
 }
 
+/// A moment of the list of what was done, as [`command`] and [`event`] both write it.
+fn moment(reader: &mut Reader<'_>) -> Result<viewer_core::Moment, ProtocolError> {
+    Ok(viewer_core::Moment {
+        edits: reader.u32("how many edits a moment stands after")?,
+        acts: reader.u32("how many of the document's own acts since")?,
+    })
+}
+
 /// Writes a [`FRAME_READ_AHEAD`]'s payload: the pages the worker is not to read ahead.
 pub(crate) fn encode_not_ahead(pages: &[usize]) -> Vec<u8> {
     let mut writer = Writer::new();

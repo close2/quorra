@@ -215,7 +215,10 @@ impl Host {
         entry.missing(match entry.needs {
             Needs::LongDraw => self.waiting.is_some(),
             Needs::Conversion => self.converter.is_running(),
+            // What was done is in the worker's log, and an undo that finds nothing does nothing.
             Needs::Nothing
+            | Needs::ToUndo
+            | Needs::ToRedo
             | Needs::MarkedWords
             | Needs::HeldThing
             | Needs::AnotherDocument

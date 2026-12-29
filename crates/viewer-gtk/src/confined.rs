@@ -2035,6 +2035,10 @@ impl ConfinedWindow {
             // damaged region is in the next frame the batch already asked for.
             // The kept edits have read the second by now (ADR 10167).
             Event::Damage(_) | Event::PassedNoEdit { .. } => {}
+            // No line of this window takes a change out by itself, and its viewer would say why not.
+            Event::HeldInPlace { by, .. } => {
+                viewer_host::say!("{}", viewer_host::past::held(by, &[]));
+            }
             Event::Dirty { dirty, .. } => {
                 if let Some(dirty) = self.kept.told(dirty) {
                     self.marked(dirty);
@@ -2576,6 +2580,7 @@ fn unserved(event: &Event) -> &'static str {
         | Event::AttachmentsChanged { .. }
         | Event::LayersChanged { .. }
         | Event::PassedNoEdit { .. }
+        | Event::HeldInPlace { .. }
         | Event::Extracted { .. }
         | Event::Printing { .. }
         | Event::Refused { .. }

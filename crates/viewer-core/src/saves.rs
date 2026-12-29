@@ -21,7 +21,7 @@ use pdf_model::view::Work;
 /// person on a full disk may save many times. Past the bound the oldest is forgotten, and a word
 /// about it then changes nothing: the unsaved mark stays on, which asks a person once too often
 /// and never once too few.
-const MOST_WAITING: usize = 16;
+pub(crate) const MOST_WAITING: usize = 16;
 
 /// The name of one save: on the event that hands over its bytes, and on
 /// [`crate::Command::Written`].

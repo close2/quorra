@@ -298,6 +298,8 @@ fn every_carried_command_round_trips() {
             name: "data.csv".to_owned(),
         }),
         Command::Undo,
+        Command::BackTo(viewer_core::Moment { edits: 7, acts: 1 }),
+        Command::TakeOut(viewer_core::Moment { edits: 3, acts: 0 }),
         Command::Redo,
         Command::Extract {
             name: "attachment.txt".to_owned(),

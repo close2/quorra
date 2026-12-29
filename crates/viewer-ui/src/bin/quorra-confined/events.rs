@@ -164,6 +164,10 @@ impl Host {
                     self.marked(dirty);
                 }
             }
+            // No line of this window takes a change out by itself, and its viewer would say why not.
+            Event::HeldInPlace { by, .. } => {
+                viewer_host::say!("{}", viewer_host::past::held(by, &[]));
+            }
             // Seven arms with nothing to do, and each for its own reason, kept in one place so
             // that a message added to the boundary still breaks this build: a `Closed` follows
             // this window's own `Close` and nothing else; a `Transition` never fires because this

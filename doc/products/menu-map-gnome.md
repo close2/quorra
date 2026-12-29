@@ -79,9 +79,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
-| Undo |  | Ctrl+Z | there | Z; does not say what | ADR 10840 |
-| Redo |  | Ctrl+Shift+Z | there | Y | ADR 10840 |
-| What I Changed |  |  | missing beneath: a list in the panel |  | ADR 10840 |
+| Undo |  | Ctrl+Z | there | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840 |
+| Redo |  | Ctrl+Shift+Z | there | Ctrl+Shift+Z, Ctrl+Y, Y; says what | ADR 10840 |
+| What I Changed |  |  | missing; the list is there beneath (ADRs 11256 to 11258) |  | ADR 10840 |
 | · | | | | | |
 | Cut |  | Ctrl+X | missing beneath |  | ADR 10841 |
 | Copy |  | Ctrl+C | there | Ctrl+C |  |

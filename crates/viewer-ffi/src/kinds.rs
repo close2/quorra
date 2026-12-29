@@ -192,7 +192,9 @@ impl EventKind {
             Event::Saved { .. } => Self::Saved,
             Event::Appended { .. } => Self::Appended,
             Event::Extracted { .. } => Self::Extracted,
-            Event::Refused { .. } => Self::Refused,
+            // The person asked for something and it was not done, for a reason in a sentence. No
+            // function of this interface asks for it yet.
+            Event::Refused { .. } | Event::HeldInPlace { .. } => Self::Refused,
             Event::Reported { .. } => Self::Reported,
             Event::Searched { .. } => Self::Searched,
             Event::Asking { .. } => Self::Asking,

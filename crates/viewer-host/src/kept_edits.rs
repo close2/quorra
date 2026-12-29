@@ -9,12 +9,13 @@
 //! commands of the kinds it is sent anyway.
 //!
 //! Kept are the commands that make the worker's log what it is: [`Command::Edit`],
-//! [`Command::CommitField`], [`Command::CancelField`], [`Command::Undo`] and [`Command::Redo`], in
-//! the order they were sent. An undo is kept as an undo rather than by removing what it took back,
-//! because what one step of an undo is, is the viewer's to decide, and the redo a person can still
-//! ask for is then there as well. **One that crossed no edit of the person's is not kept**
-//! ([`Event::PassedNoEdit`]): what it took back, a button's reset or a script's work, is not in the
-//! new worker's log, and there it would take back an edit instead (ADR 10167).
+//! [`Command::CommitField`], [`Command::CancelField`], [`Command::Undo`], [`Command::Redo`],
+//! [`Command::BackTo`] and [`Command::TakeOut`], in the order they were sent. An undo is kept as an
+//! undo rather than by removing what it took back, because what one step of an undo is, is the
+//! viewer's to decide, and the redo a person can still ask for is then there as well. **One that
+//! crossed no edit of the person's is not kept** ([`Event::PassedNoEdit`]): what it took back, a
+//! button's reset or a script's work, is not in the new worker's log, and there it would take back
+//! an edit instead (ADR 10167).
 //!
 //! **Never kept is a command that does something outside the document's log.** A save would write a
 //! second file; an answer is about a question the dead viewer asked; a file supplied or fetched
@@ -50,7 +51,7 @@ use pdf_model::restriction::Operation;
 use pdf_model::view::{Entered, QualifiedName};
 use pdf_syntax::ObjectId;
 use viewer_core::{
-    A_READ_ONLY_PRESS, AttachHome, Command, Committing, DocumentId, Edit, Event,
+    A_READ_ONLY_PRESS, AttachHome, Command, Committing, DocumentId, Edit, Event, Moment,
     ONE_QUESTION_AT_A_TIME, PointerAction, Printing, Purpose, QuestionNumber, RestrictionLevel,
     RestrictionOverride, RestrictionPolicy, RestrictionScope, SaveNumber, Selection, Viewing,
 };
@@ -230,6 +231,11 @@ enum Act {
     Undo,
     /// [`Command::Redo`].
     Redo,
+    /// [`Command::BackTo`]. A moment is counted in the person's edits, so that it names the same one
+    /// in a worker in which no script ran (ADR 11257).
+    BackTo(Moment),
+    /// [`Command::TakeOut`].
+    TakeOut(Moment),
     /// The keyboard may have left the field typed into, which commits it in the worker with no
     /// command of its own. Never stored: [`KeptEdits::left`] turns it into a commit where it did.
     Left,
@@ -319,7 +325,13 @@ impl Kept {
             Act::Edit(Edit::SetField { field, .. } | Edit::ChooseFile { field, .. })
             | Act::Commit(field, _)
             | Act::Cancel(field) => Some(field),
-            Act::Edit(_) | Act::Undo | Act::Redo | Act::Left | Act::CommitsAll => None,
+            Act::Edit(_)
+            | Act::Undo
+            | Act::Redo
+            | Act::BackTo(_)
+            | Act::TakeOut(_)
+            | Act::Left
+            | Act::CommitsAll => None,
         }
     }
 
@@ -365,7 +377,12 @@ impl Kept {
                 | Edit::Resize { .. } => 0,
             },
             Act::Commit(field, _) | Act::Cancel(field) => field.len(),
-            Act::Undo | Act::Redo | Act::Left | Act::CommitsAll => 0,
+            Act::Undo
+            | Act::Redo
+            | Act::BackTo(_)
+            | Act::TakeOut(_)
+            | Act::Left
+            | Act::CommitsAll => 0,
         };
         text.saturating_add(size_of::<Self>())
     }
@@ -451,6 +468,8 @@ impl Kept {
             }),
             Act::Undo => commands.push(Command::Undo),
             Act::Redo => commands.push(Command::Redo),
+            Act::BackTo(at) => commands.push(Command::BackTo(*at)),
+            Act::TakeOut(at) => commands.push(Command::TakeOut(*at)),
             Act::Left | Act::CommitsAll => {}
         }
     }
@@ -817,7 +836,12 @@ pub fn together(held: &[Command]) -> usize {
     // An undo is the last of its exchange, whose answer says whether it crossed an edit.
     let stepped = held
         .iter()
-        .position(|command| matches!(command, Command::Undo | Command::Redo))
+        .position(|command| {
+            matches!(
+                command,
+                Command::Undo | Command::Redo | Command::BackTo(_) | Command::TakeOut(_)
+            )
+        })
         .map(|at| at.saturating_add(1));
     [edit, left, selects, stepped]
         .into_iter()
@@ -861,6 +885,11 @@ impl KeptEdits {
             Command::CancelField { field } => self.send_plain(Act::Cancel(field.clone())),
             Command::Undo => self.send_plain(Act::Undo),
             Command::Redo => self.send_plain(Act::Redo),
+            Command::BackTo(at) => self.send_plain(Act::BackTo(*at)),
+            Command::TakeOut(at) => {
+                self.send_plain(Act::CommitsAll);
+                self.send_plain(Act::TakeOut(*at));
+            }
             Command::Save | Command::SaveFreshCopy { .. } | Command::SaveRevocation => {
                 self.send_plain(Act::CommitsAll);
                 self.out.saves = true;
@@ -896,10 +925,12 @@ impl KeptEdits {
     /// Whether the exchange out with the worker holds a change to the document it has not answered.
     #[must_use]
     pub fn a_change_is_out(&self) -> bool {
-        self.out
-            .acts
-            .iter()
-            .any(|kept| matches!(kept.act, Act::Edit(_) | Act::Undo | Act::Redo))
+        self.out.acts.iter().any(|kept| {
+            matches!(
+                kept.act,
+                Act::Edit(_) | Act::Undo | Act::Redo | Act::BackTo(_) | Act::TakeOut(_)
+            )
+        })
     }
 
     /// The levels the document is read under, its own departures included.
@@ -1167,6 +1198,9 @@ impl KeptEdits {
         let passed_no_edit = events
             .iter()
             .any(|event| matches!(event, Event::PassedNoEdit { .. }));
+        let held_in_place = events
+            .iter()
+            .any(|event| matches!(event, Event::HeldInPlace { .. }));
         // An edit that would ask while another question waits is not done, and is said in a report.
         let passed_over = events.iter().any(|event| {
             matches!(event, Event::Reported { notes, .. }
@@ -1184,7 +1218,9 @@ impl KeptEdits {
             }
             if kept.act == Act::Left {
                 self.left(focus);
-            } else if passed_no_edit && matches!(kept.act, Act::Undo | Act::Redo) {
+            } else if passed_no_edit && matches!(kept.act, Act::Undo | Act::Redo | Act::BackTo(_))
+                || held_in_place && matches!(kept.act, Act::TakeOut(_))
+            {
                 // What it took back or gave back is not in the list.
             } else if !matches!(kept.act, Act::Edit(_)) {
                 self.push(kept);
@@ -1872,6 +1908,8 @@ pub fn is_a_change(command: &Command) -> bool {
         Command::Edit(_)
             | Command::Undo
             | Command::Redo
+            | Command::BackTo(_)
+            | Command::TakeOut(_)
             | Command::CommitField { .. }
             | Command::CancelField { .. }
     )

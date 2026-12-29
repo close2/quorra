@@ -468,6 +468,8 @@ pub(crate) fn describe_command(command: &Command) -> String {
         ),
         Command::Edit(edit) => format!("edit {edit:?}"),
         Command::Undo => "undo".to_owned(),
+        Command::BackTo(at) => format!("back to {} and {}", at.edits, at.acts),
+        Command::TakeOut(at) => format!("take out {} and {}", at.edits, at.acts),
         Command::Redo => "redo".to_owned(),
         Command::Save => "save".to_owned(),
         Command::SaveRevocation => "save with the fetched revocation material".to_owned(),
@@ -616,6 +618,7 @@ pub(crate) fn describe_event(event: &Event) -> String {
         } => format!("warned about {}: {}", operation.as_str(), notes.join("; ")),
         Event::AttachmentsChanged { .. } => "attachments changed".to_owned(),
         Event::LayersChanged { .. } => "layers changed".to_owned(),
+        Event::HeldInPlace { .. } => "a change was not taken out by itself".to_owned(),
         Event::PassedNoEdit { .. } => "the undo or the redo crossed no edit".to_owned(),
         Event::AskingToRunScripts {
             script, first_line, ..
