@@ -907,6 +907,17 @@ pub mod ffi {
         entries: Vec<QtCommandEntry>,
     }
 
+    /// The menu of a right click: `viewer_host::context_menu::Offer`.
+    #[derive(Debug, Clone)]
+    struct QtContextMenu {
+        /// What a screen reader calls it.
+        name: String,
+        /// Its lines and what stands between its groups; empty where no menu opens.
+        places: Vec<QtToolPlace>,
+        /// What it was opened at with the keyboard, in device pixels of the viewport: one, or none.
+        beside: Vec<QtQuad>,
+    }
+
     /// What the buttons and the two fields show at one moment: `viewer_host::tools::Look`.
     #[derive(Debug, Clone)]
     struct QtTools {
@@ -1213,6 +1224,15 @@ pub mod ffi {
         fn command_menu(self: &Host, heading: usize) -> Vec<QtCommandEntry>;
         /// A person chose the entry at `entry` in `viewer_host::menu::ENTRIES`.
         fn choose_command(self: &mut Host, entry: usize);
+        /// The menu of what is under the point, in device pixels of the viewport.
+        fn menu_at(self: &mut Host, x: f32, y: f32) -> QtContextMenu;
+        /// The menu of what the keyboard is on.
+        fn menu_by_key(self: &mut Host) -> QtContextMenu;
+        /// The menu of the tab at `index` in the strip of documents.
+        fn menu_of_tab(self: &mut Host, index: usize) -> QtContextMenu;
+        /// A person chose the entry at `entry` in that menu. Answers the words the find bar opens
+        /// with, or nothing where it does not.
+        fn choose_in_the_menu(self: &mut Host, entry: usize) -> String;
         /// What *Find a Command…* lists for what was typed, the likeliest first.
         fn command_lines(self: &Host, typed: &str) -> Vec<QtCommandLine>;
         /// A person chose the entry at `entry` in that list.

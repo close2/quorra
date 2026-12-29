@@ -1213,6 +1213,47 @@ impl Viewer {
             .map_or(crate::RestrictionOverride::NONE, |open| open.restrictions)
     }
 
+    /// Whether the reader's level refuses `operation` in the document in front, before anything is asked
+    /// of it: for a host that leaves out of a menu what [`crate::Event::Refused`] would be the only answer
+    /// to. With an `annotation`, whether it refuses deleting, moving and resizing that one.
+    ///
+    /// Nothing is said and nothing changes; a level that asks or warns refuses nothing.
+    #[must_use]
+    pub fn refuses(
+        &self,
+        operation: pdf_model::restriction::Operation,
+        annotation: Option<pdf_syntax::ObjectId>,
+    ) -> bool {
+        let Some(id) = self.focused else {
+            return false;
+        };
+        let standing = match annotation {
+            Some(annotation) => self.rearranging_standing(id, annotation),
+            None => self.standing(id, operation, None, None),
+        };
+        matches!(standing, Standing::Refuse(_))
+    }
+
+    /// The link a press at a point would follow (ISO 32000-2 §12.5.6.5), or the annotation itself where
+    /// it is a link: [`crate::Query::LinkAt`] with the object named, for a host that offers to follow or
+    /// delete that one.
+    #[must_use]
+    pub fn link(&self, holding: crate::Holding) -> Option<pdf_syntax::ObjectId> {
+        let open = self.focused()?;
+        match holding {
+            crate::Holding::At(at) => {
+                let (page, (x, y)) = self.user_space(open, at)?;
+                interact::link_at(open, page, x, y)
+            }
+            crate::Holding::Object(object) => {
+                let annotation = open.document.get(object);
+                let annotation = annotation.as_dict()?;
+                let subtype = open.document.get_key(annotation, "Subtype");
+                (subtype.as_name()?.as_bytes() == b"Link").then_some(object)
+            }
+        }
+    }
+
     /// The file `document` was opened from, held as this viewer holds it: what a host copies under
     /// an [`crate::Event::Appended`]. A clone names the same open file and costs a reference count.
     #[must_use]

@@ -39,6 +39,7 @@
 
 mod annotating;
 mod archiving;
+mod context_menu;
 mod drawing;
 pub use drawing::device_lane;
 mod faces;
@@ -245,6 +246,8 @@ pub struct Host {
     on_a_box: bool,
     /// Where the button came up on such a control, until the control says what it turned to.
     clicked_at: Option<(f32, f32)>,
+    /// The menu that is open over the page or a tab (ADR 11212).
+    context_menu: Option<viewer_host::context_menu::Opened>,
     /// The keys the core was last told of (ADR 1771).
     keys_told: pdf_model::view::Keys,
     /// What has changed since the C++ side last asked.
@@ -496,6 +499,7 @@ impl Host {
             pointer_at: None,
             on_a_box: false,
             clicked_at: None,
+            context_menu: None,
             keys_told: pdf_model::view::Keys::default(),
             update: nothing_changed(),
             fresh_copy_question: viewer_host::saving::FreshCopyQuestion::default(),

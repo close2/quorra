@@ -22,6 +22,14 @@ impl App {
         }
     }
 
+    /// What `letter` does with Control in the field being typed into: *Cut*, *Copy* or *Paste* chosen
+    /// from its menu.
+    pub(crate) fn clip_in_the_field(&mut self, letter: &'static str) {
+        let held = std::mem::replace(&mut self.control, true);
+        self.typed(&Key::Character(letter));
+        self.control = held;
+    }
+
     /// [`App::typed`] for a field or a free text annotation, whose caret the core places.
     fn typed_into_value(&mut self, key: &Key<&str>) -> bool {
         let Some(typing) = self.typing else {

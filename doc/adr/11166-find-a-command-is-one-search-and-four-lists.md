@@ -20,7 +20,7 @@ The table of commands (11148) had the names, the ways, the keys and other people
 5. **A command that can do nothing is found, faint, with its reason** in place of its menu. Enter on it leaves the list where it is.
 6. **The confined window** says of what it lacks where it is: "Not in this locked-down window. Open the document in Quorra's usual window." With nothing typed those stand last, or a person would
    leaf through reasons. The sentence of 10761 was about files alone, and most of what is missing there is not about files.
-7. **Alt+Q opens and closes it**, also from a field, since a chord writes no letter; not in a presentation. In the windows that draw themselves a right click on the page opens it too.
+7. **Alt+Q opens and closes it**, also from a field, since a chord writes no letter; not in a presentation. In the windows that draw themselves a right click on the page opens it too (in `quorra` by a line of the menu there since [11212](11212-one-menu-under-the-pointer-for-three-windows.md)).
    On GNOME it stands at the foot of `⋮`.
 8. **The confined window's cards load their faces when one is first opened.** The restrictions card did not, and took the keys without being seen unless another card had been up before.
 

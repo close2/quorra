@@ -550,7 +550,7 @@ pub(super) fn build_window(
 
     let probe = ZoomProbe::new();
     watch_zoom_paints(&fixed, &probe);
-    listen(&window, &overlay, &chrome, me, &probe);
+    listen(&window, &overlay, &chrome, &documents, me, &probe);
     listen_for_the_tools(&window, &documents, me);
     super::presentation::watch_visibility(&window, me);
 

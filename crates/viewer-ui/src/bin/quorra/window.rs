@@ -433,7 +433,9 @@ impl ApplicationHandler for App {
 
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x, position.y);
-                self.pointer_moved();
+                if !self.pointed_at_the_context_menu() {
+                    self.pointer_moved();
+                }
             }
 
             WindowEvent::MouseInput {
@@ -725,6 +727,12 @@ impl App {
         if self.under_a_card(element) {
             return;
         }
+        if self.context_menu.is_some() {
+            if element == ElementState::Pressed {
+                self.pressed_the_context_menu(at);
+            }
+            return;
+        }
         if self.commands.search.shown {
             if element == ElementState::Pressed {
                 self.pressed_the_commands(at);
@@ -833,7 +841,7 @@ impl App {
             }
             _ => {}
         }
-        if card.is_none() && self.commands_key(key) {
+        if card.is_none() && (self.context_menu_key(key) || self.commands_key(key)) {
             return;
         }
         // **A field being typed into takes every key, Escape included** (ADR 0201), so it is
@@ -853,6 +861,7 @@ impl App {
         self.card_up().is_some()
             || self.menu.shown
             || self.commands.search.shown
+            || self.context_menu.is_some()
             || self.find.shown
             || self.about.shown
             || self.typed_line_is_up()

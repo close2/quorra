@@ -94,7 +94,7 @@ fn the_first_tab_is_for_reading() {
                 "Page",
                 "Previous Page, Next Page",
                 "Back, Forward, First Page, Last Page",
-                ""
+                "Follow the Link"
             ),
             (
                 "Size",

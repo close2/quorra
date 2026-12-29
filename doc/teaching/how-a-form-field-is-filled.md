@@ -196,13 +196,16 @@ There are two shapes of window, and the difference is who draws the field.
   ADR 0245). The toolkit owns the caret and the selection. The window's tools are asked before the control,
   for a few keys alone: F6, which goes round the window's parts, and, while the tools stand large with
   words, Ctrl + F1, Alt with a tab's letter, and a letter or Escape while the letters are shown
-  (`crates/viewer-host/src/ribbon.rs::press`, ADR 11188). Every other key is the control's.
+  (`crates/viewer-host/src/ribbon.rs::press`, ADR 11188). The menu key, and Shift with F10, opens the
+  toolkit's own menu of a text field, with this program's lines beneath it (ADR 11212). Every other key is
+  the control's.
 - **`quorra` draws the field itself.** It places no toolkit control: a click aims the keyboard at
   the field (`crates/viewer-ui/src/bin/quorra/typing/aiming.rs::aim_at_field`, through `Query::FieldAt`),
   and the caret and the selection are asked of the core (`Query::Caret`, `Query::FieldSelection`)
   so that they sit on the glyphs stage 5 lays out. `crates/viewer-ui/src/bin/quorra/window.rs`'s
   `pressed_at` offers every key to the card it was pressed at — a question, a script's among them, or
-  the print panel (ADR 8998) — then, where no card was up, to *Find a Command*'s list while it is up or where
+  the print panel (ADR 8998) — then, where no card was up, to the menu of a right click while it is open or
+  where the key opens it (`crates/viewer-ui/src/bin/quorra/context_menu.rs`, ADR 11212), then to *Find a Command*'s list while it is up or where
   the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the field being typed
   into, and, past the window's own surfaces, to
   `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
@@ -314,10 +317,10 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/viewer-host/src/keys.rs`, `crates/viewer-host/src/form.rs`,
 `crates/viewer-host/src/native_window.rs`, `crates/viewer-host/src/ribbon.rs`, `crates/viewer-ui/src/bin/quorra/typing.rs`, `crates/viewer-ui/src/bin/quorra/typing/aiming.rs`,
-`crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/winit_input.rs`,
+`crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166 and ADR 11188, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188 and ADR 11212, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
