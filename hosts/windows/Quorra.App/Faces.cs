@@ -1,5 +1,6 @@
 // What a button of the tools shows: the library's picture, with words beside it or beneath it.
 
+using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -63,6 +64,41 @@ internal static class Faces
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
     };
+
+    /// <summary>The picture in the face of <paramref name="button"/>, or nothing where it has words alone.</summary>
+    internal static FrameworkElement? PictureOf(ButtonBase button) => button.Content switch
+    {
+        Panel face => face.Children[0] as FrameworkElement,
+        IconElement icon => icon,
+        _ => null,
+    };
+
+    /// <summary>Every tip in sight in the window of <paramref name="shown"/> put away. A tip that came with
+    /// the keyboard stays until the keyboard goes, over whatever a person asks for next.</summary>
+    internal static void PutTipsAway(FrameworkElement shown)
+    {
+        if (shown.XamlRoot is null)
+        {
+            return;
+        }
+        foreach (Popup popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(shown.XamlRoot))
+        {
+            if (popup.Child is ToolTip tip)
+            {
+                tip.IsOpen = false;
+            }
+        }
+    }
+
+    /// <summary>Whether <paramref name="one"/> is one of <paramref name="rooms"/> or stands in one.</summary>
+    internal static bool IsWithin(DependencyObject? one, params DependencyObject?[] rooms)
+    {
+        while (one is not null && Array.IndexOf(rooms, one) < 0)
+        {
+            one = VisualTreeHelper.GetParent(one);
+        }
+        return one is not null;
+    }
 
     /// <summary>A button of the ribbon: no edge and no ground of its own until it is pointed at, pressed
     /// or on, since fifty edges side by side are what one would see first.</summary>

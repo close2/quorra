@@ -795,6 +795,7 @@ public sealed partial class MainWindow : Window
         // A key typed into a control over the page is the control's.
         if (Area.IsPage(e.OriginalSource) && !OwnKey(e))
         {
+            tools.GiveUpWords();
             PressHeld(e);
         }
     }
@@ -896,6 +897,10 @@ public sealed partial class MainWindow : Window
         ToolRooms rooms = ToolRooms.Of(allowed.Menu, allowed.Tools, tools.Hidden, ribbonStands.form == 1);
         bool back = (rooms.Row && Tools.Visibility == Visibility.Collapsed)
             || (rooms.Ribbon && RibbonBar.Visibility == Visibility.Collapsed);
+        if (fill && (rooms.Row || rooms.Ribbon))
+        {
+            tools.Stand(rooms.Ribbon);
+        }
         Menu.Visibility = If(rooms.Menu);
         Tools.Visibility = If(rooms.Row);
         RibbonBar.Visibility = If(rooms.Ribbon);
@@ -907,10 +912,6 @@ public sealed partial class MainWindow : Window
                 menus.Build(commands);
             }
             menus.Fill();
-        }
-        if (fill && (rooms.Row || rooms.Ribbon))
-        {
-            tools.Stand(rooms.Ribbon);
         }
         if (rooms.Ribbon)
         {
@@ -999,7 +1000,7 @@ public sealed partial class MainWindow : Window
             Guard("the commands shown", () =>
             {
                 ToolsShown? moved = window?.ToolsMoved(Navigation.IsPaneOpen);
-                tools.Know(moved);
+                tools.Know(moved, window?.Strip ?? default);
                 if (window is not null)
                 {
                     ribbonStands = QuorraWindow.Ribbon(window);
@@ -1105,6 +1106,8 @@ public sealed partial class MainWindow : Window
         {
             StepTheRibbon(Native.QUORRA_STEP_PUT_AWAY, 0);
         }
+        // Who goes on with the page has given up what they were typing in its field (ADR 11204).
+        tools.GiveUpWords();
         Area.Focus(FocusState.Pointer);
         // The capture keeps a drag that leaves the area reporting to it; a capture refused, as
         // another element holding the pointer can refuse it, only shortens what the drag reports.

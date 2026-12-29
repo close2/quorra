@@ -14,7 +14,9 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Quorra.Interop;
+using Point = Windows.Foundation.Point;
 using VirtualKey = Windows.System.VirtualKey;
 
 namespace Quorra.App;
@@ -31,6 +33,13 @@ internal sealed class Ribbon
 {
     // How many small buttons stand over one another.
     private const int Rows = 3;
+
+    // The mark at the end of a button that opens a menu, as WinUI draws it.
+    private const double Chevron = 12;
+
+    // How far under a tab's edge the middle of its letter stands: between the tab's word and the first
+    // words of the groups, neither of which it covers.
+    private const double LetterUnderTab = 3;
 
     private sealed record Stand(Standing Place, FrameworkElement? Shown);
 
@@ -87,6 +96,14 @@ internal sealed class Ribbon
         this.leave = leave;
         rooms.Around.KeyDown += OnKeyDown;
         rooms.Over.KeyDown += OnKeyDown;
+        // The letters of Alt stand where a tip would hide them.
+        AccessKeyManager.IsDisplayModeEnabledChanged += (_, _) =>
+        {
+            if (AccessKeyManager.IsDisplayModeEnabled)
+            {
+                Faces.PutTipsAway(rooms.Around);
+            }
+        };
     }
 
     /// <summary>The tools whose buttons and fields stand in the ribbon.</summary>
@@ -195,6 +212,7 @@ internal sealed class Ribbon
         rooms.Over.Visibility = state.body == 2 ? Visibility.Visible : Visibility.Collapsed;
         if (another || moved || elsewhere)
         {
+            Faces.PutTipsAway(rooms.Around);
             Fit(room);
         }
     }
@@ -214,6 +232,9 @@ internal sealed class Ribbon
         }
         GiveLetters();
     }
+
+    /// <summary>Whether <paramref name="one"/> stands in the ribbon.</summary>
+    internal bool Holds(DependencyObject? one) => Faces.IsWithin(one, rooms.Around, rooms.Over);
 
     /// <summary>The keyboard goes to the open tab, or to the button that stands for all of them.</summary>
     internal bool TakeKeyboard()
@@ -259,6 +280,7 @@ internal sealed class Ribbon
         AutomationProperties.SetHelpText(file, fileWords.Means);
         ToolTipService.SetToolTip(file, fileWords.Means);
         file.AccessKey = fileWords.Letters[..1];
+        LetterUnder(file);
         // What the line has no room for stands at the menu's end, but for what is in it anyway.
         file.Flyout = MenuOf(() =>
         {
@@ -295,6 +317,7 @@ internal sealed class Ribbon
         AutomationProperties.SetHelpText(oneTab, tip);
         ToolTipService.SetToolTip(oneTab, tip);
         OpensByLetter(oneTab, () => (int)stands_as.tab);
+        LetterUnder(oneTab);
         var both = new Grid();
         both.Children.Add(strip);
         both.Children.Add(oneTab);
@@ -321,7 +344,17 @@ internal sealed class Ribbon
         ToolTipService.SetToolTip(tab, words[at].Means);
         tab.AccessKey = words[at].Letters[..1];
         OpensByLetter(tab, () => at);
-        tab.Click += (_, _) => step(Native.QUORRA_STEP_PRESS_TAB, at);
+        LetterUnder(tab);
+        tab.Click += (_, _) =>
+        {
+            // The keyboard comes along from another button of the tools, which may be about to go, and
+            // stays in a field or on the page.
+            if (FocusManager.GetFocusedElement(tab.XamlRoot) is ButtonBase from && Holds(from))
+            {
+                tab.Focus(FocusState.Programmatic);
+            }
+            step(Native.QUORRA_STEP_PRESS_TAB, at);
+        };
         tabs.Add(tab);
         return tab;
     }
@@ -337,7 +370,37 @@ internal sealed class Ribbon
             invoked.Handled = true;
             step(Native.QUORRA_STEP_REACH_TAB, tab());
             body.UpdateLayout();
+            PlaceLetters();
         };
+    }
+
+    // The letters of the line of tabs stand in one line, each at the lower edge of its own button. WinUI
+    // would choose above or beneath for each by itself.
+    private void LetterUnder(UIElement button)
+    {
+        button.KeyTipPlacementMode = KeyTipPlacementMode.Center;
+        button.KeyTipVerticalOffset = (heights.Line - 8) / 2 + LetterUnderTab;
+    }
+
+    // The letter of a command stands on that command's own picture, and that of a group on the mark that
+    // says it opens: beside a button there is no room that is not another button's.
+    private void PlaceLetters()
+    {
+        IEnumerable<ButtonBase> all = groups
+            .SelectMany(group => group.Large.Buttons.Concat(group.Small.Buttons).Select(one => one.Button)
+                .Concat(new ButtonBase?[] { group.Large.Name, group.Small.Name, group.One }.OfType<ButtonBase>()))
+            .Append(more!);
+        foreach (ButtonBase button in all.Where(one => one.AccessKey.Length != 0 && one.ActualWidth > 0))
+        {
+            var middle = new Point(button.ActualWidth / 2, button.ActualHeight / 2);
+            Point at = Faces.PictureOf(button) is FrameworkElement picture
+                ? picture.TransformToVisual(button)
+                    .TransformPoint(new Point(picture.ActualWidth / 2, picture.ActualHeight / 2))
+                : new Point(button.ActualWidth - button.Padding.Right - Chevron / 2, middle.Y);
+            button.KeyTipPlacementMode = KeyTipPlacementMode.Center;
+            button.KeyTipHorizontalOffset = at.X - middle.X;
+            button.KeyTipVerticalOffset = at.Y - middle.Y;
+        }
     }
 
     // The groups of `tab` in place of those that stand, and its tab marked.

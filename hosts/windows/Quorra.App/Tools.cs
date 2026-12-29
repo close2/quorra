@@ -144,11 +144,7 @@ internal sealed class ToolLine
 /// along whatever is being typed (ADR 11188 point 4).</remarks>
 internal sealed class WindowTools
 {
-    // The room a page's name and a size are typed in, which hold the longest a person usually meets:
-    // "100% · Fit Height", beside the list's button.
-    private const double PageWidth = 64;
-    private const double SizeWidth = 176;
-
+    private readonly Grid rowLine;
     private readonly Grid barLine;
     private readonly ToolLine row;
     private readonly ToolLine bar;
@@ -169,8 +165,9 @@ internal sealed class WindowTools
     private bool showing;
     // Which form stands: true for the ribbon, null for none yet.
     private bool? large;
-    // While the fields go from one form to the other, what is typed in them is nobody's to write over.
-    private bool moving;
+    // What is half typed in the page's field, and the document it was typed for.
+    private readonly PageWords words = new();
+    private (nuint, nuint) front;
     private (int Row, long At) pressed = (-1, 0);
 
     /// <summary>The tools, whose <paramref name="leave"/> gives the page the keyboard again.</summary>
@@ -178,6 +175,7 @@ internal sealed class WindowTools
         Func<QuorraWindow?> window, Action<int> choose, Action<string, Action<QuorraWindow>> commit,
         Action leave)
     {
+        this.rowLine = rowLine;
         this.barLine = barLine;
         this.ribbon = ribbon;
         this.list = list;
@@ -193,13 +191,12 @@ internal sealed class WindowTools
     // The fields and what stands beside the page's.
     private sealed class Fields
     {
-        internal readonly TextBox Page = new() { Width = PageWidth, PlaceholderText = "Page" };
+        internal readonly TextBox Page = new() { PlaceholderText = "Page" };
         internal readonly TextBlock PageOf = new() { VerticalAlignment = VerticalAlignment.Center };
         internal readonly StackPanel PageField = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
         internal readonly ComboBox Size = new()
         {
             IsEditable = true,
-            Width = SizeWidth,
             PlaceholderText = "Size",
         };
         internal readonly ComboBox Task = new();
@@ -221,7 +218,9 @@ internal sealed class WindowTools
     /// <summary>The commands the tools show, read from the library's table.</summary>
     internal void Reads(IReadOnlyList<Command> table) => commands = table;
 
-    /// <summary>The tools made in the form that is wanted, where they stand in the other or in none.</summary>
+    /// <summary>The tools made in the form that is wanted, where they stand in the other or in none. Called
+    /// while the form that goes is still in sight, since the keyboard leaves it with its room. Words half
+    /// typed in the page's field go along, and get the keyboard again wherever it was.</summary>
     internal void Stand(bool asRibbon)
     {
         if (large == asRibbon)
@@ -231,10 +230,16 @@ internal sealed class WindowTools
         fields ??= MakeFields();
         Fields made = fields;
         bool first = large is null;
-        bool typing = made.Page.FocusState != FocusState.Unfocused;
-        (string typed, int from, int count) =
-            (made.Page.Text, made.Page.SelectionStart, made.Page.SelectionLength);
-        moving = !first;
+        bool typing = made.Page.FocusState != FocusState.Unfocused || words.HalfTyped(made.Page.Text);
+        (int from, int count) = (made.Page.SelectionStart, made.Page.SelectionLength);
+        DependencyObject? at = made.Page.XamlRoot is XamlRoot root
+            ? FocusManager.GetFocusedElement(root) as DependencyObject
+            : null;
+        bool ours = Faces.IsWithin(at, rowLine, barLine) || ribbon.Holds(at);
+        FieldWidths widths = FieldWidths.For(new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
+        made.Page.Width = widths.Page;
+        made.Size.Width = widths.Size;
+        list.Grow(widths);
         large = asRibbon;
         buttons.Clear();
         built = -1;
@@ -270,18 +275,47 @@ internal sealed class WindowTools
             return;
         }
         Fit();
-        made.Page.Text = typed;
         // Once the field stands in its new place, which is when it can have the keyboard.
         made.Page.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             if (typing)
             {
-                made.Page.Focus(FocusState.Programmatic);
-                made.Page.Select(from, count);
+                made.Page.UpdateLayout();
+                GoOnTyping(made.Page, from, count);
             }
-            moving = false;
-            ShowPage();
+            else if (ours)
+            {
+                // The button that had the keyboard is gone, and WinUI would choose the next by itself.
+                leave();
+            }
         });
+    }
+
+    // The keyboard and the caret in the field that has just been moved. An element that WinUI has not
+    // loaded in its new place yet takes no keyboard, and is asked again as soon as it is.
+    private static void GoOnTyping(TextBox page, int from, int count)
+    {
+        void Again(object sender, RoutedEventArgs e)
+        {
+            page.Loaded -= Again;
+            page.Focus(FocusState.Programmatic);
+            page.Select(from, count);
+        }
+        if (!page.Focus(FocusState.Programmatic))
+        {
+            page.Loaded += Again;
+        }
+        page.Select(from, count);
+    }
+
+    /// <summary>The words half typed in the page's field given up, and the page shown there again.</summary>
+    internal void GiveUpWords()
+    {
+        if (fields is Fields made)
+        {
+            words.Settled(made.Page.Text);
+            ShowPage();
+        }
     }
 
     private Fields MakeFields()
@@ -302,7 +336,8 @@ internal sealed class WindowTools
         made.Page.KeyDown += (_, e) => PageKey(e);
         made.Page.GotFocus += (_, _) =>
         {
-            if (!moving)
+            // Words half typed are gone on with where the caret was.
+            if (!words.HalfTyped(made.Page.Text))
             {
                 made.Page.SelectAll();
             }
@@ -375,9 +410,15 @@ internal sealed class WindowTools
     }
 
     /// <summary>What decides which form stands, where the library says another thing than before; all of
-    /// it is kept for tools that are not made yet.</summary>
-    internal void Know(ToolsShown? moved)
+    /// it is kept for tools that are not made yet. <paramref name="strip"/> says which document is in
+    /// front: words typed for another are not kept.</summary>
+    internal void Know(ToolsShown? moved, (nuint, nuint) strip)
     {
+        if (strip != front)
+        {
+            front = strip;
+            GiveUpWords();
+        }
         if (moved is null)
         {
             return;
@@ -622,6 +663,7 @@ internal sealed class WindowTools
         if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
+            GiveUpWords();
             leave();
             return;
         }
@@ -661,20 +703,34 @@ internal sealed class WindowTools
         ToolTipService.SetToolTip(field, said);
         if (taken)
         {
+            if (field == fields?.Page)
+            {
+                words.Settled(fields.Page.Text);
+            }
             leave();
         }
     }
 
-    // The page is written into its field unless a person is typing there.
+    // The page is written into its field, but not over words half typed there.
     private void ShowPage()
     {
         if (shown is ToolsShown now && fields is Fields made)
         {
             made.PageOf.Text = now.Of;
-            if (!moving && made.Page.FocusState == FocusState.Unfocused)
+            if (!words.MayWrite(made.Page.Text, now.Page))
+            {
+                return;
+            }
+            if (made.Page.Text != now.Page)
             {
                 made.Page.Text = now.Page;
+                if (made.Page.FocusState != FocusState.Unfocused)
+                {
+                    // Ready to be typed over, as when the keyboard came.
+                    made.Page.SelectAll();
+                }
             }
+            words.Settled(made.Page.Text);
         }
     }
 
