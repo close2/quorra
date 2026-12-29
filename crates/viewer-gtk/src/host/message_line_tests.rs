@@ -149,7 +149,40 @@ fn a_line_that_comes_later_takes_a_row_only_when_the_page_moves() {
         let around = host.ui.message.around.observe_children();
         around.n_items()
     };
-    assert_eq!(lines, 2, "the page's area and one line");
+    assert_eq!(lines, 3, "the page's area, the bar's place and one line");
+}
+
+/// The bar of a task comes and goes without the page moving, has its own row once the page moves
+/// anyway, and the line stands beneath it (ADR 11296).
+#[gtk4::test]
+fn a_tasks_bar_moves_no_page() {
+    let host = presented(&document("bar", "", false));
+    rest();
+    let mut host = host.borrow_mut();
+    let place = |host: &Host| match host.state.viewer.query(Query::PageGeometry(0)) {
+        Answer::Geometry(page) => (page.origin, page.scale, host.ui.page_area.margin_top()),
+        _ => panic!("the page is shown"),
+    };
+    let before = place(&host);
+    for task in [viewer_host::menu::Task::Edit, viewer_host::menu::Task::Read] {
+        host.state.tools.task = task;
+        host.show_the_tools();
+        assert_eq!(place(&host), before, "{task:?}");
+    }
+    host.state.tools.task = viewer_host::menu::Task::Edit;
+    host.show_the_tools();
+    let document = host.state.documents.focused();
+    host.raise(Some(document), about::written(Err("the disk is full")));
+    host.show_the_line();
+    let bar = host.ui.tools.bar_height();
+    assert_eq!(
+        host.ui.message.line().map(WidgetExt::margin_top),
+        Some(bar),
+        "the line is beneath the bar"
+    );
+    assert_eq!(place(&host), before);
+    host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+    assert!(host.ui.page_area.margin_top() > bar, "both have a row");
 }
 
 #[gtk4::test]

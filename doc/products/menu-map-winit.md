@@ -97,7 +97,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Zoom Out |  | Ctrl+− | there elsewhere: by its key only | by its key | − |  |
 | Actual Size |  | Ctrl+1 | missing in every window; beneath it is there | missing |  |  |
 | Fit Page |  | Ctrl+0 | there elsewhere: by its key only | by its key | 0 |  |
-| Fit Width |  | Ctrl+2 | missing in every window; beneath it is there | missing |  |  |
+| Fit Width |  | Ctrl+2 | there, in the list of sizes | missing |  |  |
 | Fit Fields |  |  | missing in this window only: it says that its fields fit already | not in this window | W |  |
 | · | | | | | | |
 | Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left; Next Page Layout |  | there elsewhere: by its key only | not in this window | L, one after the other |  |
@@ -111,8 +111,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Side Panel |  | F4 | there elsewhere: by its key only | not in this window | O |  |
 | Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | not in this window | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath | missing |  | ADR 10822 |
-| Tool Bar |  |  | missing beneath | missing |  | ADR 10752 |
-| Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | missing in this window only: it has no tools | missing |  | ADR 11188 |
+| Tool Bar |  |  | there, by *Find a Command…* | missing |  | ADR 11297 |
+| Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | not in this window: it has the small form alone | missing |  | ADR 11297 |
 | Signature Layer |  |  | missing beneath | missing |  | ADR 11102 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
@@ -245,16 +245,16 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | in the row, in this order | what it is | ours today |
 |---|---|---|
-| Side Panel | switch | there elsewhere: by its key |
-| Back, Forward | buttons | there elsewhere: by its key |
-| page number | field: type a number or the page's own name (*iv*, *A-3*), Enter; "of 212" beside it | missing; going to a page is there beneath |
-| Previous Page, Next Page | buttons | missing in this window only |
-| Zoom Out, Zoom In | buttons | missing in this window only |
-| zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | missing; every zoom is there beneath |
-| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | missing in the row |
-| Find… | button or field | there elsewhere: by its key |
-| the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | missing beneath |
-| Save, Print… | buttons | there elsewhere: by its key |
+| Side Panel | switch | there |
+| Back, Forward | buttons | there |
+| page number | field: type a number or the page's own name (*iv*, *A-3*), Enter; "of 212" beside it | there |
+| Previous Page, Next Page | buttons | there |
+| Zoom Out, Zoom In | buttons | there |
+| zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | there |
+| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | there; *Note* is missing beneath |
+| Find… | button or field | there |
+| the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | there; *Pages* is missing beneath |
+| Save, Print… | buttons | there |
 
 ## The bar of a task
 
@@ -268,7 +268,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
 | Document | Combine…, Split…, Make Smaller…, Recognise Text…, Make an Archive Copy…, Check… | ADR 10967, 11053 to 11057 |
 
-All bars are missing today; the tools that exist are reached as the tables above say. ADR 10752: a bar offers tools and locks nothing. Text can be marked, links followed and fields filled whatever bar is up. Esc puts the tool down, a second Esc the bar away.
+The bars are there, each with the tools of its list that exist, but for *Pages*, which has none yet (ADR 11297). ADR 10752: a bar offers tools and locks nothing. Text can be marked, links followed and fields filled whatever bar is up. Esc puts the tool down, a second Esc the bar away.
 
 ## Context menus
 

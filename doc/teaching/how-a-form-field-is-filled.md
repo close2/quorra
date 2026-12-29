@@ -210,7 +210,8 @@ There are two shapes of window, and the difference is who draws the field.
   `pressed_at` offers every key to the card it was pressed at — a question, a script's among them, or
   the print panel (ADR 8998) — then, where no card was up, to the menu of a right click while it is open or
   where the key opens it (`crates/viewer-ui/src/bin/quorra/context_menu.rs`, ADR 11212), then to *Find a Command*'s list while it is up or where
-  the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the line above the page
+  the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the row of tools and the task's bar
+  while the keyboard is in them, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/tools.rs`, ADR 11297), then to the line above the page
   while the keyboard is in it, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/message_line.rs`, ADR 11213),
   then to the field being typed into, and, past the window's own surfaces — the side panel's
   list among them, while the keyboard is in it (ADR 11250) — to
@@ -327,7 +328,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251 and ADR 11282, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282 and ADR 11297, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of

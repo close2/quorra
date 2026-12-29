@@ -61,6 +61,7 @@ mod panel_keys;
 mod print;
 mod rich;
 mod spoken;
+mod tools;
 
 pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
@@ -70,6 +71,7 @@ pub use message_line::{
 };
 pub use print::{a_page, print_card};
 pub use spoken::panel_aloud;
+pub use tools::{StripPlace, TOOLS_HEIGHT, ToolPart, ToolStrip, TypedField, moved_down};
 
 /// How wide the panel is, in logical pixels.
 ///

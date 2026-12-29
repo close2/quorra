@@ -59,6 +59,8 @@ mod message_line;
 mod signature_report;
 #[path = "headless/the_panel_of_the_document_in_front.rs"]
 mod the_panel_of_the_document_in_front;
+#[path = "headless/tools.rs"]
+mod tools;
 #[path = "headless/two_questions.rs"]
 mod two_questions;
 #[path = "headless/typed_during_a_read.rs"]

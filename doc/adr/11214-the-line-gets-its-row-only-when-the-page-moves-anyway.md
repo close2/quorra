@@ -1,6 +1,6 @@
 # 11214 — The line gets a row of its own only when the page moves anyway
 
-Status: accepted, 2026-12-29. Beneath ADR [11213](11213-one-line-above-the-page-its-kinds-and-the-list-that-keeps-them.md), builds point 1 of ADR
+Status: accepted, 2026-12-29; the bar of a task has the same room, above the line ([11296](11296-a-tasks-bar-lies-over-the-page-until-the-page-moves-anyway.md)). Beneath ADR [11213](11213-one-line-above-the-page-its-kinds-and-the-list-that-keeps-them.md), builds point 1 of ADR
 [10759](10759-what-the-program-has-to-say-stands-in-one-line-above-the-page.md). Code: `crates/viewer-host/src/message_line/room.rs`.
 
 ## The question

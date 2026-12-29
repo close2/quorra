@@ -14,8 +14,8 @@ use winit::keyboard::Key;
 
 use crate::app::App;
 
-/// Why the entry about the row of buttons does nothing here.
-const NO_TOOL_BAR: &str = "This window has no tool bar.";
+/// Why the other form of the tools is not here (ADR 11127 point 6).
+const ONE_FORM: &str = "This window has its tools in one row only.";
 
 /// Why the settings are not here.
 const NO_PREFERENCES: &str = "This window has no settings. Start it with --help to see them.";
@@ -95,6 +95,10 @@ impl App {
             );
             return;
         }
+        if matches!(entry.does, Does::ToolBar) {
+            self.show_or_hide_the_tools();
+            return;
+        }
         if matches!(entry.does, Does::Notices) {
             self.show_what_was_said(None);
             return;
@@ -119,24 +123,21 @@ impl App {
     }
 
     /// What *Undo* and *Redo* would do to the document in front.
-    fn steps(&self) -> viewer_host::past::Steps {
+    pub(crate) fn steps(&self) -> viewer_host::past::Steps {
         viewer_host::past::Steps::of(&self.viewer, self.documents.focused())
     }
 
     /// Why `entry` can do nothing in this window now.
-    fn command_dimmed(&self, entry: &Entry) -> Option<&'static str> {
+    pub(crate) fn command_dimmed(&self, entry: &Entry) -> Option<&'static str> {
         match (entry.does, entry.acts(SYSTEM)) {
-            (Does::ToolBar | Does::Tools(_) | Does::FoldTools, _) => return Some(NO_TOOL_BAR),
+            (Does::Tools(_) | Does::FoldTools, _) => return Some(ONE_FORM),
             (_, Some(WindowAct::Preferences)) => return Some(NO_PREFERENCES),
             (_, Some(WindowAct::FitControls)) => return Some(FIELDS_FIT),
             _ => {}
         }
         entry.missing(match entry.needs {
             Needs::Nothing => true,
-            Needs::MarkedWords => matches!(
-                self.viewer.query(Query::Selection),
-                Answer::Selected(selected) if !selected.quads.is_empty()
-            ),
+            Needs::MarkedWords => self.words_are_marked(),
             Needs::HeldThing => self.arranging.held().is_some(),
             Needs::AnotherDocument => self.documents.len() > 1,
             Needs::LongDraw => self.still_drawing.is_some(),
@@ -147,6 +148,24 @@ impl App {
             // This window has none, and said so above.
             Needs::LargeTools => false,
         })
+    }
+
+    /// Whether what `entry` switches is on.
+    pub(crate) fn command_is_on(&self, entry: &Entry) -> bool {
+        match entry.does {
+            Does::Layout(layout) => self.layout == layout,
+            Does::ToolBar => !self.tool_state.tools.hidden,
+            Does::NullFontSubstitute => self.null_font_substitute,
+            _ => false,
+        }
+    }
+
+    /// Whether words are marked in the document in front.
+    pub(crate) fn words_are_marked(&self) -> bool {
+        matches!(
+            self.viewer.query(Query::Selection),
+            Answer::Selected(selected) if !selected.quads.is_empty()
+        )
     }
 
     /// The list over the page, where it is up.

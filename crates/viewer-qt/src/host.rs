@@ -565,6 +565,10 @@ impl NativeWindow for Host {
         self.line.height(self.scale)
     }
 
+    fn bar_row(&self) -> u32 {
+        self.line.bar(self.scale)
+    }
+
     fn change_the_room(&mut self, change: viewer_host::message_line::room::Change, scrolled: bool) {
         self.line.scrolls = scrolled.then_some(change.by);
     }

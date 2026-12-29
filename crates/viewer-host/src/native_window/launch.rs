@@ -319,6 +319,9 @@ pub(super) fn sized<W: NativeWindow + ?Sized>(
         return Joining::Done;
     }
     window.dispatch(resize);
+    // Another size moves the page anyway, so the row above it is what is wanted there now. A row that
+    // changes gives the area another size in its turn, which finds nothing left to settle.
+    window.settle_the_room(false);
     // Every window measures its page and fits itself, saying when it has
     // ([`crate::Presenting::placed`]): a size taken while the fit is still owed asks it again,
     // because a frame is not always drawn for a viewport the page already fits the width of (ADRs

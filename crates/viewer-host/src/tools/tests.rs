@@ -421,13 +421,39 @@ fn a_tool_brings_its_bar_and_is_the_only_one() {
     assert_eq!(look.apart.map(|at| ENTRIES[at].label), Some("Measure"));
 }
 
-/// Move or Resize is *Edit*'s, which has no bar yet: the row itself shows it.
+/// A task is found in both forms or in neither: every tab of the ribbon has its bar, and no bar but
+/// *Read*'s is empty, whichever system the window is for (ADR 11296).
 #[test]
-fn a_tool_without_a_bar_is_shown_in_the_row() {
+fn a_task_has_a_tab_and_a_bar() {
+    assert_eq!(ribbon::tabs().collect::<Vec<_>>(), TASKS);
+    for system in [System::Gnome, System::Kde, System::Windows, System::Plain] {
+        for task in TASKS {
+            let empty = bar(system, task).shown.is_empty();
+            assert_eq!(empty, task == Task::Read, "{task:?} on {system:?}");
+            let tools = Tools {
+                task,
+                ..Tools::default()
+            };
+            assert_eq!(has_a_bar(tools), !empty, "{task:?} on {system:?}");
+        }
+    }
+}
+
+/// Of two tools the newer is in the hand, its bar comes with it, and its button is there.
+#[test]
+fn a_tool_brings_the_bar_that_has_it() {
     let mut window = window();
+    window.showing.measuring.toggle();
+    assert_eq!(looked(&mut window).task, Task::Comment);
     window.showing.annotating.toggle_arranging();
     let look = looked(&mut window);
-    assert_eq!(look.task, Task::Read);
+    assert_eq!((look.task, look.apart), (Task::Edit, None));
+    assert_eq!(on(&look), ["Move or Resize"]);
+    assert!(!window.showing.measuring.is_on(), "one tool in the hand");
+    // Another task may be chosen while it is held, and the row itself then shows it.
+    window.tools.task = Task::Sign;
+    let look = looked(&mut window);
+    assert_eq!(look.task, Task::Sign);
     assert_eq!(
         look.apart.map(|at| ENTRIES[at].label),
         Some("Move or Resize")

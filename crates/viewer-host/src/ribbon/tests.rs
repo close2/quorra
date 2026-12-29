@@ -301,10 +301,10 @@ fn a_change_of_form_loses_nothing() {
     assert_eq!((&large.page, &large.size), (&small.page, &small.size));
     assert_eq!(large.aim, small.aim, "the tool stays in the hand");
     assert_eq!(large.apart, None, "its button is in the open tab");
-    // A task the row has no bar for is kept for the form that has a tab for it.
+    // The open tab's task has its bar in the other form.
     let _ = tab_pressed(&mut window, Task::Sign);
     chosen(&mut window, "Small in One Row");
-    assert_eq!(looked(&mut window).task, Task::Read);
+    assert_eq!(looked(&mut window).task, Task::Sign);
     chosen(&mut window, "Large with Words");
     assert_eq!(looked(&mut window).task, Task::Sign);
     assert!(
