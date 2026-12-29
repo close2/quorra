@@ -129,10 +129,10 @@ how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/ribbon.rs	6bf372eb7
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-qt/cpp/window.cpp	0c327f79ca057c12
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-qt/src/host/forms.rs	c36b8c6374c7e613
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra-confined/typing.rs	d5a19bce9f3c4cd5
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/app.rs	aad38eb64b485d04
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/app.rs	dc70a15c97d5b899
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/commands.rs	ec485e5b5470f509
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/context_menu.rs	6dae14187be9f9d3
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/message_line.rs	270ca704d2d1042c
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/message_line.rs	b8485f10e5549adf
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/typing.rs	e5c567bdd80d2c2c
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/typing/aiming.rs	424731088966a2eb
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/typing/keys.rs	a1a36e4336086404
@@ -519,12 +519,12 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/abi/shared.rs	e
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/events.rs	c5815bdf0d8c5463
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/session/editing.rs	32a09bf279a68a26
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-gtk/src/confined.rs	1f2d36d827418bf4
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-gtk/src/host.rs	d8be0254a2cef454
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-gtk/src/host.rs	31afe0283c4655c1
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/copying.rs	1f1459992198e2c9
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/keys.rs	9c9ea770727b6120
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/native_window.rs	0e8ee58868935de2
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/cpp/window.cpp	0c327f79ca057c12
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/src/host.rs	9ea09a28684117ab
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/src/host.rs	f5945c2ff726dd1d
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/events.rs	7a36594a37d718fe
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/input.rs	d20f268fee0d23bf
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra/typing/clipboard.rs	e018ca9296ce7f9e

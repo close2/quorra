@@ -1,8 +1,6 @@
 //! The line above the page in the window that draws its own (ADR 11213): nothing before page one, one line
 //! at a time, F6 and back, and everything in *Notices*.
 
-use std::fmt::Write as _;
-
 use viewer_core::{Answer, Command, DocumentId, Event, Query, RotateView, Viewer};
 use viewer_host::message_line::about;
 use viewer_ui::chrome::LineDoes;
@@ -122,24 +120,20 @@ fn a_turned_view_is_said_once_in_the_line() {
     assert!(app.the_line().is_none());
 }
 
-/// The first page of a form that is read for long is drawn while it is read, for the window less the
-/// line's row: the drawing is the one the window's first frame asks for (ADR 11214).
+/// The first page of a form drawn while it is read is drawn for the window less the line's row: the
+/// drawing is the one the window's first frame asks for (ADR 11214). The read is held until the drawing
+/// begins, which a slow page's is by its length, so no speed of a machine decides it.
 #[test]
 fn the_early_drawing_of_a_forms_first_page_is_the_first_frames() {
-    let mut marks = String::new();
-    for at in 0..700_000_u32 {
-        let _ = write!(marks, "{} {} 1 1 re f ", at % 300, at % 311);
-    }
-    let contents = format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len());
     let bytes = file_of(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 800] /Contents 4 0 R >>",
-        &contents,
+        "<< /Length 16 >>\nstream\n40 40 90 90 re f\nendstream",
         "<< /FT /Tx /T (name) >>",
     ]);
     let row = 40;
-    let ahead = crate::drawing_ahead();
+    let ahead = crate::drawing_ahead().holding_the_read();
     ahead.window_is(viewer_host::loading::Window {
         width: 800,
         height: 1000,
@@ -225,4 +219,24 @@ fn a_drag_let_go_over_the_line_ends() {
     app.left_button(ElementState::Released);
     assert!(!app.dragging);
     assert!(app.the_line().is_some(), "and the line heard no press");
+}
+
+/// A form with nothing to fill in is expected to be told of until its report found nothing. Another size of
+/// the window gives its row back then, as a turned page does.
+#[test]
+fn another_size_gives_back_the_row_of_a_line_that_never_came() {
+    let form = "/AcroForm << /Fields [<< /FT /Tx /T (fixed) /Ff 1 >>] >>";
+    let mut app = window("message-row-back.pdf", form, false);
+    let document = app.documents.focused();
+    assert!(app.messages.wants_room(document), "a line may come");
+    app.first_page_seen();
+    app.give_the_line_its_row();
+    assert!(app.messages.wants_room(document), "the report is not made");
+    // The report is asked for once page one was seen, and made without a word reaching this window.
+    app.viewer.handle(Command::Report).for_each(drop);
+    app.viewer.report_in_place().for_each(drop);
+    assert!(app.the_line().is_none());
+    // What a new size of the window and a panel that opens or closes ask.
+    app.give_the_line_its_row();
+    assert!(!app.messages.wants_room(document));
 }

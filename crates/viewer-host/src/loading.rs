@@ -268,6 +268,8 @@ fn operators(count: u64) -> String {
 #[derive(Clone)]
 pub struct Ahead {
     shared: Arc<AheadShared>,
+    /// Whether [`Self::anticipate`]'s read waits for the drawing beside it: [`Self::holding_the_read`].
+    holds_the_read: bool,
 }
 
 /// What the opening thread and the window share.
@@ -397,6 +399,20 @@ impl Ahead {
                 look: Mutex::new(None),
                 drawn: Mutex::new(None),
             }),
+            holds_the_read: false,
+        }
+    }
+
+    /// The same, where [`Self::anticipate`] reads nothing of the page before the drawing beside the read
+    /// begins: how a test has a page drawn while it is read, however fast its machine reads and however
+    /// small the page is. No window asks for it. The drawing begins where it does in every window, once
+    /// [`GLIMPSE_AFTER`] has passed and the window has said its size, so a read held for a window that
+    /// never says one does not end.
+    #[must_use]
+    pub fn holding_the_read(self) -> Self {
+        Self {
+            holds_the_read: true,
+            ..self
         }
     }
 
@@ -461,6 +477,8 @@ impl Ahead {
         let parts = Parts::new();
         let reading = anticipating.reader();
         let (tell, ended) = channel();
+        let (begins, begun) = channel::<()>();
+        let holds_the_read = self.holds_the_read;
         // **The read stays on this thread and the drawing goes to a new one**, and the order is
         // a measurement: the read is the first frame's critical path, the opening thread is the
         // one a launch has already placed (`Viewer::anticipate`'s read runs here), and a new
@@ -470,7 +488,9 @@ impl Ahead {
         // before, by the figure installed on this thread.
         let (read, drawn) = std::thread::scope(|scope| {
             let (looking, handing) = (&anticipating, &parts);
-            let foresee = |window: Window| {
+            // Asked once, as the drawing begins; asked or not, `begins` goes with it.
+            let foresee = move |window: Window| {
+                let _begins = begins;
                 let window = window.holding(something_to_say);
                 let foreseen = looking.foresee(window.viewport(), window.scale)?;
                 Some((foreseen, window))
@@ -478,6 +498,10 @@ impl Ahead {
             let drawer = scope.spawn(move || self.draw_beside(foresee, handing, &ended));
             let read = {
                 let _ended = Ended(tell);
+                if holds_the_read {
+                    // Nothing is sent: what ends the wait is the other end's going.
+                    let _ = begun.recv();
+                }
                 reading.read(&parts)
             };
             (read, drawer.join())
@@ -611,7 +635,7 @@ impl Ahead {
     /// will be then.
     fn draw_beside(
         &self,
-        foresee: impl Fn(Window) -> Option<(Foreseen, Window)>,
+        foresee: impl FnOnce(Window) -> Option<(Foreseen, Window)>,
         parts: &Parts,
         read_ended: &Receiver<()>,
     ) -> Option<Underway> {

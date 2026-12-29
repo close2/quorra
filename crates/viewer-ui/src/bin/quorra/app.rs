@@ -1345,11 +1345,12 @@ impl App {
     }
 
     /// Tells the core how much of the window is the page's, after the panel or the line above the page
-    /// appeared or went.
+    /// appeared or went. Either moves the page, so the line's row is what the lines want now (ADR 11214).
     pub(crate) fn resize_page(&mut self) {
         let Some((width, height, scale)) = self.window() else {
             return;
         };
+        self.give_the_line_its_row();
         self.dispatch(Command::Resize {
             width: width.saturating_sub(self.inset()).max(1),
             height: height.saturating_sub(self.room.row()).max(1),

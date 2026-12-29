@@ -3,8 +3,7 @@
 //! The rest of this suite drives `Host` with no `QApplication`; these four findings live in
 //! `window.cpp`, so the window is built for real and `window_checks` reports what it found there.
 
-use super::{committed, opened, opened_with_scripts, written};
-use std::fmt::Write as _;
+use super::{committed, opened, opened_beside, opened_with_scripts, written};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::OnceLock;
 use std::sync::mpsc::{Sender, channel};
@@ -177,26 +176,27 @@ fn a_damaged_form_is_told_of_in_one_line_that_keeps_the_page_where_it_is() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// The first page of a form that is read for long is drawn while it is read, for the window less the
-/// line's row, and its first frame is finished from that drawing (ADR 11214).
+/// The first page of a form drawn while it is read is drawn for the window less the line's row, and its
+/// first frame is finished from that drawing (ADR 11214). The read is held until the drawing begins, which
+/// a slow page's is by its length, so no speed of a machine decides it.
 #[test]
 fn the_early_drawing_of_a_forms_first_page_is_used() {
-    let mut marks = String::new();
-    for at in 0..700_000_u32 {
-        let _ = write!(marks, "{} {} 1 1 re f ", at % 300, at % 311);
-    }
-    let contents = format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len());
     let document = written(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 800] /Contents 4 0 R >>",
-        &contents,
+        "<< /Length 16 >>\nstream\n40 40 90 90 re f\nendstream",
         "<< /FT /Tx /T (name) >>",
     ]);
     let path =
         std::env::temp_dir().join(format!("quorra-qt-early-form-{}.pdf", std::process::id()));
     std::fs::write(&path, document).expect("the fixture is written");
-    let host = opened(&path);
+    let host = opened_beside(
+        viewer_host::Ahead::page_sized().holding_the_read(),
+        &path,
+        viewer_core::RestrictionLevel::On,
+        viewer_host::Scripts::Off,
+    );
     std::fs::remove_file(&path).expect("the fixture is removed");
     assert!(host.message_row() > 0);
     assert_eq!(host.state.drawing.finished_ahead(), 1);

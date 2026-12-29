@@ -397,12 +397,8 @@ impl Window {
         }
         self.scale = scale;
         // The caller's tick looks at a document still opening, so nothing is armed for it here.
-        let another = self.another_room(width, height, scale);
         let _ = self.sized(width, height, scale, SIZING);
         self.scroll_on_with_the_line();
-        if another {
-            self.settle_the_room(false);
-        }
         self.settle();
         Ok(())
     }

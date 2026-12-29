@@ -244,6 +244,7 @@ impl Opening {
         let hearing =
             viewer_host::sound::Hearing::of_a_window_opening_windows(media_window::SCREENS);
         Self::start_hearing(
+            viewer_host::Ahead::page_sized(),
             path,
             fragment,
             widget_appearances,
@@ -253,11 +254,13 @@ impl Opening {
         )
     }
 
-    /// [`Self::start`] with who plays a clip settled by the caller rather than by a look for the
-    /// sound helper beside this executable: a test of what the window shows states the player it
+    /// [`Self::start`] with the drawing beside the read and who plays a clip settled by the caller: a
+    /// test hands in a drawing that holds the read, so that it does not hang on how fast its machine reads
+    /// (ADR 11214), and the second is not settled by a look for the sound helper beside this executable: a test of what the window shows states the player it
     /// shows for, so its result does not depend on which programs the build that ran it built
     /// (ADR 4789).
     fn start_hearing(
+        ahead: viewer_host::Ahead,
         path: &Path,
         fragment: Option<String>,
         widget_appearances: WidgetAppearances,
@@ -274,7 +277,8 @@ impl Opening {
             })?;
         Ok(Self {
             path: path.to_owned(),
-            launch: Launch::start(
+            launch: Launch::start_beside(
+                ahead,
                 bytes,
                 fragment,
                 widget_appearances,
