@@ -563,6 +563,9 @@ private:
     void driveNotch(int index, int left);
 };
 
+/// The line of the menu *View* that turns the view to the left, for the checks.
+QAction* theLineToTurnLeft(QWidget& window);
+
 /// The window: a splitter, `viewer_host::Tab`'s panels, a page, a status bar, and the host.
 ///
 /// It observes whether an assistive technology is listening, because a placed control's name is

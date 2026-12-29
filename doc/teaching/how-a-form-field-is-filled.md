@@ -193,7 +193,10 @@ There are two shapes of window, and the difference is who draws the field.
   once for every host by `crates/viewer-host/src/form.rs::control_kind`. The page is then drawn
   **without** the widget's appearance underneath, or the person would see the field twice:
   `Command::Delegate`, sent at open, asks for that page (`crates/viewer-host/src/native_window.rs`, ADR 0244 and
-  ADR 0245). The toolkit owns the caret and the selection. The window's tools are asked before the control,
+  ADR 0245). Where the words would not stand upright, on a page turned on its side by its file or by the
+  person, the page keeps drawing them, since a toolkit's control writes upright only: the control is
+  there unseen, and in sight while it has the keyboard (`crates/pdf-model/src/form.rs::delegated_widgets`,
+  ADR 11251). The toolkit owns the caret and the selection. The window's tools are asked before the control,
   for a few keys alone: F6, which goes round the window's parts, and, while the tools stand large with
   words, Ctrl + F1, Alt with a tab's letter, and a letter or Escape while the letters are shown
   (`crates/viewer-host/src/ribbon.rs::press`, ADR 11188). The menu key, and Shift with F10, opens the
@@ -323,7 +326,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213 and ADR 11250, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250 and ADR 11251, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -623,7 +626,7 @@ The text inside the pair is `crates/pdf-model/src/variable_text.rs::lay_out`, re
 
 The result is a form XObject in the display list like any other appearance, and from there the page
 walk's stages 4 to 7 draw it. **In the toolkit hosts this picture is not drawn** — the page was
-delegated (stage 2) — and the control shows the value instead, the field's formatted text once it is
+delegated (stage 2), but for a field whose words lie turned — and the control shows the value instead, the field's formatted text once it is
 committed (ADR 1604).
 
 ```mermaid

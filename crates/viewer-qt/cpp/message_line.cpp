@@ -18,6 +18,7 @@
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLocale>
+#include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -409,6 +410,26 @@ void MainWindow::showWhatWasSaid()
     }
 }
 
+QAction* theLineToTurnLeft(QWidget& window)
+{
+    // A menu's lines are made as it opens.
+    for (const QString& name : {QStringLiteral("View"), QStringLiteral("Rotate View")}) {
+        const QList<QMenu*> menus = window.findChildren<QMenu*>();
+        for (QMenu* menu : menus) {
+            if (menu->title().remove(QLatin1Char('&')) == name) {
+                emit menu->aboutToShow();
+                break;
+            }
+        }
+    }
+    for (QAction* action : window.findChildren<QAction*>()) {
+        if (action->text().remove(QLatin1Char('&')).section(QLatin1Char('\t'), 0, 0) == QStringLiteral("Left")) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
 rust::Vec<rust::String> message_checks(rust::Box<Host> host)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -505,12 +526,7 @@ rust::Vec<rust::String> message_checks(rust::Box<Host> host)
         fail(QStringLiteral("a scroll left the row of a line that is gone at %1").arg(window.page_->y()));
     }
     // A turned view moves the page, so its sentence has a row from the beginning (ADR 11248).
-    QAction* left = nullptr;
-    for (QAction* action : window.findChildren<QAction*>()) {
-        if (action->text().remove(QLatin1Char('&')) == QStringLiteral("Left")) {
-            left = action;
-        }
-    }
+    QAction* left = theLineToTurnLeft(window);
     if (left == nullptr) {
         fail(QStringLiteral("no command turns the view to the left"));
     } else {

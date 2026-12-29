@@ -868,6 +868,13 @@ QVariant PanelModel::data(const QModelIndex& index, int role) const
             outline_ink(row.ink, palette.color(QPalette::Base).rgb() & 0xFFFFFFU);
         return ink == 0 ? QVariant() : QBrush(QColor::fromRgb(static_cast<QRgb>(ink)));
     }
+    // A sentence about the document is dimmed and still read, so it is in the palette's ink for a hint
+    // and not in that of a thing that is switched off, which is hardly to be seen on some themes.
+    if (role == Qt::ForegroundRole && row.note) {
+        const auto* view = qobject_cast<const QWidget*>(QObject::parent());
+        return QBrush((view != nullptr ? view->palette() : QGuiApplication::palette())
+                          .color(QPalette::PlaceholderText));
+    }
     if (role == Qt::ToolTipRole && !row.detail.empty()) {
         return plainTip(text(row.detail));
     }
@@ -4262,7 +4269,7 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
         if (isAsked(place)) {
             const QString why = text(host_->panel_empty(static_cast<unsigned char>(place)));
             tabs_->tabBar()->setTabTextColor(
-                place, why.isEmpty() ? QColor() : palette().color(QPalette::Disabled, QPalette::WindowText));
+                place, why.isEmpty() ? QColor() : palette().color(QPalette::PlaceholderText));
             tabs_->setTabToolTip(place, why.isEmpty() ? QString() : plainTip(why));
         }
     }
@@ -5809,7 +5816,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         }
         // ADR 11250: a list with nothing in it is dimmed in its place and its tip says why. The
         // document of this check has pages and states no layers.
-        const QColor dimmed = window.palette().color(QPalette::Disabled, QPalette::WindowText);
+        const QColor dimmed = window.palette().color(QPalette::PlaceholderText);
         if (window.tabs_->tabToolTip(2).isEmpty()
             || window.tabs_->tabBar()->tabTextColor(2) != dimmed || !window.tabs_->isTabEnabled(2)) {
             fail(QStringLiteral("the empty list of layers has the tip \"%1\"")
@@ -6460,12 +6467,12 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
 
     // ADR 11251: on a page turned on its side the page draws the words, and a control over them is
     // seen while it has the keyboard, lying along the longer side of its field.
-    for (QAction* action : window.findChildren<QAction*>()) {
-        if (action->text().remove(QLatin1Char('&')) == QStringLiteral("Left")) {
-            action->trigger();
-            break;
-        }
+    QAction* left = theLineToTurnLeft(window);
+    if (left == nullptr) {
+        fail(QStringLiteral("no command turns the view to the left"));
+        return failed;
     }
+    left->trigger();
     turn(100);
     QWidget* field = window.controls_[7];
     window.page_->setFocus();

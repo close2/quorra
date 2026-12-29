@@ -210,3 +210,19 @@ fn control_s_saves_what_is_being_typed() {
     let held = b"/V <416461>";
     assert!(saved.windows(held.len()).any(|window| window == held));
 }
+
+/// A drag the page began is the page's until the button is let go, over the line as well: kept from it, the
+/// button would stay down there.
+#[test]
+fn a_drag_let_go_over_the_line_ends() {
+    let mut app = window("message-drag.pdf", FORM, false);
+    app.first_page_seen();
+    assert!(app.the_line().is_some());
+    app.cursor = (400.0, 500.0);
+    app.left_button(ElementState::Pressed);
+    assert!(app.dragging);
+    app.cursor = (400.0, 10.0);
+    app.left_button(ElementState::Released);
+    assert!(!app.dragging);
+    assert!(app.the_line().is_some(), "and the line heard no press");
+}
