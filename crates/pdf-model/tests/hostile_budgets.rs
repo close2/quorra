@@ -1275,6 +1275,37 @@ fn a_fan_out_of_forms_that_only_set_state_is_decided_once_per_form() {
     assert!(elapsed < LINEAR, "the fan-out ends: {elapsed:?}");
 }
 
+/// A fan-out of forms that set a colour and paint nothing is decided once per form too.
+///
+/// §8.10.1's restore ends a colour with the form that set it, and a device colour is read from its
+/// operands alone (§8.6.4). A form whose resources name a colour space may state one of §8.6.5.6's
+/// defaults, whose object can be damaged: there the form is read, and the page says what is wrong.
+#[test]
+fn a_fan_out_of_forms_that_only_set_a_colour_is_decided_once_per_form() {
+    let node = "1 0 0 rg /F Do 0 1 0 RG 0.5 g 0.5 G 0 0 0 1 k 0 0 0 1 K /F Do";
+    let leaf = Leaf::Plain("0 0 1 rg".to_owned());
+    let (interpretation, elapsed) = timed(&fan_out_of_forms(40, node, &leaf, "/F Do /G Do"));
+    assert!(
+        interpretation.unsupported.is_empty(),
+        "nothing is refused or cut: {:?}",
+        interpretation.unsupported
+    );
+    assert_eq!(
+        interpretation.display_list.command_count(),
+        1,
+        "the square the form after the fan-out fills is drawn"
+    );
+    assert!(elapsed < LINEAR, "the fan-out ends: {elapsed:?}");
+    let named = |level, object: String| {
+        assert!(level < 3, "three forms");
+        let space = "/Resources << /ColorSpace << /DefaultRGB [/CalRGB << >>] >>";
+        object.replace("/Resources <<", space)
+    };
+    let of_a_default = edited_fan_out_of_forms(3, node, &leaf, "/F Do", &named);
+    // The two forms that name one are read wherever they are placed, and the last, which names none, is not.
+    assert_eq!(timed(&of_a_default).0.form_entries, 3);
+}
+
 /// A fan-out of forms that paint, invoked where the clip admits none of the form's `/BBox`, is not
 /// entered (`doc/questions/A1135`, ADR 4076).
 ///

@@ -1017,8 +1017,8 @@ fn whatever_the_file_still_holds_is_said() {
         "refused",
         "the Type 3 font object 9",
         "the Type 3 font object 9",
-        "clipping paths",
-        "clipping paths",
+        "gone",
+        "gone",
         "gone",
         "gone",
     ];
@@ -1425,7 +1425,8 @@ fn an_annotation_of_two_pages_is_counted_once() {
 
 /// **A drawing made of rectangles is named** (§8.5.4): twelve bars, each a clip and one large fill or
 /// a picture of one sample, leave their places, from which a reader draws them again. One picture
-/// written in strips, and the few rectangles that bound other marks, say nothing.
+/// written in strips, and the few rectangles that bound other marks, say nothing. Where nothing of the
+/// bars is left, their places go with them.
 #[test]
 fn a_drawing_made_of_rectangles_is_named() {
     let places = |bar: fn(usize, usize) -> String| {
@@ -1447,7 +1448,8 @@ fn a_drawing_made_of_rectangles_is_named() {
                      /ColorSpace /DeviceGray /Coords [0 0 0 200] \
                      /Function << /FunctionType 2 /Domain [0 1] /N 1 >> >> >>";
     let of = |content: &str| page(content, resources, REGION, &[&bar]);
-    for content in [&clipped, &pictures, &inline, &shaded] {
+    goes(&shaded, &of(&shaded), "24.125");
+    for content in [&clipped, &pictures, &inline] {
         let report = stays(
             content,
             &of(content),
@@ -1697,11 +1699,12 @@ fn a_line_names_the_pages_that_hold_the_marks() {
 }
 
 /// **The words come before the shapes**: that marked text stands elsewhere is said before what is
-/// said of a clip and of a Type 3 glyph.
+/// said of a clip and of a Type 3 glyph. The clip is one that is not cut: another operator stands in its
+/// path (§8.2).
 #[test]
 fn repeated_words_are_said_before_shapes() {
     let words = "BT /F1 12 Tf 20 20 Td (SECRET) Tj ET";
-    let clip = "q 10 10 m 50.125 60 l 60 10 l h W n 0 0 200 200 re f Q";
+    let clip = "q 10 10 m 50.125 60 l 1 w 60 10 l h W n 0 0 200 200 re f Q";
     let source = page(
         &format!("{clip} {words} {NEAR} {FAR}"),
         "/XObject << /Im 6 0 R >> /Font << /F1 7 0 R >>",

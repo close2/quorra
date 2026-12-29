@@ -17,7 +17,7 @@
 //! held for the rest of the interpretation and lets a fan-out of `Do`s be read in time linear in
 //! its forms rather than in its paths through them (review 2307's S04, `doc/questions/A1135`).
 //!
-//! - **Does it mark at all?** ([`Question::Markless`], ADR 4075.) A form whose operators only set
+//! - **Does it mark at all?** ([`Question::Markless`], ADRs 4075, 11184.) A form whose operators only set
 //!   state, build a path and end it unpainted, and invoke forms of which the same is true, leaves
 //!   nothing — no mark, no text, no report entry — wherever it is invoked, and is not read. One
 //!   whose reading leaves besides a report the file earns the same way at every invocation is
@@ -326,6 +326,23 @@ fn shows_operands(operator: Operator, operands: &[Object]) -> bool {
         },
         _ => false,
     }
+}
+
+/// Whether `operator` is one a path object that paints nothing is made of.
+const fn is_of_a_path(operator: Operator) -> bool {
+    matches!(
+        operator,
+        Operator::MoveTo
+            | Operator::LineTo
+            | Operator::CurveTo
+            | Operator::CurveInitialReplicated
+            | Operator::CurveFinalReplicated
+            | Operator::ClosePath
+            | Operator::Rectangle
+            | Operator::EndPath
+            | Operator::Clip
+            | Operator::ClipEvenOdd
+    )
 }
 
 /// Whether a `Tf` with `operands`, read under `resources`, sets no font in any state (ADR 4183).
@@ -789,6 +806,12 @@ impl Interpreter<'_> {
         })
     }
 
+    /// Whether `resources` name no colour space, so that a device colour is read without one of
+    /// §8.6.5.6's defaults, whose own object can be refused or repaired and is then reported.
+    fn names_no_space(&self, resources: &Dictionary) -> bool {
+        self.document.get_key(resources, "ColorSpace").is_null()
+    }
+
     /// Whether `operator` with `operands` leaves nothing behind a form's restore (ADR 4075).
     ///
     /// The operators admitted, each with Table 50's operands and nothing else: §8.4.4's `q`, `Q`
@@ -796,9 +819,11 @@ impl Interpreter<'_> {
     /// `n`, which ends a path and paints nothing; Table 60's `W` and `W*`, whose clip §8.5.4 applies
     /// only to what is painted after it; §9.4.1's `BT` and `ET`, Table 103's text state operators
     /// and Table 106's positioning, which set state a text object discards; a `Tf` that sets no
-    /// font, and Table 107's shows after it (ADR 4183); and `Do` of a form of which all of this is
+    /// font, and Table 107's shows after it (ADR 4183); Table 73's `g`, `rg` and `k` and their stroking
+    /// three, which set a colour or, in §8.6.8's two uncoloured circumstances, are ignored
+    /// ([`Self::names_no_space`]); and `Do` of a form of which all of this is
     /// true. What is left out is left out because it marks, because its reading can report
-    /// something in some state (the colour operators inside §8.6.8's uncoloured contexts, a `gs`
+    /// something in some state (a colour in a space the resources name, a `gs`
     /// naming a resource), or because a reader can see it without ink (text in a font, marked
     /// content).
     fn admits_unmarked(
@@ -809,20 +834,7 @@ impl Interpreter<'_> {
         scan: &mut Scan,
     ) -> bool {
         // §8.5.2's path object: once begun, only path construction, a clip and `n` may follow.
-        let path_operator = matches!(
-            operator,
-            Operator::MoveTo
-                | Operator::LineTo
-                | Operator::CurveTo
-                | Operator::CurveInitialReplicated
-                | Operator::CurveFinalReplicated
-                | Operator::ClosePath
-                | Operator::Rectangle
-                | Operator::EndPath
-                | Operator::Clip
-                | Operator::ClipEvenOdd
-        );
-        if scan.in_path && !path_operator {
+        if scan.in_path && !is_of_a_path(operator) {
             return false;
         }
         match operator {
@@ -894,6 +906,16 @@ impl Interpreter<'_> {
                 scan.text.no_font
             }
             Operator::RenderMode => matches!(operands, [Object::Integer(0..=7)]),
+            Operator::FillGray
+            | Operator::StrokeGray
+            | Operator::FillRgb
+            | Operator::StrokeRgb
+            | Operator::FillCmyk
+            | Operator::StrokeCmyk => {
+                let takes = operator.operand_count();
+                takes.is_some_and(|takes| numbers(operands, takes))
+                    && self.names_no_space(resources)
+            }
             Operator::MoveText | Operator::MoveTextSetLeading => {
                 scan.text.open && numbers(operands, 2)
             }

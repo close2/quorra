@@ -1843,6 +1843,7 @@ impl<'a> Interpreter<'a> {
             list_budget: list_budget::ListBudget::default(),
             resident: resident::Resident::default(),
             forms: markless::FormVerdicts::default(),
+            imported_pages: std::collections::HashMap::new(),
             fonts: BTreeMap::new(),
             stated_fonts: BTreeMap::new(),
             layout_fonts: crate::variable_text::LayoutFonts::sharing(document, across),
@@ -2019,6 +2020,7 @@ impl<'a> Interpreter<'a> {
             clip_extents: _,
             // A cache of answers that depend on the document alone (ADR 4075).
             forms: _,
+            imported_pages: _,
             // The annotation pass's own, and empty where a checkpoint is taken: the checkpoint is
             // the page before that pass, which `replace` runs again from nothing (ADR 4341).
             annotation_marks: _,
@@ -3416,6 +3418,10 @@ struct Interpreter<'a> {
     /// ADR 4076). A cache of answers that depend on the document alone, so it is not part of a
     /// checkpoint: a piece that starts without it decides the same forms the same way.
     forms: markless::FormVerdicts,
+    /// The content of each page imported by §8.10.4, by the supplied document's address and the page's
+    /// index: read once, and held so that its address says which page it is for as long as this
+    /// interpretation asks whether a stream is inside itself ([`closed_chain`]).
+    imported_pages: std::collections::HashMap<(usize, usize), Arc<[u8]>>,
     /// Fonts already loaded during *this* interpretation, by the object each dictionary is.
     ///
     /// A page names the same font on every `Tf`, and parsing a font program is expensive,

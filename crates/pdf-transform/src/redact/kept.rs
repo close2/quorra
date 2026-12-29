@@ -18,8 +18,8 @@
 //!   then holds what the other lost ([`Versions`]);
 //! - a tiling pattern's cell (§8.7.3.1) and a Type 3 glyph's description (§9.6.4) are never
 //!   rewritten, so they are named wherever a region took marks they draw;
-//! - a clipping path stays whole (ADR 1248), and is named where a region crosses it and it is more
-//!   than a rectangle: what was painted through it had its shape;
+//! - a clipping path that is more than a rectangle loses its part under a region, because what was
+//!   painted through it had its shape; one that cannot be cut stays whole and is named (ADR 11181);
 //! - a rectangle says where something was and not what, but many of them can be a drawing, so the
 //!   clips and the places of plain pictures that gave what was marked its shape are counted, and named
 //!   past [`MAX_RECTANGLES`], but for those that tell nobody anything of what was in them
@@ -68,7 +68,7 @@ pub(super) struct Left {
     glyphs: BTreeMap<Option<ObjectId>, BTreeSet<u8>>,
     /// The `XObject`s that those descriptions draw.
     glyphs_draw: BTreeSet<ObjectId>,
-    /// Whether a clipping path that is no plain rectangle crosses a region.
+    /// Whether a clipping path that is no plain rectangle crosses a region and was not cut.
     has_clip: bool,
     /// Each clipping rectangle that a mark a region met filled, so that the mark had its shape.
     clips: Places,
@@ -81,7 +81,7 @@ pub(super) struct Left {
 }
 
 /// Rectangles that stay, by the bits of their corners, each with what stays of the marks in it.
-type Places = BTreeMap<[u32; 4], Looks>;
+type Places = BTreeMap<Corners, Looks>;
 
 /// What the content still says of the marks that a rectangle held.
 #[derive(Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,8 +92,11 @@ struct Looks {
     pictures: BTreeSet<ObjectId>,
 }
 
+/// The bits of a box's corners.
+pub(super) type Corners = [u32; 4];
+
 /// A box as the bits of its corners, so that one is known again.
-fn corners_of(area: [f32; 4]) -> [u32; 4] {
+fn corners_of(area: [f32; 4]) -> Corners {
     // The sum makes a negative zero the other.
     area.map(|corner| (corner + 0.0).to_bits())
 }
@@ -230,9 +233,14 @@ impl Left {
         self.glyphs_draw.iter().flat_map(reached).collect()
     }
 
-    /// Notes that a clipping path stays whole though a region crosses it.
+    /// Notes that a clipping path that is no rectangle stays whole though a region crosses it.
     pub(super) const fn clip_kept(&mut self) {
         self.has_clip = true;
+    }
+
+    /// Notes that the content still states `clip`, which shaped a mark, and says `look` of the mark.
+    pub(super) fn clip_shaped(&mut self, clip: Corners, look: Vec<u8>) {
+        self.clips.entry(clip).or_default().stated.insert(look);
     }
 
     /// How many rectangles stay that what was marked had its shape from, and that say something of it.
@@ -271,8 +279,11 @@ impl Walk<'_> {
             && shows(mark, clip)
             && self.regions.iter().any(|region| overlaps(*region, clip))
         {
-            let looks = self.left.clips.entry(corners_of(clip)).or_default();
-            looks.stated.insert(look);
+            if self.in_cell {
+                self.left.clip_shaped(corners_of(clip), look);
+            } else {
+                self.note_shaped(corners_of(clip), look);
+            }
         }
     }
 
@@ -1286,8 +1297,9 @@ fn sentence(stay: &Stay) -> (Option<usize>, String) {
         Stays::Clip => format!(
             "clipping paths that cross what was marked on {on} are still in this file, whole. A \
              clipping path paints nothing, but what was painted through it had its shape. This \
-             matters where that is a drawing, such as a signature. A redaction does not change a \
-             clipping path, so marking more does not take it out."
+             matters where that is a drawing, such as a signature. A redaction takes the marked part \
+             out of a clipping path, and could not here: these stand in the design of a pattern, or \
+             are too large or in too many pieces to cut exactly."
         ),
         Stays::Rectangles => format!(
             "the places of {} rectangles that gave what was marked on {on} its shape are still in \

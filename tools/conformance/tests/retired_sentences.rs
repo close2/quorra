@@ -77,7 +77,7 @@ const SHAPES: [&[&str]; 16] = [
 
 /// The comment lines a shape starts on that are not a retired sentence, each by its file and its
 /// whole trimmed text, read one by one when this gate was written.
-const NOT_HISTORY: [(&str, &str); 23] = [
+const NOT_HISTORY: [(&str, &str); 22] = [
     // What a file or a run states before and after: the program reporting a change it made
     // or a page it compares, not a comment narrating its own past.
     (
@@ -103,10 +103,6 @@ const NOT_HISTORY: [(&str, &str); 23] = [
     (
         "crates/pdf-syntax/tests/cross_references.rs",
         r"/// stream that used to hold the page — and the entry the scan made must survive the recovery,",
-    ),
-    (
-        "crates/pdf-transform/src/redact/painting.rs",
-        r"// §8.5.4's boundary, re-stated after the marks it used to accompany. The producer's own",
     ),
     (
         "crates/pdf-transform/src/structure/write.rs",

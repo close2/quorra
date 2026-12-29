@@ -179,6 +179,54 @@ fn a_value_that_is_its_own_object_is_filled_in() {
     }
 }
 
+/// **What a list says of its value a second time is filled in with it** (Table 234's `/I` and `/TI`),
+/// where each is an object of its own as where the field holds it, and never without it (§7.3.10, review
+/// 3383 N01).
+#[test]
+fn the_items_chosen_that_are_an_object_of_their_own_are_filled_in() {
+    let list = |value: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Ch /T (Town) /Opt [(Ada) (Bob)] {value} \
+             /I 18 0 R /TI 19 0 R /Rect [0 0 9 9] >>"
+        )
+    };
+    let (ada, bob, own) = (list("/V (Ada)"), list("/V (Bob)"), list("/V 20 0 R"));
+    let updated = |field: &str, objects: &[(u32, &str)], freed: &[u32]| {
+        let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                       /AcroForm << /Fields [5 0 R 17 0 R] /SigFlags 3 >> >>";
+        let extra: Vec<&str> = PARTS
+            .iter()
+            .copied()
+            .chain([field, "[0]", "0", "(Ada)"])
+            .collect();
+        let mut bytes = signed_with_page(catalog, &page("5 0 R 17 0 R"), &extra);
+        update(&mut bytes, objects, freed, 1);
+        compared(bytes)
+    };
+    let bobs = (17, bob.as_str());
+    for comparison in [
+        updated(&ada, &[bobs, (18, "[1]")], &[]),
+        updated(&ada, &[bobs, (18, "[1]"), (19, "1")], &[]),
+        updated(&ada, &[bobs], &[18]),
+        updated(&own, &[(20, "(Bob)"), (18, "[1]")], &[]),
+    ] {
+        permitted_from(&comparison, 1);
+    }
+    for comparison in [
+        // Another item beside the value as it was, one the value does not name, and what is no index.
+        updated(&ada, &[(18, "[1]")], &[]),
+        updated(&ada, &[(19, "1")], &[]),
+        updated(&ada, &[], &[18]),
+        updated(&ada, &[bobs, (18, "[0 1]")], &[]),
+        updated(&ada, &[bobs, (18, "[1]"), (19, "(1)")], &[]),
+        updated(&ada, &[bobs, (18, "<< /S /URI >>")], &[]),
+    ] {
+        for level in LEVELS {
+            refused(&comparison, level);
+        }
+    }
+}
+
 /// **An object is its number and its generation** (§7.3.10): an action or a value written again at the
 /// next generation, word for word, is one the signed annotation or field has lost (review 3390 C07).
 #[test]

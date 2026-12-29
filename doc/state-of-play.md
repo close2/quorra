@@ -1341,7 +1341,8 @@ dictionary carried and a JPEG 2000 image written back as the decoder's own integ
 1371); a painted path cut to the region's complement and a Bézier split at its roots so that the
 survivor is still a curve, and a stroke cut as the outline it marks and painted in its stroking
 colour (ADR 1324); a form entered under its `/Matrix`, an object another page also draws copied
-rather than replaced, a clipping boundary kept without its marks, and Type 3, composite and vertical
+rather than replaced, an outline that clips cut as a fill is and a rectangle that clips kept (ADR 11181), the operators that
+placed what was taken gone where nothing left rests on them (ADR 11182), and Type 3, composite and vertical
 codes, `sh`, soft-mask groups and shadings each cut by their own clause's geometry (ADRs 1351, 1352,
 1363). A calculator function serving the region's own colours is served by a stitching function written
 over the producer's program (ADR 2528), and a two-input one under a function-based shading by a Type 4
@@ -1522,7 +1523,8 @@ consistent with each other and nothing about who made either. **Without an ancho
 a signature is valid**, and with one the sentence that does says whose anchors made it sayable. **And §12.8.2.2's second question — what changed after the signature — is answered without
 mutating anything**, because §7.5.6 makes a signed revision a byte prefix of the file: the prefix
 is opened as a second immutable `Document` and the two are diffed object by object, each change
-ranked by which *entries* the update wrote rather than by what the object is (ADRs 1043, 1049).
+ranked by which *entries* the update wrote rather than by what the object is (ADRs 1043, 1049). A form field that such a change left showing other words
+than its value is named (ADR 11180).
 Shift with `o` opens that prefix in a read-only tab titled with the signature, drawn by the ordinary
 page path, every edit and save on it refused (§12.8.1 NOTE 1, ADR 3992).
 **All three of §12.8.2's transform methods are read, scoped by their own parameters, and ranked on

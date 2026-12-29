@@ -238,17 +238,28 @@ impl NestedContent {
 
     /// Bytes held whole, with no single stream object behind them to decode or to be damaged.
     ///
-    /// Two callers, and neither has one stream to point at. §12.7.4.3's regenerated widget
-    /// appearance is bytes this program spliced rather than anything the file states. §8.10.4's
-    /// imported page is another document's `/Contents`, which Table 31 lets be "an array of
-    /// streams" — so what is run is the assembly [`crate::page::Page::content_with_report`]
-    /// makes, and the damage it met is reported by that reader rather than carried here.
+    /// §12.7.4.3's regenerated widget appearance, which is bytes this program spliced rather than
+    /// anything the file states.
     #[must_use]
     pub fn constructed(data: Arc<[u8]>, detail: String) -> Self {
         Self {
             detail,
             source: Nested::Whole { data, damage: None },
             identity: None,
+        }
+    }
+
+    /// The content of a page that §8.10.4 imports: another document's `/Contents`, which Table 31 lets
+    /// be "an array of streams" — so what is run is the assembly
+    /// [`crate::page::Page::content_with_report`] makes, and the damage it met is reported by that
+    /// reader rather than carried here.
+    ///
+    /// `data` is what the interpretation holds for that page, whichever reference it came by, and so
+    /// its address is the page's identity (ADR 11186).
+    pub(super) fn of_an_imported_page(data: Arc<[u8]>, detail: String) -> Self {
+        Self {
+            identity: Some(data.as_ptr().addr()),
+            ..Self::constructed(data, detail)
         }
     }
 

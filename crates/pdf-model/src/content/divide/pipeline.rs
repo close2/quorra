@@ -477,6 +477,11 @@ impl Shared<'_, '_> {
         };
         drop(let_go);
         self.start(scope, ready);
+        // One segment is no division, which the calling thread gives up unread; lexing it here would
+        // have the scope wait for a pass over the whole stream that nobody asks the result of.
+        if index == 0 && last {
+            return;
+        }
         scope.spawn(move |scope| {
             let _unwinding = Unwinding(self);
             #[cfg(test)]
@@ -647,7 +652,7 @@ fn hand_on<'scope>(
 
 /// The offset just after the first `Q` at or after `from` that stands between delimiters —
 /// white space before it, and white space or a delimiter after it (§7.2.3) — or `None`.
-fn cut_after(bytes: &[u8], from: usize) -> Option<usize> {
+pub(super) fn cut_after(bytes: &[u8], from: usize) -> Option<usize> {
     let white = |byte: u8| matches!(byte, b'\0' | b'\t' | b'\n' | b'\x0C' | b'\r' | b' ');
     let delimiter = |byte: u8| {
         white(byte)

@@ -125,6 +125,12 @@
 //! producer's object kept only for a placement the region missed (`placements`). A page is walked
 //! until those copies are settled.
 //!
+//! # An outline that clips, and the places of what went (ADRs 11181, 11182)
+//!
+//! A shape filled through a clip is told by the clip, so an outline that clips is cut as a fill is,
+//! and a rectangle stands. The operators that placed the marks taken — `cm`, `Td`, `Tm`, a clip —
+//! go where nothing that is left rests on them (`positions`).
+//!
 //! # What is refused, never cut wrong (trap 5)
 //!
 //! A page is refused by name — its content and its `/Redact` annotations left as the file
@@ -287,6 +293,7 @@ mod parent_tree;
 mod paths;
 mod paths_again;
 mod placements;
+mod positions;
 mod proxies;
 mod regions;
 mod selected;
@@ -2330,12 +2337,12 @@ struct PathObject {
     /// against. A curve contributes its control points, which contain the curve, so the box
     /// over-approximates and never misses a region.
     bbox: Option<[f32; 4]>,
-    /// Whether §8.5.4's `W` or `W*` made this path the clipping boundary as well as a mark.
-    clips: bool,
+    /// §8.5.4's `W` or `W*`, where it made this path the clipping boundary as well as a mark.
+    clips: Option<&'static str>,
     /// The producer's own bytes for the whole path object, up to its painting operator.
     ///
-    /// What the boundary is re-stated from when the marks are cut away from under it, so that
-    /// not one coordinate of it is re-derived (§8.5.4, ADR 1248), and what a read-back walk hands
+    /// What a boundary no region cuts is re-stated from when the marks are cut away from under it,
+    /// so that not one coordinate of it is re-derived (§8.5.4, ADR 1248), and what a read-back walk hands
     /// to the second reading of the path (`paths_again`). Taken at the painting operator because
     /// that is where the path is whole, and only for a path one of the two asks for.
     bytes: Option<Vec<u8>>,
@@ -2358,7 +2365,7 @@ impl PathObject {
             current_point: None,
             subpath_start: kurbo::Point::ZERO,
             bbox: None,
-            clips: false,
+            clips: None,
             bytes: None,
             interrupted: false,
             start,
@@ -2520,6 +2527,8 @@ impl PathObject {
 /// the byte string it indexes, and a form's stream is not the page's.
 struct Frame {
     edits: Vec<(usize, usize, Vec<u8>)>,
+    /// What the enclosing stream said of places so far ([`positions`]).
+    positions: positions::Positions,
     resources: InForce,
     path: Option<PathObject>,
     /// The enclosing stream's state at the operator that entered the form.
@@ -3014,8 +3023,8 @@ fn split_open(path: &kurbo::BezPath) -> Vec<paths::SubPath> {
 /// painted, the clipping path in the graphics state shall be set to the intersection of the
 /// current clipping path and the newly constructed path" — so the marks are painted under the
 /// clip that was already in force, and the boundary is set afterwards. [`Walk::paint_path`]
-/// writes exactly that order back: the cut marks first, then the producer's own bytes for the
-/// construction and the clipping operator followed by `n`, which §8.5.4 says "shall cause no
+/// writes exactly that order back: the cut marks first, then the boundary, as the producer wrote
+/// it or as the regions leave it ([`Walk::cut_clip`]), followed by `n`, which §8.5.4 says "shall cause no
 /// marks to be placed on the page, but can be used with a clipping path operator to establish a
 /// new clipping path".
 fn admits_a_cut(path: &PathObject) -> Result<(), String> {
@@ -3117,6 +3126,8 @@ struct Walk<'a> {
     code_index: usize,
     removed: usize,
     edits: Vec<(usize, usize, Vec<u8>)>,
+    /// What the stream now running says of places so far.
+    positions: positions::Positions,
     /// How many times each object number is referenced across the document — the single-referrer
     /// guard on clearing a shared image (`owns`).
     counts: &'a HashMap<u32, usize>,
@@ -3322,6 +3333,7 @@ impl<'a> Walk<'a> {
             code_index: 0,
             removed: 0,
             edits: Vec::new(),
+            positions: positions::Positions::default(),
             counts,
             clears: Vec::new(),
             images_cut: 0,
@@ -3474,6 +3486,7 @@ impl<'a> Walk<'a> {
         let floor = std::mem::replace(&mut self.sequence_floor, self.sequences.len());
         let walked = self.run_stream_operators(content);
         let closed = walked.and_then(|()| self.close_every_sequence());
+        self.forget_positions();
         self.sequences.truncate(self.sequence_floor);
         self.sequence_floor = floor;
         closed
@@ -3532,7 +3545,7 @@ impl<'a> Walk<'a> {
                         // path", which is whole only here.
                         if is_painting_operator(keyword)
                             && let Some(path) = self.path.as_mut()
-                            && (path.clips || self.reading_back)
+                            && (path.clips.is_some() || self.reading_back)
                             && let Some(bytes) = content.get(path.start..start)
                         {
                             path.bytes = Some(bytes.to_vec());
@@ -3568,6 +3581,7 @@ impl<'a> Walk<'a> {
                             self.operator(keyword, start, &operands)?;
                         }
                     }
+                    self.note_position(keyword, (start, lexer.position()), &operands);
                     operands.clear();
                 }
             }
@@ -3667,18 +3681,13 @@ impl<'a> Walk<'a> {
             b"h" => self.close_subpath(),
             b"W" | b"W*" => {
                 if let Some(path) = self.path.as_mut() {
-                    path.clips = true;
+                    path.clips = Some(if keyword == b"W" { "W" } else { "W*" });
                 }
             }
             b"f" | b"F" | b"f*" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" => {
                 self.paint_path(keyword, keyword_start)?;
             }
-            b"n" => {
-                if let Some(mut path) = self.path.take() {
-                    path.finish();
-                    self.narrow_clip(&path);
-                }
-            }
+            b"n" => self.end_path(keyword_start.saturating_add(keyword.len())),
             b"Do" => self.do_xobject(operands, keyword_start)?,
             b"gs" => self.ext_gstate(operands, keyword_start)?,
             _ => {}

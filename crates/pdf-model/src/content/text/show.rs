@@ -235,6 +235,10 @@ impl Interpreter<'_> {
     /// have a box wholly outside `clip`, by its path and not by the rectangle around it (ADR 10061,
     /// ADR 10067).
     ///
+    /// Of text in a tiling cell the clips the cell made are asked alone, as `Self::is_clipped_away` asks
+    /// them: the cell is read at one site of its lattice, and what the painted area leaves of that one
+    /// says nothing of the others (§8.7.3.1, ADR 11187).
+    ///
     /// Asked once for a show string, after it, as [`Self::note_assumed_text`] is. Both are cold, and
     /// asked only where there is a ledger, because a page may show each of its glyphs by a string of
     /// its own: asking inside them cost ISO 32000-2's page 101, drawn for a window, 169 thousand
@@ -244,6 +248,8 @@ impl Interpreter<'_> {
         let (Some(ledger), Some(clip)) = (self.ledger, clip) else {
             return;
         };
+        let is_a_cells = self.tiling_cells_running > 0;
+        let around = self.cell_region.filter(|_| is_a_cells);
         let region = self.clip_extent(clip);
         for (at, one) in self.text_layer.iter().enumerate().skip(placed) {
             let within = region.is_some_and(|region| {
@@ -261,10 +267,10 @@ impl Interpreter<'_> {
                     && high > region.min.y
             });
             // The rectangle first, since it settles all but the text near an edge that is not one.
-            if !within
-                || ledger
-                    .borrow_mut()
-                    .with_clip_steps(|steps| leaves_nothing_of(&self.list, clip, &one.quad, steps))
+            if (!within && !is_a_cells)
+                || ledger.borrow_mut().with_clip_steps(|steps| {
+                    leaves_nothing_of(&self.list, (clip, around), &one.quad, steps)
+                })
             {
                 ledger.borrow_mut().clipped(at);
             }

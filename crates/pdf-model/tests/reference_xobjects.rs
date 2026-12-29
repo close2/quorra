@@ -297,6 +297,41 @@ fn supplied() -> Supply {
     supply
 }
 
+/// 3392-N02: two supplied documents whose pages import each other close a chain as two forms do (§8.10.1,
+/// ADR 10506). Each page draws its proxy twice, so a reading ended by the depth alone would be of two to
+/// the power of it.
+#[test]
+fn two_documents_that_import_each_other_are_cut_where_the_chain_closes() {
+    let ids = [TARGET_ID, ("0506", "0708")];
+    let importing = |own: usize| {
+        let page = "0 0 1 rg 0 0 10 10 re f /Fm Do /Fm Do";
+        let other = reference(Some(ids[1 - own]));
+        let body = format!(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] \
+             /Resources << /XObject << /Fm 5 0 R >> >> /Contents 4 0 R >>\nendobj\n\
+             4 0 obj\n<< /Length {} >>\nstream\n{page}\nendstream\nendobj\n\
+             5 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] {other} /Length 0 >>\n\
+             stream\n\nendstream\nendobj\n",
+            page.len() + 1,
+        );
+        assemble(&body, Some(ids[own]))
+    };
+    let files = [("one.pdf", importing(0)), ("two.pdf", importing(1))];
+    let (supply, refused) = Supply::read(files, "the test's own bytes");
+    assert!(refused.is_empty(), "{refused:?}");
+    let drawn = interpret(&reference(Some(TARGET_ID)), &supply);
+    let said = format!("{:?}", drawn.unsupported);
+    assert!(said.contains("NestingCycle"), "{said}");
+    assert!(!said.contains("MAX_FORM_DEPTH"), "{said}");
+    assert_eq!(
+        at(&drawn, 5, 5),
+        [0, 0, 255, 255],
+        "what the pages draw is there"
+    );
+}
+
 /// The fixture rendered at one pixel per unit, as RGBA rows.
 fn raster(interpretation: &pdf_model::Interpretation) -> Vec<[u8; 4]> {
     let list = &interpretation.display_list;

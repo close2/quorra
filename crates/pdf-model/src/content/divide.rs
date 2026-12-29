@@ -186,6 +186,9 @@ pub fn last_reading() -> Option<Reading> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Declined(pub &'static str);
 
+/// Why a stream without a `Q` to cut after is read whole.
+const NOWHERE_TO_CUT: Declined = Declined("the stream has no point where only the state is open");
+
 /// What the divided read is handed: the inputs [`Interpreter::for_page`] makes a piece's
 /// interpreter from, which are the page's own.
 pub(super) struct Inputs<'i> {
@@ -290,7 +293,7 @@ fn read<'r>(
         windowed_again(interpreter, reader, inputs, initial);
         return Some(Declined("the stream inflates past its bound"));
     };
-    after_the_inflate(interpreter, reader, inputs, initial, &bytes, division)
+    after_the_inflate(interpreter, reader, inputs, initial, bytes, division)
 }
 
 /// Divides a stream already inflated whole: planned, then read in pieces (ADR 1880) — what the
@@ -300,7 +303,7 @@ fn after_the_inflate<'r>(
     reader: &mut ContentReader<'r>,
     inputs: &Inputs<'r>,
     initial: &GraphicsState,
-    bytes: &[u8],
+    bytes: Vec<u8>,
     division: Division,
 ) -> Option<Declined> {
     // not a repair: a division this reader's caller may leave unset, not an entry the file states.
@@ -310,6 +313,18 @@ fn after_the_inflate<'r>(
             .min(bytes.len() / PIECE_FLOOR)
             .max(1)
     });
+    // A plan cuts after a `Q` past the first piece's length. A scan for the letter costs a fraction of
+    // the plan's lex of every token, and a stream with none is read through its window, which tells
+    // how far it has got. 200 MB of `0 g`: ADR 11183.
+    if pieces > 1
+        && let Some(first) = bytes.len().checked_div(pieces)
+        && pipeline::cut_after(&bytes, first).is_none()
+    {
+        drop(bytes);
+        windowed_again(interpreter, reader, inputs, initial);
+        return Some(NOWHERE_TO_CUT);
+    }
+    let bytes = bytes.as_slice();
     let plan = match Plan::of(bytes, pieces) {
         Ok(plan) => plan,
         Err(Refusal::Lexing(reason)) => {
@@ -324,9 +339,7 @@ fn after_the_inflate<'r>(
     // Zero, one cut and the length are two pieces; anything less is the stream whole.
     if plan.cuts.len() < 3 {
         whole(interpreter, bytes, inputs, initial);
-        return Some(Declined(
-            "the stream has no point where only the state is open",
-        ));
+        return Some(NOWHERE_TO_CUT);
     }
     let seam = interpreter.checkpoint();
     match interpreter.read_divided(bytes, &plan, inputs, initial) {

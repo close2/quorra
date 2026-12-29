@@ -307,6 +307,7 @@ impl Walk<'_> {
     ) -> Frame {
         let saved = Frame {
             edits: std::mem::take(&mut self.edits),
+            positions: std::mem::take(&mut self.positions),
             resources: InForce {
                 names: std::mem::replace(&mut self.resources, resources.names),
                 held: std::mem::replace(&mut self.resources_held, resources.held),
@@ -352,6 +353,7 @@ impl Walk<'_> {
         self.settle_shadings();
         self.drawn_outside = saved.drawn_outside;
         let edits = std::mem::replace(&mut self.edits, saved.edits);
+        self.positions = saved.positions;
         let states = std::mem::replace(&mut self.added_states, saved.added_states);
         let named = Named {
             forms: std::mem::replace(&mut self.added_forms, saved.added_forms),

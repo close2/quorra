@@ -100,6 +100,51 @@ fn marks(count: usize) -> String {
     content
 }
 
+/// A stream without a `Q` has no point to divide at, and that is known from its bytes: it is read through
+/// its window, which says how far it has got in the file's own bytes, and not from a copy the plan lexed
+/// whole first, which counts its own.
+#[test]
+fn a_stream_with_nowhere_to_cut_is_read_through_its_window() {
+    let content = (0..200_000_u32).fold(String::new(), |mut content, at| {
+        let _ = writeln!(
+            content,
+            "0.{:06} g",
+            at.wrapping_mul(2_654_435_761) % 999_983
+        );
+        content
+    });
+    let encoded = pdf_syntax::serialize::flate_encode(content.as_bytes(), 6).expect("deflates");
+    let mut stream = format!(
+        "5 0 obj\n<< /Filter [/ASCIIHexDecode /FlateDecode] /Length {} >>\nstream\n",
+        encoded.len() * 2 + 1
+    );
+    for byte in &encoded {
+        let _ = write!(stream, "{byte:02x}");
+    }
+    stream.push_str(">\nendstream\nendobj\n");
+    let bytes = page_with_catalog(200, "", "<< >>", "n", &stream);
+    let bytes = String::from_utf8(bytes).expect("ascii");
+    let bytes = bytes.replace("/Contents 4 0 R", "/Contents 5 0 R");
+    let document = Document::open(bytes.into_bytes()).expect("the fixture opens");
+    let page = Pages::new(&document).get(0).expect("one page");
+    let held = |division: Division| {
+        let progress = pdf_model::progress::Progress::new();
+        let read = progress.watch(|| division.during(|| interpret(&document, &page)));
+        assert_eq!(read.operators, 200_000);
+        progress.read().held
+    };
+    let whole = held(Division::NEVER);
+    for pipelined in [true, false] {
+        let divided = Division {
+            from: 0,
+            pieces: Some(4),
+            pipelined,
+        };
+        assert_eq!(held(divided), whole, "pipelined: {pipelined}");
+        assert!(matches!(last_reading(), Some(Reading::Whole(_))));
+    }
+}
+
 /// What drawing a page while it is read came to.
 struct Drawn {
     list: Arc<DisplayList>,
