@@ -52,6 +52,14 @@ RibbonHeights large = RibbonHeights.For(2);
 Holds(usual.Small >= 16 && usual.Name >= 16 && usual.Line >= 20, "the usual text has room");
 Holds(large.Small >= 32 && large.Name >= 32 && large.Line >= 40, "text of twice the size has room");
 Holds(usual.Things == 3 * usual.Small && usual.Body == usual.Things + usual.Name + RibbonHeights.Around, "the groups' room");
+// The fields grow with the words in them: a character of 14 is about 7 wide, and 14 wide at twice the
+// size, beside an edge of 24 and, for the size, the button of its list with it, 50.
+FieldWidths narrow = FieldWidths.For(1);
+FieldWidths grown = FieldWidths.For(2);
+Holds(narrow.Size >= 50 + 7 * "100% · Fit Height".Length && grown.Size >= 50 + 14 * "100% · Fit Height".Length, "the size has room");
+Holds(narrow.Search >= 24 + 7 * "Find a Command…".Length && grown.Search >= 24 + 14 * "Find a Command…".Length, "the prompt has room");
+Holds(narrow.Page >= 24 + 7 * 5 && grown.Page >= 24 + 14 * 5, "a page number of five digits has room");
+Holds(grown.List > narrow.List, "the list grows too");
 Console.WriteLine("Tools: nothing before page one, one form at a time, room for the text passed.");
 
 // ADR 5181: the keyboard layout's language, named as the language question offers it. The language

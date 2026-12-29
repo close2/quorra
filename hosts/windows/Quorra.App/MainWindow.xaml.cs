@@ -896,6 +896,10 @@ public sealed partial class MainWindow : Window
         ToolRooms rooms = ToolRooms.Of(allowed.Menu, allowed.Tools, tools.Hidden, ribbonStands.form == 1);
         bool back = (rooms.Row && Tools.Visibility == Visibility.Collapsed)
             || (rooms.Ribbon && RibbonBar.Visibility == Visibility.Collapsed);
+        if (fill && (rooms.Row || rooms.Ribbon))
+        {
+            tools.Stand(rooms.Ribbon);
+        }
         Menu.Visibility = If(rooms.Menu);
         Tools.Visibility = If(rooms.Row);
         RibbonBar.Visibility = If(rooms.Ribbon);
@@ -907,10 +911,6 @@ public sealed partial class MainWindow : Window
                 menus.Build(commands);
             }
             menus.Fill();
-        }
-        if (fill && (rooms.Row || rooms.Ribbon))
-        {
-            tools.Stand(rooms.Ribbon);
         }
         if (rooms.Ribbon)
         {

@@ -52,7 +52,10 @@ function Read-Elements([int]$process) {
     [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process)
   $found = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $of)
   foreach ($top in $found) {
-    foreach ($one in $top.FindAll('Subtree', [System.Windows.Automation.Condition]::TrueCondition)) {
+    # A menu or a tip is such a window, and closes when it likes.
+    $within = try { $top.FindAll('Subtree', [System.Windows.Automation.Condition]::TrueCondition) }
+    catch [System.Windows.Automation.ElementNotAvailableException] { @() }
+    foreach ($one in $within) {
       try {
         [pscustomobject]@{
           Name = $one.Current.Name
@@ -127,7 +130,10 @@ function Get-Window([int]$process) {
   # A menu or a tip can be a window of its own beside it, which cannot be given a size.
   $given = $null
   $own = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $of) |
-    Where-Object { $_.TryGetCurrentPattern($transform::Pattern, [ref]$given) -and $given.Current.CanResize } |
+    Where-Object {
+      try { $_.TryGetCurrentPattern($transform::Pattern, [ref]$given) -and $given.Current.CanResize }
+      catch [System.Windows.Automation.ElementNotAvailableException] { $false }
+    } |
     Select-Object -First 1
   if ($null -eq $own) { throw 'the window is not there' }
   @{ Element = $own; Name = $own.Current.Name; Kind = 'Window' }
@@ -289,8 +295,9 @@ try {
 
   Step 'the row in a narrow window' {
     Set-Size $id 560 700
-    $next = Wait-For $id { $_.Name -eq 'Next Page' -and $_.Kind -eq 'Button' }
-    $row = Test-Row $id $next
+    # The row's first button, which a narrow window keeps.
+    $first = Wait-For $id { $_.Name -eq 'Side Panel' -and $_.Kind -eq 'Button' }
+    $row = Test-Row $id $first
     Verdict $row.Whole 'the row ends inside a narrow window' $row.Found
     $inside = Test-Inside $id
     Verdict $inside.Whole 'and so does the find bar' $inside.Found
@@ -299,6 +306,14 @@ try {
     $beside = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
     $level = $beside.Element.Current.BoundingRectangle.Top
     Press (Wait-For $id { $_.Name -eq 'Close' -and $_.Kind -eq 'Button' -and [Math]::Abs($_.Element.Current.BoundingRectangle.Top - $level) -lt 12 })
+    # The page has the keyboard once the bar has gone, and a menu opened before that would close again.
+    $gone = $false
+    for ($look = 0; $look -lt 20 -and -not $gone; $look++) {
+      Start-Sleep -Milliseconds 300
+      $gone = -not (Read-Elements $id | Where-Object { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' })
+    }
+    Verdict $gone 'Close puts the find bar away' "gone: $gone"
+    Start-Sleep -Milliseconds 500
   }
 
   # From the menu, in a window with no room for the field beside the tools: the list has its own.

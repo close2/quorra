@@ -23,7 +23,8 @@ show before page one, when the ribbon is what a person meets first there?
 4. **Before page one only its room is kept.** The height follows from the size of text chosen in Windows and from nothing that must be measured, so the page
    does not move when the ribbon comes. The tabs, the open tab's groups and the menus are made once the first frame is on the screen. A document that shows no
    page, being locked or broken, has them once the window rests. `ToolRooms.MayBeFilled` decides it and `Quorra.Chrome.Tests` holds it.
-5. **The fields go from form to form**, being the same elements; the typed text, the caret and the keyboard go along.
+5. **The fields go from form to form**, being the same elements; the typed text, the caret and the keyboard go along. Their width grows with the size of text chosen in Windows, and
+   what then has no room gives way in the order it always does. A button that goes with its form leaves the keyboard to the page.
 6. **Alt's letters are the library's and their display is WinUI's own.** Each tab is a scope of access keys, so Alt shows the letters of *File* and the tabs, and
    a tab's letter shows those of its commands. What WinUI cannot show, the letter of a tab behind the one button of a narrow window, and V, G and H, the window
    answers itself. The letters of the line stand in one line at the lower edge of their buttons; a command's letter stands on its own picture and a group's on its mark, since the

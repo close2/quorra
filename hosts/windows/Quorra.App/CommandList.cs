@@ -73,8 +73,6 @@ internal sealed unsafe partial class QuorraWindow
 internal sealed class CommandList
 {
     private const string Name = "Find a Command";
-    private const double FieldWidth = 180;
-    private const double ListWidth = 440;
 
     // How many lines Page Up and Page Down pass.
     private const int Page = 6;
@@ -91,6 +89,7 @@ internal sealed class CommandList
     private IReadOnlyList<FoundCommand> lines = Array.Empty<FoundCommand>();
     private TextBox? beside;
     private TextBox? own;
+    private FieldWidths widths = FieldWidths.For(1);
     private ListView? list;
     private TextBlock? none;
     private TextBlock? keys;
@@ -120,12 +119,19 @@ internal sealed class CommandList
         {
             if (beside is null)
             {
-                beside = Asks(new TextBox { Width = FieldWidth, PlaceholderText = Name + "…" });
+                beside = Asks(new TextBox { PlaceholderText = Name + "…" });
                 // The list is up while the field has the keyboard.
                 beside.GotFocus += (_, _) => guard("the list of commands", () => Show(beside));
             }
             return beside;
         }
+    }
+
+    /// <summary>The field and the list as wide as text of the chosen size asks for.</summary>
+    internal void Grow(FieldWidths wide)
+    {
+        widths = wide;
+        Field.Width = wide.Search;
     }
 
     /// <summary>The commands the lines are about, read from the library's table.</summary>
@@ -145,7 +151,17 @@ internal sealed class CommandList
         // The field stands in a border that was collapsed until now, and takes the keyboard once it has
         // been laid out.
         over.UpdateLayout();
-        own!.Focus(FocusState.Keyboard);
+        TextBox field = own!;
+        field.Focus(FocusState.Keyboard);
+        // A menu this was chosen from may give the keyboard back to what had it as the menu goes, which is
+        // no wish to leave the list. This is asked before the field's own look at who has the keyboard.
+        field.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (asked == field && field.FocusState == FocusState.Unfocused)
+            {
+                field.Focus(FocusState.Keyboard);
+            }
+        });
     }
 
     private TextBox Asks(TextBox made)
@@ -219,7 +235,7 @@ internal sealed class CommandList
         bool alone = from == own;
         own!.Visibility = alone ? Visibility.Visible : Visibility.Collapsed;
         over.HorizontalAlignment = alone ? HorizontalAlignment.Center : HorizontalAlignment.Right;
-        over.MaxWidth = ListWidth;
+        over.MaxWidth = widths.List;
         // The field and the line of keys stand above and beneath the list.
         list!.MaxHeight = Math.Clamp(room() - (alone ? 120 : 72), 80, 420);
         from.Text = string.Empty;

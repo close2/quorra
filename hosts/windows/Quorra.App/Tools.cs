@@ -144,11 +144,7 @@ internal sealed class ToolLine
 /// along whatever is being typed (ADR 11188 point 4).</remarks>
 internal sealed class WindowTools
 {
-    // The room a page's name and a size are typed in, which hold the longest a person usually meets:
-    // "100% · Fit Height", beside the list's button.
-    private const double PageWidth = 64;
-    private const double SizeWidth = 176;
-
+    private readonly Grid rowLine;
     private readonly Grid barLine;
     private readonly ToolLine row;
     private readonly ToolLine bar;
@@ -178,6 +174,7 @@ internal sealed class WindowTools
         Func<QuorraWindow?> window, Action<int> choose, Action<string, Action<QuorraWindow>> commit,
         Action leave)
     {
+        this.rowLine = rowLine;
         this.barLine = barLine;
         this.ribbon = ribbon;
         this.list = list;
@@ -193,13 +190,12 @@ internal sealed class WindowTools
     // The fields and what stands beside the page's.
     private sealed class Fields
     {
-        internal readonly TextBox Page = new() { Width = PageWidth, PlaceholderText = "Page" };
+        internal readonly TextBox Page = new() { PlaceholderText = "Page" };
         internal readonly TextBlock PageOf = new() { VerticalAlignment = VerticalAlignment.Center };
         internal readonly StackPanel PageField = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
         internal readonly ComboBox Size = new()
         {
             IsEditable = true,
-            Width = SizeWidth,
             PlaceholderText = "Size",
         };
         internal readonly ComboBox Task = new();
@@ -221,7 +217,9 @@ internal sealed class WindowTools
     /// <summary>The commands the tools show, read from the library's table.</summary>
     internal void Reads(IReadOnlyList<Command> table) => commands = table;
 
-    /// <summary>The tools made in the form that is wanted, where they stand in the other or in none.</summary>
+    /// <summary>The tools made in the form that is wanted, where they stand in the other or in none. Called
+    /// while the form that goes is still in sight: with its room the keyboard leaves the field, and that a
+    /// person was typing there is known no longer.</summary>
     internal void Stand(bool asRibbon)
     {
         if (large == asRibbon)
@@ -234,6 +232,14 @@ internal sealed class WindowTools
         bool typing = made.Page.FocusState != FocusState.Unfocused;
         (string typed, int from, int count) =
             (made.Page.Text, made.Page.SelectionStart, made.Page.SelectionLength);
+        DependencyObject? at = made.Page.XamlRoot is XamlRoot root
+            ? FocusManager.GetFocusedElement(root) as DependencyObject
+            : null;
+        bool ours = Faces.IsWithin(at, rowLine, barLine) || ribbon.Holds(at);
+        FieldWidths widths = FieldWidths.For(new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
+        made.Page.Width = widths.Page;
+        made.Size.Width = widths.Size;
+        list.Grow(widths);
         moving = !first;
         large = asRibbon;
         buttons.Clear();
@@ -276,11 +282,21 @@ internal sealed class WindowTools
         {
             if (typing)
             {
+                made.Page.UpdateLayout();
                 made.Page.Focus(FocusState.Programmatic);
                 made.Page.Select(from, count);
             }
-            moving = false;
-            ShowPage();
+            else if (ours)
+            {
+                // The button that had the keyboard is gone, and WinUI would choose the next by itself.
+                leave();
+            }
+            // After the field has heard that it has the keyboard, which would else select all of it.
+            made.Page.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                moving = false;
+                ShowPage();
+            });
         });
     }
 
