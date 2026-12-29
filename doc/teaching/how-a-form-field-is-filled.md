@@ -599,7 +599,9 @@ The text inside the pair is `crates/pdf-model/src/variable_text.rs::lay_out`, re
    value a person typed whose `/DA` names no face that can set it — no `Tf`, a font that will not
    load, a vertical writing mode — is set in `variable_text.rs::FALLBACK_FONT`, the compiled-in
    Helvetica, under a name the resources do not hold, and reported (ADR 6093); the file's own
-   value keeps the refusal and its stored marks.
+   value keeps the refusal and its stored marks. A letter the document's own font has no code for is
+   left out and reported; only a PDF/A conversion, which may not hold part of a value, sets the value
+   in another face (ADR 11156).
 3. **The value is formatted**, where the field has a `/F` script: `appearance.rs`'s `Formatting`
    runs a Tier 0 call, or shows what a runner displayed — except for the value a person is still
    typing, which shows as typed until it is committed (ADR 1579).

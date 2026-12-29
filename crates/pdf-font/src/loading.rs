@@ -1138,6 +1138,8 @@ pub struct LoadedFont {
     /// The program's CFF subroutines already proven to need no walk, so that one many glyphs
     /// share is walked once per font (`embed::reach::CleanSubrs`, ADR 4027).
     clean_subrs: Mutex<crate::embed::reach::CleanSubrs>,
+    /// What was read of the program's CFF Private DICTs, each once for all its glyphs (ADR 11157).
+    subfonts: Mutex<cff::Subfonts>,
     /// The inverse of the code-to-character mapping, built on first use by [`Self::code_for`]:
     /// each character with every code that means it, in the walk's order.
     ///
@@ -1463,6 +1465,7 @@ impl LoadedFont {
             stood_in: AtomicBool::new(false),
             refused_one: AtomicBool::new(false),
             clean_subrs: Mutex::default(),
+            subfonts: Mutex::default(),
             codes_by_character: OnceLock::new(),
             agl_by_code: OnceLock::new(),
             hinting: OnceLock::new(),

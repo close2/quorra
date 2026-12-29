@@ -493,7 +493,10 @@ fn a_signed_source_is_rebuilt_and_each_signature_is_reported_against_the_source(
         );
         assert_eq!(signed.each.len(), 1, "{target}");
         assert_eq!(
-            signed.each[0].name.as_deref(),
+            signed.each[0]
+                .name
+                .as_ref()
+                .map(pdf_signature::signature::SignerName::text),
             Some("Test Signer"),
             "{target}"
         );

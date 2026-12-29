@@ -3693,7 +3693,8 @@ impl Prepared {
         let mut subset_names = substitutes
             .as_ref()
             .map_or_default(|substitutes| substitutes.names.clone())
-            .reserving(in_reserve(plan.lgc_pack.as_ref()));
+            .reserving(in_reserve(plan.lgc_pack.as_ref()))
+            .setting_whole();
         let appearances = asked(wanted(Rewrite::AppearanceDictionary), || {
             prepare_appearances(
                 document,

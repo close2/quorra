@@ -366,13 +366,14 @@ fn an_opentype_cff_table_draws_the_point_its_charstring_states() {
     let data = program_with(&[(".notdef", &notdef), ("D", &divided())], &[]);
     let cff = as_cid_keyed_cff(&data, &identity()).expect("the program converts");
     let mut pen = Drawn::default();
-    let drew = crate::cff::draw_opentype(&cff, Some(1000), 1, &mut pen).expect("the glyph draws");
+    let drew =
+        crate::cff::draw_opentype(&cff, Some(1000), 1, &mut pen, None).expect("the glyph draws");
     assert!(drew, "glyph 1 is in the table");
     assert_eq!(pen, drawn_from_cff(&cff, 1));
     assert_eq!(pen.0.get(1), Some(&('L', vec![33.333_33, 0.0])), "{pen:?}");
     let mut none = Drawn::default();
     assert_eq!(
-        crate::cff::draw_opentype(&cff, Some(1000), 2, &mut none).ok(),
+        crate::cff::draw_opentype(&cff, Some(1000), 2, &mut none, None).ok(),
         Some(false),
         "a glyph past the table is not there to draw"
     );

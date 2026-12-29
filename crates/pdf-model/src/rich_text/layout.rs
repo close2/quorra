@@ -87,6 +87,12 @@ pub(crate) struct Request<'a> {
     pub(crate) language: pdf_font::pairs::Language,
     /// The faces asked last, where the caller holds some (ADR 10605).
     pub(crate) reserve: Option<&'a dyn variable_text::ReserveFaces>,
+    /// Whether a character no face of the document's draws is set in another
+    /// ([`variable_text::LayoutFonts::setting_whole`]).
+    pub(crate) sets_whole: bool,
+    /// Whether a face standing in for the `/DA`'s owes no report
+    /// ([`variable_text::LayoutFonts::without_the_stand_in_report`]).
+    pub(crate) stand_in_unreported: bool,
 }
 
 /// Lays the string out.
@@ -110,15 +116,9 @@ pub(crate) fn lay_out(document: &Document, request: &Request) -> Result<LaidOut,
     let styles = Styles::collect(request.rich);
     let levels = Levels::new(&characters);
     let shaping = Shaping::of(&characters, levels.as_ref(), request.language);
-    let mut paragraphs = encode(request, &styles, &mut faces, &shaping);
-    // **A character no face this program chose draws, asked of the machine** (ADR 1414's rule,
-    // per character): a face from this machine covering what was missing ends the path of every
-    // style set in a chosen face, and the string is encoded again, so each run keeps its style
-    // and only the characters its faces lack are set in the machine's (ADR 1660).
-    if faces.chosen_fell_short() && faces.ask_machine(&characters, &paragraphs.missing) {
-        faces.forget_shortfalls();
-        paragraphs = encode(request, &styles, &mut faces, &shaping);
-    }
+    faces.sets_whole = request.sets_whole;
+    let (paragraphs, completed) =
+        encode_reaching(request, &styles, &mut faces, (&shaping, &characters));
     if faces.chosen_fell_short() {
         return Err(Owed::InventedFontFellShort {
             name: base_name,
@@ -178,8 +178,13 @@ pub(crate) fn lay_out(document: &Document, request: &Request) -> Result<LaidOut,
 
     // In the plain layout's order: a stood-in name, then a program a substitute stood in for
     // (ADR 3121), then what the faces could not show, which either may explain.
-    let owed = if faces.base_resolution == Resolution::StoodIn {
+    let owed = if faces.base_resolution == Resolution::StoodIn && !request.stand_in_unreported {
         Some(Owed::FontNotInResources(base_name))
+    } else if let Some(characters) = completed.filter(|_| !request.stand_in_unreported) {
+        Some(Owed::SetInAnotherFont {
+            name: base_name,
+            characters,
+        })
     } else if let Some(detail) = faces.substituted() {
         Some(Owed::FontSubstituted(detail))
     } else {
@@ -333,6 +338,8 @@ struct Faces<'a> {
     machine: Option<Vec<usize>>,
     /// The faces asked last, and the string's characters, which decide whether one is needed.
     reserve: Option<(&'a dyn variable_text::ReserveFaces, &'a str)>,
+    /// Whether the document's own faces are searched past too ([`Request::sets_whole`]).
+    sets_whole: bool,
 }
 
 impl<'a> Faces<'a> {
@@ -364,6 +371,7 @@ impl<'a> Faces<'a> {
             unmet_widths: std::collections::BTreeSet::new(),
             machine: None,
             reserve,
+            sets_whole: false,
         })
     }
 
@@ -374,31 +382,29 @@ impl<'a> Faces<'a> {
         if self.machine.is_some() {
             return false;
         }
-        let Some(stood_in) = self
+        let Some((stood_in, is_the_documents)) = self
             .held
             .iter()
-            .find(|held| held.invented && held.fell_short.get())
-            .map(|held| held.face.dict.clone())
+            .find(|held| self.is_searched_past(held) && held.fell_short.get())
+            .map(|held| (held.face.dict.clone(), !held.invented))
         else {
             return false;
         };
         let mut held = Vec::new();
-        for dict in variable_text::machine_faces_for(self.document, &stood_in, text, missing) {
-            let name = self.fresh_name();
-            if let Ok(face) = Face::load(self.document, dict, &name) {
-                held.push(self.hold(name, face, true));
+        // Past a face of the document's own, the compiled-in ones have not been asked either.
+        if is_the_documents
+            && let Some(dict) = variable_text::standard_font(self.document, &stood_in, missing)
+        {
+            self.hold_if_it_draws(&mut held, dict, missing);
+        }
+        let rest = self.drawn_by_none(&held, missing);
+        if !rest.is_empty() {
+            for dict in variable_text::machine_faces_for(self.document, &stood_in, text, &rest) {
+                self.hold_if_it_draws(&mut held, dict, "");
             }
         }
         if let Some((reserve, _)) = self.reserve {
-            let rest: String = missing
-                .chars()
-                .filter(|character| {
-                    !held
-                        .iter()
-                        .filter_map(|index| self.held.get(*index))
-                        .any(|held| held.face.code(*character).is_some())
-                })
-                .collect();
+            let rest = self.drawn_by_none(&held, missing);
             let name = self.fresh_name();
             let label = name.escaped();
             if !rest.is_empty()
@@ -415,6 +421,30 @@ impl<'a> Faces<'a> {
         self.machine = Some(held);
         self.paths.clear();
         true
+    }
+
+    /// Holds the font `dict` describes among `held`, where it loads and, if `wanted` is not empty, draws
+    /// one of those characters.
+    fn hold_if_it_draws(&mut self, held: &mut Vec<usize>, dict: Dictionary, wanted: &str) {
+        let name = self.fresh_name();
+        if let Ok(face) = Face::load(self.document, dict, &name)
+            && (wanted.is_empty() || wanted.chars().any(|one| face.code(one).is_some()))
+        {
+            held.push(self.hold(name, face, true));
+        }
+    }
+
+    /// The characters of `missing` that none of the faces `held` draws.
+    fn drawn_by_none(&self, held: &[usize], missing: &str) -> String {
+        missing
+            .chars()
+            .filter(|character| {
+                !held
+                    .iter()
+                    .filter_map(|index| self.held.get(*index))
+                    .any(|held| held.face.code(*character).is_some())
+            })
+            .collect()
     }
 
     /// The faces a style's characters are looked for in, nearest first, the `/DA`'s last.
@@ -444,13 +474,11 @@ impl<'a> Faces<'a> {
         if !path.contains(&0) {
             path.push(0);
         }
-        // A `/DR` face is the document's choice and is not searched past (ADR 1414); a path
-        // holding a face this program chose is, to the machine's.
         if let Some(machine) = &self.machine
             && path
                 .iter()
                 .filter_map(|face| self.held.get(*face))
-                .any(|held| held.invented)
+                .any(|held| self.is_searched_past(held))
         {
             path.extend(machine.iter().copied());
         }
@@ -574,6 +602,21 @@ impl<'a> Faces<'a> {
         self.held
             .iter()
             .any(|held| held.invented && held.fell_short.get())
+    }
+
+    /// Whether a character of a run set in the document's own faces alone was drawn by none of them,
+    /// where a further face is asked for it ([`Request::sets_whole`]).
+    fn documents_fell_short(&self) -> bool {
+        self.held
+            .iter()
+            .any(|held| !held.invented && held.fell_short.get())
+    }
+
+    /// Whether a character `held` does not draw is looked for in the machine's faces and the
+    /// caller's. A `/DR` face is the document's choice and is not searched past (ADR 1414), but
+    /// for a writer that may not hold part of the string (ADR 11156).
+    fn is_searched_past(&self, held: &Held) -> bool {
+        held.invented || self.sets_whole
     }
 
     /// Clears [`Self::chosen_fell_short`]'s record, before the string is encoded again.
@@ -888,6 +931,34 @@ impl<'a> Shaping<'a> {
     }
 }
 
+/// [`encode`], and once more with further faces where the first ones draw too little; with it, the
+/// characters the document's own faces lacked, where the further ones were asked for those.
+///
+/// **A character no face this program chose draws, asked of the machine** (ADR 1414's rule, per
+/// character): a face from this machine covering what was missing ends the path of every style set in
+/// a chosen face, and the string is encoded again, so each run keeps its style and only the characters
+/// its faces lack are set in the machine's (ADR 1660).
+fn encode_reaching(
+    request: &Request,
+    styles: &Styles,
+    faces: &mut Faces,
+    (shaping, characters): (&Shaping, &str),
+) -> (Paragraphs, Option<String>) {
+    let mut paragraphs = encode(request, styles, faces, shaping);
+    let has_the_document_fallen_short = faces.documents_fell_short();
+    if !(faces.chosen_fell_short() || has_the_document_fallen_short)
+        || !faces.ask_machine(characters, &paragraphs.missing)
+    {
+        return (paragraphs, None);
+    }
+    faces.forget_shortfalls();
+    let lacking = std::mem::take(&mut paragraphs.missing);
+    (
+        encode(request, styles, faces, shaping),
+        has_the_document_fallen_short.then_some(lacking),
+    )
+}
+
 /// Turns each run into codes of the first face in its path that draws each character.
 ///
 /// Walks the paragraphs in step with [`RichText::text`], so each glyph knows the byte of that
@@ -1093,8 +1164,11 @@ fn encode_items(
             if !missing.contains(original) {
                 missing.push(original);
             }
-            for held in path.iter().filter_map(|face| faces.get(*face)) {
-                if held.invented {
+            let on_the_path = || path.iter().filter_map(|face| faces.get(*face));
+            // Where a face this program chose is on the path, the shortfall is that one's.
+            let is_the_documents = !on_the_path().any(|held| held.invented);
+            for held in on_the_path() {
+                if held.invented || (is_the_documents && faces.sets_whole) {
                     held.fell_short.set(true);
                 }
             }

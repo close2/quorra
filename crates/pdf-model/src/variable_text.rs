@@ -254,6 +254,9 @@ pub(crate) struct LayoutFonts<'d> {
     stand_in_unreported: bool,
     /// The faces asked last, where a caller holds some ([`ReserveFaces`]).
     reserve: Option<std::sync::Arc<dyn ReserveFaces>>,
+    /// Whether a value the document's own font has no codes for is set in another face
+    /// ([`Self::setting_whole`]).
+    sets_whole: bool,
 }
 
 /// Faces a caller holds for text that neither the document's fonts nor this machine's draw.
@@ -310,6 +313,7 @@ impl<'d> LayoutFonts<'d> {
             across: None,
             stand_in_unreported: false,
             reserve: None,
+            sets_whole: false,
         }
     }
 
@@ -321,6 +325,27 @@ impl<'d> LayoutFonts<'d> {
     /// The faces asked last, where there are any.
     pub(crate) fn reserve(&self) -> Option<&dyn ReserveFaces> {
         self.reserve.as_deref()
+    }
+
+    /// The same, setting a value the `/DA`'s font has no codes for in another face
+    /// ([`Owed::SetInAnotherFont`]), where `sets_whole`.
+    ///
+    /// For whoever writes the appearance into a file that nobody reads the field beside: a window
+    /// draws the letters the document's font has and says what it left out, and an archive may not
+    /// hold part of a value (ADR 11156).
+    pub(crate) fn setting_whole(self, sets_whole: bool) -> Self {
+        Self { sets_whole, ..self }
+    }
+
+    /// Whether a value the document's own font has no codes for is set in another face.
+    pub(crate) fn sets_whole(&self) -> bool {
+        self.sets_whole
+    }
+
+    /// Whether a face standing in for the `/DA`'s owes no report of its own
+    /// ([`Self::without_the_stand_in_report`]).
+    pub(crate) fn is_stand_in_unreported(&self) -> bool {
+        self.stand_in_unreported
     }
 
     /// The same, for a layout whose stand-in owes no report of its own.
@@ -484,6 +509,18 @@ pub(crate) enum Owed {
     /// dictionary, and the value is this program's to write, so the face is chosen and the
     /// choice is said, where the file's own value keeps the refusal.
     SetInFallback(Box<Owed>),
+    /// The `/DA`'s font, which `/DR` defines, states no code for some of the value's characters,
+    /// and what is written has to hold the value whole, so another face is chosen for it: the
+    /// whole of a plain value, and of a rich one the characters no face of its runs has.
+    ///
+    /// **A report beside a complete drawing** (ADR 11156), made only for a writer that asks for
+    /// it ([`LayoutFonts::setting_whole`]).
+    SetInAnotherFont {
+        /// The `/DA`'s font name.
+        name: pdf_syntax::Name,
+        /// The characters it states no code for.
+        characters: String,
+    },
     /// §12.7.5.4's list box: its options are drawn and the ones its value selects are marked
     /// with [`SELECTION_HIGHLIGHT`], a mark whose colour and extent this program chose.
     ///
@@ -621,6 +658,11 @@ impl Owed {
                 "{}, so the value a person entered is set in {FALLBACK_FONT} with the rest of its \
                  /DA, because §12.5.2 has a writer include an appearance",
                 refusal.detail()
+            ),
+            Self::SetInAnotherFont { name, characters } => format!(
+                "its value contains {characters}, for which its /DA's font /{} states no code, so \
+                 another face is chosen for it",
+                name.escaped()
             ),
             Self::RichTextUnapplied(phrase) => format!(
                 "its rich text is drawn in the formatting it states, except {phrase}, which XFA \
@@ -943,9 +985,9 @@ fn set_in(
     })
 }
 
-/// The face [`lay_out`] sets the value in, and the refusal it stands in for where it is
-/// [`FALLBACK_FONT`] (ADR 6093): the `/DA`'s own font where it can set text, and for a person's
-/// value whose `/DA` names no face that can, the fallback.
+/// The face [`lay_out`] sets the value in, and the report it owes where it is not the `/DA`'s
+/// own: [`Owed::SetInFallback`] for a person's value whose `/DA` names no face that can set text
+/// (ADR 6093), and [`Owed::SetInAnotherFont`] for one the `/DA`'s font has no codes for.
 ///
 /// # Errors
 ///
@@ -965,10 +1007,31 @@ fn face(
         None => Err(Owed::NoFont),
     };
     match stated {
+        Ok((name, set))
+            if request.fonts.sets_whole()
+                && set.resolution == Resolution::Named
+                && !set.runs.is_whole() =>
+        {
+            Ok(
+                match set_in_another(document, request, &set.dict, paragraphs) {
+                    Some((another, whole)) => {
+                        let mut characters = set.runs.missing;
+                        characters.push_str(&set.runs.unformed);
+                        (
+                            another,
+                            whole,
+                            (!request.fonts.is_stand_in_unreported())
+                                .then_some(Owed::SetInAnotherFont { name, characters }),
+                        )
+                    }
+                    None => (name, set, None),
+                },
+            )
+        }
         Ok((name, set)) => Ok((name, set, None)),
         Err(refusal) if request.persons && refusal.has_no_face() => {
             match set_in_fallback(document, request, paragraphs) {
-                Ok((name, set)) => Ok((name, set, Some(refusal))),
+                Ok((name, set)) => Ok((name, set, Some(Owed::SetInFallback(Box::new(refusal))))),
                 Err(_) => Err(refusal),
             }
         }
@@ -986,13 +1049,41 @@ fn face(
 pub(crate) const FALLBACK_FONT: &str = "Helvetica";
 
 /// The value set in [`FALLBACK_FONT`], under a resource name the stream's resources do not hold.
-///
-/// The name is the face's own abbreviation where it is free and a numbered one where `/DR`
-/// already defines it, because the font is written into the appearance's `/Resources` beside
-/// the form's and §7.3.7 lets a dictionary hold one value under one key.
 fn set_in_fallback(
     document: &Document,
     request: &Request,
+    paragraphs: Option<&pdf_font::shaping::Paragraphs>,
+) -> Result<(pdf_syntax::Name, SetIn), Owed> {
+    set_in_a_standard_font(document, request, FALLBACK_FONT, paragraphs)
+}
+
+/// The value whole in a face this program chooses, where `stated`, the document's own font, has no code
+/// for some of it; `None` where no face reached draws all of it (ADR 11156).
+///
+/// The face is asked for in the family, weight and slope the document's font has, by the routes of any
+/// font this module invents: the compiled-in one, the machine's and the caller's ([`set_in`]).
+fn set_in_another(
+    document: &Document,
+    request: &Request,
+    stated: &Dictionary,
+    paragraphs: Option<&pdf_font::shaping::Paragraphs>,
+) -> Option<(pdf_syntax::Name, SetIn)> {
+    let asked = pdf_font::substitute::Request::derive(document, stated, None);
+    let standard = standard_name(asked.family, asked.bold, asked.italic);
+    // not a repair: a decline — the caller keeps the document's font and says what it left out.
+    let set = set_in_a_standard_font(document, request, standard, paragraphs).ok()?;
+    set.1.runs.is_whole().then_some(set)
+}
+
+/// The value set in one of §9.6.2.2's fourteen, or in what stands in for it where it falls short.
+///
+/// The resource name is the fallback's own abbreviation where it is free and a numbered one where
+/// `/DR` already defines it, because the font is written into the appearance's `/Resources` beside
+/// the form's and §7.3.7 lets a dictionary hold one value under one key.
+fn set_in_a_standard_font(
+    document: &Document,
+    request: &Request,
+    standard: &str,
     paragraphs: Option<&pdf_font::shaping::Paragraphs>,
 ) -> Result<(pdf_syntax::Name, SetIn), Owed> {
     let fonts = document.get_key(request.resources, "Font");
@@ -1010,7 +1101,7 @@ fn set_in_fallback(
         // not a repair: unreachable, since one of the candidates is unclaimed; a resource name
         // this program chose, not a value the file states.
         .unwrap_or(abbreviation);
-    let dict = substituted_font(&pdf_syntax::Name::new(FALLBACK_FONT.as_bytes()));
+    let dict = substituted_font(&pdf_syntax::Name::new(standard.as_bytes()));
     let set = set_in(
         document,
         request,
@@ -1367,6 +1458,42 @@ fn reserve_stand_in(
     pdf_font::LoadedFont::load_standing_in(document, dict, label, &face).ok()
 }
 
+/// The one of §9.6.2.2's fourteen in the family, weight and slope of `stated`, a font of the
+/// document's, with a code for each character of `missing`; `None` where they cannot all be named.
+pub(crate) fn standard_font(
+    document: &Document,
+    stated: &Dictionary,
+    missing: &str,
+) -> Option<Dictionary> {
+    let asked = pdf_font::substitute::Request::derive(document, stated, None);
+    let name = standard_name(asked.family, asked.bold, asked.italic);
+    let dict = substituted_font(&pdf_syntax::Name::new(name.as_bytes()));
+    with_differences(&dict, missing, LAST_FREE_CODE)
+}
+
+/// Which of §9.6.2.2's fourteen has this family, weight and slope.
+const fn standard_name(
+    family: pdf_font::substitute::Family,
+    bold: bool,
+    italic: bool,
+) -> &'static str {
+    use pdf_font::substitute::Family;
+    match (family, bold, italic) {
+        (Family::SansSerif, false, false) => "Helvetica",
+        (Family::SansSerif, true, false) => "Helvetica-Bold",
+        (Family::SansSerif, false, true) => "Helvetica-Oblique",
+        (Family::SansSerif, true, true) => "Helvetica-BoldOblique",
+        (Family::Monospace, false, false) => "Courier",
+        (Family::Monospace, true, false) => "Courier-Bold",
+        (Family::Monospace, false, true) => "Courier-Oblique",
+        (Family::Monospace, true, true) => "Courier-BoldOblique",
+        (_, false, false) => "Times-Roman",
+        (_, true, false) => "Times-Bold",
+        (_, false, true) => "Times-Italic",
+        (_, true, true) => "Times-BoldItalic",
+    }
+}
+
 /// A font around a face of `reserve` with a code for every character of `text`, in the family
 /// `stood_in` asks for or, where none is held there, the serif one of the same weight and slope.
 ///
@@ -1385,20 +1512,7 @@ pub(crate) fn reserve_font(
     let (family, face) = [asked.family, Family::Serif]
         .into_iter()
         .find_map(|family| Some((family, reserve.face(Request { family, ..asked })?)))?;
-    let name = match (family, asked.bold, asked.italic) {
-        (Family::SansSerif, false, false) => "Helvetica",
-        (Family::SansSerif, true, false) => "Helvetica-Bold",
-        (Family::SansSerif, false, true) => "Helvetica-Oblique",
-        (Family::SansSerif, true, true) => "Helvetica-BoldOblique",
-        (Family::Monospace, false, false) => "Courier",
-        (Family::Monospace, true, false) => "Courier-Bold",
-        (Family::Monospace, false, true) => "Courier-Oblique",
-        (Family::Monospace, true, true) => "Courier-BoldOblique",
-        (_, false, false) => "Times-Roman",
-        (_, true, false) => "Times-Bold",
-        (_, false, true) => "Times-Italic",
-        (_, true, true) => "Times-BoldItalic",
-    };
+    let name = standard_name(family, asked.bold, asked.italic);
     let dict = substituted_font(&pdf_syntax::Name::new(name.as_bytes()));
     // The space keeps code 32, which §9.3.3 makes the one word spacing applies to.
     let mut shown: Vec<char> = text
@@ -1711,6 +1825,8 @@ pub struct SubsetNames {
     imported: BTreeMap<usize, [std::sync::Arc<pdf_syntax::Stream>; 2]>,
     /// The faces the file's appearances are laid out in where no other draws a value.
     reserve: Option<std::sync::Arc<dyn ReserveFaces>>,
+    /// Whether a value is written whole or not at all ([`Self::setting_whole`]).
+    sets_whole: bool,
 }
 
 impl SubsetNames {
@@ -1722,9 +1838,21 @@ impl SubsetNames {
         Self { reserve, ..self }
     }
 
+    /// The same record, for a writer that may not hold part of a value: one the `/DA`'s font has no
+    /// codes for is set in another face, which [`crate::appearance::Written::stood_in`] says.
+    #[must_use]
+    pub fn setting_whole(self) -> Self {
+        Self {
+            sets_whole: true,
+            ..self
+        }
+    }
+
     /// No font loaded yet, for the layouts of one appearance of the file.
     pub(crate) fn fonts<'d>(&self, document: &'d Document) -> LayoutFonts<'d> {
-        LayoutFonts::new(document).reserving(self.reserve.clone())
+        LayoutFonts::new(document)
+            .reserving(self.reserve.clone())
+            .setting_whole(self.sets_whole)
     }
 
     /// The name a subset written by another writer of the same file goes under: `name` itself,
@@ -2380,7 +2508,7 @@ pub(crate) fn lay_out(document: &Document, request: &Request) -> Result<LaidOut,
     } = set;
 
     let metrics = Metrics::read(document, &dict);
-    if resolution != Resolution::Named && !(runs.missing.is_empty() && runs.unformed.is_empty()) {
+    if resolution != Resolution::Named && !runs.is_whole() {
         // **A font this crate invented may not fall short.** `freetext_no_appearance.pdf` is
         // the reason the rule is asymmetric: its value is a paragraph of Arabic, and a Latin
         // stand-in draws its spaces and full stops and nothing else — a scatter of dots on an
@@ -2399,8 +2527,8 @@ pub(crate) fn lay_out(document: &Document, request: &Request) -> Result<LaidOut,
         // face covering it, since [`machine_set`] is asked first (ADR 1414).
         // A fallback that falls short says what the `/DA` itself lacked, since the name below is
         // this program's and the document never wrote it.
-        if let Some(refusal) = fell_back {
-            return Err(refusal);
+        if let Some(Owed::SetInFallback(refusal)) = fell_back {
+            return Err(*refusal);
         }
         let mut characters = runs.missing;
         for letter in runs.unformed.chars() {
@@ -2413,9 +2541,9 @@ pub(crate) fn lay_out(document: &Document, request: &Request) -> Result<LaidOut,
             characters,
         });
     }
-    let mut owed = if let Some(refusal) = fell_back {
+    let mut owed = if fell_back.is_some() {
         // First, because it is what the face every glyph below is drawn in follows from.
-        Some(Owed::SetInFallback(Box::new(refusal)))
+        fell_back
     } else if resolution == Resolution::StoodIn && !request.fonts.stand_in_unreported {
         // Named ahead of the two below: a value laid out in a font the document did not name
         // is a different statement from one whose length fell short, and it is the one that
@@ -3106,6 +3234,13 @@ pub(crate) struct Encoded {
     /// one or the value has a level other than 0, so that nothing that draws a left-to-right value
     /// pays for it.
     offsets: Vec<usize>,
+}
+
+impl Encoded {
+    /// Whether every character is set in the form it is displayed in.
+    fn is_whole(&self) -> bool {
+        self.missing.is_empty() && self.unformed.is_empty()
+    }
 }
 
 /// Turns a value into the font's own character codes, collecting what it cannot represent.

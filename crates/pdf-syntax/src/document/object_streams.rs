@@ -704,9 +704,7 @@ impl Document {
         if !Packed::may_be_in(dict) {
             return Packed::NotAnObjectStream;
         }
-        // Nothing is shown of data that was not decrypted.
-        let is_closed = stream.decryption_failed
-            || self.states_a_key_twice(offset)
+        let is_closed = self.states_a_key_twice(offset)
             || dict.iter().any(|(key, value)| {
                 !matches!(key.as_bytes(), b"Extends" | b"Length") && super::extents::refers(value)
             });
@@ -719,7 +717,7 @@ impl Document {
         ) else {
             return Packed::Unread;
         };
-        // not a repair: a stream that does not decode is said to be unread.
+        // not a repair: a stream that does not decode, or whose data were not decrypted, is said to be unread.
         let Ok(decoded) = self.decoded_within(&stream, most) else {
             return Packed::Unread;
         };

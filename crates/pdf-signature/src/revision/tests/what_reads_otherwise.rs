@@ -1683,6 +1683,55 @@ fn an_entry_leads_to_a_header_a_comment_parts() {
     assert_eq!(told_otherwise(rows), []);
 }
 
+/// `data` with as many mebibytes of spaces after them as `spaces`, and the filters it is under.
+fn with_spaces(data: &str, spaces: usize) -> (String, &'static str) {
+    // §7.4.5: a length up to 127 copies one byte more than it says, and 129 repeats the next byte 128 times.
+    let mut encoded = vec![u8::try_from(data.len().strict_sub(1)).expect("one run")];
+    encoded.extend_from_slice(data.as_bytes());
+    encoded.extend([129, b' '].repeat(spaces.strict_mul(8192)));
+    encoded.push(128);
+    let mut digits = encoded.iter().fold(String::new(), |mut digits, byte| {
+        let _ = write!(digits, "{byte:02x}");
+        digits
+    });
+    digits.push('>');
+    (digits, "/Filter [/ASCIIHexDecode /RunLengthDecode]")
+}
+
+/// **What is decoded to say which objects the streams of an update hold is bounded, and a stream past the bound
+/// may hold any object** (review 3455 C08): one that decodes to more than the bound, and each after one that was not read, for which nothing is decoded again.
+#[test]
+fn a_stream_past_what_is_decoded_may_hold_any_object() {
+    let holding = |spaces: usize| {
+        let (data, filter) = with_spaces("8 0 true", spaces);
+        format!(
+            "<< /Type /ObjStm /N 1 /First 4 /Length {} {filter} >>\nstream\n{data}\nendstream",
+            data.len()
+        )
+    };
+    let own = "7 0 obj\n<<";
+    let row = |name, objects: &[(u32, &str)], is_unchanged| {
+        let (bytes, _) = written_behind("", objects);
+        (name, led_past(bytes, own, own), is_unchanged)
+    };
+    let unread = packed(&[(8, "true")], "/Filter /FlateDecode");
+    let rows = [
+        row("a small one", &[(7, PAID), (61, &holding(1))], true),
+        row("a large one", &[(7, PAID), (61, &holding(20))], false),
+        row(
+            "one that is not read, ahead of the object",
+            &[(60, &unread), (7, PAID)],
+            true,
+        ),
+        row(
+            "and one behind it",
+            &[(60, &unread), (7, PAID), (61, &holding(1))],
+            false,
+        ),
+    ];
+    assert_eq!(told_otherwise(rows), []);
+}
+
 /// **A member its stream does not hold was signed as nothing**, and a writing of it in an update without an entry
 /// is what a program that looks for it finds (§7.5.7, review 3455 C06).
 #[test]

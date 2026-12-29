@@ -412,10 +412,13 @@ impl<'d> Drawer<'d> {
     }
 }
 
-/// The subfonts of one opened program, each read from its Private DICT once however many glyphs
-/// select it. `FDSelect` names one in a byte, so there are at most 256.
-#[derive(Default)]
-struct Subfonts(BTreeMap<u16, Result<Subfont, CffError>>);
+/// The subfonts of one program, each read from its Private DICT once however many glyphs select
+/// it. `FDSelect` names one in a byte, so there are at most 256.
+///
+/// They borrow nothing of the program, so a loaded font keeps them between its glyphs, where the
+/// program itself is opened for each (ADR 11157 has what reading it for each glyph cost).
+#[derive(Debug, Default)]
+pub(crate) struct Subfonts(BTreeMap<u16, Result<Subfont, CffError>>);
 
 impl Subfonts {
     fn get(&mut self, font: &CffFontRef<'_>, index: u16) -> Result<Subfont, CffError> {
@@ -427,6 +430,20 @@ impl Subfonts {
                 font.subfont(index, &[]).map_err(|e| malformed(&e))
             })
             .clone()
+    }
+}
+
+/// Subfont `index` of `font`, out of those `kept` of the same program where the caller keeps some.
+fn kept_subfont(
+    font: &CffFontRef<'_>,
+    index: u16,
+    kept: Option<&Mutex<Subfonts>>,
+) -> Result<Subfont, CffError> {
+    // not a repair: a poisoned lock is a panic elsewhere; the DICT is then read again, with the
+    // same answer.
+    match kept.and_then(|kept| kept.lock().ok()) {
+        Some(mut kept) => kept.get(font, index),
+        None => Subfonts::default().get(font, index),
     }
 }
 
@@ -447,19 +464,21 @@ impl Subfonts {
 /// `walked` is `None` for a face this program supplied in place of the document's: the shipped
 /// faces are proved free of these defects once, by a test over their bytes
 /// (`upstream_defect::tests`), and are never walked at run time. Otherwise it is the font's table
-/// of subroutines already proven clean, which the walk reads and fills.
+/// of subroutines already proven clean, which the walk reads and fills. `kept` holds what was read
+/// of the same program's Private DICTs.
 pub(crate) fn draw_unless_defect(
     data: &[u8],
     glyph: u16,
     pen: &mut impl OutlinePen,
     walked: Option<&Mutex<CleanSubrs>>,
+    kept: &Mutex<Subfonts>,
 ) -> Result<Option<crate::upstream_defect::Defect>, CffError> {
     let font = open(data)?;
     let id = GlyphId::from(glyph);
     let index = selected_font_dict(&font, id).ok_or_else(|| CffError::Malformed {
         detail: format!("glyph {glyph} selects no subfont"),
     })?;
-    let subfont = font.subfont(index, &[]).map_err(|e| malformed(&e))?;
+    let subfont = kept_subfont(&font, index, Some(kept))?;
     if let Some(clean) = walked
         && let Some(defect) = defect_in(&font, &subfont, data, glyph, Some(clean))
     {
@@ -471,7 +490,8 @@ pub(crate) fn draw_unless_defect(
 
 /// Draws one glyph of an OpenType font's `CFF ` table, read at the face's `head` units per em as
 /// `skrifa`'s own outline reader reads it, through the same stated points as a bare program
-/// (ADR 7837). `Ok(false)` where the table holds no such glyph.
+/// (ADR 7837). `Ok(false)` where the table holds no such glyph. `kept` is as in
+/// [`draw_unless_defect`], where the caller holds the face between its glyphs.
 ///
 /// # Errors
 ///
@@ -481,6 +501,7 @@ pub(crate) fn draw_opentype(
     units_per_em: Option<u16>,
     glyph: u16,
     pen: &mut impl OutlinePen,
+    kept: Option<&Mutex<Subfonts>>,
 ) -> Result<bool, CffError> {
     let font =
         CffFontRef::new_cff(table, 0, units_per_em.map(i32::from)).map_err(|e| malformed(&e))?;
@@ -494,7 +515,7 @@ pub(crate) fn draw_opentype(
     let index = selected_font_dict(&font, id).ok_or_else(|| CffError::Malformed {
         detail: format!("glyph {glyph} selects no subfont"),
     })?;
-    let subfont = font.subfont(index, &[]).map_err(|e| malformed(&e))?;
+    let subfont = kept_subfont(&font, index, kept)?;
     draw_stated(&font, &subfont, id, pen)?;
     Ok(true)
 }
@@ -522,13 +543,13 @@ pub(crate) fn upstream_defect(
     data: &[u8],
     glyph: u16,
     clean: Option<&Mutex<CleanSubrs>>,
+    kept: Option<&Mutex<Subfonts>>,
 ) -> Option<crate::upstream_defect::Defect> {
     // not a repair: a program or glyph that does not read is no walk; the drawing then refuses it
     // by the reader's own error, and nothing is substituted here.
     let font = open(data).ok()?;
-    let subfont = font
-        .subfont(selected_font_dict(&font, GlyphId::from(glyph))?, &[])
-        .ok()?;
+    let index = selected_font_dict(&font, GlyphId::from(glyph))?;
+    let subfont = kept_subfont(&font, index, kept).ok()?;
     defect_in(&font, &subfont, data, glyph, clean)
 }
 

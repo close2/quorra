@@ -10093,7 +10093,13 @@ fn a_signed_source_asks_before_it_is_rewritten_even_where_no_row_names_the_signa
     assert_eq!(signed.each.len(), 1);
     let signature = &signed.each[0];
     assert_eq!(signature.at.to_string(), "Approval");
-    assert_eq!(signature.name.as_deref(), Some("Test Signer"));
+    assert_eq!(
+        signature
+            .name
+            .as_ref()
+            .map(pdf_signature::signature::SignerName::text),
+        Some("Test Signer")
+    );
     assert_eq!(signature.signed_at.as_deref(), Some("D:20260912120000Z"));
     assert_eq!(signature.reason.as_deref(), Some("approval"));
     assert_eq!(

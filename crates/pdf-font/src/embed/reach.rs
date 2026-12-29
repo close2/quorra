@@ -295,7 +295,15 @@ impl<'a> Reached<'a> {
             operations,
         };
         let walk = match self.run(&mut machine, charstring, 0, None) {
-            Ok(_) => Walk::Followed,
+            // The bytes end, or `return`, without the `endchar` section 3.1 has a glyph end with:
+            // the interpreter runs one of its own over what is still held (ADR 11158).
+            Ok(Flow::Returned) => {
+                if let Some(name) = type2_operands_missing(14, machine.stack.len()) {
+                    self.defect.get_or_insert(Defect::Operands(name));
+                }
+                Walk::Followed
+            }
+            Ok(Flow::Ended) => Walk::Followed,
             Err(stop) => stop,
         };
         (walk, machine.operations)
@@ -562,13 +570,13 @@ pub(crate) fn plainly_sound(code: &[u8]) -> bool {
                 }
             }
             // endchar and return end the walk, whatever follows them.
-            14 => return type2_operands_missing(14, held).is_none(),
-            11 => return true,
+            14 | 11 => break,
             _ => return false,
         }
         held = 0;
     }
-    true
+    // Where no `endchar` is written the interpreter runs one of its own.
+    type2_operands_missing(14, held).is_none()
 }
 
 /// The operand whose first byte `b0` is, read from `code` where its further bytes begin at `at`

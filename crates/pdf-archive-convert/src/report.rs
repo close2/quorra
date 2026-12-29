@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 use pdf_archive::{Judgement, MisusedProperty, Outcome, Target};
 
+use pdf_signature::signature::SignerName;
 use pdf_syntax::object::ObjectId;
 use pdf_transform::json::Value;
 
@@ -3140,8 +3141,9 @@ impl Conversion {
                     appearance.page.saturating_add(1),
                     appearance.stood_in.as_ref().map_or_else(String::new, |name| format!(
                         ", its text set in this viewer's stand-in for /{name}, a font its /DA \
-                         names and the form's /DR does not define (loss {}; the face embedded \
-                         for it is named with the fonts below)",
+                         names and the form's /DR does not define or defines without codes for \
+                         every character of the text (loss {}; the face embedded for it is named \
+                         with the fonts below)",
                         super::Loss::StandInFace.word()
                     ))
                 );
@@ -4160,6 +4162,16 @@ fn transfer_to_json(removed: &super::RemovedTransferFunction) -> Value {
     ])
 }
 
+/// Who signed, and whether the certificate says so or only the file (ADR 11111).
+pub(super) fn signer_named(name: &SignerName) -> String {
+    match name {
+        SignerName::Certificate(name) => format!("{name} (named by the certificate)"),
+        SignerName::Dictionary(name) => {
+            format!("{name} (named by /Name alone, which no certificate here bears out)")
+        }
+    }
+}
+
 /// One signature of the source, in one line: where, who, when, and what verifying it found.
 ///
 /// `doc/pdf-a-conversion-limits.md` section 3.6's line, worded without the word *valid* for the
@@ -4176,7 +4188,10 @@ pub(super) fn describe_signature(signature: &SourceSignature) -> String {
         ", a signature"
     });
     if let Some(name) = &signature.name {
-        let _ = write!(out, " by {name}");
+        let _ = write!(out, " by {}", signer_named(name));
+    }
+    if let Some(stated) = &signature.stated_name {
+        let _ = write!(out, ", whom /Name calls {stated:?}");
     }
     if let Some(when) = &signature.signed_at {
         let _ = write!(out, " at {when}");
@@ -4366,6 +4381,21 @@ fn signature_to_json(signature: &SourceSignature) -> Value {
             "name".to_owned(),
             signature
                 .name
+                .as_ref()
+                .map_or(Value::Null, |name| Value::text(name.text())),
+        ),
+        (
+            "named_by".to_owned(),
+            match &signature.name {
+                Some(SignerName::Certificate(_)) => Value::text("certificate"),
+                Some(SignerName::Dictionary(_)) => Value::text("Name"),
+                None => Value::Null,
+            },
+        ),
+        (
+            "stated_name".to_owned(),
+            signature
+                .stated_name
                 .as_ref()
                 .map_or(Value::Null, |name| Value::text(name.clone())),
         ),
