@@ -14,7 +14,7 @@ namespace Quorra.App;
 /// <summary>The bar over the page that a person types what to look for into.</summary>
 internal sealed class FindBar
 {
-    private readonly StackPanel bar;
+    private readonly Grid bar;
     private readonly TextBox words;
     private readonly TextBlock standing;
     private readonly Func<QuorraWindow?> window;
@@ -22,7 +22,7 @@ internal sealed class FindBar
     private readonly Action leave;
 
     /// <summary>The bar, whose <paramref name="leave"/> gives the page the keyboard again.</summary>
-    internal FindBar(StackPanel bar, TextBox words, TextBlock standing, Button previous, Button next, Button close,
+    internal FindBar(Grid bar, TextBox words, TextBlock standing, Button previous, Button next, Button close,
         Func<QuorraWindow?> window, Action<string, Action<QuorraWindow>> commit, Action leave)
     {
         this.bar = bar;

@@ -39,19 +39,27 @@
                 <Grid x:Name="ToolRow" />
                 <Grid x:Name="TaskBar" />
             </StackPanel>
-            <StackPanel x:Name="Find" Orientation="Horizontal" Padding="8,0,8,4" Spacing="4"
+            <!-- The sentence stands last and is shortened, so that a narrow window still has every button. -->
+            <Grid x:Name="Find" Padding="8,0,8,4" ColumnSpacing="4"
                 Visibility="Collapsed" AutomationProperties.Name="Find">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
                 <TextBox x:Name="FindWords" Width="260" PlaceholderText="Find in document"
                     AutomationProperties.Name="Find in document" />
-                <Button x:Name="FindPrevious" Content="Previous"
+                <Button x:Name="FindPrevious" Grid.Column="1" Content="Previous"
                     ToolTipService.ToolTip="Goes to the place before (Shift+Enter)." />
-                <Button x:Name="FindNext" Content="Next"
+                <Button x:Name="FindNext" Grid.Column="2" Content="Next"
                     ToolTipService.ToolTip="Goes to the next place (Enter)." />
-                <TextBlock x:Name="FindStanding" VerticalAlignment="Center" Margin="4,0"
-                    AutomationProperties.LiveSetting="Polite" />
-                <Button x:Name="FindClose" Content="Close"
+                <TextBlock x:Name="FindStanding" Grid.Column="4" VerticalAlignment="Center" Margin="4,0"
+                    TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="FindClose" Grid.Column="3" Content="Close"
                     ToolTipService.ToolTip="Ends the search and takes its marks away (Escape)." />
-            </StackPanel>
+            </Grid>
         </StackPanel>
         <!-- No document has no panels: the pane and its button come with the first one. -->
         <NavigationView x:Name="Navigation" Grid.Row="1" IsPaneOpen="False"

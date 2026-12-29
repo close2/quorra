@@ -64,6 +64,31 @@ internal static class Faces
         VerticalAlignment = VerticalAlignment.Center,
     };
 
+    /// <summary>The picture in the face of <paramref name="button"/>, or nothing where it has words alone.</summary>
+    internal static FrameworkElement? PictureOf(ButtonBase button) => button.Content switch
+    {
+        Panel face => face.Children[0] as FrameworkElement,
+        IconElement icon => icon,
+        _ => null,
+    };
+
+    /// <summary>Every tip in sight in the window of <paramref name="shown"/> put away. A tip that came with
+    /// the keyboard stays until the keyboard goes, over whatever a person asks for next.</summary>
+    internal static void PutTipsAway(FrameworkElement shown)
+    {
+        if (shown.XamlRoot is null)
+        {
+            return;
+        }
+        foreach (Popup popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(shown.XamlRoot))
+        {
+            if (popup.Child is ToolTip tip)
+            {
+                tip.IsOpen = false;
+            }
+        }
+    }
+
     /// <summary>A button of the ribbon: no edge and no ground of its own until it is pointed at, pressed
     /// or on, since fifty edges side by side are what one would see first.</summary>
     internal static T Flat<T>(T button)

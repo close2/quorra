@@ -26,7 +26,8 @@ show before page one, when the ribbon is what a person meets first there?
 5. **The fields go from form to form**, being the same elements; the typed text, the caret and the keyboard go along.
 6. **Alt's letters are the library's and their display is WinUI's own.** Each tab is a scope of access keys, so Alt shows the letters of *File* and the tabs, and
    a tab's letter shows those of its commands. What WinUI cannot show, the letter of a tab behind the one button of a narrow window, and V, G and H, the window
-   answers itself.
+   answers itself. The letters of the line stand in one line at the lower edge of their buttons; a command's letter stands on its own picture and a group's on its mark, since the
+   place WinUI chooses by itself is often over another button. A tip in sight goes when the letters come or another tab opens.
 7. **What a screen reader is told**: the line is a list of tabs with the chosen one, each group a toolbar with its name. WinUI's `TabView` and `Pivot` bring those
    roles with a look and a width of their own; three lines of a peer bring them to plain buttons.
 8. **Ink comes from the theme's own names** through styles, so dark and high contrast change it while the window stands. Which tab is open is a line under it and

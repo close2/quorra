@@ -508,3 +508,16 @@ fn a_kept_tool_is_not_put_down_by_its_use() {
         "keeping ends with putting down"
     );
 }
+
+/// A screen reader hears of a button that can be on whether it is; the button for the other form is
+/// there only while that form is not, and has nothing to say of the kind.
+#[test]
+fn the_button_for_the_other_form_is_no_switch() {
+    for system in SYSTEMS {
+        for form in ["Large with Words", "Small in One Row"] {
+            let entry = &ENTRIES[named(form).expect("the table has both forms")];
+            assert!(entry.is_switch(system), "{form} is ticked in a menu");
+            assert!(!can_stand_as_on(entry, system), "{form}");
+        }
+    }
+}

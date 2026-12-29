@@ -22,7 +22,7 @@ use viewer_core::{Answer, Command, PageTarget, Query, Zoom};
 
 use crate::answering::Answering;
 use crate::keys::{ACTUAL_SIZE, System, WindowAct};
-use crate::menu::{ENTRIES, Entry, Submenu, Task, Weight};
+use crate::menu::{Does, ENTRIES, Entry, Submenu, Task, Weight};
 use crate::native_window::WindowState;
 use crate::ribbon::{self, Letters};
 
@@ -129,9 +129,14 @@ pub fn is_a_tool(entry: &Entry) -> bool {
 
 /// Whether a button for the entry can stand as on ([`Lit::on`]): what it does is a switch, a tool or
 /// the side panel. A window makes such a button of the kind that says so to a screen reader.
+///
+/// The two forms of the tools are switches in a menu, where both stand and one is ticked. The button
+/// of either stands only while the other form does, so it is never on and is a plain button.
 #[must_use]
 pub fn can_stand_as_on(entry: &Entry, system: System) -> bool {
-    entry.is_switch(system) || is_a_tool(entry) || entry.acts(system) == Some(WindowAct::Panel)
+    (entry.is_switch(system) && !matches!(entry.does, Does::Tools(_)))
+        || is_a_tool(entry)
+        || entry.acts(system) == Some(WindowAct::Panel)
 }
 
 /// One thing in the row, in the foot or in a bar.
