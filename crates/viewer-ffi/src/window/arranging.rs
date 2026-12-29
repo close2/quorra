@@ -28,17 +28,6 @@ impl Window {
         self.repaint();
     }
 
-    /// Escape while holding: let go and leave the mode, said. `false` where the mode was not on,
-    /// so that the key keeps its other meanings.
-    pub(super) fn let_go(&mut self) -> bool {
-        if !self.state.showing.annotating.let_go() {
-            return false;
-        }
-        self.say("the page's annotations are let go");
-        self.repaint();
-        true
-    }
-
     /// The annotation a person holds in `e`'s mode, and its outline in device pixels of the
     /// viewport — where it is, or while a drag lasts, where the drag would put it — for the caller
     /// to draw with a square of side twice `GRIP` at each corner.

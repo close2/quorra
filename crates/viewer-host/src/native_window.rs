@@ -349,6 +349,10 @@ pub struct WindowState {
     /// answer copies whichever document is in front by then: the question may be one the window
     /// does not hold still (review 2470's V05, ADR 8417).
     pub fresh_copy_for: Option<DocumentId>,
+    /// Where the next save of this document goes, a place the person chose
+    /// ([`NativeWindow::save_a_copy`]): taken by the save that is written, and forgotten by one
+    /// asked for after it.
+    pub copy_to: Option<(DocumentId, PathBuf)>,
     /// The file a save was asked for of while the person is asked which language they type in: the
     /// answer saves that one and no other (ADR 9993).
     pub save_held_for: Option<crate::asker::Asker>,
@@ -708,6 +712,7 @@ impl WindowState {
             archive_over: None,
             levels_over: None,
             fresh_copy_for: None,
+            copy_to: None,
             save_held_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
@@ -1162,6 +1167,7 @@ pub trait NativeWindow {
     /// §12.8.4.3 store by the save `Command::SaveRevocation` starts, whose file comes back as
     /// every save's does (ADR 4216).
     fn save_revocation(&mut self) {
+        self.state_mut().copy_to = None;
         self.dispatch(Command::SaveRevocation);
     }
 
@@ -1545,7 +1551,13 @@ pub trait NativeWindow {
                 carried,
             } => {
                 self.state_mut().fresh_copy_for = Some(document);
-                self.offer_fresh_copy(&crate::saving::fresh_copy_question(&refusal, carried));
+                let mut question = crate::saving::fresh_copy_question(&refusal, carried);
+                if let Some((copied, place)) = &self.state().copy_to
+                    && *copied == document
+                {
+                    question = question.at_the_place_chosen(place);
+                }
+                self.offer_fresh_copy(&question);
             }
             Event::FreshCopy {
                 document,
@@ -2727,7 +2739,10 @@ pub trait NativeWindow {
             .ok_or_else(|| {
                 "the document saved is no longer open, so nothing was written".to_owned()
             })
-            .and_then(|path| crate::saving::saved(&path, bytes));
+            .and_then(|path| match self.copy_place(document) {
+                Some(place) => crate::saving::copied(&place, bytes),
+                None => crate::saving::saved(&path, bytes),
+            });
         self.written((document, save), said);
     }
 
@@ -2744,7 +2759,10 @@ pub trait NativeWindow {
             .ok_or_else(|| {
                 "the document saved is no longer open, so nothing was written".to_owned()
             })
-            .and_then(|(path, original)| crate::saving::appended(&path, &original, update));
+            .and_then(|(path, original)| match self.copy_place(document) {
+                Some(place) => crate::saving::copied_with_an_update(&place, &original, update),
+                None => crate::saving::appended(&path, &original, update),
+            });
         self.written((document, save), said);
     }
 
@@ -2756,8 +2774,43 @@ pub trait NativeWindow {
             .ok_or_else(|| {
                 "the document copied is no longer open, so nothing was written".to_owned()
             })
-            .and_then(|path| crate::saving::fresh_copy(&path, bytes));
+            .and_then(|path| match self.copy_place(document) {
+                Some(place) => crate::saving::copied(&place, bytes),
+                None => crate::saving::fresh_copy(&path, bytes),
+            });
         self.written((document, save), said);
+    }
+
+    /// The place chosen for the save of `document` that is being written, once.
+    fn copy_place(&mut self, document: DocumentId) -> Option<PathBuf> {
+        self.state_mut()
+            .copy_to
+            .take_if(|(copied, _)| *copied == document)
+            .map(|(_, place)| place)
+    }
+
+    /// The document in front saved as another file, at `place`, which the person chose: the bytes a
+    /// save writes, and asked and refused as one is (ADR 10842 point 2). The document in front
+    /// stays the one that was opened.
+    ///
+    /// Not over an open document: it is being read from, and a person who names it wants *Save*.
+    fn save_a_copy(&mut self, place: PathBuf) {
+        let state = self.state_mut();
+        let front = state.documents.focused();
+        let open = crate::saving::is_the_file(&state.showing.path, &place)
+            || state
+                .documents
+                .every_parked_mut()
+                .any(|parked| crate::saving::is_the_file(&parked.path, &place));
+        if open {
+            self.say(&format!(
+                "{} is open here, so the copy needs another name; nothing was written",
+                place.display()
+            ));
+            return;
+        }
+        self.state_mut().copy_to = Some((front, place));
+        self.dispatch(Command::Save);
     }
 
     /// What a write said, and [`Command::Written`] where it is on disk; a refusal leaves the
@@ -3510,6 +3563,9 @@ pub trait NativeWindow {
             return;
         };
         search.heard(remaining);
+        if found.is_none() && remaining == 0 {
+            search.found_nowhere();
+        }
         if front {
             let said = crate::finding::searched(search.needle(), found, remaining, wrapped);
             self.say(&said);

@@ -1,23 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The panel navigation, page area and status line. The page area delegates its controls
+<!-- The menus, the tools, the find bar, the panel navigation, page area and status line. The page area delegates its controls
      and popup notes to their native helpers; panels are read only while the pane is open. -->
 <Window
     x:Class="Quorra.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Quorra.App">
-    <Grid x:Name="Root">
+    <Grid x:Name="Root" KeyDown="OnWindowKeyDown" SizeChanged="OnRootSizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel Grid.Row="0" Orientation="Horizontal">
-            <Button x:Name="PermissionsButton" Content="Permissions" Margin="8,4" />
-            <Button x:Name="AttachButton" Content="Attach a file to a page…" Margin="8,4" Click="OnAttachToPage" />
-            <Button x:Name="DetachButton" Content="Remove an attached file…" Margin="8,4" Click="OnRemoveAttached" />
+        <!-- The menus and the tools are the library's, filled in by Menus.cs and Tools.cs. -->
+        <StackPanel Grid.Row="0">
+            <MenuBar x:Name="Menu" />
+            <Button x:Name="PermissionsButton" Content="Permissions" Margin="8,4" Visibility="Collapsed" />
+            <StackPanel x:Name="Tools" Padding="8,0,8,4" Spacing="4" AutomationProperties.Name="Tools">
+                <Grid x:Name="ToolRow" />
+                <Grid x:Name="TaskBar" />
+            </StackPanel>
+            <StackPanel x:Name="Find" Orientation="Horizontal" Padding="8,0,8,4" Spacing="4"
+                Visibility="Collapsed" AutomationProperties.Name="Find">
+                <TextBox x:Name="FindWords" Width="260" PlaceholderText="Find in document"
+                    AutomationProperties.Name="Find in document" />
+                <Button x:Name="FindPrevious" Content="Previous"
+                    ToolTipService.ToolTip="Goes to the place before (Shift+Enter)." />
+                <Button x:Name="FindNext" Content="Next"
+                    ToolTipService.ToolTip="Goes to the next place (Enter)." />
+                <TextBlock x:Name="FindStanding" VerticalAlignment="Center" Margin="4,0"
+                    AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="FindClose" Content="Close"
+                    ToolTipService.ToolTip="Ends the search and takes its marks away (Escape)." />
+            </StackPanel>
         </StackPanel>
+        <!-- No document has no panels: the pane and its button come with the first one. -->
         <NavigationView x:Name="Navigation" Grid.Row="1" IsPaneOpen="False"
+            IsPaneVisible="False" IsPaneToggleButtonVisible="False"
             PaneDisplayMode="Left" IsSettingsVisible="True" ItemInvoked="NavigationInvoked" IsBackButtonVisible="Collapsed"
             OpenPaneLength="280">
             <NavigationView.PaneCustomContent>

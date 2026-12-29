@@ -51,9 +51,7 @@ public sealed partial class PageArea : ContentControl
     private readonly UISettings colours = new();
     private readonly RectangleGeometry clip = new();
     private readonly List<Image> images = new();
-    private InputCursor? hand;
-    private InputCursor? arrow;
-    private bool overLink;
+    private InputSystemCursorShape cursor = InputSystemCursorShape.Arrow;
 
     /// <summary>An empty page area that takes the keyboard.</summary>
     public PageArea()
@@ -169,6 +167,17 @@ public sealed partial class PageArea : ContentControl
         return false;
     }
 
+    /// <summary>Whether <paramref name="source"/> is this area or anything in it.</summary>
+    internal bool Holds(object source)
+    {
+        DependencyObject? at = source as DependencyObject;
+        while (at is not null && !ReferenceEquals(at, this))
+        {
+            at = VisualTreeHelper.GetParent(at);
+        }
+        return at is not null;
+    }
+
     /// <summary>
     /// Draws <paramref name="shown"/> over the pictures, in device pixels at <paramref name="scale"/>
     /// to a logical one: the marks cross as shapes so that they are drawn in Windows' own highlight
@@ -226,17 +235,22 @@ public sealed partial class PageArea : ContentControl
         }
     }
 
-    /// <summary>The cursor every window changes over §12.5.6.5's activation region.</summary>
-    internal void ShowLinkCursor(bool over)
+    /// <summary>The cursor every window changes over §12.5.6.5's activation region, and while a tool
+    /// is in the hand: <paramref name="aim"/> 1 is a cross for a point, 2 a hand for a thing.</summary>
+    internal void ShowCursor(bool overLink, uint aim)
     {
-        if (over == overLink)
+        InputSystemCursorShape wanted = aim switch
+        {
+            1 => InputSystemCursorShape.Cross,
+            2 => InputSystemCursorShape.Hand,
+            _ => overLink ? InputSystemCursorShape.Hand : InputSystemCursorShape.Arrow,
+        };
+        if (wanted == cursor)
         {
             return;
         }
-        overLink = over;
-        ProtectedCursor = over
-            ? (hand ??= InputSystemCursor.Create(InputSystemCursorShape.Hand))
-            : (arrow ??= InputSystemCursor.Create(InputSystemCursorShape.Arrow));
+        cursor = wanted;
+        ProtectedCursor = InputSystemCursor.Create(wanted);
     }
 
     // The picture's pixels in a bitmap of its size, the one passed in where its size already is.

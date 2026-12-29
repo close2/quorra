@@ -328,8 +328,8 @@ impl KeyKind {
 
 /// What is left for the window to do once the library has acted on a press: `QUORRA_ACT_*`.
 ///
-/// **Answered, so it is named and counted**, as a control kind is. Two values are not
-/// `viewer_host::WindowAct`s: [`Self::Nothing`], for a press that needed nothing of the window —
+/// **Answered, so it is named and counted**, as a control kind is. Three values are not
+/// `viewer_host::WindowAct`s: [`Self::SaveCopy`], [`Self::Nothing`], for a press that needed nothing of the window —
 /// a key with no meaning, or one whose command the library has already sent — and [`Self::Say`],
 /// for a press the window owes the person a sentence about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -419,12 +419,15 @@ pub enum ActKind {
     Layout = 37,
     /// Put up the list of every command, in which a person types what they want.
     FindCommand = 38,
+    /// Ask the person where a copy of the document goes, then `quorra_window_save_copy`. A
+    /// `quorra_window *` alone answers it (ADR 11172).
+    SaveCopy = 39,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 39;
+    pub const COUNT: u32 = 40;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -523,6 +526,7 @@ impl ActKind {
             36 => Self::ShowPanel,
             37 => Self::Layout,
             38 => Self::FindCommand,
+            39 => Self::SaveCopy,
             _ => return None,
         })
     }
@@ -570,6 +574,7 @@ impl ActKind {
             Self::ShowPanel => "ShowPanel\0",
             Self::Layout => "Layout\0",
             Self::FindCommand => "FindCommand\0",
+            Self::SaveCopy => "SaveCopy\0",
         }
     }
 

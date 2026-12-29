@@ -6,7 +6,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -48,6 +50,18 @@ public sealed partial class MainWindow : Window
     private readonly ChromeState chrome = new();
     private readonly List<string> beside = new();
     private readonly HashSet<uint> named = new();
+    private readonly WindowMenus menus;
+    private readonly WindowTools tools;
+    private readonly FindBar find;
+    // What the command line stated, which every document this window opens is opened under.
+    private QuorraSettings? settings;
+    // Whether the commands are to be shown again once this window is idle.
+    private bool showingCommands;
+    // Whether a page has been on the screen: the menus' rows, which nobody sees before a menu is
+    // opened, wait for it.
+    private bool framed;
+    private bool chromed;
+    private bool menusFilled;
     private QuorraWindow? window;
     // Set by the --probe word alone, before the first document opens (ADR 2436).
     private WindowProbe? probe;
@@ -77,7 +91,14 @@ public sealed partial class MainWindow : Window
         Title = "quorra";
         dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Say);
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, () => window, Guard, Commit);
-        permissions = new WindowPermissions(PermissionsButton, () => window, Guard, Commit);
+        permissions = new WindowPermissions(
+            () => Menu.Visibility == Visibility.Visible ? Menu : PermissionsButton, PermissionsButton, () => window, Guard, Commit);
+        menus = new WindowMenus(Menu, FromAMenu, ShowCommands);
+        tools = new WindowTools(Tools, ToolRow, TaskBar, () => window, Do, Commit, ToThePage);
+        find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
+            () => window, Commit, ToThePage);
+        Navigation.PaneOpened += (_, _) => ShowCommands();
+        Navigation.PaneClosed += (_, _) => ShowCommands();
         controls = new PageControls(
             Area.ControlLayer,
             new Commits(
@@ -139,6 +160,8 @@ public sealed partial class MainWindow : Window
             CompositionTarget.Rendered -= OnRendered;
             window?.Dispose();
             window = null;
+            settings?.Dispose();
+            settings = null;
         };
         Guard("the open", () => Open(arguments));
     }
@@ -158,7 +181,11 @@ public sealed partial class MainWindow : Window
         {
             Log(differences);
         }
-        using QuorraSettings settings = QuorraSettings.Create();
+        IReadOnlyList<Command> commands = CommandTable.Read();
+        menus.Build(commands);
+        tools.Build(commands);
+        // Kept with the window: a document opened from its menu opens under the same words.
+        settings = QuorraSettings.Create();
         // This window draws a clip's pictures over its screen annotation (ADR 3578).
         settings.ShowPictures();
         var paths = new List<string>();
@@ -183,7 +210,8 @@ public sealed partial class MainWindow : Window
         }
         if (paths.Count == 0)
         {
-            Say("no document: Quorra.App.exe <file.pdf> [<file.pdf> ...]; a file picker is RFC 0010's step N4");
+            ShowCommands();
+            Say("No document is open. Open… in the File menu opens one.");
             return;
         }
         window = QuorraWindow.Open(paths[0], settings);
@@ -262,6 +290,7 @@ public sealed partial class MainWindow : Window
                     timer.Interval = TimeSpan.FromMilliseconds(interval);
                     timer.Start();
                 }
+                ShowCommands();
                 return;
             }
             // Each record is acted on under its own guard, so a throw acting on one is said and
@@ -276,10 +305,18 @@ public sealed partial class MainWindow : Window
 
     private void ApplyChrome(WindowChrome state, int? panel)
     {
-        ChromeLayout shown = chrome.Apply(state, Navigation.IsPaneOpen, panel);
-        PermissionsButton.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
-        AttachButton.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
-        DetachButton.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
+        // Until a document stands here the pane is hidden, and what it says of itself is no person's choice.
+        ChromeLayout shown = chrome.Apply(state, chromed && Navigation.IsPaneOpen, panel);
+        chromed = true;
+        Menu.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
+        PermissionsButton.Visibility = shown.Permissions ? Visibility.Visible : Visibility.Collapsed;
+        tools.Allowed = shown.Tools;
+        if (!shown.Tools)
+        {
+            Tools.Visibility = Visibility.Collapsed;
+            find.Close();
+        }
+        ShowCommands();
         StatusLine.Visibility = shown.Status ? Visibility.Visible : Visibility.Collapsed;
         Navigation.IsPaneToggleButtonVisible = shown.Navigation;
         panels.SetAvailable(shown.Panels, shown.PaneOpen, panel);
@@ -538,43 +575,129 @@ public sealed partial class MainWindow : Window
         return at.ToString();
     }
 
-    // "Attach a file to a page…", the in-process windows' Edit menu entry (ADR 4147): this host's
-    // picker names the file, the library reads it and carries it to the next press on the page,
-    // where §12.5.6.15's annotation goes (ADR 8430). A picker dismissed names nothing. The window
+    // A file to attach, to the document or to a page (ADR 4147): this host's picker names the file and
+    // the library reads it, and for a page carries it to the next press there, where §12.5.6.15's
+    // annotation goes (ADR 8430). A picker dismissed names nothing. The window
     // goes on while the picker is up, so the file is for the document in front as it opened, and for
     // no other (ADR 10011).
-    private async void OnAttachToPage(object sender, RoutedEventArgs e)
+    private async Task Attach(QuorraWindow over, bool toPage)
     {
-        if (window is not QuorraWindow over)
+        ulong shown = over.DocumentShown();
+        if (await ChosenFile("*") is string path)
+        {
+            Commit("a file chosen to attach", open => open.AttachChosen(shown, path, toPage));
+            ToThePage();
+        }
+    }
+
+    // Open…: the file a person chooses, in the strip beside the others, or the window's first.
+    private async Task OpenChosen()
+    {
+        if (await ChosenFile(".pdf") is not string path)
         {
             return;
         }
-        ulong shown = 0;
-        bool asked = false;
-        Guard("the document a file is chosen for", () =>
+        if (window is not null)
         {
-            shown = over.DocumentShown();
-            asked = true;
-        });
-        if (!asked)
-        {
-            return;
+            Commit("a file chosen to open", open => open.OpenBeside(path));
         }
+        else if (settings is QuorraSettings words)
+        {
+            Guard("the open", () =>
+            {
+                window = QuorraWindow.Open(path, words);
+                // The first resize joins the open, and nothing else would make one now.
+                Resize();
+            });
+        }
+        ToThePage();
+    }
+
+    // Save a Copy…: where the person says, by the system's own dialogue, which asks before it names a
+    // file that is there. The document is the one in front as the dialogue opened, and no other.
+    private async Task SaveCopy(QuorraWindow over)
+    {
+        ulong shown = over.DocumentShown();
+        var picker = new Windows.Storage.Pickers.FileSavePicker
+        {
+            SuggestedFileName = Path.GetFileNameWithoutExtension(over.CopyName()),
+            DefaultFileExtension = ".pdf",
+        };
+        picker.FileTypeChoices.Add("PDF document", new List<string> { ".pdf" });
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        if (await picker.PickSaveFileAsync() is StorageFile chosen)
+        {
+            // The dialogue leaves an empty file under a new name. Taken away again, so that a copy the
+            // library refuses to write leaves nothing that looks like one.
+            var placed = new FileInfo(chosen.Path);
+            if (placed.Exists && placed.Length == 0)
+            {
+                placed.Delete();
+            }
+            Commit("a copy saved", open => open.SaveCopy(shown, chosen.Path));
+        }
+        ToThePage();
+    }
+
+    // A file of a kind chosen in the system's dialogue, or null where it was dismissed.
+    private async Task<string?> ChosenFile(string kind)
+    {
         var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        picker.FileTypeFilter.Add("*");
+        picker.FileTypeFilter.Add(kind);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         StorageFile? chosen = await picker.PickSingleFileAsync();
-        if (chosen is not null)
+        return chosen?.Path;
+    }
+
+    // The notices this program is distributed under, whose words are the library's.
+    private async Task ShowNotices()
+    {
+        if (Area.XamlRoot is null)
         {
-            Commit("a file chosen to attach", open => open.AttachChosen(shown, chosen.Path, true));
-            Area.Focus(FocusState.Programmatic);
+            return;
+        }
+        var card = new Microsoft.UI.Xaml.Controls.ContentDialog
+        {
+            XamlRoot = Area.XamlRoot,
+            Title = "Third-Party Notices",
+            Content = new Microsoft.UI.Xaml.Controls.ScrollViewer
+            {
+                Content = new Microsoft.UI.Xaml.Controls.TextBlock
+                {
+                    Text = CommandTable.Notices(),
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                },
+            },
+            CloseButtonText = "Close",
+            DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close,
+        };
+        await card.ShowAsync();
+        ToThePage();
+    }
+
+    // A dialogue's work begun from an event, which has nobody to hand an exception to: said as Guard
+    // says one.
+    private async void Begin(string what, Func<Task> work)
+    {
+        try
+        {
+            await work();
+        }
+        catch (QuorraException refused)
+        {
+            Say($"{what}: {refused.Message}");
+        }
+        catch (Exception failed)
+        {
+            Say(Failed(what, failed));
         }
     }
 
     // "Remove an attached file…", the in-process windows' Edit menu entry (ADR 4147): the library
     // offers the names, as every window lists them (ADR 8494), this host's dialogue shows them, and
     // the one chosen is answered by its position. An empty offer was said by the library.
-    private async void OnRemoveAttached(object sender, RoutedEventArgs e)
+    private async Task RemoveAttached()
     {
         IReadOnlyList<string> names = Array.Empty<string>();
         Commit("a removal offered", open => names = open.OfferDetach());
@@ -603,7 +726,7 @@ public sealed partial class MainWindow : Window
                 Commit("a file chosen to remove", open => open.Detach(index));
             }
         }
-        Area.Focus(FocusState.Programmatic);
+        ToThePage();
     }
 
     // What a person did to a control, carried to the window, and then what it owes: the controls
@@ -635,6 +758,7 @@ public sealed partial class MainWindow : Window
         Guard("a frame shown", () =>
         {
             window?.Presented();
+            framed = true;
             Settle();
         });
     }
@@ -646,36 +770,152 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        // quorra_window_press takes no Alt, so a press with it is left to Windows rather than read as
-        // the key alone: Alt + F4 closes the window and shows no panel.
-        if (Held(VirtualKey.Menu))
-        {
-            return;
-        }
-        bool shift = Held(VirtualKey.Shift);
-        bool command = Held(VirtualKey.Control);
-        if (window is not QuorraWindow open || Keys.Of(e.Key, shift) is not uint key)
-        {
-            return;
-        }
-        e.Handled = true;
-        Guard("a key", () => Press(open, key, shift, command));
+        PressHeld(e);
     }
 
-    // A key through quorra_window_press, then what only a window can do with what it left.
+    // A key pressed while the menus, the tools, the find bar or a panel have the keyboard: a chord
+    // with Control or Alt, or a function key, means there what it means over the page. A plain key is
+    // that control's, and so is every key typed into a control over the page.
+    private void OnWindowKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        bool chord = Held(VirtualKey.Control) || Held(VirtualKey.Menu)
+            || (e.Key >= VirtualKey.F1 && e.Key <= VirtualKey.F24);
+        if (!e.Handled && chord && !Area.Holds(e.OriginalSource))
+        {
+            PressHeld(e);
+        }
+    }
+
+    // The press with all that is held, carried to the library's table. With Alt the library takes a
+    // chord of that table alone, so that Alt+F4 still closes the window and Alt with a heading's
+    // letter still opens its menu.
+    private void PressHeld(KeyRoutedEventArgs e)
+    {
+        bool shift = Held(VirtualKey.Shift);
+        if (Keys.Of(e.Key, shift) is not uint key)
+        {
+            return;
+        }
+        Guard("a key", () =>
+        {
+            uint? act = QuorraWindow.Press(
+                window, key, shift, Held(VirtualKey.Control), Held(VirtualKey.Menu), out float by);
+            if (act is uint left)
+            {
+                e.Handled = true;
+                Settle();
+                WindowAct(left, by);
+            }
+        });
+    }
+
+    // A key this window presses itself, then what only a window can do with what it left.
     private void Press(QuorraWindow open, uint key, bool shift, bool command)
     {
         uint act = open.Press(key, shift, command, out float by);
         Settle();
-        WindowAct(open, act, by);
+        WindowAct(act, by);
     }
 
-    // What only a window can do, after quorra_window_press has done the rest.
-    private void WindowAct(QuorraWindow open, uint act, float by)
+    // A command chosen in a menu, or its button pressed.
+    private void Do(int row) => Guard("a command", () =>
+    {
+        if (QuorraWindow.Choose(window, row, out float by) is uint act)
+        {
+            Settle();
+            WindowAct(act, by);
+        }
+        else if (QuorraWindow.WhyNot(window, row) is string why)
+        {
+            Say(why);
+        }
+        ShowCommands();
+    });
+
+    // The same once the menu has closed, which gives the keyboard back to what had it: the page has it
+    // next, and a command that opens the find bar or a dialogue moves it after that.
+    private void FromAMenu(int row) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+    {
+        ToThePage();
+        Do(row);
+    });
+
+    private void ToThePage() => Area.Focus(FocusState.Programmatic);
+
+    private void OnRootSizeChanged(object sender, SizeChangedEventArgs e) =>
+        Guard("the tools' room", () => tools.SetRoom(e.NewSize.Width - Tools.Padding.Left - Tools.Padding.Right));
+
+    // The menus, the tools and the find bar as the library says they stand, once after however many
+    // calls came before it, and after what a frame needs.
+    private void ShowCommands()
+    {
+        if (showingCommands)
+        {
+            return;
+        }
+        showingCommands = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            showingCommands = false;
+            Guard("the commands shown", () =>
+            {
+                if (!menusFilled && (window is null || framed))
+                {
+                    menusFilled = true;
+                    menus.Fill();
+                }
+                ToolsShown? moved = window?.ToolsMoved(Navigation.IsPaneOpen);
+                byte[] states = QuorraWindow.CommandStates(window);
+                menus.Show(states, row => QuorraWindow.WhyNot(window, row));
+                tools.Show(moved, states);
+                find.Refresh();
+            });
+        });
+    }
+
+    // What only a window can do, after the library has done the rest.
+    private void WindowAct(uint act, float by)
     {
         switch (act)
         {
             case Native.QUORRA_ACT_NOTHING:
+                return;
+            // The two a window without a document has too.
+            case Native.QUORRA_ACT_OPEN_DOCUMENT:
+                Begin("a file to open", OpenChosen);
+                return;
+            case Native.QUORRA_ACT_NOTICES:
+                Begin("the notices", ShowNotices);
+                return;
+            default:
+                if (window is QuorraWindow open)
+                {
+                    WindowAct(open, act, by);
+                }
+                return;
+        }
+    }
+
+    private void WindowAct(QuorraWindow open, uint act, float by)
+    {
+        switch (act)
+        {
+            case Native.QUORRA_ACT_SAVE_COPY:
+                Begin("a copy", () => SaveCopy(open));
+                return;
+            case Native.QUORRA_ACT_FIND:
+                find.Open();
+                return;
+            case Native.QUORRA_ACT_FIND_COMMAND:
+                Say("The list of commands is not in this window yet. Every command is in the menus.");
+                return;
+            case Native.QUORRA_ACT_ATTACH_TO_DOCUMENT:
+                Begin("a file to attach", () => Attach(open, false));
+                return;
+            case Native.QUORRA_ACT_ATTACH_TO_PAGE:
+                Begin("a file to attach", () => Attach(open, true));
+                return;
+            case Native.QUORRA_ACT_DETACH:
+                Begin("a file to remove", RemoveAttached);
                 return;
             case Native.QUORRA_ACT_PRESENT:
             case Native.QUORRA_ACT_LEAVE_FULL_SCREEN:
@@ -755,7 +995,7 @@ public sealed partial class MainWindow : Window
         {
             // A script reads the keys held at the pointer's event (ADRs 1762, 2732).
             open.Keys(Held(VirtualKey.Shift), Held(VirtualKey.Control));
-            Area.ShowLinkCursor(open.Pointer((float)(at.X * scale), (float)(at.Y * scale), action));
+            Area.ShowCursor(open.Pointer((float)(at.X * scale), (float)(at.Y * scale), action), tools.Aim);
             Settle();
         });
     }
@@ -805,7 +1045,8 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private static bool Held(VirtualKey key) =>
+    /// <summary>Whether a key is down as the event now handled came.</summary>
+    internal static bool Held(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
     private void Copy(string text)

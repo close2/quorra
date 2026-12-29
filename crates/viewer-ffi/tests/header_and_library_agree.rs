@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        490,
+        514,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -238,6 +238,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_eight_commands(&mut expected);
     the_keyboard(&mut expected);
     the_window(&mut expected);
+    the_menus_and_the_tools(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
 
@@ -882,10 +883,58 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("SHOW_PANEL", ActKind::ShowPanel),
         ("LAYOUT", ActKind::Layout),
         ("FIND_COMMAND", ActKind::FindCommand),
+        ("SAVE_COPY", ActKind::SaveCopy),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
     expected.insert("QUORRA_ACT_COUNT".to_owned(), i64::from(ActKind::COUNT));
+}
+
+/// What is read of the menus, the row of buttons and its fields, and the bits of their states (ADRs
+/// 11172, 11173).
+fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{FieldTextKind, MenuFlags, MenuTextKind, PlaceKind, ToolsKind, ToolsTextKind};
+    for (name, value) in [
+        ("MENU_HEADING", MenuTextKind::Heading as i64),
+        ("MENU_LABEL", MenuTextKind::Label as i64),
+        ("MENU_TIP", MenuTextKind::Tip as i64),
+        ("MENU_SUBMENU", MenuTextKind::Submenu as i64),
+        ("MENU_SUBMENU_TIP", MenuTextKind::SubmenuTip as i64),
+        ("MENU_CHORD", MenuTextKind::Chord as i64),
+        ("MENU_PICTURE", MenuTextKind::Picture as i64),
+        ("MENU_LINE", i64::from(MenuFlags::LINE)),
+        ("MENU_SWITCH", i64::from(MenuFlags::SWITCH)),
+        ("MENU_WORDS", i64::from(MenuFlags::WORDS)),
+        ("MENU_TOOL", i64::from(MenuFlags::TOOL)),
+        ("MENU_HOLDS", i64::from(MenuFlags::HOLDS)),
+        ("MENU_DIMMED", i64::from(MenuFlags::DIMMED)),
+        ("MENU_TICKED", i64::from(MenuFlags::TICKED)),
+        ("MENU_LIT", i64::from(MenuFlags::LIT)),
+        ("TOOLS_ROW", ToolsKind::Row as i64),
+        ("TOOLS_BAR", ToolsKind::Bar as i64),
+        ("TOOLS_BEHIND", ToolsKind::Behind as i64),
+        ("TOOLS_FOOT", ToolsKind::Foot as i64),
+        ("PLACE_COMMAND", PlaceKind::Command as i64),
+        ("PLACE_MENU", PlaceKind::Menu as i64),
+        ("PLACE_PAGE", PlaceKind::Page as i64),
+        ("PLACE_SIZE", PlaceKind::Size as i64),
+        ("PLACE_TASK", PlaceKind::Task as i64),
+        ("PLACE_HAND", PlaceKind::Hand as i64),
+        ("PLACE_LINE", PlaceKind::Line as i64),
+        ("PLACE_SPACE", PlaceKind::Space as i64),
+        ("TOOLS_TEXT_PAGE_TIP", ToolsTextKind::PageTip as i64),
+        ("TOOLS_TEXT_SIZE_TIP", ToolsTextKind::SizeTip as i64),
+        ("TOOLS_TEXT_TASK_TIP", ToolsTextKind::TaskTip as i64),
+        ("TOOLS_TEXT_TASK_NAME", ToolsTextKind::TaskName as i64),
+        ("TOOLS_TEXT_TASK_MEANS", ToolsTextKind::TaskMeans as i64),
+        ("TOOLS_TEXT_SIZE_NAME", ToolsTextKind::SizeName as i64),
+        ("FIELD_PAGE", FieldTextKind::Page as i64),
+        ("FIELD_OF", FieldTextKind::Of as i64),
+        ("FIELD_SIZE", FieldTextKind::Size as i64),
+        ("FIELD_REFUSED", FieldTextKind::Refused as i64),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
 }
 
 /// The panels a window offers, `QUORRA_TAB_*` and their count, by `viewer_host::Tab`'s own index

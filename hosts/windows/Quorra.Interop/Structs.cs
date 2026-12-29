@@ -139,3 +139,13 @@ internal struct quorra_window_placement
     internal int x;
     internal int y;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct quorra_window_tools
+{
+    internal uint task;
+    internal uint hidden;
+    internal int hand;
+    internal uint aim;
+    internal int size;
+}
