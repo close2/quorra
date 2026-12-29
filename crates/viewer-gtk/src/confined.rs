@@ -525,6 +525,8 @@ pub struct ConfinedWindow {
     steps: viewer_host::finding::Steps,
     /// How many dialogues the document has put since the person last did something in it.
     in_a_row: viewer_host::question_queue::InARow,
+    /// Whether this window has said yet that turning the view leaves the file as it is.
+    turn_note: viewer_host::TurnNote,
     /// The answers are owed again without a command — the needle changed while nothing was out.
     reask: bool,
     /// Where the pointer last was over the pages, in device pixels of the viewport: the point
@@ -717,6 +719,7 @@ impl ConfinedWindow {
                 needle: String::new(),
                 steps: viewer_host::finding::Steps::default(),
                 in_a_row: viewer_host::question_queue::InARow::default(),
+                turn_note: viewer_host::TurnNote::default(),
                 reask: false,
                 pointer: None,
                 arranging: arranging::Arranging::default(),
@@ -1086,6 +1089,9 @@ impl ConfinedWindow {
         if let Some(stopped) = &self.stopped {
             viewer_host::say!("note: not sent, because {stopped}");
             return;
+        }
+        if let Some(note) = self.turn_note.owed(&command) {
+            self.say(note);
         }
         // A key held down goes on being the one act it was, whatever it asks for each time.
         if viewer_host::question_queue::is_the_persons(&command)

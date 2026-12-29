@@ -656,7 +656,8 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). Layout (Table 29's `/PageLayout`) decides
    which pages are on screen (`crates/viewer-core/src/layout.rs`), and
    `crates/viewer-core/src/viewer/layout.rs` (`interpret_arranged`, `schedule`) reads those pages
-   and asks for their renders.
+   and asks for their renders. A page is built in one place, `crates/viewer-core/src/open/pages.rs`,
+   where the quarters a person has turned the view by are added to its `/Rotate` (ADR 11248).
    A `Command::Open` that carries a credential for a document held open without its key — one
    whose embedded file asked for it at §7.6.6's `/AuthEvent /EFOpen` — is answered by
    `crates/viewer-core/src/viewer/authorizing.rs` and not by a fresh open (ADR 9022).

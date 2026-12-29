@@ -122,7 +122,8 @@ pub use command::{
     Answered, Archiving, AttachHome, Command, Committing, CopyProtection, Declined, Edit, Fidelity,
     Find, FindDirection, FocusMove, Oversize, PageTarget, PointerAction, PresentationMode,
     Printing, Purpose, ReferenceFiles, Rendered, RestrictionLevel, RestrictionOverride,
-    RestrictionPolicy, RestrictionScope, Retrace, Selection, Sheet, TrustPolicy, Viewing, Zoom,
+    RestrictionPolicy, RestrictionScope, Retrace, RotateView, Selection, Sheet, TrustPolicy,
+    ViewTurn, Viewing, Zoom,
 };
 pub use event::{
     Associated, Event, Extraction, Found, Media, MediaOperation, Recording, RenderRequest, Screen,

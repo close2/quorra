@@ -546,7 +546,7 @@ fn usage() {
     eprintln!("f or / the find bar, ? the third-party notices, p presents full screen and l");
     eprintln!("moves to the next page arrangement; drag to select text, a selects the page,");
     eprintln!("c copies it, h highlights and k strikes out, z and y undo and redo, t draws a");
-    eprintln!("free text annotation, s saves, and Escape clears the selection.");
+    eprintln!("text box, s saves, and Escape clears the selection.");
     eprintln!();
     eprintln!("  --no-sandbox  decode JBIG2 and JPEG 2000 images in this process rather than");
     eprintln!("                in a confined worker. Faster by a process spawn and a pipe");

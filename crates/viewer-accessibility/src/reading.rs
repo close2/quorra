@@ -479,6 +479,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::View(..)
         | Command::History(..)
         | Command::Layout(..)
+        | Command::RotateView(..)
         | Command::Pointer { .. }
         | Command::Select(..)
         | Command::Find(..)

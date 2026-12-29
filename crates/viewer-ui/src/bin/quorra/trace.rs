@@ -432,6 +432,7 @@ pub(crate) fn describe_command(command: &Command) -> String {
         ),
         Command::Present(mode) => format!("presentation {mode:?}"),
         Command::Layout(layout) => format!("page layout {layout:?}"),
+        Command::RotateView(asked) => format!("rotate the view {asked:?}"),
         Command::Focus(id) => format!("focus {id:?}"),
         Command::Resize {
             width,

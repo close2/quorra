@@ -680,6 +680,8 @@ pub(crate) struct App {
     /// Whether text under a null `/Font` entry is drawn in the substitute, held for `guidelines`'
     /// reason.
     pub(crate) null_font_substitute: bool,
+    /// Whether this window has said yet that turning the view leaves the file as it is.
+    pub(crate) turn_note: viewer_host::TurnNote,
     /// The two policies that menu edits: this window's levels, and what the open document departs
     /// from them in.
     ///
@@ -1194,6 +1196,7 @@ impl App {
             commands: viewer_ui::chrome::CommandCard::default(),
             context_menu: None,
             null_font_substitute: false,
+            turn_note: viewer_host::TurnNote::default(),
             restrictions: standing,
             submitter: viewer_host::submit::Submitter::new(),
             files: viewer_host::asker::Files::default(),
@@ -2143,6 +2146,7 @@ impl App {
             .as_ref()
             .is_some_and(viewer_host::Preparing::reads_the_outline)
             && self.documents.focused() == crate::DOCUMENT;
+        self.panel.outline_being_read(reading);
         // Until then the panel has no outline, rather than that of the tab last in front.
         if reading {
             self.outline = pdf_model::outline::Outline::default();

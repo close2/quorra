@@ -118,7 +118,8 @@ impl Switches {
     }
 }
 
-/// A scrollable tree over these rows, with `act` called for every row a person acts on.
+/// A scrollable tree over these rows, with `act` called for every row a person acts on. Enter on a row
+/// that shows another place ends in `leave`, and on a layer it moves the switch.
 ///
 /// `pictures` answers a file's own preview where the row asks for one, and is called from `bind`
 /// — so a collection of a hundred files opens the embedded documents of the rows on the screen
@@ -129,6 +130,7 @@ pub(crate) fn tree(
     act: &Rc<dyn Fn(&RowAction)>,
     pictures: &Previews,
     switches: &Switches,
+    leave: &Rc<dyn Fn()>,
 ) -> gtk4::Widget {
     switches.begin(rows);
     let model = gtk4::TreeListModel::new(store(rows), false, false, |parent| {
@@ -142,6 +144,7 @@ pub(crate) fn tree(
     open_what_the_document_asked_for(&model);
 
     let factory = gtk4::SignalListItemFactory::new();
+    let (entered, leave, states) = (Rc::clone(act), Rc::clone(leave), switches.clone());
     let act = Rc::clone(act);
     let pictures = Rc::clone(pictures);
     let switches = switches.clone();
@@ -157,6 +160,31 @@ pub(crate) fn tree(
         bind(item, &act, &pictures, &switches, ground);
     });
     list.set_factory(Some(&factory));
+    crate::pages::by_enter(&list, move |list, position| {
+        let row = list
+            .model()
+            .and_then(|model| model.item(position))
+            .and_downcast::<gtk4::TreeListRow>()
+            .and_then(|row| row.item())
+            .and_downcast::<glib::BoxedAnyObject>();
+        let Some(action) = row.map(|row| row.borrow::<PanelRow>().action.clone()) else {
+            return;
+        };
+        match action {
+            RowAction::Toggle { group, on, locked } => {
+                let on = !states.state(group).unwrap_or(on);
+                if !locked {
+                    entered(&RowAction::Toggle { group, on, locked });
+                }
+            }
+            action => {
+                entered(&action);
+                if action.goes_there() {
+                    leave();
+                }
+            }
+        }
+    });
     bind_again_on_another_theme(&list);
 
     let scroller = gtk4::ScrolledWindow::new();
@@ -321,7 +349,7 @@ fn bind(
     label.set_xalign(0.0);
     label.set_ellipsize(pango::EllipsizeMode::End);
     // `PanelRow::note` is a sentence *about* the document rather than a thing in it — §14.3.2's
-    // heading, or "this document states no article threads". Adwaita's own dimmed style is what
+    // heading, or "No articles in this document.". Adwaita's own dimmed style is what
     // this platform says that with, which is the whole of what a host adds to the decision.
     if row.note {
         label.add_css_class("dim-label");

@@ -2,7 +2,7 @@
 //!
 //! The bytes are unchanged by the split that made this module (ADR 2256).
 
-use viewer_core::{PageTarget, Zoom};
+use viewer_core::{PageTarget, RotateView, ViewTurn, Zoom};
 
 use super::error::ProtocolError;
 use super::wire::{Reader, Writer};
@@ -107,6 +107,9 @@ pub(super) fn encode_viewing(writer: &mut Writer, view: viewer_core::Viewing) {
     writer.u8(view.layout.map_or(0, |layout| {
         super::panels::layout_code(layout).saturating_add(1)
     }));
+    writer.u8(view
+        .turned
+        .map_or(0, |turned| turn_code(turned).saturating_add(1)));
     encode_zoom(writer, view.zoom);
     writer.f32(view.scroll.0).f32(view.scroll.1);
 }
@@ -120,9 +123,60 @@ pub(super) fn decode_viewing(
             0 => None,
             code => Some(super::panels::layout_of(code.saturating_sub(1))?),
         },
+        turned: match reader.u8("a turn of the view")? {
+            0 => None,
+            code => Some(turn_of(code.saturating_sub(1))?),
+        },
         zoom: decode_zoom(reader)?,
         scroll: (reader.f32("a scroll")?, reader.f32("a scroll")?),
     })
+}
+
+/// How far the view is turned, in quarters clockwise.
+fn turn_code(turned: ViewTurn) -> u8 {
+    match turned {
+        ViewTurn::None => 0,
+        ViewTurn::Quarter => 1,
+        ViewTurn::Half => 2,
+        ViewTurn::ThreeQuarters => 3,
+    }
+}
+
+/// [`turn_code`]'s inverse, refusing a byte it does not write.
+fn turn_of(code: u8) -> Result<ViewTurn, ProtocolError> {
+    match code {
+        0 => Ok(ViewTurn::None),
+        1 => Ok(ViewTurn::Quarter),
+        2 => Ok(ViewTurn::Half),
+        3 => Ok(ViewTurn::ThreeQuarters),
+        value => Err(ProtocolError::Unrecognised {
+            what: "a turn of the view",
+            value: u32::from(value),
+        }),
+    }
+}
+
+/// What [`viewer_core::Command::RotateView`] asks for.
+pub(super) fn encode_rotate_view(writer: &mut Writer, asked: RotateView) {
+    writer.u8(match asked {
+        RotateView::Left => 0,
+        RotateView::Right => 1,
+        RotateView::AsInTheFile => 2,
+    });
+}
+
+/// [`encode_rotate_view`]'s inverse, refusing a byte it does not write.
+pub(super) fn decode_rotate_view(reader: &mut Reader<'_>) -> Result<RotateView, ProtocolError> {
+    let what = "a turning of the view";
+    match reader.u8(what)? {
+        0 => Ok(RotateView::Left),
+        1 => Ok(RotateView::Right),
+        2 => Ok(RotateView::AsInTheFile),
+        value => Err(ProtocolError::Unrecognised {
+            what,
+            value: u32::from(value),
+        }),
+    }
 }
 
 /// Which of four answers a page's structure list is, as one byte (ADR 1393).

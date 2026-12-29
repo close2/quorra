@@ -17,10 +17,10 @@
 //! the in-process window's limit; what crosses is `Edit::Attach` with the bytes whole. The worker
 //! never names a path (CLAUDE.md principle 3, `doc/questions/A24`).
 //!
-//! **Where the attachment is asked for.** The in-process windows offer "Attach a file to a page…"
+//! **Where the attachment is asked for.** The in-process windows offer "Attach a File to a Page…"
 //! in their menus and bind no key to it (ADR 4147). This window has no menu bar, so the same
 //! entries, by the same labels, are offered on the page's secondary press (ADR 8429), and with
-//! them the third, "Remove an attached file…", whose list is the worker's `Query::Attachments`
+//! them the third, "Remove an Attached File…", whose list is the worker's `Query::Attachments`
 //! answer named by `viewer_host::attaching::names_of`, as the in-process list is (ADR 8493). The
 //! removal is `Edit::Detach`, which takes a file out of §7.7.4's tree; the file §12.5.6.15's
 //! annotation in the document carries is refused by name by the worker's core, as in process.
@@ -230,7 +230,7 @@ impl ConfinedWindow {
         );
     }
 
-    /// "Remove an attached file…": the worker's list is asked for with the next exchange, which
+    /// "Remove an Attached File…": the worker's list is asked for with the next exchange, which
     /// [`Self::after_the_answers`] puts up.
     pub(super) fn ask_for_removal(&mut self) {
         self.gestures_of_this_document();

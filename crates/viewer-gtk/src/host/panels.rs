@@ -36,7 +36,7 @@ impl Host {
                     .is_some_and(viewer_host::Preparing::reads_the_outline)
                     && self.state.documents.focused() == DOCUMENT =>
             {
-                Panel::Rows(vec![panel::PanelRow::saying(READING_THE_OUTLINE)])
+                Panel::Rows(vec![panel::PanelRow::saying(panel::READING_THE_OUTLINE)])
             }
             // The three panels whose whole content is one answer, in the confined window's words
             // as well (ADR 5189).
@@ -140,6 +140,16 @@ impl Host {
         let Some(slot) = self.ui.slots.get(tab.index()) else {
             return;
         };
+        dim_the_empty(
+            &self.ui.tabs,
+            slot,
+            match &filled {
+                Panel::Rows(rows) => panel::why_empty(tab, rows),
+                Panel::Pages(0) => tab.nothing(),
+                Panel::Pages(_) => None,
+            },
+        );
+        let leave = self.leave_sink();
         while let Some(child) = slot.first_child() {
             slot.remove(&child);
         }
@@ -157,7 +167,7 @@ impl Host {
                     slot.append(&tree::scatter(rows, &act, &pictures));
                 } else {
                     let switches = tree::Switches::default();
-                    slot.append(&tree::tree(rows, &act, &pictures, &switches));
+                    slot.append(&tree::tree(rows, &act, &pictures, &switches, &leave));
                     if tab == Tab::Layers {
                         self.layer_switches = switches;
                     }
@@ -183,10 +193,20 @@ impl Host {
                     while let Some(child) = slot.first_child() {
                         slot.remove(&child);
                     }
-                    slot.append(&pages::page_list(count, &row, &show));
+                    slot.append(&pages::page_list(count, &row, &show, &leave));
                 });
             }
         }
+    }
+
+    /// What Enter in a list ends in: the keyboard back on the page (ADR 10758 point 5).
+    fn leave_sink(&self) -> Rc<dyn Fn()> {
+        let page = self.ui.page_area.downgrade();
+        Rc::new(move || {
+            if let Some(page) = page.upgrade() {
+                page.grab_focus();
+            }
+        })
     }
 
     /// §12.3.4: one page's label and miniature, asked for when the list is about to draw that row.
@@ -368,6 +388,24 @@ impl Host {
     }
 }
 
+/// Dims the name of the list in `slot` where there is `nothing` for it, which its tip then says, and
+/// lights it where there is something. The list keeps its place and can be turned to, since a finger and
+/// a keyboard get no tip and read the reason in it (ADR 11250).
+pub(crate) fn dim_the_empty(tabs: &gtk4::Notebook, slot: &gtk4::Box, nothing: Option<&str>) {
+    let Some(name) = tabs.tab_label(slot) else {
+        return;
+    };
+    if nothing.is_some() {
+        name.add_css_class("dim-label");
+    } else {
+        name.remove_css_class("dim-label");
+    }
+    name.set_tooltip_text(nothing);
+    name.update_property(&[gtk4::accessible::Property::Description(
+        nothing.unwrap_or_default(),
+    )]);
+}
+
 /// Which of this notebook's pages one of [`Tab`]'s panels is.
 ///
 /// **Exhaustive over [`Tab`] on purpose, and it is a second statement rather than a wrapper around
@@ -385,7 +423,3 @@ pub(crate) const fn notebook_page(tab: Tab) -> u32 {
         Tab::Document => 5,
     }
 }
-
-/// What the contents panel says while the launch document's outline is read beside page one
-/// (ADR 1553): a sentence about this window, since the document's answer is not in yet.
-const READING_THE_OUTLINE: &str = "Reading the outline.";

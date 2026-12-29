@@ -721,6 +721,14 @@ pub enum Command {
     /// *document's* entry and which a person may reasonably want differently for two documents
     /// open side by side.
     Layout(pdf_model::viewer_preferences::PageLayout),
+    /// The view turned by a quarter, or put back as the file has it: every page of the **focused
+    /// document**, and nothing of its file (ADR 11248).
+    ///
+    /// The pages are drawn as if ISO 32000-2 §7.7.3.3's `/Rotate` stated the turn as well, so
+    /// everything that maps between a page and the screen follows by the clause's own arithmetic.
+    /// Nothing is written, printed or undone by it, and it ends when the document closes. What stood
+    /// in the middle of the window stays there.
+    RotateView(RotateView),
     /// Who draws §12.7's form widgets: this crate, or the host that placed real controls.
     ///
     /// **The second host-supplied policy value, and a different kind from [`Self::Restrict`].**
@@ -2502,6 +2510,62 @@ pub enum Zoom {
     Out,
 }
 
+/// What [`Command::RotateView`] asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotateView {
+    /// A quarter turn counter-clockwise from how it stands.
+    Left,
+    /// A quarter turn clockwise from how it stands.
+    Right,
+    /// Back to how the file has its pages.
+    AsInTheFile,
+}
+
+/// How far the view of a document is turned from what its file says, clockwise.
+///
+/// Quarters, because ISO 32000-2 §7.7.3.3's Table 31 has `/Rotate` "a multiple of 90" and the view's
+/// turn is added to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewTurn {
+    /// As the file has it.
+    #[default]
+    None,
+    /// A quarter turn clockwise.
+    Quarter,
+    /// Upside down.
+    Half,
+    /// A quarter turn counter-clockwise.
+    ThreeQuarters,
+}
+
+impl ViewTurn {
+    /// How far the view stands turned once `asked` has been done.
+    #[must_use]
+    pub const fn then(self, asked: RotateView) -> Self {
+        match (self, asked) {
+            (_, RotateView::AsInTheFile)
+            | (Self::ThreeQuarters, RotateView::Right)
+            | (Self::Quarter, RotateView::Left) => Self::None,
+            (Self::None, RotateView::Right) | (Self::Half, RotateView::Left) => Self::Quarter,
+            (Self::Quarter, RotateView::Right) | (Self::ThreeQuarters, RotateView::Left) => {
+                Self::Half
+            }
+            (Self::Half, RotateView::Right) | (Self::None, RotateView::Left) => Self::ThreeQuarters,
+        }
+    }
+
+    /// The turn in degrees, clockwise, as `/Rotate` states one.
+    #[must_use]
+    pub const fn degrees(self) -> u16 {
+        match self {
+            Self::None => 0,
+            Self::Quarter => 90,
+            Self::Half => 180,
+            Self::ThreeQuarters => 270,
+        }
+    }
+}
+
 /// Where the reader is looking: the page, the magnification, and the scroll.
 ///
 /// **One fact rather than three**, and that is the whole reason it is a type. The scroll is
@@ -2523,6 +2587,9 @@ pub struct Viewing {
     /// an answer, because the document's own scripts change it as well as a person (ADR 1736).
     /// `None` in a command leaves the arrangement as it is.
     pub layout: Option<pdf_model::viewer_preferences::PageLayout>,
+    /// How far the view is turned ([`Command::RotateView`]): always stated in an answer. `None` in a
+    /// command leaves it as it is.
+    pub turned: Option<ViewTurn>,
     /// How large the page is drawn, as [`Command::Zoom`] would state it.
     ///
     /// A *mode* where the reader chose one, because [`Zoom::FitWidth`] and its two neighbours

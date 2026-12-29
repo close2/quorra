@@ -8,6 +8,7 @@
 //! `menu/tests.rs` says what else it owes.
 
 use pdf_model::viewer_preferences::PageLayout;
+use viewer_core::RotateView;
 
 use super::{Chord, Chords, Does, Entry, Heading, Needs, Picture, Submenu, Task, Weight};
 use crate::Tab;
@@ -49,6 +50,20 @@ const PAGE_LAYOUT: Submenu = Submenu {
     tip: "Chooses how many pages are shown and whether they follow one another.",
     picture: Picture::Family("Book Open"),
     also: &["page display", "view mode", "two pages", "facing pages"],
+};
+
+/// The view turned, never the file (ADRs 10753, 11248).
+const ROTATE_VIEW: Submenu = Submenu {
+    label: "Rotate View",
+    tip: "Turns the pages on the screen and leaves the file as it is.",
+    picture: Picture::Family("Rotate Right"),
+    also: &[
+        "turn",
+        "sideways",
+        "upside down",
+        "orientation",
+        "landscape",
+    ],
 };
 
 /// The side panel's tabs, by name.
@@ -368,8 +383,8 @@ pub const ENTRIES: &[Entry] = &[
         heading: Heading::Edit,
         within: None,
         line: true,
-        label: "Hold a Thing",
-        tip: "Lets you take hold of a comment on the page, to move it, resize it or delete it.",
+        label: "Move or Resize",
+        tip: "Click a comment on the page, then drag it to another place, or drag a corner to size it.",
         does: CHORD,
         chords: everywhere(Key::E, Modifiers::NONE),
         task: Task::Edit,
@@ -601,6 +616,62 @@ pub const ENTRIES: &[Entry] = &[
         row: None,
         picture: Picture::Words,
         also: &["change layout", "cycle layout"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::View,
+        within: Some(&ROTATE_VIEW),
+        line: false,
+        label: "Left",
+        tip: "Turns the pages on the screen a quarter to the left.",
+        does: Does::RotateView(RotateView::Left),
+        chords: Chords {
+            windows: None,
+            gnome: Some((Key::Left, Modifiers::CTRL)),
+            kde: None,
+        },
+        task: Task::Read,
+        group: "Layout",
+        weight: Weight::Small,
+        row: None,
+        picture: Picture::Words,
+        also: &["counterclockwise", "anticlockwise", "turn left"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::View,
+        within: Some(&ROTATE_VIEW),
+        line: false,
+        label: "Right",
+        tip: "Turns the pages on the screen a quarter to the right.",
+        does: Does::RotateView(RotateView::Right),
+        chords: Chords {
+            windows: None,
+            gnome: Some((Key::Right, Modifiers::CTRL)),
+            kde: None,
+        },
+        task: Task::Read,
+        group: "Layout",
+        weight: Weight::Small,
+        row: None,
+        picture: Picture::Words,
+        also: &["clockwise", "turn right"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::View,
+        within: Some(&ROTATE_VIEW),
+        line: false,
+        label: "As in the File",
+        tip: "Shows the pages again the way round the file has them.",
+        does: Does::RotateView(RotateView::AsInTheFile),
+        chords: nowhere(),
+        task: Task::Read,
+        group: "Layout",
+        weight: Weight::Small,
+        row: None,
+        picture: Picture::Words,
+        also: &["reset rotation", "turn back", "upright"],
         needs: Needs::Nothing,
     },
     Entry {

@@ -147,7 +147,7 @@ use pdf_syntax::ObjectId;
 
 use crate::answering::{Answering, NotYet};
 use crate::attaching::Files;
-use viewer_core::{Command, Edit, FocusMove, PageTarget, Retrace, Selection, Zoom};
+use viewer_core::{Command, Edit, FocusMove, PageTarget, Retrace, RotateView, Selection, Zoom};
 
 /// A key this program has a meaning for.
 ///
@@ -976,6 +976,14 @@ pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Op
         _ if key == whole_page => zoomed(Zoom::FitPage),
         Key::Home => Meaning::Send(Command::GoTo(PageTarget::First)),
         Key::End => Meaning::Send(Command::GoTo(PageTarget::Last)),
+        // What GNOME's own viewers turn a page with (`doc/products/menu-map-gnome.md`). The other
+        // systems' programs share no chord for it (ADR 11248).
+        Key::Left if matches!(system, System::Gnome) => {
+            Meaning::Send(Command::RotateView(RotateView::Left))
+        }
+        Key::Right if matches!(system, System::Gnome) => {
+            Meaning::Send(Command::RotateView(RotateView::Right))
+        }
         Key::C => Meaning::Window(WindowAct::Copy),
         Key::S => Meaning::Send(Command::Save),
         // §7.6.4.2's bit 3 is asked by the message this act sends once the window knows what

@@ -8,7 +8,7 @@
 
 use viewer_core::{Answer, Command, Layer, PageTarget, PointerAction, Query};
 use viewer_host::ZoomTravel;
-use viewer_ui::chrome::{Content, Hit};
+use viewer_ui::chrome::{Content, Hit, Step};
 use viewer_ui::winit_input::wheel_travel;
 
 use crate::app::{App, at};
@@ -373,6 +373,11 @@ impl App {
             scale,
         );
         drop(layers);
+        self.act_in_the_panel(hit);
+    }
+
+    /// Does what a click or a key in the panel asked for.
+    fn act_in_the_panel(&mut self, hit: Option<Hit>) {
         // The lists are still those of the document left, whose objects, pages and files are not
         // this one's (`viewer_host::native_window::PANELS_BEHIND`, ADR 9767).
         if self.lists_due
@@ -412,6 +417,48 @@ impl App {
             Some(Hit::Redraw) => self.redraw(),
             Some(Hit::Nothing) | None => {}
         }
+    }
+
+    /// A key pressed while the keyboard is in the panel's list, and whether the list took it: the ones
+    /// that move among its rows, Enter, Space and Escape. Every other key keeps the meaning it has over
+    /// the page, as in a toolkit's list.
+    pub(crate) fn panel_key(&mut self, key: viewer_host::Key) -> bool {
+        use viewer_host::Key;
+
+        if !self.panel.has_the_keyboard() {
+            return false;
+        }
+        let step = match key {
+            Key::Up => Step::Up,
+            Key::Down => Step::Down,
+            Key::Left => Step::Close,
+            Key::Right => Step::Open,
+            Key::PageUp => Step::PageUp,
+            Key::PageDown => Step::PageDown,
+            Key::Home => Step::First,
+            Key::End => Step::Last,
+            Key::Space | Key::Enter => Step::Act,
+            Key::Escape => {
+                self.panel.leave_the_keyboard();
+                self.redraw();
+                return true;
+            }
+            _ => return false,
+        };
+        // A window not yet up has no height for a list to scroll in.
+        let (height, scale) = self
+            .window()
+            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let layers = self.layers();
+        let mut panel = std::mem::take(&mut self.panel);
+        let hit = panel.step(step, self.content(&layers), height, scale);
+        self.panel = panel;
+        if key == Key::Enter && hit.goes_there() {
+            self.panel.leave_the_keyboard();
+            self.redraw();
+        }
+        self.act_in_the_panel(Some(hit));
+        true
     }
 
     /// A wheel notch: the About card, the panel's list, or the page — and under Ctrl, a zoom.

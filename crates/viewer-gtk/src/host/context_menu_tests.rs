@@ -15,7 +15,7 @@ use super::chrome_tests::{a_window, turn_until};
 use super::context_menu::{Resting, Tells};
 
 /// Every widget of the kind `T` at or beneath `widget`.
-fn every<T: IsA<gtk4::Widget>>(widget: &gtk4::Widget) -> Vec<T> {
+pub(super) fn every<T: IsA<gtk4::Widget>>(widget: &gtk4::Widget) -> Vec<T> {
     let mut found: Vec<T> = widget.downcast_ref::<T>().cloned().into_iter().collect();
     let mut child = widget.first_child();
     while let Some(widget) = child {
@@ -110,7 +110,12 @@ fn the_menu_is_made_when_it_is_asked_for() {
         lines(&open[0]),
         [
             vec!["Select All", "Text Box"],
-            vec!["Fit Page", "Fit Width"]
+            vec![
+                "Fit Page",
+                "Fit Width",
+                "Rotate View Left",
+                "Rotate View Right"
+            ]
         ]
     );
     open[0].popdown();
@@ -170,6 +175,14 @@ fn the_keyboard_opens_it() {
     assert_eq!(menus(&host).len(), 0);
     assert!(host.borrow_mut().menu_key(Key::Menu, ModifierType::empty()));
     assert_eq!(menus(&host).len(), 1);
+    // Closed first: an open menu has the keyboard, and the keys are its own.
+    for menu in menus(&host) {
+        menu.popdown();
+    }
+    turn_until(&host, "closed the menu", |host| {
+        GtkWindowExt::focus(&host.ui.window)
+            .is_none_or(|focus| focus.ancestor(gtk4::Popover::static_type()).is_none())
+    });
     marked(&host);
     assert!(
         host.borrow_mut()

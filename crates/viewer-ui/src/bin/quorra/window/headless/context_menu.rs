@@ -45,10 +45,10 @@ fn right_click(app: &mut App, x: f32, y: f32) {
 }
 
 /// What the lines of the open menu say.
-fn lines(app: &App) -> Vec<&'static str> {
+fn lines(app: &App) -> Vec<String> {
     app.context_menu
         .iter()
-        .flat_map(|open| open.card.lines().map(|line| line.name))
+        .flat_map(|open| open.card.lines().map(|line| line.name.to_string()))
         .collect()
 }
 
@@ -70,6 +70,8 @@ fn the_page_s_menu_leads_to_every_command() {
             "Text Box",
             "Fit Page",
             "Fit Width",
+            "Rotate View Left",
+            "Rotate View Right",
             "Find a Command…"
         ]
     );

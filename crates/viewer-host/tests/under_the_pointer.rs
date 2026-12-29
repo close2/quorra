@@ -153,7 +153,7 @@ fn the_topmost_thing_under_the_point_is_meant() {
 fn a_line_is_about_the_thing_it_was_opened_at() {
     let mut viewer = opened(RestrictionLevel::On);
     let comment = Thing::Comment(OVER_IT);
-    assert_eq!(labels(&viewer, comment), ["Hold a Thing", "Delete"]);
+    assert_eq!(labels(&viewer, comment), ["Move or Resize", "Delete"]);
     send(&mut viewer, comment, "Delete");
     let gone = viewer.query(Query::Annotation(Holding::Object(OVER_IT)));
     assert!(matches!(gone, Answer::None));
@@ -173,7 +173,7 @@ fn a_locked_comment_is_offered_what_the_readers_level_allows() {
     assert_eq!(labels(&opened(RestrictionLevel::On), locked), [""; 0]);
     assert_eq!(
         labels(&opened(RestrictionLevel::Off), locked),
-        ["Hold a Thing", "Delete"]
+        ["Move or Resize", "Delete"]
     );
 }
 
@@ -206,12 +206,12 @@ fn the_keyboard_reaches_a_link_and_follows_it() {
     assert_eq!(page(&viewer), 1);
 }
 
-/// *Hold a Thing* takes hold of the comment that was pointed at, which Delete then deletes.
+/// *Move or Resize* takes hold of the comment that was pointed at, which Delete then deletes.
 #[test]
 fn a_comment_pointed_at_is_held() {
     let viewer = opened(RestrictionLevel::On);
     let Some(CarriedOut::Hold(annotation)) =
-        carry_out(&viewer, Thing::Comment(OVER_IT), entry("Hold a Thing"))
+        carry_out(&viewer, Thing::Comment(OVER_IT), entry("Move or Resize"))
     else {
         panic!("the comment is held");
     };

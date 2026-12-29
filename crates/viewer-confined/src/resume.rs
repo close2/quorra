@@ -98,6 +98,7 @@ impl Default for Resuming {
             view: Viewing {
                 page: 0,
                 layout: None,
+                turned: None,
                 zoom: viewer_core::Zoom::FitPage,
                 scroll: (0.0, 0.0),
             },
@@ -221,6 +222,7 @@ mod tests {
         Viewing {
             page: 0,
             layout: None,
+            turned: None,
             zoom: Zoom::FitPage,
             scroll: (0.0, 0.0),
         }
@@ -232,6 +234,7 @@ mod tests {
         Viewing {
             page: 4,
             layout: None,
+            turned: Some(viewer_core::ViewTurn::Quarter),
             zoom: Zoom::Scale(2.75),
             scroll: (13.0, 907.5),
         }
@@ -290,6 +293,7 @@ mod tests {
             layout: None,
             zoom: Zoom::FitWidth,
             scroll: (0.0, 40.0),
+            turned: None,
         });
         resuming.showing(a_reader_at_work());
         let Resume::Reopen(reopen) = resuming.after(&a_death()) else {

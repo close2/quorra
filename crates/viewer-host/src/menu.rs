@@ -53,7 +53,7 @@ mod table;
 
 use pdf_model::view::Markup;
 use pdf_model::viewer_preferences::PageLayout;
-use viewer_core::{Answer, Command, Edit, Holding, Query};
+use viewer_core::{Answer, Command, Edit, Holding, Query, RotateView};
 
 use crate::Tab;
 use crate::attaching::Files;
@@ -309,6 +309,8 @@ pub enum Does {
     Files(Files),
     /// Table 29's arrangement of pages, chosen by name.
     Layout(PageLayout),
+    /// The view turned, and never the file (ADR 11248).
+    RotateView(RotateView),
     /// The side panel shown, turned to this tab.
     Panel(Tab),
     /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
@@ -353,7 +355,7 @@ impl Needs {
         match self {
             Self::Nothing => None,
             Self::MarkedWords => Some(crate::keys::SELECT_FIRST),
-            Self::HeldThing => Some("Click a comment on the page first, with Hold a Thing."),
+            Self::HeldThing => Some("Click a comment on the page first, with Move or Resize."),
             Self::AnotherDocument => Some("Only one document is open."),
             Self::LongDraw => Some("No page is taking long to draw."),
             Self::Conversion => Some("No archive copy is being made."),
@@ -447,7 +449,11 @@ impl Entry {
             | Does::Tools(_)
             | Does::FoldTools
             | Does::NullFontSubstitute => true,
-            Does::Files(_) | Does::Panel(_) | Does::WavyUnderline | Does::FollowLink => false,
+            Does::Files(_)
+            | Does::RotateView(_)
+            | Does::Panel(_)
+            | Does::WavyUnderline
+            | Does::FollowLink => false,
             Does::Chord { .. } => matches!(
                 self.means(system),
                 Some(Meaning::Window(
@@ -469,7 +475,11 @@ impl Entry {
             Does::Tools(form) => Some(window.tools.form == form),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
-            Does::Files(_) | Does::Panel(_) | Does::WavyUnderline | Does::FollowLink => None,
+            Does::Files(_)
+            | Does::RotateView(_)
+            | Does::Panel(_)
+            | Does::WavyUnderline
+            | Does::FollowLink => None,
             Does::Chord { .. } => match self.means(system)? {
                 Meaning::Window(WindowAct::Separations) => Some(window.separations),
                 Meaning::Window(WindowAct::Guidelines) => Some(window.guidelines),
@@ -561,6 +571,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         },
         Does::Chord { .. }
         | Does::Layout(_)
+        | Does::RotateView(_)
         | Does::Panel(_)
         | Does::WavyUnderline
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
@@ -627,6 +638,7 @@ pub fn decided(
         }
         Does::Files(files) => Decided::Window(WindowAct::Files(files)),
         Does::Layout(layout) => Decided::Window(WindowAct::Layout(layout)),
+        Does::RotateView(asked) => Decided::Send(Command::RotateView(asked)),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::WavyUnderline => {
             crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))

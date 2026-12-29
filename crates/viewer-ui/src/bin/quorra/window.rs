@@ -766,6 +766,10 @@ impl App {
             }
             return;
         }
+        if element == ElementState::Pressed && self.panel.has_the_keyboard() {
+            self.panel.leave_the_keyboard();
+            self.redraw();
+        }
         // §12.5.1's activation, for the one subtype that takes a keyboard: a press
         // inside a text field's rectangle is how a person says "type here". The core
         // already raises §12.6.3's focus events from the same press; what this adds is
@@ -972,7 +976,9 @@ impl App {
             }
             return;
         }
-        if let Some(stated) = stated {
+        if let Some(stated) = stated
+            && !(!self.control && !self.alt && self.panel_key(stated))
+        {
             self.key_on_the_page(stated);
         }
     }
@@ -1139,6 +1145,8 @@ impl App {
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             viewer_host::WindowAct::ShowPanel(tab) => {
                 self.panel.show(tab);
+                // The list was asked for by name, and nothing but a key or a click can reach it here.
+                self.panel.take_the_keyboard();
                 self.resize_page();
             }
             viewer_host::WindowAct::Panel => {
@@ -1222,10 +1230,10 @@ impl App {
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
             viewer_host::WindowAct::FreeText => {
                 self.drawing = if self.drawing.is_some() {
-                    tell!("note: not drawing a free text annotation after all");
+                    tell!("note: not drawing a text box after all");
                     None
                 } else {
-                    tell!("note: drag out a rectangle for a free text annotation (§12.5.6.6)");
+                    tell!("note: drag out a rectangle for a text box");
                     Some(Drawing::Armed)
                 };
             }

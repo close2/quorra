@@ -168,6 +168,8 @@ struct Host {
     file: viewer_host::open_file::OpenFile,
     /// Whether the events answering a command are being read, so that what they cause waits.
     answering: bool,
+    /// Whether this window has said yet that turning the view leaves the file as it is.
+    turn_note: viewer_host::TurnNote,
     trace: Trace,
     /// Made before the worker so that an abort during the greeting has something to signal.
     canceller: Canceller,
@@ -432,6 +434,7 @@ impl Host {
             ),
             file: viewer_host::open_file::OpenFile::at(path, None),
             answering: false,
+            turn_note: viewer_host::TurnNote::default(),
             trace: Trace::of(topics, began),
             canceller: Canceller::new(),
             confined: None,

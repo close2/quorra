@@ -206,7 +206,7 @@ impl Host {
         let scroller = gtk4::ScrolledWindow::new();
         scroller.set_child(Some(&text));
         let window = gtk4::Window::builder()
-            .title("Third-party notices")
+            .title("Third-Party Notices")
             .transient_for(&self.ui.window)
             .modal(true)
             .default_width(760)

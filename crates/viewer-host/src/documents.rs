@@ -532,7 +532,7 @@ impl Named {
     /// the directory or fail at every later use (review 2501-I05). A `/` is written as U+2215
     /// first, because a signer's name with a slash in it is a name and not a path, and
     /// `file_name` keeps only a path's last component. A name `file_name` refuses outright is
-    /// called `signed revision (read-only)`, which is a choice (ADR 9050).
+    /// called `signed version (read-only)`, which is a choice (ADR 9050).
     #[must_use]
     pub fn signed_revision(path: &std::path::Path, signature: &str) -> Self {
         let file = path.file_name().map_or_else(
@@ -542,7 +542,7 @@ impl Named {
         let title =
             format!("{file} as {signature} signed it (read-only)").replace(['/', '\\'], "\u{2215}");
         let single = crate::saving::file_name(&title).map_or_else(
-            |_refused| std::path::PathBuf::from("signed revision (read-only)"),
+            |_refused| std::path::PathBuf::from("signed version (read-only)"),
             |cleaned| std::path::PathBuf::from(cleaned.name),
         );
         Self {

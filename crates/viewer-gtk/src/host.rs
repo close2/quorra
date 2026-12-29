@@ -137,7 +137,7 @@ mod window;
 
 pub(crate) use input::{SYSTEM, in_widget, key_pressed, modifiers};
 pub(crate) use notes::{NoteEditor, PlacedPopup, keys_held, note_place};
-pub(crate) use panels::notebook_page;
+pub(crate) use panels::{dim_the_empty, notebook_page};
 /// The registered application the confined window's tests open it on, as this window's do.
 #[cfg(test)]
 pub(crate) use test_application::registered as test_application_registered;

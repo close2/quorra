@@ -9,7 +9,7 @@ use viewer_host::trace::Topic;
 
 use crate::bridge::ffi::{QtPage, QtRow, QtScatter};
 
-use super::{DOCUMENT, Host, READING_THE_OUTLINE};
+use super::{DOCUMENT, Host};
 
 /// One row of a tree as the C++ side sees it, beside what acting on it does.
 ///
@@ -41,6 +41,13 @@ impl Host {
         if self.a_row_may_act() {
             self.dispatch(command);
         }
+    }
+
+    /// Whether Enter on row `index` of panel `tree` shows another place, and so gives the keyboard to
+    /// the page (ADR 10758 point 5).
+    pub(crate) fn row_goes_there(&self, tree: u8, index: usize) -> bool {
+        self.flat(tree, index)
+            .is_some_and(|flat| flat.action.goes_there())
     }
 
     /// §8.11.4.3's switch on a row was moved.
@@ -88,6 +95,20 @@ impl Host {
     )]
     pub(crate) fn panel_label(&self, tab: u8) -> String {
         Tab::at(usize::from(tab)).map_or_else(String::new, |tab| tab.label().to_owned())
+    }
+
+    /// Why panel `tab` has nothing in it, or nothing where it has something: its name is then dimmed and
+    /// its tip says this (ADR 11250).
+    pub(crate) fn panel_empty(&self, tab: u8) -> String {
+        let Some(tab) = Tab::at(usize::from(tab)) else {
+            return String::new();
+        };
+        let why = if tab == Tab::Pages {
+            tab.nothing().filter(|_| self.page_count() == 0)
+        } else {
+            self.panels_empty.get(tab.index()).copied().flatten()
+        };
+        why.unwrap_or_default().to_owned()
     }
 
     /// Which of the panels is §12.3.4's, which is the one that is a list of pictures.
@@ -215,10 +236,7 @@ impl Host {
     /// to compile here, in `viewer-gtk` and in `viewer-ui` until each supplies a widget for it. It
     /// is `viewer_host::Key`'s mechanism applied to the other thing a window shows (ADR 0526).
     pub(super) fn panel_of(&mut self, tab: Tab) -> Vec<PanelRow> {
-        use viewer_host::panel::{
-            article_rows, collection_rows, external_rows, file_rows, layer_rows, outline_rows,
-            property_rows,
-        };
+        use viewer_host::panel::{collection_rows, external_rows, file_rows, property_rows};
         match tab {
             // Not while the launch document's outline is being read off this thread: asking here
             // would read it on Qt's, in front of page one. Its arrival builds this panel again.
@@ -230,21 +248,14 @@ impl Host {
                     .is_some_and(viewer_host::Preparing::reads_the_outline)
                     && self.state.documents.focused() == DOCUMENT =>
             {
-                vec![PanelRow::saying(READING_THE_OUTLINE)]
+                vec![PanelRow::saying(viewer_host::panel::READING_THE_OUTLINE)]
             }
-            Tab::Contents => match self.state.viewer.query(Query::Outline) {
-                Answer::Outline(outline) if !outline.items.is_empty() => outline_rows(&outline),
-                _ => vec![PanelRow::saying("This document states no outline.")],
-            },
             // §12.3.4 is a page count and a picture per row rather than a tree; the C++ side asks
             // `page_count` and `page_row` for it, one row at a time.
             Tab::Pages => Vec::new(),
-            Tab::Layers => match self.state.viewer.query(Query::Layers) {
-                Answer::Layers(layers) if !layers.is_empty() => layer_rows(&layers),
-                _ => vec![PanelRow::saying(
-                    "This document states no optional content.",
-                )],
-            },
+            Tab::Contents | Tab::Layers | Tab::Articles => {
+                viewer_host::panel::rows(tab, &self.state.viewer).unwrap_or_default()
+            }
             // §12.3.5: "[i]f this dictionary is present in a PDF document, the interactive PDF
             // processor shall present the document as a portable collection." The collection is
             // asked for first because it decides how this same list is shown — §12.3.5.2's folder
@@ -275,10 +286,6 @@ impl Host {
                     _ => file_rows(&files, &external),
                 }
             }
-            Tab::Articles => match self.state.viewer.query(Query::Articles) {
-                Answer::Articles(threads) => article_rows(&threads),
-                _ => article_rows(&[]),
-            },
             // The one moment this window reads Table 349, so the tab's name is taken from the same
             // answer rather than from a second decode of §14.3.2's stream (ADR 1275).
             Tab::Document => match self.state.viewer.query(Query::Properties) {
@@ -331,7 +338,11 @@ impl Host {
             self.open_on_the_asked_panel();
         }
         for &tab in tabs {
-            let rows = flatten(&self.panel_of(tab));
+            let rows = self.panel_of(tab);
+            if let Some(empty) = self.panels_empty.get_mut(tab.index()) {
+                *empty = viewer_host::panel::why_empty(tab, &rows);
+            }
+            let rows = flatten(&rows);
             self.state.trace.say(
                 Topic::Panel,
                 format_args!("{}: {} row(s)", tab.label(), rows.len()),

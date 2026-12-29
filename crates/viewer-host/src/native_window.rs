@@ -534,6 +534,8 @@ pub struct WindowState {
     /// Held here for [`Self::separations`]' reason, off when a window opens as A738 requires, and
     /// moved by [`crate::menu`]'s toggle (ADR 4141).
     pub null_font_substitute: bool,
+    /// Whether this window has said yet that turning the view leaves the file as it is.
+    pub turn_note: crate::TurnNote,
     /// The commands this window's *Find a Command…* did last, which stand at its head (ADR 11166).
     pub recent_commands: crate::command_search::Recent,
     /// The annotation author and the document memo's budget, as the command line started them
@@ -761,6 +763,7 @@ impl WindowState {
             separations: settings.separations,
             guidelines: false,
             null_font_substitute: false,
+            turn_note: crate::TurnNote::default(),
             recent_commands: crate::command_search::Recent::default(),
             preferences: crate::Preferences::default(),
             tools: crate::tools::Tools::default(),
@@ -3081,12 +3084,16 @@ pub trait NativeWindow {
         self.land_the_read_ahead();
         // While a read is out no second one is handed out, so what comes past the test above is
         // handled whole and what it uncovers waits for `Self::take_the_turn`.
+        let note = self.state_mut().turn_note.owed(&command);
         let events = if !out && crate::loading::may_turn(&command) {
             self.turn(command)
         } else {
             self.state_mut().viewer.handle(command).collect()
         };
         self.prepare_what_waits();
+        if let Some(note) = note {
+            self.say(note);
+        }
         Some(events)
     }
 

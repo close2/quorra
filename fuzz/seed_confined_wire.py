@@ -128,7 +128,7 @@ def scale(v): return u8(3) + f32(v)
 # `Viewing`: where the reader is looking, as `Command::View` states it and `Answer::View` returns it,
 # with no page layout stated.
 def viewing(page, magnification, scroll):
-    return usize(page) + u8(0) + scale(magnification) + point(*scroll)
+    return usize(page) + u8(0) + u8(0) + scale(magnification) + point(*scroll)
 
 # One entry per `Query` discriminant: the constant `query_kind` names it by, and the bytes that
 # follow the discriminant. The *shape* is this script's own reading of the format — that is the

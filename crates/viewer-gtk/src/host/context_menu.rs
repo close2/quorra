@@ -16,7 +16,7 @@ use std::rc::{Rc, Weak};
 use gtk4::gdk::InputSource;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
-use viewer_host::context_menu::{Asked, CarriedOut, Opened, Thing, open};
+use viewer_host::context_menu::{Asked, CarriedOut, Opened, Thing, open, words};
 use viewer_host::menu::{ENTRIES, Entry};
 use viewer_host::native_window::NativeWindow;
 use viewer_host::picture::PictureSize;
@@ -209,7 +209,7 @@ fn menu(opened: &Rc<Opened>, me: &Weak<RefCell<Host>>) -> gtk4::PopoverMenu {
         let section = gio::Menu::new();
         for &index in group {
             let entry = &ENTRIES[index];
-            let line = gio::MenuItem::new(Some(entry.label), Some(&action(index)));
+            let line = gio::MenuItem::new(Some(&words(entry)), Some(&action(index)));
             if let Some(accel) = accelerator(entry) {
                 line.set_attribute_value("accel", Some(&accel.to_variant()));
             }

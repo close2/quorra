@@ -221,7 +221,7 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_worker() {
 }
 
 /// **A file filed in the document is removed from the worker's list as from the in-process
-/// viewer's** (ADR 8493): "Remove an attached file…" asks the worker for §7.7.4's tree with an
+/// viewer's** (ADR 8493): "Remove an Attached File…" asks the worker for §7.7.4's tree with an
 /// exchange, the shared dialogue lists exactly the names the in-process viewer's list gives, and
 /// its Remove sends `Edit::Detach`, after which the worker lists what the in-process viewer given
 /// the same edit lists — nothing — and the window says so as the in-process window does.

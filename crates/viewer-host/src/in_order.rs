@@ -309,6 +309,7 @@ impl Given {
             | Command::View(_)
             | Command::History(_)
             | Command::Layout(_)
+            | Command::RotateView(_)
             | Command::Find(_)
             | Command::Focused(_)
             | Command::Report

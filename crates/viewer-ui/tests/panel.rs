@@ -23,7 +23,7 @@ use pdf_render::{Rasterizer as _, TargetSpec, Transform};
 use pdf_syntax::ObjectId;
 use render_cpu::CpuRasterizer;
 use viewer_core::Layer;
-use viewer_ui::chrome::{About, Chrome, Content, Hit, Sidebar, Style};
+use viewer_ui::chrome::{About, Chrome, Content, Hit, Sidebar, Step, Style, Tab};
 
 /// A window this test pretends to have: wide enough for the panel, tall enough for the rows.
 const WIDTH: u32 = 400;
@@ -319,6 +319,8 @@ fn closing_a_subtree_does_not_renumber_the_items_below_it() {
         Some(Hit::Redraw),
         "chapter one closes"
     );
+    // The frame round the row the keyboard is on is ink of its own.
+    panel.leave_the_keyboard();
     let two_rows = ink(&panel.draw(&chrome, only(&outline), HEIGHT, 1.0), 26..90);
     assert!(
         two_rows < three_rows,
@@ -338,6 +340,7 @@ fn closing_a_subtree_does_not_renumber_the_items_below_it() {
         Some(Hit::Redraw),
         "chapter one opens again"
     );
+    panel.leave_the_keyboard();
     assert_eq!(
         ink(&panel.draw(&chrome, only(&outline), HEIGHT, 1.0), 26..90),
         three_rows,
@@ -2276,5 +2279,142 @@ fn a_rich_note_that_is_not_its_contents_gives_no_place_for_a_caret() {
     assert_eq!(
         viewer_ui::chrome::popup_offset(&chrome, &rich, (60.0, 70.0), 1.0),
         None
+    );
+}
+
+/// How dark the darkest pixel of one tab's name is.
+fn darkest(panel: &pdf_render::DisplayList, index: usize) -> u8 {
+    let raster = CpuRasterizer::new()
+        .rasterize(
+            panel,
+            TargetSpec {
+                width: WIDTH,
+                height: HEIGHT,
+                transform: Transform::IDENTITY,
+            },
+        )
+        .expect("the panel is paths and nothing else");
+    let middle = tab(index);
+    (0..HEIGHT.min(24))
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .filter(|(x, _)| (f64::from(*x) - f64::from(middle)).abs() < 22.0)
+        .filter_map(|(x, y)| raster.data.get(((y * WIDTH + x) * 4) as usize).copied())
+        .min()
+        .expect("the strip has pixels")
+}
+
+/// A list with nothing in it keeps its place, its name dimmed, and says why; one with something in it
+/// is as dark as ever, and an outline still being read is not an empty one (ADR 10758 point 2).
+#[test]
+fn an_empty_list_is_dimmed_in_its_place_and_says_why() {
+    let chrome = Chrome::new().expect("the interface's own face");
+    let (full, empty) = (outline(), Outline::default());
+    let mut panel = Sidebar::default();
+    panel.toggle();
+
+    assert_eq!(panel.why_empty(Tab::Contents, only(&full)), None);
+    let why = panel.why_empty(Tab::Layers, only(&full));
+    assert_eq!(why, Some("No layers in this document."));
+    let drawn = panel.draw(&chrome, only(&full), HEIGHT, 1.0);
+    let (contents, layers) = (Tab::Contents.index(), Tab::Layers.index());
+    assert!(
+        darkest(&drawn, contents) < 60,
+        "{}",
+        darkest(&drawn, contents)
+    );
+    assert!(darkest(&drawn, layers) > 90, "{}", darkest(&drawn, layers));
+
+    // It can still be turned to, and nothing in it acts.
+    assert_eq!(
+        panel.click((tab(layers), 8.0), only(&full), 1.0),
+        Some(Hit::Redraw)
+    );
+    assert_eq!(
+        panel.click((80.0, 36.0), only(&full), 1.0),
+        Some(Hit::Nothing)
+    );
+
+    panel.outline_being_read(true);
+    assert_eq!(panel.why_empty(Tab::Contents, only(&empty)), None);
+    panel.outline_being_read(false);
+    assert_eq!(
+        panel.why_empty(Tab::Contents, only(&empty)),
+        Some("No contents in this document.")
+    );
+}
+
+/// A click leaves the keyboard in the list; the keys then walk the rows that are shown, open and close
+/// what is under one, and act on it (ADR 10758 point 5).
+#[test]
+fn the_keyboard_walks_the_list_a_click_left_it_in() {
+    let outline = outline();
+    let content = only(&outline);
+    let mut panel = Sidebar::default();
+    panel.toggle();
+    assert!(
+        !panel.has_the_keyboard(),
+        "opening it leaves the page its keys"
+    );
+
+    let clicked = panel.click((80.0, 36.0), content, 1.0);
+    assert_eq!(clicked, Some(Hit::Activate(outline.items[0].id)));
+    assert!(panel.has_the_keyboard());
+
+    let mut step = |step| panel.step(step, content, HEIGHT, 1.0);
+    let section = Hit::Activate(outline.items[0].children[0].id);
+    let second = Hit::Activate(outline.items[1].id);
+    assert!(section.goes_there() && !Hit::Extract(String::new()).goes_there());
+    step(Step::Down);
+    assert_eq!(step(Step::Act), section);
+    step(Step::Up);
+    assert_eq!(step(Step::Close), Hit::Redraw);
+    assert_eq!(step(Step::Close), Hit::Nothing, "it is closed already");
+    step(Step::Down);
+    assert_eq!(step(Step::Act), second, "a closed item's section is passed");
+    step(Step::First);
+    assert_eq!(step(Step::Open), Hit::Redraw);
+    step(Step::Last);
+    assert_eq!(step(Step::Act), second);
+    step(Step::Down);
+    assert_eq!(step(Step::Act), second, "the last row is the last");
+    step(Step::PageUp);
+    assert_eq!(step(Step::Act), Hit::Activate(outline.items[0].id));
+
+    panel.toggle();
+    panel.toggle();
+    assert!(!panel.has_the_keyboard(), "a panel put away gives it back");
+}
+
+/// The row the keyboard goes to is brought into sight: after a walk of a long list down to its end, a
+/// click in the panel lands on its last rows.
+#[test]
+fn the_row_the_keyboard_is_on_is_in_sight() {
+    let long = Outline {
+        items: (0..60)
+            .map(|at| item(&format!("Chapter {at}"), at + 1, Vec::new()))
+            .collect(),
+        stated_count: None,
+        language: None,
+    };
+    let content = only(&long);
+    let mut panel = Sidebar::default();
+    panel.toggle();
+    for _ in 0..60 {
+        panel.step(Step::Down, content, HEIGHT, 1.0);
+    }
+    let foot = (80.0, 295.0);
+    assert_eq!(
+        panel.click(foot, content, 1.0),
+        Some(Hit::Activate(long.items[59].id))
+    );
+    panel.step(Step::PageUp, content, HEIGHT, 1.0);
+    panel.step(Step::Down, content, HEIGHT, 1.0);
+    let Hit::Activate(up) = panel.step(Step::Act, content, HEIGHT, 1.0) else {
+        panic!("an outline item activates");
+    };
+    let at = long.items.iter().position(|item| item.id == up);
+    assert!(
+        at.is_some_and(|at| (44..52).contains(&at)),
+        "a page of this list is a dozen rows, and it moved to {at:?}"
     );
 }

@@ -75,6 +75,7 @@ const fn spares_the_read(command: &Command) -> bool {
         | Command::Zoom { .. }
         | Command::Resize { .. }
         | Command::Layout(_)
+        | Command::RotateView(_)
         | Command::Focus(_)
         // What a person does with the page they look at.
         | Command::Pointer { .. }
@@ -168,7 +169,7 @@ impl Moves {
     pub(super) fn by(command: &Command, open: Option<&Open>) -> Self {
         match command {
             Command::Scroll { .. } => Self::Scroll,
-            Command::Zoom { .. } | Command::Layout(_) => Self::Lays,
+            Command::Zoom { .. } | Command::Layout(_) | Command::RotateView(_) => Self::Lays,
             _ => Self::From(open.map(|open| open.page_index)),
         }
     }

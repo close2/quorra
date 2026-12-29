@@ -872,6 +872,10 @@ protected:
     /// Takes Tab from the page before Qt's own focus chain can, for §12.5.1's walk (ADR 1357),
     /// and tells the core of the pointer over a placed control (ADR 1752).
     bool eventFilter(QObject* watched, QEvent* event) override;
+    /// The panel's lists, which are what the keyboard can be in there.
+    std::vector<QWidget*> panelLists() const;
+    /// Enter pressed in one of them, and whether it was.
+    bool enterInAList(QObject* watched, QKeyEvent* event);
     /// The window moved, so every node's screen coordinates moved with it.
     void moveEvent(QMoveEvent* event) override;
     /// The window's frame changed size, which moves the contents' origin inside it.

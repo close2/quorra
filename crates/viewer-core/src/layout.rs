@@ -363,6 +363,40 @@ pub(crate) fn left_in_row(open: &Open, page: usize, magnification: f32, scale: f
     left
 }
 
+/// Scrolls so that `at`, a point of `page` in the display list's space, is in the middle of the
+/// viewport, as far as [`settle_scroll`] then lets it.
+///
+/// `page` is on the screen but need not be the current one: under a continuous arrangement the rows
+/// from the current one down to it are measured and the scroll carries their height, so that the page
+/// becomes current by the scroll that reaches it and its page events are raised as any scroll's are.
+pub(crate) fn bring_to_middle(
+    open: &mut Open,
+    page: usize,
+    at: (f32, f32),
+    viewport: (u32, u32),
+    scale: f32,
+) {
+    let (Some(magnification), Some(size)) =
+        (open.magnification(viewport, scale), open.page_size(page))
+    else {
+        return;
+    };
+    let gap = gap_at(scale);
+    let height = |row| measure(open, row, magnification, gap).height + gap;
+    let (from, to) = (
+        row_of(open.layout, open.page_index),
+        row_of(open.layout, page),
+    );
+    let above: f32 = (from..to).map(height).sum::<f32>() - (to..from).map(height).sum::<f32>();
+    let left = left_in_row(open, page, magnification, scale);
+    open.scroll = (
+        left + at.0 * magnification - px(viewport.0) / 2.0,
+        // The display list's y counts up from the bottom of the page and the scroll down from its
+        // top.
+        above + (size.height - at.1) * magnification - px(viewport.1) / 2.0,
+    );
+}
+
 /// Which page the view stands at when `page`, which it does not show yet, comes onto the screen: the
 /// page that decides how large `page` is drawn then.
 ///

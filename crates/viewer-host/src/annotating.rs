@@ -540,7 +540,7 @@ pub const TYPED_FOR_ANOTHER: &str =
     "the text was not set: it was typed for a document that is no longer in front";
 
 /// What the window says where a rectangle made no annotation to type into.
-pub const NO_FREE_TEXT: &str = "no free text annotation was made there: a rectangle with no area \
+pub const NO_FREE_TEXT: &str = "no text box was made there: a rectangle with no area \
                                 or with its corners on two pages makes none, and a restriction \
                                 the document asserts may be holding it (ISO 32000-2 §12.5.6.6)";
 

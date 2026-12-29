@@ -11,6 +11,7 @@
 //! crate's whole test for what belongs in it (ADR 0246).
 
 use pdf_model::viewer_preferences::PageLayout;
+use viewer_core::{Command, RotateView};
 
 /// The next of Table 29's six arrangements, in the order the table itself states them.
 ///
@@ -62,6 +63,38 @@ pub fn layout_note(layout: PageLayout) -> String {
     format!("Page Layout: {}", layout_name(layout))
 }
 
+/// Says once in a window that turning the view leaves the file as it is (ADRs 10753, 11248).
+///
+/// It names no command that would turn the page in the file, because no window has one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TurnNote {
+    said: bool,
+}
+
+impl TurnNote {
+    /// The sentence this window owes the person for `command`: at the first turn to a side and never
+    /// again. Bringing the view back as the file has it owes none.
+    pub fn owed(&mut self, command: &Command) -> Option<&'static str> {
+        let turns = matches!(
+            command,
+            Command::RotateView(RotateView::Left | RotateView::Right)
+        );
+        let owed = turns && !self.said;
+        self.said |= turns;
+        owed.then_some(ONLY_THE_VIEW)
+    }
+
+    /// Says what is [`owed`](Self::owed), for a window whose words go where its notes go.
+    pub fn say(&mut self, command: &Command) {
+        if let Some(note) = self.owed(command) {
+            crate::tell!("{note}");
+        }
+    }
+}
+
+/// What [`TurnNote`] says.
+const ONLY_THE_VIEW: &str = "Only the view is turned, and the file stays as it is.";
+
 #[cfg(test)]
 mod tests {
     use pdf_model::viewer_preferences::PageLayout;
@@ -91,5 +124,19 @@ mod tests {
             ],
             "Table 29's own order"
         );
+    }
+
+    /// A window says once that a turn is the view's alone, and says nothing for bringing it back.
+    #[test]
+    fn a_turned_view_is_explained_once() {
+        use viewer_core::{Command, RotateView};
+
+        let mut note = super::TurnNote::default();
+        assert_eq!(
+            note.owed(&Command::RotateView(RotateView::AsInTheFile)),
+            None
+        );
+        assert!(note.owed(&Command::RotateView(RotateView::Right)).is_some());
+        assert_eq!(note.owed(&Command::RotateView(RotateView::Left)), None);
     }
 }

@@ -102,7 +102,7 @@ fn the_first_tab_is_for_reading() {
                 "Zoom Out, Zoom In, Actual Size",
                 "Fit Fields"
             ),
-            ("Layout", "Page Layout ▸", "Present", ""),
+            ("Layout", "Page Layout ▸", "Rotate View ▸, Present", ""),
             ("Look", "", "", "Print Preview Aids ▸, Stop Drawing"),
             ("Find", "Find…", "Find Next, Find Previous", ""),
             (

@@ -56,6 +56,7 @@ mod archive;
 mod commands;
 mod context_menu;
 mod listing;
+mod panel_keys;
 mod print;
 mod rich;
 mod spoken;
@@ -1125,6 +1126,7 @@ impl Row {
 /// **`viewer_host::Tab`'s, and this crate has none of its own.** The list of panels is one value
 /// all three hosts read, exactly as `viewer_host::keys` is one key table (ADR 0526), so the hosts
 /// cannot draw different panels (ADR 0564).
+pub use panel_keys::Step;
 pub use viewer_host::Tab;
 
 /// One [`viewer_host::PanelRow`] as this panel draws one.
@@ -1267,6 +1269,12 @@ pub struct Sidebar {
     scroll: [f32; 6],
     /// Which row the pointer is over, for the hover highlight.
     hovered: Option<usize>,
+    /// Which row the keyboard is on, once a click or a key has put it on one.
+    cursor: Option<usize>,
+    /// Whether the keys go to the list rather than to the page.
+    keyboard: bool,
+    /// Whether the outline is still being read.
+    reading_the_outline: bool,
     /// Table 158's `/Direction` `N`: the window's logical width, where the panel has the window.
     ///
     /// §12.3.5.1, Table 158:
@@ -1299,6 +1307,8 @@ impl Sidebar {
     /// document just opened has them.
     pub fn take_places(&mut self) -> Places {
         self.hovered = None;
+        self.cursor = None;
+        self.keyboard = false;
         Places {
             toggled: std::mem::take(&mut self.toggled),
             scroll: std::mem::take(&mut self.scroll),
@@ -1309,6 +1319,8 @@ impl Sidebar {
     pub fn put_places(&mut self, places: Places) {
         let Places { toggled, scroll } = places;
         self.hovered = None;
+        self.cursor = None;
+        self.keyboard = false;
         self.toggled = toggled;
         self.scroll = scroll;
     }
@@ -1496,12 +1508,17 @@ impl Sidebar {
     /// Shows or hides the sidebar.
     pub fn toggle(&mut self) {
         self.shown = !self.shown;
+        self.keyboard = false;
     }
 
     /// Opens the sidebar on a tab, which is what Table 29's `/PageMode` asks for.
     pub fn show(&mut self, tab: Tab) {
         self.shown = true;
-        self.tab = tab;
+        if self.tab != tab {
+            self.tab = tab;
+            self.hovered = None;
+            self.cursor = None;
+        }
     }
 
     /// Scrolls the current list by a number of **logical** pixels, clamped to its own ends.
@@ -1563,17 +1580,15 @@ impl Sidebar {
         if !self.shown || at.0 >= self.wide(scale) {
             return None;
         }
+        self.keyboard = true;
         if at.1 < TABS * scale {
-            let chosen = tab_at(at.0, self.wide(scale));
-            if chosen != self.tab {
-                self.tab = chosen;
-                self.hovered = None;
-            }
+            self.show(tab_at(at.0, self.wide(scale)));
             return Some(Hit::Redraw);
         }
-        let Some((_, row)) = self.row_at(at, content, scale) else {
+        let Some((index, row)) = self.row_at(at, content, scale) else {
             return Some(Hit::Nothing);
         };
+        self.cursor = Some(index);
         // §12.3.6's `FreeForm` has no left edge to click: its items are thumbnails at places of
         // their own, and the clause says what one does — "[w]hen a thumbnail is selected, an
         // interactive PDF processor should display the attachment" (ADR 1251).
@@ -1586,9 +1601,7 @@ impl Sidebar {
             if at.0 < indent {
                 return Some(match row.marker {
                     Marker::Disclosure { id, .. } => {
-                        if !self.toggled.insert(id) {
-                            self.toggled.remove(&id);
-                        }
+                        self.disclose(id);
                         Hit::Redraw
                     }
                     // §8.11.4.3 on `/Locked`: "[t]he state of a locked group cannot be changed
@@ -1606,12 +1619,14 @@ impl Sidebar {
                 });
             }
         }
-        Some(match row.act {
-            Act::Activate(object) => Hit::Activate(object),
-            Act::Extract(name) => Hit::Extract(name),
-            Act::GoTo(page) => Hit::GoTo(page),
-            Act::None => Hit::Nothing,
-        })
+        Some(row.act.into())
+    }
+
+    /// Opens an outline item that is closed, and closes one that is open.
+    fn disclose(&mut self, id: usize) {
+        if !self.toggled.insert(id) {
+            self.toggled.remove(&id);
+        }
     }
 
     /// The row under a point, and which of the visible rows it is.
@@ -1684,13 +1699,17 @@ impl Sidebar {
                 let mut next = 0;
                 self.flatten(&content.outline.items, 0, &mut next, &mut out);
                 if out.is_empty() {
-                    out.push(nothing("This document states no outline."));
+                    out.push(nothing(if self.reading_the_outline {
+                        viewer_host::panel::READING_THE_OUTLINE
+                    } else {
+                        self.tab.nothing().unwrap_or_default()
+                    }));
                 }
             }
             Tab::Layers => {
                 layer_rows(content.layers, 0, &mut out);
                 if out.is_empty() {
-                    out.push(nothing("This document states no optional content."));
+                    out.push(nothing(self.tab.nothing().unwrap_or_default()));
                 }
             }
             Tab::Files => {
@@ -1738,7 +1757,7 @@ impl Sidebar {
                     out.push(row);
                 }
                 if out.is_empty() {
-                    out.push(nothing("This document embeds no files."));
+                    out.push(nothing(self.tab.nothing().unwrap_or_default()));
                 }
             }
             Tab::Pages => {
@@ -1768,7 +1787,7 @@ impl Sidebar {
                     row
                 });
                 if out.is_empty() {
-                    out.push(nothing("This document has no pages."));
+                    out.push(nothing(self.tab.nothing().unwrap_or_default()));
                 }
             }
             // §12.4.3's threads and §14.3.3's information are `viewer_host::panel`'s rows, so
@@ -1874,7 +1893,7 @@ impl Sidebar {
         // the tabs and the row loop below is skipped entirely (ADR 1251).
         if self.scattering(content) {
             self.draw_scatter(&mut list, chrome, content, tall, size, scale);
-            self.draw_tabs(&mut list, chrome, width, size, scale);
+            self.draw_tabs(&mut list, chrome, content, size, scale);
             rectangle(&mut list, (0.0, strip - scale, width, scale), EDGE);
             rectangle(&mut list, (width - scale, 0.0, scale, tall), EDGE);
             return list;
@@ -1895,6 +1914,9 @@ impl Sidebar {
             }
             if self.hovered == Some(index) {
                 rectangle(&mut list, (0.0, top, width - scale, tall_row), HOVER);
+            }
+            if self.has_the_keyboard() && self.cursor == Some(index) {
+                frame(&mut list, (0.0, top, width - scale, tall_row), scale);
             }
             // §12.3.4's miniature, above its own label and inside the row's box. Scaled to fit
             // the width the panel has, never magnified: the entry is "a small image … of the
@@ -1959,7 +1981,7 @@ impl Sidebar {
         // The tab strip is drawn *last*, over its own background: a scrolled row's top half would
         // otherwise appear above the separator, which is what the first run of this panel did.
         // A clip would do the same job and would cut the letters in half rather than hide them.
-        self.draw_tabs(&mut list, chrome, width, size, scale);
+        self.draw_tabs(&mut list, chrome, content, size, scale);
         rectangle(&mut list, (0.0, strip - scale, width, scale), EDGE);
         rectangle(&mut list, (width - scale, 0.0, scale, tall), EDGE);
         list
@@ -1990,6 +2012,9 @@ impl Sidebar {
         for (index, (row, x, y)) in placed.iter().enumerate() {
             if self.hovered == Some(index) {
                 rectangle(list, (*x, *y, thumb, thumb), HOVER);
+            }
+            if self.has_the_keyboard() && self.cursor == Some(index) {
+                frame(list, (*x, *y, thumb, thumb), scale);
             }
             match row.image.as_ref() {
                 Some(image) => draw_thumbnail(list, image, (*x, *y, thumb, thumb), scale),
@@ -2031,16 +2056,18 @@ impl Sidebar {
         }
     }
 
-    /// The strip of tab labels across the top, with the current one lit.
+    /// The strip of tab labels across the top, with the current one lit and those of the empty lists
+    /// dimmed.
     fn draw_tabs(
         &self,
         list: &mut DisplayList,
         chrome: &Chrome,
-        width: f32,
+        content: Content<'_>,
         size: f32,
         scale: f32,
     ) {
         let strip = TABS * scale;
+        let width = self.wide(scale);
         rectangle(list, (0.0, 0.0, width, strip - scale), BACKGROUND);
         #[expect(
             clippy::cast_precision_loss,
@@ -2064,9 +2091,28 @@ impl Sidebar {
                     bold: tab == self.tab,
                     italic: false,
                 },
-                Color::BLACK,
+                if self.why_empty(tab, content).is_some() {
+                    DIMMED
+                } else {
+                    Color::BLACK
+                },
             );
         }
+    }
+}
+
+/// The frame round the row the keyboard is on, inside `(left, top, width, height)`: a line rather than a
+/// fill, so that it is told from the pointer's highlight and reads over it.
+fn frame(list: &mut DisplayList, within: (f32, f32, f32, f32), scale: f32) {
+    let (left, top, width, height) = within;
+    let line = 1.5 * scale;
+    for side in [
+        (left, top, width, line),
+        (left, top + height - line, width, line),
+        (left, top, line, height),
+        (left + width - line, top, line, height),
+    ] {
+        rectangle(list, side, DIMMED);
     }
 }
 

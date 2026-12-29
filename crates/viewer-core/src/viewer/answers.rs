@@ -136,7 +136,7 @@ impl Viewer {
             // answer for a page on the screen is the list drawn there, which may predate the grant.
             Query::PrintSize(index) => open
                 .printing
-                .and_then(|_| open.page(index))
+                .and_then(|_| open.page_to_print(index))
                 .map_or(Answer::None, |page| {
                     Answer::PrintSize(pdf_model::content::displayed_size(&page))
                 }),
@@ -314,7 +314,7 @@ impl Viewer {
 }
 
 fn print_page(open: &Open, index: usize, sheet: crate::Sheet) -> Option<crate::PrintPage> {
-    let read = crate::open::interpret(open, index)?;
+    let read = crate::open::interpret_to_print(open, index)?;
     let after_drawing = read.interpretation.after_drawing();
     // ADR 4340's first check, on every page every job asks for, before anything is spooled:
     // each field's value against what its widget's appearance put on this page. Its losses are

@@ -408,7 +408,11 @@ impl Turning {
 const fn moves_the_view(command: &Command) -> bool {
     matches!(
         command,
-        Command::Scroll { .. } | Command::Zoom { .. } | Command::Layout(_) | Command::View(_)
+        Command::Scroll { .. }
+            | Command::Zoom { .. }
+            | Command::Layout(_)
+            | Command::RotateView(_)
+            | Command::View(_)
     )
 }
 

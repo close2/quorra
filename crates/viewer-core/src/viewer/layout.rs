@@ -78,6 +78,44 @@ impl Viewer {
         events.push(damage(viewport));
     }
 
+    /// [`Command::RotateView`]: the focused document's view turned, with what stood in the middle of
+    /// the window left there (ADR 11248).
+    ///
+    /// The middle rather than the corner, because a corner of the window is another corner of the page
+    /// after a quarter turn, while its middle is the middle of what the reader was looking at.
+    pub(super) fn rotate_view(&mut self, asked: crate::RotateView, events: &mut Vec<Event>) {
+        let (viewport, scale) = (self.viewport, self.scale);
+        let middle = (px(viewport.0) / 2.0, px(viewport.1) / 2.0);
+        let looked_at = self
+            .focused()
+            .and_then(|open| self.user_space(open, middle));
+        let reading = self.focused.is_some_and(|id| {
+            self.focused()
+                .is_some_and(|open| self.out.as_ref().is_some_and(|out| out.is_of(id, open)))
+        });
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
+        let turned = open.turned.then(asked);
+        if !open.turn_the_view(turned) {
+            return;
+        }
+        if reading {
+            // Handed out next rather than read here, as a page a zoom took the reading of is
+            // (`Self::settle`, ADR 10155).
+            for on_screen in &mut open.on_screen {
+                on_screen.revision = 0;
+            }
+        }
+        if let Some((page, point)) = looked_at
+            && let Some(object) = open.placed_page(page)
+        {
+            let at = pdf_model::content::page_space_at(object, point.0, point.1);
+            crate::layout::bring_to_middle(open, page, at, viewport, scale);
+        }
+        events.push(damage(viewport));
+    }
+
     /// Puts the reader back at a view this crate answered with.
     ///
     /// **Three assignments in one command, and the order is the whole of the implementation.**
@@ -105,6 +143,9 @@ impl Viewer {
         }
         if let (Some(layout), Some(open)) = (view.layout, self.focused_mut()) {
             open.layout = layout;
+        }
+        if let (Some(turned), Some(open)) = (view.turned, self.focused_mut()) {
+            open.turn_the_view(turned);
         }
         self.go_to(PageTarget::Index(view.page), Turn::Requested, events);
         self.set_zoom(view.zoom, None, events);
@@ -211,7 +252,7 @@ impl Viewer {
             scale,
         );
         if magnified.supersedes_ink() {
-            open.stale_by_zoom();
+            open.stale_by_the_view();
         } else if magnified.needs_interpreting() {
             open.reinterpret();
         }

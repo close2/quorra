@@ -20,6 +20,7 @@ fn a_view_crosses_and_comes_back_unchanged() {
         let view = viewer_core::Viewing {
             page: 41,
             layout: Some(pdf_model::viewer_preferences::PageLayout::OneColumn),
+            turned: Some(viewer_core::ViewTurn::Half),
             zoom,
             scroll: (-1.5, 1.0 / 7.0),
         };

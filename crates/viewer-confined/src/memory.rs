@@ -20,7 +20,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pdf_model::viewer_preferences::PageLayout;
-use viewer_core::{Command, PageTarget, Viewing, Zoom};
+use viewer_core::{Command, PageTarget, RotateView, Viewing, Zoom};
 
 use crate::notice::Reads;
 
@@ -38,6 +38,7 @@ enum Gesture {
     Zoom { zoom: Zoom, at: Option<(f32, f32)> },
     GoTo(PageTarget),
     Layout(PageLayout),
+    RotateView(RotateView),
     View(Viewing),
 }
 
@@ -52,6 +53,7 @@ impl Gesture {
             }),
             Command::GoTo(target) => Some(Self::GoTo(*target)),
             Command::Layout(layout) => Some(Self::Layout(*layout)),
+            Command::RotateView(asked) => Some(Self::RotateView(*asked)),
             Command::View(view) => Some(Self::View(*view)),
             _ => None,
         }
@@ -64,6 +66,7 @@ impl Gesture {
             Self::Zoom { zoom, at } => Command::Zoom { zoom, at },
             Self::GoTo(target) => Command::GoTo(target),
             Self::Layout(layout) => Command::Layout(layout),
+            Self::RotateView(asked) => Command::RotateView(asked),
             Self::View(view) => Command::View(view),
         }
     }

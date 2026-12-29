@@ -207,7 +207,8 @@ There are two shapes of window, and the difference is who draws the field.
   the print panel (ADR 8998) — then, where no card was up, to the menu of a right click while it is open or
   where the key opens it (`crates/viewer-ui/src/bin/quorra/context_menu.rs`, ADR 11212), then to *Find a Command*'s list while it is up or where
   the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the field being typed
-  into, and, past the window's own surfaces, to
+  into, and, past the window's own surfaces — the side panel's
+  list among them, while the keyboard is in it (ADR 11250) — to
   `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
   check box or radio set moved, a choice walked or its list opened (ADR 10053) — and then the key table
   for all four hosts (ADR 2092), in which a few keys are each system's own and Alt has rows of its own

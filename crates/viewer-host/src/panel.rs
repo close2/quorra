@@ -120,6 +120,15 @@ pub enum RowAction {
     Inert,
 }
 
+impl RowAction {
+    /// Whether acting on the row shows another place of the document. Enter then gives the keyboard to
+    /// the page, where a click leaves it in the list (ADR 10758 point 5).
+    #[must_use]
+    pub const fn goes_there(&self) -> bool {
+        matches!(self, Self::Activate(_))
+    }
+}
+
 /// One row of a platform tree, whatever the answer it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelRow {
@@ -473,7 +482,7 @@ pub fn rows(tab: Tab, answering: &dyn Answering) -> Option<Vec<PanelRow>> {
     Some(match tab {
         Tab::Contents => match answering.query(Query::Outline) {
             Answer::Outline(outline) if !outline.items.is_empty() => outline_rows(&outline),
-            _ => vec![PanelRow::saying(NO_OUTLINE)],
+            _ => vec![PanelRow::saying(NO_CONTENTS)],
         },
         Tab::Layers => match answering.query(Query::Layers) {
             Answer::Layers(layers) if !layers.is_empty() => layer_rows(&layers),
@@ -495,10 +504,34 @@ pub fn rows(tab: Tab, answering: &dyn Answering) -> Option<Vec<PanelRow>> {
 }
 
 /// What the contents panel says where the document states no §12.3.3 outline.
-pub const NO_OUTLINE: &str = "This document states no outline.";
+const NO_CONTENTS: &str = "No contents in this document.";
 
 /// What the layers panel says where the document states no §8.11 optional content.
-pub const NO_LAYERS: &str = "This document states no optional content.";
+const NO_LAYERS: &str = "No layers in this document.";
+
+/// What the files panel says where neither the document nor the page in sight names a file: the
+/// files a page carries are listed while it is shown.
+const NO_FILES: &str = "No files in this document or on this page.";
+
+/// What the panel of §12.4.3's threads says where there are none.
+const NO_ARTICLES: &str = "No articles in this document.";
+
+/// What the panel of pages says where there are none.
+const NO_PAGES: &str = "No pages in this document.";
+
+/// What the contents panel says while the launch document's outline is read beside page one
+/// (ADR 1553): a sentence about the window, since the document's answer is not in yet.
+pub const READING_THE_OUTLINE: &str = "Reading the outline.";
+
+/// Why the list of `tab` is empty, where these are its rows and it is: what its tab is dimmed for and
+/// says to whoever rests on it (ADR 10758 point 2, ADR 11250).
+///
+/// Asked of rows a window has built, and never a reason to build them.
+#[must_use]
+pub fn why_empty(tab: Tab, rows: &[PanelRow]) -> Option<&'static str> {
+    let why = tab.nothing()?;
+    matches!(rows, [only] if only.note && only.label == why).then_some(why)
+}
 
 /// §12.3.3's outline, as rows, each in the language §14.9.2.1 gives outline entries.
 #[must_use]
@@ -673,7 +706,7 @@ fn listed_rows<A: ListedFile>(
     external: &[ExternalAssociatedFile],
 ) -> Vec<PanelRow> {
     if attachments.is_empty() && external.is_empty() {
-        return vec![PanelRow::saying("This document embeds no files.")];
+        return vec![PanelRow::saying(NO_FILES)];
     }
     let mut rows = attachment_rows(attachments);
     rows.extend(where_the_list_ends(attachments.len()));
@@ -1770,7 +1803,7 @@ impl ListedFile for Attachment {
 #[must_use]
 pub fn article_rows(threads: &[Thread]) -> Vec<PanelRow> {
     if threads.is_empty() {
-        return vec![PanelRow::saying("This document states no article threads.")];
+        return vec![PanelRow::saying(NO_ARTICLES)];
     }
     threads
         .iter()
@@ -2333,6 +2366,20 @@ impl Tab {
         }
     }
 
+    /// What the list says where there is nothing for it. The document's details are never nothing: a
+    /// document that states none is told so row by row.
+    #[must_use]
+    pub const fn nothing(self) -> Option<&'static str> {
+        match self {
+            Self::Contents => Some(NO_CONTENTS),
+            Self::Pages => Some(NO_PAGES),
+            Self::Layers => Some(NO_LAYERS),
+            Self::Files => Some(NO_FILES),
+            Self::Articles => Some(NO_ARTICLES),
+            Self::Document => None,
+        }
+    }
+
     /// Which of [`Self::ALL`] this is, for a host that indexes its tabs by number.
     #[must_use]
     pub const fn index(self) -> usize {
@@ -2444,6 +2491,24 @@ mod tests {
             super::switch_states(&moved).get(&ObjectId::new(5, 0)),
             Some(&false)
         );
+    }
+
+    /// A list is empty where its one row says there is nothing for it, and not where a row of the
+    /// document says the same words (ADR 11250).
+    #[test]
+    fn a_list_is_empty_where_all_it_says_is_that_there_is_nothing() {
+        let layers = [super::PanelRow::saying(super::NO_LAYERS)];
+        assert_eq!(
+            super::why_empty(Tab::Layers, &layers),
+            Some("No layers in this document.")
+        );
+        assert_eq!(super::why_empty(Tab::Files, &layers), None);
+        let mut named_so = layers;
+        named_so[0].note = false;
+        assert_eq!(super::why_empty(Tab::Layers, &named_so), None);
+        let reading = [super::PanelRow::saying(super::READING_THE_OUTLINE)];
+        assert_eq!(super::why_empty(Tab::Contents, &reading), None);
+        assert_eq!(super::why_empty(Tab::Document, &reading), None);
     }
 
     /// A list of files that ends at the reader's bound ends with a row that says so, in the plain

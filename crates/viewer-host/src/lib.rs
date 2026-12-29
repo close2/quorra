@@ -235,7 +235,7 @@ pub mod wheel;
 mod worker_programs;
 
 pub use annotating::{Annotating, Placed, Pointed};
-pub use arrangement::{layout_name, layout_note, next_layout};
+pub use arrangement::{TurnNote, layout_name, layout_note, next_layout};
 pub use attaching::Files;
 pub use clock::{Clock, face, face_target};
 /// The host-side escape and the update check every host applies to a confined worker's words

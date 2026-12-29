@@ -149,7 +149,7 @@ impl Host {
         self.state.trace.say(
             Topic::Events,
             format_args!(
-                "typing into the free text annotation {} {}",
+                "typing into the text box {} {}",
                 named.number, named.generation
             ),
         );

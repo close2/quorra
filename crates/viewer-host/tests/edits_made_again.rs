@@ -289,6 +289,7 @@ impl Window {
                 zoom: viewer_core::Zoom::Scale(1.0),
                 scroll: (0.0, 0.0),
                 layout: None,
+                turned: None,
             }));
         }
         let at_once = if self.one_by_one { 1 } else { opening.len() };

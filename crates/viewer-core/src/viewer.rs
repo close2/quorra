@@ -1070,6 +1070,7 @@ impl Viewer {
                 }
                 events.push(damage(viewport));
             }
+            Command::RotateView(asked) => self.rotate_view(asked, events),
             // Recorded here and applied in `settle`, where the magnification is: both are facts
             // about the window that have to reach every open document's view state, and a
             // document opened after this command has to get it too.

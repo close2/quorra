@@ -171,6 +171,7 @@ fn what_is_said_of_a_document_opened_again_waits_for_the_question_about_it() {
         zoom: viewer_core::Zoom::Scale(1.0),
         scroll: (0.0, 0.0),
         layout: None,
+        turned: None,
     }));
     assert!(
         ran.lock().is_ok_and(|ran| ran.is_empty()),

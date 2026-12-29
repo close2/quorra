@@ -284,7 +284,7 @@ impl ConfinedWindow {
             self.side.wanted_previews.borrow_mut().clear();
             self.dedicate_to_the_collection();
         }
-        let (row, show) = (self.page_sink(), self.show_page_sink());
+        let (row, show, leave) = (self.page_sink(), self.show_page_sink(), self.leave_sink());
         for (tab, slot) in SHOWN.iter().zip(&self.side.slots) {
             if !asked.contains(tab) {
                 continue;
@@ -292,29 +292,46 @@ impl ConfinedWindow {
             while let Some(child) = slot.first_child() {
                 slot.remove(&child);
             }
+            let dim = |nothing| crate::host::dim_the_empty(&self.side.notebook, slot, nothing);
             if *tab == Tab::Pages {
+                dim(tab.nothing().filter(|_| count == 0));
                 // Appended here rather than on the idle queue, which the in-process window needs
                 // because its rows read its viewer under its borrow: a row bound now is answered
                 // `Busy` and asked again by the list itself.
-                slot.append(&pages::page_list(count, &row, &show));
+                slot.append(&pages::page_list(count, &row, &show, &leave));
                 continue;
             }
             if *tab == Tab::Files {
                 let scattered = self.heard.collection().is_some_and(|collection| {
                     panel::presentation(collection) == panel::Mode::FreeForm
                 });
-                self.side.files = Some((self.heard.file_rows().unwrap_or_default(), scattered));
+                let rows = self.heard.file_rows().unwrap_or_default();
+                dim(panel::why_empty(*tab, &rows));
+                self.side.files = Some((rows, scattered));
                 self.show_the_files();
                 continue;
             }
             let rows = panel::rows(*tab, &self.heard).unwrap_or_default();
+            dim(panel::why_empty(*tab, &rows));
             let switches = crate::tree::Switches::default();
-            slot.append(&crate::tree::tree(&rows, &act, &pictures, &switches));
+            slot.append(&crate::tree::tree(
+                &rows, &act, &pictures, &switches, &leave,
+            ));
         }
         #[cfg(test)]
         {
             self.side.built = Some(Box::new(self.heard.clone()));
         }
+    }
+
+    /// What Enter in a list ends in: the keyboard back on the page (ADR 10758 point 5).
+    fn leave_sink(&self) -> Rc<dyn Fn()> {
+        let area = self.area.downgrade();
+        Rc::new(move || {
+            if let Some(area) = area.upgrade() {
+                area.grab_focus();
+            }
+        })
     }
 
     /// Puts the files panel's rows in its slot: §12.3.6's `FreeForm` on a surface with places on
@@ -333,11 +350,12 @@ impl ConfinedWindow {
             slot.remove(&child);
         }
         let (act, pictures) = (self.row_sink(), self.preview_sink());
+        let leave = self.leave_sink();
         if *scattered {
             slot.append(&crate::tree::scatter(rows, &act, &pictures));
         } else {
             let switches = crate::tree::Switches::default();
-            slot.append(&crate::tree::tree(rows, &act, &pictures, &switches));
+            slot.append(&crate::tree::tree(rows, &act, &pictures, &switches, &leave));
         }
     }
 

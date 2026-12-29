@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use gtk4::prelude::*;
 use viewer_host::panel::Tab;
 
 use super::chrome_tests::a_window_on;
@@ -189,4 +190,32 @@ fn leaving_full_screen_shows_the_panel_the_document_asks_for_then() {
         host.present_or_stop();
         assert_eq!(shown(&host), expected, "{mode}");
     }
+}
+
+/// A list with nothing in it keeps its place, dimmed, and its tip says why; one with something in it is
+/// neither (ADR 11250).
+#[gtk4::test]
+fn an_empty_list_is_dimmed_and_its_tip_says_why() {
+    let document = a_document("dimmed", " /PageMode /UseOutlines");
+    let host = a_window_on(&document);
+    let _ = std::fs::remove_file(&document);
+    super::chrome_tests::turn_until(&host, "listed the outline", |host| {
+        said_of(host, Tab::Contents).is_none()
+    });
+    let host = host.borrow();
+    assert_eq!(said_of(&host, Tab::Pages), None);
+    assert_eq!(said_of(&host, Tab::Document), None);
+    assert_eq!(
+        said_of(&host, Tab::Layers).as_deref(),
+        Some("No layers in this document.")
+    );
+}
+
+/// Why the name of `tab`'s list is dimmed, where it is.
+fn said_of(host: &super::Host, tab: Tab) -> Option<String> {
+    let slot = host.ui.slots.get(tab.index())?;
+    let name = host.ui.tabs.tab_label(slot)?;
+    let tip = name.tooltip_text().map(String::from);
+    assert_eq!(name.has_css_class("dim-label"), tip.is_some());
+    tip
 }

@@ -26,7 +26,7 @@ inside. There is no turning of the view; turning pages exists only in `quorra-tr
 3. **A picture is no signature**: *Sign…* and *Put My Handwriting Here…* (10925).
 4. **One name in every window, menu, tip, key list, message and manual.** It comes from the one table; only a system's own fixed word may differ
    (*Settings…*, *Show in Finder*). A test holds the maps' names to the table once they are built.
-5. **Our inner words go**: *Signed revision* → *Show the Signed Version*; *Hold an annotation* → *Hold a Thing*; *Restriction levels* → *What This
+5. **Our inner words go**: *Signed revision* → *Show the Signed Version*; *Hold an annotation* → *Move or Resize*; *Restriction levels* → *What This
    Document May Do*; *Free text annotation* → *Text Box*; *Pages panel* → *Side Panel*; *Fit the form's fields* → *Fit Fields*.
 6. **"…" stands where something is still asked; "▸" where a menu opens.** Names are verbs with their object, five words at most, each word with a
    capital.

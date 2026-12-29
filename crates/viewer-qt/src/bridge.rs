@@ -83,7 +83,7 @@ pub mod ffi {
         locked: bool,
         /// Whether the row is a sentence *about* the document rather than a thing *in* it.
         ///
-        /// `viewer_host::PanelRow::note` — §14.3.2's heading, or "this document states no article
+        /// `viewer_host::PanelRow::note` — §14.3.2's heading, or "No articles in this
         /// threads". Qt says it by clearing `Qt::ItemIsEnabled`, which is the platform's own way
         /// of saying a row is not a thing to act on; GTK says it with a `dim-label`.
         note: bool,
@@ -1460,6 +1460,10 @@ pub mod ffi {
         fn rows(self: &Host, tree: u8) -> Vec<QtRow>;
         /// What panel `tab` is called, from the one place the six words are written down.
         fn panel_label(self: &Host, tab: u8) -> String;
+        /// Why panel `tab` has nothing in it, or empty where it has something.
+        fn panel_empty(self: &Host, tab: u8) -> String;
+        /// Whether acting on a row of panel `tree` shows another place of the document.
+        fn row_goes_there(self: &Host, tree: u8, index: usize) -> bool;
         /// Which of the panels is §12.3.4's — the one that is a list of pictures rather than rows.
         fn pages_panel(self: &Host) -> u8;
         /// Which of the panels is §12.3.5's, whose presentation the document decides.

@@ -458,7 +458,8 @@ its caller (ADRs 8398, 8430) included.
    `crates/viewer-core/src/select.rs::quads_for`, merged by `joins` into one quadrilateral per run
    of a line: two glyphs join where their left edges stand at the same height — the descent corner
    and the ascent corner each agree — and the second begins no further along than the first ends
-   plus a line's height. The word is two runs, `Dru` with the `k` and the
+   plus a line's height. In a line that does not run across the screen, as when the view is turned
+   (ADR 11248), each glyph keeps a shape of its own. The word is two runs, `Dru` with the `k` and the
    `-` that read back as `c`, and `ker` on the next line. A hidden code inside the range adds no
    shape, and its bytes, together with the whitespace written in front of them, are left out of the
    text by `select.rs::Hidden`. A drag across a section on a layer that is off therefore copies the

@@ -4,6 +4,8 @@
 //! geometry is computed once and used twice**, to draw the lines and to say which one a press landed
 //! on, for [`super::ChoiceList`]'s reason.
 
+use std::borrow::Cow;
+
 use pdf_render::{DisplayList, Size};
 use viewer_accessibility::{Asked, Part};
 use viewer_host::picture::PictureSize;
@@ -43,7 +45,7 @@ pub enum ContextLineDoes {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextLine {
     /// What it says.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// Its key.
     pub key: Option<String>,
     /// What it does.
@@ -189,7 +191,7 @@ impl ContextCard {
             let left = x + 2.0 * PADDING * scale;
             draw_picture(
                 &mut list,
-                line.name,
+                &line.name,
                 (left, top + (ROW * scale - square) / 2.0),
                 scale,
                 false,
@@ -197,7 +199,7 @@ impl ContextCard {
             let baseline = top + ROW * scale / 2.0 + size * 0.35;
             chrome.text(
                 &mut list,
-                line.name,
+                &line.name,
                 (left + square + 2.0 * PADDING * scale, baseline),
                 size,
                 Style::default(),
@@ -229,7 +231,7 @@ impl ContextCard {
                 .map(|(nth, line)| Part::Row {
                     words: match &line.key {
                         Some(key) => format!("{}, {key}", line.name),
-                        None => line.name.to_owned(),
+                        None => line.name.to_string(),
                     },
                     chosen: self.chosen == Some(nth),
                 })
@@ -269,7 +271,7 @@ impl Layout {
                 let key = line.key.as_deref().map_or(0.0, |key| {
                     GAP * scale + chrome.width(key, small, Style::default())
                 });
-                chrome.width(line.name, size, Style::default()) + key
+                chrome.width(&line.name, size, Style::default()) + key
             })
             .fold(0.0, f32::max);
         let wide = (widest + (6.0 * PADDING + PictureSize::Menu.extent()) * scale)
@@ -323,8 +325,8 @@ mod tests {
 
     /// A menu of three lines in two groups.
     fn menu(at: (f32, f32), by_key: bool) -> ContextCard {
-        let line = |name, does| ContextLine {
-            name,
+        let line = |name: &'static str, does| ContextLine {
+            name: name.into(),
             key: Some("Ctrl+X".to_owned()),
             does: ContextLineDoes::Command(does),
         };

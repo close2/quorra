@@ -22,6 +22,7 @@
 //! navigates, because §12.4.2's label is what identifies a page to a reader whatever the producer
 //! chose to draw.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -85,15 +86,42 @@ pub(crate) fn wait_before(retry: u32) -> Option<Duration> {
     )
 }
 
+/// Calls `entered` with the list and the row's place where a row is activated by Enter.
+///
+/// GTK says a row was activated and not by what: a double click says the same, whose first half has
+/// acted already. The key is therefore marked on its way down and forgotten as it comes up.
+pub(crate) fn by_enter(list: &gtk4::ListView, entered: impl Fn(&gtk4::ListView, u32) + 'static) {
+    use gtk4::gdk::Key;
+
+    let down = Rc::new(Cell::new(false));
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let marked = Rc::clone(&down);
+    keys.connect_key_pressed(move |_, key, _, _| {
+        marked.set(matches!(key, Key::Return | Key::KP_Enter | Key::ISO_Enter));
+        glib::Propagation::Proceed
+    });
+    let marked = Rc::clone(&down);
+    keys.connect_key_released(move |_, _, _, _| marked.set(false));
+    list.add_controller(keys);
+    list.connect_activate(move |list, position| {
+        if down.replace(false) {
+            entered(list, position);
+        }
+    });
+}
+
 /// A scrollable list of `count` pages.
 ///
 /// `row` is asked for a page's label and miniature the first time GTK binds that row, and `show` is
-/// called with the page index when a person activates one. Both are the host, reached weakly, so
+/// called with the page index when a person activates one, and `leave` after it where that was by Enter.
+/// All are the host, reached weakly, so
 /// neither keeps the window alive.
 pub(crate) fn page_list(
     count: usize,
     row: &Rc<dyn Fn(usize) -> Answer>,
     show: &Rc<dyn Fn(usize)>,
+    leave: &Rc<dyn Fn()>,
 ) -> gtk4::Widget {
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     for index in 0..count {
@@ -118,6 +146,8 @@ pub(crate) fn page_list(
     list.connect_activate(move |_, position| {
         show(position as usize);
     });
+    let leave = Rc::clone(leave);
+    by_enter(&list, move |_, _| leave());
 
     let scroller = gtk4::ScrolledWindow::new();
     scroller.set_child(Some(&list));
@@ -198,6 +228,8 @@ fn index_of(item: &gtk4::ListItem) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use gtk4::glib::translate::IntoGlib as _;
+
     use super::*;
 
     /// The first retry is the idle queue's, the next waits a frame, and each after doubles to the
@@ -224,5 +256,48 @@ mod tests {
             wakeups += 1;
         }
         assert!(wakeups <= 3600 + 8, "{wakeups} wakeups in an hour");
+    }
+
+    /// A row activated while Enter is down is Enter's; one activated by a double click, or after the key
+    /// came up, is not (ADR 10758 point 5).
+    #[gtk4::test]
+    fn enter_is_told_from_a_double_click() {
+        let rows = gtk4::StringList::new(&["one", "two"]);
+        let list = gtk4::ListView::new(
+            Some(gtk4::SingleSelection::new(Some(rows))),
+            None::<gtk4::SignalListItemFactory>,
+        );
+        let entered = Rc::new(Cell::new(0_u32));
+        let count = Rc::clone(&entered);
+        by_enter(&list, move |_, at| {
+            count.set(count.get().saturating_add(at).saturating_add(1));
+        });
+        let keys = list
+            .observe_controllers()
+            .iter::<glib::Object>()
+            .filter_map(Result::ok)
+            .filter_map(|controller| controller.downcast::<gtk4::EventControllerKey>().ok())
+            .find(|keys| keys.propagation_phase() == gtk4::PropagationPhase::Capture)
+            .expect("the list listens for its keys");
+        let none = gdk::ModifierType::empty();
+        let press = |key: gdk::Key| {
+            let _: bool = keys.emit_by_name("key-pressed", &[&key.into_glib(), &0_u32, &none]);
+        };
+        let activate = || list.emit_by_name::<()>("activate", &[&1_u32]);
+
+        activate();
+        assert_eq!(entered.get(), 0, "a double click");
+        press(gdk::Key::Return);
+        activate();
+        assert_eq!(entered.get(), 2, "Enter, on the second row");
+        activate();
+        assert_eq!(entered.get(), 2, "one press is one");
+        press(gdk::Key::Return);
+        keys.emit_by_name::<()>(
+            "key-released",
+            &[&gdk::Key::Return.into_glib(), &0_u32, &none],
+        );
+        activate();
+        assert_eq!(entered.get(), 2, "the key is up again");
     }
 }

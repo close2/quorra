@@ -845,15 +845,18 @@ pub fn may_turn(command: &Command) -> bool {
 }
 
 /// Whether a command moves the view over the arrangement without naming a page: a scroll, a
-/// zoom or a resize, which can uncover a page that is not read yet beside the one the view stands
-/// at. Its read is handed out where [`Viewer::read_out`] has one — the uncovered page is read off
+/// zoom, a resize or a turn of the view, which can uncover a page that is not read yet beside the one
+/// the view stands at, and the last of which has every page on the screen read again (ADR 11248). Its read is handed out where [`Viewer::read_out`] has one — the uncovered page is read off
 /// the window's thread as a turned-to page is — and the command is otherwise ended at once with
 /// [`Viewer::read_the_rest`], whether or not it [`turned`] the page (ADR 8365).
 #[must_use]
 pub fn uncovers(command: &Command) -> bool {
     matches!(
         command,
-        Command::Scroll { .. } | Command::Zoom { .. } | Command::Resize { .. }
+        Command::Scroll { .. }
+            | Command::Zoom { .. }
+            | Command::Resize { .. }
+            | Command::RotateView(_)
     )
 }
 

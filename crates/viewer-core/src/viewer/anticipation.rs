@@ -364,7 +364,7 @@ impl Viewer {
                 foreseen,
                 more,
                 ink: open.ink,
-                layers: open.layers_by_zoom,
+                layers: open.view_superseded,
                 stop: stop.clone(),
             }
         };
@@ -478,9 +478,9 @@ impl Viewer {
         let magnified = out
             .as_ref()
             .is_some_and(|read_under| read_under.magnification != open.view.magnification());
-        let layers_moved = out
+        let superseded = out
             .as_ref()
-            .is_some_and(|read_under| read_under.layers != open.layers_by_zoom);
+            .is_some_and(|read_under| read_under.layers != open.view_superseded);
         // The page drawn beside the read first, so that the list named to `parts` is its own.
         let reads = read
             .map(|done| (page, done, true))
@@ -530,7 +530,7 @@ impl Viewer {
                     && open.view.any_no_zoom(&open.document, &done.object),
                 coarse: done.coarse,
             });
-            if layers_moved || behind.is_some_and(|behind| moved_marks && behind.fixed) {
+            if superseded || behind.is_some_and(|behind| moved_marks && behind.fixed) {
                 open.on_screen[index].is_read_again();
                 continue;
             }
@@ -814,7 +814,7 @@ pub(super) struct ReadUnder {
     pub(super) ink: u64,
     /// The magnification its view stated.
     pub(super) magnification: Option<f32>,
-    /// [`Open::layers_by_zoom`] when it was handed out.
+    /// [`Open::view_superseded`] when it was handed out.
     layers: u64,
 }
 
@@ -826,7 +826,7 @@ impl ReadUnder {
             serial,
             ink: open.ink,
             magnification: view.magnification(),
-            layers: open.layers_by_zoom,
+            layers: open.view_superseded,
         }
     }
 }
@@ -852,7 +852,7 @@ pub struct ReadOut {
     more: Vec<(usize, pdf_model::Page)>,
     /// [`Open::ink`] when it was handed out.
     ink: u64,
-    /// [`Open::layers_by_zoom`] when it was handed out.
+    /// [`Open::view_superseded`] when it was handed out.
     layers: u64,
     /// What stops it ([`Viewer::let_go_of_the_read`]).
     stop: Speculation,

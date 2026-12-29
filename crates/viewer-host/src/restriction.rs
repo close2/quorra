@@ -164,8 +164,8 @@ pub const INHERIT: &str = "use the window's level";
 /// this program is the reader's." What is kept is not kept in silence, which is trap 5: it is
 /// answered with this sentence (ADR 1145; `doc/questions/A2234`, ADR 6189).
 pub const NOT_THE_DOCUMENTS_TO_HIDE: &str = "this document asks to hide the menu bar (§12.2's /HideMenubar): the command menus are \
-     hidden and every command is still on its key; the menu of this reader's own restriction \
-     levels stays, which a document does not get to take away (CLAUDE.md: it shall always be \
+     hidden and every command is still on its key; the menu What This Document \
+     May Do stays, which a document does not get to take away (CLAUDE.md: it shall always be \
      possible to turn them off). /HideToolbar and /HideWindowUI are obeyed";
 
 /// Said where a level of the document's own is picked after another file took the front: the menu showed
@@ -1308,7 +1308,8 @@ mod tests {
         assert!(said.contains("12.2"), "the clause: {said}");
         assert!(said.contains("/HideMenubar"), "the entry: {said}");
         assert!(
-            said.contains("command menus are hidden") && said.contains("restriction levels stays"),
+            said.contains("command menus are hidden")
+                && said.contains("What This Document May Do stays"),
             "what is obeyed and what is kept (A2234): {said}"
         );
         assert!(

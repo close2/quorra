@@ -892,6 +892,10 @@ costs is [`doc/performance.md`](performance.md)'s first section, and the open ha
 
 ### Chrome, keys and panels
 
+**The view turns by quarters, and the file does not**: *Rotate View* in every window, with marking, search, links, fields and editing following it,
+and a page for the printer as the file has it (ADR 11248). **A list of the panel with nothing in it is dimmed in its place and says why; Enter in a
+list goes there and gives the keyboard to the page** (ADR 11250).
+
 **And it has chrome, and all three windows have the same six panels**, because the *list* of them is one value every host matches exhaustively on
 (`viewer_host::Tab`, ADR 0564), which is what `viewer_host::keys` is for a key press — and a key
 press carries `viewer_host::Modifiers`, so **Control means something** rather than falling through

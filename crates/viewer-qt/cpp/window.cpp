@@ -925,7 +925,7 @@ Qt::ItemFlags PanelModel::flags(const QModelIndex& index) const
         flags |= Qt::ItemIsUserCheckable;
     }
     // `viewer_host::PanelRow::note` — a sentence about the document rather than a thing in it,
-    // such as §14.3.2's heading or "this document states no article threads". Clearing
+    // such as §14.3.2's heading or "No articles in this document.". Clearing
     // `ItemIsEnabled` is Qt's own way of saying a row is not a thing to act on, and it draws it in
     // the disabled palette, which is what the other two hosts dim.
     if (row.note) {
@@ -2076,6 +2076,10 @@ MainWindow::MainWindow(rust::Box<Host> host)
         }
     }
 
+    for (QWidget* list : panelLists()) {
+        list->installEventFilter(this);
+    }
+
     split_ = new QSplitter(Qt::Horizontal);
     split_->addWidget(tabs_);
     split_->addWidget(page_);
@@ -2570,7 +2574,7 @@ void MainWindow::resizeEvent(QResizeEvent* event)
 void MainWindow::showNotices()
 {
     auto* dialog = new QDialog(this);
-    dialog->setWindowTitle(QStringLiteral("Third-party notices"));
+    dialog->setWindowTitle(QStringLiteral("Third-Party Notices"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->resize(760, 620);
     auto* view = new QPlainTextEdit(dialog);
@@ -3191,6 +3195,55 @@ void MainWindow::exposureChanged()
     applyUpdates();
 }
 
+std::vector<QWidget*> MainWindow::panelLists() const
+{
+    std::vector<QWidget*> lists = {pageView_, scatterView_};
+    lists.insert(lists.end(), trees_.begin(), trees_.end());
+    lists.erase(std::remove(lists.begin(), lists.end(), nullptr), lists.end());
+    return lists;
+}
+
+// Enter in a list does what a click on its row does, and where that shows another place it gives the
+// keyboard to the page; a click leaves it in the list (ADR 10758 point 5). The shortcut is overridden
+// because the window's own table has a meaning for Enter, which is the page's.
+bool MainWindow::enterInAList(QObject* watched, QKeyEvent* event)
+{
+    if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter) {
+        return false;
+    }
+    auto* view = qobject_cast<QAbstractItemView*>(watched);
+    const auto lists = panelLists();
+    if (view == nullptr || std::find(lists.begin(), lists.end(), view) == lists.end()) {
+        return false;
+    }
+    event->accept();
+    const QModelIndex at = view->currentIndex();
+    if (event->type() != QEvent::KeyPress || event->isAutoRepeat() || busy_ || !at.isValid()) {
+        return true;
+    }
+    const QVariant on = at.data(Qt::CheckStateRole);
+    if (on.isValid()) {
+        if ((at.flags() & Qt::ItemIsUserCheckable) != 0) {
+            view->model()->setData(at, on.toInt() == Qt::Checked ? Qt::Unchecked : Qt::Checked,
+                                   Qt::CheckStateRole);
+        }
+        return true;
+    }
+    bool goes = view == pageView_;
+    for (std::size_t which = 0; which < models_.size() && !goes; ++which) {
+        if (models_[which] != nullptr && models_[which] == view->model()) {
+            const int flat = models_[which]->flatRow(at);
+            goes = flat >= 0
+                && host_->row_goes_there(static_cast<unsigned char>(which), static_cast<std::size_t>(flat));
+        }
+    }
+    Q_EMIT view->clicked(at);
+    if (goes) {
+        page_->setFocus(Qt::OtherFocusReason);
+    }
+    return true;
+}
+
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
     // A placed control's tooltip is its field's §14.9.3 name, made when it is asked for (ADR 4762).
@@ -3210,6 +3263,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     }
     if (event->type() == QEvent::ContextMenu
         && contextMenuInside(watched, static_cast<QContextMenuEvent*>(event))) {
+        return true;
+    }
+    if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+        && enterInAList(watched, static_cast<QKeyEvent*>(event))) {
         return true;
     }
     if (event->type() == QEvent::Expose && watched == windowHandle()) {
@@ -4154,6 +4211,16 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
     }
     if (isAsked(filesPanel_)) {
         arrangeTheCollection();
+    }
+    // A list with nothing in it keeps its place, dimmed, and its tip says why; it can still be turned
+    // to, since a finger and a keyboard get no tip and read the reason in it (ADR 11250).
+    for (int place = 0; place < tabs_->count(); ++place) {
+        if (isAsked(place)) {
+            const QString why = text(host_->panel_empty(static_cast<unsigned char>(place)));
+            tabs_->tabBar()->setTabTextColor(
+                place, why.isEmpty() ? QColor() : palette().color(QPalette::Disabled, QPalette::WindowText));
+            tabs_->setTabToolTip(place, why.isEmpty() ? QString() : plainTip(why));
+        }
     }
     // The rows asked the machine for any character the compiled-in face lacks; this arms the look
     // for the answer, and leaves it stopped where nothing was asked (ADR 1418).
@@ -5368,7 +5435,8 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         QContextMenuEvent asked(QContextMenuEvent::Mouse, QPoint(3, 3),
                                 window.page_->mapToGlobal(QPoint(3, 3)));
         QCoreApplication::sendEvent(window.page_, &asked);
-        const QString page = QStringLiteral("Select All, Text Box, |, Fit Page, Fit Width");
+        const QString page = QStringLiteral("Select All, Text Box, |, Fit Page, Fit Width, "
+                                            "Rotate View Left, Rotate View Right");
         if (open().size() != 1 || lines(open().front()) != page) {
             fail(QStringLiteral("a right click on the page opened %1 menus, the first with \"%2\"")
                      .arg(open().size())
@@ -5635,7 +5703,8 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         if (shortcuts != 0) {
             fail(QStringLiteral("%1 command entries install a shortcut").arg(shortcuts));
         }
-        const QStringList menusInside = {QStringLiteral("Page Layout"), QStringLiteral("Panel"),
+        const QStringList menusInside = {QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
+                                         QStringLiteral("Panel"),
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),
                                          QStringLiteral("Ask the Issuers")};
@@ -5667,6 +5736,33 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
                 fail(QStringLiteral("the \"Layers\" entry left the panel on tab %1")
                          .arg(window.tabs_->currentIndex()));
             }
+        }
+        // ADR 11250: a list with nothing in it is dimmed in its place and its tip says why. The
+        // document of this check has pages and states no layers.
+        const QColor dimmed = window.palette().color(QPalette::Disabled, QPalette::WindowText);
+        if (window.tabs_->tabToolTip(2).isEmpty()
+            || window.tabs_->tabBar()->tabTextColor(2) != dimmed || !window.tabs_->isTabEnabled(2)) {
+            fail(QStringLiteral("the empty list of layers has the tip \"%1\"")
+                     .arg(window.tabs_->tabToolTip(2)));
+        }
+        const int pagesAt = window.tabs_->indexOf(window.pageView_);
+        if (!window.tabs_->tabToolTip(pagesAt).isEmpty()) {
+            fail(QStringLiteral("the list of pages is dimmed: %1").arg(window.tabs_->tabToolTip(pagesAt)));
+        }
+        // ADR 10758 point 5: Enter goes to the row's page and gives the page the keyboard; a click
+        // leaves it in the list.
+        window.tabs_->setCurrentIndex(pagesAt);
+        window.pageView_->setFocus();
+        const QModelIndex first = window.pageView_->model()->index(0, 0);
+        window.pageView_->setCurrentIndex(first);
+        Q_EMIT window.pageView_->clicked(first);
+        if (window.focusWidget() != window.pageView_) {
+            fail(QStringLiteral("a click in the list of pages took the keyboard out of it"));
+        }
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(window.pageView_, &enter);
+        if (window.focusWidget() != window.page_) {
+            fail(QStringLiteral("Enter in the list of pages left the keyboard there"));
         }
     }
 

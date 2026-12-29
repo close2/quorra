@@ -421,14 +421,17 @@ fn a_tool_brings_its_bar_and_is_the_only_one() {
     assert_eq!(look.apart.map(|at| ENTRIES[at].label), Some("Measure"));
 }
 
-/// Hold a Thing is *Edit*'s, which has no bar yet: the row itself shows it.
+/// Move or Resize is *Edit*'s, which has no bar yet: the row itself shows it.
 #[test]
 fn a_tool_without_a_bar_is_shown_in_the_row() {
     let mut window = window();
     window.showing.annotating.toggle_arranging();
     let look = looked(&mut window);
     assert_eq!(look.task, Task::Read);
-    assert_eq!(look.apart.map(|at| ENTRIES[at].label), Some("Hold a Thing"));
+    assert_eq!(
+        look.apart.map(|at| ENTRIES[at].label),
+        Some("Move or Resize")
+    );
 }
 
 #[test]

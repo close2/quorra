@@ -86,10 +86,6 @@ use forms::Placement;
 use panels::Flat;
 use printing::{PrintJob, PrintedPage};
 
-/// What the contents panel says while the launch document's outline is read beside page one
-/// (ADR 1553): a sentence about this window, since the document's answer is not in yet.
-const READING_THE_OUTLINE: &str = "Reading the outline.";
-
 /// The window this host asks Qt for, in logical pixels.
 ///
 /// The same 1000×1100 `viewer-gtk` asks for, for the same reason: two hosts whose windows are the
@@ -208,6 +204,9 @@ pub struct Host {
     message: String,
     /// The three trees.
     trees: [Vec<Flat>; PANELS],
+    /// Why each of them is empty, where it is: [`viewer_host::panel::why_empty`]'s answer, kept as the
+    /// rows are built.
+    panels_empty: [Option<&'static str>; PANELS],
     /// The fields of the page being shown, as `Query::Fields` last answered.
     fields: Vec<FormField>,
     /// One entry per control, in the order the C++ side placed them.
@@ -487,6 +486,7 @@ impl Host {
             prompt: String::new(),
             message: String::new(),
             trees: std::array::from_fn(|_| Vec::new()),
+            panels_empty: [None; PANELS],
             fields: Vec::new(),
             placed: Vec::new(),
             remade: Vec::new(),

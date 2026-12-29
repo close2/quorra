@@ -22,6 +22,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::Chord { .. } => entry.means(system)?,
         Does::Files(files) => Meaning::Window(WindowAct::Files(files)),
         Does::Layout(layout) => Meaning::Window(WindowAct::Layout(layout)),
+        Does::RotateView(asked) => Meaning::Send(viewer_core::Command::RotateView(asked)),
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
         Does::WavyUnderline => {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
@@ -198,7 +199,7 @@ fn each_label_names_what_it_does() {
         ("Find…", "Window(Find)"),
         ("Find Next", "Window(FindAgain { backward: false })"),
         ("Find Previous", "Window(FindAgain { backward: true })"),
-        ("Hold a Thing", "Window(Arrange)"),
+        ("Move or Resize", "Window(Arrange)"),
         ("Zoom In", "zoom: In"),
         ("Zoom Out", "zoom: Out"),
         ("Actual Size", "zoom: Scale(1.3333334)"),
@@ -215,6 +216,9 @@ fn each_label_names_what_it_does() {
             "Window(Layout(TwoColumnRight))",
         ),
         ("Next Page Layout", "Window(NextLayout)"),
+        ("Left", "Send(RotateView(Left))"),
+        ("Right", "Send(RotateView(Right))"),
+        ("As in the File", "Send(RotateView(AsInTheFile))"),
         ("Side Panel", "Window(Panel)"),
         ("Contents", "Window(ShowPanel(Contents))"),
         ("Pages", "Window(ShowPanel(Pages))"),
@@ -290,7 +294,7 @@ fn the_inner_words_are_gone() {
 /// one character.
 #[test]
 fn a_name_is_short_and_written_as_a_name() {
-    let small = ["a", "an", "the", "to", "for", "of", "in", "with"];
+    let small = ["a", "an", "the", "to", "for", "of", "or", "in", "with"];
     let labels = ENTRIES
         .iter()
         .map(|entry| entry.label)

@@ -23,11 +23,11 @@ The window shows the shared table's menus, the plain row of tools, a find bar, *
 
 | | entries |
 |---|---|
-| there | 0 |
+| there | 3 |
 | there elsewhere | 43 |
 | missing in this window only | 6 |
 | missing, though beneath it is there | 31 |
-| missing beneath | 59 |
+| missing beneath | 58 |
 
 ## The menus
 
@@ -53,7 +53,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Details… |  | Ctrl+D | there elsewhere: panel *About*, to be read only | O, panel *About* | ADR 11062, 10837, 10990 |
 | Show in File Explorer |  |  | missing beneath |  |  |
 | Next Document |  | Ctrl+Tab | there elsewhere: by its key only | Ctrl+Tab |  |
-| Close Tab |  | Ctrl+W | there elsewhere: by its key only | Ctrl+W, *Close document* |  |
+| Close Tab |  | Ctrl+W | there elsewhere: by its key only | Ctrl+W |  |
 | Preferences… |  | Ctrl+, | there elsewhere: by its key only | Ctrl+Shift+P | ADR 10754 |
 | Quit |  | Alt+F4 | missing; beneath only partly: closing the last tab ends the program |  |  |
 
@@ -70,7 +70,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Copy as ▸ | Table; Picture; Text without Line Breaks |  | missing; beneath only partly: a picture: beneath |  | ADR 10963, 10964 |
 | Paste |  | Ctrl+V | missing beneath |  | ADR 10841 |
 | Paste in the Same Place |  | Ctrl+Shift+V | missing beneath |  | ADR 10841 |
-| Delete |  | Del | there elsewhere: by its key only | Del, *Delete the held annotation* |  |
+| Delete |  | Del | there elsewhere: by its key only | Del |  |
 | Select All |  | Ctrl+A | there elsewhere: by its key only | A |  |
 | Clear the Selection |  | Esc | there elsewhere: by its key only | Esc |  |
 | · | | | | | |
@@ -83,7 +83,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Edit Page Text |  | Ctrl+E | missing beneath |  | ADR 10800 |
 | Add Text to the Page |  |  | missing beneath |  | ADR 10805 |
 | Add a Picture… |  |  | missing beneath |  | ADR 10811 |
-| Hold a Thing |  | E | there elsewhere: by its key | E, *Hold an annotation* | ADR 10810 |
+| Move or Resize |  | E | there elsewhere: by its key | E | ADR 10810 |
 | Link… |  | Ctrl+K | missing beneath |  | ADR 10818 |
 | Crop |  |  | missing beneath |  | ADR 10824 |
 | Redact… |  |  | missing; beneath only partly: the remover is in `quorra-transform` |  | ADR 10954, 10955 |
@@ -98,24 +98,25 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Actual Size |  | Ctrl+1 | missing in every window; beneath it is there |  |  |
 | Fit Page |  | Ctrl+0 | there elsewhere: by its key only | 0 |  |
 | Fit Width |  | Ctrl+2 | missing in every window; beneath it is there |  |  |
-| Fit Fields |  |  | there elsewhere: by its key only | W, *Fit the form's fields* |  |
+| Fit Fields |  |  | there elsewhere: by its key only | W |  |
 | · | | | | | |
-| Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left |  | there elsewhere: by its key only | L, *Next page layout*, one after the other |  |
-| Rotate View ▸ | Left; Right; as in the File | Ctrl+Shift++, Ctrl+Shift+− | missing beneath |  | ADR 10753 |
+| Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left; Next Page Layout |  | there elsewhere: by its key only | L, one after the other |  |
+| Rotate View ▸ | Left; Right; As in the File |  | there |  | ADR 10753, 11248 |
 | Page Colours ▸ | as Written; Dark; Sepia; as the System |  | missing beneath |  | ADR 10979 |
 | As Text |  |  | missing beneath |  | ADR 10980 |
 | Split ▸ | Side by Side; Top and Bottom; Scroll Together; End |  | missing beneath |  | ADR 10981 |
 | Compare with… |  |  | missing beneath |  | ADR 10950, 10951 |
 | Read Aloud |  |  | missing beneath |  | ADR 10973 |
 | · | | | | | |
-| Side Panel |  | F4 | there elsewhere: by its key only | O, *Pages panel* |  |
+| Side Panel |  | F4 | there elsewhere: by its key only | O |  |
 | Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath |  | ADR 10752 |
+| Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
 | Menu Bar |  | F9 | missing beneath |  | ADR 10750 |
 | Signature Layer |  |  | missing beneath |  | ADR 11102 |
 | · | | | | | |
-| Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Text without a Font |  | there elsewhere: two by key; the substitute is missing in this window only | Shift+S; B |  |
+| Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | Esc while the bar warns |  |
 | Present |  | F5 | there elsewhere: by its key only | P |  |
 | Full Screen |  | F11 | missing beneath: only the presentation fills the screen today |  |  |
@@ -132,6 +133,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Back |  | Alt+Left | there elsewhere: by its key only | Shift+Left |  |
 | Forward |  | Alt+Right | there elsewhere: by its key only | Shift+Right |  |
+| Follow the Link |  |  | there |  | ADR 11212 |
 | Next Field |  | Tab | there elsewhere: by its key only | Tab |  |
 | Previous Field |  | Shift+Tab | there elsewhere: by its key only | Shift+Tab |  |
 | Next Comment |  |  | missing beneath |  | ADR 10832 |
@@ -148,7 +150,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Suggest Changes |  |  | missing beneath |  | ADR 10829 |
 | · | | | | | |
 | Note |  | N | missing in every window; beneath it is there |  | ADR 10829 |
-| Text Box |  | T | there elsewhere: by its key only | T; in Edit, *Free text annotation* | ADR 10831 |
+| Text Box |  | T | there elsewhere: by its key only | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there elsewhere: a button in the window | Ctrl+Shift+D; in Edit |  |
@@ -216,7 +218,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Split… |  |  | missing in every window; beneath it is there |  | ADR 11057 |
 | Make Smaller… |  |  | missing in every window; beneath it is there |  | ADR 11056 |
 | Recognise Text… |  |  | missing beneath |  | ADR 10952 |
-| Make an Archive Copy… |  | Shift+A | there elsewhere: by its key only | Shift+A; Ctrl+Shift+A | ADR 11053 |
+| Make an Archive Copy… |  | Shift+A | there elsewhere: by its key only, *Choose the Archive Kind…* beside it, until the choice stands in its dialogue | Shift+A; Ctrl+Shift+A | ADR 11053 |
 | Stop the Conversion |  | Shift+Esc | there elsewhere: by its key only | Shift+Esc |  |
 | Check… |  |  | missing; beneath only partly |  | ADR 10970, 10971, 11055 |
 | · | | | | | |
@@ -226,7 +228,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Earlier States… |  |  | missing; beneath only partly: signed ones can be opened |  | ADR 10842, 11071 |
 | Open as a Folder |  |  | missing in every window; beneath it is there |  | ADR 11070 |
 | · | | | | | |
-| What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: button *Permissions* | R, *Restriction levels*, and a menu for each question | ADR 10754 |
+| What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: button *Permissions* | R, and a menu for each question | ADR 10754 |
 | My Tasks ▸ | tasks kept from a dialogue |  | missing beneath |  | ADR 11050 |
 
 ### Help
@@ -261,7 +263,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|
 | Read | no bar | |
 | Comment | Highlight, Underline, Strike Out, Suggest Changes, Note, Text Box, Draw ▸, Stamp ▸, Measure ▸, My Tools; look of the tool in the hand | ADR 10828 to 10831 |
-| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Hold a Thing, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
+| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Move or Resize, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
 | Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
 | Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |

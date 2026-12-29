@@ -4,7 +4,7 @@
 //! The menu that is open is kept here, so that a chosen line is about the thing it was opened at.
 
 use viewer_host::WindowAct;
-use viewer_host::context_menu::{Asked, CarriedOut, Thing, open};
+use viewer_host::context_menu::{Asked, CarriedOut, Thing, open, words};
 use viewer_host::menu::{ENTRIES, Entry};
 use viewer_host::tools::Place;
 
@@ -60,6 +60,7 @@ impl Host {
                     // What cannot be done here was left out, and the rest is about the thing the menu
                     // is at, whatever the entry waits for in the menus of the window.
                     shown.enabled = true;
+                    shown.label = words(&ENTRIES[index]).into_owned();
                     ENTRIES[index].tip.clone_into(&mut shown.tip);
                     // To take hold of this comment is no mode that is on or off.
                     shown.checkable &= !matches!(opened.offer.thing, Thing::Comment(_));

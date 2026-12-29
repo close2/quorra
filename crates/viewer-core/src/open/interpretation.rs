@@ -103,17 +103,41 @@ impl Open {
         }
     }
 
-    /// [`Self::stale`] where the magnification alone switched a layer (§8.11.4.5): a page shown as an
-    /// older state had it goes too, because with that layer at this size it is no state the document
-    /// had.
-    pub(crate) fn stale_by_zoom(&mut self) {
-        self.layers_by_zoom = self.layers_by_zoom.saturating_add(1);
+    /// [`Self::stale`] where the view alone changed what a page looks like: the magnification switched
+    /// a layer (§8.11.4.5), or the view was turned. A page shown as an older state had it goes too,
+    /// because with that layer at this size, or lying the other way, it is no state the document had.
+    pub(crate) fn stale_by_the_view(&mut self) {
+        self.view_superseded = self.view_superseded.saturating_add(1);
         for on_screen in &mut self.on_screen {
             if on_screen.behind.take().is_some() {
                 on_screen.interpreted = None;
             }
         }
         self.stale();
+    }
+
+    /// Turns the view to `turned`, and answers whether it was not so already (ADR 11248).
+    ///
+    /// Every page read before lies the other way, its text and its kept content half with it, so all
+    /// of that goes. The page objects on the screen are turned where they stand, which spares the walk
+    /// of the page tree that asking for them again would be (ADR 0124).
+    pub(crate) fn turn_the_view(&mut self, turned: crate::ViewTurn) -> bool {
+        if self.turned == turned {
+            return false;
+        }
+        let before = self.turned.degrees();
+        self.turned = turned;
+        for on_screen in &mut self.on_screen {
+            let as_filed = on_screen
+                .object
+                .rotate
+                .saturating_add(360_u16.saturating_sub(before))
+                % 360;
+            on_screen.object.rotate = as_filed.saturating_add(turned.degrees()) % 360;
+        }
+        self.pointed = None;
+        self.stale_by_the_view();
+        true
     }
 
     /// The arrangement's entry for a page, where the arrangement shows it.

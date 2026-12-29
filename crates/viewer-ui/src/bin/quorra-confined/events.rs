@@ -26,6 +26,9 @@ impl Host {
         if self.stopped.is_some() {
             return;
         }
+        if let Some(note) = self.turn_note.owed(&command) {
+            viewer_host::say!("note: {note}");
+        }
         let Some(command) = self.kept.goes_first(command) else {
             return;
         };

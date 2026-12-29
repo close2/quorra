@@ -463,6 +463,7 @@ impl App {
                 command.bare(),
                 Command::Supply { .. } | Command::SupplyFor { .. }
             );
+            self.turn_note.say(&command);
             // A read ahead that has ended is taken in first, so that a command that comes to its page
             // finds it read (ADR 10247).
             self.take_the_read_ahead();

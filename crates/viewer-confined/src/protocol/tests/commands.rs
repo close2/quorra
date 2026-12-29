@@ -99,15 +99,20 @@ fn every_carried_command_round_trips() {
         Command::View(viewer_core::Viewing {
             page: 7,
             layout: Some(pdf_model::viewer_preferences::PageLayout::TwoColumnRight),
+            turned: Some(viewer_core::ViewTurn::ThreeQuarters),
             zoom: Zoom::Scale(2.25),
             scroll: (-1.5, 812.5),
         }),
         Command::View(viewer_core::Viewing {
             page: 0,
             layout: None,
+            turned: None,
             zoom: Zoom::FitWidth,
             scroll: (0.0, 0.0),
         }),
+        Command::RotateView(viewer_core::RotateView::Left),
+        Command::RotateView(viewer_core::RotateView::Right),
+        Command::RotateView(viewer_core::RotateView::AsInTheFile),
         // Both steps along the window's history of views (ADR 2805).
         Command::History(viewer_core::Retrace::Back),
         Command::History(viewer_core::Retrace::Forward),

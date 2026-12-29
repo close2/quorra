@@ -338,7 +338,7 @@ impl App {
             return None;
         };
         viewer_host::tell!(
-            "note: typing into the free text annotation {} {}",
+            "note: typing into the text box {} {}",
             annotation.number,
             annotation.generation
         );

@@ -48,7 +48,7 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 |---|---|---|---|
 | Clipboard | Paste (Clipboard Paste) | Cut (Cut), Copy (Copy), Delete (Delete) | Copy as (Copy Select), Paste in the Same Place (words), Select All (Select All On), Clear the Selection (Circle Hint Dismiss) |
 | Words | Edit Page Text (Text Edit Style), Add Text to the Page (Text Add T) | Replace… (Arrow Swap), Check Spelling… (Text Proofing Tools) |  |
-| Things | Hold a Thing (Cursor), Add a Picture… (Image Add) | Link… (Link), Crop (Crop) |  |
+| Things | Move or Resize (Cursor), Add a Picture… (Image Add) | Link… (Link), Crop (Crop) |  |
 | Take out | Redact… (own) |  |  |
 | Changes |  | What I Changed (Clipboard Text Edit) |  |
 

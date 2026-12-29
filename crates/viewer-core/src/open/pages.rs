@@ -51,7 +51,18 @@ impl Open {
     /// page is built. The purpose is the one `begin_printing` stated, which is why nothing here
     /// consults `printing` instead: `ViewState` is where an operation says what it is producing
     /// and `Page::render_for_printing` is where that reaches a rectangle. ADR 1227.
+    ///
+    /// **And turned as the view is** ([`Self::turned`], ADR 11248): the view's quarters are added to
+    /// §7.7.3.3's `/Rotate` in the value handed out, and in no object of the file. Everything that maps
+    /// between a page and the screen starts from this value, so nothing else knows of the turn.
     pub(crate) fn page(&self, index: usize) -> Option<Page> {
+        let mut page = self.page_to_print(index)?;
+        page.rotate = page.rotate.saturating_add(self.turned.degrees()) % 360;
+        Some(page)
+    }
+
+    /// [`Self::page`] as the file turns it, however the view is turned: the page a printer is given.
+    pub(crate) fn page_to_print(&self, index: usize) -> Option<Page> {
         let mut page = self.pages().get(index)?;
         if self.view.purpose() == pdf_model::optional_content::Purpose::Print {
             page.render_for_printing();

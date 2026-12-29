@@ -2044,6 +2044,7 @@ mod tests {
         Viewing {
             page,
             layout: None,
+            turned: None,
             zoom: Zoom::FitPage,
             scroll: (0.0, 0.0),
         }

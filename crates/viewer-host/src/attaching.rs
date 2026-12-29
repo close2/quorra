@@ -45,9 +45,9 @@ impl Files {
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
-            Self::AttachToDocument => "Attach a file to this document",
-            Self::AttachToPage => "Attach a file to a page",
-            Self::Detach => "Remove an attached file",
+            Self::AttachToDocument => "Attach a File",
+            Self::AttachToPage => "Attach a File to a Page",
+            Self::Detach => "Remove an Attached File",
         }
     }
 }

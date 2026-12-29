@@ -253,10 +253,13 @@ pub(crate) struct Open {
     /// [`Self::stale`] says the ink is no longer what it was, which is the one place that decides
     /// it. Two interpretations under the same value of this are the same picture of the same page.
     pub(crate) ink: u64,
-    /// How many times a change of magnification alone switched a layer, by §8.11.4.4's `/Zoom` usage:
-    /// a page read before the last of them shows a layer the page on the screen is without, or lacks
-    /// one it has, at any size it is drawn at (ADR 10181).
-    pub(crate) layers_by_zoom: u64,
+    /// How many times the view alone made every page read before it a wrong picture at any size it is
+    /// drawn at: a change of magnification that switched a layer, by §8.11.4.4's `/Zoom` usage (ADR
+    /// 10181), or a turn of the view, which such a page lies the other way for (ADR 11248).
+    pub(crate) view_superseded: u64,
+    /// How far the view is turned from what the file says of its pages (ADR 11248), which
+    /// [`Self::page`] adds to §7.7.3.3's `/Rotate`.
+    pub(crate) turned: crate::ViewTurn,
     /// Every page Table 29's arrangement puts in the viewport, in page order.
     ///
     /// **One entry rather than a cache of them, and the bound is the view's rather than
@@ -745,7 +748,7 @@ pub(crate) struct OnScreen {
     /// it read is shown as it was, and the page is read once more. Until then the state moving on
     /// drops nothing here, because the picture is no older than it already was and the page with none
     /// would be ground. **But for a zoom that would show a mark wrong** ([`Behind::fixed`],
-    /// [`Open::layers_by_zoom`]), which takes the reading as it takes a present one's.
+    /// [`Open::view_superseded`]), which takes the reading as it takes a present one's.
     pub(crate) behind: Option<Behind>,
     /// Which interpretation of this page [`Self::interpreted`] holds.
     ///
@@ -1639,16 +1642,7 @@ impl Open {
         let allowance = crate::viewer::allowance::Allowance::of(&document);
         let pages = Pages::new(&document);
         let page_count = pages.len();
-        // §12.3.2.1: "the optional OpenAction entry in a document's catalog dictionary may
-        // specify a destination that shall be displayed when the document is opened." Table 29
-        // states the other half — an absent or unresolvable entry means the top of the first
-        // page — which is what `unwrap_or(0)` is, and why nothing is reported here.
-        let open_action =
-            pdf_model::destination::Destination::open_action(&document).and_then(|destination| {
-                let index = destination.page_index(&document, &pages)?;
-                (index < page_count).then_some((index, destination.view))
-            });
-        let (page_index, open_view) = open_action.map_or((0, None), |(at, view)| (at, Some(view)));
+        let (page_index, open_view) = where_it_opens(&document, &pages);
         drop(pages);
         // Read here, unlike the outline, because the opening announcement names the opening page
         // by its §12.4.2 label — the caption beside it needs it — and by one descent of the
@@ -1699,7 +1693,8 @@ impl Open {
             saved_groups: None,
             revision: 0,
             ink: 0,
-            layers_by_zoom: 0,
+            view_superseded: 0,
+            turned: crate::ViewTurn::None,
             pointer: None,
             pressed: None,
             pressed_on: None,
@@ -1747,6 +1742,22 @@ impl Open {
             not_ahead: Vec::new(),
         }
     }
+}
+
+/// The page a document opens on, and how that page is to be shown where its open action says.
+fn where_it_opens(
+    document: &Document,
+    pages: &Pages,
+) -> (usize, Option<pdf_model::destination::View>) {
+    // §12.3.2.1: "the optional OpenAction entry in a document's catalog dictionary may specify a
+    // destination that shall be displayed when the document is opened." Table 29 states the other
+    // half: an absent or unresolvable entry means the top of the first page.
+    pdf_model::destination::Destination::open_action(document)
+        .and_then(|destination| {
+            let index = destination.page_index(document, pages)?;
+            (index < pages.len()).then_some((index, Some(destination.view)))
+        })
+        .unwrap_or((0, None))
 }
 
 /// What one page of an arrangement is interpreted into, with its reports already worded.
@@ -1873,7 +1884,13 @@ pub(crate) fn first_read(
 /// `a_replaced_page_is_the_page_it_would_have_been_interpreted_as` compares the two field by field
 /// over every corpus page the clause is about. ADR 0777.
 pub(crate) fn interpret(open: &Open, index: usize) -> Option<Read> {
-    read(open, index, &open.view)
+    read(open, index, &open.view, Turned::AsTheView)
+}
+
+/// [`interpret`] for a page that goes to a printer: as the file has it, however the view is turned
+/// ([`Open::page_to_print`]).
+pub(crate) fn interpret_to_print(open: &Open, index: usize) -> Option<Read> {
+    read(open, index, &open.view, Turned::AsTheFile)
 }
 
 /// [`interpret`] for a page wanted on the screen: where it has nothing to replace from, it is
@@ -1882,7 +1899,16 @@ pub(crate) fn interpret(open: &Open, index: usize) -> Option<Read> {
 pub(crate) fn interpret_to_draw(open: &Open, index: usize) -> Option<Read> {
     let mut drawing = open.view.clone();
     drawing.set_structure_deferred(true);
-    read(open, index, &drawing)
+    read(open, index, &drawing, Turned::AsTheView)
+}
+
+/// Which way up [`read`] reads a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turned {
+    /// As the view is turned.
+    AsTheView,
+    /// As the file states it.
+    AsTheFile,
 }
 
 /// [`interpret`]'s body, under `view`: `open.view`, or a copy of it differing in
@@ -1898,8 +1924,12 @@ pub(crate) fn interpret_to_draw(open: &Open, index: usize) -> Option<Read> {
 /// page tree for it again: a replacement outlives nothing [`Open::stale`] discards, so the object
 /// beside it was read under the same view. On ISO 32000-2's own file the walk was three quarters
 /// of what a wheel notch over a `NoZoom` page cost once the notch re-placed (ADR 5205).
-fn read(open: &Open, index: usize, view: &ViewState) -> Option<Read> {
-    let replacing = open.on(index).and_then(|on_screen| {
+///
+/// Nor is a replacement of a turned page used for one read as the file has it: its content half was
+/// placed the way the view is turned.
+fn read(open: &Open, index: usize, view: &ViewState, turned: Turned) -> Option<Read> {
+    let same_way = turned == Turned::AsTheView || open.turned == crate::ViewTurn::None;
+    let replacing = open.on(index).filter(|_| same_way).and_then(|on_screen| {
         on_screen
             .replaceable
             .as_ref()
@@ -1917,7 +1947,10 @@ fn read(open: &Open, index: usize, view: &ViewState) -> Option<Read> {
         );
         (page, interpretation, None)
     } else {
-        let page = open.page(index)?;
+        let page = match turned {
+            Turned::AsTheView => open.page(index)?,
+            Turned::AsTheFile => open.page_to_print(index)?,
+        };
         let (interpretation, replacement) = pdf_model::content::interpret_replaceable(
             &open.document,
             &page,

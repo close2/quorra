@@ -8,7 +8,9 @@
 //! find it.
 
 use viewer_host::command_search::chord_words;
-use viewer_host::context_menu::{CarriedOut, Thing, carry_out, focused, offer_or_the_page, under};
+use viewer_host::context_menu::{
+    CarriedOut, Thing, carry_out, focused, offer_or_the_page, under, words,
+};
 use viewer_host::menu::{ENTRIES, Entry};
 use viewer_host::{Mode, WindowAct, tell};
 use viewer_ui::chrome::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
@@ -31,8 +33,8 @@ fn has(entry: &Entry) -> bool {
 
 /// The lines of the field being typed into, which are those a field has in every program.
 fn of_the_field() -> Vec<Vec<ContextLine>> {
-    let line = |name, letter: &'static str, key: &str| ContextLine {
-        name,
+    let line = |name: &'static str, letter: &'static str, key: &str| ContextLine {
+        name: name.into(),
         key: Some(key.to_owned()),
         does: ContextLineDoes::InTheField(letter),
     };
@@ -129,7 +131,7 @@ impl App {
         } else {
             let offer = offer_or_the_page(&self.viewer, thing, &has);
             let line = |&index: &usize| ContextLine {
-                name: ENTRIES[index].label,
+                name: words(&ENTRIES[index]),
                 key: ENTRIES[index].chord(SYSTEM).map(chord_words),
                 does: ContextLineDoes::Command(index),
             };
