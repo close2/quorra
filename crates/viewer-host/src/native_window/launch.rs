@@ -124,6 +124,39 @@ impl Launch {
         refusals: Refusals,
         hearing: crate::sound::Hearing,
     ) -> Self {
+        Self::start_beside(
+            crate::Ahead::page_sized(),
+            bytes,
+            fragment,
+            widget_appearances,
+            settings,
+            reader,
+            refusals,
+            hearing,
+        )
+    }
+
+    /// [`Self::start`] with the drawing beside the read handed in: a test hands in one that holds the
+    /// read ([`crate::Ahead::holding_the_read`]), and every window [`crate::Ahead::page_sized`].
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::start`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "`start`'s, which each window states once, and the one a test replaces"
+    )]
+    #[must_use]
+    pub fn start_beside(
+        ahead: crate::Ahead,
+        bytes: pdf_syntax::FileBytes,
+        fragment: Option<String>,
+        widget_appearances: WidgetAppearances,
+        settings: crate::Settings,
+        reader: crate::ReaderWords,
+        refusals: Refusals,
+        hearing: crate::sound::Hearing,
+    ) -> Self {
         let commands = opening_commands(
             standing(settings).window(),
             widget_appearances,
@@ -132,7 +165,6 @@ impl Launch {
             None,
             fragment.clone(),
         );
-        let ahead = crate::Ahead::page_sized();
         let drawing_ahead = ahead.clone();
         let archive = reader.archive.clone();
         let proxy = reader.proxy.clone();
@@ -277,6 +309,7 @@ pub(super) fn sized<W: NativeWindow + ?Sized>(
     // §12.4.4.1's transition is drawn in the viewport rather than in a page's own rectangle, so
     // the size the core is told is also the size a frame is shaped for.
     window.state_mut().viewport = (width, height);
+    let another = window.state_mut().room.another_size(width, height, scale);
     let resize = Command::Resize {
         width,
         height,
@@ -319,6 +352,10 @@ pub(super) fn sized<W: NativeWindow + ?Sized>(
         return Joining::Done;
     }
     window.dispatch(resize);
+    // Another size moves the page anyway, so the line's row is what the lines want now (ADR 11214).
+    if another {
+        window.settle_the_room(false);
+    }
     // Every window measures its page and fits itself, saying when it has
     // ([`crate::Presenting::placed`]): a size taken while the fit is still owed asks it again,
     // because a frame is not always drawn for a viewport the page already fits the width of (ADRs

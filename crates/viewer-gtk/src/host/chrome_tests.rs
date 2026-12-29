@@ -241,7 +241,16 @@ pub(super) fn taken_in(host: &Rc<RefCell<Host>>) {
 
 /// The GTK window over `document` while it is still being opened, told no size but its own.
 pub(super) fn a_window_opening(document: &Path) -> Rc<RefCell<Host>> {
-    let opening = Opening::start(
+    a_window_opening_beside(viewer_host::Ahead::page_sized(), document)
+}
+
+/// The same, with the drawing beside page one's read handed in.
+pub(super) fn a_window_opening_beside(
+    ahead: viewer_host::Ahead,
+    document: &Path,
+) -> Rc<RefCell<Host>> {
+    let opening = Opening::start_hearing(
+        ahead,
         document,
         None,
         WidgetAppearances::Delegated,
@@ -262,6 +271,7 @@ pub(super) fn a_window_opening(document: &Path) -> Rc<RefCell<Host>> {
             print_losses: viewer_host::printing::PrintLosses::Ask,
         },
         ReaderWords::default(),
+        viewer_host::sound::Hearing::of_a_window_opening_windows(super::media_window::SCREENS),
     )
     .expect("the committed document is on disk");
     let app = super::test_application::registered();

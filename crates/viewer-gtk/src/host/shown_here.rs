@@ -104,6 +104,7 @@ fn a_window_of(
     // `quorra-sound` was built is the build's and not the window's (ADR 4789). The sound itself
     // goes to the recording double below.
     let opening = Opening::start_hearing(
+        viewer_host::Ahead::page_sized(),
         document,
         None,
         WidgetAppearances::Delegated,

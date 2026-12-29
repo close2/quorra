@@ -20,6 +20,9 @@ use viewer_core::Command;
 pub struct Room {
     /// By how many device pixels the page's area is shorter.
     row: u32,
+    /// The room the page's area and the row have together, as [`Self::another_size`] was last told it:
+    /// width, height, and the scale's bits.
+    whole: Option<(u32, u32, u32)>,
 }
 
 /// The page's area takes another height.
@@ -38,6 +41,14 @@ impl Room {
     #[must_use]
     pub const fn row(self) -> u32 {
         self.row
+    }
+
+    /// Whether a page's area of `width` by `height` device pixels stands in another room than the last
+    /// did, asked once for each size: another room moves the page, as when the window grows or a panel
+    /// opens beside the page, and the row's own coming and going does not. The first size is none.
+    pub fn another_size(&mut self, width: u32, height: u32, scale: f32) -> bool {
+        let now = (width, height.saturating_add(self.row), scale.to_bits());
+        self.whole.replace(now).is_some_and(|last| last != now)
     }
 
     /// The page moves, or no page of the document in front was seen yet: the row is as tall as
