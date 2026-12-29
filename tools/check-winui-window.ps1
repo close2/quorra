@@ -66,6 +66,22 @@ function Wait-For([int]$process, [scriptblock]$like, [int]$seconds = 30) {
   } while ((Get-Date) -lt $deadline)
 }
 
+# Whether the button behind which a narrow window keeps the rest of the row is whole: as wide as a
+# button beside it but for a few pixels of its picture, and off the window's edge, whose row has a margin
+# of 8. Where everything has room there is none.
+function Test-Row([int]$process, $beside) {
+  $more = Read-Elements $process | Where-Object { $_.Name -eq 'More Tools' -and $_.Kind -eq 'Button' } |
+    Sort-Object { $_.Element.Current.BoundingRectangle.Top } | Select-Object -First 1
+  if (-not $more) { return @{ Whole = $true; Found = 'everything has room' } }
+  $at = $more.Element.Current.BoundingRectangle
+  $wide = $beside.Element.Current.BoundingRectangle.Width
+  $of = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process)
+  $edge = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $of).Current.BoundingRectangle.Right
+  @{ Whole = $at.Width -ge $wide - 4 -and $at.Right -le $edge - 10
+     Found = "$($at.Width) wide beside $wide, from $($at.Left) to $($at.Right) in a window to $edge" }
+}
+
 function Get-Pattern($one, $pattern) { $one.Element.GetCurrentPattern($pattern::Pattern) }
 
 function Start-Window([string[]]$words) {
@@ -88,6 +104,8 @@ try {
   Verdict ($null -ne $next -and $next.Help) 'the row has a button Next Page that says what it does' "$($next.Help)"
   $page = Wait-For $shown.Id { $_.Name -eq 'Page' -and $_.Kind -eq 'Edit' }
   Verdict ($null -ne $page) 'the row has a field for the page' "$($page.Help)"
+  $row = Test-Row $shown.Id $next
+  Verdict $row.Whole 'the row ends inside the window' $row.Found
   Shoot 'window'
 
   if ($file) {
@@ -99,6 +117,13 @@ try {
     Shoot 'file-menu'
     (Get-Pattern $file $expand).Collapse()
   }
+
+  $help = Wait-For $shown.Id { $_.Name -eq 'Help' -and $_.Kind -eq 'MenuItem' }
+  if ($help) { (Get-Pattern $help $expand).Expand() }
+  $list = Wait-For $shown.Id { $_.Name -eq "Find a Command$dots" -and $_.Kind -eq 'MenuItem' }
+  if ($list) { (Get-Pattern $list $invoke).Invoke() }
+  $plainly = Wait-For $shown.Id { $_.Name -like 'The list of commands is not in this window yet*' }
+  Verdict ($null -ne $plainly) 'Help holds Find a Command, which says that its list is not there yet' "$($list.Keys): $($plainly.Name)"
 
   $find = Wait-For $shown.Id { $_.Name -eq "Find$dots" -and $_.Kind -eq 'Button' }
   if ($find) { (Get-Pattern $find $invoke).Invoke() }
@@ -122,9 +147,12 @@ $empty = Start-Window @()
 try {
   $said = Wait-For $empty.Id { $_.Name -like 'No document is open*' } 120
   Verdict ($null -ne $said) 'a window without a document says how to open one' "$($said.Name)"
-  $save = Wait-For $empty.Id { $_.Name -eq 'Save' -and $_.Kind -eq 'Button' }
-  Verdict ($save.Status -eq 'Unavailable' -and $save.Help -like 'No document is open*') `
-    'and a command that needs one says why it cannot be used' "$($save.Status): $($save.Help)"
+  # A button that stands in the row however narrow the window: one behind *more* is no element.
+  $next = Wait-For $empty.Id { $_.Name -eq 'Next Page' -and $_.Kind -eq 'Button' }
+  Verdict ($next.Status -eq 'Unavailable' -and $next.Help -like 'No document is open*') `
+    'and a command that needs one says why it cannot be used' "$($next.Kind) $($next.Status): $($next.Help)"
+  $row = Test-Row $empty.Id $next
+  Verdict $row.Whole 'its row ends inside the window too' $row.Found
   Shoot 'no-document'
 } finally {
   if (-not $empty.HasExited) { Stop-Process -Id $empty.Id -Force }

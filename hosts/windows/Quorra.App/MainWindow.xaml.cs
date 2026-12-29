@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
     // Whether a page has been on the screen: the menus' rows, which nobody sees before a menu is
     // opened, wait for it.
     private bool framed;
+    private bool chromed;
     private bool menusFilled;
     private QuorraWindow? window;
     // Set by the --probe word alone, before the first document opens (ADR 2436).
@@ -304,7 +305,9 @@ public sealed partial class MainWindow : Window
 
     private void ApplyChrome(WindowChrome state, int? panel)
     {
-        ChromeLayout shown = chrome.Apply(state, Navigation.IsPaneOpen, panel);
+        // Until a document stands here the pane is hidden, and what it says of itself is no person's choice.
+        ChromeLayout shown = chrome.Apply(state, chromed && Navigation.IsPaneOpen, panel);
+        chromed = true;
         Menu.Visibility = shown.Menu ? Visibility.Visible : Visibility.Collapsed;
         PermissionsButton.Visibility = shown.Permissions ? Visibility.Visible : Visibility.Collapsed;
         tools.Allowed = shown.Tools;
@@ -656,7 +659,7 @@ public sealed partial class MainWindow : Window
         var card = new Microsoft.UI.Xaml.Controls.ContentDialog
         {
             XamlRoot = Area.XamlRoot,
-            Title = "Notices",
+            Title = "Third-Party Notices",
             Content = new Microsoft.UI.Xaml.Controls.ScrollViewer
             {
                 Content = new Microsoft.UI.Xaml.Controls.TextBlock
@@ -901,6 +904,9 @@ public sealed partial class MainWindow : Window
                 return;
             case Native.QUORRA_ACT_FIND:
                 find.Open();
+                return;
+            case Native.QUORRA_ACT_FIND_COMMAND:
+                Say("The list of commands is not in this window yet. Every command is in the menus.");
                 return;
             case Native.QUORRA_ACT_ATTACH_TO_DOCUMENT:
                 Begin("a file to attach", () => Attach(open, false));

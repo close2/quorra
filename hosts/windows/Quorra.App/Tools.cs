@@ -23,6 +23,10 @@ internal sealed class ToolLine
 {
     private sealed record Stand(uint Kind, int Row, FrameworkElement? Shown);
 
+    // The room between two places. A margin of each and not the grid's own spacing, so that it is in the
+    // width a place asks for and a place put away takes it along.
+    private static readonly Thickness Apart = new(0, 0, 2, 0);
+
     private readonly Grid line;
     private readonly uint list;
     private readonly WindowTools tools;
@@ -74,6 +78,7 @@ internal sealed class ToolLine
         });
         if (shown is not null)
         {
+            shown.Margin = Apart;
             Grid.SetColumn(shown, line.ColumnDefinitions.Count - 1);
             line.Children.Add(shown);
         }
@@ -131,9 +136,10 @@ internal sealed class ToolLine
 /// <summary>The row, the bar and their fields.</summary>
 internal sealed class WindowTools
 {
-    // The room a page's name and a size are typed in, which hold the longest a person usually meets.
+    // The room a page's name and a size are typed in, which hold the longest a person usually meets:
+    // "100% · Fit Height", beside the list's button.
     private const double PageWidth = 64;
-    private const double SizeWidth = 132;
+    private const double SizeWidth = 176;
 
     private readonly StackPanel around;
     private readonly Grid barLine;
@@ -144,9 +150,14 @@ internal sealed class WindowTools
     private readonly Action<string, Action<QuorraWindow>> commit;
     private readonly Action leave;
     private readonly List<(ButtonBase Button, Command Command)> buttons = new();
-    private readonly TextBox page = new() { Width = PageWidth };
+    private readonly TextBox page = new() { Width = PageWidth, PlaceholderText = "Page" };
     private readonly TextBlock pageOf = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly ComboBox size = new() { IsEditable = true, Width = SizeWidth };
+    private readonly ComboBox size = new()
+    {
+        IsEditable = true,
+        Width = SizeWidth,
+        PlaceholderText = "Size",
+    };
     private readonly ComboBox taskChoice = new();
     private readonly ToggleButton hand = new() { AllowFocusOnInteraction = false };
     private IReadOnlyList<Command> commands = Array.Empty<Command>();
@@ -252,6 +263,8 @@ internal sealed class WindowTools
         if (moved is not null)
         {
             bool held = moved.Hand != (shown?.Hand ?? -1);
+            // What stands beside the page's field takes room of its own.
+            bool wider = moved.Of != (shown?.Of ?? string.Empty);
             shown = moved;
             ShowPage();
             ShowSize();
@@ -263,7 +276,7 @@ internal sealed class WindowTools
             {
                 ShowHand(moved.Hand);
             }
-            if (held || another)
+            if (held || another || wider)
             {
                 Fit();
             }

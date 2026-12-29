@@ -251,7 +251,7 @@ mod tests {
             .filter(|(state, _)| **state == 0)
             .map(|(_, entry)| entry.label)
             .collect();
-        assert_eq!(usable, ["Open…", "Notices"]);
+        assert_eq!(usable, ["Open…", "Third-Party Notices"]);
         let print = menu::rows()[row("Print…")];
         assert!(menu::reason(None, print).is_some_and(|said| said.contains("No document")));
         let chosen = menu::chosen_without_a_document;
@@ -373,7 +373,7 @@ mod tests {
             ("Open…", ActKind::OpenDocument),
             ("Find…", ActKind::Find),
             ("Save a Copy…", ActKind::SaveCopy),
-            ("Notices", ActKind::Notices),
+            ("Third-Party Notices", ActKind::Notices),
         ] {
             assert_eq!(window.choose(row(label)).expect("a row").0, act, "{label}");
         }

@@ -22,7 +22,7 @@
 //! except through the handles it was given — here its three pipes. The container's profile is
 //! made once, by `CreateAppContainerProfile` with no capabilities, and found by
 //! `DeriveAppContainerSidFromAppContainerName` and its folder's lookup where it already exists (ADR
-//! 5198); it is left in place, so a later worker starts in the same one. A program the container
+//! 5198), one process at a time (ADR 11174); it is left in place, so a later worker starts in the same one. A program the container
 //! cannot read and execute it cannot start, so the broker reads the program's access-control list
 //! first ([`container_may_run`], ADR 5197). The worker reads `TokenIsAppContainer` back from its own
 //! token, as it reads the system-call policy. The policy set on a
@@ -87,7 +87,7 @@ use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use windows::Win32::Foundation::{
     ERROR_NOT_ALL_ASSIGNED, FILETIME, FreeLibrary, GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ,
     GetLastError, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, HMODULE, LUID, LocalFree,
-    SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    SetHandleInformation, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
@@ -123,15 +123,15 @@ use windows::Win32::System::SystemServices::{
     SE_GROUP_ENABLED,
 };
 use windows::Win32::System::Threading::{
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, CreateProcessW,
-    DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateMutexW, CreateProcessAsUserW,
+    CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
     GetCurrentProcess, GetExitCodeProcess, GetProcessId, GetProcessMitigationPolicy,
     GetProcessTimes, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     OpenProcessToken, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
-    ProcessSystemCallDisablePolicy, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    ProcessSystemCallDisablePolicy, ReleaseMutex, ResumeThread, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows::Win32::System::WindowsProgramming::PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
 use windows::core::{PCWSTR, PWSTR, s, w};
@@ -140,6 +140,8 @@ use crate::CallError as Error;
 
 mod carried;
 mod section;
+#[cfg(test)]
+mod started_together;
 
 pub use carried::{Guard, Guarded, stream_names};
 pub use section::{SharedSection, SharedView};
@@ -484,8 +486,49 @@ pub(crate) fn spawn_apart(
     command.spawn()
 }
 
-/// Profiles are found and made one at a time in this process (ADR 5391).
-static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// How long a profile being made elsewhere is waited for. A make takes tens of milliseconds; a turn
+/// that has not come by then is held by a process that hangs, and a worker is worth trying without.
+const TURN_MILLISECONDS: u32 = 10_000;
+
+/// A container's profile being found or made by this thread and by no other, of this process or of
+/// another in the same session, until it is dropped.
+struct Turn {
+    mutex: OwnedHandle,
+    held: bool,
+}
+
+impl Turn {
+    /// The turn at `container`'s profile, waited for: a named mutex
+    /// (<https://learn.microsoft.com/windows/win32/sync/using-named-objects>), which its owning
+    /// thread alone holds and which the system gives on when that thread or its process ends.
+    ///
+    /// Nothing where the system refuses the mutex, as it does where a process at another integrity
+    /// level made it: the profile is then looked for as if nobody else were at it, and
+    /// [`container_sid`]'s second look is what is left.
+    unsafe fn at(container: &[u16]) -> Option<Self> {
+        let name: Vec<u16> = r"Local\quorra-container-"
+            .encode_utf16()
+            .chain(container.iter().copied())
+            .collect();
+        let mutex = CreateMutexW(None, false, PCWSTR(name.as_ptr())).ok()?;
+        let mutex = OwnedHandle::from_raw_handle(mutex.0);
+        let answer = WaitForSingleObject(HANDLE(mutex.as_raw_handle()), TURN_MILLISECONDS);
+        // Abandoned is held too: whoever had it ended, and what they left is looked at afresh.
+        let held = answer == WAIT_OBJECT_0 || answer == WAIT_ABANDONED;
+        Some(Self { mutex, held })
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if self.held {
+            // SAFETY: the handle is this value's own and open, and the thread that waited for it is
+            // the one that drops it: the value is made and dropped inside `container_sid`.
+            // A refusal leaves the mutex to the system, which gives it on when the thread ends.
+            let _ = unsafe { ReleaseMutex(HANDLE(self.mutex.as_raw_handle())) };
+        }
+    }
+}
 
 /// The container's SID: found where its profile exists, else its profile made with no capability.
 ///
@@ -493,14 +536,14 @@ static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// `ERROR_ALREADY_EXISTS` only after about 16 ms on a two-core Windows 11 notebook, every job,
 /// while the SID is a hash of the name and the profile's folder is one lookup.
 ///
-/// **Found and made one at a time, and found again after a failure** (ADR 5391). Two calls making
-/// the same profile at once do not both answer success or `ERROR_ALREADY_EXISTS`, and a profile
-/// found while another call is still making it is not yet one a process can be created in: on CI's
-/// fresh runner, where no profile exists, probes started in parallel were refused by
-/// `CreateAppContainerProfile` with `E_UNEXPECTED` and by `CreateProcessAsUserW` with "The system
-/// cannot find the file specified". Within this process the lock makes both races impossible, and a
-/// later caller finds what the first made; a profile another process is making at the same moment is
-/// found once this make fails, and only a profile that still does not exist then is a failure.
+/// **Found and made by one at a time** ([`Turn`], ADRs 5391, 11174). Two calls making the same
+/// profile at once do not both answer success or `ERROR_ALREADY_EXISTS`, and a profile found while
+/// another call is still making it is not yet one a process can be created in: where no profile
+/// existed, workers started together were refused by `CreateAppContainerProfile` with `E_UNEXPECTED`
+/// or "The environment is incorrect", and by `CreateProcessAsUserW` with "The system cannot find the
+/// file specified". The turn is taken before the look, since what it keeps out is a profile seen
+/// half made, and is one for every process of the session, since two print jobs are two processes.
+/// A make that fails is followed by one more look, for the process no turn could be had with.
 unsafe fn container_sid(container: &[u16]) -> Result<PSID, Error> {
     let name = PCWSTR(container.as_ptr());
     let found = || -> Result<Option<PSID>, Error> {
@@ -512,9 +555,7 @@ unsafe fn container_sid(container: &[u16]) -> Result<PSID, Error> {
         FreeSid(derived);
         Ok(None)
     };
-    let _making = MAKING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _turn = Turn::at(container);
     if let Some(sid) = found()? {
         return Ok(sid);
     }

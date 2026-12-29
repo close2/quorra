@@ -41,6 +41,8 @@ internal sealed class WindowPanels
         list.ItemTemplate = (DataTemplate)XamlReader.Load(
             "<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><StackPanel /></DataTemplate>");
         navigation.PaneOpened += (_, _) => guard("a panel opened", Refresh);
+        navigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => ShowInPane());
+        ShowInPane();
         navigation.SizeChanged += (_, resized) => list.Height = Math.Max(0, resized.NewSize.Height - 96);
         choice.SelectionChanged += (_, _) =>
         {
@@ -59,6 +61,15 @@ internal sealed class WindowPanels
                     commit("an attachment extracted", open => open.Extract(name));
             }
         };
+    }
+
+    // A closed pane is a strip as wide as its button, in which a list and its choice are cut to nothing
+    // a person can read.
+    private void ShowInPane()
+    {
+        Visibility open = navigation.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+        choice.Visibility = open;
+        list.Visibility = open;
     }
 
     internal void SetAvailable(bool shown, bool open, int? panel)

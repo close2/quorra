@@ -125,6 +125,6 @@ mod tests {
             .filter(|entry| entry.without_a_document(System::Windows).is_ok())
             .map(|entry| entry.label)
             .collect();
-        assert_eq!(usable, ["Open…", "Notices"]);
+        assert_eq!(usable, ["Open…", "Third-Party Notices"]);
     }
 }

@@ -17,8 +17,8 @@
             <MenuBar x:Name="Menu" />
             <Button x:Name="PermissionsButton" Content="Permissions" Margin="8,4" Visibility="Collapsed" />
             <StackPanel x:Name="Tools" Padding="8,0,8,4" Spacing="4" AutomationProperties.Name="Tools">
-                <Grid x:Name="ToolRow" ColumnSpacing="2" />
-                <Grid x:Name="TaskBar" ColumnSpacing="2" />
+                <Grid x:Name="ToolRow" />
+                <Grid x:Name="TaskBar" />
             </StackPanel>
             <StackPanel x:Name="Find" Orientation="Horizontal" Padding="8,0,8,4" Spacing="4"
                 Visibility="Collapsed" AutomationProperties.Name="Find">
@@ -34,7 +34,9 @@
                     ToolTipService.ToolTip="Ends the search and takes its marks away (Escape)." />
             </StackPanel>
         </StackPanel>
+        <!-- No document has no panels: the pane and its button come with the first one. -->
         <NavigationView x:Name="Navigation" Grid.Row="1" IsPaneOpen="False"
+            IsPaneVisible="False" IsPaneToggleButtonVisible="False"
             PaneDisplayMode="Left" IsSettingsVisible="True" ItemInvoked="NavigationInvoked" IsBackButtonVisible="Collapsed"
             OpenPaneLength="280">
             <NavigationView.PaneCustomContent>
