@@ -1540,6 +1540,7 @@ fn a_populated_form() -> Vec<viewer_core::FormField> {
         on_state: on_state.map(str::to_owned),
         export: export.map(str::to_owned),
         on: on_state.is_some(),
+        words_turned: false,
     };
     let field = |name: &str, control: Control, widgets: Vec<FormWidget>| FormField {
         name: FieldName {

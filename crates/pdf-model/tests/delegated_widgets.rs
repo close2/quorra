@@ -324,3 +324,46 @@ fn a_field_with_no_value_a_control_shows_keeps_its_appearance() {
         );
     }
 }
+
+/// A page turned by `/Rotate` with a text field holding words, one holding none and a check box, each
+/// turned against the page by Table 192's `/R`.
+fn turned_page(rotate: i32, against: i32) -> Vec<u8> {
+    let widget = format!("/Type /Annot /Subtype /Widget /F 4 /MK << /R {against} >>");
+    assembled(&format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate {rotate} \
+         /Annots [4 0 R 5 0 R 6 0 R] >>\nendobj\n\
+         4 0 obj\n<< {widget} /FT /Tx /T (held) /V (words) /Rect [10 10 90 30] >>\nendobj\n\
+         5 0 obj\n<< {widget} /FT /Tx /T (empty) /Rect [10 40 90 60] >>\nendobj\n\
+         6 0 obj\n<< {widget} /FT /Btn /T (box) /Rect [10 70 30 90] >>\nendobj\n"
+    ))
+}
+
+/// A toolkit's control writes upright, so a widget whose words lie turned stays the page's (ADR
+/// 11251). ISO 32000-2 §7.7.3.3 turns the page by `/Rotate` "clockwise" and Table 192's `/R` turns the
+/// widget "counterclockwise relative to the page", so equal turns stand upright.
+#[test]
+fn words_that_lie_turned_stay_on_the_page() {
+    for (rotate, against, turned) in [
+        (0, 0, false),
+        (90, 0, true),
+        (180, 0, true),
+        (270, 0, true),
+        (0, 90, true),
+        (90, 90, false),
+        (270, 270, false),
+        (270, -90, false),
+        (90, 270, true),
+    ] {
+        let document = Document::open(turned_page(rotate, against)).expect("a valid PDF");
+        let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+        let view = ViewState::of(&document);
+        let delegated: Vec<u32> = pdf_model::form::delegated_widgets(&document, &page, &view)
+            .iter()
+            .map(|id| id.number)
+            .collect();
+        let expected: &[u32] = if turned { &[5, 6] } else { &[4, 5, 6] };
+        assert_eq!(delegated, expected, "/Rotate {rotate}, /R {against}");
+    }
+}

@@ -2073,6 +2073,10 @@ int32_t quorra_field_widget_count(const quorra_fields *fields, size_t field, siz
 /* `quad` takes eight floats, as quorra_quads_get's does. */
 int32_t quorra_field_widget(const quorra_fields *fields, size_t field, size_t widget, uint32_t *number,
                           uint16_t *generation, float *quad, bool *on);
+/* Whether the widget shows words that lie turned on the screen, which the page draws itself. Keep
+ * your control over them unseen until it has the keyboard (ADR 11251). */
+int32_t quorra_field_widget_words_turned(const quorra_fields *fields, size_t field, size_t widget,
+                                         bool *turned);
 /* QUORRA_TEXT_LABEL is the /AP /N on-state name — what quorra_set_field_text sends to check the box.
  * QUORRA_TEXT_EXPORT is Table 230's /Opt entry, which may differ: §12.7.5.2.3 lets /AP use the
  * widget's numerical position instead, so /AP may say `0` while /Opt says `Rot`. */

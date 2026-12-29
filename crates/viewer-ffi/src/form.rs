@@ -94,6 +94,8 @@ pub struct PlacedWidget {
     pub quad: [f32; 8],
     /// Whether this widget is in its on state.
     pub on: bool,
+    /// Whether the page draws the words it shows, since they lie turned (ADR 11251).
+    pub words_turned: bool,
 }
 
 /// §12.7's fields on the page being shown, owned.
@@ -165,6 +167,8 @@ struct Placed {
     quad: [f32; 8],
     /// Whether this widget is in its on state.
     on: bool,
+    /// Whether the page draws the words it shows, since they lie turned.
+    words_turned: bool,
     /// The `/AP /N` entry that turns it on — what `quorra_set_field_text` sends to check the box.
     on_state: String,
     /// Table 230's `/Opt` entry for this widget: what §12.7.6.2 would export for it.
@@ -411,6 +415,7 @@ impl Form {
             object: placed.object,
             quad: placed.quad,
             on: placed.on,
+            words_turned: placed.words_turned,
         })
     }
 
@@ -514,6 +519,7 @@ impl Placed {
             object: (widget.annotation.number, widget.annotation.generation),
             quad: widget.quad,
             on: widget.on,
+            words_turned: widget.words_turned,
             on_state: widget.on_state.clone().unwrap_or_default(),
             export: widget.export.clone().unwrap_or_default(),
         }

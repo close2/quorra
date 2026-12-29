@@ -239,6 +239,7 @@ impl Viewer {
                                     on_state: widget.on_state,
                                     export: widget.export,
                                     on: widget.on,
+                                    words_turned: widget.words_turned,
                                 })
                             })
                             .collect();

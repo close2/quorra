@@ -432,6 +432,7 @@ impl Host {
                 unanswered: unanswered.contains(&field.name.qualified),
                 read_only: field.read_only,
                 on: widget.on || (on_by_value(&placed.kind) && widget.on_state.is_none()),
+                words_turned: widget.words_turned,
                 max_len,
                 multi,
                 editable,

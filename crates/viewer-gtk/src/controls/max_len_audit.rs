@@ -43,6 +43,7 @@ fn widget() -> FormWidget {
         on_state: None,
         export: None,
         on: false,
+        words_turned: false,
     }
 }
 

@@ -547,7 +547,7 @@ flowchart TD
 `crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
 ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212 and ADR 11232. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232 and ADR 11248. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

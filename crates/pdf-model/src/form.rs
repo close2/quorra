@@ -157,6 +157,14 @@ pub struct Widget {
     /// `false` for every other field type. [`Control::CheckBox`] carries the same fact for the
     /// field as a whole; this is the per-widget answer a radio set needs.
     pub on: bool,
+    /// Whether the widget shows words that do not stand upright: §7.7.3.3's `/Rotate`, with the
+    /// reader's own turn of the view in it, less Table 192's `/R` is no whole turn.
+    ///
+    /// A toolkit's control writes upright whatever the page does, so the page draws such a widget
+    /// itself ([`delegated_widgets`]) and a host shows its control only while the control is used
+    /// (ADR 11251). `false` where there are no words to lie wrong: a check box, a radio button, a
+    /// field that holds nothing.
+    pub words_turned: bool,
 }
 
 /// Which of §12.7.5's four types the field is, with the flags that change what a host builds.
@@ -436,7 +444,8 @@ pub fn fields(document: &Document, page: &Page, view: &ViewState) -> Vec<FormFie
         .into_iter()
         .filter_map(|place| {
             let widgets = grouped.get(&place)?;
-            read(document, view, (*names.get(place)?).clone(), widgets)
+            let name = (*names.get(place)?).clone();
+            read(document, page.rotate, view, name, widgets)
         })
         .collect()
 }
@@ -449,7 +458,10 @@ pub fn fields(document: &Document, page: &Page, view: &ViewState) -> Vec<FormFie
 /// handed a control for. No appearance can disappear without a control taking its place, and a
 /// second traversal that agreed today could stop agreeing.
 ///
-/// Four kinds of widget are therefore **not** here and keep their appearance. One the field tree
+/// Nor is one whose words lie turned ([`Widget::words_turned`]) here: a control cannot show them
+/// so, and its host shows the control only while it is used (ADR 11251).
+///
+/// Four more kinds of widget are therefore **not** here and keep their appearance. One the field tree
 /// does not reach, which §12.7.4.2 makes "simply a Widget annotation"; one belonging to a field
 /// whose `/Parent` chain runs past this crate's bound, which [`fields`] refuses for the same
 /// reason `crate::appearance::field_text_value` does; one with no `/Rect`, which is a widget
@@ -465,6 +477,7 @@ pub fn delegated_widgets(document: &Document, page: &Page, view: &ViewState) -> 
         .iter()
         .filter(|field| field.control.is_delegable())
         .flat_map(|field| field.widgets.iter())
+        .filter(|widget| !widget.words_turned)
         .map(|widget| widget.annotation)
         .collect()
 }
@@ -502,6 +515,7 @@ fn widgets_on(document: &Document, page: &Page) -> Vec<ObjectId> {
 /// §12.7.4.1's `/Kids`.
 fn read(
     document: &Document,
+    rotate: u16,
     view: &ViewState,
     qualified: crate::view::QualifiedName,
     widgets: &[(ObjectId, usize)],
@@ -531,19 +545,30 @@ fn read(
     let required = view
         .script_required_of(&qualified)
         .unwrap_or(field.flags & appearance::FLAG_REQUIRED != 0);
+    let value = appearance::field_text_value(document, dict, view.annotation(first).value);
+    // A list box has no text for `value` to be, and shows its options whatever is chosen.
+    let has_words = match &control {
+        Control::Choice(choice) if !choice.combo => !choice.options.is_empty(),
+        Control::Text(_) | Control::Choice(_) => {
+            value.as_ref().is_some_and(|shown| !shown.text.is_empty())
+        }
+        _ => false,
+    };
     Some(FormField {
         name: FieldName {
             qualified,
             alternative: crate::view::alternative_name(document, first),
         },
-        value: appearance::field_text_value(document, dict, view.annotation(first).value),
+        value,
         read_only,
         required,
         no_export: field.flags & appearance::FLAG_NO_EXPORT != 0,
         widgets: widgets
             .iter()
             .filter_map(|(widget, kid)| {
-                self::widget(document, view, &field, &control, *widget, *kid)
+                let mut read = self::widget(document, view, &field, &control, *widget, *kid)?;
+                read.words_turned = has_words && turned(document, rotate, *widget);
+                Some(read)
             })
             .collect(),
         control,
@@ -581,7 +606,28 @@ fn widget(
         // so that a description and a picture cannot disagree about which button is checked.
         on: toggling
             && Field::read(document, dict, view.annotation(annotation).value).is_on(document, dict),
+        words_turned: false,
     })
+}
+
+/// Whether what this widget shows does not stand upright on a page turned `rotate` degrees
+/// clockwise (§7.7.3.3). ISO 32000-2 §12.5.6.19, Table 192's `/R`:
+///
+/// > The number of degrees by which the widget annotation shall be rotated counterclockwise
+/// > relative to the page.
+///
+/// So a form laid out on its side, with `/Rotate` 90 and `/R` 90, stands upright.
+fn turned(document: &Document, rotate: u16, widget: ObjectId) -> bool {
+    let object = document.value_of(widget);
+    let against = object
+        .as_dict()
+        .and_then(|dict| {
+            let characteristics = document.get_key(dict, "MK");
+            document.integer_key(characteristics.as_dict()?, "R")
+        })
+        // not a repair: the table's own default.
+        .unwrap_or(0);
+    i64::from(rotate).rem_euclid(360) != against.rem_euclid(360)
 }
 
 /// The entry of `/AP /N` that is not `Off`. ISO 32000-2 §12.7.5.2.3:

@@ -67,6 +67,7 @@ fn chain(levels: usize) -> Vec<FormField> {
                 on_state: None,
                 export: None,
                 on: false,
+                words_turned: false,
             }],
         });
     }

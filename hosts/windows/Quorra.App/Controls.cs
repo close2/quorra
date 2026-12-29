@@ -51,6 +51,8 @@ internal sealed class PageControls
     private readonly Action toPage;
     private readonly List<Placed> fields = new();
     private readonly List<FrameworkElement?> elements = new();
+    // The device pixels to one of the layer's at the last placing, zero before it.
+    private double placedScale;
     // The text this window last wrote into each text control, null for the other kinds. WinUI
     // raises TextChanged after the call that set the text has returned, so a change is told apart
     // from this window's own write by its text rather than by a flag raised around the write.
@@ -137,6 +139,9 @@ internal sealed class PageControls
             elements[index] = now;
             if (now is not null)
             {
+                int at = index;
+                now.GotFocus += (_, _) => StandAgain(at);
+                now.LostFocus += (_, _) => StandAgain(at);
                 Show(index, now, wanted[index], made: true);
             }
             if (was is not null)
@@ -275,6 +280,7 @@ internal sealed class PageControls
         {
             return false;
         }
+        placedScale = scale;
         for (int index = 0; index < wanted.Count; index++)
         {
             fields[index] = wanted[index];
@@ -282,19 +288,43 @@ internal sealed class PageControls
             {
                 continue;
             }
-            float[] quad = wanted[index].Quad;
-            double left = Math.Min(Math.Min(quad[0], quad[2]), Math.Min(quad[4], quad[6]));
-            double right = Math.Max(Math.Max(quad[0], quad[2]), Math.Max(quad[4], quad[6]));
-            double top = Math.Min(Math.Min(quad[1], quad[3]), Math.Min(quad[5], quad[7]));
-            double bottom = Math.Max(Math.Max(quad[1], quad[3]), Math.Max(quad[5], quad[7]));
-            Canvas.SetLeft(element, left / scale);
-            Canvas.SetTop(element, top / scale);
-            element.Width = (right - left) / scale;
-            element.Height = (bottom - top) / scale;
-            (element as CombBox)?.Divide(right - left);
+            Stand(element, wanted[index]);
             Show(index, element, wanted[index]);
         }
         return true;
+    }
+
+    // One control put over its widget.
+    private void Stand(FrameworkElement element, Placed field)
+    {
+        float[] quad = field.Quad;
+        double left = Math.Min(Math.Min(quad[0], quad[2]), Math.Min(quad[4], quad[6]));
+        double right = Math.Max(Math.Max(quad[0], quad[2]), Math.Max(quad[4], quad[6]));
+        double top = Math.Min(Math.Min(quad[1], quad[3]), Math.Min(quad[5], quad[7]));
+        double bottom = Math.Max(Math.Max(quad[1], quad[3]), Math.Max(quad[5], quad[7]));
+        Canvas.SetLeft(element, left / placedScale);
+        Canvas.SetTop(element, top / placedScale);
+        // Words that lie turned are the page's to draw, and the control is there for the
+        // keyboard: seen while it has it, upright, as wide as the longer side (ADR 11251).
+        bool turned = field.WordsTurned;
+        bool used = turned && element is Control control
+            && (HoldsTheKeyboard(control) || element is ComboBox { IsDropDownOpen: true });
+        element.Opacity = turned && !used ? 0 : 1;
+        Canvas.SetZIndex(element, used ? 1 : 0);
+        double width = used ? Math.Max(right - left, bottom - top) : right - left;
+        element.Width = width / placedScale;
+        element.Height = (used ? Math.Min(right - left, bottom - top) : bottom - top) / placedScale;
+        (element as CombBox)?.Divide(width);
+    }
+
+    // The keyboard came to a control or left it: one over turned words is seen or unseen by that.
+    private void StandAgain(int index)
+    {
+        if (placedScale > 0 && index < fields.Count && fields[index].WordsTurned
+            && elements[index] is FrameworkElement element)
+        {
+            Stand(element, fields[index]);
+        }
     }
 
     // What the field holds, written into its control where the control shows something else.

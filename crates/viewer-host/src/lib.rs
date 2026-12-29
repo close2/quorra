@@ -252,7 +252,7 @@ pub use form::{
     Clicked, Commit, ControlKind, Pressed, TypedPaths, clicked, commit_of, control_kind, field_at,
     pressed, stepped, toggling, turned,
 };
-pub use geometry::{bounds, covers};
+pub use geometry::{bounds, covers, in_use};
 pub use gesture::{SmartZoom, pinch};
 pub use in_order::Press;
 pub use keys::{

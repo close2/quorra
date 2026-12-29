@@ -468,6 +468,32 @@ pub unsafe extern "C" fn quorra_field_widget(
     }
 }
 
+/// Whether a widget shows words that lie turned on the screen, which the page draws itself: a
+/// control over them stays unseen until it has the keyboard, and is then as wide as the longer side
+/// of its rectangle (ADR 11251).
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_field_widget_words_turned(
+    fields: *const Form,
+    field: usize,
+    widget: usize,
+    turned: *mut bool,
+) -> c_int {
+    let (Some(fields), Some(turned)) = (fields.as_ref(), turned.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match fields.widget(field, widget) {
+        Ok(placed) => {
+            *turned = placed.words_turned;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// A widget's `/AP /N` on-state name (`QUORRA_TEXT_LABEL`) or Table 230's `/Opt` entry for it
 /// (`QUORRA_TEXT_EXPORT`).
 ///

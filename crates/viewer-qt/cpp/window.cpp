@@ -32,6 +32,7 @@
 #include <QDialogButtonBox>
 #include <QEnterEvent>
 #include <QElapsedTimer>
+#include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QHelpEvent>
 #include <QToolTip>
@@ -4965,6 +4966,22 @@ void MainWindow::endNote()
     rebuildPopups();
 }
 
+// A control kept where it stands with nothing of it painted, or painted again. An effect rather than
+// `hide`, because a hidden widget takes neither the press nor the keyboard.
+static void showWords(QWidget* widget, bool shown)
+{
+    if (shown == (widget->graphicsEffect() == nullptr)) {
+        return;
+    }
+    if (shown) {
+        widget->setGraphicsEffect(nullptr);
+        return;
+    }
+    auto* unseen = new QGraphicsOpacityEffect(widget);
+    unseen->setOpacity(0.0);
+    widget->setGraphicsEffect(unseen);
+}
+
 void MainWindow::placeControls()
 {
     const rust::Vec<QtControl> wanted = host_->controls();
@@ -4987,12 +5004,23 @@ void MainWindow::placeControls()
     for (std::size_t index = 0; index < wanted.size(); ++index) {
         const QtControl& control = wanted[index];
         QWidget* widget = controls_[index];
-        const int askedWidth = qRound(control.width / scale);
-        const int askedHeight = qRound(control.height / scale);
+        const bool holds = widget->hasFocus() || widget->isAncestorOf(QApplication::focusWidget());
+        // Words that lie turned are the page's to draw, and the control is there for the keyboard:
+        // seen while it has it, upright, as wide as the longer side (ADR 11251).
+        const bool used = control.words_turned && holds;
+        showWords(widget, !control.words_turned || holds);
+        const float across = used ? std::max(control.width, control.height) : control.width;
+        const float down = used ? std::min(control.width, control.height) : control.height;
+        const int askedWidth = qRound(across / scale);
+        const int askedHeight = qRound(down / scale);
+        const int left = qRound(control.x / scale);
         const QSize least = widget->minimumSizeHint();
         measured.push_back(QtMeasure{askedWidth, askedHeight, least.width(), least.height()});
-        widget->setGeometry(QRect(qRound(control.x / scale), qRound(control.y / scale),
-                                  askedWidth, askedHeight));
+        widget->setGeometry(QRect(used ? std::max(0, std::min(left, page_->width() - askedWidth)) : left,
+                                  qRound(control.y / scale), askedWidth, askedHeight));
+        if (used) {
+            widget->raise();
+        }
         // A change made here that waits behind a page's read is not in `value` yet, and writing the
         // older one back would lose what was typed (ADR 10192).
         if (control.unanswered) {
@@ -5016,7 +5044,6 @@ void MainWindow::placeControls()
         // ADR 1604: a text control holding the keyboard shows the field's characters, so typing
         // starts from the value the format was made of, and one that does not shows what Table
         // 199's /F displays — what the page shows under it everywhere else.
-        const bool holds = widget->hasFocus() || widget->isAncestorOf(QApplication::focusWidget());
         const QString shows = holds ? value : text(control.displayed);
         switch (control.kind) {
         case 0:
@@ -6407,6 +6434,31 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     breaks->moveCursor(QTextCursor::End);
     breaks->insertPlainText(QStringLiteral("d"));
     keeps(QStringLiteral("the field"), held(10), QStringLiteral("a\u2028b\u2029c\u2028d"));
+
+    // ADR 11251: on a page turned on its side the page draws the words, and a control over them is
+    // seen while it has the keyboard, lying along the longer side of its field.
+    for (QAction* action : window.findChildren<QAction*>()) {
+        if (action->text().remove(QLatin1Char('&')) == QStringLiteral("Left")) {
+            action->trigger();
+            break;
+        }
+    }
+    turn(100);
+    QWidget* field = window.controls_[7];
+    window.page_->setFocus();
+    turn(20);
+    if (field->graphicsEffect() == nullptr || field->width() >= field->height()) {
+        fail(QStringLiteral("a field on its side is %1 by %2 with its upright words in sight")
+                 .arg(field->width())
+                 .arg(field->height()));
+    }
+    field->setFocus();
+    turn(20);
+    if (field->graphicsEffect() != nullptr || field->width() <= field->height()) {
+        fail(QStringLiteral("a field typed into on a turned page is %1 by %2, or unseen")
+                 .arg(field->width())
+                 .arg(field->height()));
+    }
     return failed;
 }
 

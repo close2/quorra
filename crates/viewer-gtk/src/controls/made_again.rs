@@ -36,6 +36,7 @@ pub(super) fn a_field(name: &str, number: u32, control: Control, value: &str) ->
             on_state: None,
             export: None,
             on: false,
+            words_turned: false,
         }],
     }
 }

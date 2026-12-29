@@ -88,6 +88,7 @@ internal sealed record Marks(
 /// <param name="Generation">Its generation.</param>
 /// <param name="Quad">Where the widget is, as a mark's quadrilateral is.</param>
 /// <param name="On">Whether a check box's or radio button's widget is in its on state.</param>
+/// <param name="WordsTurned">Whether the page draws the words it shows, since they lie turned.</param>
 internal sealed record Placed(
     string Field,
     string Shown,
@@ -102,7 +103,8 @@ internal sealed record Placed(
     uint Number,
     ushort Generation,
     float[] Quad,
-    bool On);
+    bool On,
+    bool WordsTurned);
 
 /// <summary>One of §12.5.6.14's open popup windows, which this window draws as its own furniture.</summary>
 /// <param name="Number">The popup annotation's object number, which closes it when activated.</param>
@@ -862,10 +864,14 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
                             "quorra_field_widget",
                             Native.quorra_field_widget(fields, field, widget, &number, &generation, into, &on));
                     }
+                    byte turned = 0;
+                    Library.Check(
+                        "quorra_field_widget_words_turned",
+                        Native.quorra_field_widget_words_turned(fields, field, widget, &turned));
                     placed.Add(new Placed(
                         name, shown, kind, flags, value, displayed,
                         (flags & Native.QUORRA_FIELD_MAX_LEN) != 0 ? maxLength : null, cells, options, chosen,
-                        number, generation, quad, on != 0));
+                        number, generation, quad, on != 0, turned != 0));
                 }
             }
             return placed;

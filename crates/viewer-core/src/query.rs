@@ -1510,6 +1510,10 @@ pub struct FormWidget {
     pub export: Option<String>,
     /// Whether this widget is currently in its on state.
     pub on: bool,
+    /// Whether it shows words that lie turned on the screen, which the page then draws itself
+    /// (`pdf_model::form::Widget::words_turned`): a host keeps its control over them unseen until
+    /// the control has the keyboard (ADR 11251).
+    pub words_turned: bool,
 }
 
 /// One entry of §8.11.4.3's `/Order`, as a layer panel would show it.

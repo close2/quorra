@@ -41,6 +41,7 @@ fn a_selected_radio_button_clicked_off_says_why_it_stays() {
             on_state: Some("A".into()),
             export: None,
             on: true,
+            words_turned: false,
         }],
     };
     let seen = Rc::new(RefCell::new(Vec::new()));

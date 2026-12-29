@@ -42,6 +42,7 @@ fn list_field(commit_on_selection: bool) -> FormField {
             on_state: None,
             export: None,
             on: false,
+            words_turned: false,
         }],
     }
 }

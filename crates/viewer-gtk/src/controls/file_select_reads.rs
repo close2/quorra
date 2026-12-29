@@ -37,6 +37,7 @@ fn upload_field() -> FormField {
             on_state: None,
             export: None,
             on: false,
+            words_turned: false,
         }],
     }
 }

@@ -39,6 +39,7 @@ fn field(multiline: bool, displayed: &str) -> FormField {
             on_state: None,
             export: None,
             on: false,
+            words_turned: false,
         }],
     }
 }

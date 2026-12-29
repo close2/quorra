@@ -36,6 +36,7 @@ fn a_field(control: Control) -> FormField {
             on_state: None,
             export: None,
             on: false,
+            words_turned: false,
         }],
     }
 }

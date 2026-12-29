@@ -652,7 +652,7 @@ Interpretation and drawing are not called by the window directly. They sit behin
 a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends the viewer a
 `Command`, and the viewer answers with `Event`s.
 
-1. A person scrolls or zooms; the host sends `Command::…` to
+1. A person scrolls, zooms or turns the view; the host sends `Command::…` to
    `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). Layout (Table 29's `/PageLayout`) decides
    which pages are on screen (`crates/viewer-core/src/layout.rs`), and
    `crates/viewer-core/src/viewer/layout.rs` (`interpret_arranged`, `schedule`) reads those pages
@@ -770,7 +770,7 @@ sequenceDiagram
 
 **Maintenance note.** Depends on: `crates/viewer-core/src/viewer.rs`,
 `crates/viewer-core/src/command.rs`, `crates/viewer-core/src/event.rs`,
-`crates/viewer-core/src/layout.rs`, `crates/viewer-core/src/open.rs`,
+`crates/viewer-core/src/layout.rs`, `crates/viewer-core/src/open.rs`, `crates/viewer-core/src/open/pages.rs`,
 `crates/viewer-core/src/viewer/layout.rs`, `crates/viewer-core/src/viewer/opening.rs`,
 `crates/viewer-core/src/viewer/anticipation.rs`, `crates/viewer-core/src/viewer/authorizing.rs`,
 `crates/viewer-host/src/drawing.rs`,
@@ -781,7 +781,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285 and ADR 8365. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365 and ADR 11248. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

@@ -242,6 +242,9 @@ pub mod ffi {
         read_only: bool,
         /// For a check box or a radio button: whether it is on.
         on: bool,
+        /// Whether the page draws the words it shows, since they lie turned: the control is unseen
+        /// until it has the keyboard (ADR 11251).
+        words_turned: bool,
         /// Table 232's `/MaxLen`, or -1 where the file states none.
         max_len: i32,
         /// Table 233 bit 22: whether more than one item may be selected.

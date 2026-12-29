@@ -442,7 +442,10 @@ impl ApplicationHandler for App {
 
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x, position.y);
-                if !self.pointed_at_the_context_menu() && !self.pointed_at_the_line() {
+                // A drag the page began is the page's to its end, over the line too.
+                if !self.pointed_at_the_context_menu()
+                    && (self.dragging || !self.pointed_at_the_line())
+                {
                     self.pointer_moved();
                 }
             }
@@ -750,7 +753,9 @@ impl App {
             }
             return;
         }
-        if !self.menu.shown && self.pressed_the_line(at, element) {
+        // The release of a press the page had is the page's, wherever it comes: kept from it, the button
+        // would stay down there.
+        if !self.menu.shown && !self.dragging && self.pressed_the_line(at, element) {
             return;
         }
         if self.menu.shown {

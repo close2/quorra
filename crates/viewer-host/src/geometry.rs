@@ -31,6 +31,17 @@ pub fn bounds(quad: [f32; 8]) -> (f32, f32, f32, f32) {
     (left, top, right - left, bottom - top)
 }
 
+/// Where a control over words that lie turned stands while it has the keyboard: upright, with the
+/// longer side of its `(left, top, width, height)` as its width, inside a window `room` wide.
+///
+/// The control writes upright whatever the page does, and at the width of a line lying on its side
+/// it would show one or two letters of it. Everywhere else the page draws the words (ADR 11251).
+#[must_use]
+pub fn in_use((left, top, width, height): (f32, f32, f32, f32), room: f32) -> (f32, f32, f32, f32) {
+    let (long, short) = (width.max(height), width.min(height));
+    (left.min(room - long).max(0.0), top, long, short)
+}
+
 /// Whether a quadrilateral the viewer answered with covers a point of the same viewport.
 ///
 /// The **bounding box** of the four corners, and for the shape this is asked about that is exact
@@ -88,5 +99,16 @@ mod tests {
         let (_, _, width, height) = bounds([5.0; 8]);
         assert!(width.abs() < f32::EPSILON);
         assert!(height.abs() < f32::EPSILON);
+    }
+
+    /// A line lying on its side is written into upright, as wide as it is long, inside the window.
+    #[test]
+    fn a_control_in_use_over_turned_words_lies_along_its_longer_side() {
+        let tall = (100.0, 40.0, 20.0, 200.0);
+        assert_eq!(super::in_use(tall, 800.0), (100.0, 40.0, 200.0, 20.0));
+        assert_eq!(super::in_use(tall, 250.0), (50.0, 40.0, 200.0, 20.0));
+        assert_eq!(super::in_use(tall, 150.0), (0.0, 40.0, 200.0, 20.0));
+        let wide = (10.0, 40.0, 200.0, 20.0);
+        assert_eq!(super::in_use(wide, 800.0), wide);
     }
 }

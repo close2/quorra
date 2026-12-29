@@ -386,6 +386,25 @@ impl App {
         }
     }
 
+    /// States the language the person types in on the way to `command`, as the clock is read on the
+    /// way there. This window has no text entry to put the language question in, so where another
+    /// window would ask, it states none and says so — never the platform's reading unseen (ADR 5125).
+    fn state_the_typing_language(&mut self, command: &Command) {
+        let viewer = &self.viewer;
+        let (language, said) = self.typing_language.ahead_without_asking(command, || {
+            matches!(
+                viewer.query(Query::SaveReadsTypingLanguage),
+                Answer::SaveReadsTypingLanguage(true)
+            )
+        });
+        if let Some(said) = said {
+            viewer_host::tell!("note: {said}");
+        }
+        if let Some(language) = language {
+            self.pump(VecDeque::from([language]));
+        }
+    }
+
     /// [`Self::pump`], with the commands that waited behind a read just taken in, `arrived`.
     pub(crate) fn pump_what_waited(
         &mut self,
@@ -436,22 +455,7 @@ impl App {
             if let Some(clock) = viewer_host::modification::before(&command) {
                 self.pump(VecDeque::from([clock]));
             }
-            // And the language the person types in, on the same way. This window has no text
-            // entry to put the language question in, so where another window would ask, it states
-            // none and says so — never the platform's reading unseen (ADR 5125).
-            let viewer = &self.viewer;
-            let (language, said) = self.typing_language.ahead_without_asking(&command, || {
-                matches!(
-                    viewer.query(Query::SaveReadsTypingLanguage),
-                    Answer::SaveReadsTypingLanguage(true)
-                )
-            });
-            if let Some(said) = said {
-                viewer_host::tell!("note: {said}");
-            }
-            if let Some(language) = language {
-                self.pump(VecDeque::from([language]));
-            }
+            self.state_the_typing_language(&command);
             let started = std::time::Instant::now();
             // The pointer is its own topic and not `events`: 285 of the 1490 lines of the trace
             // that raised ADR 0227 were pointer moves, and they arrive faster than a person

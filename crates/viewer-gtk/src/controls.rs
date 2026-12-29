@@ -105,8 +105,8 @@ pub(crate) enum FieldChange {
         /// carries on (ADRs 4762, 4933).
         field: QualifiedName,
     },
-    /// A control took the keyboard, so it is to show the field's characters rather than what
-    /// Table 199's `/F` displays: typing starts from the value the format was made of (ADR 1604).
+    /// The keyboard came to a control or left it, which decides what a text control shows (ADR 1604)
+    /// and whether one over turned words is seen (ADR 11251).
     Holds {
         /// The qualified name, as the field tree's link, which the command the change sends
         /// carries on (ADRs 4762, 4933).
@@ -284,6 +284,9 @@ pub(crate) fn build(
     };
     states_its_flags(&control, field);
     names_itself(&control, field);
+    if !matches!(kind, ControlKind::Check { .. } | ControlKind::Radio { .. }) {
+        placed_as_the_keyboard_moves(&control, &field.name.qualified, change);
+    }
     Some(Placed {
         key: (field.name.qualified.clone(), widget.annotation),
         widget: control,
@@ -529,7 +532,6 @@ fn entry(
         }
         commits_on_leaving(&view, &name, suppress, change);
         abandons_on_escape(&view, &name, change);
-        holds_on_entering(&view, &name, change);
         let held = Rc::clone(held);
         let suppress = Rc::clone(suppress);
         let change = Rc::clone(change);
@@ -608,7 +610,6 @@ fn entry(
     commits_on_enter(&entry, &commits, change);
     commits_on_leaving(&entry, &commits, suppress, change);
     abandons_on_escape(&entry, &commits, change);
-    holds_on_entering(&entry, &commits, change);
     if choose_a_file && !field.read_only {
         offer_a_chooser(&entry, &commits, change);
     }
@@ -703,24 +704,30 @@ fn abandons_on_escape(
     control.add_controller(keys);
 }
 
-/// A text control taking the keyboard asks for the field's characters in place of what it
-/// displays (ADR 1604).
+/// A control taking the keyboard or losing it is placed again: a text control shows the field's
+/// characters while it holds it and what the field displays otherwise (ADR 1604), and one over words
+/// that lie turned is seen while it holds it and not otherwise (ADR 11251).
 ///
 /// From an idle for [`commits_on_leaving`]'s reason, and because the host reads which widget has
-/// the keyboard to choose between the two strings: GTK has moved it once the idle runs.
-fn holds_on_entering(
-    control: &impl IsA<gtk4::Widget>,
+/// the keyboard: GTK has moved it once the idle runs.
+fn placed_as_the_keyboard_moves(
+    control: &gtk4::Widget,
     field: &QualifiedName,
     change: &Rc<dyn Fn(FieldChange)>,
 ) {
     let focus = gtk4::EventControllerFocus::new();
-    let field = field.clone();
-    let change = Rc::clone(change);
-    focus.connect_enter(move |_| {
+    let moved = {
         let field = field.clone();
-        let change = Rc::clone(&change);
-        gtk4::glib::idle_add_local_once(move || change(FieldChange::Holds { field }));
-    });
+        let change = Rc::clone(change);
+        move || {
+            let field = field.clone();
+            let change = Rc::clone(&change);
+            gtk4::glib::idle_add_local_once(move || change(FieldChange::Holds { field }));
+        }
+    };
+    let entered = moved.clone();
+    focus.connect_enter(move |_| entered());
+    focus.connect_leave(move |_| moved());
     control.add_controller(focus);
 }
 
@@ -1222,7 +1229,6 @@ fn editable_combo(
     commits_on_enter(&entry, &name, change);
     commits_on_leaving(&entry, &name, suppress, change);
     abandons_on_escape(&entry, &name, change);
-    holds_on_entering(&entry, &name, change);
     let composed = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     // GTK's own style class for "these are one control", which is what makes the pair read as a
     // combo box rather than as an entry that happens to have a button beside it.
@@ -1705,7 +1711,7 @@ pub(crate) fn build_all(
 /// field held before it, so such a control is moved and not written, and the next answer writes it
 /// (ADR 9749).
 pub(crate) fn place(
-    placed: &[Placed],
+    all: &[Placed],
     fields: &[FormField],
     (scale, focused): (f64, Option<&gtk4::Widget>),
     unanswered: &[QualifiedName],
@@ -1717,10 +1723,37 @@ pub(crate) fn place(
     for field in fields {
         for widget in &field.widgets {
             let key = (field.name.qualified.clone(), widget.annotation);
-            let Some(placed) = placed.iter().find(|placed| placed.key == key) else {
+            let Some(placed) = all.iter().find(|placed| placed.key == key) else {
                 continue;
             };
-            let (x, y, width, height) = viewer_host::bounds(widget.quad);
+            let holds = focused.is_some_and(|focused| {
+                focused.is_ancestor(&placed.widget) || *focused == placed.widget
+            }) || has_the_keyboard_in_its_list(&placed.widget);
+            // Words that lie turned are the page's to draw, and the control is there for the
+            // keyboard (ADR 11251).
+            placed.widget.set_opacity(if widget.words_turned && !holds {
+                0.0
+            } else {
+                1.0
+            });
+            let mut bounds = viewer_host::bounds(widget.quad);
+            if widget.words_turned
+                && holds
+                && let Some(page) = placed.widget.parent()
+            {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    reason = "a window's width in device pixels, exact in f32 to 2^24"
+                )]
+                let room = page.width() as f32 * scale as f32;
+                bounds = viewer_host::in_use(bounds, room);
+                // Over the controls it now lies across, and under whatever stands over them all.
+                if let Some(last) = all.last().filter(|last| last.key != key) {
+                    placed.widget.insert_after(&page, Some(&last.widget));
+                }
+            }
+            let (x, y, width, height) = bounds;
             put(&placed.widget, (f64::from(x) / scale, f64::from(y) / scale));
             let (asked_width, asked_height) = (
                 crate::host::logical(f64::from(width), scale),
@@ -1733,9 +1766,6 @@ pub(crate) fn place(
             let (minimum_width, ..) = placed.widget.measure(gtk4::Orientation::Horizontal, -1);
             let (minimum_height, ..) = placed.widget.measure(gtk4::Orientation::Vertical, -1);
             fit.record((asked_width, asked_height), (minimum_width, minimum_height));
-            let holds = focused.is_some_and(|focused| {
-                focused.is_ancestor(&placed.widget) || *focused == placed.widget
-            });
             if !unanswered.contains(&field.name.qualified) {
                 write_back(placed, field, widget, holds);
             }
@@ -1915,6 +1945,8 @@ mod max_len_audit;
 mod past_the_limit;
 #[cfg(test)]
 mod selection_commits;
+#[cfg(test)]
+mod turned_words;
 #[cfg(test)]
 mod zero_characters;
 

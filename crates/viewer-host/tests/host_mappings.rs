@@ -1593,6 +1593,7 @@ fn a_field_whose_control_went_with_the_page_is_finished_with() {
             on_state: None,
             export: None,
             on: false,
+            words_turned: false,
         }],
     };
     let here = [placed("here")];

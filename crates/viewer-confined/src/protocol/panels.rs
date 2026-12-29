@@ -2894,12 +2894,14 @@ pub(super) fn encode_fields(writer: &mut Writer, fields: &[FormField]) {
                 on_state,
                 export,
                 on,
+                words_turned,
             } = widget;
             writer.object(*annotation).quad(*quad);
             writer
                 .option_str(on_state.as_deref())
                 .option_str(export.as_deref())
-                .bool(*on);
+                .bool(*on)
+                .bool(*words_turned);
         }
     }
 }
@@ -3002,6 +3004,7 @@ pub(super) fn decode_fields(reader: &mut Reader<'_>) -> Result<Vec<FormField>, P
                     on_state: reader.option_string("a widget's on state")?,
                     export: reader.option_string("a widget's export value")?,
                     on: reader.bool("a widget's state")?,
+                    words_turned: reader.bool("whether a widget's words lie turned")?,
                 })
             })?,
         })
