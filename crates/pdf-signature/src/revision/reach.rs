@@ -60,8 +60,11 @@ pub(super) struct Ways {
     /// As a member of a page's `/Annots` or of a form's `/Fields`, or as a kid of one: a place
     /// where an annotation or a field stands and nothing else does.
     pub(super) listed: bool,
-    /// As the `/V` of an annotation or a field: a field's value.
+    /// As the `/V` of an annotation or a field, a field's value, or as [`Self::says_the_value`] has it.
     pub(super) value: bool,
+    /// As the `/I` or the `/TI` of a choice field, which say again what is chosen and what of it is seen
+    /// (Table 234).
+    pub(super) says_the_value: bool,
     /// As the value of a page's `/Annots` (Table 31).
     pub(super) annots: bool,
     /// As the value of a form's `/Fields` (Table 224).
@@ -140,7 +143,7 @@ impl Ways {
         !self.drawn_with && !self.appearance && !self.store
     }
 
-    /// Whether nothing but a field's `/V` reaches the object.
+    /// Whether nothing but a field's `/V` reaches the object, or a choice field's `/I` or `/TI`.
     pub(super) fn only_a_value(&self) -> bool {
         !self.store && !self.listed && !self.otherwise && !self.for_another_use()
     }
@@ -759,6 +762,17 @@ impl Walk<'_> {
                     }
                     (Through::Listed | Through::Beside, b"V") => {
                         self.heard(*id, |ways| ways.value = true);
+                        self.is_named_by(id.number, holder);
+                        self.enter(id.number, Through::Elsewhere);
+                        continue;
+                    }
+                    (Through::Listed | Through::Beside, b"I" | b"TI")
+                        if super::field_type(document, dict).as_deref() == Some("Ch") =>
+                    {
+                        self.heard(*id, |ways| {
+                            ways.value = true;
+                            ways.says_the_value = true;
+                        });
                         self.is_named_by(id.number, holder);
                         self.enter(id.number, Through::Elsewhere);
                         continue;

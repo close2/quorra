@@ -146,13 +146,13 @@ fn under_allowance(bytes: Vec<u8>, allowance: Option<u64>) -> pdf_model::Interpr
     pdf_model::content::interpret_with(&document, &page, &state)
 }
 
-/// Forty forms, each placing the next twice, the last setting a colour: ADR 4075 does not admit
-/// `0 g` (a colour operator can report in some state), so every one of the 2^40 - 1 placements
+/// Forty forms, each placing the next twice, the last selecting a colour space: ADR 4075 does not admit
+/// `cs` (it names a resource, which can be refused and is then reported), so every one of the 2^40 - 1 placements
 /// would be read. A host with no person to stop it states an allowance, and the page is refused by
 /// name at the first placement past it, inside the bounds (the owner's A2239, ADR 6709).
 #[test]
 fn forty_forms_that_set_a_colour_are_refused_by_name_past_a_hosts_allowance() {
-    let bytes = chain(40, "0 g", "/N Do /N Do");
+    let bytes = chain(40, "/DeviceGray cs", "/N Do /N Do");
     let outcome = hostile_shapes::in_a_child(bounds(), move || {
         let interpretation = under_allowance(bytes, Some(1_000));
         assert_eq!(
@@ -185,7 +185,7 @@ fn forty_forms_that_set_a_colour_are_refused_by_name_past_a_hosts_allowance() {
 #[test]
 fn with_no_allowance_every_placement_is_read_and_none_is_refused() {
     let entries = (1u64 << 12) - 1;
-    let unbounded = under_allowance(chain(12, "0 g", "/N Do /N Do"), None);
+    let unbounded = under_allowance(chain(12, "/DeviceGray cs", "/N Do /N Do"), None);
     assert!(
         unbounded.unsupported.is_empty(),
         "no allowance, nothing refused: {:?}",
@@ -196,7 +196,7 @@ fn with_no_allowance_every_placement_is_read_and_none_is_refused() {
         "each placement entered once"
     );
 
-    let at = under_allowance(chain(12, "0 g", "/N Do /N Do"), Some(entries));
+    let at = under_allowance(chain(12, "/DeviceGray cs", "/N Do /N Do"), Some(entries));
     assert_eq!(
         at.past_form_entry_allowance(),
         None,
@@ -204,7 +204,10 @@ fn with_no_allowance_every_placement_is_read_and_none_is_refused() {
     );
     assert_eq!(at.display_list, unbounded.display_list);
 
-    let short = under_allowance(chain(12, "0 g", "/N Do /N Do"), Some(entries - 1));
+    let short = under_allowance(
+        chain(12, "/DeviceGray cs", "/N Do /N Do"),
+        Some(entries - 1),
+    );
     assert_eq!(
         short.past_form_entry_allowance(),
         Some(pdf_model::FormEntryRefusal {

@@ -20,8 +20,8 @@ use pdf_syntax::{Dictionary, Object};
 
 use super::claim::{Claim, Claims, Place, Stands, written};
 use super::{
-    Bucket, Evidence, Exercise, Kind, Operation, can_be_a_value, field_type, is_another_annotation,
-    name, named_in, steps,
+    Bucket, Evidence, Exercise, Kind, Operation, can_be_a_value, field_type, filling,
+    is_another_annotation, name, named_in, steps,
 };
 
 /// What an entry holds that may be, or has to be, an object of its own.
@@ -333,7 +333,12 @@ pub(super) fn place_what_stood(evidence: &Evidence<'_>, claims: &mut Claims) -> 
             _ => continue,
         };
         let is_a_value = ways.only_a_value();
-        let Some(part) = ways.only_as_a_part().or(is_a_value.then_some(Part::Value)) else {
+        let of_a_value = if ways.says_the_value {
+            Part::Plain
+        } else {
+            Part::Value
+        };
+        let Some(part) = ways.only_as_a_part().or(is_a_value.then_some(of_a_value)) else {
             continue;
         };
         if !part.is(&evidence.before(number)) || !(now.is_null() || part.is(&now)) {
@@ -341,9 +346,15 @@ pub(super) fn place_what_stood(evidence: &Evidence<'_>, claims: &mut Claims) -> 
         }
         let holders = || evidence.reached.named_by(number);
         let (kind, operation) = if is_a_value {
-            if !can_be_a_value(evidence.current, &now)
-                || !holders().all(|field| is_the_value_of(evidence, number, field))
-            {
+            let is_filled = |field| {
+                if part == Part::Plain {
+                    says_the_value_of(evidence, number, field)
+                } else {
+                    can_be_a_value(evidence.current, &now)
+                        && is_the_value_of(evidence, number, field)
+                }
+            };
+            if !holders().all(is_filled) {
                 continue;
             }
             fields.extend(holders());
@@ -375,6 +386,38 @@ fn is_the_value_of(evidence: &Evidence<'_>, number: u32, field: u32) -> bool {
         .is_some_and(|value| value.number == number)
         && !is_another_annotation(&dict)
         && field_type(evidence.signed, &dict).is_some_and(|kind| kind != "Sig")
+}
+
+/// Whether object `number` is what the signed revision's choice field `field` states as its `/I` or its
+/// `/TI`, and either says of the value the field has now what filling it in writes there
+/// ([`filling::is_filling`], ADR 11185).
+fn says_the_value_of(evidence: &Evidence<'_>, number: u32, field: u32) -> bool {
+    steps::step();
+    let (Object::Dictionary(was), Object::Dictionary(now)) =
+        (evidence.before(field), evidence.after(field))
+    else {
+        return false;
+    };
+    let names_it = |key: &&str| {
+        was.get(key)
+            .and_then(Object::as_reference)
+            .is_some_and(|named| named.number == number)
+    };
+    let is_another_value =
+        !evidence
+            .fields_after
+            .has_the_value_of(&now, &evidence.fields_before, &was);
+    let moved = ["I", "TI"]
+        .into_iter()
+        .filter(names_it)
+        .chain(is_another_value.then_some("V"))
+        .map(str::as_bytes);
+    !is_another_annotation(&was)
+        && !is_another_annotation(&now)
+        // An object that is the value as well is no index of an item.
+        && !names_it(&"V")
+        && field_type(evidence.signed, &was).as_deref() == Some("Ch")
+        && filling::is_filling(evidence, "Ch", (&was, &now), moved)
 }
 
 /// Places each unplaced object that an admitted one names as a [`Part`] of itself, and what that

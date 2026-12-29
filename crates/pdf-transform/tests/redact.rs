@@ -1565,9 +1565,6 @@ fn no_mark_moves_outside_the_region_when_a_curve_is_cut() {
     );
 }
 
-/// A path that is also §8.5.4's clipping boundary is refused: cutting its geometry would move
-/// the boundary every mark after the painting operator is held to, which is content the
-/// annotation did not identify.
 /// A path that is also §8.5.4's clipping boundary keeps the boundary and loses the marks.
 ///
 /// The clause separates the two acts in time, which is what lets a cut take one without the
@@ -1660,6 +1657,155 @@ fn a_clipping_operator_before_the_last_construction_still_bounds_the_whole_path(
         "and the marks inside the region are gone"
     );
 }
+
+/// 3406-N01: an outline that marks were painted through is a trace of them, so its part under the
+/// region goes, and what is seen through the rest of it is what was seen (§8.5.4, §12.5.6.23).
+///
+/// The shapes are a star that winds twice round its middle under each of the two rules, a circle of
+/// curves, a ring, and a triangle of which nothing is outside the region. Every point named below is
+/// inside the region but those of the outlines' other parts, which stay.
+#[test]
+fn an_outline_that_clips_loses_its_part_under_the_region() {
+    let star = "100.125 170 m 60.25 40 l 165 120 l 35 120 l 140.5 50.25 l h";
+    let circle = "150 90.5 m 150 118 128 140.75 100 140.75 c 72 140.75 50 118 50 90.75 c \
+                  50 63 72 40.25 100 40.25 c 128 40.25 150 63 150 90.5 c h";
+    let ring = "30 30 140 120 re 60.5 50 m 60.5 130 l 130 130 l 130 50.5 l h";
+    let within = "80.5 60 m 100 95.25 l 130 60 l h";
+    let region = [70, 45, 170, 105];
+    let annotation = "<< /Type /Annot /Subtype /Redact /Rect [70 45 170 105] >>";
+    for (outline, rule, gone) in [
+        (star, "W", "140.5"),
+        (star, "W*", "140.5"),
+        (circle, "W", "90.5"),
+        (ring, "W*", "50.5"),
+        (within, "W", "95.25"),
+    ] {
+        let content = |paint: &str| format!("0 0 1 rg {outline} {rule} {paint} 0 0 200 200 re f");
+        for paint in ["n", "f"] {
+            let bytes = build(&content(paint), &[annotation]);
+            let before = pixels(&build(&content(paint), &[]));
+            let (report, out) = redact(&bytes);
+            let case = format!("{outline} {rule} {paint}");
+            assert!(report.refused.is_empty(), "{case}: {:?}", report.refused);
+            assert_eq!(report.warnings, [], "{case}");
+            let after = pixels(&out);
+            for x in 0..200 {
+                for y in 0..200 {
+                    let is_beside = |at: u32, edge: u32| at.abs_diff(edge) <= 1;
+                    let [x0, y0, x1, y1] = region;
+                    if [x0, x1].iter().any(|edge| is_beside(x, *edge))
+                        || [y0, y1].iter().any(|edge| is_beside(y, *edge))
+                    {
+                        continue;
+                    }
+                    let is_inside = (x0..x1).contains(&x) && (y0..y1).contains(&y);
+                    let expected = if is_inside {
+                        [255, 255, 255]
+                    } else {
+                        page_pixel(&before, x, y)
+                    };
+                    let found = page_pixel(&after, x, y);
+                    // The shared sides of the pieces show no line.
+                    let mut both = found.iter().zip(expected);
+                    let is_near = both.all(|(a, b)| a.abs_diff(b) <= CURVE_STEPS);
+                    assert!(is_near, "{case} at {x} {y}: {found:?} and not {expected:?}");
+                }
+            }
+            let written = byte_readings(&out).join("\n");
+            assert!(!written.contains(gone), "{case}: {written}");
+        }
+    }
+}
+
+/// 3420-N01: where a mark stood is a trace of it, so the operators that place a mark the region takes go
+/// with it, and those that later marks rest on leave every one of them where it was (§8.4.2, §9.4.2,
+/// §12.5.6.23).
+#[test]
+fn the_places_of_what_was_taken_go() {
+    let region = [70.0, 45.0, 170.0, 105.0];
+    let annotation = "<< /Type /Annot /Subtype /Redact /Rect [70 45 170 105] >>";
+    // Of each, what is written no more and what still is.
+    let cases: [(&str, &str, &[&str], &[&str]); 9] = [
+        (
+            "a shape placed by its own transform",
+            "q 1 0 0 1 81.25 52.5 cm 0 0 9 9 re f Q q 1 0 0 1 20 150 cm 0 0 9 9 re f Q",
+            &["81.25", "52.5"],
+            &["20 150"],
+        ),
+        (
+            "a transform a mark outside rests on too",
+            "q 1 0 0 1 81.25 52.5 cm 0 0 9 9 re f 0 90 9 9 re f Q",
+            &[],
+            &["81.25"],
+        ),
+        (
+            "a clip of its own, in a q of its own",
+            "q q 81.25 52.5 20 20 re W n 75 48 60 40 re f Q Q 20 150 9 9 re f",
+            &["81.25", "52.5"],
+            &["20 150"],
+        ),
+        (
+            "words between words",
+            "BT /F1 12 Tf 20 150 Td (KEEP) Tj 61.25 -92.5 Td (GO) Tj 10.5 -7.25 Td (GO) Tj \
+             -61.75 -29.75 Td (STAY) Tj ET",
+            &["61.25", "92.5", "10.5", "7.25", "61.75", "29.75"],
+            &["10 -129.5 Td"],
+        ),
+        (
+            "words placed by a matrix",
+            "BT /F1 12 Tf 1 0 0 1 81.25 52.5 Tm (GO) Tj 1 0 0 1 20 20 Tm (STAY) Tj ET",
+            &["81.25", "52.5"],
+            &["20 20"],
+        ),
+        (
+            "words after a matrix that placed what goes",
+            "BT /F1 12 Tf 2 0 0 2 81.25 52.5 Tm (G) Tj -30.625 45.5 Td (STAY) Tj ET",
+            &["81.25", "52.5", "30.625", "45.5"],
+            &["2 0 0 2 20 143.5 Tm"],
+        ),
+        (
+            "words with nothing after them",
+            "BT /F1 12 Tf 20 150 Td (KEEP) Tj 61.25 -92.5 Td (GO) Tj 3.75 -5.5 TD ET \
+             BT /F1 12 Tf 20 20 Td (STAY) Tj ET",
+            &["61.25", "92.5", "3.75"],
+            &["20 20"],
+        ),
+        (
+            "a leading that a later line reads",
+            "BT /F1 12 Tf 81.25 82.5 Td (GO) Tj 3.75 -15.5 TD ET \
+             BT 20 150 Td (KEEP) Tj T* (STAY) Tj ET",
+            &["81.25", "82.5", "3.75"],
+            &["15.5 TL"],
+        ),
+        (
+            "words on the line of what goes",
+            "BT /F1 12 Tf 34 60 Td (KEEP  ) Tj (GOES) Tj 0 90 Td (STAY) Tj ET",
+            &[],
+            &["0 90 Td"],
+        ),
+    ];
+    for (case, content, gone, kept) in cases {
+        let content = format!("0 0 1 rg {content}");
+        assert!(gone.iter().all(|trace| content.contains(trace)), "{case}");
+        let bytes = build(&content, &[annotation]);
+        let (report, out) = redact(&bytes);
+        assert!(report.refused.is_empty(), "{case}: {:?}", report.refused);
+        held_outside_within(&bytes, &out, region, 0);
+        let written = byte_readings(&out).join("\n");
+        for trace in gone {
+            assert!(!written.contains(trace), "{case}, {trace}: {written}");
+        }
+        for trace in kept {
+            assert!(written.contains(trace), "{case}, {trace}: {written}");
+        }
+    }
+}
+
+/// How far a pixel on a curved clip may move where the clip is cut, in steps of eight bits.
+///
+/// A piece of a curve lies on the curve (`redact::paths`), and a rasteriser draws each piece by lines
+/// of its own, so the edge between two crossings moves by less than its flatness tolerance (§10.7.2).
+const CURVE_STEPS: u8 = 2;
 
 /// A document with no `/Redact` annotation is written unchanged, and its text re-extracts.
 #[test]
@@ -8397,7 +8543,7 @@ fn the_radial_example_of_8_7_4_5_4_is_redacted() {
         contains(&out, b"/C1 [0.631 0.278 1 0.027]"),
         "the functions are the producer's, as the writer spells their numbers"
     );
-    held_outside_and_blank_inside(&bytes, &out, region, &[]);
+    held_outside_within(&bytes, &out, region, CURVE_STEPS);
 }
 
 /// A function-based shading (§8.7.4.5.2) over x, y = 20…180 whose 2-in sampled function is a 9 by

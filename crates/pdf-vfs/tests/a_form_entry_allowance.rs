@@ -32,7 +32,7 @@ fn forty_forms_that_set_a_colour() -> Vec<u8> {
     ];
     for level in 0..LEVELS {
         let (resources, content) = if level + 1 == LEVELS {
-            ("<< >>".to_owned(), "0 g")
+            ("<< >>".to_owned(), "/DeviceGray cs")
         } else {
             (
                 format!("<< /XObject << /N {} 0 R >> >>", 6 + level),

@@ -15,7 +15,8 @@ use pdf_syntax::Document;
 /// A page 200 units square with `entries` in its dictionary and `content` in Helvetica as `/F1`.
 ///
 /// `/F2` is a composite font whose encoding nothing defines and whose program is not there. `/M`
-/// sets a soft mask whose group shows a string and selects no font.
+/// sets a soft mask whose group shows a string and selects no font. `/P` is a tiling pattern of cells 100
+/// units square, each of which shows a string near its left edge and one outside its box.
 fn read(entries: &str, content: &str) -> (Interpretation, Ledger) {
     let source = format!(
         "%PDF-1.7\n\
@@ -24,7 +25,8 @@ fn read(entries: &str, content: &str) -> (Interpretation, Ledger) {
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
          3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R {entries} \
          /Resources << /Font << /F1 4 0 R /F2 8 0 R >> /Properties << /Away 6 0 R >> \
-         /ExtGState << /M << /SMask << /S /Alpha /G 7 0 R >> >> >> >> >>\nendobj\n\
+         /ExtGState << /M << /SMask << /S /Alpha /G 7 0 R >> >> >> \
+         /Pattern << /P 10 0 R >> >> >>\nendobj\n\
          4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
          5 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
          6 0 obj\n<< /Type /OCG /Name (Away) >>\nendobj\n\
@@ -34,9 +36,13 @@ fn read(entries: &str, content: &str) -> (Interpretation, Ledger) {
          /DescendantFonts [9 0 R] >>\nendobj\n\
          9 0 obj\n<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Gone /DW 500 /CIDSystemInfo \
          << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>\nendobj\n\
-         trailer\n<< /Size 10 /Root 1 0 R >>\n",
+         10 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 \
+         /YStep 100 /Resources << /Font << /F1 4 0 R >> >> /Length {} >>\nstream\n{CELL}\nendstream\n\
+         endobj\n\
+         trailer\n<< /Size 11 /Root 1 0 R >>\n",
         content.len(),
-        MASK.len()
+        MASK.len(),
+        CELL.len()
     );
     let document = Document::open(source.into_bytes()).expect("a document");
     let page = pdf_model::Pages::new(&document).get(0).expect("its page");
@@ -45,6 +51,9 @@ fn read(entries: &str, content: &str) -> (Interpretation, Ledger) {
 
 /// The content of the soft mask's group.
 const MASK: &str = "0 0 200 200 re f BT 10 10 Td (masked) Tj ET";
+
+/// The content of the pattern's cell.
+const CELL: &str = "BT /F1 10 Tf 10 40 Td (near) Tj 110 0 Td (out) Tj ET";
 
 /// The text of each replaced sequence, as the page's text holds it where the ledger says it is.
 fn texts<'a>(read: &'a Interpretation, ledger: &Ledger) -> Vec<&'a str> {
@@ -116,18 +125,32 @@ fn a_replacement_says_why_the_marks_it_stands_for_are_not_there() {
     );
 }
 
+/// The characters the ledger says a clip took.
+fn away<'a>(read: &'a Interpretation, ledger: &Ledger) -> Vec<&'a str> {
+    ledger
+        .clipped_away()
+        .iter()
+        .filter_map(|&at| read.text_layer.get(at))
+        .filter_map(|placed| read.text.get(placed.span.clone()))
+        .collect()
+}
+
+/// 3436-C10: a cell is read at one site of its lattice and seen at every other (§8.7.3.1), so a word that
+/// the painted area hides at that site is not away: here it is seen at the next. What the cell's own
+/// `/BBox` takes is away at every site.
+#[test]
+fn text_in_a_cell_is_asked_of_the_cells_own_clips() {
+    let (read, ledger) = read("", "/Pattern cs /P scn 60 0 110 100 re f");
+    assert_eq!(away(&read, &ledger).concat(), "out", "{:?}", read.text);
+}
+
 #[test]
 fn text_outside_the_shape_of_a_clip_is_away_though_it_is_inside_its_rectangle() {
     // A triangle whose rectangle is the page: its upper right half is outside it.
     let content = "q 0 0 m 200 0 l 0 200 l h W n \
                    BT /F1 10 Tf 150 150 Td (a) Tj -130 -130 Td (b) Tj 78 72 Td (c) Tj ET Q";
     let (read, ledger) = read("", content);
-    let away: Vec<&str> = ledger
-        .clipped_away()
-        .iter()
-        .filter_map(|&at| read.text_layer.get(at))
-        .filter_map(|placed| read.text.get(placed.span.clone()))
-        .collect();
+    let away = away(&read, &ledger);
     // The third stands on the slope at (98, 92), so some of it is seen.
     assert_eq!(away, ["a"], "{:?}", read.text);
 }

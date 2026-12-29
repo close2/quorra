@@ -438,6 +438,27 @@ fn filed(files: &[(&str, &str)]) -> Vec<u8> {
     built(&objects)
 }
 
+/// 3401-N02: a name a document files something under may be of any length (§7.11.4.1), and an entry of a
+/// directory at most 255 bytes, so a longer name is listed cut, with its extension, and one more file of
+/// it with its number; each reads its own bytes.
+#[test]
+fn a_name_longer_than_a_directory_takes_is_cut_and_reads_its_file() {
+    let long = "ä".repeat(200);
+    let (one, two) = (format!("{long}.txt"), format!("{long}b.txt"));
+    let vfs = mounted(filed(&[
+        (&one, "one"),
+        (&two, "two"),
+        ("short.txt", "three"),
+    ]));
+    let first = format!("{}.txt", "ä".repeat(125));
+    let second = format!("{}.txt~2", "ä".repeat(124));
+    let listed = names(&vfs, "/attachments");
+    assert!(listed.iter().all(|name| name.len() <= 255), "{listed:?}");
+    assert_eq!(listed, ["short.txt", second.as_str(), &first]);
+    assert_eq!(read(&vfs, &format!("/attachments/{first}")), b"one");
+    assert_eq!(read(&vfs, &format!("/attachments/{second}")), b"two");
+}
+
 /// F05 and the owner's answer A1404: a document's own Unicode name is listed, and the listed name
 /// resolves; a bidirectional control is not listed at all.
 #[test]

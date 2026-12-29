@@ -22,26 +22,88 @@ use super::certain::one_rectangle;
 use super::located::Category;
 use super::painting::named_operator;
 use super::selected::Selected;
-use super::{Operand, Walk, cut_to_complement, holds, mapping, overlaps, paths};
+use super::{Operand, Walk, admits_a_cut, cut_to_complement, holds, mapping, overlaps, paths};
 
 impl Walk<'_> {
+    /// `n`, which ends at `end` the path that paints nothing: a boundary it states loses its part under
+    /// the regions ([`Self::cut_clip`]) and narrows the clip.
+    pub(super) fn end_path(&mut self, end: usize) {
+        let Some(mut path) = self.path.take() else {
+            return;
+        };
+        path.finish();
+        if let Some(boundary) = self.cut_clip(&path) {
+            self.edits.push((path.start, end, boundary));
+        }
+        self.narrow_clip(&path);
+    }
+
+    /// The clipping boundary `path` sets, stated without its part under the regions; `None` where it
+    /// stands as the producer wrote it.
+    ///
+    /// What is painted through an outline has its shape, so an outline that stays is a trace of the
+    /// marks it shaped, and §12.5.6.23 has a removal leave none. Nothing painted under a region is
+    /// left, so nothing that is left is seen through the part that goes. A rectangle says where
+    /// something was and not what: it stands, and is counted where it shaped a mark
+    /// ([`Walk::clip_filled`]).
+    ///
+    /// An outline stands whole, and is named, where the cut cannot be taken exactly and in a tiling
+    /// pattern's cell, whose one stream is every tile's (ADR 11181).
+    pub(super) fn cut_clip(&mut self, path: &super::PathObject) -> Option<Vec<u8>> {
+        let rule = path.clips?;
+        let bounds = path.bbox?;
+        let region = *self
+            .regions
+            .iter()
+            .find(|region| overlaps(**region, bounds))?;
+        if one_rectangle(path).is_some() {
+            return None;
+        }
+        let cut = (!self.in_cell && admits_a_cut(path).is_ok())
+            .then(|| {
+                cut_to_complement(
+                    &path.filled_rings(),
+                    &self.region_bounds(),
+                    mapping(path.ctm),
+                )
+            })
+            // not a repair: the outline then stays as it was, which `clip_kept` has the report say.
+            .and_then(Result::ok);
+        let (Some(cut), Some(inverse)) = (cut, path.ctm.invert()) else {
+            self.left.clip_kept();
+            return None;
+        };
+        let mut boundary = String::new();
+        paths::write_polygons(&mut boundary, &cut);
+        if cut.is_empty() {
+            // A boundary that encloses nothing may still let one device pixel through (§10.7.4's
+            // scan conversion), so it stands in the region, where no mark is left.
+            let middle = Point::new(region[0].midpoint(region[2]), region[1].midpoint(region[3]));
+            let at = inverse.apply(middle);
+            let at = kurbo::Point::new(f64::from(at.x), f64::from(at.y));
+            paths::write_polygons(
+                &mut boundary,
+                &[paths::SubPath::from_vec(vec![
+                    kurbo::PathEl::MoveTo(at),
+                    kurbo::PathEl::LineTo(at),
+                    kurbo::PathEl::ClosePath,
+                ])],
+            );
+        }
+        boundary.push_str(rule);
+        boundary.push_str(" n\n");
+        Some(boundary.into_bytes())
+    }
+
     /// Narrows the clip bound by a path that §8.5.4's `W` or `W*` made a clipping boundary.
     ///
     /// The path's box contains the path, so the intersection contains the clip it sets. A
     /// clipping path with no points names no area, and nothing is painted through it.
     pub(super) fn narrow_clip(&mut self, path: &super::PathObject) {
-        if !path.clips {
+        if path.clips.is_none() {
             return;
         }
         let bounds = path.bbox.unwrap_or([0.0, 0.0, 0.0, 0.0]);
-        // The boundary is restated as the producer wrote it (ADR 1248), and what is painted through
-        // an outline has its shape. A rectangle says where something was, and not what.
-        if path.bbox.is_some()
-            && self.regions.iter().any(|region| overlaps(*region, bounds))
-            && one_rectangle(path).is_none()
-        {
-            self.left.clip_kept();
-        }
         self.graphics.clip = Some(match self.graphics.clip {
             Some(clip) => [
                 clip[0].max(bounds[0]),

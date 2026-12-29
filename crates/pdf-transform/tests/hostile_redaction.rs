@@ -302,7 +302,7 @@ fn a_deep_shared_chain_carries_no_original_into_the_redacted_page() {
 }
 
 /// Forty forms each drawing the next twice, the last setting a colour, under the region: 2^40 - 1
-/// placements, and ADR 4075 does not admit `0 g`, so the interpreter the walk reads the page
+/// placements, and ADR 4075 does not admit `cs`, so the interpreter the walk reads the page
 /// through would enter every one of them and keep nothing (ADR 6109). Forms F1 to F40 are objects
 /// 6 to 45.
 fn forty_forms_that_set_a_colour() -> Vec<u8> {
@@ -310,7 +310,7 @@ fn forty_forms_that_set_a_colour() -> Vec<u8> {
     let forms: Vec<Vec<u8>> = (0..LEVELS)
         .map(|level| {
             if level + 1 == LEVELS {
-                form("<< >>", "0 g")
+                form("<< >>", "/DeviceGray cs")
             } else {
                 form(
                     &format!("<< /XObject << /N {} 0 R >> >>", 7 + level),

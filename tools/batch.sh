@@ -386,9 +386,11 @@ build_what_it_starts() {
 
 # What stands in the worktree now, as a git tree object: HEAD with every change and every new file
 # that no ignore pattern hides. A submodule keeps HEAD's own link, because a lane's worktree holds a
-# symbolic link where it stands, and `scratchpad/` is the rounds' own.
+# symbolic link where it stands. `scratchpad/`, the rounds' own, is hidden by `.gitignore`, and is not
+# named here: `git add` ends with 1 where a pathspec names an ignored path that is there, to leave it
+# out as much as to take it.
 tree_now() {
-    local index path leave=(':(exclude)scratchpad')
+    local index path leave=()
     index=$(mktemp -u) || return 1
     while IFS= read -r path; do leave+=(":(exclude)$path"); done \
         < <(git -C "$wt" ls-tree -r HEAD | sed -n 's/^160000 [^\t]*\t//p')

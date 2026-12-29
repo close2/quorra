@@ -670,7 +670,8 @@ or when a broken constraint stops withholding the verdict of stage 5.
    (`crates/pdf-signature/src/revision/reach.rs`), never by what the update calls it. The comparison starts from every difference between the two states, the trailer's among them,
    and each is unplaced until an admission has looked at it (ADR 10378). What an added signature
    field, annotation or button has to name is admitted with it by its own table (ADR 10434),
-   items chosen in a list and a rich text value are filling in (ADR 10435), a second seal is
+   items chosen in a list and a rich text value are filling in (ADR 10435), the first two also where they are
+   objects of their own (ADR 11185), a second seal is
    counted wherever it may show (ADR 10436), and what a field's `/AP` names is an appearance or it
    is a change (ADR 10440). A `/DV` that is the field's own signature goes with it (ADR 10594), and one
    signature that two fields show at two places is no signature applied, and is named as that
@@ -698,7 +699,8 @@ or when a broken constraint stops withholding the verdict of stage 5.
    viewer-core's `crates/viewer-core/src/notes.rs::Compared` takes the comparison of the current file
    with the signed revision once per signature, gives its `later` to the verdict's `Binding`, and
    words the same comparison in `modifications` (including `ranked_by_field_mdp`), so the sentence
-   and the reservation come from one comparison. One refusal withholds nothing: a range covering the
+   and the reservation come from one comparison. It also names a field the changes left showing other words than its
+   value, read back from its appearance (`crates/pdf-model/src/shown_value.rs`); that withholds nothing (ADR 11180). One refusal withholds nothing: a range covering the
    whole file has no update after it, so where the comparison was refused only because this reader
    rebuilt the file's table by scanning, `later` is `None` and `modifications` says why (ADR 8673).
 3. **Every answer becomes a sentence, and no sentence says more than its answer.**
@@ -798,7 +800,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112 and ADR 11113, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180 and ADR 11185, `crates/pdf-model/src/shown_value.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

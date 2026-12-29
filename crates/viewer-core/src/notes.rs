@@ -11,8 +11,10 @@
 //!
 //! Nothing here is an error and nothing here stops a document opening.
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use pdf_model::shown_value::{ShownValues, Shows, Work};
 use pdf_signature::signature::{
     EarlierSignatures, PadesDeparture, PadesProfile, ReferenceDigest, SigningCertificateBinding,
     earlier_signatures,
@@ -1027,6 +1029,8 @@ fn signatures(
     let earlier = earlier.get_or_init(|| earlier_signatures(document));
     let usage_rights = every_usage_rights_signature(earlier, document);
     let signatures = signatures_with(&permissions, &usage_rights, earlier, document);
+    // What the fields show is asked once for every signature that is before an update of them.
+    let mut fields = ShownValues::of(document, Work::default());
     // Those of an earlier revision alone stand last.
     let named = signatures.len().saturating_sub(earlier.signatures.len());
     notes.extend(earlier.cut.then(|| EARLIER_REVISIONS_NOT_WALKED.to_owned()));
@@ -1115,7 +1119,7 @@ fn signatures(
         let stated = compared.stated.as_ref().unwrap_or(signature);
         about_one(stated, document, length, &asked, notes, fetchable);
         done_to_the_signature(stated != signature, index >= named, notes);
-        modifications(&compared, notes);
+        modifications(&compared, &mut fields, notes);
         merge_wanted(
             &mut fetchable.revocation,
             signature.revocation_wanted(&stored, &reading.anchors, &material, trust.anchors.at()),
@@ -2960,7 +2964,7 @@ fn permissions_stated(
 /// may change is owed an answer whether or not anything did. The rankings are two and they fire
 /// separately: Table 257's levels are asked of the `/DocMDP` signature and Table 258's rights of
 /// the `/UR3` one, which is where §12.8.6's table puts each.
-fn modifications(compared: &Compared, notes: &mut Vec<String>) {
+fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut Vec<String>) {
     let Some(comparison) = compared.comparison.as_ref() else {
         return;
     };
@@ -3017,6 +3021,7 @@ fn modifications(compared: &Compared, notes: &mut Vec<String>) {
             said.join("; ")
         ));
         notes.extend(done_besides(comparison));
+        notes.extend(shown_beside_the_value(comparison, fields));
     }
     notes.extend(left_out.iter().map(|entry| left_out_sentence(entry)));
     if let Some(level) = compared.level {
@@ -3670,6 +3675,91 @@ fn done_besides(comparison: &pdf_signature::revision::Comparison) -> impl Iterat
     .flatten()
 }
 
+/// How many fields that show other words than their value are named for one signature.
+const FIELDS_NAMED: usize = 8;
+
+/// What a person is told of the text and choice fields that an update left showing other words than
+/// their value, and of those that could not be asked (§12.7.4.3, ADR 11180).
+///
+/// A field that said the same two things in the signed revision is left out, because no update made
+/// them differ.
+fn shown_beside_the_value(
+    comparison: &pdf_signature::revision::Comparison,
+    fields: &mut ShownValues<'_>,
+) -> Vec<String> {
+    let mut otherwise = Vec::new();
+    let (mut unread, mut left) = (0_usize, 0_usize);
+    for (widget, shows) in fields.ask(&comparison.fields_touched(fields.document())) {
+        match shows {
+            Shows::TheValue => {}
+            Shows::Otherwise(what) => otherwise.push((widget, what)),
+            Shows::Unread => unread = unread.saturating_add(1),
+            Shows::NotAsked => left = left.saturating_add(1),
+        }
+    }
+    if !otherwise.is_empty() {
+        let widgets: Vec<_> = otherwise.iter().map(|(widget, _)| *widget).collect();
+        let mut then = ShownValues::of(comparison.signed_revision(), fields.work());
+        let then: BTreeMap<_, _> = then.ask(&widgets).into_iter().collect();
+        otherwise.retain(|(widget, now)| {
+            !matches!(then.get(widget), Some(Shows::Otherwise(then)) if then == now)
+        });
+    }
+    let more = otherwise.len().saturating_sub(FIELDS_NAMED);
+    let mut said: Vec<String> = otherwise
+        .into_iter()
+        .take(FIELDS_NAMED)
+        .map(|(_, what)| {
+            format!(
+                "the field \"{}\" now shows \"{}\" on the page and holds the value \"{}\": \
+                 the page says one thing and the form another{}",
+                shortened(&what.field),
+                shortened(&what.shown),
+                shortened(&what.value),
+                if what.is_formatted {
+                    ". The field has a script that writes its value in another form (Table 199's \
+                     /F), which may be all the difference there is"
+                } else {
+                    ""
+                }
+            )
+        })
+        .collect();
+    if more > 0 {
+        said.push(format!(
+            "{more} more field(s) show other words on the page than the value they hold"
+        ));
+    }
+    if unread > 0 {
+        said.push(format!(
+            "{unread} of the form fields touched since that signature show letters this program \
+             cannot read back, so whether they show the value they hold is not known"
+        ));
+    }
+    if left > 0 {
+        said.push(format!(
+            "{left} more form fields were touched since that signature than this program draws to \
+             compare what they show with the value they hold"
+        ));
+    }
+    said
+}
+
+/// `words` as far as a sentence quotes them.
+fn shortened(words: &str) -> String {
+    const LETTERS: usize = 80;
+    let mut letters = words.chars();
+    let mut short: String = letters
+        .by_ref()
+        .take(LETTERS)
+        .map(|letter| if letter.is_control() { ' ' } else { letter })
+        .collect();
+    if letters.next().is_some() {
+        short.push('…');
+    }
+    short
+}
+
 /// What the two tables that rank a change do not name and this program admits beside what they do
 /// (ADRs 10342 and 10343), said wherever everything that changed was permitted: a person who is told
 /// that an update held only what the tables allow is told what else it held.
@@ -3803,8 +3893,8 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::OutsideTheDocument => "objects nothing in the document leads to (§7.7.1)",
         Kind::FieldFilledIn => "a form field filled in",
         Kind::FieldDrawnAgain => {
-            "a form field drawn again with the value it had, and whether it shows that value is asked \
-             of check boxes and radio buttons alone, and said below where the update made one differ"
+            "a form field drawn again with the value it had; where the update made it show something \
+             else than that value, it is said below"
         }
         Kind::Signing => "a signature applied",
         Kind::SignatureUndone => "a signature taken away or changed",
@@ -5555,7 +5645,9 @@ mod tests {
         let whole = recovered_certification(true);
         assert_eq!(whole.later(), None);
         let mut notes = Vec::new();
-        super::modifications(&whole, &mut notes);
+        let document = document(&["<< /Type /Catalog >>"]);
+        let mut fields = super::ShownValues::of(&document, super::Work::default());
+        super::modifications(&whole, &mut fields, &mut notes);
         assert!(
             notes
                 .iter()
@@ -5936,6 +6028,130 @@ mod tests {
         for word in ["last changed", "extension beside"] {
             assert!(!alone.contains(word), "{alone}");
         }
+    }
+
+    /// The catalog of [`field_updated`].
+    const CATALOG: &str = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+         /AcroForm << /Fields [5 0 R 6 0 R] /SigFlags 3 >> >>";
+
+    /// A certified form of one field, object 6, whose entries are `field`, after an update that wrote
+    /// `update`, as its report. Its appearance is object 7 and shows 100.
+    fn field_updated(field: &str, update: &[(u32, String)]) -> String {
+        let certification = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+             /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+             << /Type /TransformParams /P 2 >> >> ] \
+             /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+             /Contents <00112233445566778899aabbccddeeff> >>";
+        let objects = [drawn_field(field), shows("100")];
+        let objects = objects.each_ref().map(String::as_str);
+        let mut bytes = signed_document_with(CATALOG, certification, &objects);
+        let update: Vec<(u32, &str)> = update
+            .iter()
+            .map(|(number, body)| (*number, body.as_str()))
+            .collect();
+        append(&mut bytes, &update);
+        let document = Document::open(bytes).expect("a valid file");
+        about(&document, &crate::TrustPolicy::default())
+            .notes
+            .join("\n")
+    }
+
+    /// The field of [`field_updated`].
+    fn drawn_field(entries: &str) -> String {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /Rect [0 0 100 20] /T (Amount) \
+             /DA (/Helv 12 Tf 0 g) /AP << /N 7 0 R >> {entries} >>"
+        )
+    }
+
+    /// An appearance that shows `words`.
+    fn shows(words: &str) -> String {
+        let content = format!("/Tx BMC BT /Helv 12 Tf 2 5 Td ({words}) Tj ET EMC");
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Resources << /Font << /Helv \
+             << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> \
+             >> >> /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    }
+
+    /// 3378-N01: level 2 permits a field's appearance to be written again, and what it then shows is
+    /// said where it is not the field's value. A field's appearance is made from its value
+    /// (§12.7.4.3), so the two that say one thing are the control of each case.
+    #[test]
+    fn a_field_an_update_left_showing_other_words_than_its_value_is_said() {
+        const SAID: &str = "the field \"Amount\" now shows";
+        const FORMAT: &str = "/AA << /F << /S /JavaScript /JS (x) >> >>";
+        let text = "/FT /Tx /V (100)";
+        for (case, field, update, said) in [
+            ("drawn as other words", text, vec![(7, shows("900"))], true),
+            ("drawn as its value", text, vec![(7, shows("1 00"))], false),
+            (
+                "filled in and drawn",
+                text,
+                vec![(6, drawn_field("/FT /Tx /V (900)")), (7, shows("900"))],
+                false,
+            ),
+            (
+                "filled in and not drawn",
+                text,
+                vec![(6, drawn_field("/FT /Tx /V (900)"))],
+                true,
+            ),
+            (
+                "as it was signed",
+                "/FT /Tx /V (900)",
+                vec![(6, drawn_field("/FT /Tx /V (900) /M (D:20260101)"))],
+                false,
+            ),
+            (
+                "a password",
+                "/FT /Tx /Ff 8192 /V (100)",
+                vec![(7, shows("***"))],
+                false,
+            ),
+            (
+                "a combo box shows its value's label",
+                "/FT /Ch /Ff 131072 /V (a) /Opt [[(a) (100)] [(b) (900)]]",
+                vec![(7, shows("100 "))],
+                false,
+            ),
+            (
+                "a combo box shows another item",
+                "/FT /Ch /Ff 131072 /V (a) /Opt [[(a) (100)] [(b) (900)]]",
+                vec![(7, shows("900"))],
+                true,
+            ),
+            (
+                "a list shows other items beside the one chosen",
+                "/FT /Ch /V (a) /Opt [[(a) (100)] [(b) (900)]]",
+                vec![(7, shows("100 900"))],
+                false,
+            ),
+            (
+                "a list does not show the one chosen",
+                "/FT /Ch /V (a) /Opt [[(a) (100)] [(b) (900)]]",
+                vec![(7, shows("900"))],
+                true,
+            ),
+        ] {
+            let report = field_updated(field, &update);
+            assert_eq!(report.contains(SAID), said, "{case}: {report}");
+            for other in ["has a script", "cannot read back"] {
+                assert!(!report.contains(other), "{case}: {report}");
+            }
+        }
+        // A signature field of the same name shows its signature and no text (§12.7.5.5).
+        let mut twice = vec![(7, shows("100"))];
+        twice.push((8, drawn_field("/FT /Sig").replace("7 0 R", "9 0 R")));
+        twice.push((9, shows("signed")));
+        let catalog = CATALOG.replace("6 0 R]", "6 0 R 8 0 R]");
+        twice.push((1, catalog));
+        let report = field_updated(text, &twice);
+        assert!(!report.contains(SAID), "{report}");
+        let formatted = field_updated(&format!("{text} {FORMAT}"), &[(7, shows("$ 100.00"))]);
+        assert!(formatted.contains("now shows \"$ 100.00\""), "{formatted}");
+        assert!(formatted.contains("has a script"), "{formatted}");
     }
 
     /// §12.8.2.3's rights reach a person too, and the rights the ranking could not be about.
@@ -6563,7 +6779,10 @@ mod tests {
         );
         assert!(!said.contains("the page shows one answer"), "{said}");
         assert!(!said.contains("said below where one does not"), "{said}");
-        assert!(said.contains("where the update made one differ"), "{said}");
+        assert!(
+            said.contains("where the update made it show something else"),
+            "{said}"
+        );
     }
 
     /// **A look for a declaration that stopped is said to have stopped** (ADR 10438), and not that

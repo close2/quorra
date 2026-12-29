@@ -267,16 +267,18 @@ impl Walk<'_> {
         }
         let mut replacement = self.cut_marks(path, fill, stroked.then_some(closes))?;
         self.took_whole(replacement.is_empty());
-        // §8.5.4's boundary, re-stated after the marks it used to accompany. The producer's own
-        // bytes for the whole path object, then `n`: the marks above were painted under the clip
-        // already in force, and this sets the clip to its intersection with the path the producer
-        // constructed — which is the order the clause states and the same clip every later mark
-        // on the page is held to (ADR 1248).
-        if path.clips
-            && let Some(bytes) = path.bytes.as_ref()
-        {
-            replacement.extend_from_slice(bytes);
-            replacement.extend_from_slice(b"\nn\n");
+        // §8.5.4's boundary, stated after the marks the producer stated it with: the marks above were
+        // painted under the clip already in force, and this sets the clip to its intersection with
+        // the path the producer constructed — which is the order the clause states and the same
+        // clip every later mark on the page is held to (ADR 1248). A shape is stated without its
+        // part under the regions, and what is not cut is the producer's own bytes, then `n`.
+        if path.clips.is_some() {
+            if let Some(boundary) = self.cut_clip(path) {
+                replacement.extend_from_slice(&boundary);
+            } else if let Some(bytes) = path.bytes.as_ref() {
+                replacement.extend_from_slice(bytes);
+                replacement.extend_from_slice(b"\nn\n");
+            }
         }
         self.paths_cut = self.paths_cut.saturating_add(1);
         self.edits.push((

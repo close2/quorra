@@ -2155,7 +2155,7 @@ mod tests {
     use super::magnification::content_box;
 
     /// One page placing form 5, and forms 5 onwards `levels` of them, each but the last placing
-    /// the next twice and the last setting a colour — the fan-out ADR 4075 does not decide once.
+    /// the next twice and the last selecting a colour space — a fan-out ADR 4075 does not decide once.
     fn fan_out(levels: usize) -> Vec<u8> {
         use std::fmt::Write as _;
 
@@ -2169,7 +2169,7 @@ mod tests {
         ];
         for level in 0..levels {
             let (resources, content) = if level.saturating_add(1) == levels {
-                ("<< >>".to_owned(), "0 g")
+                ("<< >>".to_owned(), "/DeviceGray cs")
             } else {
                 (
                     format!("<< /XObject << /N {} 0 R >> >>", level.saturating_add(6)),

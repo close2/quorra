@@ -419,8 +419,9 @@ pub enum Kind {
     ///
     /// Programs that fill in one field draw the others again, and Table 257 ranks it as
     /// [`Self::FieldFilledIn`]. It is said apart because no value came with it: whether what the
-    /// field now shows is what it holds is answered of a check box and a radio button alone
-    /// ([`Comparison::shows_another_state`]; ADRs 10385 and 10441).
+    /// field now shows is what it holds is answered of a check box and a radio button by
+    /// [`Comparison::shows_another_state`], and asked of the others by who draws them
+    /// ([`Comparison::fields_touched`]; ADRs 10385, 10441 and 11180).
     FieldDrawnAgain,
     /// A signature applied — Table 257's "signing".
     ///
@@ -1431,10 +1432,21 @@ impl Comparison {
     /// the AS key." Where they differ the page shows the second, so a person reads one answer and a
     /// program that reads the form takes another. Table 257 ranks the writing and not what it says,
     /// so this is said beside the level and moves none. What the appearance of any other field shows
-    /// is in the encoding of its fonts, which this crate does not read (ADR 10441).
+    /// is in the encoding of its fonts, which this crate does not read (ADR 10441):
+    /// [`Self::fields_touched`] says which to ask.
     #[must_use]
     pub fn shows_another_state(&self) -> bool {
         self.beside.shows_another_state
+    }
+
+    /// The fields and widgets that an update changed, or that show or hold an object it changed, as
+    /// `current` numbers them, which is the document the comparison was made with.
+    ///
+    /// Whether a text or a choice field shows the words of its value is a question about its fonts, so
+    /// it is asked of these by a caller that draws them (ADR 11180).
+    #[must_use]
+    pub fn fields_touched(&self, current: &Document) -> Vec<ObjectId> {
+        self.subjects.touched_by(current, &self.changed)
     }
 
     /// The entries of Table 15 that the trailer the signature covers states and the file's last one

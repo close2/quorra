@@ -8,6 +8,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use pdf_transform::pattern::{COMPONENT_BYTES, fitted, split_extension};
+
 use crate::cache::Cache;
 use crate::error::VfsError;
 use crate::layout::{Generator, Kind, Route};
@@ -207,12 +209,19 @@ pub(crate) fn attachments(current: &Current) -> Result<Arc<Vec<Embedded>>, VfsEr
             unclaimed.push(entry);
         }
     }
-    let mut next_suffix: HashMap<&str, u32> = HashMap::new();
+    let mut next_suffix: HashMap<String, u32> = HashMap::new();
     for (index, safe, _) in unclaimed {
-        let suffix = next_suffix.entry(safe.as_str()).or_insert(1);
+        let (stem, extension) = split_extension(safe);
+        let numbered = |number: u32| {
+            let ending = format!("{extension}{COLLISION_MARK}{number}");
+            fitted(stem, &ending)
+        };
+        // By the name as the longest number leaves it: long names that differ in what makes room for
+        // the number alone come to one name, and one count serves them.
+        let suffix = next_suffix.entry(numbered(u32::MAX)).or_insert(1);
         let file_name = loop {
             *suffix = suffix.saturating_add(1);
-            let candidate = format!("{safe}{COLLISION_MARK}{suffix}");
+            let candidate = numbered(*suffix);
             if !taken.contains(&candidate) {
                 break candidate;
             }
@@ -374,7 +383,7 @@ fn images(
 
 /// The longest name a directory's entry has on the file systems a mount is read from: POSIX's
 /// `NAME_MAX` as Linux states it, 255 bytes.
-const LONGEST_NAME: usize = 255;
+const LONGEST_NAME: usize = COMPONENT_BYTES;
 
 /// Whether a name the worker gave an extracted image is one this directory may list and the cache
 /// may key: the name [`safe_name`] would make of it, unchanged, not hidden, no longer than a file
@@ -394,12 +403,13 @@ fn an_image_name(name: &str) -> bool {
 
 /// A name a directory can hold, from a name a document wrote.
 ///
-/// Three steps, and the order is the point: `pdf_transform::pattern::sanitise` first, because it
+/// Four steps, and the order is the point: `pdf_transform::pattern::sanitise` first, because it
 /// is the tree's one statement of which bytes a file name may not hold, with the bidirectional
 /// controls `confined_transport::untrusted::escaped` names beside it; then the two names that
 /// are not names, `.` and `..`, and the empty one, each replaced rather than rejected — a
 /// document may file an attachment under any string, and refusing to show it would be a silent
-/// loss.
+/// loss; and last the length, the stem cut so that the name with its extension is one a file system
+/// takes ([`LONGEST_NAME`]), since a listing with a longer one is a file nobody can open.
 pub(crate) fn safe_name(name: &str) -> String {
     // `sanitise` replaces controls and separators; a bidirectional control is a format
     // character rather than a control, and it reorders what a listing shows around it — a
@@ -417,7 +427,10 @@ pub(crate) fn safe_name(name: &str) -> String {
     match clean.as_str() {
         "" | "." => String::from("_"),
         ".." => String::from("__"),
-        _ => clean,
+        _ => {
+            let (stem, extension) = split_extension(&clean);
+            fitted(stem, extension)
+        }
     }
 }
 

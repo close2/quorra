@@ -721,14 +721,23 @@ impl<'a> Interpreter<'a> {
         // window: the parts are assembled by the same reader a page of this document uses, under
         // the same `max_stream_len`, and what it could not decode is reported as itself — once,
         // here, because the runs below may read the page more than once.
-        let (bytes, issues) = page.content_with_report(supplied.document());
-        for issue in issues {
-            self.note(Unsupported::Content { issue });
-        }
+        let which = (std::ptr::from_ref(supplied).addr(), index);
+        let bytes = if let Some(held) = self.imported_pages.get(&which) {
+            std::sync::Arc::clone(held)
+        } else {
+            let (bytes, issues) = page.content_with_report(supplied.document());
+            for issue in issues {
+                self.note(Unsupported::Content { issue });
+            }
+            let bytes: std::sync::Arc<[u8]> = bytes.into();
+            self.imported_pages
+                .insert(which, std::sync::Arc::clone(&bytes));
+            bytes
+        };
         let imported = ImportedPage {
             supplied,
-            content: super::reader::NestedContent::constructed(
-                bytes.into(),
+            content: super::reader::NestedContent::of_an_imported_page(
+                bytes,
                 format!("the imported page of {} (§8.10.4)", supplied.name()),
             ),
             page,

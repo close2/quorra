@@ -23,19 +23,21 @@ pub(super) const MOST_STEPS: usize = 1 << 25;
 /// A box as `super::Placed::quad` has one: four corners in order.
 type Quad = [f32; 8];
 
-/// Whether `clip`, or one of the clips it stands in, leaves nothing of `quad`.
+/// Whether `clip`, or one of the clips it stands in short of `around`, leaves nothing of `quad`.
 ///
 /// `steps` is what is left of [`MOST_STEPS`]; where it does not cover a clip, that clip says nothing.
 pub(super) fn leaves_nothing_of(
     list: &DisplayList,
-    clip: ClipId,
+    (clip, around): (ClipId, Option<ClipId>),
     quad: &Quad,
     steps: &mut usize,
 ) -> bool {
     let corners = corners(quad);
     // `add_clip` gives a clip a parent that is in the table already, so the chain ends.
     let mut at = Some(clip);
-    while let Some(clip) = at.and_then(|id| list.clip(id)) {
+    while at != around
+        && let Some(clip) = at.and_then(|id| list.clip(id))
+    {
         let cost = clip.path.commands().len().max(1);
         let Some(left) = steps.checked_sub(cost) else {
             return false;
@@ -238,7 +240,7 @@ mod tests {
         let mut steps = MOST_STEPS;
         boxes
             .iter()
-            .map(|quad| leaves_nothing_of(&list, clip, quad, &mut steps))
+            .map(|quad| leaves_nothing_of(&list, (clip, None), quad, &mut steps))
             .collect()
     }
 
@@ -309,7 +311,7 @@ mod tests {
         let corner = upright(51.0, 51.0, 8.0, 8.0);
         // Five commands: the first time is paid for and the second is not.
         let mut steps = 9;
-        assert!(leaves_nothing_of(&list, clip, &corner, &mut steps));
-        assert!(!leaves_nothing_of(&list, clip, &corner, &mut steps));
+        assert!(leaves_nothing_of(&list, (clip, None), &corner, &mut steps));
+        assert!(!leaves_nothing_of(&list, (clip, None), &corner, &mut steps));
     }
 }

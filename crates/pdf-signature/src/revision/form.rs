@@ -296,6 +296,55 @@ impl Form {
         first
     }
 
+    /// The fields and widgets of `current` that are, are under, or lead to an object of `changed`: what
+    /// may show or hold something else than it did.
+    ///
+    /// The other way round from [`Self::first_owners`], which names one field for each object: an
+    /// appearance or a value that several fields share is what each of them shows (ADR 11180).
+    pub(super) fn touched_by(&self, current: &Document, changed: &BTreeSet<u32>) -> Vec<ObjectId> {
+        let mut led_from: BTreeMap<u32, Vec<Source>> = BTreeMap::new();
+        // The current state's parts; with none, no changed object is anything but a field.
+        let now = self.parts.first();
+        for (&from, leads) in now.iter().flat_map(|parts| &parts.leads) {
+            for &part in leads {
+                steps::step();
+                led_from.entry(part).or_default().push(from);
+            }
+        }
+        let mut leading: BTreeSet<Source> = BTreeSet::new();
+        let mut waiting: Vec<u32> = changed.iter().copied().collect();
+        while let Some(part) = waiting.pop() {
+            for &from in led_from.get(&part).into_iter().flatten() {
+                steps::step();
+                if leading.insert(from)
+                    && let Source::Object(number) = from
+                {
+                    waiting.push(number);
+                }
+            }
+        }
+        let takes = |index: usize| {
+            now.and_then(|parts| parts.takes.get(&index))
+                .is_some_and(|takes| takes.iter().any(|from| leading.contains(from)))
+        };
+        let touched: BTreeSet<u32> = self
+            .fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| {
+                let number = field.own_number()?;
+                (field.under.iter().any(|above| changed.contains(above))
+                    || leading.contains(&Source::Object(number))
+                    || takes(index))
+                .then_some(number)
+            })
+            .collect();
+        touched
+            .into_iter()
+            .map(|number| current.defined_id(number))
+            .collect()
+    }
+
     /// Every field walked, the current state's first.
     pub(super) fn fields(&self) -> &[Field] {
         &self.fields
