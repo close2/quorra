@@ -104,6 +104,13 @@ impl App {
         }
     }
 
+    /// Why the outline's list is empty, as the panel judges it.
+    #[cfg(test)]
+    pub(crate) fn why_no_contents(&self) -> Option<&'static str> {
+        self.panel
+            .why_empty(viewer_host::Tab::Contents, self.content(&[]))
+    }
+
     /// The three lists, gathered for one call into the sidebar.
     fn content<'a>(&'a self, layers: &'a [Layer]) -> Content<'a> {
         Content {

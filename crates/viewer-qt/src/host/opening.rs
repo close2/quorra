@@ -9,7 +9,6 @@ use viewer_host::native_window::NativeWindow;
 use viewer_host::panel::Tab;
 use viewer_host::trace::Topic;
 
-use super::panels::{flatten, panel_bit};
 use super::{DOCUMENT, Host};
 
 impl Host {
@@ -116,11 +115,7 @@ impl Host {
             self.react(event, &mut queue);
         }
         if outline && self.state.documents.focused() == DOCUMENT {
-            let rows = flatten(&self.panel_of(Tab::Contents));
-            if let Some(tree) = self.trees.get_mut(Tab::Contents.index()) {
-                *tree = rows;
-                self.update.panels |= panel_bit(Tab::Contents);
-            }
+            self.build_the_panels(&[Tab::Contents]);
         }
         self.drain(queue);
         self.prepare_what_waits();

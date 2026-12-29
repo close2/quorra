@@ -92,3 +92,16 @@ fn leaving_full_screen_shows_the_panel_the_document_asks_for_then() {
         assert_eq!(host.panel_wanted(), place, "{mode}");
     }
 }
+
+/// The outline is read beside page one, and its list is judged when it is there: dimmed, with the reason,
+/// where the document has none (ADR 11250).
+#[test]
+fn an_outline_read_beside_page_one_is_judged_when_it_is_there() {
+    let mut host = window_on("judged", "");
+    let place = u8::try_from(Tab::Contents.index()).expect("one of six panels");
+    while host.state.preparing.is_some() {
+        std::thread::yield_now();
+        host.take_the_preparation();
+    }
+    assert_ne!(host.panel_empty(place), "");
+}

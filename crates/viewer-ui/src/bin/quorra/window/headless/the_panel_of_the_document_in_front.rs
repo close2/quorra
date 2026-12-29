@@ -129,3 +129,23 @@ fn a_collection_opens_on_its_files() {
         assert_eq!(app.panel.shows_files(), files);
     }
 }
+
+/// The outline is read beside page one (ADR 1543). Until it is read the list says so, and the moment it is
+/// there the list shows it, or says that the document has none and is dimmed (ADR 11250).
+#[test]
+fn an_outline_read_beside_page_one_ends_the_reading() {
+    for (bytes, items) in [(plain(), 0), (outlined(), 1)] {
+        let path = temporary(&format!("outline-read-{items}.pdf"));
+        std::fs::write(&path, bytes).expect("the fixture is written");
+        let mut app = window_on(&path, ReaderWords::default());
+        let _ = std::fs::remove_file(&path);
+        assert!(app.preparing.is_some(), "it is read beside page one");
+        assert_eq!(app.why_no_contents(), None, "not judged yet");
+        while app.preparing.is_some() {
+            std::thread::yield_now();
+            app.take_the_preparation();
+        }
+        assert_eq!(app.outline.items.len(), items);
+        assert_eq!(app.why_no_contents().is_some(), items == 0);
+    }
+}

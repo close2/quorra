@@ -151,6 +151,8 @@ pub(crate) fn tree(
     let selection = gtk4::SingleSelection::new(Some(model));
     selection.set_autoselect(false);
     selection.set_can_unselect(true);
+    // The selection is made with its first row chosen, which nobody has done yet.
+    selection.set_selected(gtk4::INVALID_LIST_POSITION);
     let list = gtk4::ListView::new(Some(selection), None::<gtk4::SignalListItemFactory>);
     let within = list.downgrade();
     factory.connect_bind(move |_, item| {
@@ -327,6 +329,9 @@ fn bind(
         return;
     };
     let row = held.borrow::<PanelRow>().clone();
+    // A sentence about the document is read and not chosen: the bar of the row in use would lie over
+    // its dimmed words.
+    item.set_selectable(!row.note);
 
     let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     // Table 153's `/View T` is "a small icon" and §12.3.6's three further layouts are built out

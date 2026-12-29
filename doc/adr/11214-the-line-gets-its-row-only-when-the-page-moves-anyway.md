@@ -12,7 +12,7 @@ area shorter, and no row means that it lies over something. An empty row kept al
 
 1. **A document that will have something to say has the row from the start.** What opening the file read is enough to know it: a damaged file, a form, restrictions, a signature. The row is there before
    page one is drawn, and the line comes into it after. Nothing moves and nothing is covered, and this is by far the most common case.
-2. **Otherwise the line lies over the top of the area**, as if the page were scrolled by its height, until the page next moves: a turn, a scroll, a zoom, another size, another document. Then the row is given.
+2. **Otherwise the line lies over the top of the area**, as if the page were scrolled by its height, until the page next moves: a turn to another page, a turned view, a scroll, a zoom, another size, another document. Then the row is given.
    A page being scrolled at that moment is scrolled on by as much, so that it stays under the hand.
 3. **A line that goes leaves its row empty** until the page next moves.
 4. **The early drawing of page one is made beneath the row.** A page that is read for longer than half a second is drawn while it is read, and its first frame is finished from that drawing (ADR 1855). The

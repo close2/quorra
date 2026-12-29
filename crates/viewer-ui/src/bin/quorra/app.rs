@@ -2165,21 +2165,7 @@ impl App {
     pub(crate) fn take_the_lists(&mut self) {
         self.lists_due = false;
         self.pages.clear();
-        // Not while the launch document's outline is being read off this thread: asking here
-        // would read it on the thread that draws, in front of page one (ADR 1543). The answer's
-        // arrival asks again.
-        let reading = self
-            .preparing
-            .as_ref()
-            .is_some_and(viewer_host::Preparing::reads_the_outline)
-            && self.documents.focused() == crate::DOCUMENT;
-        self.panel.outline_being_read(reading);
-        // Until then the panel has no outline, rather than that of the tab last in front.
-        if reading {
-            self.outline = pdf_model::outline::Outline::default();
-        } else if let Answer::Outline(outline) = self.viewer.query(Query::Outline) {
-            self.outline = outline;
-        }
+        self.take_the_outline();
         self.take_the_files();
         if let Answer::Articles(threads) = self.viewer.query(Query::Articles) {
             self.articles = threads;
@@ -2204,6 +2190,26 @@ impl App {
         let label = viewer_host::documents::titled(&self.information, &self.path);
         self.documents.relabel(self.documents.focused(), label);
         self.restrip();
+    }
+
+    /// The outline of the document in front, or word that it is still being read: asked with the other
+    /// lists, and again once the thread that read it is done.
+    pub(crate) fn take_the_outline(&mut self) {
+        // Not while the launch document's outline is being read off this thread: asking here
+        // would read it on the thread that draws, in front of page one (ADR 1543). The answer's
+        // arrival asks again.
+        let reading = self
+            .preparing
+            .as_ref()
+            .is_some_and(viewer_host::Preparing::reads_the_outline)
+            && self.documents.focused() == crate::DOCUMENT;
+        self.panel.outline_being_read(reading);
+        // Until then the panel has no outline, rather than that of the tab last in front.
+        if reading {
+            self.outline = pdf_model::outline::Outline::default();
+        } else if let Answer::Outline(outline) = self.viewer.query(Query::Outline) {
+            self.outline = outline;
+        }
     }
 
     /// The files of the document in front and of its page in view, for the panel, with no picture

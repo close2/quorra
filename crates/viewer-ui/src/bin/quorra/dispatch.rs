@@ -342,7 +342,7 @@ impl App {
             // person waits for is made here.
             Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
         };
-        let outline = prepared.is_some() && preparing.reads_the_outline();
+        let outline = preparing.reads_the_outline();
         self.preparing = None;
         let events: Vec<Event> = match prepared {
             Some(prepared) => self.viewer.prepared(prepared).collect(),
@@ -354,12 +354,10 @@ impl App {
         }
         self.pump(queue);
         // The other lists were taken when the document opened; only the outline waited.
-        if outline
-            && self.documents.focused() == crate::DOCUMENT
-            && let Answer::Outline(outline) = self.viewer.query(Query::Outline)
-        {
-            self.outline = outline;
+        if outline && self.documents.focused() == crate::DOCUMENT {
+            self.take_the_outline();
             self.say_what_the_panel_holds();
+            self.redraw();
         }
         self.prepare_what_waits();
     }
