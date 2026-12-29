@@ -755,7 +755,10 @@ tools/drive-windows.sh [--out DIR] [--window NAME]... [--step FUNCTION]... [--bi
   # ADR 1527); §14.7's tree on a
   # private AT-SPI bus; and `quorra-confined` on a page of
   # stars its worker sends as marks and its device refuses, the refusal in the title (ADR 1478).
-  # **Release binaries first, and `pikepdf` for the fixtures** — the script's header names both,
+  # The questions a window asks before it acts are answered and judged both ways: a media file, an
+  # address on this machine, a document that opens full screen (ADR 11120).
+  # **Release binaries first, the helper programs among them, and `pikepdf` for the fixtures** — the
+  # script's header names all of them and its first lines say which are missing (ADR 11120),
   # its verdict line into `results.tsv` (a `seconds` column, which `tools/state.sh drive` reads for
   # where the time goes), its photographs (`shots/<window>/<step>.png`, every other top-level window
   # beside each, because with no window manager GTK's and Qt's popups are not on the root's
@@ -771,6 +774,7 @@ tools/drive-windows.sh [--out DIR] [--window NAME]... [--step FUNCTION]... [--bi
 # end to end from here. A session bus, at-spi's own bus and registry, Xvfb, and `busctl` walking
 # `org.a11y.atspi.Accessible` from the registry root — a real client rather than this program's
 # own types. ADR 0214 has the script; the shape is:
+# (on Debian both programs are in /usr/libexec):
 #   dbus-run-session -- bash -c '/usr/lib/at-spi-bus-launcher --launch-immediately & sleep 3
 #     ADDR=$(busctl --user --json=short call org.a11y.Bus /org/a11y/bus org.a11y.Bus GetAddress …)
 #     DISPLAY=:99 AT_SPI_BUS_ADDRESS=$ADDR /usr/lib/at-spi2-registryd & sleep 2

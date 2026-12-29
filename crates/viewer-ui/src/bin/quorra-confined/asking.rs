@@ -475,13 +475,8 @@ impl Host {
     /// A media clip the worker judged viable and handed this window, under `--media-files=`:
     /// handed to this machine's player through the desktop portal by this unconfined side, put to
     /// the person, or declined — the worker's system calls are not touched (ADR 3201).
-    pub(super) fn media(
-        &mut self,
-        document: DocumentId,
-        content_type: Option<&str>,
-        media: viewer_core::Media,
-    ) {
-        let label = format!("document {}", document.0);
+    pub(super) fn media(&mut self, content_type: Option<&str>, media: viewer_core::Media) {
+        let label = self.name();
         match viewer_host::handing(
             &label,
             self.file.path().parent(),

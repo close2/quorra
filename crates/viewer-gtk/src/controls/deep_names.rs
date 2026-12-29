@@ -21,7 +21,7 @@ use pdf_model::view::{FieldName, QualifiedName};
 use pdf_syntax::ObjectId;
 use viewer_core::{FormField, FormWidget};
 
-use super::{FieldChange, build, tooltip};
+use super::{FieldChange, build, named_aloud, tooltip};
 
 /// The chain's depth, as `pdf-model`'s `tests/hostile_forms.rs` builds it.
 const LEVELS: usize = 4096;
@@ -86,7 +86,7 @@ fn a_deep_chains_controls_hold_each_name_as_one_link() {
         let placed: Vec<_> = fields
             .iter()
             .map(|field| {
-                build(field, &field.widgets[0], false, &suppress, &change)
+                build(field, &field.widgets[0], &suppress, &change)
                     .expect("a text field builds an entry")
             })
             .collect();
@@ -128,12 +128,11 @@ fn high_water_kib() -> usize {
         .unwrap_or(0)
 }
 
-/// With an assistive technology listening, each control is placed with its accessible description
-/// set as text (ADR 4926): the name bounded at `viewer_accessibility::NAME_BYTES`, so the short
+/// With an assistive technology listening, each control is told its field's name as text (ADR 4926): the name bounded at `viewer_accessibility::NAME_BYTES`, so the short
 /// chain's 64 controls raise the high-water mark by far less than the 132 MB their names written
 /// whole would take, and the whole chain is placed.
 #[gtk4::test]
-fn a_listened_to_chains_controls_describe_themselves_within_a_bound() {
+fn a_listened_to_chains_controls_are_named_within_a_bound() {
     let change: Rc<dyn Fn(FieldChange)> = Rc::new(|_| {});
     let suppress = Rc::new(Cell::new(false));
     for levels in [SHORT, LEVELS] {
@@ -143,23 +142,59 @@ fn a_listened_to_chains_controls_describe_themselves_within_a_bound() {
         let placed: Vec<_> = fields
             .iter()
             .map(|field| {
-                build(field, &field.widgets[0], true, &suppress, &change)
+                build(field, &field.widgets[0], &suppress, &change)
                     .expect("a text field builds an entry")
             })
             .collect();
+        named_aloud(&placed, &fields);
         let risen = high_water_kib().saturating_sub(before);
         println!(
-            "B01 in GTK, {levels} levels described: placed in {:?}, high water up {risen} KiB",
+            "B01 in GTK, {levels} levels named: placed in {:?}, high water up {risen} KiB",
             started.elapsed()
         );
         assert_eq!(placed.len(), levels);
         if levels == SHORT {
             assert!(
                 risen < 32 << 10,
-                "64 described controls raised the high-water mark {risen} KiB"
+                "64 named controls raised the high-water mark {risen} KiB"
             );
         }
     }
+}
+
+/// ISO 32000-2 §14.9.3's name reaches an assistive technology as the control's *name*: GTK's
+/// accessible label on the control, and on the text inside an entry, which is what has the keyboard
+/// (ADR 11121). A control nobody listens to has none, and neither has a field with nothing to be
+/// called by. The names' words are `viewer_accessibility::control_name`'s own tests'.
+#[gtk4::test]
+fn a_control_is_named_on_the_bus_once_somebody_listens() {
+    let change: Rc<dyn Fn(FieldChange)> = Rc::new(|_| {});
+    let suppress = Rc::new(Cell::new(false));
+    let has_a_label = |widget: &gtk4::Widget| {
+        gtk4::test_accessible_has_property(widget, gtk4::AccessibleProperty::Label)
+    };
+    let mut fields = chain(2);
+    let placed = super::build_all(&fields, &suppress, &change);
+    let entry = placed[1]
+        .widget
+        .downcast_ref::<gtk4::Entry>()
+        .expect("a text field's entry");
+    let text = entry
+        .delegate()
+        .and_then(|text| text.dynamic_cast::<gtk4::Widget>().ok())
+        .expect("the text inside it");
+    assert!(!has_a_label(&placed[1].widget), "nobody is listening");
+    named_aloud(&placed, &fields);
+    assert!(has_a_label(&placed[1].widget), "the entry is unnamed");
+    assert!(has_a_label(&text), "what has the keyboard is unnamed");
+
+    fields[0].name.alternative = Some(String::new());
+    let placed = super::build_all(&fields, &suppress, &change);
+    named_aloud(&placed, &fields);
+    assert!(
+        !has_a_label(&placed[0].widget),
+        "an empty /TU names nothing"
+    );
 }
 
 /// What a person is shown on resting the pointer is §14.9.3's name, the field's whole name where it

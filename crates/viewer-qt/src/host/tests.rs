@@ -556,6 +556,47 @@ fn drawn(host: &mut Host) {
     }
 }
 
+/// The page a §12.4.4.1 transition would move from is where the window shows it, after the window has
+/// grown round a page whose size did not change and which no frame was therefore asked of (ADR
+/// 11122): presenting takes the window's chrome away and does exactly that.
+#[test]
+fn a_transition_leaves_the_page_where_the_window_shows_it() {
+    let directory = std::env::temp_dir().join(format!("quorra-qt-face-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let path = directory.join("wide.pdf");
+    std::fs::write(
+        &path,
+        written(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 480] >>",
+        ]),
+    )
+    .expect("the document is written");
+    let mut host = opened(&path);
+    std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
+    let stands = |host: &Host| {
+        let viewer_core::Answer::Geometry(geometry) =
+            host.state.viewer.query(viewer_core::Query::PageGeometry(0))
+        else {
+            panic!("page one has a geometry");
+        };
+        (geometry.origin.0.round(), geometry.origin.1.round())
+    };
+    let before = stands(&host);
+    host.resized(800, 1080, 1.0);
+    drawn(&mut host);
+    let after = stands(&host);
+    assert_ne!(
+        before, after,
+        "the page is centred, so a taller window lowers it"
+    );
+    // A turn asked for, which a document of one page does not make.
+    host.dispatch(viewer_core::Command::GoTo(viewer_core::PageTarget::Next));
+    let face = host.state.shown.as_ref().expect("the page on the screen");
+    assert_eq!(face.2, after, "the page is left from where it stands");
+}
+
 /// §12.3.3's outline reaches the bridge flattened, in the order a tree shows it.
 #[test]
 fn the_outline_crosses_depth_first_with_a_depth_on_every_row() {

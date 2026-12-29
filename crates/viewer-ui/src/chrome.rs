@@ -554,6 +554,9 @@ impl Chrome {
 
     /// [`Self::set_compiled_in`] from one face.
     fn set_from(face: &pdf_font::LoadedFont, character: char) -> Option<(Set, f32)> {
+        if formats_only(character) {
+            return Some((Set::Blank, 0.0));
+        }
         if let Some(code) = face.code_for(character) {
             return Some((Set::Glyph(code), face.advance(code)));
         }
@@ -905,6 +908,27 @@ fn machine_face(bytes: Arc<[u8]>) -> Option<pdf_font::LoadedFont> {
         "the interface's machine face",
     )
     .ok()
+}
+
+/// Whether a character only directs the text around it and has no picture of its own.
+///
+/// The directional marks, embeddings, overrides and isolates, whose work `pdf_font::shaping` has
+/// done by the time a glyph is chosen, and the zero-width characters beside them: characters the
+/// Unicode Standard (section 5.21) calls default ignorable, for which a renderer shows nothing
+/// rather than a missing glyph's box. A question wraps each string a document
+/// chose in a pair of isolates (ADR 8271), so without this every name in one stands between two
+/// boxes until the machine's faces have been searched, and between a stranger's two glyphs after
+/// (ADR 11119).
+fn formats_only(character: char) -> bool {
+    matches!(
+        character,
+        '\u{61C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 /// The box drawn for a character the interface's own font cannot set.
@@ -4789,6 +4813,17 @@ mod tests {
             Color::BLACK,
         );
         format!("{:?}", list.commands())
+    }
+
+    /// The pair of isolates a question puts round a document's string (ADR 8271) draws nothing and
+    /// takes no room, in the faces compiled in and so before any search of the machine's (ADR
+    /// 11119).
+    #[test]
+    fn an_isolated_name_is_drawn_as_the_name_alone() {
+        let chrome = Chrome::compiled_in_only().expect("the compiled-in faces load");
+        let isolated = "\u{2068}drive.pdf\u{2069}";
+        assert_eq!(drawn(&chrome, isolated), drawn(&chrome, "drive.pdf"));
+        assert_eq!(chrome.without_a_code(isolated, Style::default()), 0);
     }
 
     /// A Hebrew label is drawn right to left from its left edge (ADR 1417): the drawing of "שלום"

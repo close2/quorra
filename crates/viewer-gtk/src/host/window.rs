@@ -448,18 +448,8 @@ pub(super) fn build_window(
 
     let (find, find_entry) = find_bar();
 
-    // The separator and the label in one box, because §12.2's `/HideWindowUI` names "scroll bars
-    // and navigation controls" as one thing to hide and a rule that left a hairline behind would
-    // be obeying half of it.
-    let status_bar = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    status_bar.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-    status_bar.append(&status);
     let loading = gtk4::ProgressBar::new();
-    loading.set_margin_start(6);
-    loading.set_margin_end(6);
-    loading.set_margin_bottom(3);
-    loading.set_visible(false);
-    status_bar.append(&loading);
+    let status_bar = status_bar(&status, &loading);
 
     let documents = gtk4::Notebook::new();
     documents.set_scrollable(true);
@@ -1126,4 +1116,48 @@ pub(crate) fn panel_notebook(tabs: &[Tab]) -> (gtk4::Notebook, Vec<gtk4::Box>) {
         })
         .collect();
     (notebook, slots)
+}
+/// The line at the window's foot: a rule, what the window last said, and the bar of a page being read
+/// or drawn, hidden until there is one.
+///
+/// The rule and the label are in one box, because §12.2's `/HideWindowUI` names "scroll bars and
+/// navigation controls" as one thing to hide and a rule that left a hairline behind would be obeying
+/// half of it.
+///
+/// **The bar lies over the label's foot and takes no room of its own.** A bar under the label makes the
+/// page area shorter as it appears; the page is then asked for at another size, the draw the bar was
+/// about is given up, the bar goes, and the page area is as tall as before — for ever, so that a page
+/// the processor draws for longer than `viewer_host::drawing::GLIMPSE_AFTER` never arrived (ADR 11123).
+fn status_bar(status: &gtk4::Label, loading: &gtk4::ProgressBar) -> gtk4::Box {
+    loading.set_margin_start(6);
+    loading.set_margin_end(6);
+    loading.set_valign(gtk4::Align::End);
+    loading.set_visible(false);
+    let line = gtk4::Overlay::new();
+    line.set_child(Some(status));
+    line.add_overlay(loading);
+    let bar = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    bar.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    bar.append(&line);
+    bar
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk4::prelude::*;
+
+    /// The bar of a page still being drawn leaves the page area its size (ADR 11123): one that
+    /// changed it asked for the page again, which gave up the draw the bar was about.
+    #[gtk4::test]
+    fn the_loading_bar_takes_no_room_from_the_page() {
+        let status = gtk4::Label::new(Some("found on page 1"));
+        let loading = gtk4::ProgressBar::new();
+        let bar = super::status_bar(&status, &loading);
+        let (without, ..) = bar.measure(gtk4::Orientation::Vertical, -1);
+        assert!(without > 0, "the line has a height");
+        loading.set_visible(true);
+        loading.set_fraction(0.5);
+        let (with, ..) = bar.measure(gtk4::Orientation::Vertical, -1);
+        assert_eq!(with, without, "the line grows as the bar appears");
+    }
 }

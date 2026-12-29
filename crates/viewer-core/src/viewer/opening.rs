@@ -623,13 +623,21 @@ impl Viewer {
         }
         let page = open.on_screen.get(index)?.page;
         let own = reports.len();
+        // A coarse reading's sentences were put aside above, its repairs' among them.
+        let mut repairs = if coarse {
+            0
+        } else {
+            interpretation.repaired.len()
+        };
         {
             // §7.5.7's losses become known when a page reaches into an object stream, which is
             // here and never at open. The sentence is the document's rather than the page's and
             // is said once — `crate::notes::losses` — so a page carries it only the first time.
             reports.extend(crate::notes::losses(open));
             // So are the reader's repairs, each class once, whichever page first met it.
-            reports.extend(crate::notes::repairs(open));
+            let repaired = crate::notes::repairs(open);
+            repairs = repairs.saturating_add(repaired.len());
+            reports.extend(repaired);
             // And the bounds of its own it stopped at, each once.
             reports.extend(crate::notes::cuts(open));
             if !reports.is_empty() {
@@ -668,6 +676,7 @@ impl Viewer {
             }
             let mut interpreted = Interpreted::new(reports, interpretation);
             interpreted.own_reports = own;
+            interpreted.repairs = repairs;
             on_screen.interpreted = Some(interpreted);
         }
         open.on_screen

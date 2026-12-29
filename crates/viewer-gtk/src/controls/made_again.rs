@@ -74,7 +74,7 @@ pub(super) fn built(fields: &[FormField], suppress: &Rc<Cell<bool>>) -> (Vec<Pla
     let sent: Sent = Rc::default();
     let target = Rc::clone(&sent);
     let change: Sink = Rc::new(move |event| target.borrow_mut().push(event));
-    let placed = build_all(fields, false, suppress, &change);
+    let placed = build_all(fields, suppress, &change);
     (placed, sent, change)
 }
 
@@ -92,7 +92,7 @@ fn a_rewritten_option_list_makes_the_control_that_lists_it_again() {
     assert_eq!(stale(&placed, &a_form(None, &["a", "b"])), Remake::Nothing);
     let now = a_form(None, &["x", "a", "b"]);
     assert_eq!(stale(&placed, &now), Remake::These(vec![1]));
-    let made = build_at(&now, 1, false, &suppress, &change).expect("the combo box");
+    let made = build_at(&now, 1, &suppress, &change).expect("the combo box");
     let drop = made
         .widget
         .downcast_ref::<gtk4::DropDown>()
@@ -121,7 +121,7 @@ fn the_control_made_in_place_of_another_keeps_the_keyboard_and_commits_nothing()
     turn();
     sent.borrow_mut().clear();
 
-    let made = build_at(&a_form(Some(8), &["a"]), 0, false, &suppress, &change).expect("the entry");
+    let made = build_at(&a_form(Some(8), &["a"]), 0, &suppress, &change).expect("the entry");
     page.put(&made.widget, 0.0, 0.0);
     let focused = GtkWindowExt::focus(&window);
     takes_over(&placed[0], &made, focused.as_ref(), &suppress);

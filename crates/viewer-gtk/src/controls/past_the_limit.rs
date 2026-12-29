@@ -73,7 +73,7 @@ fn a_value_past_the_limit_stands_whole_and_takes_no_more() {
         let target = Rc::clone(&sent);
         let change: Rc<dyn Fn(FieldChange)> = Rc::new(move |event| target.borrow_mut().push(event));
         let fields = [field(multiline, "abcdefgh")];
-        let placed = build_all(&fields, false, &suppress, &change);
+        let placed = build_all(&fields, &suppress, &change);
         let widget = &placed[0].widget;
         assert_eq!(shown(widget), "abcdefgh", "multiline {multiline}: as built");
         let framed = widget.downcast_ref::<gtk4::ScrolledWindow>();

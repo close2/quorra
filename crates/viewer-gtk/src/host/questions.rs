@@ -46,12 +46,9 @@ impl Host {
         // whether the question was withdrawn, so a dialogue nobody answers comes down on time
         // rather than at the person's next action (ADR 1643).
         let me = self.me.clone();
+        let settled = Rc::clone(&answered);
         glib::timeout_add_local_once(script_asks::wake_after(), move || {
-            with(&me, |host| {
-                if host.script_dialogue.is_some() {
-                    host.dispatch(Command::Tick { millis: 0 });
-                }
-            });
+            look_for_the_withdrawal(me, settled);
         });
         self.script_dialogue = Some((document, dialog, answered));
     }
@@ -179,6 +176,19 @@ pub(crate) fn beep(document: &str, sound: pdf_model::view::Sound) -> String {
     } else {
         viewer_host::script_timers::unplayed(document, sound, "GDK has no display to sound")
     }
+}
+
+/// Sends the tick of no time after which the viewer asks whether the script's question was
+/// withdrawn, and again a while later for as long as it stands: the runner may be late to withdraw
+/// it (ADR 11124). `settled` is the dialogue's own answer cell, set by an answer and a withdrawal.
+fn look_for_the_withdrawal(me: std::rc::Weak<std::cell::RefCell<Host>>, settled: Rc<Cell<bool>>) {
+    if settled.get() {
+        return;
+    }
+    with(&me, |host| host.dispatch(Command::Tick { millis: 0 }));
+    glib::timeout_add_local_once(viewer_host::script_asks::LOOK_AGAIN, move || {
+        look_for_the_withdrawal(me, settled);
+    });
 }
 
 /// A script's question in a dialogue titled with the document that asks, presented: the script's

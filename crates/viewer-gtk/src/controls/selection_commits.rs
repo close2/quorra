@@ -55,7 +55,6 @@ fn sent_on_selecting(commit_on_selection: bool) -> Vec<FieldChange> {
     let placed = build(
         &field,
         &field.widgets[0],
-        false,
         &Rc::new(Cell::new(false)),
         &change,
     )

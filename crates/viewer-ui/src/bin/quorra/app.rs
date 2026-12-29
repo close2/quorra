@@ -1334,23 +1334,16 @@ impl App {
     /// number does. The items themselves are printed, in the core's own words. **Asked rather than
     /// counted from the event**, since Table 29's arrangements were obeyed: the events arrive one
     /// page at a time as each is interpreted, so a title written from the last of them would say
-    /// what one page of a column of four could not draw. `Query::Reports` answers for every page
-    /// on the screen, which is what the window is showing.
+    /// what one page of a column of four could not draw. `Viewer::undrawn` answers for every page
+    /// on the screen, and leaves out the repairs, which took nothing off a page (ADR 11118).
     pub(crate) fn retitle(&self) {
         if let Some(state) = self.state.as_ref() {
-            let incomplete = match self.viewer.query(Query::Reports) {
-                Answer::Reports(pages) => Some((
-                    pages.iter().map(|page| page.notes.len()).sum(),
-                    pages.iter().filter(|page| !page.notes.is_empty()).count(),
-                )),
-                _ => None,
-            };
             state.window.set_title(&crate::title::composed(
                 self.dirty,
                 &self.named(),
                 &self.caption,
                 &self.said_about_the_drawing(),
-                incomplete,
+                self.viewer.undrawn(),
             ));
         }
     }
