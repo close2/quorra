@@ -98,11 +98,24 @@ mod query_kind {
     pub(in crate::protocol) const ANNOTATION_OBJECT: u8 = 47;
 }
 
-/// Encodes the question of a frame, asked by a host whose last whole frame answer was `held`, zero for
-/// none: the worker then names the pages that are still what that answer carried (ADR 10210).
-pub(crate) fn encode_frame_query(held: u64) -> Vec<u8> {
-    let mut writer = Writer::new();
-    writer.u8(query_kind::FRAME).u64(held);
+/// What a host that asks for a frame holds already, which the answer may name instead of sending: the
+/// worker then names the pages that are still what is held (ADR 10210).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct FrameHeld {
+    /// The last frame answer the host took whole, zero for none.
+    pub(crate) answer: u64,
+    /// Whether it holds the marks of the pages the view turned away from last (ADR 11198). Both sides
+    /// keep those by one rule, so one word names them.
+    pub(crate) left: bool,
+}
+
+/// Encodes the question of a frame, asked by a host that holds `held`.
+pub(crate) fn encode_frame_query(held: FrameHeld) -> Vec<u8> {
+    let mut writer = Writer::of_a_few_bytes();
+    writer
+        .u8(query_kind::FRAME)
+        .u64(held.answer)
+        .bool(held.left);
     writer.finish()
 }
 
@@ -129,7 +142,7 @@ pub(crate) fn encode_frame_query(held: u64) -> Vec<u8> {
 pub(crate) fn encode_query(query: Query<'_>) -> Result<Vec<u8>, Uncarried> {
     use query_kind as k;
 
-    let mut writer = Writer::new();
+    let mut writer = Writer::of_a_few_bytes();
     match query {
         Query::PageCount => {
             writer.u8(k::PAGE_COUNT);
@@ -204,7 +217,7 @@ pub(crate) fn encode_query(query: Query<'_>) -> Result<Vec<u8>, Uncarried> {
         Query::Highlight => {
             writer.u8(k::HIGHLIGHT);
         }
-        Query::Frame => return Ok(encode_frame_query(0)),
+        Query::Frame => return Ok(encode_frame_query(FrameHeld::default())),
         Query::Reports => {
             writer.u8(k::REPORTS);
         }
@@ -301,9 +314,11 @@ pub(crate) enum OwnedQuery {
     /// Owned for [`Self::Find`]'s reason: the slice a host passes is the host's own gesture, and
     /// on this side of the pipe the points arrived in the message.
     Measure(Vec<[f32; 2]>),
+    /// [`Query::Frame`], with what the host holds.
+    Frame(FrameHeld),
 }
 
-/// Every carried question except [`Query::Find`].
+/// Every carried question that owns nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlainQuery {
     PageCount,
@@ -339,10 +354,6 @@ pub(crate) enum PlainQuery {
     Screen(ObjectId),
     Annotation(viewer_core::Holding),
     Highlight,
-    Frame {
-        /// The last frame answer the host took whole, zero for none (ADR 10210).
-        held: u64,
-    },
     Reports,
     Readback,
     Text,
@@ -367,12 +378,11 @@ pub(crate) enum PlainQuery {
 }
 
 impl OwnedQuery {
-    /// The last frame answer the host says it holds whole, where this asks for the next; zero for a
-    /// host that holds none, and for every other question.
-    pub(crate) fn frame_held(&self) -> u64 {
+    /// What the host says it holds, where this asks for a frame.
+    pub(crate) const fn frame_held(&self) -> Option<FrameHeld> {
         match self {
-            Self::Plain(PlainQuery::Frame { held }) => *held,
-            _ => 0,
+            Self::Frame(held) => Some(*held),
+            _ => None,
         }
     }
 
@@ -381,6 +391,7 @@ impl OwnedQuery {
         match self {
             Self::Find(needle) => Query::Find(needle),
             Self::AttachmentPreview(name) => Query::AttachmentPreview(name),
+            Self::Frame(_) => Query::Frame,
             Self::Plain(plain) => match *plain {
                 PlainQuery::PageCount => Query::PageCount,
                 PlainQuery::CurrentPage => Query::CurrentPage,
@@ -405,7 +416,6 @@ impl OwnedQuery {
                 PlainQuery::Screen(object) => Query::Screen(object),
                 PlainQuery::Annotation(holding) => Query::Annotation(holding),
                 PlainQuery::Highlight => Query::Highlight,
-                PlainQuery::Frame { .. } => Query::Frame,
                 PlainQuery::Reports => Query::Reports,
                 PlainQuery::Readback => Query::Readback,
                 PlainQuery::Text => Query::Text,
@@ -489,8 +499,9 @@ pub(crate) fn decode_query(bytes: &[u8]) -> Result<OwnedQuery, ProtocolError> {
             viewer_core::Holding::Object(reader.object("an annotation")?),
         )),
         k::HIGHLIGHT => OwnedQuery::Plain(PlainQuery::Highlight),
-        k::FRAME => OwnedQuery::Plain(PlainQuery::Frame {
-            held: reader.u64("the last frame answer held")?,
+        k::FRAME => OwnedQuery::Frame(FrameHeld {
+            answer: reader.u64("the last frame answer held")?,
+            left: reader.bool("whether the pages left are held")?,
         }),
         k::REPORTS => OwnedQuery::Plain(PlainQuery::Reports),
         k::READBACK => OwnedQuery::Plain(PlainQuery::Readback),

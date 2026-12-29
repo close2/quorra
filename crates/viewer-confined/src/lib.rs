@@ -205,6 +205,18 @@ pub mod wire {
         protocol::decode_answer(bytes)
     }
 
+    /// Reads `bytes` as the answer a worker writes behind `first`: a frame answer names pages of the one
+    /// before it and sends the pixels that are others, which is read against what `first` left here.
+    ///
+    /// # Errors
+    ///
+    /// See [`events`], for either answer.
+    pub fn answer_behind(first: &[u8], bytes: &[u8]) -> Result<Reply, ProtocolError> {
+        let mut held = protocol::HeldLists::default();
+        protocol::decode_answer_reusing(first, &mut held)?;
+        protocol::decode_answer_reusing(bytes, &mut held)
+    }
+
     /// Reads one command, as a confined worker reads it.
     ///
     /// # Errors
@@ -256,6 +268,7 @@ pub mod wire {
     }
 }
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -277,6 +290,11 @@ pub const WORKER_PROGRAM: &str = "pdf-view-worker";
 /// Set it when the executable is not installed alongside its worker and is not in a Cargo build
 /// directory that `pdf_sandbox::beside::program` recognises.
 pub const WORKER_PATH_VARIABLE: &str = "PDF_VIEW_WORKER";
+
+/// The most bytes of questions sent behind a command ([`Confined::ask_behind`]): a dozen of a few bytes
+/// each and what a find bar holds, and far below a socket's buffer, which has to take them while the
+/// worker is at the command.
+const MOST_BEHIND: usize = 16 * 1024;
 
 /// Why a confined viewer could not do what was asked.
 ///
@@ -998,6 +1016,12 @@ pub struct Confined {
     asked: asked::Asked,
     /// What the saves this worker hands over are called here.
     saves: saves_named::SavesNamed,
+    /// The questions that go down behind the next command, encoded ([`Self::ask_behind`]).
+    behind: Vec<Vec<u8>>,
+    /// The answers that came before they were asked for. Dropped by whatever may make them another's:
+    /// every message that is no question. In the order they were asked, which is the order they are read
+    /// in, so that the one looked for is nearly always the first.
+    early: VecDeque<Early>,
 }
 
 impl Confined {
@@ -1048,6 +1072,8 @@ impl Confined {
             reading: false,
             asked: asked::Asked::default(),
             saves: saves_named::SavesNamed::default(),
+            behind: Vec::new(),
+            early: VecDeque::new(),
         })
     }
 
@@ -1224,14 +1250,29 @@ impl Confined {
         if !self.reading {
             return Ok(Vec::new());
         }
+        self.early.clear();
         let payload = protocol::encode_read_on(to_its_end);
-        let (kind, payload) = self.exchange(protocol::FRAME_READ_ON, &payload, None)?;
+        self.host.send(protocol::FRAME_READ_ON, &payload, None)?;
+        let asked = self.send_the_questions()?;
+        let (kind, payload) = self.receive()?;
         let page = if to_its_end {
             Page::Whole
         } else {
             Page::Beside
         };
-        let events = self.events(page, kind, &payload)?;
+        let caused = self.brought(page, kind, &payload);
+        self.hear_the_answers(asked)?;
+        caused
+    }
+
+    /// The events of a frame that answers [`Self::read_on`], which no command asked for.
+    fn brought(
+        &mut self,
+        page: Page,
+        kind: u8,
+        payload: &[u8],
+    ) -> Result<Vec<Event>, ConfinedError> {
+        let events = self.events(page, kind, payload)?;
         self.scripts.heard(&events);
         let mut events = self.asked.admit_unprompted(events);
         self.saves.arrived(&mut events);
@@ -1244,12 +1285,17 @@ impl Confined {
         let payload = self.encoded(command)?;
         self.told(command);
         self.scripts.told(command);
-        let (kind, payload) = self.exchange(
+        self.early.clear();
+        self.host.send(
             page.frame(),
             &payload,
             protocol::command_descriptor(command),
         )?;
-        self.caused(command, page, kind, &payload)
+        let asked = self.send_the_questions()?;
+        let (kind, payload) = self.receive()?;
+        let caused = self.caused(command, page, kind, &payload);
+        self.hear_the_answers(asked)?;
+        caused
     }
 
     /// The events of an answer to a command or to [`Self::read_on`], and whether a page is still being
@@ -1348,17 +1394,20 @@ impl Confined {
         // the level last told, and a call from a command before the change would be answered by
         // the level after it.
         if commands.iter().any(sets_the_level) {
+            self.behind.clear();
             return self.handle_each(commands, page);
         }
         let encoded = commands
             .iter()
             .map(|command| self.encoded(command))
             .collect::<Result<Vec<_>, _>>()?;
+        self.early.clear();
         for (command, payload) in commands.iter().zip(&encoded) {
             self.told(command);
             self.host
                 .send(page.frame(), payload, protocol::command_descriptor(command))?;
         }
+        let asked = self.send_the_questions()?;
         let mut events = Vec::new();
         let mut first_error = None;
         for command in commands {
@@ -1373,6 +1422,7 @@ impl Confined {
                 }
             }
         }
+        self.hear_the_answers(asked)?;
         first_error.map_or(Ok(events), Err)
     }
 
@@ -1396,6 +1446,74 @@ impl Confined {
         first_error.map_or(Ok(events), Err)
     }
 
+    /// Has `questions` go down behind the next command, so that the window waits once for what the
+    /// command did and for everything it asks after it (ADR 11197).
+    ///
+    /// **One wait instead of one per question.** A window asks the same questions after every command,
+    /// and each waited for its own answer: eight waits a turn of the page and eleven a move of the
+    /// pointer (`doc/checks/confined-path.toml`), where one is enough. The worker answers frames in
+    /// the order they arrive, so each answer is the one the question asked by itself would have had. The
+    /// price is that a question is named twice, here and where its answer is read.
+    ///
+    /// The answers are read by [`Self::query`], each once, with the same question, and are dropped by the
+    /// next message that is no question. A question not named here, or one asked after that, is asked
+    /// then. For the next [`Self::handle`], [`Self::handle_all`], [`Self::read_on`] or one of the forms
+    /// of those; where the restrictions' level is among the commands ([`Self::handle_all`]), the
+    /// questions are not sent and each is asked by itself.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfinedError::Uncarried`] for a question that cannot be encoded.
+    pub fn ask_behind(&mut self, questions: &[Query<'_>]) -> Result<(), ConfinedError> {
+        self.behind.clear();
+        let mut bytes = 0_usize;
+        for question in questions {
+            let payload = self.asked_as(*question)?;
+            bytes = bytes.saturating_add(payload.len());
+            // Everything is written before anything is read, so it has to fit the socket's buffer while
+            // the worker waits for this side to read. What does not is asked by itself.
+            if bytes > MOST_BEHIND {
+                break;
+            }
+            self.behind.push(payload);
+        }
+        Ok(())
+    }
+
+    /// Asks `questions` now, in one wait, for [`Self::query`] to read their answers: what
+    /// [`Self::ask_behind`] does where there is no command to go behind.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::query`]. A question the worker refuses is refused where it is read.
+    pub fn ask_together(&mut self, questions: &[Query<'_>]) -> Result<(), ConfinedError> {
+        self.ask_behind(questions)?;
+        self.early.clear();
+        let asked = self.send_the_questions()?;
+        self.hear_the_answers(asked)
+    }
+
+    /// Writes the questions that go behind what was just written, and gives them back.
+    fn send_the_questions(&mut self) -> Result<Vec<Vec<u8>>, ConfinedError> {
+        let asked = std::mem::take(&mut self.behind);
+        self.host.send_together(protocol::FRAME_QUERY, &asked)?;
+        Ok(asked)
+    }
+
+    /// Reads the answer of each of `asked`, whose bytes are looked at when they are asked for.
+    fn hear_the_answers(&mut self, asked: Vec<Vec<u8>>) -> Result<(), ConfinedError> {
+        self.early.reserve(asked.len());
+        for asked in asked {
+            let (kind, payload) = self.receive()?;
+            self.early.push_back(Early {
+                asked,
+                kind,
+                payload,
+            });
+        }
+        Ok(())
+    }
+
     /// How many calls the worker's script runners have made of this window's (ADR 5397): what a
     /// test reads to know that a level that runs nothing relayed nothing.
     #[must_use]
@@ -1411,6 +1529,9 @@ impl Confined {
         payload: &[u8],
         descriptor: Option<confined_transport::SentDescriptor<'_>>,
     ) -> Result<(u8, Vec<u8>), ConfinedError> {
+        if kind != protocol::FRAME_QUERY {
+            self.early.clear();
+        }
         self.host.send(kind, payload, descriptor)?;
         self.receive()
     }
@@ -1536,15 +1657,23 @@ impl Confined {
         if matches!(query, Query::Frame) {
             return self.frame();
         }
-        let payload = protocol::encode_query(query)?;
+        let payload = self.asked_as(query)?;
         self.ask(query, &payload)
     }
 
-    /// The pages on the screen, asked with the last answer this side took whole, so that a page that
-    /// answer carried and that has not changed is named and not sent (ADR 10210). After an answer
-    /// that did not arrive or could not be read, every page is asked for whole again.
+    /// `query` as it goes down the wire: a frame's says what this side holds already, so that a page the
+    /// host has and that has not changed is named and not sent (ADRs 10210, 11198).
+    fn asked_as(&self, query: Query<'_>) -> Result<Vec<u8>, Uncarried> {
+        if matches!(query, Query::Frame) {
+            return Ok(protocol::encode_frame_query(self.held.held()));
+        }
+        protocol::encode_query(query)
+    }
+
+    /// The pages on the screen. After an answer that did not arrive or could not be read, every page is
+    /// asked for whole again.
     fn frame(&mut self) -> Result<Reply, ConfinedError> {
-        let payload = protocol::encode_frame_query(self.held.answer());
+        let payload = self.asked_as(Query::Frame)?;
         let reply = self.ask(Query::Frame, &payload);
         if !matches!(reply, Ok(Reply::Frame(_))) {
             self.held.lost_the_answer();
@@ -1552,9 +1681,13 @@ impl Confined {
         reply
     }
 
-    /// Asks `query`, encoded as `payload`, and reads its answer.
+    /// Asks `query`, encoded as `payload`, and reads its answer, which may be here already.
     fn ask(&mut self, query: Query<'_>, payload: &[u8]) -> Result<Reply, ConfinedError> {
-        let (kind, payload) = self.exchange(protocol::FRAME_QUERY, payload, None)?;
+        let early = self.early.iter().position(|early| early.asked == payload);
+        let (kind, payload) = match early.and_then(|at| self.early.remove(at)) {
+            Some(Early { kind, payload, .. }) => (kind, payload),
+            None => self.exchange(protocol::FRAME_QUERY, payload, None)?,
+        };
         match kind {
             protocol::FRAME_ANSWER => {
                 let reply = protocol::decode_answer_reusing(&payload, &mut self.held)?;
@@ -1582,6 +1715,17 @@ enum Page {
     Whole,
     /// It does not wait for it (ADR 10620).
     Beside,
+}
+
+/// An answer that came before it was asked for ([`Confined::ask_behind`]).
+#[derive(Debug)]
+struct Early {
+    /// The question it answers, encoded.
+    asked: Vec<u8>,
+    /// The frame's kind.
+    kind: u8,
+    /// The frame's bytes, which are looked at when the question is asked.
+    payload: Vec<u8>,
 }
 
 impl Page {

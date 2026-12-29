@@ -7,8 +7,10 @@ use std::collections::BTreeSet;
 use pdf_render::{Raster, RasterFormat};
 use viewer_core::Command;
 
+use super::changes;
 use super::display_list;
 use super::error::ProtocolError;
+use super::query::FrameHeld;
 use super::wire::Reader;
 
 /// Reads one page's pixels off a frame.
@@ -86,6 +88,9 @@ pub(crate) struct HeldLists {
     by_page: Pages,
     /// The pages the last frame to leave any left, held as [`Self::by_page`] holds them.
     left: Pages,
+    /// Whether the worker may name the pages of [`Self::left`]: not where the answer that last carried
+    /// them was lost, because it forgot them with it.
+    left_nameable: bool,
     /// What [`Command::MemoBudget`] last said, [`pdf_model::content::MEMO_BUDGET`] until one does:
     /// the bound on [`Self::left`]'s bytes. **Charged the encoded bytes**, which is what this side
     /// can count without a second statement of the format's size; the decoded list is larger, and
@@ -117,6 +122,7 @@ impl Default for HeldLists {
         Self {
             by_page: Pages::new(),
             left: Pages::new(),
+            left_nameable: false,
             memo_budget: pdf_model::content::MEMO_BUDGET,
             past_the_bound: false,
             answer: 0,
@@ -169,9 +175,12 @@ impl HeldLists {
             .insert(page, (bytes.to_vec(), std::sync::Arc::clone(list)));
     }
 
-    /// The last frame answer this side took whole, which the next question states.
-    pub(crate) fn answer(&self) -> u64 {
-        self.answer
+    /// What this side holds that the next frame answer may name, which the question states.
+    pub(crate) fn held(&self) -> FrameHeld {
+        FrameHeld {
+            answer: self.answer,
+            left: self.left_nameable && !self.left.is_empty(),
+        }
     }
 
     /// A frame answer was taken whole: `frames` are its pages, and what a page may be named as from
@@ -189,6 +198,7 @@ impl HeldLists {
     /// question asks for every page whole.
     pub(crate) fn lost_the_answer(&mut self) {
         self.answer = 0;
+        self.left_nameable = false;
         self.pixels.clear();
     }
 
@@ -198,6 +208,51 @@ impl HeldLists {
     /// pixels of is a refusal and never a picture of something else.
     pub(super) fn pixels_again(&self, page: usize) -> Result<crate::Payload, ProtocolError> {
         self.pixels.get(&page).cloned().ok_or(NOT_HELD)
+    }
+
+    /// The marks the last answer carried of `page`, or those of a page turned away from, which is on
+    /// hand again from here (ADR 11198). Checked as [`Self::pixels_again`] is.
+    fn list_again(
+        &mut self,
+        page: usize,
+    ) -> Result<std::sync::Arc<pdf_render::DisplayList>, ProtocolError> {
+        if self.left_nameable
+            && let Some(back) = self.left.remove(&page)
+        {
+            self.by_page.insert(page, back);
+        } else if self.answer == 0 {
+            return Err(NOT_HELD);
+        }
+        let (_, list) = self.by_page.get(&page).ok_or(NOT_HELD)?;
+        Ok(std::sync::Arc::clone(list))
+    }
+
+    /// Reads the boxes of pixels that changed since the last answer's of `page`, over a copy of those
+    /// ([`changes`], ADR 11199). The pixels held stay whole where the boxes are refused.
+    pub(super) fn pixels_changed(
+        &self,
+        page: usize,
+        reader: &mut Reader<'_>,
+    ) -> Result<crate::Payload, ProtocolError> {
+        let over = |before: &viewer_core::PagePixels, reader: &mut Reader<'_>| {
+            let mut pixels = before.clone();
+            let extent = (pixels.width, pixels.height);
+            changes::read_over(reader, pixels.rows_mut(), extent)?;
+            Ok(std::sync::Arc::new(pixels))
+        };
+        match self.pixels.get(&page).ok_or(NOT_HELD)? {
+            crate::Payload::Raster(before) => Ok(crate::Payload::Raster(over(before, reader)?)),
+            crate::Payload::Window {
+                target,
+                corner,
+                raster,
+            } => Ok(crate::Payload::Window {
+                target: *target,
+                corner: *corner,
+                raster: over(raster, reader)?,
+            }),
+            crate::Payload::List { .. } => Err(NOT_HELD),
+        }
     }
 
     /// Closes a frame: `listed` are the pages whose marks it carried and `shown` every page it
@@ -222,6 +277,8 @@ impl HeldLists {
             } else {
                 Pages::new()
             };
+            // The answer being closed is not taken yet, so this is the one before it.
+            self.left_nameable = self.answer != 0;
         }
         self.shared.forget_unheld();
     }
@@ -231,7 +288,7 @@ impl HeldLists {
 /// answer this side took carried no such thing.
 const NOT_HELD: ProtocolError = ProtocolError::Unbuildable {
     what: "a page named as the one last sent",
-    why: "the last frame answer this side took did not carry it in that form",
+    why: "no frame answer this side holds carried it in that form",
 };
 
 /// Reads the target a page's marks are to be drawn at, where the marks are the ones the last answer
@@ -239,17 +296,11 @@ const NOT_HELD: ProtocolError = ProtocolError::Unbuildable {
 pub(super) fn decode_list_again(
     reader: &mut Reader<'_>,
     page: usize,
-    held: &HeldLists,
+    held: &mut HeldLists,
 ) -> Result<crate::Payload, ProtocolError> {
     let target = read_target(reader, held)?;
-    if held.answer == 0 {
-        return Err(NOT_HELD);
-    }
-    let (_, list) = held.by_page.get(&page).ok_or(NOT_HELD)?;
-    Ok(crate::Payload::List {
-        list: std::sync::Arc::clone(list),
-        target,
-    })
+    let list = held.list_again(page)?;
+    Ok(crate::Payload::List { list, target })
 }
 
 /// Reads one page's marks off a frame, and the target the host is to draw them at (ADR 0607).

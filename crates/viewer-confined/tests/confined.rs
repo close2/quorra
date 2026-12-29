@@ -2004,6 +2004,111 @@ fn a_layer_switched_is_never_the_page_last_sent() {
     assert!(same_picture(&on, &back));
 }
 
+/// **A turn back is answered with the name of the page** (ADR 11198): the marks of the page just left
+/// are the ones the host held, and an edit made between is another page's marks and crosses whole.
+#[test]
+fn a_turn_back_onto_the_page_left_does_not_send_it_again() {
+    let mut confined = opened().0;
+    let mut turned_to = |to: PageTarget| {
+        confined.handle(&Command::GoTo(to)).expect("a turn crosses");
+        the_page(&mut confined)
+    };
+    let one = turned_to(PageTarget::First);
+    assert!(matches!(one.payload, viewer_confined::Payload::List { .. }));
+    let two = turned_to(PageTarget::Next);
+    assert!(!two.again);
+    let back = turned_to(PageTarget::Previous);
+    assert!(back.again && back.bytes <= 64, "{} bytes", back.bytes);
+    assert!(held_already(&one.payload, &back.payload));
+    let forth = turned_to(PageTarget::Next);
+    assert!(forth.again && held_already(&two.payload, &forth.payload));
+
+    confined
+        .handle(&Command::Edit(viewer_core::Edit::Note {
+            at: (100.0, 100.0),
+            text: "changed".to_owned(),
+        }))
+        .expect("a note crosses");
+    let changed = the_page(&mut confined);
+    assert!(!changed.again && !same_picture(&changed, &forth));
+}
+
+/// **An edit on a page that crosses as pixels sends the pixels it changed** (ADR 11199), and what the
+/// host makes of them is the page as a host that held nothing is sent it.
+#[test]
+fn an_edit_on_a_page_of_pixels_sends_only_what_it_changed() {
+    let note = Command::Edit(viewer_core::Edit::Note {
+        at: (100.0, 100.0),
+        text: "changed".to_owned(),
+    });
+    let open = || {
+        opened_at_the_viewport(
+            a_page_whose_marks_cannot_cross(),
+            viewer_core::Oversize::Refused,
+        )
+    };
+    let mut confined = open();
+    let before = the_page(&mut confined);
+    confined.handle(&note).expect("a note crosses");
+    let after = the_page(&mut confined);
+    assert!(!after.again && !same_picture(&before, &after));
+    assert!(
+        after.bytes * 4 < before.bytes,
+        "{} of {} bytes",
+        after.bytes,
+        before.bytes
+    );
+    let mut fresh = open();
+    fresh.handle(&note).expect("a note crosses");
+    assert!(same_picture(&after, &the_page(&mut fresh)));
+}
+
+/// **A command and everything asked after it are one wait** (ADR 11197), with the answers each question
+/// has by itself; an answer is read once and is no other command's; and a question not named is asked.
+#[test]
+fn what_is_asked_behind_a_command_comes_with_its_answer() {
+    let asked = [
+        Query::Frame,
+        Query::View,
+        Query::LinkAt((100.0, 100.0)),
+        Query::Fields,
+    ];
+    let next = Command::GoTo(PageTarget::Next);
+    let mut alone = opened().0;
+    let mut together = opened().0;
+    let waits = |confined: &Confined| confined.traffic().round_trips;
+
+    let before = waits(&together);
+    together.ask_behind(&asked).expect("four questions");
+    let events = together.handle(&next).expect("a turn crosses");
+    let answers = asked.map(|question| together.query(question).expect("an answer"));
+    assert_eq!(waits(&together) - before, 1);
+    let alike = alone.handle(&next).expect("a turn crosses");
+    assert_eq!(format!("{events:?}"), format!("{alike:?}"));
+    let singly = asked.map(|question| alone.query(question).expect("an answer"));
+    assert_eq!(
+        format!("{:?}", &answers[1..]),
+        format!("{:?}", &singly[1..])
+    );
+    let (Reply::Frame(one), Reply::Frame(other)) = (&answers[0], &singly[0]) else {
+        panic!("a frame each: {answers:?}");
+    };
+    assert!(same_picture(&one[0], &other[0]));
+
+    // Read once, and then asked again.
+    together.query(Query::View).expect("an answer");
+    assert_eq!(waits(&together) - before, 2);
+
+    // The view of the page turned to is not the answer on the page after it.
+    together.ask_together(&[Query::View]).expect("a question");
+    assert_eq!(waits(&together) - before, 3);
+    together.handle(&next).expect("a turn crosses");
+    let Ok(Reply::View(view)) = together.query(Query::View) else {
+        panic!("a view");
+    };
+    assert_eq!((view.page, waits(&together) - before), (2, 5));
+}
+
 /// Whether two pages crossed alike and are drawn to the same samples.
 fn same_picture(one: &viewer_confined::Framed, two: &viewer_confined::Framed) -> bool {
     one.payload == two.payload

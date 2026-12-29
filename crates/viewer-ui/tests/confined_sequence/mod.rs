@@ -124,31 +124,32 @@ pub(crate) type Exchanged = (Vec<Event>, Vec<Framed>);
 /// outside that crate cannot call. So a question added to that window alone is not counted here;
 /// what is held is the boundary under the list, until one interface stands in every window and this
 /// function is a call of it (`doc/questions/Q2871`, ADR 10428).
+///
+/// **The questions go down behind the commands**, in one wait ([`Confined::ask_behind`], ADR 11197).
 pub(crate) fn exchange(
     confined: &mut Confined,
     commands: &[Command],
     beside: Beside<'_>,
 ) -> Result<Exchanged, ConfinedError> {
-    let events = confined.handle_all(commands)?;
-    let Reply::Frame(frames) = confined.query(Query::Frame)? else {
-        return Ok((events, Vec::new()));
-    };
-    confined.query(Query::View)?;
-    confined.query(Query::Selection)?;
+    let mut questions = vec![Query::Frame, Query::View, Query::Selection];
     if !beside.needle.is_empty() {
-        confined.query(Query::Find(beside.needle))?;
+        questions.push(Query::Find(beside.needle));
     }
-    confined.query(Query::Highlight)?;
-    confined.query(Query::Focus)?;
+    questions.extend([Query::Highlight, Query::Focus]);
     if let Some(at) = beside.pointer {
-        confined.query(Query::LinkAt(at))?;
-        confined.query(Query::TextAt(at))?;
-        confined.query(Query::FieldAt(at))?;
+        questions.extend([Query::LinkAt(at), Query::TextAt(at), Query::FieldAt(at)]);
     }
-    confined.query(Query::Fields)?;
-    confined.query(Query::Popups)?;
+    questions.extend([Query::Fields, Query::Popups]);
     if beside.unsaved {
-        confined.query(Query::SaveReadsTypingLanguage)?;
+        questions.push(Query::SaveReadsTypingLanguage);
+    }
+    confined.ask_behind(&questions)?;
+    let events = confined.handle_all(commands)?;
+    let mut frames = Vec::new();
+    for question in questions {
+        if let Reply::Frame(pages) = confined.query(question)? {
+            frames = pages;
+        }
     }
     Ok((events, frames))
 }

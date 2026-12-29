@@ -44,6 +44,8 @@
 //! is named by the number its place in the list gives it. So where one entry cannot be kept, none is
 //! ([`Stopped`]), and that is said when it happens rather than when the worker dies.
 
+mod unwritten;
+
 use std::fmt::Write as _;
 
 use pdf_model::restriction::Operation;
@@ -721,6 +723,9 @@ pub struct KeptEdits {
     /// Where in the list each save stands whose bytes are not known to be on the disk, oldest
     /// first, by the number the worker gave it.
     saves: Vec<(SaveNumber, usize)>,
+    /// What the person did that is in no file, by this side's own count, which goes on where the
+    /// list is no longer kept.
+    unwritten: unwritten::Unwritten,
     /// Whether the worker says its document holds unsaved work.
     worker_dirty: bool,
     /// Whether the worker has just been given again what its predecessor had, so that its word about
@@ -900,6 +905,13 @@ impl KeptEdits {
             .acts
             .iter()
             .any(|kept| matches!(kept.act, Act::Edit(_) | Act::Undo | Act::Redo))
+    }
+
+    /// Whether the document holds a change of the person's that no save here has written, whatever
+    /// the worker says of it: what a close asks beside the unsaved mark (ADR 11196).
+    #[must_use]
+    pub fn a_change_is_unwritten(&self) -> bool {
+        self.a_change_is_out() || self.unwritten.any()
     }
 
     /// The levels the document is read under, its own departures included.
@@ -1208,6 +1220,8 @@ impl KeptEdits {
             self.focus = focus;
         }
         if imports {
+            // Whether the file held a value the document took is the worker's word alone.
+            self.unwritten.changed();
             self.stop(Stopped::Imported);
         }
     }
@@ -1231,6 +1245,7 @@ impl KeptEdits {
     /// the numbers, and one it gives twice counts no edit as written that the first did not hold.
     fn saved_here(&mut self, save: Option<SaveNumber>) {
         let Some(save) = save else { return };
+        self.unwritten.saving(save, SAVES_WAITING);
         if self.stopped.is_some() || self.saves.iter().any(|(known, _)| *known == save) {
             return;
         }
@@ -1246,6 +1261,7 @@ impl KeptEdits {
             self.commit_the_typed(|_| true);
             return;
         }
+        self.count(&kept.act);
         if self.stopped.is_some() {
             self.dropped.add(&kept);
             return;
@@ -1274,6 +1290,19 @@ impl KeptEdits {
         self.store(kept);
     }
 
+    /// Counts what the worker carried out among the person's steps.
+    fn count(&mut self, act: &Act) {
+        match act {
+            Act::Edit(Edit::SetField { field, .. }) => self.unwritten.typed(field),
+            Act::Edit(_) => self.unwritten.changed(),
+            Act::Commit(field, _) => self.unwritten.committed(field),
+            Act::Cancel(field) => self.unwritten.cancelled(field),
+            Act::Undo => self.unwritten.undo(),
+            Act::Redo => self.unwritten.redo(),
+            Act::Left | Act::CommitsAll => {}
+        }
+    }
+
     /// Keeps a commit of each field typed into while the focus was where `ends` answers for.
     fn commit_the_typed(&mut self, ends: impl Fn(Option<ObjectId>) -> bool) {
         let (ended, going_on) = std::mem::take(&mut self.typed)
@@ -1282,6 +1311,7 @@ impl KeptEdits {
         self.typed = going_on;
         let ended: Vec<(QualifiedName, Option<ObjectId>)> = ended;
         for (field, _) in ended {
+            self.unwritten.committed(&field);
             self.store(Kept::plain(
                 Act::Commit(field, Committing::Unstated),
                 self.under(),
@@ -1322,6 +1352,7 @@ impl KeptEdits {
 
     /// The bytes `save` answered with are on the disk. A number no save here has changes nothing.
     pub fn saved(&mut self, save: SaveNumber) {
+        self.unwritten.saved(save);
         let Some(at) = self.saves.iter().position(|(known, _)| *known == save) else {
             return;
         };
@@ -1396,6 +1427,7 @@ impl KeptEdits {
         self.worker_dirty = false;
         // The new one made none of the dead one's saves, so nothing is waited for of them.
         self.saves.clear();
+        self.unwritten.worker_died();
         self.first.clear();
         self.pressed = Button::Idle;
         self.focus = None;
@@ -2250,6 +2282,68 @@ mod tests {
         let _ = exchange(&mut kept, answer(true, 2), &[]);
         let (sent, _) = sent_again(&mut kept);
         assert_eq!(sent, texts(&[Command::Undo, filled("allowed", "1")]));
+    }
+
+    /// **A close asks about what the person did though the worker calls the document clean**: a
+    /// value filled, one filled again behind a save, and one behind an undo of the saved one. It asks
+    /// nothing where the file holds the state that stands, undone back to included.
+    #[test]
+    fn a_change_the_worker_denies_is_still_counted() {
+        let mut kept = KeptEdits::default();
+        assert!(!kept.a_change_is_unwritten(), "control");
+        let _ = exchange(&mut kept, filled("a", "1"), &[]);
+        assert_eq!(kept.told(false), Some(false), "the worker's word");
+        assert!(kept.a_change_is_unwritten());
+
+        let _ = exchange(&mut kept, Command::Save, &[saved(1)]);
+        assert!(kept.a_change_is_unwritten(), "not on the disk yet");
+        kept.saved(SaveNumber::new(1));
+        assert!(!kept.a_change_is_unwritten());
+
+        let _ = exchange(&mut kept, filled("a", "12"), &[]);
+        let _ = exchange(&mut kept, filled("a", "123"), &[]);
+        assert!(kept.a_change_is_unwritten());
+        let _ = exchange(&mut kept, Command::Undo, &[]);
+        assert!(
+            !kept.a_change_is_unwritten(),
+            "one field's typing is one step"
+        );
+        let _ = exchange(&mut kept, Command::Redo, &[]);
+        assert!(kept.a_change_is_unwritten());
+        let _ = exchange(&mut kept, Command::Undo, &[]);
+        let _ = exchange(&mut kept, Command::Undo, &[]);
+        assert!(
+            kept.a_change_is_unwritten(),
+            "the file holds what was undone"
+        );
+        let _ = exchange(&mut kept, filled("a", "1"), &[]);
+        assert!(
+            kept.a_change_is_unwritten(),
+            "another step in the same place"
+        );
+    }
+
+    /// An undo the worker says crossed nothing takes no edit out of the count, and what is no longer
+    /// kept for another worker is counted on.
+    #[test]
+    fn what_ends_the_keeping_does_not_end_the_count() {
+        let mut kept = KeptEdits::default();
+        let _ = exchange(&mut kept, filled("a", "1"), &[]);
+        let passed = Event::PassedNoEdit { document: DOCUMENT };
+        let _ = exchange(&mut kept, Command::Undo, &[passed]);
+        assert!(kept.a_change_is_unwritten());
+
+        let import = Command::Supply {
+            purpose: Purpose::ImportData,
+            bytes: Some(b"%FDF-1.2".to_vec()),
+        };
+        let _ = exchange(&mut kept, import, &[]);
+        assert!(kept.stopped.is_some(), "the list ends with an import");
+        let _ = exchange(&mut kept, Command::Save, &[saved(1)]);
+        kept.saved(SaveNumber::new(1));
+        assert!(!kept.a_change_is_unwritten());
+        let _ = exchange(&mut kept, filled("a", "2"), &[]);
+        assert!(kept.a_change_is_unwritten());
     }
 
     /// An edit whose question nobody had answered was never made, so it is named and not sent.

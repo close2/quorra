@@ -137,6 +137,7 @@ pub struct WorkerLimits {
 /// - [`viewer_core::MAX_PIXELS`] × 4 is what a page's pixels may claim, in RGBA. It is subtracted
 ///   because the document is still held when the raster is allocated, and it is the same
 ///   arithmetic `INTERPRETER_ADDRESS_SPACE_LIMIT` was itself derived from.
+/// - [`protocol::changes::MOST_KEPT`] is what the pixels kept to compare the next with may claim.
 /// - `threads` × [`RASTERISING_STACK`] is what the pool's stacks claim, and [`BESIDE_STACKS`] what
 ///   the threads beside it do. Both are started after `already` was read, since they have to be
 ///   started inside the confinement, so their stacks are not in that figure; the allocator adds no
@@ -154,6 +155,7 @@ fn message_budget(ceiling: u64, already: u64, threads: usize) -> u64 {
         already,
         viewer_core::MAX_PIXELS
             .saturating_mul(4)
+            .saturating_add(protocol::changes::MOST_KEPT as u64)
             .saturating_add(stacks),
         COPIES_OF_A_MESSAGE,
     )
@@ -545,7 +547,7 @@ fn answer(
                         &viewer.query(query.as_query()),
                         marks,
                         &mut sent,
-                        query.frame_held(),
+                        query.frame_held().unwrap_or_default(),
                     );
                     marks.sent = sent;
                     match encoded {
@@ -1062,16 +1064,17 @@ mod tests {
     /// it, halved.
     ///
     /// Written as the arithmetic rather than as a number, because a number here would be a second
-    /// copy of the derivation and the two would drift. What the test pins is that all five terms
+    /// copy of the derivation and the two would drift. What the test pins is that all six terms
     /// take part: change any one of them and this fails. Twenty-four threads is this machine's
     /// pool (ADR 1554).
     #[test]
     fn a_message_budget_leaves_room_for_two_copies_a_page_and_the_pools_stacks() {
         let raster = viewer_core::MAX_PIXELS * 4;
         let stacks = (24 * RASTERISING_STACK + BESIDE_STACKS) as u64;
+        let kept = protocol::changes::MOST_KEPT as u64;
         assert_eq!(
             message_budget(CEILING, ALREADY, 24),
-            (CEILING - ALREADY - SETTLING_ALLOWANCE - raster - stacks) / COPIES_OF_A_MESSAGE
+            (CEILING - ALREADY - SETTLING_ALLOWANCE - raster - kept - stacks) / COPIES_OF_A_MESSAGE
         );
         assert!(message_budget(CEILING, ALREADY, 24) < message_budget(CEILING, ALREADY, 1));
         assert!(message_budget(CEILING, ALREADY, 24) < confined_transport::frame::MAX_MESSAGE);

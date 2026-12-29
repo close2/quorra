@@ -1229,6 +1229,25 @@ fn an_unsaved_edit_marks_the_title_and_is_said_at_the_close() {
     assert!(host.closing_said().is_none());
 }
 
+/// **A close says what is lost though the worker calls the document clean** (ADR 11196): the letter
+/// typed went through this window, which counts it itself.
+#[test]
+fn a_worker_that_denies_an_edit_does_not_silence_the_close() {
+    let mut host = a_host();
+    host.kept
+        .sending(&[viewer_core::Command::Edit(viewer_core::Edit::SetField {
+            field: pdf_model::view::QualifiedName::root("a"),
+            value: pdf_model::view::Entered::Text("1".to_owned()),
+        })]);
+    let clean = Event::Dirty {
+        document: DocumentId(0),
+        dirty: false,
+    };
+    let _ = host.kept.answered(std::slice::from_ref(&clean), None);
+    host.event(clean);
+    assert!(host.closing_said().is_some());
+}
+
 /// **A linked file that fails to open does not end the window, and one that opens is the file its
 /// saves are checked against** (review 3174's H03, review 3170's C16, ADR 9567): name, path and
 /// bytes change together, when the worker says the file opened.
