@@ -1,6 +1,6 @@
 # 10761 — The windows that draw themselves hold the same commands in a list
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADRs 10750 and 10751. Touches ADR 7198 (the confined window's chooser in words).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. The list is built, and points 1 and 4 amended, by ADR 11166. Follows ADRs 10750 and 10751. Touches ADR 7198 (the confined window's chooser in words).
 
 ## Context
 

@@ -460,7 +460,7 @@ found, and a copy that would lack an edit is refused by name (ADRs 10326, 10327)
 what it is about to write, and hands over nothing where one is missing (ADR 10338). Every annotation that update writes carries Table 166's `/M` where a
 host has said what time it is, and none where none has: the renderer has no clock, so the instant
 arrives as `Command::Clock` the way every other fact about the reader's machine does (ADR 1160).
-**No window has a gesture for the attach**, by the owner's word
+**No window has a drag for the attach**, by the owner's word
 that the flows are being reviewed as mockups first; the C ABI has `quorra_attach` and `quorra_detach`,
 because an ABI has no gestures.
 
@@ -470,6 +470,10 @@ because an ABI has no gestures.
 the page. The page's field shows the name the document gives the page (§12.4.2) and its place, takes either, and refuses a page that is not there without
 moving; the size's field takes a number or a name from its list. *Read*, *Comment* and *Document* are the tasks; a tool taken up brings its bar and Escape
 goes back a step at a time. What stands where is `viewer_host::tools`'s, and the widgets come after page one (ADR 11164). The other windows have the menus or the keys alone.
+
+**Every command is found by typing what one wants.** Alt+Q puts a list up in `quorra-qt`, `quorra-gtk`, `quorra` and `quorra-confined`; *bookmarks* leads to
+the *Contents*, a command that can do nothing now says why, and the five used last stand first. In the two windows without menus the list is the menu, so
+attaching a file is in reach there, and a right click opens it too. What is found and in which order is `viewer_host::command_search`'s (ADR 11166).
 
 ### A document's restrictions, in every window's menu
 

@@ -444,7 +444,8 @@ extern "C" {
 #define QUORRA_KEY_F5          45u
 #define QUORRA_KEY_F7          46u
 #define QUORRA_KEY_F9          47u
-#define QUORRA_KEY_COUNT 48u
+#define QUORRA_KEY_Q           48u
+#define QUORRA_KEY_COUNT 49u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -493,7 +494,8 @@ extern "C" {
 #define QUORRA_ACT_FIND_PREVIOUS      35u
 #define QUORRA_ACT_SHOW_PANEL         36u /* `by` is the QUORRA_TAB_* */
 #define QUORRA_ACT_LAYOUT             37u        /* `by` is Table 29's arrangement, counted in its order */
-#define QUORRA_ACT_COUNT 38u
+#define QUORRA_ACT_FIND_COMMAND       38u
+#define QUORRA_ACT_COUNT 39u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per

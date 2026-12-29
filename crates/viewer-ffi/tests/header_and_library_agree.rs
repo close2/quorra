@@ -837,6 +837,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("F5", KeyKind::F5),
         ("F7", KeyKind::F7),
         ("F9", KeyKind::F9),
+        ("Q", KeyKind::Q),
     ] {
         expected.insert(format!("QUORRA_KEY_{name}"), kind as i64);
     }
@@ -880,6 +881,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("FIND_PREVIOUS", ActKind::FindPrevious),
         ("SHOW_PANEL", ActKind::ShowPanel),
         ("LAYOUT", ActKind::Layout),
+        ("FIND_COMMAND", ActKind::FindCommand),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }

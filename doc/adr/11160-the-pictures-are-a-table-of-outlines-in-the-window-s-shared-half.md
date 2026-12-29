@@ -31,8 +31,16 @@ family's files is larger. Two of the family's 16s overshoot their square by at m
 *A Rust crate for the program*: it would add a package to the workspace for a script run when the family changes; `Cargo.toml` excludes the
 directory instead. *A 32 for every command*: a third as much again for pictures no window shows.
 
-## Left open
+## Settled since
 
-ADR 11128 point 8 ends "one with a letter in it is not used", while `ribbon.md` names pictures with letters in them (*Underline*, *Strike Out*,
-*Add Text to the Page*, *Edit Page Text*, *Check Spelling…*, *Read Aloud*). The page was followed; the sentence is read as being about the mirrored
-pictures. If it is meant of all, these are to be drawn anew.
+By session 3475, which put the pictures into the windows.
+
+- **Letters.** ADR 11128's point 8 reads now as the page was built: a picture with a letter or a digit is used and never mirrored.
+- **Pictures that were read wrongly** have others: *Draw* a pen with its stroke, which looked like a funnel; *Import Answers…* and *Export
+  Answers…* an arrow into and out of a frame, where *Import* had *Next Field*'s; *Clear the Selection* a dashed ring with a cross, which looked
+  like *Copy*; *Earlier States…* a page with a clock, where *Open Recent* is a clock; the two *Stop* a cross in a ring, which looked like
+  *record*. *Sign Several…* is drawn by us, a signature over two pages, since the family's looked like *Duplicate*, and *Signature Layer* stands with
+  words. The six of our own are *Sign Several…*, *Wavy Underline*, *Stamp*, *Redact…*, *Mark Every Page…* and *Remove an Attached File…*.
+- **A bell over licences.** What the windows showed as *Notices* are the licences of other people's work; it is called *Third-Party Notices* now, with a
+  pair of scales. The bell waits for the list of what the window has said (ADR 10759).
+- **The windows** draw them: Qt and GTK at 20 beside the page and in *Find a Command…*, the windows that draw themselves at 16 in that list.

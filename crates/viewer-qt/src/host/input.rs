@@ -12,6 +12,16 @@ use crate::keys;
 
 use super::{Host, quad};
 
+/// What stands in the empty field of *Find a Command…*.
+pub(crate) fn command_prompt() -> String {
+    viewer_host::command_search::PROMPT.to_owned()
+}
+
+/// What *Find a Command…* says where nothing was found for `typed`.
+pub(crate) fn command_not_found(typed: &str) -> String {
+    viewer_host::command_search::nothing_found(typed)
+}
+
 impl Host {
     /// A key was pressed, as `Qt::Key`, with Qt's own modifier state beside it.
     ///
@@ -194,6 +204,29 @@ impl Host {
         }
     }
 
+    /// What *Find a Command…* lists for what was typed, the likeliest first (ADR 11166).
+    pub(crate) fn command_lines(&self, typed: &str) -> Vec<crate::bridge::ffi::QtCommandLine> {
+        let recent = &self.state.recent_commands;
+        viewer_host::command_search::found(keys::SYSTEM, typed, recent, &|entry| {
+            entry.dimmed(&self.state)
+        })
+        .into_iter()
+        .map(|line| crate::bridge::ffi::QtCommandLine {
+            index: line.entry,
+            beneath: line.beneath(),
+            name: line.name.to_owned(),
+            key: line.key.unwrap_or_default(),
+            enabled: line.dimmed.is_none(),
+        })
+        .collect()
+    }
+
+    /// The command at `index` was chosen from that list: it is done, and remembered at its head.
+    pub(crate) fn choose_found_command(&mut self, index: usize) {
+        self.state.recent_commands.used(index);
+        self.choose_command(index);
+    }
+
     /// The half of the key table that is a widget's rather than a message.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule applied
@@ -274,6 +307,7 @@ impl Host {
                 self.say(&viewer_host::guidelines_note(self.state.guidelines));
             }
             viewer_host::WindowAct::Notices => self.update.notices = true,
+            viewer_host::WindowAct::FindCommand => self.update.find_command = true,
             viewer_host::WindowAct::Restrictions => self.update.menu = true,
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();

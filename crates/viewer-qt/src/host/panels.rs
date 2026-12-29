@@ -471,6 +471,23 @@ fn push_rows(rows: &[PanelRow], depth: u32, into: &mut Vec<Flat>) {
     }
 }
 
+/// The colour an outline entry stating `ink` is drawn in on `ground`, all three `0xRRGGBB`; 0 is the
+/// window's own colour for text.
+pub(crate) fn outline_ink(ink: u32, ground: u32) -> u32 {
+    let parts = |colour: u32| {
+        let [_, red, green, blue] = colour.to_be_bytes();
+        [red, green, blue]
+    };
+    let style = viewer_host::ItemStyle {
+        ink: parts(ink),
+        italic: false,
+        bold: false,
+    };
+    style.ink_on(parts(ground)).map_or(0, |[red, green, blue]| {
+        u32::from_be_bytes([0, red, green, blue])
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -529,5 +546,16 @@ mod tests {
         };
         let page = super::qt_page(String::new(), Some(&whole));
         assert_eq!((page.width, page.height, page.pixels.len()), (2, 2, 16));
+    }
+
+    /// Black asks for nothing and is the theme's own text; a dark blue on a dark ground is drawn
+    /// lighter, and one that can be read is drawn as the file has it (ADR 11165).
+    #[test]
+    fn an_outline_entrys_colour_is_chosen_for_its_ground() {
+        assert_eq!(super::outline_ink(0, 0x001e_1e1e), 0);
+        assert_eq!(super::outline_ink(0, 0x00ff_ffff), 0);
+        assert_eq!(super::outline_ink(0x0000_008b, 0x00ff_ffff), 0x0000_008b);
+        let lighter = super::outline_ink(0x0000_008b, 0x001e_1e1e);
+        assert!(lighter & 0xff > 0x8b, "{lighter:06x}");
     }
 }

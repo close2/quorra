@@ -15,11 +15,8 @@
 //! **What is not here**: a width in pixels, which is a toolkit's to measure. [`fit`] takes the
 //! widths a window measured and says which places go behind *more*.
 
-mod picture;
 #[cfg(test)]
 mod tests;
-
-pub use picture::{EXTENT as PICTURE_EXTENT, picture};
 
 use viewer_core::{Answer, Command, PageTarget, Query, Zoom};
 
@@ -63,6 +60,9 @@ impl Default for Tools {
         }
     }
 }
+
+/// What [`crate::picture::picture`] calls the button that opens the rest of a row.
+pub const MORE: &str = "more";
 
 /// The tasks a person can choose now.
 ///
@@ -120,6 +120,9 @@ pub struct Layout {
     pub row: Vec<Place>,
     /// The row at the foot of the page, which only GNOME has: its header bar holds few things.
     pub foot: Vec<Place>,
+    /// What stands beside the foot's first things while words are marked, and not otherwise: what one
+    /// marks words for, one step away (ADR 11167).
+    pub for_marked_words: Vec<Place>,
 }
 
 /// A place as the lists below write it, a command by its name in the table.
@@ -200,10 +203,12 @@ pub fn layout(system: System) -> Layout {
         System::Gnome => Layout {
             row: places(HEADER),
             foot: places(FOOT),
+            for_marked_words: places(&[Named("Highlight")]),
         },
         System::Windows | System::Kde | System::Plain => Layout {
             row: places(ONE_ROW),
             foot: Vec::new(),
+            for_marked_words: Vec::new(),
         },
     }
 }
@@ -423,6 +428,7 @@ pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool)
         .row
         .into_iter()
         .chain(layout.foot)
+        .chain(layout.for_marked_words)
         .chain(bar(system, task).shown)
     {
         if let Place::Command(index) = place {

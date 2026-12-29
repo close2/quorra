@@ -8,12 +8,15 @@
 #include "window.h"
 
 #include <algorithm>
+#include <optional>
 #include <tuple>
 #include <utility>
 
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
 #include <QComboBox>
+#include <QDialog>
 #include <QFocusEvent>
 #include <QFontMetrics>
 #include <QFrame>
@@ -21,30 +24,38 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QIconEngine>
+#include <QLabel>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyle>
 #include <QStyleOptionToolButton>
+#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QKeyCombination>
 #include <QKeySequence>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QToolBar>
+#include <QVBoxLayout>
 
 namespace quorra_qt {
 
 namespace {
 
 /// A picture as Qt draws one: the shape filled in the palette's colour for a button's words, so that
-/// it follows a dark theme and a dimmed button by itself.
+/// it follows a dark theme and a dimmed button by itself, and at whatever size and scale Qt asks for.
+/// What takes something out for good has a second shape, which is red (ADR 11128 point 5).
 class PictureEngine : public QIconEngine
 {
 public:
-    explicit PictureEngine(QPainterPath shape) : shape_(std::move(shape)) {}
+    PictureEngine(QPainterPath shape, QPainterPath red)
+        : shape_(std::move(shape)), red_(std::move(red))
+    {
+    }
 
     void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override
     {
@@ -55,7 +66,15 @@ public:
         painter->translate(rect.topLeft());
         painter->scale(static_cast<qreal>(rect.width()) / kPicture,
                        static_cast<qreal>(rect.height()) / kPicture);
-        painter->fillPath(shape_, QGuiApplication::palette().color(group, QPalette::ButtonText));
+        const QPalette palette = QGuiApplication::palette();
+        const QColor words = palette.color(group, QPalette::ButtonText);
+        painter->fillPath(shape_, words);
+        if (!red_.isEmpty()) {
+            // A light red where the words are light, and a dimmed one with them.
+            QColor red = words.lightness() > 127 ? QColor(0xff, 0x66, 0x66) : QColor(0xc5, 0x0f, 0x1f);
+            red.setAlphaF(mode == QIcon::Disabled ? 0.4F : 1.0F);
+            painter->fillPath(red_, red);
+        }
         painter->restore();
     }
 
@@ -68,10 +87,11 @@ public:
         return drawn;
     }
 
-    QIconEngine* clone() const override { return new PictureEngine(shape_); }
+    QIconEngine* clone() const override { return new PictureEngine(shape_, red_); }
 
 private:
     QPainterPath shape_;
+    QPainterPath red_;
 };
 
 /// The picture `Host::tool_picture` states, or a null icon where it states none.
@@ -80,35 +100,40 @@ QIcon pictureOf(const rust::Vec<float>& steps)
     if (steps.empty()) {
         return {};
     }
-    QPainterPath shape;
-    shape.setFillRule(Qt::WindingFill);
+    QPainterPath shapes[2];
+    shapes[0].setFillRule(Qt::WindingFill);
+    shapes[1].setFillRule(Qt::WindingFill);
+    std::size_t which = 0;
     const auto at = [&steps](std::size_t index) {
         return QPointF(static_cast<qreal>(steps[index]), static_cast<qreal>(steps[index + 1]));
     };
     std::size_t index = 0;
     while (index < steps.size()) {
         const int step = static_cast<int>(steps[index]);
-        const std::size_t taken = step == 2 ? 7 : step == 3 ? 1 : 3;
+        const std::size_t taken = step == 2 ? 7 : step >= 3 ? 1 : 3;
         if (index + taken > steps.size()) {
             break;
         }
         switch (step) {
         case 0:
-            shape.moveTo(at(index + 1));
+            shapes[which].moveTo(at(index + 1));
             break;
         case 1:
-            shape.lineTo(at(index + 1));
+            shapes[which].lineTo(at(index + 1));
             break;
         case 2:
-            shape.cubicTo(at(index + 1), at(index + 3), at(index + 5));
+            shapes[which].cubicTo(at(index + 1), at(index + 3), at(index + 5));
+            break;
+        case 4:
+            which = 1;
             break;
         default:
-            shape.closeSubpath();
+            shapes[which].closeSubpath();
             break;
         }
         index += taken;
     }
-    return QIcon(new PictureEngine(shape));
+    return QIcon(new PictureEngine(shapes[0], shapes[1]));
 }
 
 /// The keys of an entry in the row: Enter takes what was typed and Escape leaves it, and neither
@@ -451,7 +476,7 @@ void MainWindow::fillTools()
     if (pageEntry_ != nullptr) {
         return;
     }
-    const QIcon more = pictureOf(host_->tool_picture("More", false));
+    const QIcon more = pictureOf(host_->tool_picture("more", false));
     row_->more()->setIcon(more);
     bar_->more()->setIcon(more);
     std::vector<ToolStrip::Item> items;
@@ -1023,6 +1048,193 @@ void MainWindow::buildRestrictionsMenu()
             break;
         }
     }
+}
+
+namespace {
+
+/// Where a line of *Find a Command…* keeps the command's place in the table, its key, what stands
+/// beneath its name, and whether it can be done.
+constexpr int kCommandIndex = Qt::UserRole;
+constexpr int kCommandKey = Qt::UserRole + 1;
+constexpr int kCommandBeneath = Qt::UserRole + 2;
+constexpr int kCommandEnabled = Qt::UserRole + 3;
+
+/// Draws a command: its picture, its name with its key at the end of the line, and beneath the name in
+/// smaller letters the way to it, or why it can do nothing now.
+class CommandDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex&) const override
+    {
+        return {kPicture * 10,
+                QFontMetrics(option.font).height() + QFontMetrics(small(option.font)).height() + 12};
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& given,
+               const QModelIndex& index) const override
+    {
+        QStyleOptionViewItem option = given;
+        initStyleOption(&option, index);
+        const QString name = option.text;
+        const QIcon picture = option.icon;
+        option.text.clear();
+        option.icon = {};
+        // Whether it can be done is told by its colour, and a line that cannot is chosen like any
+        // other, or the arrows would pass over the reason.
+        const bool enabled = index.data(kCommandEnabled).toBool();
+        const QWidget* widget = option.widget;
+        const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &option, painter, widget);
+
+        const bool chosen = (option.state & QStyle::State_Selected) != 0;
+        const QPalette::ColorRole role = chosen ? QPalette::HighlightedText : QPalette::Text;
+        const QColor ink = option.palette.color(QPalette::Active, role);
+        QColor faint = ink;
+        faint.setAlphaF(0.72F);
+        const auto drawn = [&option](const QRect& there) {
+            return QStyle::visualRect(option.direction, option.rect, there);
+        };
+        const QRect line = option.rect.adjusted(8, 6, -8, -6);
+        const QRect square(line.left(), line.top() + (line.height() - kPicture) / 2, kPicture,
+                           kPicture);
+        painter->save();
+        painter->setOpacity(enabled ? 1.0 : 0.5);
+        picture.paint(painter, drawn(square), Qt::AlignCenter,
+                      chosen ? QIcon::Selected : QIcon::Normal);
+        painter->setOpacity(1.0);
+        const QRect words = line.adjusted(kPicture + 12, 0, 0, 0);
+        const QFontMetrics metrics(option.font);
+        const QString key = index.data(kCommandKey).toString();
+        const int keyWide = metrics.horizontalAdvance(key);
+        const QRect top(words.left(), words.top(), words.width(), metrics.height());
+        painter->setFont(option.font);
+        painter->setPen(faint);
+        painter->drawText(drawn(top.adjusted(top.width() - keyWide, 0, 0, 0)), Qt::AlignCenter, key);
+        painter->setPen(enabled ? ink : faint);
+        const QRect named = top.adjusted(0, 0, -keyWide - 12, 0);
+        const int start = option.direction == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft;
+        painter->drawText(drawn(named), start | Qt::AlignVCenter,
+                          metrics.elidedText(name, Qt::ElideRight, named.width()));
+        const QFont lesser = small(option.font);
+        painter->setFont(lesser);
+        painter->setPen(faint);
+        const QRect under(words.left(), top.bottom() + 1, words.width(),
+                          QFontMetrics(lesser).height());
+        painter->drawText(drawn(under), start | Qt::AlignVCenter,
+                          QFontMetrics(lesser).elidedText(index.data(kCommandBeneath).toString(),
+                                                          Qt::ElideRight, under.width()));
+        painter->restore();
+    }
+
+private:
+    static QFont small(QFont font)
+    {
+        font.setPointSizeF(font.pointSizeF() * 0.88);
+        return font;
+    }
+};
+
+/// Hands the keys that move a choice from the field to the list beneath it, so that the keyboard stays
+/// where one types.
+class MovesTheChoice : public QObject
+{
+public:
+    MovesTheChoice(QListWidget* list, QObject* parent) : QObject(parent), list_(list) {}
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::KeyPress) {
+            switch (static_cast<QKeyEvent*>(event)->key()) {
+            case Qt::Key_Up:
+            case Qt::Key_Down:
+            case Qt::Key_PageUp:
+            case Qt::Key_PageDown:
+                QCoreApplication::sendEvent(list_, event);
+                return true;
+            default:
+                break;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QListWidget* list_;
+};
+
+} // namespace
+
+void MainWindow::findACommand()
+{
+    if (busy_) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Find a Command"));
+    dialog.resize(540, 560);
+    auto* field = new QLineEdit(&dialog);
+    field->setPlaceholderText(text(command_prompt()));
+    field->setAccessibleName(dialog.windowTitle());
+    field->setClearButtonEnabled(true);
+    auto* list = new QListWidget(&dialog);
+    list->setItemDelegate(new CommandDelegate(list));
+    list->setUniformItemSizes(true);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setAccessibleName(QStringLiteral("Commands"));
+    // Labels of this window's own words; what was typed is shown as the characters it is.
+    QLabel* none = plainLabel({}, &dialog);
+    none->setWordWrap(true);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(field);
+    layout->addWidget(none);
+    layout->addWidget(list);
+
+    const auto fill = [this, list, none](const QString& typed) {
+        const QByteArray utf8 = typed.toUtf8();
+        const rust::Str words(utf8.constData(), static_cast<std::size_t>(utf8.size()));
+        list->clear();
+        for (const QtCommandLine& line : host_->command_lines(words)) {
+            auto* item = new QListWidgetItem(
+                pictureOf(host_->tool_picture(line.name, layoutDirection() == Qt::RightToLeft)),
+                text(line.name), list);
+            const QString beneath = text(line.beneath);
+            const QString key = text(line.key);
+            item->setData(kCommandIndex, QVariant::fromValue<qulonglong>(line.index));
+            item->setData(kCommandKey, key);
+            item->setData(kCommandBeneath, beneath);
+            item->setData(kCommandEnabled, line.enabled);
+            item->setData(Qt::AccessibleTextRole,
+                          QStringList{text(line.name), key, beneath}.join(QStringLiteral(". ")));
+        }
+        list->setCurrentRow(0);
+        none->setText(text(command_not_found(words)));
+        none->setVisible(list->count() == 0);
+    };
+    fill({});
+    connect(field, &QLineEdit::textChanged, &dialog, fill);
+    std::optional<std::size_t> chosen;
+    const auto choose = [&chosen, &dialog, list] {
+        const QListWidgetItem* item = list->currentItem();
+        if (item != nullptr && item->data(kCommandEnabled).toBool()) {
+            chosen = static_cast<std::size_t>(item->data(kCommandIndex).toULongLong());
+            dialog.accept();
+        }
+    };
+    connect(field, &QLineEdit::returnPressed, &dialog, choose);
+    connect(list, &QListWidget::itemClicked, &dialog, choose);
+    field->installEventFilter(new MovesTheChoice(list, field));
+    field->setFocus();
+    if (dialog.exec() != QDialog::Accepted || !chosen.has_value()) {
+        return;
+    }
+    {
+        Busy guard(busy_);
+        host_->choose_found_command(*chosen);
+        applyUpdates();
+    }
+    showTools();
 }
 
 } // namespace quorra_qt

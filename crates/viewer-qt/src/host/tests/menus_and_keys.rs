@@ -218,3 +218,26 @@ fn a_refused_save_asks_for_the_fresh_copy_chooser_with_both_copies() {
         ""
     );
 }
+
+/// *Find a Command…* puts its list up by its key, says there why a command can do nothing now, and
+/// remembers what was done from it (ADR 11166).
+#[test]
+fn a_command_found_by_its_word_is_done_and_remembered() {
+    let mut host = opened(&super::committed());
+    host.key(0x51, false, false, true);
+    assert!(host.update.find_command, "Alt and Q");
+    let lines = host.command_lines("bookmarks");
+    assert_eq!(
+        lines.first().map(|line| line.name.as_str()),
+        Some("Contents")
+    );
+    let copy = host.command_lines("copy");
+    assert!(copy.iter().any(|line| line.name == "Copy"
+        && !line.enabled
+        && line.beneath == "Select some text on the page first."));
+    let before = host.panel_shown;
+    let panel = host.command_lines("side panel")[0].index;
+    host.choose_found_command(panel);
+    assert_eq!(host.panel_shown, !before);
+    assert_eq!(host.command_lines("")[0].index, panel);
+}

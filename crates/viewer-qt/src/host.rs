@@ -75,7 +75,9 @@ use viewer_host::trace::{Topic, Trace};
 use crate::bridge::ffi::{QtQuad, QtUpdate};
 
 pub(crate) use input::wheel_in_pixels;
+pub(crate) use input::{command_not_found, command_prompt};
 pub(crate) use notes::{leader_cycles, reached_stop, rule_pieces, rule_thickness};
+pub(crate) use panels::outline_ink;
 
 use forms::Placement;
 use panels::Flat;
@@ -361,6 +363,7 @@ fn nothing_changed() -> QtUpdate {
         clipboard: false,
         find_bar: false,
         notices: false,
+        find_command: false,
         print_dialogue: false,
         archive_dialogue: false,
         documents: false,

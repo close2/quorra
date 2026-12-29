@@ -64,6 +64,7 @@ pub(crate) use archiving::archive_choice;
 mod choice_rows_tests;
 #[cfg(test)]
 mod chrome_tests;
+mod command_list;
 mod commands;
 mod drawing;
 #[cfg(test)]

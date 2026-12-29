@@ -258,7 +258,8 @@ The system's search field first, then:
 |---|---|---|---|---|---|---|
 | Keys |  |  | missing beneath: a list of keys | missing |  | ADR 10756 |
 | Quorra Help |  |  | missing beneath | missing |  | ADR 10751 |
-| Notices |  |  | there elsewhere: by its key only | not in this window | ?, in Document |  |
+| Notices |  |  | missing beneath: what the window has said | missing |  | ADR 10759 |
+| Third-Party Notices |  |  | there, in the list of Alt+Q | not in this window | ? |  |
 
 ## The toolbar
 

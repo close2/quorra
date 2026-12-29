@@ -1,0 +1,219 @@
+//! *Find a Command…* in the confined window, which has no menus: its list is them (ADR 11166).
+//!
+//! The list and its card are the ones `quorra` has. This window shows no words marked, no panel and no
+//! second document, so what needs them stands in the list with that reason: a person who looks for
+//! *Copy* learns where it is, and not that the program has none.
+
+use std::time::Instant;
+
+use viewer_core::{Command, Query, Selection};
+use viewer_host::command_search::Line;
+use viewer_host::menu::{Does, Entry, Needs, decided};
+use viewer_host::{Decided, Mode, WindowAct};
+use viewer_ui::chrome::{Chrome, CommandPress};
+use viewer_ui::winit_input::SYSTEM;
+use winit::event::MouseScrollDelta;
+use winit::keyboard::Key;
+
+use crate::Host;
+use crate::exchange::Held;
+
+/// Why a command this window has no place for does nothing.
+const ELSEWHERE: &str =
+    "Not in this locked-down window. Open the document in Quorra's usual window.";
+
+/// Why every command does nothing once the document has gone.
+const STOPPED: &str = "This document is no longer being read. Open it again.";
+
+/// A window that knows of no words marked, which is what a mark over them would ask it.
+struct NothingMarked;
+
+impl viewer_host::answering::Answering for NothingMarked {
+    fn ask(&self, _: Query<'_>) -> Result<viewer_core::Answer<'_>, viewer_host::answering::NotYet> {
+        Ok(viewer_core::Answer::None)
+    }
+}
+
+/// What `entry` means here.
+fn meant(entry: &Entry) -> Decided {
+    decided(SYSTEM, &NothingMarked, Mode::Reading, entry)
+}
+
+/// Whether this window has what `act` opens or changes: the acts `Host::window_act` carries out.
+const fn has(act: WindowAct) -> bool {
+    match act {
+        WindowAct::ScrollBy(_)
+        | WindowAct::Print
+        | WindowAct::Archive
+        | WindowAct::ChooseArchive
+        | WindowAct::StopArchive
+        | WindowAct::Measure
+        | WindowAct::Restrictions
+        | WindowAct::AbortDrawing
+        | WindowAct::FindCommand => true,
+        WindowAct::Copy
+        | WindowAct::Find
+        | WindowAct::FindAgain { .. }
+        | WindowAct::Panel
+        | WindowAct::ShowPanel(_)
+        | WindowAct::Notices
+        | WindowAct::Present
+        | WindowAct::Preferences
+        | WindowAct::LeaveFullScreen
+        | WindowAct::NextLayout
+        | WindowAct::Layout(_)
+        | WindowAct::FitControls
+        | WindowAct::FreeText
+        | WindowAct::Arrange
+        | WindowAct::DeleteHeld
+        | WindowAct::NextDocument
+        | WindowAct::CloseDocument
+        | WindowAct::OpenDocument
+        | WindowAct::Separations
+        | WindowAct::Guidelines
+        | WindowAct::TrustedLists
+        | WindowAct::FetchRevocation
+        | WindowAct::SaveRevocation
+        | WindowAct::SignedRevision
+        | WindowAct::Files(_) => false,
+    }
+}
+
+impl Host {
+    /// A key as the list has it, or the key that puts the list up. Whether it was one of them.
+    ///
+    /// Taken at once however busy the worker is, for the list asks it nothing.
+    pub(crate) fn commands_key(&mut self, key: &Key) -> bool {
+        let key = key.as_ref();
+        if let Some(viewer_host::Meaning::Window(WindowAct::FindCommand)) = self.meaning(&key) {
+            self.find_a_command();
+            return true;
+        }
+        if !self.commands.search.shown {
+            return false;
+        }
+        let held = viewer_ui::winit_input::held(self.modifiers);
+        let lines = self.command_lines();
+        let did = self.commands.key(&key, !held.ctrl && !held.alt, &lines);
+        self.command_pressed(did);
+        true
+    }
+
+    /// Puts the list up, or takes it away.
+    pub(crate) fn find_a_command(&mut self) {
+        if !self.can_draw_a_card() {
+            return;
+        }
+        self.permissions.hide();
+        self.commands.search.toggle();
+        self.card_changed();
+    }
+
+    /// Whether the interface's own faces are there, loaded the first time a card needs them; said where
+    /// a build's faces will not parse.
+    pub(crate) fn can_draw_a_card(&mut self) -> bool {
+        if self.chrome.is_none() {
+            match Chrome::new() {
+                Ok(chrome) => self.chrome = Some(chrome),
+                Err(said) => {
+                    viewer_host::say!("note: this build cannot draw the card ({said})");
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// A press while the list is up.
+    pub(crate) fn pressed_the_commands(&mut self) {
+        let Some(extent) = self.window.as_ref().map(|window| window.inner_size()) else {
+            return;
+        };
+        let window = (extent.width, extent.height, self.scale());
+        let lines = self.command_lines();
+        let did = self.commands.press(self.cursor, window, &lines);
+        self.command_pressed(did);
+    }
+
+    /// The wheel while the list is up.
+    pub(crate) fn wheel_the_commands(&mut self, delta: MouseScrollDelta) {
+        let (_, by) = viewer_ui::winit_input::wheel_travel(delta, self.scale()).distance();
+        let lines = self.command_lines().len();
+        self.commands
+            .search
+            .step(if by < 0.0 { 1 } else { -1 }, lines);
+        self.card_changed();
+    }
+
+    /// What a key or a press did to the list. What the chosen command asks of a busy worker waits as its
+    /// key would.
+    fn command_pressed(&mut self, did: CommandPress) {
+        match did {
+            CommandPress::Nothing => {}
+            CommandPress::Changed => self.card_changed(),
+            CommandPress::Chose(entry) => {
+                self.card_changed();
+                let at_once = matches!(
+                    meant(entry),
+                    Decided::Window(
+                        WindowAct::AbortDrawing | WindowAct::StopArchive | WindowAct::Restrictions
+                    )
+                );
+                if self.must_hold() && !at_once {
+                    self.hold(Held::Chosen {
+                        entry,
+                        at: Instant::now(),
+                    });
+                } else {
+                    self.do_the_command(entry);
+                }
+            }
+        }
+    }
+
+    /// Carries `entry` out.
+    pub(crate) fn do_the_command(&mut self, entry: &Entry) {
+        match meant(entry) {
+            Decided::Send(Command::Save) => self.ask_to_save(),
+            Decided::Send(command) => self.dispatch(command),
+            Decided::Window(act) => self.window_act(act),
+            // Said by nothing else here: a mark needs words marked, and a dimmed line is not chosen.
+            _ => viewer_host::say!("note: {ELSEWHERE}"),
+        }
+    }
+
+    /// The lines of the list now. With nothing typed, what this window has comes before what it has not,
+    /// or a person would leaf through the reasons.
+    pub(crate) fn command_lines(&self) -> Vec<Line> {
+        let mut lines = self
+            .commands
+            .search
+            .lines(SYSTEM, &|entry| self.command_dimmed(entry));
+        if self.commands.search.typed().is_empty() {
+            lines.sort_by_key(|line| line.dimmed == Some(ELSEWHERE));
+        }
+        lines
+    }
+
+    /// Why `entry` can do nothing in this window now.
+    fn command_dimmed(&self, entry: &Entry) -> Option<&'static str> {
+        if self.stopped.is_some() {
+            return Some(STOPPED);
+        }
+        let here = !matches!(entry.does, Does::ToolBar | Does::NullFontSubstitute)
+            && match meant(entry) {
+                Decided::Send(Command::Select(Selection::All | Selection::None)) => false,
+                Decided::Send(_) => true,
+                Decided::Window(act) => has(act),
+                _ => false,
+            };
+        if !here {
+            return Some(ELSEWHERE);
+        }
+        entry.missing(match entry.needs {
+            Needs::LongDraw => self.waiting.is_some(),
+            Needs::Conversion => self.converter.is_running(),
+            Needs::Nothing | Needs::MarkedWords | Needs::HeldThing | Needs::AnotherDocument => true,
+        })
+    }
+}

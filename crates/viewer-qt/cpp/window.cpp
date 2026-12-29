@@ -857,8 +857,13 @@ QVariant PanelModel::data(const QModelIndex& index, int role) const
     }
     // Table 151's `/C`, "the colour that shall be used for the outline entry's text", in the
     // DeviceRGB components `viewer_host::ItemStyle::ink` rounded to eight bits.
+    // What it is drawn in on this theme's ground is the shared half's to say (ADR 11165).
     if (role == Qt::ForegroundRole && row.inked) {
-        return QBrush(QColor::fromRgb(static_cast<QRgb>(row.ink)));
+        const auto* view = qobject_cast<const QWidget*>(QObject::parent());
+        const QPalette palette = view != nullptr ? view->palette() : QGuiApplication::palette();
+        const std::uint32_t ink =
+            outline_ink(row.ink, palette.color(QPalette::Base).rgb() & 0xFFFFFFU);
+        return ink == 0 ? QVariant() : QBrush(QColor::fromRgb(static_cast<QRgb>(ink)));
     }
     if (role == Qt::ToolTipRole && !row.detail.empty()) {
         return plainTip(text(row.detail));
@@ -3566,6 +3571,9 @@ void MainWindow::applyUpdates()
     }
     if (update.preferences) {
         QTimer::singleShot(0, this, [this] { editPreferences(); });
+    }
+    if (update.find_command) {
+        QTimer::singleShot(0, this, [this] { findACommand(); });
     }
     if (update.fresh_copy) {
         QTimer::singleShot(0, this, [this] { offerFreshCopy(); });

@@ -40,6 +40,7 @@ internal static class Keys
         VirtualKey.M => Native.QUORRA_KEY_M,
         VirtualKey.O => Native.QUORRA_KEY_O,
         VirtualKey.P => Native.QUORRA_KEY_P,
+        VirtualKey.Q => Native.QUORRA_KEY_Q,
         VirtualKey.R => Native.QUORRA_KEY_R,
         VirtualKey.S => Native.QUORRA_KEY_S,
         VirtualKey.T => Native.QUORRA_KEY_T,

@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{gio, glib, pango};
+use gtk4::{gdk, gio, glib, pango};
 
 use pdf_syntax::ObjectId;
 use viewer_host::c_text;
@@ -39,7 +39,7 @@ pub(crate) type Previews = Rc<dyn Fn(&str) -> Preview>;
 #[derive(Debug, Clone)]
 pub(crate) enum Preview {
     /// The file's own picture, or `None` where it has none or never will.
-    Drawn(Option<gtk4::gdk::MemoryTexture>),
+    Drawn(Option<gdk::MemoryTexture>),
     /// The host is held by a command, or its viewer has not said yet, and can answer later, so the row
     /// is asked again (review 2393, H13).
     Busy,
@@ -145,18 +145,71 @@ pub(crate) fn tree(
     let act = Rc::clone(act);
     let pictures = Rc::clone(pictures);
     let switches = switches.clone();
-    factory.connect_bind(move |_, item| bind(item, &act, &pictures, &switches));
-
     let selection = gtk4::SingleSelection::new(Some(model));
     selection.set_autoselect(false);
     selection.set_can_unselect(true);
-    let list = gtk4::ListView::new(Some(selection), Some(factory));
+    let list = gtk4::ListView::new(Some(selection), None::<gtk4::SignalListItemFactory>);
+    let within = list.downgrade();
+    factory.connect_bind(move |_, item| {
+        let ground = within
+            .upgrade()
+            .map_or(LIGHT, |list| ground_under(list.color()));
+        bind(item, &act, &pictures, &switches, ground);
+    });
+    list.set_factory(Some(&factory));
+    bind_again_on_another_theme(&list);
 
     let scroller = gtk4::ScrolledWindow::new();
     scroller.set_child(Some(&list));
     scroller.set_vexpand(true);
     scroller.set_hexpand(true);
     scroller.upcast()
+}
+
+/// The darkest ground a light theme gives a list, near enough, and the lightest a dark one does.
+///
+/// GTK answers what colour text has and not what it stands on, so the ground is taken from the
+/// text: what can be read on the lightest dark ground can be read on a darker one, and the other
+/// way round.
+const LIGHT: [u8; 3] = [0xeb, 0xeb, 0xeb];
+/// See [`LIGHT`].
+const DARK: [u8; 3] = [0x38, 0x38, 0x38];
+
+/// The ground that text of `words` stands on.
+fn ground_under(words: gdk::RGBA) -> [u8; 3] {
+    if words.red() + words.green() + words.blue() > 1.5 {
+        DARK
+    } else {
+        LIGHT
+    }
+}
+
+/// Builds the rows on the screen again when the theme changes: an outline's colours are chosen for
+/// the ground they stand on (ADR 11165).
+fn bind_again_on_another_theme(list: &gtk4::ListView) {
+    let Some(settings) = gtk4::Settings::default() else {
+        return;
+    };
+    let handlers = ["gtk-application-prefer-dark-theme", "gtk-theme-name"].map(|name| {
+        let list = list.downgrade();
+        settings.connect_notify_local(Some(name), move |_, _| {
+            let list = list.clone();
+            // After the new theme's colours have reached the list.
+            glib::idle_add_local_once(move || {
+                if let Some(list) = list.upgrade() {
+                    let factory = list.factory();
+                    list.set_factory(None::<&gtk4::ListItemFactory>);
+                    list.set_factory(factory.as_ref());
+                }
+            });
+        })
+    });
+    let handlers = RefCell::new(Some(handlers));
+    list.connect_destroy(move |_| {
+        for handler in handlers.take().into_iter().flatten() {
+            settings.disconnect(handler);
+        }
+    });
 }
 
 /// The rows of one level, as a list model.
@@ -228,12 +281,13 @@ fn switch_for(
     switch
 }
 
-/// Builds the widgets for one row and wires what acting on it does.
+/// Builds the widgets for one row, which stands on `ground`, and wires what acting on it does.
 fn bind(
     item: &glib::Object,
     act: &Rc<dyn Fn(&RowAction)>,
     pictures: &Previews,
     switches: &Switches,
+    ground: [u8; 3],
 ) {
     let Some(item) = item.downcast_ref::<gtk4::ListItem>() else {
         return;
@@ -280,7 +334,7 @@ fn bind(
     if row.emphasis {
         label.add_css_class("heading");
     }
-    if let Some(attributes) = item_style(&row) {
+    if let Some(attributes) = item_style(&row, ground) {
         label.set_attributes(Some(&attributes));
     }
     // `PanelRow::languages` is §14.9.2.1's: an outline entry's or a layer name's language is the
@@ -367,17 +421,18 @@ fn bind(
 /// per row would be a string built from it; an attribute covers the whole label, which is the
 /// item's whole text. `None` on every panel's rows but the outline's, which leaves the label to
 /// the theme.
-fn item_style(row: &PanelRow) -> Option<pango::AttrList> {
+fn item_style(row: &PanelRow, ground: [u8; 3]) -> Option<pango::AttrList> {
     let style = row.style?;
     let attributes = pango::AttrList::new();
-    let [red, green, blue] = style.ink;
-    // Pango's components are sixteen bits; 257 maps 255 onto 65535 exactly.
-    let wide = |component: u8| u16::from(component) * 257;
-    attributes.insert(pango::AttrColor::new_foreground(
-        wide(red),
-        wide(green),
-        wide(blue),
-    ));
+    if let Some([red, green, blue]) = style.ink_on(ground) {
+        // Pango's components are sixteen bits; 257 maps 255 onto 65535 exactly.
+        let wide = |component: u8| u16::from(component) * 257;
+        attributes.insert(pango::AttrColor::new_foreground(
+            wide(red),
+            wide(green),
+            wide(blue),
+        ));
+    }
     if style.italic {
         attributes.insert(pango::AttrInt::new_style(pango::Style::Italic));
     }
@@ -537,7 +592,7 @@ mod tests {
     use viewer_host::panel::{Icon, Picture};
     use viewer_host::{ItemStyle, PanelRow, RowAction};
 
-    use super::{Preview, Previews, Switches, item_style, picture_for};
+    use super::{DARK, LIGHT, Preview, Previews, Switches, ground_under, item_style, picture_for};
 
     /// The switches on the screen go to the states the document has without the tree being built
     /// again, and one moved so is not taken for a person's press; another list is another tree
@@ -638,7 +693,7 @@ mod tests {
     fn an_outline_rows_colour_and_style_are_its_labels_attributes() {
         let plain = PanelRow::item("Chapter".to_owned());
         assert!(
-            item_style(&plain).is_none(),
+            item_style(&plain, LIGHT).is_none(),
             "not an outline row: the theme's ink"
         );
 
@@ -651,12 +706,28 @@ mod tests {
             }),
             ..PanelRow::item("Chapter".to_owned())
         };
-        let attributes = item_style(&styled)
+        let attributes = item_style(&styled, [0, 0, 0])
             .expect("a row stating a colour has attributes")
             .to_str()
             .to_string();
         for wanted in ["foreground #ffff00000000", "style italic", "weight bold"] {
             assert!(attributes.contains(wanted), "{wanted} in {attributes}");
         }
+
+        // Black, stated or Table 151's default, is the theme's own text on either ground.
+        let black = PanelRow {
+            style: Some(ItemStyle {
+                ink: [0, 0, 0],
+                italic: false,
+                bold: false,
+            }),
+            ..PanelRow::item("Chapter".to_owned())
+        };
+        for ground in [LIGHT, DARK] {
+            let attributes = item_style(&black, ground).expect("an outline row");
+            assert!(!attributes.to_str().contains("foreground"));
+        }
+        assert_eq!(ground_under(gtk4::gdk::RGBA::WHITE), DARK);
+        assert_eq!(ground_under(gtk4::gdk::RGBA::BLACK), LIGHT);
     }
 }

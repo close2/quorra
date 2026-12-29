@@ -23,14 +23,14 @@ seen. The plan has a row, three bars and two fields for every window; what of it
 6. **The tools come after page one.** Their room is kept free from the start, so that the page is not drawn twice for their sake, and the widgets are made at the first
    frame on the screen; in Qt after a second at the latest, for a document that shows no page.
 7. **On GNOME** the header bar has *Side Panel*, *Open…*, *Find…* and the task, and the foot has page and size with the window's sentence between them, on two lines where it needs
-   them. *Highlight* and *Text Box* are in the bar of *Comment*. `/HideWindowUI` takes the foot, `/HideToolbar` the tools in it and in the header.
+   them. *Highlight* and *Text Box* are in the bar of *Comment*, and *Highlight* at the foot too while words are marked ([11167](11167-highlight-comes-with-the-marking-on-gnome.md)). `/HideWindowUI` takes the foot, `/HideToolbar` the tools in it and in the header.
 8. **What is on is shown twice**: by the toolkit's own ground and by a line beneath. The pictures are shapes filled in the colour of the words beside them, so they follow a
    dark theme and a dimmed button without a second set.
 9. **The row is hidden by *Tool Bar* in *View* alone**, and the window then says how it comes back. No right click hides a bar.
 
 ## What it costs
 
-On GNOME marking words with the mouse is a step longer than on KDE until the bar of *Comment* is open; `h` is the same on both. Whether the row is hidden, and the task, are forgotten when the window closes: the
+Whether the row is hidden, and the task, are forgotten when the window closes: the
 small file of settings holds neither yet. The confined GTK window, the windows that draw their own controls and the Windows window have none of it yet. *Note* is in no row, since no window can make
 one. *Go to Page…* has no key yet: the field is reached with the mouse or with Tab. The task's list in GTK has no tips.
 

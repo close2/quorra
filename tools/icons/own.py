@@ -124,7 +124,7 @@ class Pen:
         self.box(cx - r, cy - r, 2 * r, 2 * r, r)
 
 
-def signature_layer(grid):
+def sign_several(grid):
     """A sheet with a signature on it, lying on a second sheet."""
     p = Pen(grid)
     # The back sheet, of which its left and lower edges show.
@@ -203,7 +203,7 @@ def remove_attached_file(grid):
 
 
 DRAWINGS = {
-    "Signature Layer": signature_layer,
+    "Sign Several…": sign_several,
     "Wavy Underline": wavy_underline,
     "Stamp": stamp,
     "Redact…": redact,
