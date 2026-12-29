@@ -28,9 +28,9 @@ raster-gpu.workspace = true
 raster-scene.workspace = true
 viewer-core.workspace = true
 # The confined boundary, for the one binary here that sits on it: `pdf-viewer-confined` spawns
-# `pdf-view-worker` and takes its pages over a pipe (ADR 0713). `pdf-viewer` names nothing from
-# this crate, so the flagship's launch path still links no transport — an unused dependency is
-# compiled beside a binary, never into it.
+# `pdf-view-worker` and takes its pages over a pipe (ADR 0713). `quorra` names
+# its encoding of a command alone, for the list of changes that were not saved (ADR 11291), and
+# nothing that starts a process or speaks to one.
 viewer-confined.workspace = true
 # The host-side decisions that are not this window's: §O.2.1 says a processor may decline to open
 # an embedded file a URI named, and that choice belongs beside §12.7.6.4's import policy rather

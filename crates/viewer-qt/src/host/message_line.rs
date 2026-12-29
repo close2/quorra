@@ -2,6 +2,7 @@
 //! order and for how long is `viewer_host::message_line`'s; the widgets are `cpp/message_line.cpp`'s.
 
 use std::time::{Instant, UNIX_EPOCH};
+use viewer_host::native_window::NativeWindow as _;
 
 use viewer_core::{Command, DocumentId};
 use viewer_host::message_line::{ActDoes, Kind, kept};
@@ -115,6 +116,7 @@ impl Host {
             });
         match asked {
             Some((ActDoes::Command(entry), _)) => self.choose_command(entry),
+            Some((ActDoes::Reply(reply), _)) => self.replied(reply),
             Some((ActDoes::Notices, sentence)) => {
                 self.line.about = sentence;
                 self.update.said = true;

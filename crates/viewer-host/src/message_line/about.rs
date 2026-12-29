@@ -7,7 +7,8 @@
 use pdf_model::restriction::Operation;
 use viewer_core::{Damage, Facts, SignedBy, SignedName, Stands};
 
-use super::{Act, Kind, Saying, Subject};
+use super::{Act, Kind, Reply, Saying, Subject};
+use crate::saving::{Landed, SaveTo, Whither};
 use crate::untrusted::said;
 
 /// The most bytes of a name a document or a file system gives that a sentence takes in.
@@ -40,14 +41,14 @@ fn saying(
     kind: Kind,
     sentence: impl Into<String>,
     longer: impl Into<String>,
-    acts: [Option<Act>; 2],
+    [first, second]: [Option<Act>; 2],
 ) -> Saying {
     Saying {
         subject,
         kind,
         sentence: sentence.into(),
         longer: longer.into(),
-        acts,
+        acts: [first, second, None],
     }
 }
 
@@ -313,8 +314,153 @@ pub fn written(outcome: Result<&str, &str>) -> Saying {
             Kind::MayBeWrong,
             "This was not saved.",
             longer,
+            [
+                Act::command("Save a Copy…", "Save a Copy…"),
+                Some(Act::notices("Why?")),
+            ],
+        ),
+    }
+}
+
+/// A save that is on the disk. Where it did not go into the file although the person has it so, the
+/// line stays: they would look for their changes there.
+#[must_use]
+pub fn landed(landed: &Landed) -> Saying {
+    let name = landed.path.file_name().map_or_else(String::new, |name| {
+        said(&name.to_string_lossy(), NAME_BYTES)
+    });
+    let longer = landed.sentence();
+    match &landed.whither {
+        Whither::Into => written(Ok(&longer)),
+        Whither::Beside(None) => saying(
+            Subject::Saved,
+            Kind::Done,
+            format!("Saved beside the file, as {name}."),
+            longer,
+            [None, None],
+        ),
+        Whither::Beside(Some(_)) => saying(
+            Subject::SavedBeside,
+            Kind::MayBeWrong,
+            format!("The file itself was left as it is. Your changes are beside it, in {name}."),
+            longer,
             [Some(Act::notices("Why?")), None],
         ),
+    }
+}
+
+/// The first save of a person who has not said where saves go (ADR 11288).
+#[must_use]
+pub fn where_to_save() -> Saying {
+    saying(
+        Subject::WhereToSave,
+        Kind::Decide,
+        "Nothing is saved yet: choose whether Save writes into this file or beside it.",
+        "Into this file: the file you opened holds your changes afterwards, behind everything that was \
+         in it. Beside it: the file stays as it is, and another one with your changes is written next to \
+         it. You are asked once, and Save Goes, in the File menu, changes it.",
+        [
+            Some(Act::reply(
+                "Into This File",
+                Reply::SaveTo(SaveTo::IntoTheFile),
+            )),
+            Some(Act::reply("Beside It", Reply::SaveTo(SaveTo::Beside))),
+        ],
+    )
+}
+
+/// A save after something of the document's own was changed or taken away: §7.5.6's update leaves
+/// "its original contents intact" (ADR 10842 point 4). It says that the document was saved too, so a
+/// window takes [`Subject::Saved`]'s line down for it: that one would stand in front of this.
+#[must_use]
+pub fn earlier_text() -> Saying {
+    saying(
+        Subject::EarlierText,
+        Kind::CanBeDone,
+        "Saved. What this said before you changed it is still in the file.",
+        "A save adds your changes behind what was there and removes nothing, so that signatures hold and \
+         nothing is lost. A program that looks for it can show the earlier text. Think of that before you \
+         send the file to somebody who should not read it.",
+        [
+            Some(Act::reply("Do Not Say This Again", Reply::EarlierTextKnown)),
+            Some(Act::notices("Why?")),
+        ],
+    )
+}
+
+/// A document with a password was changed (ADR 11292).
+#[must_use]
+pub fn not_kept() -> Saying {
+    saying(
+        Subject::NotKept,
+        Kind::CanBeDone,
+        "If this program stops before you save, your changes to this document are gone.",
+        "What you change is otherwise written down every few seconds, so that it can be put back. This \
+         document has a password, and what you type would lie on this computer without one, so it is not \
+         written down unless you say so.",
+        [
+            Some(Act::reply("Keep Them Anyway", Reply::KeepAnyway)),
+            Some(Act::notices("Why?")),
+        ],
+    )
+}
+
+/// The changes to a document are not written down any more, and `why` (ADR 11291).
+#[must_use]
+pub fn no_longer_kept(why: &str) -> Saying {
+    saying(
+        Subject::NotKept,
+        Kind::MayBeWrong,
+        "If this program stops before you save, your changes to this document are gone.",
+        format!(
+            "What you change is otherwise written down every few seconds, so that it can be put back. \
+             That has ended for this document, because {why}. Save, and nothing is lost."
+        ),
+        [Some(Act::notices("Why?")), None],
+    )
+}
+
+/// Changes were put back that lack what was typed into a field that hides it (ADR 11292).
+#[must_use]
+pub fn type_it_again() -> Saying {
+    saying(
+        Subject::NotKept,
+        Kind::MayBeWrong,
+        "Your changes are back, but for what you typed into a field that hides it: type that again.",
+        "What is typed into such a field, a password for example, is written down nowhere.",
+        [None, None],
+    )
+}
+
+/// Changes are to be put back into a document that has been changed again (ADR 11293).
+#[must_use]
+pub fn undo_first() -> Saying {
+    left_unsaved(
+        "Undo what you changed since you opened this, and what was not saved can be put back.".to_owned(),
+        "The changes that were not saved begin where the document was as you opened it. Between them and \
+         other changes one would undo the other."
+            .to_owned(),
+        Some("Put Them Back"),
+    )
+}
+
+/// What an earlier sitting left unsaved: `sentence` and `longer` are [`crate::left_unsaved`]'s. `put_back`
+/// is what putting it back is called, where it fits the document as it is now; otherwise it can only be
+/// read (ADR 10983 point 3).
+#[must_use]
+pub fn left_unsaved(sentence: String, longer: String, put_back: Option<&'static str>) -> Saying {
+    let throw_away = Some(Act::reply("Throw Away", Reply::ThrowAway));
+    let look = Some(Act::notices("Look First"));
+    Saying {
+        subject: Subject::LeftUnsaved,
+        kind: Kind::Decide,
+        sentence,
+        longer,
+        acts: if let Some(label) = put_back {
+            [Some(Act::reply(label, Reply::PutBack)), look, throw_away]
+        } else {
+            [look, throw_away, None]
+        },
     }
 }
 

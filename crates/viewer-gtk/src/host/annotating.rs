@@ -21,7 +21,7 @@ use pdf_syntax::ObjectId;
 use viewer_core::PointerAction;
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
-use viewer_host::native_window::NativeWindow;
+use viewer_host::native_window::{NativeWindow, saves};
 use viewer_host::{OpenedOver, Pointed, Topic, annotating, c_text};
 
 use super::questions::closes_on_escape;
@@ -49,6 +49,24 @@ impl Host {
                 }
             }
         }
+    }
+
+    /// *Save a Copy…*: `gtk4::FileDialog`, which asks before a file is written over, for the document
+    /// in front now and for no other that took the front while the dialogue was up (ADR 9993).
+    pub(super) fn choose_a_copy(&self) {
+        let me = self.me.clone();
+        let sitting = self.state.showing.sitting();
+        choose_a_copy(
+            self.ui.window.upcast_ref(),
+            &self.state.showing.path,
+            move |chosen| {
+                with(&me, |host| match chosen {
+                    Ok(path) if host.state.showing.sitting() == sitting => host.save_a_copy(path),
+                    Ok(_) => host.say(saves::COPY_OF_ANOTHER),
+                    Err(said) => host.say(&said),
+                });
+            },
+        );
     }
 
     /// `gtk4::FileDialog`, whose file [`Self::attach_chosen`] reads, for the document in front now
@@ -197,6 +215,29 @@ pub(super) fn take_drops(window: &gtk4::ApplicationWindow, me: &Weak<RefCell<Hos
         true
     });
     window.add_controller(target);
+}
+
+/// `gtk4::FileDialog` for the place of a copy of the document at `path`, starting beside it. The
+/// place a person chose is handed to `chosen`, or the sentence that says why it is none here;
+/// nothing is where they dismissed it.
+pub(crate) fn choose_a_copy(
+    parent: &gtk4::Window,
+    path: &Path,
+    chosen: impl FnOnce(Result<PathBuf, String>) + 'static,
+) {
+    let (directory, name) = saves::copy_begins(path);
+    let dialog = gtk4::FileDialog::new();
+    dialog.set_title(saves::COPY_TITLE);
+    dialog.set_modal(true);
+    dialog.set_initial_name(Some(&name));
+    if let Some(directory) = directory {
+        dialog.set_initial_folder(Some(&gio::File::for_path(directory)));
+    }
+    dialog.save(Some(parent), gio::Cancellable::NONE, move |answer| {
+        if let Some(answer) = crate::controls::chooser_answered(answer).transpose() {
+            chosen(answer);
+        }
+    });
 }
 
 /// `gtk4::FileDialog` for a file to attach — to a page where `to_page`, else to the document —

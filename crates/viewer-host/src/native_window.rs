@@ -45,6 +45,8 @@ mod closing;
 mod launch;
 mod placing;
 mod requests;
+pub mod saves;
+mod unsaved_changes;
 
 pub use launch::{FirstSize, Joining, Launch, Refusals, Sizing};
 pub use placing::{Extents, NOT_CENTRED, NOT_CENTRED_TITLE, Placement};
@@ -150,6 +152,8 @@ pub struct Showing {
     pub report_due: crate::report::Due,
     /// Whether anything is unsaved.
     pub dirty: bool,
+    /// What brings what the person did onto the disk.
+    pub keeping: crate::keeping::Keeping,
     /// What the title bar says about the page.
     pub caption: String,
     /// What the title bar calls the document where §12.2's `/DisplayDocTitle` asks for its own
@@ -282,6 +286,7 @@ impl Showing {
             asking: crate::Asking::new(),
             report_due: crate::report::Due::default(),
             dirty: false,
+            keeping: crate::keeping::Keeping::default(),
             caption: String::new(),
             titled: None,
             measuring: crate::Measuring::default(),
@@ -353,8 +358,10 @@ pub struct WindowState {
     /// ([`NativeWindow::save_a_copy`]): taken by the save that is written, and forgotten by one
     /// asked for after it.
     pub copy_to: Option<(DocumentId, PathBuf)>,
-    /// The file a save was asked for of while the person is asked which language they type in: the
-    /// answer saves that one and no other (ADR 9993).
+    /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
+    pub shelf: Option<crate::left_unsaved::Shelf>,
+    /// The file a save was asked for of while the person is asked which language they type in, or
+    /// where saves go: the answer saves that one and no other (ADRs 9993, 11288).
     pub save_held_for: Option<crate::asker::Asker>,
     /// The page rasteriser, on a thread of its own.
     ///
@@ -749,6 +756,7 @@ impl WindowState {
             levels_over: None,
             fresh_copy_for: None,
             copy_to: None,
+            shelf: None,
             save_held_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
@@ -1020,22 +1028,28 @@ impl WindowState {
 
     /// Whether anything this window runs on a thread of its own is still out, so that the
     /// timer looking for it keeps running: a server's answer, a conversion, the trusted lists'
-    /// refresh, a call to the desktop portal, or a sound being decoded or sounding.
+    /// refresh, a call to the desktop portal, or a sound being decoded or sounding. And whether
+    /// a list of unsaved changes is to be written or read (ADR 11291).
     #[must_use]
     pub fn looking(&self) -> bool {
         self.answers_interval().is_some()
     }
 
     /// How long a window's timer waits before [`NativeWindow::take_the_answers`] looks again: the
-    /// interval of whichever of [`Self::looking`]'s five is out, or `None` where none is.
+    /// interval of whichever of [`Self::looking`]'s is out, or `None` where none is.
     #[must_use]
     pub fn answers_interval(&self) -> Option<std::time::Duration> {
-        self.submitter
+        let answers = self
+            .submitter
             .interval()
             .or(self.converter.interval())
             .or(self.refresher.interval())
             .or(self.portal_calls.interval())
-            .or(self.sounds.interval())
+            .or(self.sounds.interval());
+        answers
+            .into_iter()
+            .chain(unsaved_changes::interval(self))
+            .min()
     }
 
     /// When the window should look at its pages again: the drawing thread's interval or the
@@ -1165,6 +1179,7 @@ pub trait NativeWindow {
         let document = self.state().documents.focused();
         self.state_mut().messages.page_seen(document);
         self.say_what_stands();
+        unsaved_changes::first_page_is_up(self);
     }
 
     /// The lines a document's own state makes, each once: after its first page, and again once its
@@ -3020,10 +3035,10 @@ pub trait NativeWindow {
         }
     }
 
-    /// §7.5.6's update, written beside the document rather than over it or over an earlier one.
+    /// §7.5.6's update of a document that has no file of its own, written beside the one it came
+    /// from.
     ///
-    /// Rule 2 in one method: the core produced the bytes and the host owns the filesystem.
-    /// Overwriting somebody's document is a decision this program has not been given, and
+    /// Rule 2 in one method: the core produced the bytes and the host owns the filesystem, and
     /// [`crate::saving::saved`] is the one writer every window uses (ADR 4031).
     ///
     /// Beside `document`'s own file, which need not be the one in front, and the core is told once
@@ -3041,24 +3056,21 @@ pub trait NativeWindow {
         self.written((document, save), said);
     }
 
-    /// [`Self::write_saved`], for a document on disk: its file is copied from the handle the viewer
-    /// reads it by, and the update written after it (ADR 10158).
+    /// A document on disk saved: its file is copied from the handle the viewer reads it by, and the
+    /// update written after it (ADR 10158), into the file itself, beside it or as a copy
+    /// ([`crate::saving::save_update`], ADR 11289).
     fn write_appended(
         &mut self,
         (document, save): (DocumentId, SaveNumber),
         update: &viewer_core::Appended,
     ) {
-        let said = self
-            .path_of(document)
-            .zip(self.state().viewer.file_of(document))
-            .ok_or_else(|| {
-                "the document saved is no longer open, so nothing was written".to_owned()
-            })
-            .and_then(|(path, original)| match self.copy_place(document) {
-                Some(place) => crate::saving::copied_with_an_update(&place, &original, update),
-                None => crate::saving::appended(&path, &original, update),
-            });
-        self.written((document, save), said);
+        match self.path_of(document) {
+            Some(path) => saves::written(self, (document, save), &path, update),
+            None => self.written(
+                (document, save),
+                Err("the document saved is no longer open, so nothing was written".to_owned()),
+            ),
+        }
     }
 
     /// The whole copy the reader asked for, written beside `document` by
@@ -3117,6 +3129,7 @@ pub trait NativeWindow {
     ) {
         if said.is_ok() {
             self.dispatch(Command::Written { document, save });
+            saves::say_what_is_still_there(self, document);
         }
         self.raise(
             Some(document),
@@ -3390,11 +3403,14 @@ pub trait NativeWindow {
         // While a read is out no second one is handed out, so what comes past the test above is
         // handled whole and what it uncovers waits for `Self::take_the_turn`.
         let note = self.state_mut().turn_note.owed(&command);
-        let events = if !out && crate::loading::may_turn(&command) {
+        let recorded = unsaved_changes::goes(self.state_mut(), &command);
+        let again = self.state().showing.keeping.is_putting_back();
+        let mut events = if !out && !again && crate::loading::may_turn(&command) {
             self.turn(command)
         } else {
             self.state_mut().viewer.handle(command).collect()
         };
+        unsaved_changes::came(self, recorded.as_ref(), &mut events);
         self.prepare_what_waits();
         if let Some(note) = note {
             if self.message_row() > 0 {
@@ -4143,6 +4159,7 @@ pub trait NativeWindow {
         }
         self.take_the_sounds();
         self.take_the_conversions();
+        unsaved_changes::look(self);
     }
 
     /// The archive key: the conversion chosen already, or the choice put in front of the person
@@ -4241,6 +4258,9 @@ pub trait NativeWindow {
     /// told that it is already up. Every window's loop runs it before each command (ADR 5125).
     fn typing_ahead(&mut self, command: &Command) -> crate::typing::Ahead {
         use crate::typing::{Ahead, Step};
+        if saves::asks_where(self, command) {
+            return Ahead::Held;
+        }
         let state = self.state_mut();
         let viewer = &state.viewer;
         let step = state.preferences.typing_ahead(command, || {
@@ -4281,7 +4301,27 @@ pub trait NativeWindow {
         }
     }
 
-    /// The save that waited for the language, of the file it was asked for: where a tab brought to
+    /// The person answered a line that asks something.
+    fn replied(&mut self, reply: crate::message_line::Reply) {
+        use crate::message_line::{Reply, Subject};
+        let document = self.state().documents.focused();
+        match reply {
+            Reply::SaveTo(to) => saves::goes(self, to),
+            Reply::EarlierTextKnown => {
+                let state = self.state_mut();
+                state.look.earlier_text_known = true;
+                state
+                    .messages
+                    .withdraw(Some(document), Subject::EarlierText);
+                self.keep(crate::kept_settings::Value::EarlierText(false));
+            }
+            Reply::PutBack => unsaved_changes::wanted_back(self),
+            Reply::ThrowAway => unsaved_changes::thrown_away(self),
+            Reply::KeepAnyway => unsaved_changes::kept_anyway(self),
+        }
+    }
+
+    /// The save that waited for the language or for where it goes, of the file it was asked for: where a tab brought to
     /// the front or another file in that tab is what a save would write now, it is not made, and
     /// the window says so (ADR 9993).
     fn make_the_held_save(&mut self) {

@@ -32,6 +32,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         | Does::Notices
         | Does::ToolBar
         | Does::Tools(_)
+        | Does::SavesTo(_)
         | Does::FoldTools
         | Does::NullFontSubstitute => return None,
     };
@@ -102,6 +103,7 @@ fn every_entry_is_one_meaning_of_its_own() {
                 | Does::Notices
                 | Does::ToolBar
                 | Does::Tools(_)
+                | Does::SavesTo(_)
                 | Does::FoldTools
                 | Does::NullFontSubstitute
         ) {
@@ -188,6 +190,7 @@ fn each_label_names_what_it_does() {
     let expected = [
         ("Open…", "Window(OpenDocument)"),
         ("Save", "Send(Save)"),
+        ("Save a Copy…", "Window(SaveCopy)"),
         ("Print…", "Window(Print)"),
         ("Details…", "Window(ShowPanel(Document))"),
         ("Next Document", "Window(NextDocument)"),

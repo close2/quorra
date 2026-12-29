@@ -41,7 +41,7 @@ use super::tabs::Strip;
 #[derive(Default)]
 pub(super) struct Questions {
     /// Whether a dialogue is up and not answered.
-    standing: Cell<bool>,
+    pub(super) standing: Cell<bool>,
     /// The ones waiting, at most [`MOST_WAITING`], in the order they were raised.
     waiting: RefCell<VecDeque<Waiting>>,
 }

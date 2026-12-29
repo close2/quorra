@@ -302,6 +302,8 @@ pub(crate) struct Showing {
     pub(crate) drawing: Option<Drawing>,
     /// The line a file is attached to this document or removed from it by.
     pub(crate) filing: crate::filing::Filing,
+    /// What brings what the person did to it onto the disk.
+    pub(crate) keeping: viewer_host::keeping::Keeping,
     /// How many of this document's signed revisions Shift with `o` has opened, which says which
     /// signature the next press takes (ADR 3992).
     pub(crate) signed_shown: usize,
@@ -337,6 +339,7 @@ impl Showing {
             arranging: viewer_host::Annotating::default(),
             drawing: None,
             filing: crate::filing::Filing::default(),
+            keeping: viewer_host::keeping::Keeping::default(),
             signed_shown: 0,
             search: viewer_host::finding::Search::default(),
             places: viewer_ui::chrome::Places::default(),
@@ -374,6 +377,14 @@ pub(crate) struct App {
     /// The line one of §7.11.4's three chords puts in the same band, for a path to attach or a
     /// name to remove — this window's counterpart of the other two's file dialogues (ADR 8887).
     pub(crate) filing: crate::filing::Filing,
+    /// What brings what the person did to the document in front onto the disk.
+    pub(crate) keeping: viewer_host::keeping::Keeping,
+    /// The document a save was asked of while the person is asked where saves go (ADR 11288).
+    pub(crate) save_held_for: Option<viewer_core::DocumentId>,
+    /// Where the next save of this document goes, a place the person chose for a copy.
+    pub(crate) copy_to: Option<(viewer_core::DocumentId, PathBuf)>,
+    /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
+    pub(crate) shelf: Option<viewer_host::left_unsaved::Shelf>,
     /// Whether the panel's lists are to be asked again once the core has this window's document in
     /// front, which is when the `Command::Focus` that brings it there has run: at the end of a
     /// pump, and not while a command waits behind a turn's read (ADR 9767). Until then the lists
@@ -1133,6 +1144,10 @@ impl App {
         } = launching;
         Self {
             look,
+            shelf: keeper.shelf(viewer_host::left_unsaved::Codec {
+                encode: viewer_confined::wire::encode_command,
+                decode: viewer_confined::wire::decode_command,
+            }),
             keeper,
             // No viewport until the window exists. The core renders nothing into one with no
             // extent, which is exactly right: there is nothing to render into yet.
@@ -1156,6 +1171,9 @@ impl App {
             arrival_due: false,
             opener: FindBar::default(),
             filing: crate::filing::Filing::default(),
+            keeping: viewer_host::keeping::Keeping::default(),
+            save_held_for: None,
+            copy_to: None,
             lists_due: false,
             changes: crate::sidebar::Changes::default(),
             order: viewer_host::in_order::Order::default(),
@@ -1448,6 +1466,7 @@ impl App {
             arranging: std::mem::take(&mut self.arranging),
             drawing: self.drawing.take(),
             filing: std::mem::take(&mut self.filing),
+            keeping: std::mem::take(&mut self.keeping),
             signed_shown: std::mem::take(&mut self.signed_shown),
             search: std::mem::take(&mut self.search),
             places: self.panel.take_places(),
@@ -1480,6 +1499,7 @@ impl App {
             arranging,
             drawing,
             filing,
+            keeping,
             signed_shown,
             search,
             places,
@@ -1507,6 +1527,7 @@ impl App {
         self.arranging = arranging;
         self.drawing = drawing;
         self.filing = filing;
+        self.keeping = keeping;
         self.signed_shown = signed_shown;
         self.search = search;
         self.panel.put_places(places);
@@ -1834,6 +1855,7 @@ impl App {
             .map(|(_, label)| label)
             .collect();
         let Some(words) = question(closing, &unsaved) else {
+            self.let_the_changes_go(closing);
             return true;
         };
         if self.close_asked {
@@ -1867,7 +1889,10 @@ impl App {
             return;
         }
         match closing {
-            viewer_host::unsaved::Closing::Window => self.leaving = true,
+            viewer_host::unsaved::Closing::Window => {
+                self.let_the_changes_go(closing);
+                self.leaving = true;
+            }
             // The card is modal, so no key has brought another tab forward; an arrival may have.
             viewer_host::unsaved::Closing::Tab if self.documents.index_of(document).is_none() => {}
             viewer_host::unsaved::Closing::Tab => {
@@ -1876,6 +1901,7 @@ impl App {
                     self.bring_to_front(document, &mut queue);
                     self.pump(queue);
                 }
+                self.let_the_changes_go(closing);
                 self.close_the_front();
             }
         }

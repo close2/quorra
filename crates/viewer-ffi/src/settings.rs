@@ -17,10 +17,13 @@ use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKi
 use crate::status::Status;
 
 /// The words a window follows by itself and no caller of this interface is told: its size, the form
-/// of its tools, and the two about the file they are kept in.
-const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 4] = [
+/// of its tools, where its saves go and which note about them it still gives, and the two about the
+/// file these are kept in.
+const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 6] = [
     viewer_host::kept_settings::WINDOW_SIZE,
     viewer_host::kept_settings::TOOLS,
+    viewer_host::kept_settings::SAVE,
+    viewer_host::kept_settings::EARLIER_TEXT,
     viewer_host::kept_settings::AS_DELIVERED,
     viewer_host::kept_settings::SETTINGS,
 ];
@@ -250,6 +253,8 @@ mod tests {
             "--window-size=800x600",
             "--window-size=wide",
             "--tools=row",
+            "--save=beside",
+            "--earlier-text-note=off",
             "--as-delivered",
             "--settings",
         ] {

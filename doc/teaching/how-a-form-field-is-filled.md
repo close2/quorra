@@ -95,7 +95,8 @@ flowchart TD
 `crates/pdf-syntax/src/write.rs` and `doc/crate-map.md`. Redraw it when a stage moves to another
 crate, when scripts stop running between the keystroke and the log, or when the save stops being an
 incremental update. The rule it draws — every arrow into the document goes through the log, and only
-the save writes bytes — is the one to keep true above all.
+the save writes a file with them in it (the list kept for a crash holds the log and nothing of the document, ADR 11291) — is
+the one to keep true above all.
 
 ## Stage 1 — from the catalog to a field (`pdf-model`)
 
@@ -223,7 +224,8 @@ There are two shapes of window, and the difference is who draws the field.
   (`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, ADR 0713), reading the field's value back
   from its worker and sending the whole of it as one errand on a thread of its own (ADR 9086). It keeps
   each edit it sent, since the log they are in goes with the worker, and sends them once to the worker
-  that replaces a dead one (`crates/viewer-host/src/kept_edits.rs`, ADR 9821). A letter for a field that no
+  that replaces a dead one (`crates/viewer-host/src/kept_edits.rs`, ADR 9821), as it does with those a window that ended
+  had not saved, where the person asks for them back (ADR 11293). A letter for a field that no
   page on the screen shows, or that the focus has left, is not sent and is no key of the page (ADR 10318),
   and one typed behind a click waits until the worker has said which field the click reached (ADR 10371). A
   key that reaches its page goes to `crates/viewer-host/src/keys.rs::meaning` directly, because
@@ -327,7 +329,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251 and ADR 11282, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282 and ADR 11293, `crates/viewer-host/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -749,11 +751,15 @@ would leave out something the person did is refused whole and nothing is written
    frees, and a trailer whose `/Prev` points at the old one. It returns with them the length and the
    digest of the file they follow, and nothing of the file itself, because the window holds that file open: a save
    costs what was typed and not what the document weighs (ADR 10158). On `Event::Appended` every window
-   copies the document's file and writes the section after it, beside the original and never over
-   it, through one writer, `crates/viewer-host/src/saving.rs::appended` — `quorra` from
+   copies the document's file and writes the section after it, into a new file that takes the document's name
+   once the disk holds it (`crates/viewer-host/src/saving/into.rs::save_update`, ADR 11289), or beside the original
+   through `crates/viewer-host/src/saving.rs::appended`. Which of the two the person says once, at their first save
+   (ADR 11288); beside it is also where a save goes when the file has another name, may not be written, or is not the
+   one that was opened any more. `quorra` calls it from
    `crates/viewer-ui/src/bin/quorra/files.rs::write_appended`, the toolkits from
-   `crates/viewer-host/src/native_window.rs` (ADR 4031) — which syncs the file and its directory
-   before it answers. A window with a dialogue for *Save a Copy…* writes the same bytes at the place the person
+   `crates/viewer-host/src/native_window/saves.rs::written`, and both writers sync the file and its directory
+   before they answer. The document goes on being read through the file that was opened, so a second save writes one update
+   over the same producer's bytes and not another behind the first. A window with a dialogue for *Save a Copy…* writes the same bytes at the place the person
    chose instead, never over a document open in it (`saving.rs::copied_with_an_update`, ADR 11172). The copy is refused where another program has written to the file since it was opened, or
    where its bytes are not the ones the digest was taken of (`write.rs::Prefix::copy`). A document held in memory has
    no file to copy: its save is `Event::Saved`, the file whole, and `saving.rs::saved` writes it. A
@@ -762,7 +768,8 @@ would leave out something the person did is refused whole and nothing is written
    after the file it was handed (`saved_update` for a whole file). Only then does the window send `Command::Written`, and only that takes the
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
    reader's work marked unsaved (ADR 8415). Either way the line above the page says which it was
-   (`crates/viewer-host/src/message_line/about.rs::written`, ADR 11213). The word goes to the file the bytes were made of, and not to
+   (`crates/viewer-host/src/message_line/about.rs::landed` and `written`, ADR 11213), and after a value was replaced it says that
+   the earlier one is still in the file (ADR 11290). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes
@@ -793,7 +800,7 @@ flowchart TD
     AP["the appearance as a new object, /AP /N on the widget<br/>Update::write_appearance, appearance.rs::for_saving<br/>ADRs 3953, 3954"]
     OWED["what could not be written, named<br/>/NeedAppearances, ADR 1159; Table 231 bit 14"]
     INC["after the original bytes: new objects, xref, trailer /Prev<br/>pdf-syntax/src/write.rs<br/>clause 7.5.6"]
-    HOST["Event::Appended: the file copied, the section after it<br/>one writer, beside the original, synced<br/>then Command::Written takes the mark off<br/>viewer-host/src/saving.rs, ADRs 4031, 8415, 10158"]
+    HOST["Event::Appended: the file copied, the section after it<br/>a new file that takes the name, or one beside it, synced<br/>then Command::Written takes the mark off<br/>viewer-host/src/saving.rs, viewer-host/src/saving/into.rs, ADRs 8415, 10158, 11289"]
     REOPEN["the next open: newest section first<br/>pdf-syntax/src/xref.rs<br/>clause 7.5.6, ADR 0100"]
 
     CMD --> LEVEL
@@ -812,10 +819,11 @@ flowchart TD
 `crates/pdf-model/src/view/writing.rs`, `crates/pdf-model/src/appearance.rs`,
 `crates/pdf-syntax/src/write.rs`, `crates/pdf-syntax/src/xref.rs`,
 `crates/viewer-ui/src/bin/quorra/files.rs`, `crates/viewer-host/src/native_window.rs`,
-`crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
+`crates/viewer-host/src/saving.rs`, `crates/viewer-host/src/saving/into.rs`,
+`crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

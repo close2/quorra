@@ -533,6 +533,8 @@ fn opened_as(
         Trace::off(std::time::Instant::now()),
     )
     .expect("the document is readable");
+    // Somebody who has said where saves go: the question is the tests' that are about it.
+    host.state.look.save = viewer_host::saving::SaveTo::Beside;
     host.resized(800, 1000, 1.0);
     drawn(&mut host);
     host
@@ -1534,4 +1536,18 @@ fn a_reopen_stops_the_preparation_of_the_document_it_replaces() {
     host.dispatch(reopen());
     assert!(host.state.preparing.is_none(), "the answer is dropped");
     assert!(stop.raised(), "and the preparation is told");
+}
+
+#[path = "../../../../tools/conformance/test-support/left_unsaved.rs"]
+mod left_unsaved;
+
+/// **A save asks once where it goes, and what is changed behind it is there in the next window**
+/// (ADRs 11288, 10983).
+#[test]
+fn a_save_asks_where_and_what_was_not_saved_is_put_back() {
+    let (directory, document) = left_unsaved::a_form("qt");
+    let open = || opened_under(&document, viewer_core::RestrictionLevel::Off);
+    left_unsaved::saves_and_ends(&mut open(), &directory, crate::CODEC);
+    left_unsaved::puts_them_back(&mut open(), &directory, crate::CODEC);
+    let _ = std::fs::remove_dir_all(&directory);
 }

@@ -17,7 +17,11 @@
 //! - **A name another system would read otherwise is made ordinary, and the change is said**:
 //!   a Windows device name, a stream colon, trailing dots and spaces, controls, a leading dot.
 //!
-//! **A copy the person names is the exception to the first**: [`copied`] writes where a dialogue of
+//! **The document's own file is written over by one function**, [`save_update`], where the person has
+//! chosen that *Save* goes into it: into a new file beside it that then takes its name, and never
+//! over a file somebody else has changed (`into`, ADR 11289).
+//!
+//! **A copy the person names is the other exception to the first**: [`copied`] writes where a dialogue of
 //! the system's put it, which has asked already where a file stands there. It never takes the place
 //! of an open document ([`is_the_file`]).
 //!
@@ -34,6 +38,10 @@
 //! attribute std cannot set and this crate forbids the unsafe call that would, and Linux desktops
 //! honour no such mark. On every platform a file whose name or first bytes say it runs rather than
 //! shows is said to be a program.
+
+mod into;
+
+pub use into::{AsSaved, Landed, SaveTo, Whither, save_update};
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -710,6 +718,21 @@ pub fn saved_update(
     confined_transport::untrusted::appended(original.len(), |range| original.read(range), update)
         .map_err(|refusal| format!("{refusal}; nothing was written"))?;
     saved(document, update)
+}
+
+/// [`copied`], for a whole file a confined worker sent: checked as [`saved_update`]'s is.
+///
+/// # Errors
+///
+/// As [`copied`]'s, and where `update` does not begin with the document.
+pub fn copied_update(
+    place: &Path,
+    original: &pdf_syntax::file::FileBytes,
+    update: &[u8],
+) -> Result<String, String> {
+    confined_transport::untrusted::appended(original.len(), |range| original.read(range), update)
+        .map_err(|refusal| format!("{refusal}; nothing was written"))?;
+    copied(place, update)
 }
 
 /// Whether a file's name or its first bytes say it runs rather than shows — the media hand-off's

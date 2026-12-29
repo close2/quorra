@@ -41,8 +41,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath | missing |  | ADR 10978 |
 | Reopen Closed Tab |  | Ctrl+Shift+T | missing beneath | missing |  | ADR 10978 |
 | · | | | | | | |
-| Save |  | Ctrl+S | there elsewhere: by its key only | by its key | Ctrl+S; writes a new file beside the old | ADR 10842 |
-| Save a Copy… |  | Ctrl+Shift+S | missing beneath | missing |  | ADR 10842 |
+| Save |  | Ctrl+S | there | there | Ctrl+S; into this file or beside it, asked once | ADR 10842, 11288 |
+| Save a Copy… |  | Ctrl+Shift+S | there | there |  | ADR 10842, 11290 |
+| Save Goes ▸ | Into This File; Beside It |  | there | there |  | ADR 11288 |
 | Save a Clean Copy… |  |  | missing; beneath only partly: the writer is in `quorra-transform` | missing |  | ADR 10842 |
 | Save a Copy with a Password… |  |  | missing in every window; beneath it is there | missing |  | ADR 10974 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) | missing |  | ADR 10963, 10964, 10958 |

@@ -59,9 +59,10 @@ use crate::Tab;
 use crate::attaching::Files;
 use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 use crate::native_window::WindowState;
+use crate::saving::SaveTo;
 use crate::tools::Form;
 
-pub use beyond::{NO_DOCUMENT, SAVE_A_COPY, row_of, with_a_copy};
+pub use beyond::{NO_DOCUMENT, row_of, rows_of_the_c_interface};
 pub use table::ENTRIES;
 
 /// A heading of the menus, in the order they are shown.
@@ -326,6 +327,8 @@ pub enum Does {
     ToolBar,
     /// The tools in this form (ADR 11127), which no key states.
     Tools(Form),
+    /// Where *Save* writes, from now on (ADR 11288), which no key states.
+    SavesTo(SaveTo),
     /// The body of the ribbon folded away to its line of tabs, or brought back. Its key, Ctrl+F1, is
     /// the ribbon's own and not the key table's, since no other form of the tools has a use for it.
     FoldTools,
@@ -475,6 +478,7 @@ impl Entry {
             Does::Layout(_)
             | Does::ToolBar
             | Does::Tools(_)
+            | Does::SavesTo(_)
             | Does::FoldTools
             | Does::NullFontSubstitute => true,
             Does::Files(_)
@@ -503,6 +507,7 @@ impl Entry {
             Does::Layout(layout) => Some(window.showing.layout == layout),
             Does::ToolBar => Some(!window.tools.hidden),
             Does::Tools(form) => Some(window.tools.form == form),
+            Does::SavesTo(to) => Some(window.look.save == to),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::Files(_)
@@ -628,6 +633,15 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
                 ..Decided::Nothing.into()
             }
         }
+        Does::SavesTo(to) => {
+            window.look.save = to;
+            Chosen {
+                said: window
+                    .keeper
+                    .keep_or_say(crate::kept_settings::Value::Save(to)),
+                ..Decided::Nothing.into()
+            }
+        }
         Does::FoldTools => {
             crate::ribbon::fold(&mut window.tools);
             Decided::Nothing.into()
@@ -660,7 +674,7 @@ fn follow_the_link(viewer: &dyn crate::answering::Answering) -> Decided {
 /// What choosing `entry` means in a window in `mode` showing `viewer`: the half of [`chosen`] that
 /// changes nothing, for a window that keeps no [`WindowState`]. Nothing for the
 /// table's switches that are a window's own state: [`Does::ToolBar`], [`Does::Tools`],
-/// [`Does::FoldTools`] and [`Does::NullFontSubstitute`].
+/// [`Does::SavesTo`], [`Does::FoldTools`] and [`Does::NullFontSubstitute`].
 pub fn decided(
     system: System,
     viewer: &dyn crate::answering::Answering,
@@ -691,9 +705,11 @@ pub fn decided(
         }
         Does::FollowLink => follow_the_link(viewer),
         Does::Notices => Decided::Say(NO_LIST_HERE.to_owned()),
-        Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute => {
-            Decided::Nothing
-        }
+        Does::ToolBar
+        | Does::Tools(_)
+        | Does::SavesTo(_)
+        | Does::FoldTools
+        | Does::NullFontSubstitute => Decided::Nothing,
     }
 }
 

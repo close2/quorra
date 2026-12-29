@@ -192,9 +192,12 @@ fn halves(said: &str) -> Option<(String, String)> {
 /// The mark some editors put before a text's first line, which is no part of the line.
 const MARK: &[u8] = b"\xef\xbb\xbf";
 
-/// What the file's lines say, the later of two for one setting last, and what is wrong with the
+/// What the lines of a file say whose settings `named` knows, the later of two for one setting last, and what is wrong with the
 /// rest.
-pub(super) fn values(bytes: &[u8]) -> (Vec<Value>, Vec<Trouble>) {
+pub(super) fn values(
+    bytes: &[u8],
+    named: impl Fn(&str) -> Option<Name>,
+) -> (Vec<Value>, Vec<Trouble>) {
     let mut values: Vec<Value> = Vec::new();
     let mut troubles = Vec::new();
     let bytes = bytes.strip_prefix(MARK).unwrap_or(bytes); // not a repair: most files have none.
@@ -212,7 +215,7 @@ pub(super) fn values(bytes: &[u8]) -> (Vec<Value>, Vec<Trouble>) {
             troubles.push(Trouble::NoValue { line: line_number });
             continue;
         };
-        let Some(setting) = Name::read(&name) else {
+        let Some(setting) = named(&name) else {
             troubles.push(Trouble::NoSuchName {
                 line: line_number,
                 name: crate::policy::quoted(&name),
@@ -254,7 +257,8 @@ pub(super) fn with(bytes: &[u8], name: Name, value: Option<Value>) -> Vec<u8> {
         let of_this = text.and_then(|text| {
             let (said, remark) = remark(text);
             let (named, _) = halves(said)?;
-            (Name::read(&named) == Some(name)).then_some((text, remark))
+            let read = Name::read(&named).or_else(|| Name::read_later(&named));
+            (read == Some(name)).then_some((text, remark))
         });
         let Some((text, remark)) = of_this else {
             written.extend_from_slice(line);

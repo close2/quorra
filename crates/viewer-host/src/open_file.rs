@@ -33,10 +33,12 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use pdf_syntax::FileBytes;
 use viewer_core::{Command, Purpose, Secret};
+
+use crate::saving::AsSaved;
+use crate::stamp::Stamp;
 
 /// One file as this side knows it: the four things the module's introduction names.
 #[derive(Debug)]
@@ -51,6 +53,8 @@ struct File {
     handed: Option<FileBytes>,
     /// Which file those bytes were, as the file system told it apart when they were handed over.
     stamp: Option<Stamp>,
+    /// What this program last wrote into it, where it saved into the file itself.
+    saved: Option<AsSaved>,
     /// The password last typed for it.
     password: Option<Secret>,
 }
@@ -68,6 +72,7 @@ impl File {
             held,
             handed: None,
             stamp: None,
+            saved: None,
             password: None,
         }
     }
@@ -76,57 +81,6 @@ impl File {
     fn hand(&mut self, bytes: FileBytes) {
         self.stamp = Stamp::of(&bytes);
         self.handed = Some(bytes);
-    }
-}
-
-/// What tells one state of one file from another without reading it: the file system's own number
-/// for it where it gives one, its length, when it was last written, and, on Unix, when its record
-/// last changed.
-///
-/// Asked of the open file rather than of the path, so a file renamed over the path between the two
-/// cannot answer for the one that was handed over. The record's time is what no program can put
-/// back, so other bytes of the same length under the old time of writing are another state too. It
-/// also moves where only the permissions or an extended attribute did, and the file then counts as
-/// changed although it reads the same.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Stamp {
-    /// Bytes this window holds itself, which nothing else can change.
-    Held,
-    /// A file on the disk.
-    OnDisk {
-        /// Its length.
-        length: u64,
-        /// When it was last written.
-        modified: SystemTime,
-        /// The device it is on, and its number there.
-        #[cfg(unix)]
-        number: (u64, u64),
-        /// When its record last changed, in seconds and nanoseconds.
-        #[cfg(unix)]
-        recorded: (i64, i64),
-    },
-}
-
-impl Stamp {
-    /// The stamp of `bytes` now; `None` where the file system does not say.
-    fn of(bytes: &FileBytes) -> Option<Self> {
-        let Some(metadata) = bytes.metadata().ok()? else {
-            return Some(Self::Held);
-        };
-        Some(Self::OnDisk {
-            length: metadata.len(),
-            modified: metadata.modified().ok()?,
-            #[cfg(unix)]
-            number: {
-                use std::os::unix::fs::MetadataExt as _;
-                (metadata.dev(), metadata.ino())
-            },
-            #[cfg(unix)]
-            recorded: {
-                use std::os::unix::fs::MetadataExt as _;
-                (metadata.ctime(), metadata.ctime_nsec())
-            },
-        })
     }
 }
 
@@ -218,14 +172,57 @@ impl OpenFile {
         }
     }
 
+    /// A save of the document went into its own file, which is as `stands` says now. What a person
+    /// did stays an answer to the file as it was handed over, so another worker is handed that one
+    /// ([`Self::for_a_new_worker`]).
+    pub fn saved_into(&mut self, stands: Option<AsSaved>) {
+        self.file.saved = stands;
+    }
+
+    /// The file holds a save of an earlier sitting, as `stands` says, and is to be worked on as it was
+    /// before that save: another worker is handed that part of it ([`Self::for_a_new_worker`]).
+    ///
+    /// # Errors
+    ///
+    /// The file system's, where that part cannot be held.
+    pub fn before_a_save(&mut self, stands: AsSaved) -> io::Result<()> {
+        if let Some(handed) = &self.file.handed {
+            let before = handed.prefix(stands.parts()[0].length)?;
+            self.file.hand(before);
+            self.file.saved = Some(stands);
+        }
+        Ok(())
+    }
+
+    /// What this program last wrote into the file itself, where it did.
+    #[must_use]
+    pub const fn stands(&self) -> Option<&AsSaved> {
+        self.file.saved.as_ref()
+    }
+
     /// The file read for a worker that has opened nothing yet, whose saves are checked against
     /// these bytes. What the last worker was offered went with it.
+    ///
+    /// Where a save went into the file itself, that is the file as it was before the save, which is
+    /// still held: what a person did is made again in it, the saved half and the rest (ADR 11289).
+    /// Where another program has written to the file since, it is that program's.
     ///
     /// # Errors
     ///
     /// The file system's, where the file cannot be opened.
     pub fn for_a_new_worker(&mut self) -> io::Result<FileBytes> {
-        let bytes = self.read()?;
+        let before = self.file.handed.clone().filter(|_| {
+            self.file
+                .saved
+                .as_ref()
+                .is_some_and(|saved| saved.stands_at(&self.file.path))
+        });
+        let bytes = if let Some(before) = before {
+            before
+        } else {
+            self.file.saved = None;
+            self.read()?
+        };
         self.handed_to_a_new_worker(bytes.clone());
         Ok(bytes)
     }

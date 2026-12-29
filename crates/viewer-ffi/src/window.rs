@@ -528,9 +528,6 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
-        if Self::is_the_copy_s_chord(key, held) {
-            return (ActKind::SaveCopy, 0.0);
-        }
         // The page has the keyboard: a control the caller placed over it that has it keeps its own
         // keys, and does not pass them here.
         let page = viewer_host::Keyboard::Page;
@@ -1275,6 +1272,7 @@ impl Window {
                 return ActKind::of(act);
             }
             WindowAct::Find
+            | WindowAct::SaveCopy
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges

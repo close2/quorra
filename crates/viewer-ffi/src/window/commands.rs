@@ -27,11 +27,6 @@ impl Window {
         (act, by, true)
     }
 
-    /// Whether `key` is the chord of *Save a Copy…*, whose place the caller's dialogue asks for.
-    pub(super) fn is_the_copy_s_chord(key: Key, held: Modifiers) -> bool {
-        viewer_host::menu::SAVE_A_COPY.chord(SYSTEM) == Some((key, held))
-    }
-
     /// A person chose the row at `index` of the menus, or pressed its button: what its chord means,
     /// done or handed back as [`Self::press`] does.
     ///
@@ -50,9 +45,6 @@ impl Window {
         if let Some(held) = self.state.held() {
             self.say(held);
             return (ActKind::Nothing, 0.0);
-        }
-        if entry.is_the_copy() {
-            return (ActKind::SaveCopy, 0.0);
         }
         let chosen = viewer_host::menu::chosen(SYSTEM, &mut self.state, entry);
         let answer = self.act_on(chosen.decided);
@@ -275,7 +267,9 @@ mod tests {
     #[test]
     fn a_caller_without_a_window_is_told_what_opens_one() {
         let states = menu::states(None);
-        assert_eq!(states.len(), ENTRIES.len() + 1);
+        // Where Save goes is asked by a window of its own, and this interface has no line to ask in.
+        assert_eq!(states.len(), menu::rows().len());
+        assert_eq!(states.len(), ENTRIES.len() - 2);
         let usable: Vec<_> = states
             .iter()
             .zip(menu::rows())

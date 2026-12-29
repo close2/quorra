@@ -55,7 +55,7 @@ fn every_row_of_the_menus_is_somewhere_in_the_ribbon() {
         .map(|row| rows[row].label)
         .collect();
     assert!(missing.is_empty(), "nowhere in the ribbon: {missing:?}");
-    assert_eq!(rows.len(), ENTRIES.len() + 1);
+    assert_eq!(rows.len(), ENTRIES.len() - 2);
 }
 
 /// *Save a Copy…* stands beneath *Save*, once, where the menu bar has it.
@@ -68,7 +68,7 @@ fn the_file_menu_has_the_copy_beneath_save() {
         .map(|(_, row)| menu::rows()[*row].label)
         .collect();
     let copy: Vec<_> = (0..labels.len())
-        .filter(|at| labels[*at] == SAVE_A_COPY.label)
+        .filter(|at| labels[*at] == "Save a Copy…")
         .collect();
     assert_eq!(copy.len(), 1, "{labels:?}");
     assert_eq!(labels[copy[0] - 1], "Save");

@@ -271,6 +271,7 @@ impl Host {
             // A file command on its chord: the same dialogue its menu entry asks for, through the
             // same flag (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             // With nothing typed there is nothing to look for again, so the bar asks what.
             viewer_host::WindowAct::FindAgain { backward } => {

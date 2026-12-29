@@ -144,7 +144,11 @@ fn a_window_confined(
 ) -> Rc<RefCell<ConfinedWindow>> {
     crate::host::require_the_view_worker();
     let app = crate::host::test_application_registered();
-    ConfinedWindow::open(&app, path, confining, device, Trace::off(Instant::now()))
+    let window = ConfinedWindow::open(&app, path, confining, device, Trace::off(Instant::now()));
+    // Somebody who has said where saves go: the question is the tests' that are about it.
+    let beside = viewer_host::saving::SaveTo::Beside;
+    window.borrow().strip.save.set(beside);
+    window
 }
 
 /// The levels the tests open a window at: nothing a document restricts, and nothing it names

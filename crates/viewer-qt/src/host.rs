@@ -320,6 +320,8 @@ pub struct Host {
     /// removal lists (ADR 9743), or the one a file is chosen for (ADR 9993).
     /// With the names a removal is chosen from, and none for a file to attach.
     files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
+    /// The file the dialogue of *Save a Copy…* asks about.
+    copy_of: Option<viewer_host::OpenedOver<()>>,
     /// §12.5.6.6's annotation the free text editor is up on, and what it said when the editor
     /// opened, which the editor starts from (ADR 4148), with the file it is an object of: the
     /// editor's text goes to no other file's annotation of the same number (ADR 9603).
@@ -382,6 +384,7 @@ fn nothing_changed() -> QtUpdate {
         documents: false,
         choose_document: false,
         files: 0,
+        copy: false,
         free_text: false,
         preferences: false,
         fresh_copy: false,
@@ -530,6 +533,7 @@ impl Host {
             // moment the document opens.
             clipboard: String::new(),
             files_of: None,
+            copy_of: None,
             free_text: None,
             note_open: None,
         })

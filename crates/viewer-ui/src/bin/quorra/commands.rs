@@ -95,6 +95,10 @@ impl App {
             );
             return;
         }
+        if let Does::SavesTo(to) = entry.does {
+            self.save_goes(to);
+            return;
+        }
         if matches!(entry.does, Does::Notices) {
             self.show_what_was_said(None);
             return;

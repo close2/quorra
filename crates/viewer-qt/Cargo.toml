@@ -28,6 +28,9 @@ pdf-syntax.workspace = true
 # panel answers as one row shape, §12.7.5's field as the control it is, §12.7.6.4's file
 # policy and the launch timeline (ADR 0246).
 viewer-host.workspace = true
+# The bytes of a command, for the list of changes that were not saved (ADR 11291): the encoding a
+# window and its confined worker speak, of which this window has no other use.
+viewer-confined.workspace = true
 # §14.7's structure on AT-SPI. **Not a Qt dependency and not a reversal of this crate's rule**:
 # `viewer_accessibility::Bridge` reaches AccessKit's own AT-SPI adapter from safe Rust and names no
 # Qt object, so nothing new crosses the `cxx` bridge in the Rust-to-C++ direction. ADR 0623.

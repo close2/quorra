@@ -15,7 +15,7 @@
 
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
-use viewer_host::native_window::NativeWindow;
+use viewer_host::native_window::{NativeWindow, saves};
 use viewer_host::{OpenedOver, Pointed, Topic, annotating};
 
 use super::Host;
@@ -52,6 +52,45 @@ impl Host {
         }
         self.files_of = Some(names);
         self.update.files = files_code(files);
+    }
+
+    /// *Save a Copy…*: where to, for the document in front now and for no other that took the front
+    /// while the dialogue was up (ADR 9993).
+    pub(super) fn ask_for_a_copy(&mut self) {
+        self.copy_of = Some(OpenedOver::now(self, |_| ()));
+        self.update.copy = true;
+    }
+
+    /// What that dialogue is called.
+    #[expect(
+        clippy::unused_self,
+        reason = "a method because the bridge declares every call into the window's `Host` on it"
+    )]
+    pub(crate) fn copy_title(&self) -> String {
+        saves::COPY_TITLE.to_owned()
+    }
+
+    /// The file it starts on.
+    pub(crate) fn copy_start(&self) -> String {
+        let (directory, name) = saves::copy_begins(&self.state.showing.path);
+        directory
+            .map_or_else(|| name.clone().into(), |directory| directory.join(&name))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// The place a person chose for the copy; empty for a dialogue dismissed, which asks for
+    /// nothing. The dialogue asked about a file that is there already.
+    pub(crate) fn copy_chosen(&mut self, path: &str) {
+        let asked_of = self.copy_of.take();
+        if path.is_empty() {
+            return;
+        }
+        if asked_of.is_some_and(|asked_of| asked_of.still_shown(self)) {
+            self.save_a_copy(std::path::PathBuf::from(path));
+        } else {
+            self.say(saves::COPY_OF_ANOTHER);
+        }
     }
 
     /// The title of the dialogue [`QtUpdate::files`](crate::bridge::ffi::QtUpdate) asked for.

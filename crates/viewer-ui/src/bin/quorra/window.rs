@@ -318,6 +318,15 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // What a person changed is written down a few seconds later (ADR 11291).
+        if let Some(due) = self.look_at_the_unsaved_changes() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         // A line for something done goes in its time (ADR 11213).
         if let Some(due) = self.look_at_the_line() {
             let flow = match event_loop.control_flow() {
@@ -1185,6 +1194,7 @@ impl App {
             // §7.11.4's three file commands, each on a typed line where the toolkit windows put a
             // dialogue (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(),
             // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
             // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
             // what closes it and sends `Find::Stop`.

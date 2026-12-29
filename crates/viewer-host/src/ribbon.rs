@@ -185,11 +185,12 @@ pub fn line() -> Vec<Place> {
 pub fn file_menu(lost: &[Place]) -> Vec<Place> {
     let mut menu = Vec::new();
     for (index, entry) in ENTRIES.iter().enumerate() {
-        if entry.task == Task::File {
+        let place = entry.within.map_or(Place::Command(index), Place::Menu);
+        if entry.task == Task::File && !menu.contains(&place) {
             if entry.line && !menu.is_empty() {
                 menu.push(Place::Line);
             }
-            menu.push(Place::Command(index));
+            menu.push(place);
         }
     }
     let lost: Vec<Place> = lost

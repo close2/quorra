@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Weak;
 use std::time::Instant;
+use viewer_host::native_window::NativeWindow as _;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, glib, pango};
@@ -365,6 +366,10 @@ impl Host {
     pub(super) fn do_what_the_line_offers(&mut self, does: ActDoes, sentence: &str) {
         match does {
             ActDoes::Command(entry) => self.choose_command(entry),
+            ActDoes::Reply(reply) => {
+                self.replied(reply);
+                self.show_the_line();
+            }
             ActDoes::Notices => self.show_what_was_said(Some(sentence)),
         }
     }

@@ -345,6 +345,7 @@ impl Host {
         if let Some(dirty) = self.kept.moved_mark() {
             self.marked(dirty);
         }
+        self.left.changed(&self.kept);
         self.owe_the_steps();
     }
 
@@ -801,7 +802,10 @@ pub(crate) mod tests {
 
     /// A host with no window and no worker, as `tests::a_host` builds it.
     fn a_host() -> Host {
-        Host::new(PathBuf::from("held.pdf"), 0, true, false, Instant::now())
+        let mut host = Host::new(PathBuf::from("held.pdf"), 0, true, false, Instant::now());
+        // Somebody who has said where saves go, which a first save asks about.
+        host.reader.look.save = viewer_host::saving::SaveTo::Beside;
+        host
     }
 
     /// **Escape ends the wait the title says it ends, whatever has the keyboard** (review 3367's C04).
@@ -1230,6 +1234,69 @@ pub(crate) mod tests {
                 );
                 let _ = std::fs::remove_dir_all(&directory);
             }
+        }
+    }
+
+    /// Turns of the loop, the list of what is not saved looked at in each, until `until`.
+    fn turns_with_the_list(host: &mut Host, until: impl Fn(&Host) -> bool) {
+        let began = Instant::now();
+        while !until(host) {
+            assert!(began.elapsed().as_secs() < 60, "it never came to that");
+            host.look_at_the_list();
+            turns(host, |_| false);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// **A window that ends with changes in it leaves them written down, and the next one puts them
+    /// back** (ADR 10983), behind what a save put into the file as well (ADR 11293): the document is
+    /// then as it was, unsaved, and an undo takes a change out.
+    #[test]
+    fn what_a_window_that_ended_had_not_saved_is_put_back_by_the_next() {
+        use viewer_host::left_unsaved::{Asks, ByQuestion, Shelf};
+        for saved_between in [false, true] {
+            let (mut host, directory) = a_form_on_disk(&format!("left-{saved_between}"));
+            let shelf = Shelf {
+                directory: directory.join("state"),
+                codec: crate::left_unsaved::CODEC,
+            };
+            host.left = ByQuestion::on(Some(shelf.clone()));
+            host.reader.look.save = viewer_host::saving::SaveTo::IntoTheFile;
+            fill(&mut host, "Grace");
+            if saved_between {
+                host.dispatch(Command::Save);
+                turns(&mut host, |_| false);
+                assert!(!host.holds_unsaved_work(), "control: saved");
+                fill(&mut host, "Hedy");
+            }
+            let last = if saved_between { "Hedy" } else { "Grace" };
+            // No look has written them yet, and a close asks nothing here.
+            assert!(host.left.closes(&host.kept, &host.file));
+            drop(host);
+
+            let path = directory.join("form.pdf");
+            let (mut host, _) = on_disk(
+                &format!("left-{saved_between}"),
+                &std::fs::read(&path).expect("the form"),
+            );
+            host.left = ByQuestion::on(Some(shelf));
+            host.left.first_page_is_up(&host.file);
+            turns_with_the_list(&mut host, |host| host.asked.is_some());
+            assert!(matches!(
+                host.asked.take(),
+                Some(crate::asking::Asked::LeftUnsaved(Asks::PutBack))
+            ));
+            host.left_unsaved_answered(Asks::PutBack, true);
+            turns_with_the_list(&mut host, |host| !host.left.is_wanted_back());
+            turns(&mut host, |_| false);
+            assert_eq!(name_holds(&mut host).as_deref(), Some(last));
+            assert!(host.title().starts_with(viewer_host::unsaved::MARK));
+            host.dispatch(Command::Undo);
+            turns(&mut host, |_| false);
+            let before = if saved_between { "Grace" } else { "Ada" };
+            assert_eq!(name_holds(&mut host).as_deref(), Some(before));
+            assert!(!host.holds_unsaved_work(), "as the file is");
+            let _ = std::fs::remove_dir_all(&directory);
         }
     }
 
