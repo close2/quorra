@@ -25,6 +25,8 @@
 //! quorra-transform optimize    in.pdf -o out.pdf
 //! quorra-transform optimize    in.pdf --object-streams disable --recompress none -o out.pdf
 //! quorra-transform optimize    in.pdf --images quality=80 -o out.pdf
+//! quorra-transform optimize    in.pdf --images downsample=150,above=225,quality=80,grey -o out.pdf
+//! quorra-transform optimize    in.pdf --at-most 10MB -o out.pdf
 //! quorra-transform optimize    in.pdf --what
 //! quorra-transform optimize    in.pdf --draw-heavy=200 -o out.pdf
 //! quorra-transform archive     in.pdf --to 4 -o out.pdf
@@ -75,7 +77,8 @@ use pdf_transform::pattern::Pattern;
 use pdf_transform::range::Selection;
 use pdf_transform::redact::{OnRefusal, RedactPlan};
 use pdf_transform::render::{ImageFormat, RenderPlan, Sizing, parse_boundary};
-use pdf_transform::smaller;
+use pdf_transform::smaller::dots::{FewerDots, PicturePlan};
+use pdf_transform::smaller::{self, PictureLoss, dots};
 use pdf_transform::split::{Pieces, SplitPlan};
 use pdf_transform::update::{INFORMATION_KEYS, InfoEntry};
 use pdf_transform::weigh::WeighPlan;
@@ -290,6 +293,7 @@ const VALUED: &[&str] = &[
     "--recompress",
     "--compression-level",
     "--images",
+    "--at-most",
     "--quality",
     "--to",
     "--or-else-to",
@@ -357,6 +361,7 @@ const KNOWN: &[&str] = &[
     "--compression-level",
     "--linearize",
     "--images",
+    "--at-most",
     "--quality",
     "--to",
     "--or-else-to",
@@ -469,6 +474,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
             "--compression-level",
             "--linearize",
             "--images",
+            "--at-most",
             "--draw-heavy",
             "--what",
         ],
@@ -857,6 +863,7 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
         errln!(io, "refused: {}: {}", declined.subject, declined.detail);
     }
     print_heavy_pages(io, &arguments, report)?;
+    print_pictures(io, &arguments, report)?;
     // A removed PDF/UA identification is a loss the output embodies, said where a warning is.
     for settled in &report.accessibility {
         if let Some(loss) = settled.settlement.loss() {
@@ -2514,10 +2521,15 @@ fn redact_plan(arguments: &Arguments, names: Pattern) -> Result<RedactPlan, Fail
 /// source's own last one has (ADR 1309).
 fn optimize_plan(arguments: &Arguments, names: Pattern) -> Result<OptimizePlan, Failure> {
     let linearize = arguments.switch("--linearize");
-    let images = arguments
-        .value(&["--images"])
-        .map(image_recompression)
-        .transpose()?;
+    // Quality alone is asked of the images' own bytes; the rest needs the pages read.
+    let images = match picture_plan(arguments)? {
+        Some(PicturePlan {
+            fewer: None,
+            quality: Some(quality),
+            grey: false,
+        }) => Some(ImageRecompression { quality }),
+        _ => None,
+    };
     let object_streams = match arguments.value(&["--object-streams"]) {
         None | Some("generate") => ObjectStreams::DEFAULT,
         Some("disable") => ObjectStreams::Disable,
@@ -2557,8 +2569,8 @@ fn optimize_plan(arguments: &Arguments, names: Pattern) -> Result<OptimizePlan, 
     })
 }
 
-/// `optimize`: a weighing under `--what`, a rewrite that draws the heavy pages under
-/// `--draw-heavy`, and the plain rewrite otherwise.
+/// `optimize`: a weighing under `--what`, a rewrite with a loss under `--draw-heavy`, `--images` or
+/// `--at-most`, and the plain rewrite otherwise.
 fn optimize_job(
     arguments: &Arguments,
     output: Option<&str>,
@@ -2570,19 +2582,121 @@ fn optimize_job(
                 "--what says what takes the room and writes nothing, so it takes no -o".to_owned(),
             ));
         }
+        if arguments.value(&["--at-most"]).is_some() {
+            return Err(Failure::Usage(
+                "--what writes nothing, so it takes no --at-most; it says what each setting of \
+                 --images would give"
+                    .to_owned(),
+            ));
+        }
         return Ok(Plan::Weigh(WeighPlan {
             source: 0,
             dots: heavy_dots(arguments)?.unwrap_or(smaller::DOTS),
+            pictures: picture_plan(arguments)?,
         }));
     }
     let rewrite = optimize_plan(arguments, names()?)?;
-    Ok(match heavy_dots(arguments)? {
-        Some(dots) => Plan::Smaller(Box::new(SmallerPlan {
-            rewrite,
-            draw_heavy: Some(dots),
-        })),
-        None => Plan::Optimize(rewrite),
+    let draw_heavy = heavy_dots(arguments)?;
+    let pictures = match (at_most(arguments)?, picture_plan(arguments)?) {
+        (Some(_), Some(_)) => {
+            return Err(Failure::Usage(
+                "--at-most finds the least loss of the pictures itself, so it takes no --images"
+                    .to_owned(),
+            ));
+        }
+        (Some(most), None) => PictureLoss::ToFit(most),
+        (None, Some(plan)) if rewrite.images.is_none() => PictureLoss::Stated(plan),
+        (None, _) => PictureLoss::Nothing,
+    };
+    Ok(
+        if draw_heavy.is_none() && pictures == PictureLoss::Nothing {
+            Plan::Optimize(rewrite)
+        } else {
+            Plan::Smaller(Box::new(SmallerPlan {
+                rewrite,
+                draw_heavy,
+                pictures,
+            }))
+        },
+    )
+}
+
+/// `optimize --at-most <size>`: how many bytes the file may have.
+///
+/// `kB` and `MB` are thousands and millions, as this program writes sizes and as a portal that
+/// states a limit in either accepts them; a number alone is bytes.
+fn at_most(arguments: &Arguments) -> Result<Option<u64>, Failure> {
+    let Some(word) = arguments.value(&["--at-most"]) else {
+        return Ok(None);
+    };
+    let lower = word.trim().to_ascii_lowercase();
+    let (number, unit) = [("mb", 1_000_000), ("kb", 1000), ("b", 1)]
+        .into_iter()
+        .find_map(|(name, unit)| Some((lower.strip_suffix(name)?, unit)))
+        .unwrap_or((lower.as_str(), 1u64));
+    let (whole, part) = number.trim().split_once('.').unwrap_or((number.trim(), ""));
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    // Three places of a million are whole thousands; more than the unit has are not bytes.
+    let places = u32::try_from(part.len())
+        .ok()
+        .and_then(|n| 10u64.checked_pow(n));
+    let bytes = (!whole.is_empty() && digits(whole) && digits(part))
+        .then(|| {
+            let scale = places.filter(|scale| unit.checked_rem(*scale) == Some(0))?;
+            let whole = whole.parse::<u64>().ok()?.checked_mul(unit)?;
+            let part = if part.is_empty() {
+                0
+            } else {
+                part.parse::<u64>().ok()?
+            };
+            whole.checked_add(part.checked_mul(unit.checked_div(scale)?)?)
+        })
+        .flatten()
+        .filter(|bytes| *bytes > 0);
+    bytes.map(Some).ok_or_else(|| {
+        Failure::Usage(format!(
+            "--at-most takes a size such as 10MB, 800kB or 1.5MB, not {word:?}"
+        ))
     })
+}
+
+/// Says on stderr what the pictures lost and which stay, and what was tried where a size was asked
+/// for.
+fn print_pictures(
+    io: &mut dyn World,
+    arguments: &Arguments,
+    report: &Report,
+) -> Result<(), Failure> {
+    let stated = picture_plan(arguments)?;
+    for output in &report.outputs {
+        let pdf_transform::Origin::Optimized {
+            pictures, tried, ..
+        } = &output.origin
+        else {
+            continue;
+        };
+        for (at, one) in tried.iter().enumerate() {
+            let taken = if at.saturating_add(1) == tried.len() {
+                ", which fits and was written"
+            } else {
+                ", which is too large"
+            };
+            errln!(io, "at most: {}{taken}", one.sentence());
+        }
+        // Under `--at-most` the last step tried is the one that was taken.
+        let taken = tried
+            .last()
+            .and_then(|last| last.setting.as_ref())
+            .and_then(|setting| dots::STEPS.iter().find(|step| step.setting() == *setting));
+        if let Some(plan) = stated.as_ref().or(taken)
+            && !pictures.is_empty()
+        {
+            for line in dots::lines(pictures, plan) {
+                errln!(io, "pictures: {line}");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Says on stderr what became of each heavy page: the loss a person chose, page by page, whatever
@@ -2619,14 +2733,30 @@ fn heavy_dots(arguments: &Arguments) -> Result<Option<u16>, Failure> {
     }
 }
 
-/// `optimize --images quality=<n>`: RFC 0002 section 6.5's lossy pass, asked for by name.
-///
-/// `downsample=` is the section's other knob and is refused by name: an image's placed size is
-/// every `Do` that draws it, and this verb interprets no content stream (`doc/todo/57`).
-fn image_recompression(word: &str) -> Result<ImageRecompression, Failure> {
-    let mut quality = None;
+/// `optimize --images`: what may be lost of the pictures, each asked for by its own word (RFC 0002
+/// section 6.5, ADR 11056): `downsample=<dots>`, `above=<dots>`, `quality=<n>` and `grey`.
+fn picture_plan(arguments: &Arguments) -> Result<Option<PicturePlan>, Failure> {
+    let Some(word) = arguments.value(&["--images"]) else {
+        return Ok(None);
+    };
+    let dots_an_inch = |key: &str, value: &str| {
+        value
+            .parse::<u16>()
+            .ok()
+            .filter(|stated| (dots::FEWEST..=dots::MOST).contains(stated))
+            .ok_or_else(|| {
+                Failure::Usage(format!(
+                    "--images {key}={value}: {} to {} dots an inch",
+                    dots::FEWEST,
+                    dots::MOST
+                ))
+            })
+    };
+    let (mut to, mut above, mut quality, mut grey) = (None, None, None, false);
     for setting in word.split(',') {
         match setting.split_once('=') {
+            Some(("downsample", value)) => to = Some(dots_an_inch("downsample", value)?),
+            Some(("above", value)) => above = Some(dots_an_inch("above", value)?),
             Some(("quality", value)) => {
                 quality = Some(
                     value
@@ -2640,24 +2770,37 @@ fn image_recompression(word: &str) -> Result<ImageRecompression, Failure> {
                         })?,
                 );
             }
-            Some(("downsample", _)) => {
-                return Err(Failure::Usage(
-                    "--images downsample=…: not built — an image's placed size is every Do \
-                     that draws it, under each one's CTM, and this verb interprets no content \
-                     stream (doc/todo/57); quality=<n> re-encodes at the image's own grid"
-                        .to_owned(),
-                ));
-            }
+            None if setting == "grey" => grey = true,
             _ => {
                 return Err(Failure::Usage(format!(
-                    "--images takes quality=<1-100>, not {setting:?}"
+                    "--images takes downsample=<dots>, above=<dots>, quality=<1-100> and grey, \
+                     not {setting:?}"
                 )));
             }
         }
     }
-    quality
-        .map(|quality| ImageRecompression { quality })
-        .ok_or_else(|| Failure::Usage("--images needs quality=<1-100>".to_owned()))
+    let fewer = match (to, above) {
+        (Some(dots), None) => Some(FewerDots::to(dots)),
+        (Some(dots), Some(above)) if above >= dots => Some(FewerDots { dots, above }),
+        (Some(dots), Some(above)) => {
+            return Err(Failure::Usage(format!(
+                "--images above={above} is under downsample={dots}, which would ask for more dots \
+                 than a picture has"
+            )));
+        }
+        (None, Some(_)) => {
+            return Err(Failure::Usage(
+                "--images above= says which pictures downsample= is for, and stands with it"
+                    .to_owned(),
+            ));
+        }
+        (None, None) => None,
+    };
+    Ok(Some(PicturePlan {
+        fewer,
+        quality,
+        grey,
+    }))
 }
 
 /// `pages`: the edit flags in the order they were written on the command line.
@@ -3435,8 +3578,8 @@ optimize:
                              has, §7.5.4's table or §7.5.8's stream
   --what                     say what takes the room and write nothing: the shares of the
                              pictures, the fonts, the painting, the attached files and the
-                             rest, the ten largest of each with their page, and what
-                             --draw-heavy would give
+                             rest, the ten largest of each with their page, and what four
+                             settings of --images, and --draw-heavy, would give
   --draw-heavy[=<dots>]      a loss, off unless asked for: where the lines and areas of a page
                              take more than 200 kB, they are drawn as a picture at so many dots
                              an inch (default 200), if that takes less than half and the page
@@ -3444,12 +3587,25 @@ optimize:
                              tags stay. The lines no longer stay sharp when enlarged, and cannot
                              be taken out or edited. Each heavy page is named on stderr, drawn
                              or not and why
-  --images quality=<n>       a loss, off unless asked for: an image of 8-bit grey
+  --images <settings>        losses, off unless asked for; one or more of these, with commas:
+    downsample=<dots>        a picture with more dots an inch, where it stands largest on any
+                             page, than above=<dots> (half as many again where unstated) is
+                             brought to so many. Its colour space and its mask stay. One-bit
+                             scans stay, and pictures with a colour key, mixed with their mask
+                             or in a named ink, and any whose size on a page cannot be known.
+                             Under --what: what this setting would give, and nothing written
+    grey                     pictures in colour become grey; not in a file made for a press
+    quality=<n>              an image of 8-bit grey
                              or RGB samples behind lossless filters is re-encoded as baseline
                              JPEG (§7.4.8) at quality n, 1 to 100, in the confined worker, and
                              replaces the producer's stream only where it is smaller. Indexed,
                              CMYK, stencil and colour-keyed images, and every image already
-                             under a codec, are kept as written; downsample= is not built
+                             under a codec, are kept as written. The quality of what the other
+                             two change, 80 where unstated
+  --at-most <size>           no more than so much, 10MB or 800kB: without loss, else the first
+                             that fits of downsample=300, 200, 150 and 110. What was tried is
+                             said on stderr. Where none fits nothing is written, and the exit
+                             status is 10
   Optimising an encrypted document produces an unencrypted one, and says so.
 
 archive:
@@ -3713,7 +3869,8 @@ output names: %d ordinal (zero-padded to the count; %03d for a width), %p first 
 exit: 0 clean, 1 usage, 2 the file defeated this program, 3 written with warnings (an archive
   that took a named loss is one, each loss named on standard error), 4 refused by name with
   nothing written, 5 refused in part with files written, 6 this program could not run (no
-  confined worker, a broker that stopped, no thread): the installation, not the document
+  confined worker, a broker that stopped, no thread): the installation, not the document, 7 no
+  such file or it cannot be read, 8 a password is needed, 10 nothing is as small as --at-most
 ";
 
 #[cfg(test)]

@@ -1055,7 +1055,7 @@ request still outstanding past it is `Failure::CouldNotRun`, exit status 6, beca
 configuration whose requests never settle is a defect here rather than the operator's mistake.
 The exit statuses are `crates/pdf-transform/src/lib.rs::Exit`'s: 0 written, 1 a usage error, 2 an
 error, 3 written with warnings, 4 refused with nothing written, 5 refused with some output written,
-6 could not run, 7 no such file or none that can be read, 8 a password wanted. A named loss the archive took is such a warning, so the invoice ends at 3 for its
+6 could not run, 7 no such file or none that can be read, 8 a password wanted; 10, a size nothing reached, is `optimize`'s and never a conversion's (ADR 11143). A named loss the archive took is such a warning, so the invoice ends at 3 for its
 `image-smoothing`, and `--quiet-warnings` makes that 0 (ADR 9813); so is each kind of mending the source needed
 where a file was written (`crates/pdf-transform/src/mend.rs::warnings`, ADR 11065). So `convert` never starts a process, and a pass handed a full set of
 recorded results is a pure function of its inputs. `--or-else-to`, or a profile's `[profile]

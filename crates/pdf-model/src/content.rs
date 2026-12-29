@@ -69,6 +69,7 @@ mod overlap;
 mod overprint;
 mod path;
 mod pattern;
+pub mod placed_pictures;
 pub mod reader;
 mod report;
 mod resident;
@@ -85,6 +86,7 @@ pub use document_memo::{DocumentMemoReport, MEMO_BUDGET};
 pub use font::{FONT_BUDGET, FontCache, FontCacheReport};
 pub use ledger::Ledger;
 pub use list_budget::{ListBound, MAX_LIST_BYTES};
+pub use placed_pictures::{PlacedPictures, place_pictures};
 pub use report::{
     AfterDrawing, AnnotationMarks, ArtifactSource, ArtifactSpan, ContentStream, DamagedStream,
     FormEntryRefusal, Interpretation, MarkedSpan, ObjectItem, ObjectSpan, Placed, Presence,

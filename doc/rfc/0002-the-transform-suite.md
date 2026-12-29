@@ -205,6 +205,7 @@ own:
 | 6 | **this program could not run** — the confined worker is missing or does not start, the broker stopped, no thread could be started, or the program panicked: the installation or the machine failed, not the document |
 | 7 | **the input could not be read** — there is no such file, or the system does not let this program read it; nothing was looked at |
 | 8 | **a password is needed** — the document is encrypted and no password opened it |
+| 10 | **nothing is as small as was asked** — `optimize --at-most`: no loss it offers reaches the size, and nothing was written (ADR 11143) |
 
 Exit 1 is left to the shell and to argument-parsing failures, following qpdf's argument.
 The distinction between 2 and 4 is the point: 2 means the *file* defeated us, 4 means *we*
@@ -494,7 +495,9 @@ pdf-transform optimize in.pdf --linearize -o out.pdf           # phase two, see 
 ```
 
 Two flags came later with ADR 11056: `--what` lists what takes the room and writes nothing, and
-`--draw-heavy[=<dots>]` draws the paths of a page they make large (ADR 11141).
+`--draw-heavy[=<dots>]` draws the paths of a page they make large (ADR 11141). `--images` takes
+`downsample=`, `above=` (half as many dots again where unstated), `quality=` and `grey` (ADR 11142),
+and `--at-most <size>` tries four such settings, the least loss first (ADR 11143).
 
 The **structure-preserving school is the proposal** and re-distilling is rejected outright: gs's
 approach discards tagging, form structure, and every object it does not understand — this

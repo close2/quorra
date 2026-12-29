@@ -240,7 +240,7 @@ impl<'a> Desk<'a> {
                 None,
             );
         }
-        if let Some(press) = self.press() {
+        if let Some(press) = super::press(self.document) {
             return stays(press, None);
         }
         let mut bare = page.clone();
@@ -337,34 +337,6 @@ impl<'a> Desk<'a> {
             outcome: Err(why),
             written: None,
         }
-    }
-
-    /// Why nothing of this document is drawn: it is made for a printing condition whose colours
-    /// are not red, green and blue, and a picture's are.
-    fn press(&self) -> Option<String> {
-        let root = self.document.trailer().get("Root")?;
-        let root = self.document.resolve(root);
-        let intents = self.document.get_key(root.as_dict()?, "OutputIntents");
-        for intent in intents.as_array().unwrap_or_default() {
-            let intent = self.document.resolve(intent);
-            let Some(intent) = intent.as_dict() else {
-                continue;
-            };
-            let profile = self.document.get_key(intent, "DestOutputProfile");
-            let components = profile
-                .as_stream()
-                .and_then(|profile| self.document.integer_key(&profile.dict, "N"));
-            let kind = self.document.get_key(intent, "S");
-            let is_print = kind.as_name().map(Name::as_bytes) == Some(b"GTS_PDFX");
-            if components.map_or(is_print, |components| components != 3) {
-                return Some(
-                    "the file states the press its colours are for (OutputIntents), and a \
-                     picture's are a screen's"
-                        .to_owned(),
-                );
-            }
-        }
-        None
     }
 
     /// A page drawn at the resolution asked for: the dots, where the page lies on them, and the

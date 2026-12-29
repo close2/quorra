@@ -227,7 +227,7 @@ fn samples_of(colours: &[[u8; 3]], columns: usize) -> (Object, u8, Vec<u8>, usiz
 }
 
 /// An image's dictionary and its data, by the smaller of the two ways.
-fn image(
+pub(super) fn image(
     part: Part,
     (space, bits, channels): (Object, u8, usize),
     samples: &[u8],

@@ -275,6 +275,7 @@ This is where PDF's *meaning* lives. In `crates/pdf-model/src/content/`:
 | text | `crates/pdf-model/src/content/text.rs` with `text/`, `crates/pdf-model/src/content/font.rs` | clause 9 |
 | images and forms | `crates/pdf-model/src/content/image.rs`, `crates/pdf-model/src/content/xobject.rs` | §8.9, §8.10 |
 | a form optional content skipped, an annotation's appearance stream among them, read for what it names and never drawn — or, where a host asks, as a redaction does, entered hidden so its codes are placed and nothing drawn | `crates/pdf-model/src/content/skipped.rs` (ADR 7286, ADR 7349), `xobject.rs::entered_hidden` (ADR 9423) | Table 93, §8.11.3, §12.5.5, §14.7.5.3 |
+| the same loop run for one question and no picture decoded: how large each image is placed, which is what makes a file's pictures smaller | `crates/pdf-model/src/content/placed_pictures.rs::place_pictures` (ADR 11142) | §8.3.3, §8.9.5.1 |
 | transparency and overprint | `crates/pdf-model/src/content/transparency.rs` (its group entry points, with a module per concern beside it in `transparency/`, ADR 2080), `crates/pdf-model/src/content/overprint.rs` | clause 11 |
 | patterns | `crates/pdf-model/src/content/pattern.rs` (the `scn` and the paints, with a module per concern beside it in `pattern/`, ADR 2081) | §8.7 |
 

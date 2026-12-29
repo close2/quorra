@@ -959,6 +959,15 @@ pub enum Refusal {
     /// than writing a file that states a layout it does not have (ADR 1293).
     #[error("{0}")]
     Linearization(String),
+    /// A size was asked for, and the most this program offers to lose does not reach it (ADR
+    /// 11143). Nothing is written.
+    #[error("{}", smaller::at_most::none_fits(*most, tried))]
+    NoneFits {
+        /// The most bytes the file was to have.
+        most: u64,
+        /// What was tried, and what each came to.
+        tried: Vec<smaller::at_most::Tried>,
+    },
     /// A merge names one page twice, and Table 31 gives a page one `/Parent`.
     #[error(
         "input {}: page {page} would be in the merged document twice, and Table 31 makes a \
@@ -1300,6 +1309,7 @@ impl Refusal {
             | Self::Assembly(_)
             | Self::PageTwice { .. } => Exit::Error,
             Self::PasswordRequired { .. } => Exit::PasswordNeeded,
+            Self::NoneFits { .. } => Exit::NoneFits,
             // The sinks' two refusals are told by their kind (`Sinks::open`, ADR 4047): a name
             // that already holds a file this run may not replace is declined by name, and a name
             // that is an input is the command line's mistake. Any other failure to write is the
@@ -1353,6 +1363,8 @@ pub enum Exit {
     Unreadable,
     /// §7.6.4.1: the document needs a password, and none that was given opens it.
     PasswordNeeded,
+    /// No loss this program offers makes the file as small as was asked (ADR 11143).
+    NoneFits,
 }
 
 impl Exit {
@@ -1369,6 +1381,8 @@ impl Exit {
             Self::CouldNotRun => 6,
             Self::Unreadable => 7,
             Self::PasswordNeeded => 8,
+            // 9 is ADR 11065's for a check that found the file is not what it claims to be.
+            Self::NoneFits => 10,
         }
     }
 }
@@ -1550,6 +1564,11 @@ pub enum Origin {
         /// Every page whose painting is what is large, and what became of it, where the plan
         /// asked for them to be drawn.
         heavy: Vec<smaller::HeavyPage>,
+        /// Every picture and what became of it, where the plan allowed one to lose something.
+        pictures: Vec<smaller::dots::PictureDone>,
+        /// What was tried to make the file fit, the last being what was written, where the plan
+        /// asked for a size.
+        tried: Vec<smaller::at_most::Tried>,
     },
     /// The source document with §7.5.6's update appended, its page list or its §14.3.3 entries
     /// edited in place — `update`'s output.
@@ -1965,6 +1984,8 @@ impl Origin {
                 pages,
                 savings,
                 heavy,
+                pictures,
+                tried,
             } => {
                 let mut fields = vec![
                     ("kind".to_owned(), Value::text("optimized")),
@@ -1972,10 +1993,7 @@ impl Origin {
                     ("pages".to_owned(), Value::count(*pages)),
                 ];
                 fields.extend(savings.to_json());
-                fields.push((
-                    "heavy_pages".to_owned(),
-                    Value::Array(heavy.iter().map(smaller::HeavyPage::to_json).collect()),
-                ));
+                fields.extend(smaller::to_json(heavy, pictures, tried));
                 fields
             }
             other => other.written_json(),
@@ -2194,8 +2212,7 @@ fn run_plan(
             optimize::run(plan, None, &opened, sinks, protect, &mut report)?;
         }
         Plan::Smaller(plan) => {
-            let heavy = plan.draw_heavy.map(|dots| (dots, budget));
-            optimize::run(&plan.rewrite, heavy, &opened, sinks, protect, &mut report)?;
+            smaller::at_most::run(plan, &opened, sinks, protect, budget, &mut report)?;
         }
         Plan::Weigh(plan) => weigh::run(*plan, first, budget, &mut report),
         Plan::Redact(plan) => redact::run(

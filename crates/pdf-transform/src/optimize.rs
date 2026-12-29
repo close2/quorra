@@ -64,12 +64,12 @@
 //! is that nothing is re-encoded unless a format is explicitly requested. Which images it may
 //! touch and why is [`crate::optimize_images`]'s subject (ADR 2138).
 //!
+//! What needs the pages read is a [`SmallerPlan`]'s: fewer dots for a picture that has more than its
+//! place on the page can show, grey for colour ([`crate::smaller::dots`]), a file no larger than was
+//! asked ([`crate::smaller::at_most`]), and a heavy page drawn ([`crate::smaller`]).
+//!
 //! # What is not here, and it is named rather than omitted
 //!
-//! - **Downsampling.** RFC 0002 section 6.5's `downsample=150` resamples an image "above ~1.4x the
-//!   target to 150 dpi at their placed size", and an image's placed size is every `Do` that draws
-//!   it, on every page and in every form, under each one's CTM — a walk of every content stream
-//!   this verb otherwise never interprets. It is refused by name, and `doc/todo/57` carries it.
 //! - **Encryption inherited from the source.** A document decrypts on load and §7.6.4's revision
 //!   6 keeps no password an output could reuse, so optimising an encrypted document without
 //!   passwords produces an unencrypted one, and that is a warning rather than a silence; with
@@ -118,8 +118,9 @@ use std::io::Write as _;
 use crate::optimize_images::{ImageRecompression, ImageRecompressor, ImageSavings};
 
 use crate::pattern::{Fill, Pattern};
-use crate::smaller::Heavy;
-use crate::{Budget, Origin, Output, Protect, Refusal, Report, Sinks, Warning};
+use crate::smaller::dots::PictureDone;
+use crate::smaller::{HeavyPage, Losses, PictureLoss};
+use crate::{Origin, Output, Protect, Refusal, Report, Sinks, Warning};
 /// The closure walk is `pdf-syntax`'s, shared with the fresh copy a reader's save writes (ADR
 /// 4219).
 pub(crate) use pdf_syntax::serialize::copy_closure;
@@ -170,6 +171,8 @@ pub struct SmallerPlan {
     /// The dots an inch at which a page whose painting is what is large is drawn, where that takes
     /// less than half and looks the same ([`crate::smaller`]); `None` draws none.
     pub draw_heavy: Option<u16>,
+    /// What may be lost of the pictures ([`crate::smaller::dots`]).
+    pub pictures: PictureLoss,
 }
 
 /// What one run of the verb changed, for the report and for the walk.
@@ -249,17 +252,17 @@ impl Savings {
 
 /// Rewrites one document smaller and writes it.
 ///
-/// `heavy` is the dots an inch its heavy pages are drawn at and the ceilings they are drawn under.
+/// `losses` is what a person chose to lose besides; the plain rewrite is given none.
 ///
 /// # Errors
 ///
 /// [`Refusal::NoSuchSource`], [`Refusal::Reconstructed`] where the source states its structure
 /// only through this reader's recovery, [`Refusal::Assembly`] where the document cannot be rewritten at
 /// all, and [`Refusal::Sink`] where the output cannot be written.
-pub(crate) fn run(
+pub(crate) fn run<'a>(
     plan: &OptimizePlan,
-    heavy: Option<(u16, &Budget)>,
-    documents: &[Document],
+    losses: Option<&Losses<'a>>,
+    documents: &'a [Document],
     sinks: &dyn Sinks,
     protect: Option<&Protect>,
     report: &mut Report,
@@ -279,10 +282,9 @@ pub(crate) fn run(
     let unsigning = Unsigning::of(document);
     let mut edits = unsigning.unsigned_objects(document, root, &Edits::new());
     without_the_security_store(document, root, &mut edits);
-    let heavy = heavy.map_or_else(Heavy::default, |(dots, budget)| {
-        crate::smaller::draw(document, dots, plan.streams, budget, &edits)
+    let (heavy, pictures) = losses.map_or_else(Default::default, |losses| {
+        lose(losses, document, plan.streams, &mut edits)
     });
-    edits.extend(heavy.edits);
     let mut images = plan
         .images
         .map(|asked| ImageRecompressor::new(asked, plan.streams));
@@ -368,10 +370,29 @@ pub(crate) fn run(
                 recompression_saved: written.saved,
                 images: image_savings,
             },
-            heavy: heavy.pages,
+            heavy,
+            pictures,
+            tried: Vec::new(),
         },
     });
     Ok(())
+}
+
+/// Adds to `edits` what a person chose to lose, and answers what became of the heavy pages and of
+/// the pictures.
+fn lose<'a>(
+    losses: &Losses<'a>,
+    document: &'a Document,
+    streams: Streams,
+    edits: &mut Edits,
+) -> (Vec<HeavyPage>, Vec<PictureDone>) {
+    let heavy = losses.heavy(document, streams, edits);
+    edits.extend(heavy.edits);
+    let pictures = losses
+        .pictures
+        .map_or_default(|lost| losses.album(document, streams).make(lost));
+    edits.extend(pictures.edits);
+    (heavy.pages, pictures.done)
 }
 
 /// §7.3.10's null written for a reference to an object the document does not hold, said.

@@ -68,6 +68,8 @@ impl Interpreter<'_> {
             return;
         };
 
+        self.note_picture_placed(named, &stream.dict, state);
+
         // §8.11.3.3: a form or image XObject may carry an `/OC` entry naming a group or a
         // membership dictionary, and its visibility is that of the group "along with the
         // current visibility state in the context in which the XObject is invoked" — which
