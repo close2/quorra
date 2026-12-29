@@ -11,7 +11,9 @@ use crate::xref::{Location, XrefTable};
 /// Where an object stands in the file ([`Document::found_at`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FoundAt {
-    /// At this offset, where its header is.
+    /// At this offset, where the first digit of its header is. An entry may lead to white-space or a
+    /// comment before it, and another reader that looks for a header there may find one that this one
+    /// passed over.
     Offset(usize),
     /// In the object stream its entry names (ISO 32000-2 §7.5.7).
     AMember,
@@ -81,21 +83,39 @@ impl Document {
             self.parse_at(offset)
                 .is_some_and(|found| found.is_defined && found.id.number == number)
         };
+        let at_its_header = |offset: usize| FoundAt::Offset(self.header_from(offset));
         match self.xref.location(number) {
             Some(Location::InStream { stream, .. }) => self
                 .expand_object_stream(stream)?
                 .contains_key(&number)
                 .then_some(FoundAt::AMember),
             Some(Location::Supplied) => None,
-            Some(Location::Offset(offset)) if is_there(offset) => Some(FoundAt::Offset(offset)),
+            Some(Location::Offset(offset)) if is_there(offset) => Some(at_its_header(offset)),
             None if !self.xref.declared_and_unread(number) => None,
             Some(Location::Offset(_)) | None => {
                 let Location::Offset(offset) = self.object_headers().location(number)? else {
                     return None;
                 };
-                is_there(offset).then_some(FoundAt::Offset(offset))
+                is_there(offset).then(|| at_its_header(offset))
             }
         }
+    }
+
+    /// Where the first digit of the header stands that the parser reads from `offset` on, past the
+    /// white-space, comments and sign it passes over (ISO 32000-2 §7.2.3, §7.2.4).
+    fn header_from(&self, offset: usize) -> usize {
+        self.bytes
+            .parse_from(offset, crate::file::FIRST_WINDOW, |input, at, _| {
+                let mut lexer = crate::Lexer::at(input, 0);
+                lexer.skip_whitespace();
+                let start = lexer.position();
+                let is_signed = input
+                    .get(start)
+                    .is_some_and(|byte| matches!(byte, b'+' | b'-'));
+                let start = start.saturating_add(usize::from(is_signed));
+                // One byte past what was looked at, so that a window it ends in is read again larger.
+                (at.saturating_add(start), start.saturating_add(1))
+            })
     }
 
     /// The object numbers this reader finds by the file's own headers because the table declared an

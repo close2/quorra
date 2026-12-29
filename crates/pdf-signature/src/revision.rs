@@ -1794,6 +1794,11 @@ fn compare(
     let appended = u64::try_from(current.bytes().len()).unwrap_or(u64::MAX) > end;
     let in_the_signed_revision: BTreeSet<u32> = before.object_numbers().collect();
     for number in after.object_numbers() {
+        if written.is_stated_in_doubt(number) {
+            changes.unplaceable.push(number);
+            touched.push((number, Bucket::Unplaceable));
+            continue;
+        }
         let here = placement(after, number);
         if !in_the_signed_revision.contains(&number) {
             changes.added.push(number);
@@ -1824,8 +1829,13 @@ fn compare(
     }
     for number in before.object_numbers() {
         if after.location(number).is_none() {
-            changes.removed.push(number);
-            touched.push((number, Bucket::Removed));
+            let (named, bucket) = if written.is_stated_in_doubt(number) {
+                (&mut changes.unplaceable, Bucket::Unplaceable)
+            } else {
+                (&mut changes.removed, Bucket::Removed)
+            };
+            named.push(number);
+            touched.push((number, bucket));
         }
     }
     // Neither table may describe a number whose entry it declared and this reader could not
@@ -1856,6 +1866,10 @@ fn compare(
         damaged.extend(
             away_from_their_entries
                 .into_iter()
+                .chain(in_place.iter().copied().filter(|&number| {
+                    steps::step();
+                    written.has_another_place(number)
+                }))
                 .filter(|&number| written.is_an_older_writing(number)),
         );
         for number in damaged {
@@ -2340,7 +2354,10 @@ impl<'a> Evidence<'a> {
             self.current.xref().location(number),
             Some(Location::InStream { stream, .. }) if self.misfiled.contains(&stream)
         );
-        (now.is_null() || is_of_a_misfiled_stream || self.misfiled.contains(&number))
+        (now.is_null()
+            || is_of_a_misfiled_stream
+            || self.misfiled.contains(&number)
+            || !self.written.is_at_its_entry(number))
             && self.written.is_an_older_writing(number)
     }
 

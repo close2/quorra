@@ -34,7 +34,7 @@
 use aes::cipher::{BlockCipherEncrypt, BlockModeEncrypt, KeyInit, KeyIvInit, StreamCipher};
 use aes::{Aes128, Aes256};
 use md5::Md5;
-use pdf_syntax::{Document, Limits, Object, ObjectId, SyntaxError};
+use pdf_syntax::{Document, Limits, Object, ObjectId, Packed, SyntaxError};
 use sha2::Digest;
 
 /// The 32-byte padding string of §7.6.4.3.2 step (a), verbatim from the clause.
@@ -1978,6 +1978,38 @@ fn an_encrypted_files_section_after_the_file_is_the_file_written_whole() {
         "<E38C197DE8774C133BA30D1BB67F1250A3E76D7C25F288A911A2942BEC782CC9>"
     );
     assert_eq!(title(&open(&whole, USER).expect("opens")), b"Retitled");
+}
+
+/// **An object stream of an encrypted file is asked in the clear** (ISO 32000-2 §7.5.7, §7.6.3.1): the numbers are
+/// in its data, and data that did not decrypt say none (review 3455 C08).
+#[test]
+fn an_encrypted_object_stream_says_what_it_holds_only_where_it_decrypts() {
+    let owner = owner_entry(OWNER, USER, REVISION_4);
+    let key = file_key(USER, &owner, REVISION_4);
+    let dictionary = format!(
+        "<< /Filter /Standard /V 4 /R 4 /Length 128 {} /O {} /U {} /P {} >>",
+        aesv2_filters("StdCF", "StdCF"),
+        hex_string(&owner),
+        hex_string(&user_entry(&key, REVISION_4)),
+        REVISION_4.flags,
+    );
+    let pairs = b"9 0 15 ";
+    let packed = |data: &[u8]| {
+        let content = stream(data, "/Type /ObjStm /N 1 /First 4");
+        let bytes = document_around(&dictionary, &key, content, Method::Aes128, false);
+        let at = bytes
+            .windows(7)
+            .position(|window| window == b"4 0 obj")
+            .expect("the stream");
+        open(&bytes, USER).expect("opens").packed_at(at, 100)
+    };
+    let enciphered = packed(&encrypt(Method::Aes128, &key, 4, pairs));
+    assert!(
+        matches!(&enciphered, Packed::Holding { numbers, .. } if numbers.iter().eq(&[9])),
+        "{enciphered:?}"
+    );
+    // No initialization vector and no whole block (§7.6.3.1), so nothing decrypts, though the pairs stand there in the clear.
+    assert_eq!(packed(pairs), Packed::Unread);
 }
 
 /// `bytes` with §7.5.6's update after them: `objects` under their numbers, and a trailer stating

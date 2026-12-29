@@ -38,6 +38,7 @@ impl HiddenBytes {
             at: end,
             open: Vec::new(),
             object: None,
+            is_a_trailer_due: false,
             hidden: Vec::new(),
             settled: 0,
         };
@@ -65,8 +66,11 @@ impl HiddenBytes {
 struct Reading {
     /// Where its header stands.
     header: usize,
-    /// How many tokens stand in it outside every array and dictionary, each of those counting as one.
+    /// How many values stand in it, an array or a dictionary counting as one and a number that may yet
+    /// be a reference's as one too.
     values: usize,
+    /// How many of [`Self::values`] are such numbers.
+    numbers: usize,
     /// How many times its own dictionary names `/Length`.
     lengths: usize,
 }
@@ -79,6 +83,8 @@ struct Scan<'a> {
     /// The bracket each open array or dictionary closes with.
     open: Vec<u8>,
     object: Option<Reading>,
+    /// Whether the keyword `trailer` was read and its dictionary was not (§7.5.5).
+    is_a_trailer_due: bool,
     hidden: Vec<Range<usize>>,
     /// How many of [`Self::hidden`] are in objects read to their end, or between objects.
     settled: usize,
@@ -113,14 +119,17 @@ impl<'a> Scan<'a> {
             (b'(', _) => self.literal_string(),
             (b'<', Some(b'<')) => {
                 self.pass(2);
-                self.opened(b'>');
-                Some(())
+                if self.object.is_none() && self.open.is_empty() && self.is_a_trailer_due {
+                    self.is_a_trailer_due = false;
+                    self.open.push(b'>');
+                    return Some(());
+                }
+                self.opened(b'>')
             }
             (b'<', _) => self.hexadecimal_string(),
             (b'[', _) => {
                 self.pass(1);
-                self.opened(b']');
-                Some(())
+                self.opened(b']')
             }
             (b'>', Some(b'>')) => {
                 self.pass(2);
@@ -130,27 +139,51 @@ impl<'a> Scan<'a> {
                 self.pass(1);
                 (self.open.pop()? == b']').then_some(())
             }
-            (b'/', _) => {
-                self.name();
-                Some(())
-            }
+            (b'/', _) => self.name(),
             _ if is_a_delimiter(byte) => None,
             _ => self.word(),
         }
     }
 
-    fn opened(&mut self, closes_with: u8) {
-        self.counted();
+    fn opened(&mut self, closes_with: u8) -> Option<()> {
+        self.counted()?;
         self.open.push(closes_with);
+        Some(())
     }
 
-    /// Counts what begins here as one of the object's own values.
-    fn counted(&mut self) {
+    /// Counts what begins here as the object's value; `None` where none may stand. ISO 32000-2 §7.3.10
+    /// has an object be one value, and §7.5.3 the body be objects, so that nothing but a trailer's
+    /// dictionary is a value outside one.
+    fn counted(&mut self) -> Option<()> {
+        if self.open.is_empty() {
+            let object = self.object.as_mut().filter(|object| object.values == 0)?;
+            object.values = 1;
+        }
+        Some(())
+    }
+
+    /// Counts a number: the object's value, the second of the two a reference begins with, or, between
+    /// the objects, one of a table's (§7.5.4) or the place `startxref` states.
+    fn number(&mut self) -> Option<()> {
         if self.open.is_empty()
             && let Some(object) = &mut self.object
         {
+            if object.values != object.numbers || object.values > 1 {
+                return None;
+            }
             object.values = object.values.saturating_add(1);
+            object.numbers = object.values;
         }
+        Some(())
+    }
+
+    /// Makes one value of the two numbers before an `R` (§7.3.10).
+    fn reference(&mut self) -> Option<()> {
+        if self.open.is_empty() {
+            let object = self.object.as_mut().filter(|object| object.numbers == 2)?;
+            (object.values, object.numbers) = (1, 0);
+        }
+        Some(())
     }
 
     /// Keeps the string, comment or data from `start` to here.
@@ -173,7 +206,7 @@ impl<'a> Scan<'a> {
 
     /// §7.3.4.2's literal string, whose brackets balance but for those a REVERSE SOLIDUS stands before.
     fn literal_string(&mut self) -> Option<()> {
-        self.counted();
+        self.counted()?;
         let start = self.at;
         let mut depth = 0_usize;
         loop {
@@ -194,7 +227,7 @@ impl<'a> Scan<'a> {
 
     /// §7.3.4.3's hexadecimal string: digits, and the white-space it has a reader ignore.
     fn hexadecimal_string(&mut self) -> Option<()> {
-        self.counted();
+        self.counted()?;
         let start = self.at;
         self.pass(1);
         while self.peek(0)? != b'>' {
@@ -221,8 +254,8 @@ impl<'a> Scan<'a> {
         bytes.get(start..self.at).unwrap_or_default()
     }
 
-    fn name(&mut self) {
-        self.counted();
+    fn name(&mut self) -> Option<()> {
+        self.counted()?;
         self.pass(1);
         let is_own = self.open.len() == 1;
         let name = self.regular();
@@ -234,20 +267,22 @@ impl<'a> Scan<'a> {
         {
             object.lengths = object.lengths.saturating_add(1);
         }
+        Some(())
     }
 
-    /// A header: the object before it ends here at the latest, and has to have a value.
+    /// A header: the object before it ends here at the latest, and has to have its one value.
     ///
     /// §7.3.10 has `endobj` stand before it. An object that lacks the word is left at the header that
     /// follows: its strings are strings all the same.
     fn header(&mut self) -> Option<()> {
-        if !self.open.is_empty() || self.object.is_some_and(|object| object.values == 0) {
+        if !self.open.is_empty() || self.object.is_some_and(|object| object.values != 1) {
             return None;
         }
         self.settled = self.hidden.len();
         self.object = Some(Reading {
             header: self.at,
             values: 0,
+            numbers: 0,
             lengths: 0,
         });
         for _ in 0..2 {
@@ -267,16 +302,17 @@ impl<'a> Scan<'a> {
         let is_outermost = self.open.is_empty();
         let object = self.object;
         match self.regular() {
-            b"endobj" if is_outermost && object.is_some_and(|object| object.values > 0) => {
+            b"endobj" if is_outermost && object.is_some_and(|object| object.values == 1) => {
                 self.object = None;
                 self.settled = self.hidden.len();
             }
             b"stream" if is_outermost => return self.data(object?),
             // What a table and a trailer have between the objects (§7.5.4, §7.5.5).
-            b"xref" | b"trailer" | b"startxref" | b"f" | b"n"
-                if is_outermost && object.is_none() => {}
-            b"true" | b"false" | b"null" | b"R" => self.counted(),
-            word if is_a_number(word) => self.counted(),
+            b"trailer" if is_outermost && object.is_none() => self.is_a_trailer_due = true,
+            b"xref" | b"startxref" | b"f" | b"n" if is_outermost && object.is_none() => {}
+            b"true" | b"false" | b"null" => self.counted()?,
+            b"R" => self.reference()?,
+            word if is_a_number(word) => self.number()?,
             _ => return None,
         }
         Some(())

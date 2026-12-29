@@ -497,7 +497,9 @@ pub(super) fn constructed_ahead(
     (spare, pack): (&Spare, Option<&LgcPack>),
 ) -> BTreeMap<ObjectId, Object> {
     let mut spare = Spare { next: spare.next };
-    let mut names = SubsetNames::default().reserving(in_reserve(pack));
+    let mut names = SubsetNames::default()
+        .reserving(in_reserve(pack))
+        .setting_whole();
     let appearances = annotations.and_then(|(forbidden, blank_toggles_granted)| {
         prepare_appearances(
             document,

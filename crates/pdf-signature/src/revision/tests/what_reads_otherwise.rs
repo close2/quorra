@@ -1481,3 +1481,268 @@ fn a_later_writing_of_a_member_of_a_stream_off_its_entry_is_a_change() {
         }
     }
 }
+
+/// Those of `rows` that are told otherwise than they say: a name, a file, and whether some level lets it pass.
+fn told_otherwise<'a>(
+    rows: impl IntoIterator<Item = (&'a str, Vec<u8>, bool)>,
+) -> Vec<(&'a str, bool)> {
+    rows.into_iter()
+        .filter(|(_, bytes, is_unchanged)| is_let_through(bytes.clone()) != *is_unchanged)
+        .map(|(name, _, is_unchanged)| (name, is_unchanged))
+        .collect()
+}
+
+/// The signed page, its note [`PAID`], with `ahead` written after the signed bytes and `objects` after that.
+/// The second is where `ahead` begins.
+fn written_behind(ahead: &str, objects: &[(u32, &str)]) -> (Vec<u8>, usize) {
+    let mut bytes = signed_with_page(CATALOG, NOTED, &[CONTENT, PAID]);
+    let start = bytes.len();
+    bytes.extend_from_slice(ahead.as_bytes());
+    update(&mut bytes, objects, &[], 1);
+    (bytes, start)
+}
+
+/// `bytes` with the entry of the last object 7 leading to `place`.
+fn led_to(bytes: Vec<u8>, place: usize) -> Vec<u8> {
+    let text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind("7 0 obj\n<<").expect("the object");
+    text.replace(
+        &format!("{at:010} 00000 n"),
+        &format!("{place:010} 00000 n"),
+    )
+    .into_bytes()
+}
+
+/// **An entry the update's own table states and this reader does not read, or reads one of two of, is no
+/// entry that agrees with the signed one** (ISO 32000-2 §7.5.4, review 3455 C01): another program takes
+/// the object from the other. The two may lead to two writings that were both signed.
+#[test]
+fn an_entry_an_update_stated_and_nobody_read_is_a_change() {
+    let update_with = |table: fn(usize, usize, usize) -> String| {
+        let mut bytes = signed_with_page(CATALOG, NOTED, &[CONTENT, PAID]);
+        let previous = newest(&bytes);
+        let signed = place(&bytes, "7 0 obj");
+        let paid = bytes.len();
+        bytes.extend_from_slice(format!("7 0 obj\n{PAID}\nendobj\n").as_bytes());
+        let owed = bytes.len();
+        bytes.extend_from_slice(format!("7 0 obj\n{OWED}\nendobj\n").as_bytes());
+        let table_at = bytes.len();
+        let table = table(paid, owed, signed);
+        bytes.extend_from_slice(
+            format!(
+                "xref\n{table}trailer\n<< /Size 8 /Root 1 0 R /Prev {previous} >>\nstartxref\n\
+                 {table_at}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        bytes
+    };
+    let rows = [
+        (
+            "neither n nor f",
+            update_with(|_, owed, _| format!("7 1\n{owed:010} 00000 x \n")),
+            false,
+        ),
+        (
+            "twice, the other last",
+            update_with(|paid, owed, _| {
+                format!("7 1\n{paid:010} 00000 n \n7 1\n{owed:010} 00000 n \n")
+            }),
+            false,
+        ),
+        (
+            "twice, the other first",
+            update_with(|paid, owed, _| {
+                format!("7 1\n{owed:010} 00000 n \n7 1\n{paid:010} 00000 n \n")
+            }),
+            false,
+        ),
+        (
+            "in use and free",
+            update_with(|_, _, signed| {
+                format!("7 1\n{signed:010} 00000 n \n7 1\n0000000000 00001 f \n")
+            }),
+            false,
+        ),
+        (
+            "twice the same",
+            update_with(|_, _, signed| {
+                format!("7 1\n{signed:010} 00000 n \n7 1\n{signed:010} 00000 n \n")
+            }),
+            true,
+        ),
+    ];
+    assert_eq!(told_otherwise(rows), []);
+}
+
+/// **An entry leads to an object where the object's own number begins, and nowhere before it** (§7.5.4,
+/// review 3455 C02 and C03). A program that looks for the header about the entry finds what stands in
+/// the comment there. An entry an end of line early, as many honest files have it, is by itself no change.
+#[test]
+fn an_entry_that_leads_ahead_of_the_header_is_not_at_it() {
+    let damaged = OWED.replace(" >>", " /Bad ] >>");
+    let commented = format!("%7 0 obj {OWED} endobj\n");
+    let hidden_behind = format!("true\nendobj\n7 0 obj {damaged}");
+    let (in_a_comment, start) = written_behind(&commented, &[(7, PAID)]);
+    let (twice, after) = written_behind("\n", &[(7, PAID), (60, &hidden_behind)]);
+    let (once, _) = written_behind("\n", &[(7, PAID), (60, "true")]);
+    let rows = [
+        ("to a comment", led_to(in_a_comment.clone(), start), false),
+        (
+            "into the signed bytes",
+            led_to(in_a_comment, start.saturating_sub(3)),
+            false,
+        ),
+        (
+            "a line end early, and another after",
+            led_to(twice, after),
+            false,
+        ),
+        ("a line end early", led_to(once, after), true),
+    ];
+    assert_eq!(told_otherwise(rows), []);
+}
+
+/// The same of an object no table moved: its entry led to the line end before it when it was signed.
+#[test]
+fn a_later_writing_of_an_object_signed_a_line_end_after_its_entry_is_a_change() {
+    let hidden_behind = format!("true\nendobj\n7 0 obj {OWED}");
+    for (body, is_unchanged) in [("true", true), (hidden_behind.as_str(), false)] {
+        let bytes = signed_with_page(CATALOG, NOTED, &[CONTENT, PAID]);
+        let at = place(&bytes, "7 0 obj");
+        let mut bytes = led_to(bytes, at.saturating_sub(1));
+        update(&mut bytes, &[(60, body)], &[], 1);
+        assert_eq!(is_let_through(bytes), is_unchanged, "{body}");
+    }
+}
+
+/// **What does not parse has no known end, and what stands where no value may stand hides nothing** (§7.3.10,
+/// §7.5.3, review 3455 C04, C05 and C08).
+#[test]
+fn a_place_leaves_the_list_only_by_the_syntax_of_a_sound_object() {
+    let own = "7 0 obj\n<<";
+    let damaged = OWED.replace(" >>", " /Bad ] >>");
+    let after = |body: &str, is_unchanged: bool| {
+        let mut bytes = signed_with_page(CATALOG, NOTED, &[CONTENT, PAID]);
+        update(&mut bytes, &[(7, PAID), (60, body)], &[], 1);
+        (led_past(bytes, own, own), is_unchanged)
+    };
+    let named = |name, (bytes, is_unchanged)| (name, bytes, is_unchanged);
+    let rows = [
+        named(
+            "a string between two objects",
+            after(
+                &format!("true\nendobj\n(\n7 0 obj {damaged}\nendobj\n)\n62 0 obj\ntrue"),
+                false,
+            ),
+        ),
+        named(
+            "a second value",
+            after(&format!("true (\n7 0 obj {damaged}\nendobj\n)"), false),
+        ),
+        named(
+            "two numbers and a string",
+            after(&format!("8 0 (\n7 0 obj {damaged}\nendobj\n)"), false),
+        ),
+        named(
+            "a reference",
+            after("8 0 R\nendobj\n61 0 obj\n(see 7 0 obj [)", true),
+        ),
+        named(
+            "a header in a damaged object stream",
+            after(
+                &packed(&[(7, OWED)], "/Bad ] /S (8 0 obj null endobj)"),
+                false,
+            ),
+        ),
+        named(
+            "a token ahead of the data",
+            after(
+                &packed(&[(7, OWED)], "").replace(">>\nstream", ">> 0\nstream"),
+                false,
+            ),
+        ),
+    ];
+    assert_eq!(told_otherwise(rows), []);
+}
+
+/// **A place that may be any object's counts before the object found too, where the entry leads to it** (review
+/// 3455 C08); and an entry leads to a header however long the comment in it is.
+#[test]
+fn an_entry_leads_to_a_header_a_comment_parts() {
+    let damaged = OWED.replace(" >>", " /Bad ] >>");
+    let apart = format!("true\nendobj\n7 %9\n0 obj {damaged}");
+    let long = format!("7 %{}\n0 obj {damaged}\nendobj\n", "9".repeat(400));
+    let (first, _) = written_behind("", &[(60, &apart), (7, PAID)]);
+    let to_the_first = place(&first, "7 %9");
+    let (second, start) = written_behind(&long, &[(7, PAID)]);
+    let rows = [
+        ("a short one", led_to(first, to_the_first), false),
+        ("a long one", led_to(second, start), false),
+    ];
+    assert_eq!(told_otherwise(rows), []);
+}
+
+/// `data` with as many mebibytes of spaces after them as `spaces`, and the filters it is under.
+fn with_spaces(data: &str, spaces: usize) -> (String, &'static str) {
+    // §7.4.5: a length up to 127 copies one byte more than it says, and 129 repeats the next byte 128 times.
+    let mut encoded = vec![u8::try_from(data.len().strict_sub(1)).expect("one run")];
+    encoded.extend_from_slice(data.as_bytes());
+    encoded.extend([129, b' '].repeat(spaces.strict_mul(8192)));
+    encoded.push(128);
+    let mut digits = encoded.iter().fold(String::new(), |mut digits, byte| {
+        let _ = write!(digits, "{byte:02x}");
+        digits
+    });
+    digits.push('>');
+    (digits, "/Filter [/ASCIIHexDecode /RunLengthDecode]")
+}
+
+/// **What is decoded to say which objects the streams of an update hold is bounded, and a stream past the bound
+/// may hold any object** (review 3455 C08): one that decodes to more than the bound, and each after one that was not read, for which nothing is decoded again.
+#[test]
+fn a_stream_past_what_is_decoded_may_hold_any_object() {
+    let holding = |spaces: usize| {
+        let (data, filter) = with_spaces("8 0 true", spaces);
+        format!(
+            "<< /Type /ObjStm /N 1 /First 4 /Length {} {filter} >>\nstream\n{data}\nendstream",
+            data.len()
+        )
+    };
+    let own = "7 0 obj\n<<";
+    let row = |name, objects: &[(u32, &str)], is_unchanged| {
+        let (bytes, _) = written_behind("", objects);
+        (name, led_past(bytes, own, own), is_unchanged)
+    };
+    let unread = packed(&[(8, "true")], "/Filter /FlateDecode");
+    let rows = [
+        row("a small one", &[(7, PAID), (61, &holding(1))], true),
+        row("a large one", &[(7, PAID), (61, &holding(20))], false),
+        row(
+            "one that is not read, ahead of the object",
+            &[(60, &unread), (7, PAID)],
+            true,
+        ),
+        row(
+            "and one behind it",
+            &[(60, &unread), (7, PAID), (61, &holding(1))],
+            false,
+        ),
+    ];
+    assert_eq!(told_otherwise(rows), []);
+}
+
+/// **A member its stream does not hold was signed as nothing**, and a writing of it in an update without an entry
+/// is what a program that looks for it finds (§7.5.7, review 3455 C06).
+#[test]
+fn a_later_writing_of_a_member_the_signed_stream_lacks_is_a_change() {
+    let written = format!("true\nendobj\n7 0 obj {OWED}");
+    for entries in ["", "/Filter /FlateDecode"] {
+        for (body, is_unchanged) in [("true", true), (written.as_str(), false)] {
+            let own = packed(&[(8, PAID)], entries);
+            let mut bytes = signed_with_a_stream(NOTED, &[(6, CONTENT)], &[7], &own);
+            under_a_table_stream(&mut bytes, &[(70, body)], &[], "");
+            assert_eq!(is_let_through(bytes), is_unchanged, "{entries} {body}");
+        }
+    }
+}

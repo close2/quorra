@@ -252,7 +252,8 @@ picture, and its font row incurs no loss: its `Helvetica` is embedded from the f
 is a lower bound on what a conversion may lose, never an instruction to lose it** (ADR 1942): a
 `discard` at a site the document meets does nothing. The third is `annotations/appearance-dictionary-present`, which with
 `forms/need-appearances-absent-or-false` authorises `stand-in-face` and `field-appearances`, losses
-a decision takes only where a constructed appearance is set in a stand-in face or a field's toggle
+a decision takes only where a constructed appearance is set in a stand-in face, for a font the form
+does not define or one with no codes for some of the value (ADR 11156), or a field's toggle
 is left without its state's mark. The invoice's free text names `/Helv`, a face the second conversion embeds, so its
 appearance is `Stated` and takes neither loss.
 
@@ -755,8 +756,8 @@ The remedies come in five shapes, and they differ by what happens to the documen
    this document's decision took that loss (ADR 6973). A profile may have each font redrawn stated there
    too, an entry a font (ADR 9903). Where the signature row's `preserve` names
    the page, each signature the conversion removes is an entry of its own after the others, naming
-   no requirement since the loss is asked at every target: what holds it, its kind, the signer, the
-   time and the reason the source states, and what verifying it over the source found (ADR 9134),
+   no requirement since the loss is asked at every target: what holds it, its kind, the signer its
+   certificate names and the time its value states (ADR 11111), the reason the source gives, and what verifying it over the source found (ADR 9134),
    and, where the row's `attach-source` asks, the file that still carries it. That file is the
    source itself, filed whole by the attachment machinery `original = "attach"` uses
    (`crates/pdf-archive-convert/src/attach.rs`, ADR 1270): the bytes every signature was made over,

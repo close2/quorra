@@ -177,7 +177,8 @@ pub(crate) struct Constructed {
     /// this annotation's subtype, carried beside the stream so that a caller holding the
     /// construction need not ask again.
     pub bounded: bool,
-    /// The `/DA` font name `/DR` does not define, where ADR 0112's stand-in is the report this
+    /// The `/DA` font name `/DR` does not define, or defines without codes for the text
+    /// ([`Owed::SetInAnotherFont`]), where the face standing in for it is the report this
     /// construction names — the report one person reads, which may stand ahead of others.
     pub stood_in: Option<Name>,
 }
@@ -547,7 +548,8 @@ pub struct Written {
     /// different thing from the appearance the clauses state — so a caller writing one into a
     /// file has a decision to take rather than a message to print.
     pub owed: Option<String>,
-    /// The `/DA` font name §12.7.4.3's `/DR` does not define, where ADR 0112's stand-in for it is
+    /// The `/DA` font name §12.7.4.3's `/DR` does not define, or, under [`SubsetNames::setting_whole`],
+    /// defines without codes for the text, where the face standing in for it (ADR 0112, ADR 11156) is
     /// the whole of what [`Self::owed`] names.
     ///
     /// `Some` only where laying the annotation out again with the stand-in unreported owes
@@ -945,7 +947,9 @@ pub(crate) fn construct(
     }
     let content = painted.drawn.then(|| stream.text.clone().into_bytes());
     let stood_in = match &painted.report {
-        Some(Refusal::Text(Owed::FontNotInResources(name))) => Some(name.clone()),
+        Some(Refusal::Text(
+            Owed::FontNotInResources(name) | Owed::SetInAnotherFont { name, .. },
+        )) => Some(name.clone()),
         _ => None,
     };
     Constructed {
@@ -5021,6 +5025,8 @@ fn rich_laid_out(
         value: route.value,
         language: chosen.language,
         reserve: route.fonts.reserve(),
+        sets_whole: route.fonts.sets_whole(),
+        stand_in_unreported: route.fonts.is_stand_in_unreported(),
     };
     let laid_out = match crate::rich_text::lay_out(document, &request) {
         Ok(laid_out) => Ok(laid_out),
@@ -8249,6 +8255,82 @@ mod markup_tests {
         let content = String::from_utf8_lossy(&stream.data);
         for corner in ["20 20 m", "80 20 l", "80 30 l", "20 30 l"] {
             assert!(content.contains(corner), "{corner} in {content}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod whole_value_tests {
+    use std::fmt::Write as _;
+
+    use pdf_syntax::{Document, Limits, ObjectId};
+
+    use super::{SubsetNames, Written, for_annotation_in};
+
+    /// The written appearance of a text field with the value `value`, its `/DA` naming a Helvetica of
+    /// `WinAnsiEncoding`, laid out for a writer that names its fonts by `names`.
+    fn written(value: &str, mut names: SubsetNames) -> Written {
+        let mut hex = String::new();
+        for unit in value.encode_utf16() {
+            let _ = write!(hex, "{unit:04X}");
+        }
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R] /DR << /Font << /F1 4 0 R >> >> >> >>"
+                .to_owned(),
+            "<< /Type /Pages /Kids [] /Count 0 >>".to_owned(),
+            format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (T) /Rect [10 10 190 40] \
+                 /DA (/F1 12 Tf 0 g) /V <FEFF{hex}> >>"
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+                .to_owned(),
+        ];
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        for (index, object) in objects.iter().enumerate() {
+            bytes.extend_from_slice(
+                format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+            );
+        }
+        bytes.extend_from_slice(b"trailer\n<< /Size 5 /Root 1 0 R >>\n%%EOF\n");
+        let document = Document::open_with_limits(bytes, Limits::DEFAULT).expect("it opens");
+        let annotation = document
+            .get(ObjectId::new(3, 0))
+            .as_dict()
+            .cloned()
+            .expect("object 3 is the annotation");
+        for_annotation_in(&document, &annotation, &mut names).expect("a field is constructed")
+    }
+
+    /// ISO 32000-2 §12.7.4.3 sets a value in the font its `/DA` names and says nothing of a letter that
+    /// font has no code for. A writer that may not hold part of a value has it set in another face, and is
+    /// told which font was set aside (ADR 11156); any other is told what was left out. A value the font has
+    /// the codes for is set in it either way. The letter is one the compiled-in sans has a glyph of and
+    /// `WinAnsiEncoding` no code.
+    #[test]
+    fn a_value_is_set_whole_in_another_face_only_for_a_writer_that_asks() {
+        let polish = "Za\u{142}\u{105}cznik";
+        let whole = written(polish, SubsetNames::default().setting_whole());
+        assert_eq!(
+            whole.stood_in.as_ref().map(pdf_syntax::Name::as_bytes),
+            Some(&b"F1"[..]),
+            "{:?}",
+            whole.owed
+        );
+        let owed = whole.owed.expect("the face is this program's choice");
+        assert!(owed.contains("another face is chosen for it"), "{owed}");
+
+        let partial = written(polish, SubsetNames::default());
+        assert_eq!(partial.stood_in, None);
+        let owed = partial.owed.expect("two letters are left out");
+        assert!(owed.contains("states no code"), "{owed}");
+
+        for names in [
+            SubsetNames::default(),
+            SubsetNames::default().setting_whole(),
+        ] {
+            let own = written("Beilage", names);
+            assert_eq!(own.owed, None);
+            assert_eq!(own.stood_in, None);
         }
     }
 }

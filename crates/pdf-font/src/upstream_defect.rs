@@ -106,11 +106,14 @@ const fn curves_of_four(held: usize) -> bool {
 /// An escaped operator is 12 × 256 and its second byte. Only what moves a point or names a
 /// subroutine is asked: an operand *more* than an operator takes is one the interpreter ignores
 /// and draws nothing from, a repeating operator with no operand draws nothing, and a stem hint
-/// moves no point.
+/// moves no point. `rlinecurve` alone loses by one more: the interpreter takes pairs for lines while
+/// more than the curve's six are left, and is left with five (ADR 11158).
 pub(crate) const fn type2_operands_missing(operator: u16, held: usize) -> Option<&'static str> {
     let (name, drawn) = match operator {
         4 => ("vmoveto", held >= 1),
         5 => ("rlineto", held.is_multiple_of(2)),
+        // `{dxa dya dxb dyb dxc dyc}+`.
+        8 => ("rrcurveto", held == 0 || held >= 6),
         10 => ("callsubr", held >= 1),
         // Two or three operands are neither a width nor Appendix C's accented character, which
         // takes four; the interpreter reads the accented form from any count past one.
@@ -119,6 +122,11 @@ pub(crate) const fn type2_operands_missing(operator: u16, held: usize) -> Option
         22 => ("hmoveto", held >= 1),
         // `{dxa dya dxb dyb dxc dyc}+ dxd dyd`: the line takes what the curves leave.
         24 => ("rcurveline", held % 6 >= 2),
+        // `{dxa dya}+ dxb dyb dxc dyc dxd dyd`: the curve takes the last six.
+        25 => (
+            "rlinecurve",
+            held == 0 || (held >= 6 && held.is_multiple_of(2)),
+        ),
         26 => ("vvcurveto", curves_of_four(held)),
         27 => ("hhcurveto", curves_of_four(held)),
         29 => ("callgsubr", held >= 1),

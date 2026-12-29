@@ -117,7 +117,8 @@ The steps for an object, in the order a reader takes them:
    20-byte layout where it keeps that layout exactly and as tokens where it does not, from a
    window as long as its subsections' counts say (ADR 7749). What the lexer and the parser repair in a table, a
    trailer or a stream's dictionary goes into the table's repair log, which the document takes
-   (ADR 7413). §7.5.4 says what the table is for:
+   (ADR 7413), and the numbers a section states twice, or in an entry that could not be read, are kept
+   beside it (`XrefTable::stated_in_doubt_from`, ADR 11112). §7.5.4 says what the table is for:
 
    > The cross-reference table contains information that permits random access to indirect objects
    > within the PDF file so that the entire PDF file need not be read to locate any particular

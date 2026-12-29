@@ -77,7 +77,7 @@ use std::sync::Arc;
 use pdf_model::Pages;
 use pdf_model::view::QualifiedName;
 use pdf_signature::signature::{
-    self, Authenticity, Coverage, Integrity, Modification, Signature, Signed,
+    self, Authenticity, Coverage, Integrity, Modification, Signature, Signed, SignerName,
 };
 use pdf_syntax::object::{Dictionary, Object, ObjectId};
 use pdf_syntax::{Document, text_string};
@@ -176,9 +176,13 @@ pub struct SourceSignature {
     pub reached: Reached,
     /// What holds it: the field's fully qualified name (§12.7.4.2), or the permissions entry.
     pub at: SignatureAt,
-    /// `/Name`, "\[t]he name of the person or authority signing the document".
-    pub name: Option<String>,
-    /// `/M`, the time of signing as the signer's clock wrote it.
+    /// Who signed: the name in the signer's certificate, and `/Name` only where no certificate
+    /// yields one (Table 255; ADR 11111). `None` for a time stamp, which nobody signs.
+    pub name: Option<SignerName>,
+    /// `/Name` where the certificate names the signer otherwise: what whoever made the file typed.
+    pub stated_name: Option<String>,
+    /// The time of signing by the signer's own clock: the signature's `signing-time` attribute,
+    /// and `/M` as the file has it only where there is none (Table 255).
     pub signed_at: Option<String>,
     /// `/Reason`, where the signer stated one.
     pub reason: Option<String>,
@@ -619,13 +623,31 @@ fn describe(
         ),
         _ => None,
     };
+    let name = value.signer_name();
+    let stated_name = match &name {
+        Some(SignerName::Certificate(certified)) => value
+            .stated_name()
+            .filter(|stated| stated.trim() != certified.trim()),
+        Some(SignerName::Dictionary(_)) | None => None,
+    };
+    let is_a_time_stamp = value.is_a_time_stamp();
+    // Table 255 has a processor pass over a time stamp's `/M` as over its `/Name`.
+    let signed_at = (!is_a_time_stamp)
+        .then(|| {
+            value
+                .signing_time()
+                .map(pdf_signature::policy_rules::duration::utc)
+                .or_else(|| value.signed_at.clone())
+        })
+        .flatten();
     SourceSignature {
         reached,
         at,
-        name: value.name.clone(),
-        signed_at: value.signed_at.clone(),
+        name,
+        stated_name,
+        signed_at,
         reason: value.reason.clone(),
-        timestamp: value.timestamp,
+        timestamp: is_a_time_stamp,
         permitted,
         coverage: coverage_sentence(value, length),
         integrity: integrity_sentence(integrity),
@@ -643,6 +665,7 @@ fn unsigned_entry(reached: Reached, at: SignatureAt) -> SourceSignature {
         reached,
         at,
         name: None,
+        stated_name: None,
         signed_at: None,
         reason: None,
         timestamp: false,
@@ -1046,7 +1069,10 @@ mod tests {
         let signature = &found.each[0];
         assert_eq!(signature.reached, Reached::Field);
         assert_eq!(signature.at.to_string(), "Signed");
-        assert_eq!(signature.name.as_deref(), Some("A Signer"));
+        assert_eq!(
+            signature.name,
+            Some(SignerName::Dictionary("A Signer".to_owned()))
+        );
         assert_eq!(signature.signed_at.as_deref(), Some("D:20260912"));
         assert_eq!(
             signature.permitted.as_deref(),
@@ -1151,6 +1177,44 @@ mod tests {
                 .expect("a high-water mark");
             assert!(peak_kib < 64 << 10, "the walk peaked at {peak_kib} KiB");
         }
+    }
+
+    /// **The report and the page name the signer the certificate names** (ISO 32000-2 Table 255 on `/Name`:
+    /// "This value should be used only when it is not possible to extract the name from the signature";
+    /// ADR 11111), and give what the file typed in its place beside it.
+    #[test]
+    fn a_signer_is_named_by_the_certificate_and_not_by_the_file() {
+        let own = b"(Quorra PAdES Fixture Signer)";
+        let typed = b"(The Director, Example Ltd..)";
+        let mut bytes =
+            include_bytes!("../../viewer-core/tests/fixtures/pades_audit/pades-valid.pdf").to_vec();
+        let at = bytes
+            .windows(own.len())
+            .position(|window| window == own)
+            .expect("the fixture's /Name");
+        let untouched = find(&Document::open(bytes.clone()).expect("the fixture opens"));
+        assert_eq!(untouched.each[0].stated_name, None);
+        bytes[at..at.saturating_add(own.len())].copy_from_slice(typed);
+        let found = find(&Document::open(bytes).expect("the fixture opens"));
+        let certified = SignerName::Certificate("Quorra PAdES Fixture Signer".to_owned());
+        assert_eq!(found.each[0].name, Some(certified));
+
+        let mut page = String::new();
+        super::super::statement::signature_entries(&mut page, 0, &found.each, None)
+            .expect("it fits");
+        assert!(
+            page.contains("Name: Quorra PAdES Fixture Signer (named by the certificate)"),
+            "{page}"
+        );
+        assert!(
+            page.contains("Named otherwise by the file: The Director, Example Ltd.."),
+            "{page}"
+        );
+        let line = super::super::report::describe_signature(&found.each[0]);
+        assert!(
+            line.contains("by Quorra PAdES Fixture Signer (named by the certificate), whom /Name calls \"The Director, Example Ltd..\""),
+            "{line}"
+        );
     }
 
     #[test]

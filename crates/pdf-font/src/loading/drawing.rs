@@ -328,14 +328,24 @@ impl LoadedFont {
     /// frame's instructions in the launch gate (ADR 4027).
     fn upstream_defect(&self, program: Program, glyph: u16) -> Option<Defect> {
         match program {
-            Program::BareCff => cff::upstream_defect(&self.data, glyph, Some(&self.clean_subrs)),
+            Program::BareCff => cff::upstream_defect(
+                &self.data,
+                glyph,
+                Some(&self.clean_subrs),
+                Some(&self.subfonts),
+            ),
             Program::Type1 => self.type1.as_ref()?.upstream_defect(&self.data, glyph),
             Program::Sfnt => {
                 // not a repair: an `sfnt` that does not read is refused by the drawing below, by
                 // the reader's own error; without a `CFF ` table there is nothing to walk.
                 let font = FontRef::new(&self.data).ok()?;
                 let table = font.table_data(skrifa::Tag::new(b"CFF "))?;
-                cff::upstream_defect(table.as_bytes(), glyph, Some(&self.clean_subrs))
+                cff::upstream_defect(
+                    table.as_bytes(),
+                    glyph,
+                    Some(&self.clean_subrs),
+                    Some(&self.subfonts),
+                )
             }
         }
     }
@@ -349,7 +359,7 @@ impl LoadedFont {
         pen: &mut PathPen,
     ) -> Result<(), OutlineRefused> {
         let walked = (!self.substituted).then_some(&self.clean_subrs);
-        match cff::draw_unless_defect(data, glyph, pen, walked) {
+        match cff::draw_unless_defect(data, glyph, pen, walked, &self.subfonts) {
             Ok(None) => Ok(()),
             Ok(Some(defect)) => Err(self.stood_in_for(defect, glyph)),
             Err(error) => Err(OutlineRefused {
@@ -391,11 +401,7 @@ impl LoadedFont {
         };
         let data = class.map_or(&self.data, |class| &class.data);
         let units_per_em = class.map_or(self.units_per_em, |class| class.units_per_em);
-        let program = if class.is_some() {
-            Program::Sfnt
-        } else {
-            self.program
-        };
+        let program = class.map_or(self.program, |_| Program::Sfnt);
         let mut pen = PathPen {
             path: Path::new(),
             scale: 1.0 / units_per_em,
@@ -434,7 +440,9 @@ impl LoadedFont {
             Program::Sfnt => {
                 let font = FontRef::new(data)
                     .map_err(|error| refused(format!("the sfnt could not be read: {error}")))?;
-                if let Some(drawn) = opentype_cff(&font, glyph, &mut pen) {
+                // A class face is another program, whose Private DICTs are not this font's.
+                let kept = class.is_none().then_some(&self.subfonts);
+                if let Some(drawn) = opentype_cff(&font, glyph, &mut pen, kept) {
                     if !drawn.map_err(|error| refused(error.to_string()))? {
                         return Ok(None);
                     }
@@ -780,6 +788,7 @@ fn opentype_cff(
     font: &FontRef<'_>,
     glyph: u16,
     pen: &mut PathPen,
+    kept: Option<&std::sync::Mutex<cff::Subfonts>>,
 ) -> Option<Result<bool, cff::CffError>> {
     // not a repair: a face with no `CFF ` table is a TrueType one, which `skrifa` draws.
     let table = font.cff().ok()?;
@@ -791,6 +800,7 @@ fn opentype_cff(
         units_per_em,
         glyph,
         pen,
+        kept,
     ))
 }
 

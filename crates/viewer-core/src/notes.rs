@@ -1100,12 +1100,14 @@ fn signatures(
             now: trust.anchors.at(),
             signatures: &signatures,
             later: None,
+            since: Since::NotCompared,
         };
         // Compared once and lent twice: the verdict needs what the comparison came to before it
         // says the word, and `modifications` words the comparison itself.
         let compared = Compared::of(signature, document, &permissions, &usage_rights);
         let asked = Asked {
             later: compared.later(),
+            since: compared.since(),
             ..asked
         };
         // What the signer wrote lies in the bytes signed; an update may write the dictionary
@@ -1150,8 +1152,8 @@ fn signatures(
 /// otherwise tell a reader that the third question was asked when nothing could ask it.
 fn questions_answered(nothing_read: bool) -> String {
     if nothing_read {
-        "of the three questions a signature asks, this program answers two: whether the document \
-         changed since it was signed (§12.8.1's digest, recomputed above) and whether the \
+        "of the three questions a signature asks, this program answers two: whether the bytes it \
+         covers changed since it was signed (§12.8.1's digest, recomputed above) and whether the \
          signature verifies under the public key in the certificate the file itself carries \
          (§12.8.3.3.1). It does not answer the third — it has no certificate store and makes no \
          network request, so it does not know whether that certificate belongs to anyone you have \
@@ -1162,8 +1164,8 @@ fn questions_answered(nothing_read: bool) -> String {
          not the same as a valid signature. Nothing here says valid"
             .to_owned()
     } else {
-        "all three of the questions a signature asks were asked of this document: whether it \
-         changed since it was signed (§12.8.1's digest, recomputed above), whether the signature \
+        "all three of the questions a signature asks were asked of this document: whether the \
+         bytes it covers changed since it was signed (§12.8.1's digest, recomputed above), whether the signature \
          verifies under the public key in the certificate the file carries (§12.8.3.3.1), and \
          whether a certification path from that certificate reaches an authority you named or a \
          service a trusted list you supplied publishes (RFC 5280 section 6.1). The third was asked \
@@ -1310,6 +1312,9 @@ struct Asked<'a> {
     /// What the comparison with the revision this signature signed came to, where it stops the
     /// word (§12.8.2.2 to §12.8.2.4, ADR 3937).
     later: Option<pdf_signature::verdict::binding::Later>,
+    /// What became of the document after the bytes this signature covers, which a verdict says
+    /// beside the word.
+    since: Since,
 }
 
 /// What §12.8.5's chain contributes to a verdict on any signature in this document.
@@ -1612,13 +1617,17 @@ fn store_losses(lost: pdf_signature::signature::StoreLosses) -> Vec<String> {
 }
 
 /// A signature as the store's sentences name it: its place in the file's order, counted from one,
-/// and Table 255's `/Name` where the dictionary states one.
+/// and who signed it ([`pdf_signature::signature::Signature::signer_name`]).
 fn signature_named(signatures: &[pdf_signature::signature::Signature], index: usize) -> String {
-    let who = signatures
-        .get(index)
-        .and_then(|signature| signature.name.as_deref())
-        .unwrap_or("an unnamed signer");
-    format!("signature {} (by {who})", index.saturating_add(1))
+    let place = index.saturating_add(1);
+    let signature = signatures.get(index);
+    if signature.is_some_and(pdf_signature::signature::Signature::is_a_time_stamp) {
+        return format!("signature {place} (a time stamp)");
+    }
+    match signature.and_then(pdf_signature::signature::Signature::signer_name) {
+        Some(who) => format!("signature {place} (by {})", who.text()),
+        None => format!("signature {place} (by an unnamed signer)"),
+    }
 }
 
 /// §12.8.5's document timestamps, in the order their ranges nest, and what each one covers.
@@ -1701,21 +1710,84 @@ fn document_timestamps(chain: &pdf_signature::timestamp::Chain, notes: &mut Vec<
         Some(pdf_signature::timestamp::Time::Established { at, through, .. }) => format!(
             "the outermost of those timestamps establishes an instant: its authority's \
              certification path reaches {}, its token's signature verifies, and the token's \
-             contents are bound to that signature (§12.8.5.2, RFC 3161). The instant is {} \
-             seconds after the epoch. What it establishes is the state of the file at that moment \
-             and nothing about what the file says",
+             contents are bound to that signature (§12.8.5.2, RFC 3161). The instant is {}. What \
+             it establishes is the state of the file at that moment and nothing about what the \
+             file says",
             authority_words(through),
-            at.unix_seconds()
+            moment(*at)
         ),
-        _ => "none of those timestamps tells this program *when* the document was in that state. A \
-              token's genTime is a statement by a timestamp authority, and believing it means \
-              establishing that the authority is one to believe — §12.8.5.2's \"trusted timestamp \
-              authority\", which is §12.8.1's third question. This program verifies the token's own \
-              signature and builds the authority's certification path, and stops where that path \
-              would end: nobody has named a certification authority to end it at. So the times \
-              above are claims the file makes, and nothing here says otherwise"
-            .to_owned(),
+        outermost => {
+            let which = if chain.links.iter().any(|link| link.time.usable().is_some()) {
+                "the outermost of those timestamps does not tell"
+            } else {
+                "none of those timestamps tells"
+            };
+            format!(
+                "{which} this program *when* the document was in that state. A token's genTime is \
+                 a statement by a timestamp authority, and believing it means establishing that \
+                 the authority is one to believe — §12.8.5.2's \"trusted timestamp authority\", \
+                 which is §12.8.1's third question. {}. So the time it states is a claim the file \
+                 makes, and nothing here says otherwise",
+                not_established(outermost)
+            )
+        }
     });
+}
+
+/// Where the outermost document timestamp stopped short of an instant, as one sentence: the step
+/// of [`pdf_signature::timestamp::established`] that did not hold.
+fn not_established(time: Option<&pdf_signature::timestamp::Time>) -> String {
+    use pdf_signature::timestamp::{Time, Unestablished};
+    use pdf_signature::trust::Trust;
+    use pdf_signature::verdict::Reservation;
+    let Some(Time::Unknown(why)) = time else {
+        return "This program did not establish it".to_owned();
+    };
+    match why {
+        Unestablished::AuthorityNotEstablished(Trust::NoAnchorSupplied) => {
+            "This program verifies the token's own signature and builds the authority's \
+             certification path, and stops where that path would end: nobody has named a \
+             certification authority to end it at"
+                .to_owned()
+        }
+        Unestablished::AuthorityNotEstablished(trust) => format!(
+            "The token's own signature verifies, and the time-stamping authority is not one that \
+             the authorities or trusted lists named to this program vouch for: {}",
+            match trust {
+                Trust::NoPathToAnyAnchor { examined } => format!(
+                    "no certification path from its certificate reaches any of them ({examined} \
+                     certificate(s) examined)"
+                ),
+                other => Reservation::of_path(other).to_string(),
+            }
+        ),
+        Unestablished::TokenUnreadable(refusal) => {
+            format!("Its token could not be read: {refusal}")
+        }
+        Unestablished::ContentNotBoundToTheSignature => {
+            "What its authority signed is not the time the token states (RFC 5652 section 5.6)"
+                .to_owned()
+        }
+        Unestablished::NoMessageDigestAttribute => {
+            "Its token does not bind the time it states to its signature: the message-digest \
+             attribute is not there (RFC 5652 section 11.2)"
+                .to_owned()
+        }
+        Unestablished::SignatureNotVerified(_) => {
+            "Its token's own signature was not found to verify under its authority's key".to_owned()
+        }
+        _ => "This program did not establish it".to_owned(),
+    }
+}
+
+/// An instant in a sentence: the count a certificate's arithmetic is done in, and the date and
+/// time of day it is.
+fn moment(at: pdf_signature::x509::Instant) -> String {
+    format!(
+        "{} seconds after the epoch ({})",
+        at.unix_seconds(),
+        pdf_signature::policy_rules::duration::utc(at)
+    )
 }
 
 /// Whose anchor a token's authority's path ended at, as a phrase.
@@ -1907,10 +1979,34 @@ fn about_one(
     }
 }
 
-/// Who signed, why and when, as the signature dictionary states them (Table 255's `/Name`,
-/// `/Reason` and `/M`), and whether it is a certification signature.
+/// Who signed, why and when, and whether it is a certification signature.
+///
+/// Name and time are the signature's own where it states them, and Table 255's `/Name` and `/M`
+/// only where it does not (ADR 11111); the sentence says which of the two it is. A time stamp
+/// (§12.8.5) is an authority's word about a moment, so it is introduced as that and never as
+/// somebody's signature.
 fn signer_note(signature: &pdf_signature::signature::Signature, notes: &mut Vec<String>) {
-    let who = signature.name.as_deref().unwrap_or("an unnamed signer");
+    use pdf_signature::signature::SignerName;
+    if signature.is_a_time_stamp() {
+        notes.push(
+            "this document carries a time stamp (§12.8.5), which is an authority's word about when \
+             the document existed and nobody's signature under what it says"
+                .to_owned(),
+        );
+        return;
+    }
+    let name = signature.signer_name();
+    let who = match &name {
+        Some(SignerName::Certificate(name)) => {
+            format!("{name} (the name in the signer's certificate, which the file carries)")
+        }
+        Some(SignerName::Dictionary(name)) => {
+            format!(
+                "{name} (the name the file states in /Name, which no certificate here bears out)"
+            )
+        }
+        None => "an unnamed signer".to_owned(),
+    };
     let why = signature
         .reason
         .as_deref()
@@ -1918,13 +2014,17 @@ fn signer_note(signature: &pdf_signature::signature::Signature, notes: &mut Vec<
     // §7.9.4's date where the producer wrote a conforming one, and the file's own bytes
     // where it did not — 2.0% of the corpus's dates are the second, and showing nothing
     // there would hide a value a person can read perfectly well.
-    let when = signature
-        .signed_at
-        .as_deref()
-        .map_or_else(String::new, |stated| match signature.signed_at_date() {
-            Some(date) => format!(", at {date}"),
-            None => format!(", at {stated} (not a §7.9.4 date)"),
-        });
+    let when = match (signature.signing_time(), signature.signed_at.as_deref()) {
+        (Some(at), _) => format!(
+            ", at {} by the signer's own clock",
+            pdf_signature::policy_rules::duration::utc(at)
+        ),
+        (None, Some(stated)) => match signature.signed_at_date() {
+            Some(date) => format!(", at {date} as the file states it in /M"),
+            None => format!(", at {stated} (not a §7.9.4 date) as the file states it in /M"),
+        },
+        (None, None) => String::new(),
+    };
     notes.push(format!(
         "this document is signed by {who}{why}{when}{}",
         if signature.certification {
@@ -1933,6 +2033,16 @@ fn signer_note(signature: &pdf_signature::signature::Signature, notes: &mut Vec<
             ""
         }
     ));
+    if let Some(SignerName::Certificate(certified)) = &name
+        && let Some(stated) = signature.stated_name()
+        && stated.trim() != certified.trim()
+    {
+        notes.push(format!(
+            "the file calls that signer \"{stated}\" in /Name, and the certificate says \
+             \"{certified}\": /Name is whatever was typed there, and Table 255 has it used only \
+             where the signature yields no name"
+        ));
+    }
 }
 
 /// How much of the file the signature's `/ByteRange` covers (§12.8.1, Table 255).
@@ -3219,6 +3329,33 @@ impl Compared {
         }
     }
 
+    /// What became of the document after the bytes the signature covers.
+    fn since(&self) -> Since {
+        match &self.comparison {
+            _ if self.covers_everything => Since::NothingAppended,
+            Some(Ok(comparison)) => {
+                let changed = comparison
+                    .kinds()
+                    .iter()
+                    .map(|(_, objects)| objects.count())
+                    .fold(0_u64, u64::saturating_add);
+                if changed == 0 && comparison.left_out_of_the_trailer().is_empty() {
+                    Since::NoObjectChanged
+                } else if matches!(
+                    comparison
+                        .rank(pdf_signature::signature::Modification::None)
+                        .judgement(),
+                    pdf_signature::revision::Judgement::WithinWhatIsPermitted { .. }
+                ) {
+                    Since::NothingThatCounts
+                } else {
+                    Since::Changed { objects: changed }
+                }
+            }
+            Some(Err(_)) | None => Since::NotCompared,
+        }
+    }
+
     /// What the comparison came to where it stops the word: the first transform, in the order
     /// `/DocMDP`, Table 236's `/Lock` level, `/UR3`, `FieldMDP`, whose ranking does not permit what changed, could not rank
     /// it, or was never asked because the two states could not be compared (ADR 3937).
@@ -3320,6 +3457,63 @@ impl Compared {
                     transform: Transform::FieldMdp,
                 }),
             })
+    }
+}
+
+/// What became of the document after the bytes a signature covers, which the word *valid* says
+/// nothing about: §12.8.1 has the digest cover the byte range, and an incremental update (§7.5.6)
+/// stands outside it. A verdict's sentence says it in the same breath, so that nobody reads the
+/// word as one about the page in front of them (ADR 11110).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Since {
+    /// The range covers the whole file, so there is no later state.
+    NothingAppended,
+    /// Something was appended, and the comparison found every object as it was signed.
+    NoObjectChanged,
+    /// What was appended is what level 1 of Table 257, the strictest, lets stand: §12.8.4's
+    /// validation material, §12.8.5's time stamps, or an object written again as it was.
+    NothingThatCounts,
+    /// Something was appended and the document is not the one that was signed.
+    Changed {
+        /// How many objects differ; none where only the trailer says less than it did.
+        objects: u64,
+    },
+    /// Something was appended and the two states were not compared.
+    NotCompared,
+}
+
+impl Since {
+    /// The clause a [`valid_sentence`] opens with.
+    fn words(self) -> String {
+        match self {
+            Self::NothingAppended => "the document has not changed since it was signed".to_owned(),
+            Self::NoObjectChanged => {
+                "the bytes it signed have not changed, and neither has any object of the document \
+                 in what was appended after them"
+                    .to_owned()
+            }
+            Self::NothingThatCounts => {
+                "the bytes it signed have not changed, and what was appended after them holds \
+                 nothing that §12.8.2.2's Table 257 counts as a change to the document"
+                    .to_owned()
+            }
+            Self::Changed { objects: 0 } => {
+                "it speaks for the document as it was signed and not as it is now, because what \
+                 was appended after the bytes it signed changed the document; those bytes have \
+                 not changed"
+                    .to_owned()
+            }
+            Self::Changed { objects } => format!(
+                "it speaks for the document as it was signed and not as it is now, because \
+                 {objects} object(s) changed after the bytes it signed; those bytes have not \
+                 changed"
+            ),
+            Self::NotCompared => {
+                "the bytes it signed have not changed, and whether what was appended after them \
+                 changes the document is not known"
+                    .to_owned()
+            }
+        }
     }
 }
 
@@ -3727,7 +3921,10 @@ fn verdicts(
     // `Verdict::of` is the one function in this tree that can produce the word *valid*, and an
     // empty anchor set reaches `Reservation::NoAnchorSupplied` rather than any other answer — so
     // with no host input this adds nothing at all, which is what it added before anchors existed.
-    if asked.anchors.is_empty() && asked.lists.is_empty() {
+    // Nor is it asked here of a time stamp: whether its authority is one to believe is
+    // [`document_timestamps`]' question, asked for the purpose a time-stamping certificate has
+    // (RFC 3161 section 2.3) and not for the one a signer's has.
+    if (asked.anchors.is_empty() && asked.lists.is_empty()) || signature.is_a_time_stamp() {
         return;
     }
     // What the signature binds beside its digest: its range, measured against this file, and what
@@ -3790,7 +3987,7 @@ fn verdicts(
                         .collect()
                 };
             }
-            valid_sentence(valid, level.as_ref(), &asked_at)
+            valid_sentence(valid, level.as_ref(), asked.since, &asked_at)
         }
         pdf_signature::verdict::Verdict::Reserved(reservation) => {
             // A path that reached an anchor and was stopped by its suite: the assessment is said.
@@ -4101,13 +4298,15 @@ fn qualification_sentence(
 fn valid_sentence(
     valid: &pdf_signature::verdict::Valid,
     level: Option<&pdf_signature::verdict::Level>,
+    since: Since,
     asked_at: &str,
 ) -> String {
     use pdf_signature::trusted_list::Authentication;
     use pdf_signature::verdict::Standing;
     let reached = format!(
-        "the document has not changed since it was signed, the signature verifies under the \
-         signer's key, and a certification path {} certificate(s) long",
+        "{}, the signature verifies under the signer's key, and a certification path {} \
+         certificate(s) long",
+        since.words(),
         valid.path_length()
     );
     match valid.standing() {
@@ -4347,8 +4546,8 @@ fn applicability_sentences(report: &pdf_signature::verdict::applicability::Repor
 /// with.
 fn asked_at(when: BestSignatureTime) -> String {
     format!(
-        ", as of {} seconds after the epoch, which {}",
-        when.at().unix_seconds(),
+        ", as of {}, which {}",
+        moment(when.at()),
         match when.proof() {
             Proof::ADocumentTimestamp => "a document timestamp over it established (§12.8.4.2)",
             Proof::ThisSignaturesTimestampAttribute =>
@@ -4522,11 +4721,11 @@ fn security_sentence(
                 class,
                 not_after,
             } => format!(
-                "{} asks the signer's key to remain suitable until its certificate's notAfter, {} \
-                 seconds after the epoch, and {} lists its {} {entry} as legacy, {}, which is \
+                "{} asks the signer's key to remain suitable until its certificate's notAfter, \
+                 {}, and {} lists its {} {entry} as legacy, {}, which is \
                  before it",
                 Rule::SignerKeyLifetime.citation(),
-                not_after.unix_seconds(),
+                moment(not_after),
                 rule.citation(),
                 what(rule),
                 phase_out(class)
@@ -4542,11 +4741,11 @@ fn security_sentence(
                 class,
                 until,
             } => format!(
-                "clause 9.5 asks the key of the {} to resist until {} seconds after the epoch, the \
+                "clause 9.5 asks the key of the {} to resist until {}, the \
                  latest notAfter of its certificate and of those relying on it, and {} lists its \
                  {} {entry} as legacy, {}, which is before it",
                 whose(key),
-                until.unix_seconds(),
+                moment(until),
                 rule.citation(),
                 what(rule),
                 phase_out(class)
@@ -4794,8 +4993,8 @@ fn freshness_sentence(
     let seconds = freshness.seconds_after_best_signature_time();
     format!(
         "The revocation status information that decided the signing certificate's status was \
-         issued {} seconds after the epoch, {} seconds {} the best signature time (REQ-4.5-01 i))",
-        freshness.issued.unix_seconds(),
+         issued {}, {} seconds {} the best signature time (REQ-4.5-01 i))",
+        moment(freshness.issued),
         seconds.unsigned_abs(),
         if seconds < 0 { "before" } else { "after" }
     )
@@ -4808,7 +5007,7 @@ fn times_sentence(times: &[pdf_signature::verdict::applicability::Timing]) -> St
     let said = times
         .iter()
         .map(|time| {
-            let at = time.at.unix_seconds();
+            let at = pdf_signature::policy_rules::duration::utc(time.at);
             let what = match time.kind {
                 TimeKind::ClaimedSigningTime(ClaimedIn::SigningTimeAttribute) => {
                     format!("the claimed signing time {at} in its signingTime attribute")
@@ -4898,14 +5097,19 @@ fn times_sentence(times: &[pdf_signature::verdict::applicability::Timing]) -> St
         })
         .collect::<Vec<_>>()
         .join("; ");
-    format!("The times that bear on it, in seconds after the epoch (REQ-4.5-01 d)): {said}")
+    format!("The times that bear on it (REQ-4.5-01 d)): {said}")
 }
 
 /// A `nextUpdate`, where one is stated.
 fn next(next_update: Option<pdf_signature::x509::Instant>) -> String {
     next_update.map_or_else(
         || ", stating no next update".to_owned(),
-        |at| format!(", next update {}", at.unix_seconds()),
+        |at| {
+            format!(
+                ", next update {}",
+                pdf_signature::policy_rules::duration::utc(at)
+            )
+        },
     )
 }
 
@@ -5133,8 +5337,8 @@ fn changed(integrity: pdf_signature::signature::Integrity) -> String {
             digest.name()
         ),
         Integrity::Unchanged { digest } => format!(
-            "the bytes that signature covers still hash to the {} digest it records, so nothing \
-             changed after signing",
+            "the bytes that signature covers still hash to the {} digest it records, so none \
+             of those bytes changed after signing",
             digest.name()
         ),
         Integrity::UnderTheSignersKey => {
@@ -5208,7 +5412,7 @@ fn verifies(
         } => format!(
             "and that signature verifies under the {key_bits}-bit {} key in a certificate the \
              file itself carries, directly over the bytes its /ByteRange names — so those bytes \
-             are the ones that were signed and nothing has changed since",
+             are the ones that were signed and none of them has changed since",
             family.name()
         ),
         // **The pairing, and the reason this program computes both answers before saying either.**
@@ -6812,7 +7016,7 @@ mod tests {
             "{said}"
         );
         assert!(
-            said.contains("this program answers two: whether the document changed"),
+            said.contains("this program answers two: whether the bytes it covers changed"),
             "the three questions are named and only two are claimed: {said}"
         );
         assert!(
@@ -7022,7 +7226,7 @@ mod tests {
         assert!(
             said.contains(
                 "directly over the bytes its /ByteRange names — so those bytes are the ones that \
-                 were signed and nothing has changed since"
+                 were signed and none of them has changed since"
             ),
             "{said}"
         );
@@ -7333,7 +7537,7 @@ mod tests {
         // clock, which is the answer a reader must not have to assume.
         assert!(
             said.contains(
-                "as of 1790812800 seconds after the epoch, which is the clock this \
+                "as of 1790812800 seconds after the epoch (2026-10-01T00:00:00Z), which is the clock this \
                  reader was given, nothing having proven an earlier moment"
             ),
             "a verdict is asserted as of an instant and says which: {said}"
@@ -8278,8 +8482,8 @@ mod tests {
         }]);
         assert!(
             said.contains(
-                "a delta revocation list about the signer's certificate issued at 1789430400, \
-                 next update 1819756800, set aside because this program does not apply delta lists"
+                "a delta revocation list about the signer's certificate issued at \
+                 2026-09-15T00:00:00Z, next update 2027-09-01T00:00:00Z, set aside because this program does not apply delta lists"
             ),
             "{said}"
         );
@@ -8438,16 +8642,16 @@ mod tests {
             "the subject pseudonym=F4, and the subject alternative names rfc822Name f4@example.org \
              (REQ-4.5-01 b))",
             "The signer used a pseudonym, \"F4\"",
-            "the claimed signing time 100 in its signingTime attribute (a claim by the signer, \
+            "the claimed signing time 1970-01-01T00:01:40Z in its signingTime attribute (a claim by the signer, \
              which proves nothing)",
-            "its signature timestamp's time 200 (established by the token's validation, under the \
+            "its signature timestamp's time 1970-01-01T00:03:20Z (established by the token's validation, under the \
              time-stamping policy 1.2.3.4, accurate to 1000000 microseconds; whether it is an EU \
              qualified time stamp",
-            "the best signature time 200 (fixed by this signature's timestamp attribute)",
+            "the best signature time 1970-01-01T00:03:20Z (fixed by this signature's timestamp attribute)",
             "signed — commitment-type-indication (ETSI EN 319 122-1), committing to proof of \
              origin; unsigned — 1.2.3.5",
             "The revocation status information that decided the signing certificate's status \
-             was issued 150 seconds after the epoch, 50 seconds before the best signature time \
+             was issued 150 seconds after the epoch (1970-01-01T00:02:30Z), 50 seconds before the best signature time \
              (REQ-4.5-01 i))",
             "SHA256 under RSA (PKCS #1 v1.5) with a 2048-bit key (REQ-4.5-01 h)). Against ETSI TS \
              119 312 V2.1.1 (2026-06), its potential security issues: ",
@@ -8459,11 +8663,11 @@ mod tests {
              legacy, phased out no later than 31 December 2026, which had passed by this \
              validation, though not by the best signature time",
             "clause 9.3 asks the signer's key to remain suitable until its certificate's \
-             notAfter, 1798761600 seconds after the epoch, and Table 6, clause 8.4 lists its \
+             notAfter, 1798761600 seconds after the epoch (2027-01-01T00:00:00Z), and Table 6, clause 8.4 lists its \
              modulus's size at least 1 900 and below 3 000 bits as legacy, phased out no later \
              than 31 December 2026, which is before it",
             "clause 9.5 asks the key of the certification authority at position 1 of the path \
-             to resist until 1798761600 seconds after the epoch, the latest notAfter of its \
+             to resist until 1798761600 seconds after the epoch (2027-01-01T00:00:00Z), the latest notAfter of its \
              certificate and of those relying on it, and Table 6, clause 8.4 lists its modulus's \
              size at least 1 900 and below 3 000 bits as legacy",
             "clause 9.5 requires the key of the certification authority at position 1 of the \

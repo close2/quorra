@@ -11,8 +11,8 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::{
-    Conforming, Decision, Level, Target, a_supplied_font, conversion, convert, convert_with_plan,
-    holds,
+    Conforming, Converted, Decision, Level, Target, a_supplied_font, conversion, convert,
+    convert_with_plan, holds,
 };
 use pdf_archive::{Flavour, Verdict};
 use pdf_archive_convert::{Authorisations, LgcPack, Loss, PackFiles, Rewrite};
@@ -302,6 +302,104 @@ fn a_field_no_face_of_this_machine_draws_is_laid_out_in_the_packs() {
                     .any(|decided| decided.requirement == EVERY_GLYPH_DEFINED),
                 "every character has its glyph"
             );
+        }
+    }
+}
+
+/// Times-Roman as a form usually names it: a Latin encoding, and no program.
+const TIMES: &[&str] =
+    &["<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>"];
+
+/// A field whose `/DA` names `fonts`, converted on a machine with no fonts,
+/// with the pack `pack` names where it names one.
+fn converted_under(
+    target: Target,
+    base: Conforming,
+    (fonts, field): (&[&str], &str),
+    pack: Option<&std::ffi::OsStr>,
+) -> (Converted, Option<Vec<u8>>) {
+    let mut plan = a_supplied_font(target, "NotThisFont", &[]);
+    plan.authorised.authorise(Loss::MachineFace);
+    plan.authorised.authorise(Loss::StandInFace);
+    plan.lgc_pack = pack.map(|at| LgcPack::new(Arc::new(Directory(at.into()))));
+    convert_with_plan(&a_field_in(base, fonts, None, field), &plan)
+}
+
+/// The converted file holds the value whole, conforms, and its report names the font set aside.
+fn holds_the_value_whole(target: Target, report: &Converted, output: Option<Vec<u8>>) {
+    let said = conversion(report).render();
+    let output = output.unwrap_or_else(|| panic!("{said}"));
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    assert!(
+        said.contains("this viewer's stand-in for /F1"),
+        "the report names the font set aside: {said}"
+    );
+    assert!(
+        !conversion(report)
+            .decided
+            .iter()
+            .any(|decided| decided.requirement == EVERY_GLYPH_DEFINED),
+        "every character has its glyph"
+    );
+}
+
+/// **A value the document's font has no codes for is set whole in another face** (ISO 32000-2 §12.7.4.3
+/// names the font and says nothing of a value it cannot show; ADR 11156, review 3445 C02). The letters
+/// `WinAnsiEncoding` has no code for are in the face compiled in for Helvetica, so no pack is needed, for a plain value and for a
+/// rich one.
+#[test]
+fn a_value_the_documents_font_has_no_codes_for_is_set_in_another() {
+    if super::judged_without_machine_faces(
+        a_value_the_documents_font_has_no_codes_for_is_set_in_another,
+    ) {
+        return;
+    }
+    for value in [
+        "Za\u{142}\u{105}cznik",
+        "\u{39A}\u{3B1}\u{3BB}\u{3AE} \u{41C}\u{438}\u{440}",
+    ] {
+        let rich = utf16(&format!("<body><p>{value}</p></body>"));
+        let value = utf16(value);
+        for field in [
+            format!("/FT /Tx /V {value}"),
+            format!("/FT /Tx /Ff 33554432 /V {value} /RV {rich}"),
+        ] {
+            for (target, base) in both_parts() {
+                let (report, output) = converted_under(target, base, (HELVETICA, &field), None);
+                holds_the_value_whole(target, &report, output);
+            }
+        }
+    }
+}
+
+/// The same for Greek and Russian letters asked for in Times, plain and rich, which only the pack has,
+/// and without it the refusal.
+#[test]
+#[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
+            QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
+fn a_value_the_documents_font_has_no_codes_for_is_set_in_the_packs() {
+    if super::judged_without_machine_faces(
+        a_value_the_documents_font_has_no_codes_for_is_set_in_the_packs,
+    ) {
+        return;
+    }
+    let directory = std::env::var_os("QUORRA_LGC_PACK")
+        .expect("QUORRA_LGC_PACK names the directory the pack was unpacked into");
+    let value = "\u{39A}\u{3B1}\u{3BB}\u{3AE} \u{41C}\u{438}\u{440}";
+    let rich = utf16(&format!("<body><p>{value}</p></body>"));
+    let value = utf16(value);
+    for (fonts, field) in [
+        (TIMES, format!("/FT /Tx /V {value}")),
+        (TIMES, format!("/FT /Tx /Ff 33554432 /V {value} /RV {rich}")),
+    ] {
+        for (target, base) in both_parts() {
+            let (report, output) = converted_under(target, base, (fonts, &field), Some(&directory));
+            holds_the_value_whole(target, &report, output);
+        }
+        for (target, base) in both_parts() {
+            let (_, output) = converted_under(target, base, (fonts, &field), None);
+            assert!(output.is_none(), "without the pack it is refused: {field}");
         }
     }
 }

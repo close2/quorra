@@ -367,6 +367,24 @@ fn a_restated_program_is_proved_with_each_private_dict_opened_once() {
     assert!(opened <= 4, "{opened} openings");
 }
 
+/// A font drawn glyph by glyph reads its Private DICT once, for the walk and for the drawing
+/// (ADR 11157), and not once a glyph.
+#[test]
+fn a_drawn_font_reads_its_private_dict_once() {
+    let program = compact_set((1, 0), &vec![vec![139, 22, 149, 6, 14]; 200], &[], &[]);
+    let kept = std::sync::Mutex::default();
+    let clean = std::sync::Mutex::default();
+    let mut pen = skrifa::outline::pen::NullPen;
+    let ((), opened) = cost::of("Private DICTs opened", || {
+        for glyph in 0..200 {
+            let drawn =
+                crate::cff::draw_unless_defect(&program, glyph, &mut pen, Some(&clean), &kept);
+            assert!(matches!(drawn, Ok(None)), "glyph {glyph}: {drawn:?}");
+        }
+    });
+    assert_eq!(opened, 1);
+}
+
 /// The same of a name-keyed program written CID-keyed.
 #[test]
 fn a_rekeyed_program_is_proved_with_each_private_dict_opened_once() {

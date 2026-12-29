@@ -21,7 +21,11 @@ const CERTIFIED: &[u8] =
     include_bytes!("../../pdf-signature/tests/fixtures/docmdp_dts/base-signed.pdf");
 const CERTIFIED_ANCHOR: &[u8] =
     include_bytes!("../../pdf-signature/tests/fixtures/docmdp_dts/signer-cert.der");
-/// That fixture's own `startxref`.
+/// The same file with a document time stamp added by an update, and its authority's certificate.
+const STAMPED: &[u8] = include_bytes!("../../pdf-signature/tests/fixtures/docmdp_dts/dts-only.pdf");
+const STAMP_ANCHOR: &[u8] =
+    include_bytes!("../../pdf-signature/tests/fixtures/docmdp_dts/tsa-cert.der");
+/// [`CERTIFIED`]'s own `startxref`.
 const CERTIFIED_XREF: usize = 17_103;
 
 /// The report's document-level sentences for `bytes`, under the fixture's anchor.
@@ -31,6 +35,11 @@ fn report(bytes: &[u8]) -> String {
 
 /// The report's document-level sentences for `bytes`, under `anchor`.
 fn report_under(bytes: &[u8], anchor: &[u8]) -> String {
+    report_under_each(bytes, &[anchor])
+}
+
+/// The report's document-level sentences for `bytes`, under every one of `anchors`.
+fn report_under_each(bytes: &[u8], anchors: &[&[u8]]) -> String {
     let mut viewer = Viewer::new(800, 1000, 1.0);
     viewer
         .handle(Command::Open {
@@ -43,7 +52,10 @@ fn report_under(bytes: &[u8], anchor: &[u8]) -> String {
     viewer
         .handle(Command::Trust(viewer_core::TrustPolicy {
             anchors: pdf_signature::trust::Supply::of(
-                vec![("the-fixture-anchor.der".to_owned(), anchor.to_vec())],
+                anchors
+                    .iter()
+                    .map(|anchor| ("the-fixture-anchor.der".to_owned(), anchor.to_vec()))
+                    .collect(),
                 "the PAdES test fixture".to_owned(),
                 pdf_signature::x509::Instant::from_unix_seconds(1_800_000_000),
             ),
@@ -154,7 +166,7 @@ fn a_change_a_certification_does_not_permit_withholds_the_word() {
     ]);
     let notes = report(&bytes);
     assert!(
-        notes.contains("so nothing changed after signing"),
+        notes.contains("so none of those bytes changed after signing"),
         "{notes}"
     );
     assert!(!notes.contains("that signature is valid"), "{notes}");
@@ -628,4 +640,111 @@ fn a_listed_signer_inside_its_validity_is_valid_only_where_the_host_accepts_no_s
         pdf_signature::verdict::Acceptance::UnknownRevocationAccepted,
     );
     assert!(accepted.contains("that signature is valid"), "{accepted}");
+}
+
+/// **The word is about the signed revision, and the sentence that says it says so** (§12.8.1: the
+/// digest is over the byte range; finding 3460-F1). The update draws on page 1, which nothing the
+/// approval signature states forbids, so the word stands; that *the document* has not changed does
+/// not. The control is the same file with nothing appended.
+#[test]
+fn a_page_changed_after_signing_is_never_called_unchanged() {
+    let unchanged = "the document has not changed since it was signed";
+    let notes = report(&updated(&a_page_drawn_on()));
+    assert!(notes.contains("signature is locally valid"), "{notes}");
+    assert!(!notes.contains(unchanged), "{notes}");
+    assert!(!notes.contains("nothing changed after signing"), "{notes}");
+    assert!(
+        notes.contains(
+            "it speaks for the document as it was signed and not as it is now, because 2 \
+             object(s) changed after the bytes it signed"
+        ),
+        "{notes}"
+    );
+    assert!(report(PADES_VALID).contains(unchanged));
+}
+
+/// What was appended and changes nothing is told so: an object written again as it was signed, and
+/// an update that writes none.
+#[test]
+fn an_update_that_changes_nothing_is_told_as_no_change() {
+    let notes = report(&updated(&[(4, signature_with(""))]));
+    assert!(
+        notes.contains("nothing that §12.8.2.2's Table 257 counts as a change to the document"),
+        "{notes}"
+    );
+    let notes = report(&updated(&[]));
+    assert!(
+        notes.contains("neither has any object of the document in what was appended"),
+        "{notes}"
+    );
+}
+
+/// **The signer is the one the certificate names** (Table 255 on `/Name`: "This value should be
+/// used only when it is not possible to extract the name from the signature"; finding 3460-F2).
+/// The fixture's `/Name` is overwritten in place; where it says what the certificate says, nothing
+/// is said to differ.
+#[test]
+fn the_signer_is_named_by_the_certificate_and_not_by_the_file() {
+    let own = b"(Quorra PAdES Fixture Signer)";
+    let typed = b"(The Director, Example Ltd..)";
+    assert_eq!(own.len(), typed.len());
+    let mut bytes = PADES_VALID.to_vec();
+    let at = bytes
+        .windows(own.len())
+        .position(|window| window == own)
+        .expect("the fixture's /Name");
+    bytes[at..at.saturating_add(own.len())].copy_from_slice(typed);
+    let notes = report(&bytes);
+    assert!(
+        notes.contains("this document is signed by Quorra PAdES Fixture Signer"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("the file calls that signer \"The Director, Example Ltd..\" in /Name"),
+        "{notes}"
+    );
+    assert!(!report(PADES_VALID).contains("the file calls that signer"));
+}
+
+/// **A document time stamp is nobody's signature** (§12.8.5; RFC 3161 section 2.3 gives its
+/// certificate the one purpose no signer's has; finding 3460-F3). The file is the certified fixture
+/// with a time stamp added after it. Under both anchors the certification is the word, and what was
+/// appended is what Table 257 does not count as a change.
+#[test]
+fn a_document_time_stamp_is_not_judged_as_a_persons_signature() {
+    let notes = report_under_each(STAMPED, &[CERTIFIED_ANCHOR, STAMP_ANCHOR]);
+    assert_eq!(notes.matches("this document is signed by").count(), 1);
+    assert!(notes.contains("nobody's signature"), "{notes}");
+    assert!(!notes.contains("is not called valid"), "{notes}");
+    assert!(notes.contains("signature is locally valid"), "{notes}");
+    assert!(
+        notes.contains("nothing that §12.8.2.2's Table 257 counts as a change to the document"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("of those timestamps establishes an instant"),
+        "{notes}"
+    );
+}
+
+/// Why a time stamp's instant is not established is the reason there is (finding 3460-F5): an
+/// authority was named, and the time stamp's is another. Nobody naming one is the control.
+#[test]
+fn a_time_stamp_of_an_authority_nobody_named_is_not_said_to_lack_any() {
+    let nobody = "nobody has named a certification authority";
+    let notes = report_under(STAMPED, CERTIFIED_ANCHOR);
+    assert!(!notes.contains(nobody), "{notes}");
+    assert!(
+        notes.contains("no certification path from its certificate reaches any of them"),
+        "{notes}"
+    );
+    let notes = report_under_each(STAMPED, &[]);
+    assert!(notes.contains(nobody), "{notes}");
+}
+
+/// The instant a verdict is about is said as a date a person can read (finding 3460-F6).
+#[test]
+fn the_instant_of_a_verdict_is_a_date() {
+    let notes = report(PADES_VALID);
+    assert!(notes.contains("(2027-01-15T08:00:00Z)"), "{notes}");
 }

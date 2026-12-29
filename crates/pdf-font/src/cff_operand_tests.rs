@@ -563,7 +563,7 @@ fn a_program_of_another_charstring_type_is_refused_by_name() {
         assert!(super::CodeToGlyph::read(&program).is_ok());
         assert!(super::Drawer::open(&program).is_ok());
         assert_eq!(
-            super::draw_opentype(&program, Some(1000), 1, &mut pen),
+            super::draw_opentype(&program, Some(1000), 1, &mut pen, None),
             Ok(true)
         );
     }
@@ -576,7 +576,7 @@ fn a_program_of_another_charstring_type_is_refused_by_name() {
     );
     assert_eq!(super::Drawer::open(&program).err(), Some(refusal.clone()));
     assert_eq!(
-        super::draw_opentype(&program, Some(1000), 1, &mut pen),
+        super::draw_opentype(&program, Some(1000), 1, &mut pen, None),
         Err(refusal)
     );
 }

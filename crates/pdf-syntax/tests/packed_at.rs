@@ -64,6 +64,8 @@ fn an_object_stream_no_table_names_says_which_objects_it_holds() {
         "/Type /ObjStm /N 2",
         "/Type /ObjStm /First 9",
         "/Type /ObjStm /N 3 /First 9",
+        "/Type /ObjStm /N 1 /N 2 /First 9",
+        "/Type /ObjStm /N 2 /First 9 /First 5",
         "/Type /ObjStm /N 2 /First -9",
         "/Type /ObjStm /N 9 0 R /First 9",
         "/Type /ObjStm /N 2 /First 9 /Filter /FlateDecode",
@@ -74,6 +76,18 @@ fn an_object_stream_no_table_names_says_which_objects_it_holds() {
             "{entries}"
         );
     }
+    // The clause lets the length be another object's.
+    let referred = stream(sound, data).replace(&format!("/Length {}", data.len()), "/Length 9 0 R");
+    assert_eq!(packed(&referred, 100), holding);
+    // Data with no end of its own may have been cut, and one that has it holds the two.
+    let digits: String = data.bytes().fold(String::new(), |mut digits, byte| {
+        let _ = write!(digits, "{byte:02x}");
+        digits
+    });
+    let filtered = format!("{sound} /Filter /ASCIIHexDecode");
+    let whole = packed(&stream(&filtered, &format!("{digits}>")), 100);
+    assert!(matches!(whole, Packed::Holding { .. }), "{whole:?}");
+    assert_eq!(packed(&stream(&filtered, &digits), 100), Packed::Unread);
     assert_eq!(
         packed(&stream(sound, data), 3),
         Packed::Unread,

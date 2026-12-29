@@ -605,6 +605,10 @@ pub enum Loss {
     /// recovery, so the face is this viewer's choice and not the producer's. The appearance
     /// written names the stand-in under the `/DA`'s own name, and the fonts row embeds the face
     /// this viewer draws it in, which its own report names (`doc/adr/2858`).
+    ///
+    /// The same loss is a field whose `/DA` font the `/DR` does define, with no code for some of the
+    /// value's characters: an archive may not hold part of a value, so the value is set whole in
+    /// another face (`doc/adr/11156`).
     StandInFace,
     /// ISO 19005-4 section 6.2.10.8: an `/ActualText` entry holding a character of the Unicode
     /// Private Use Area is removed from the object that states it.
@@ -1320,7 +1324,8 @@ impl Loss {
                  of its program this viewer could not draw, which the archive does not show either"
             }
             Self::StandInFace => {
-                "an annotation whose /DA names a font the form's /DR does not define is given \
+                "an annotation whose /DA names a font the form's /DR does not define, or defines \
+                 without codes for every character of the text, is given \
                  the appearance this viewer draws for it, its text set in the face this viewer \
                  stands in for that name; which face the producer meant is unknown, and the \
                  archive fixes this viewer's choice, so another reader may have set the text in \

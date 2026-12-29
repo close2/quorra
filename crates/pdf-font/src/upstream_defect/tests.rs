@@ -671,7 +671,7 @@ fn a_shared_clean_subroutine_is_walked_once_and_the_defect_after_it_still_found(
     let clean = std::sync::Mutex::default();
     for _ in 0..2 {
         assert_eq!(
-            crate::cff::upstream_defect(&program, 2, Some(&clean)),
+            crate::cff::upstream_defect(&program, 2, Some(&clean), None),
             Some(Defect::Type2Operator("add"))
         );
     }
@@ -706,9 +706,11 @@ fn a_type2_operator_without_its_operands_draws_notdef_and_says_so() {
     // Each after `100 200 rmoveto`: `hmoveto` with no operand; `10 rlineto` and `10 20 30 rlineto`,
     // which takes pairs; `hhcurveto` with six operands, where the note gives `{dxa dxb dyb dxc}+`
     // and one more in front; `flex` with one of its thirteen; `10 20 endchar`, whose accented form
-    // takes four; and `callgsubr` with no subroutine number.
+    // takes four; `callgsubr` with no subroutine number; `rlinecurve` with nine, where two lines would
+    // leave the curve five, and `rrcurveto` with five; and two numbers under the `endchar` nobody wrote,
+    // the bytes at their end and at a `return`.
     let moved = [239, 247, 92, 21];
-    let cases: [(&str, &[u8]); 7] = [
+    let cases: [(&str, &[u8]); 11] = [
         ("hmoveto", &[22, 14]),
         ("rlineto", &[149, 5, 14]),
         ("rlineto", &[149, 159, 169, 5, 14]),
@@ -716,6 +718,13 @@ fn a_type2_operator_without_its_operands_draws_notdef_and_says_so() {
         ("flex", &[149, 12, 35, 14]),
         ("endchar", &[149, 159, 14]),
         ("callgsubr", &[29, 14]),
+        (
+            "rlinecurve",
+            &[149, 149, 149, 149, 149, 149, 149, 149, 149, 25, 14],
+        ),
+        ("rrcurveto", &[149, 149, 149, 149, 149, 8, 14]),
+        ("endchar", &[139, 139]),
+        ("endchar", &[139, 139, 11]),
     ];
     for (operator, rest) in cases {
         let font = cff_font(&cff(&[&moved, rest].concat(), &[vec![11]]));
@@ -728,7 +737,7 @@ fn a_type2_operator_with_operands_the_note_gives_it_is_drawn() {
     // The widths of section 4.1's Note 4, the odd counts the note's section 4.1 gives the curve
     // operators, and an operand left over beneath a move, which no operator takes from anywhere
     // but the stack.
-    let cases: [&[u8]; 6] = [
+    let cases: [&[u8]; 10] = [
         // `50 100 200 rmoveto 10 hlineto endchar`.
         &[189, 239, 247, 92, 21, 149, 6, 14],
         // `50 100 hmoveto 10 10 10 10 10 hhcurveto endchar`.
@@ -742,6 +751,14 @@ fn a_type2_operator_with_operands_the_note_gives_it_is_drawn() {
         &[239, 22, 149, 32, 29, 14],
         // `100 hmoveto 1 2 3 hmoveto 10 hlineto endchar`.
         &[239, 22, 140, 141, 142, 22, 149, 6, 14],
+        // `100 hmoveto` and `rlinecurve` with ten, and `rrcurveto` with six and one too many.
+        &[
+            239, 22, 149, 149, 149, 149, 149, 149, 149, 149, 149, 149, 25, 14,
+        ],
+        &[239, 22, 149, 149, 149, 149, 149, 149, 149, 8, 14],
+        // `100 hmoveto 10 hlineto`, and no `endchar`: nothing is held where one is supplied, or one number.
+        &[239, 22, 149, 6],
+        &[239, 22, 149, 6, 149],
     ];
     for case in cases {
         let font = cff_font(&cff(case, &[vec![149, 5, 11]]));
@@ -760,7 +777,7 @@ fn a_subroutine_clean_on_an_empty_stack_is_walked_again_under_an_operand() {
     let clean = std::sync::Mutex::default();
     for _ in 0..2 {
         assert_eq!(
-            crate::cff::upstream_defect(&program, 2, Some(&clean)),
+            crate::cff::upstream_defect(&program, 2, Some(&clean), None),
             Some(Defect::Operands("rlineto"))
         );
     }
