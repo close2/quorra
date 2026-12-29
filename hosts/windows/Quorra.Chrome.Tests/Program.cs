@@ -62,9 +62,9 @@ Holds(narrow.Page >= 24 + 7 * 5 && grown.Page >= 24 + 14 * 5, "a page number of 
 Holds(grown.List > narrow.List, "the list grows too");
 Console.WriteLine("Tools: nothing before page one, one form at a time, room for the text passed.");
 
-// ADR 11204: words half typed in the page's field are not written over, whatever happens around them. The
+// ADR 11204: words half typed in the page's or the size's field are not written over, whatever happens around them. The
 // field here is a string, and `Show` is what the window does each time it has a page to show.
-var words = new PageWords();
+var words = new FieldWords();
 string field = string.Empty;
 void Show(string page)
 {
@@ -102,7 +102,35 @@ field = "4";
 field = "6"; // Typed back to what was shown.
 Show("8");
 Same("8", field);
-Console.WriteLine("The page's field: half typed words are kept passed.");
+field = "100% · Fit Page"; // The size's field, whose words the window writes in its own form.
+words.Settled(field);
+field = "15";
+Show("100% · Fit Page"); // The window grew wider, or the form changed.
+Same("15", field);
+words.Settled(field); // Enter, by which the page is shown at 15 per cent.
+Show("15%");
+Same("15%", field);
+Console.WriteLine("The page's and the size's field: half typed words are kept passed.");
+
+// ADR 11212 point 11: a mouse's press is the page's at once; a finger's is, from where it began, once it
+// moves or is lifted; and one that rests until a menu comes never is.
+var press = new RestingPress();
+Holds(press.GivesWayToAMenu(), "a right click with nothing down opens a menu");
+Holds(press.Begins(byTouch: false, 10, 10) && press.IsDown, "a mouse's press is told");
+Holds(press.GoesOn(11, 10, lifted: false) == Tells.This, "and its first step");
+Holds(!press.GivesWayToAMenu(), "a drag is not interrupted by a menu");
+Holds(press.GoesOn(30, 10, lifted: true) == Tells.This && !press.IsDown, "and its end");
+Holds(!press.Begins(byTouch: true, 10, 10), "a finger's press waits");
+Holds(press.GoesOn(10 + RestingPress.Stray - 1, 10, lifted: false) == Tells.Nothing, "a finger never lies still");
+Holds(press.GoesOn(10, 10 + RestingPress.Stray, lifted: false) == Tells.PressedFirst && press.Began == (10, 10), "a finger that moves drags from where it began");
+Holds(press.GoesOn(60, 10, lifted: false) == Tells.This, "and drags on");
+press.Lost();
+Holds(press.GivesWayToAMenu(), "a press that was lost stands in no menu's way");
+Holds(!press.Begins(byTouch: true, 5, 5) && press.GoesOn(5, 5, lifted: true) == Tells.PressedFirst, "a tap is a press and a release");
+Holds(!press.IsDown, "and is over");
+Holds(!press.Begins(byTouch: true, 5, 5) && press.GivesWayToAMenu(), "a finger that rests asks for a menu");
+Holds(!press.IsDown && press.GoesOn(5, 5, lifted: true) == Tells.Nothing, "and the page is told nothing of it");
+Console.WriteLine("The press: told, waiting and become a menu passed.");
 
 // ADR 5181: the keyboard layout's language, named as the language question offers it. The language
 // identifier is the input locale identifier's low word; Windows names the default sort without a

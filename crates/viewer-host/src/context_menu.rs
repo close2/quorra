@@ -364,6 +364,8 @@ pub enum Asked {
     At((f32, f32)),
     /// With the keyboard.
     WithTheKeyboard,
+    /// In a form field whose own control has a menu, for the lines that stand beneath that one's.
+    InAField,
     /// At the tab at this place in the strip.
     AtTab(usize),
 }
@@ -393,9 +395,15 @@ pub fn open(window: &WindowState, asked: Asked, has: &dyn Fn(&Entry) -> bool) ->
     let (thing, beside) = match asked {
         Asked::At(at) => (under(&window.viewer, at), None),
         Asked::WithTheKeyboard => focused(&window.viewer, window.showing.annotating.held()),
+        Asked::InAField => (Thing::Field, None),
         Asked::AtTab(tab) => (Thing::Tab(tab), None),
     };
-    let offer = offer_or_the_page(&window.viewer, thing, has);
+    // Beneath a menu that is there already, the page's lines would be out of place.
+    let offer = if matches!(asked, Asked::InAField) {
+        offer(&window.viewer, thing, has)
+    } else {
+        offer_or_the_page(&window.viewer, thing, has)
+    };
     (!offer.groups.is_empty()).then(|| Opened {
         offer,
         beside,

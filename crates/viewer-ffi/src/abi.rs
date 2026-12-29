@@ -53,6 +53,7 @@
 mod collection_reads;
 mod command_list;
 mod commands;
+mod context_menu_calls;
 mod conversion;
 mod edits;
 mod event_stream;
@@ -77,6 +78,7 @@ mod window_calls;
 pub use self::collection_reads::*;
 pub use self::command_list::*;
 pub use self::commands::*;
+pub use self::context_menu_calls::*;
 pub use self::conversion::*;
 pub use self::edits::*;
 pub use self::event_stream::*;

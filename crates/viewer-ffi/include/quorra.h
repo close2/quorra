@@ -600,6 +600,13 @@ extern "C" {
 #define QUORRA_COMMANDS_NOTHING 1u
 #define QUORRA_COMMANDS_PROMPT  2u
 #define QUORRA_COMMANDS_KEYS    3u
+/* How a menu under the pointer is asked for (ADR 11232): at a point of the page, with the keyboard at
+ * what has the focus, at the tab of a document, or in a field whose control has a menu of its own, for
+ * the lines to put beneath that one's. */
+#define QUORRA_ASKED_AT_POINT          0u
+#define QUORRA_ASKED_WITH_THE_KEYBOARD 1u
+#define QUORRA_ASKED_AT_TAB            2u
+#define QUORRA_ASKED_IN_A_FIELD        3u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per
@@ -3456,6 +3463,42 @@ int32_t quorra_commands_text(const quorra_commands *commands, uint32_t part, siz
 /* A row was chosen from the list and is done with quorra_window_menu_choose: the next list asked for
  * with nothing typed begins with it. */
 int32_t quorra_window_command_used(quorra_window *window, size_t row);
+
+/* ------------------------------------------------------------------------------------------------
+ * The menu under the pointer: what a right click, a long press or the menu key offers for the thing it
+ * was aimed at (ADR 11232). Asking for it changes nothing on the page, the marked words among it, and a
+ * caller sends no pointer event for the press that asks. One is open at a time, and the next that is
+ * asked for takes its place; one that closes with nothing chosen needs no call.
+ */
+/* Opens it. `asked` is a QUORRA_ASKED_*; `x` and `y`, device pixels of the viewport, are read for a
+ * point, and `tab`, a place in the strip, for a tab. `*groups` is how many groups of lines it has, with
+ * a line drawn between them, and the first `*pictured` of those are one row of small pictures where the
+ * system's menus have such a row. QUORRA_NO_ANSWER where none opens. */
+int32_t quorra_window_context_menu(quorra_window *window, uint32_t asked, float x, float y,
+                                   size_t tab, size_t *groups, size_t *pictured);
+/* The lines of a group, and the row of the menus a line is, whose words, chord and picture are read
+ * as a menu's. What could not be done here is left out, so none is shown dimmed, and none has a tick:
+ * each is something to do to the thing. QUORRA_NO_ANSWER
+ * where no menu is open. */
+int32_t quorra_window_context_menu_count(const quorra_window *window, size_t group, size_t *count);
+int32_t quorra_window_context_menu_line(const quorra_window *window, size_t group, size_t index,
+                                        size_t *row);
+/* What a screen reader calls the menu. */
+int32_t quorra_window_context_menu_name(const quorra_window *window, char *out, size_t cap,
+                                        size_t *needed);
+/* The thing the menu stands beside, a quadrilateral of eight floats in device pixels of the viewport,
+ * where it was asked for with the keyboard; it can be out of sight. QUORRA_NO_ANSWER where it is
+ * nowhere in particular. */
+int32_t quorra_window_context_menu_beside(const quorra_window *window, float *quad);
+/* The line of a row was chosen, and the menu is over. It is about the thing the menu was opened at, held
+ * or focused or not. `*act` and `*by` are quorra_window_press's; with QUORRA_ACT_FIND the find bar opens
+ * with the words of quorra_window_find_needle. QUORRA_NO_ANSWER where no menu is open, or another
+ * document has come to the front since. */
+int32_t quorra_window_context_menu_choose(quorra_window *window, size_t row, uint32_t *act,
+                                          float *by);
+/* The words that are looked for now; empty for none. */
+int32_t quorra_window_find_needle(const quorra_window *window, char *out, size_t cap,
+                                  size_t *needed);
 
 #ifdef __cplusplus
 }

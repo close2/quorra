@@ -81,6 +81,8 @@
             PointerPressed="OnPagePointerPressed"
             PointerMoved="OnPagePointerMoved"
             PointerReleased="OnPagePointerReleased"
+            PointerCaptureLost="OnPagePointerLost"
+            ContextRequested="OnMenuAsked"
             PointerWheelChanged="OnPageWheel" />
         </NavigationView>
         <!-- The groups of a tab that was opened while they are folded away: over the page, which stays

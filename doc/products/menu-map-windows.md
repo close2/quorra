@@ -132,6 +132,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Back |  | Alt+Left | there elsewhere: by its key only | Shift+Left |  |
 | Forward |  | Alt+Right | there elsewhere: by its key only | Shift+Right |  |
+| Follow the Link |  |  | there |  | 11212 |
 | Next Field |  | Tab | there elsewhere: by its key only | Tab |  |
 | Previous Field |  | Shift+Tab | there elsewhere: by its key only | Shift+Tab |  |
 | Next Comment |  |  | missing beneath |  | ADR 10832 |
@@ -271,7 +272,7 @@ All bars are missing today; the tools that exist are reached as the tables above
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **None of them is there today**: in no window of ours does a right click open anything, but for three entries about attached files in GTK's confined window (`confined/annotating.rs:285`). Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Text Box · Fit Page · Fit Width*), marked words (*Copy · Highlight · Underline · Strike Out* as small pictures, then *Find…*), a comment (*Hold a Thing · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|
