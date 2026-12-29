@@ -124,7 +124,7 @@ how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/card_keys.rs	ff8edc
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/form.rs	c71d700bab8c95dd
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/in_order.rs	8d7f6a3890fe8bc9
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/keys.rs	2468198659d77a1e
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/native_window.rs	24d57b2e01fc4759
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/native_window.rs	22ee94343602a680
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/ribbon.rs	6bf372eb70a5e4a2
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-qt/cpp/window.cpp	c6fe41cca7ba7236
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-qt/src/host/forms.rs	3ea4ff0b06bb10cf
@@ -132,7 +132,7 @@ how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra-confined/t
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/app.rs	a63a9f794ce2842e
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/commands.rs	ec485e5b5470f509
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/context_menu.rs	44380955b34e0dee
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/message_line.rs	15bcf99cb034dce7
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/message_line.rs	9c701870f609607e
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/typing.rs	e5c567bdd80d2c2c
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/typing/aiming.rs	1a8c342e1a3d8e63
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/typing/keys.rs	03fa1e29728b03f2
@@ -372,7 +372,7 @@ how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/viewer/opening.
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-device/src/renderer.rs	ccedc1e6853a2c25
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-device/src/stale.rs	c56db4743a8090a4
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-gtk/src/host/drawing.rs	83c783d045d991fd
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/drawing.rs	fb2900fc2da7787a
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/drawing.rs	962b465eb5df77da
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/oversize.rs	cd0a4252fcdbf400
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-qt/src/host/drawing.rs	f405a74c49dee200
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra.rs	b2ab6ff53c335ca2

@@ -1282,6 +1282,13 @@ impl Viewer {
             .is_some_and(crate::facts::foreseen)
     }
 
+    /// [`Self::may_have_something_to_say`] of the document in front, for a thread that opened one and
+    /// draws its page one before a window has it.
+    #[must_use]
+    pub fn front_may_have_something_to_say(&self) -> bool {
+        self.focused().is_some_and(crate::facts::foreseen)
+    }
+
     /// What the field of that name holds in the document in front, on whichever page its widgets are:
     /// [`crate::Query::Fields`] answers for the pages shown, and [`crate::Edit::SetField`] sets a field
     /// of any.

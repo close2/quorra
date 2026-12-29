@@ -7,6 +7,8 @@
 - **Two small things.** *Hold a Thing* is *Move or Resize*. `quorra --scripts=on` says that it is no option of this program instead of looking for a file of that name.
 - **Mended while looking at it.** *Saved.* waited unseen behind the form's line, so what was done now stands before it. The buttons of GTK's toast were white on white. Harmless repairs raised a line on nearly
   every document. GTK's test of the menu key met the menu of the test's step before and now closes it.
+- **Second part: the early drawing of page one is used again.** The row had made it useless for forms and damaged files in GTK and the own-drawn window, and the page jumped by the row. The opening thread now
+  settles the row first (ADR 11214, with the counts). The question whether there will be something to say cost 230 million instructions on ISO 32000-2 and costs a thousandth of that.
 
 ## Which kind each notice got
 
@@ -30,11 +32,9 @@
 | small repairs of a page; what was copied; what a script, a sound, a print or a fetch said; saved attachments; counts of pages | *Notices* only | none |
 | signatures still being checked; the archive's missing worker | the status line; its own dialogue, as before | none |
 
-- **Left.** The C interface and Windows, and the confined windows, have no line yet. The own-drawn window keeps its card for a file that did not open, has one look and no dark one, and takes no Ctrl+S while a
-  field is typed into, as before this round. The scrolling of its *Notices* card by keys has no test. A screen reader was not listened to: tests hold what each window tells the system.
+- **Left.** The C interface and Windows, and the confined windows, have no line yet. The own-drawn window keeps its card for a file that did not open and has one look and no dark one. Ctrl+S saves there while a field is typed into. The scrolling of its *Notices* card by keys has no test. A screen reader was not listened to: tests hold what each window tells the system.
 
-**Gates.** On this worktree, on `63ee74a59` with this round's changes. `viewer-core`, `viewer-host`, `viewer-gtk`, `viewer-qt`, `viewer-ui`, `viewer-accessibility` and `viewer-ffi`: clippy with every
-target and warnings as errors, and rustdoc, exit 0; the Windows lint exit 0; formatting exit 0. Their tests under Xvfb, without those that need the graphics device: 3395 run, 3395 passed, 10 skipped.
-The documents' tests: 612 run, 611 passed, after the teaching stages this round's files made stale were read again, two walks corrected, and stamped; the one that failed found this record too
-long, and the `records` tests passed once it was cut. Not run: `launch_path` and `turn_path`, so the launch is held by the tests that nothing of the line is made before page one, and not by a
-counted number, and the tests that draw on the graphics device.
+**Gates.** On `63ee74a59` with this round's changes. `viewer-core`, `viewer-host`, `viewer-gtk`, `viewer-qt`, `viewer-ui`, `viewer-accessibility` and `viewer-ffi`: clippy with every target and warnings as
+errors, rustdoc, the Windows lint and formatting, exit 0. Their tests under Xvfb, without those that need the graphics device: 3395 run, 3395 passed, 10 skipped. The documents' tests: 612 run, 611 passed;
+the last found this record too long, and `records` passed once it was cut. The second part: clippy, rustdoc and the Windows lint again exit 0; 3300 tests of six crates run and passed,
+`viewer-accessibility` being untouched; `launch_path`'s counted rows against the base, two outside their bands on both trees (Q2949). Not run: `turn_path`, and the tests that draw on the graphics device.

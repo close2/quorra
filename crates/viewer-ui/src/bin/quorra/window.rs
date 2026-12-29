@@ -1503,7 +1503,10 @@ impl App {
         ) else {
             return;
         };
-        ahead.window_is(window);
+        ahead.window_is(viewer_host::loading::Window {
+            line: Some(self.line_to_come()),
+            ..window
+        });
     }
 
     /// The window as a drawing ahead is told about it: its size, the panel's inset and its scale.
@@ -1520,6 +1523,7 @@ impl App {
             height: size.height.max(1),
             inset: self.panel.inset(scale),
             row: self.room.row(),
+            line: None,
             scale,
         })
     }

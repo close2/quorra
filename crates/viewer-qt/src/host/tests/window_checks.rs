@@ -4,6 +4,7 @@
 //! `window.cpp`, so the window is built for real and `window_checks` reports what it found there.
 
 use super::{committed, opened, opened_with_scripts, written};
+use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::OnceLock;
 use std::sync::mpsc::{Sender, channel};
@@ -174,6 +175,31 @@ fn a_damaged_form_is_told_of_in_one_line_that_keeps_the_page_where_it_is() {
     });
     std::fs::remove_file(&path).expect("the document is removed");
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The first page of a form that is read for long is drawn while it is read, for the window less the
+/// line's row, and its first frame is finished from that drawing (ADR 11214).
+#[test]
+fn the_early_drawing_of_a_forms_first_page_is_used() {
+    let mut marks = String::new();
+    for at in 0..700_000_u32 {
+        let _ = write!(marks, "{} {} 1 1 re f ", at % 300, at % 311);
+    }
+    let contents = format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len());
+    let document = written(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 800] /Contents 4 0 R >>",
+        &contents,
+        "<< /FT /Tx /T (name) >>",
+    ]);
+    let path =
+        std::env::temp_dir().join(format!("quorra-qt-early-form-{}.pdf", std::process::id()));
+    std::fs::write(&path, document).expect("the fixture is written");
+    let host = opened(&path);
+    std::fs::remove_file(&path).expect("the fixture is removed");
+    assert!(host.message_row() > 0);
+    assert_eq!(host.state.drawing.finished_ahead(), 1);
 }
 
 /// Table 147's `/HideMenubar` hides the key table's command menus and leaves the reader's levels:

@@ -279,12 +279,17 @@ pub(super) fn sized<W: NativeWindow + ?Sized>(
         height,
         inset: 0,
         row: 0,
+        line: None,
         scale,
     };
+    let line = window.line_to_come();
     let state = window.state_mut();
     state.extent = Some(extent);
     if let Some(ahead) = state.ahead.as_ref() {
-        ahead.window_is(extent);
+        ahead.window_is(crate::loading::Window {
+            line: Some(line),
+            ..extent
+        });
     }
     if !std::mem::replace(&mut state.sized, true) {
         let first = match sizing.first {

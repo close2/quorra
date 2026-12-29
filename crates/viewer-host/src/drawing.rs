@@ -527,6 +527,8 @@ pub struct Drawing<R: DrawRequest = RenderRequest> {
     /// Page one drawn while it was read, until the request it was drawn for is dispatched —
     /// see [`Drawing::draw_ahead`].
     ahead: Option<crate::loading::Ahead>,
+    /// How many pages were finished from such a drawing.
+    finished_ahead: u32,
     /// How much of [`SETTLE`] has been spent waiting — see [`Drawing::settle`].
     ///
     /// **Time actually spent blocked, and nothing else.** A launch's budget is a bound on how long
@@ -629,6 +631,7 @@ impl<R: DrawRequest> Default for Drawing<R> {
             seen_drawn: None,
             serial: 0,
             ahead: None,
+            finished_ahead: 0,
             spent: Duration::ZERO,
         }
     }
@@ -649,6 +652,13 @@ impl<R: DrawRequest> Drawing<R> {
         self.ahead
             .as_ref()
             .is_some_and(|ahead| ahead.holds(request.list(), request.target()))
+    }
+
+    /// How many pages were finished from the drawing made while they were read. Zero after a page that
+    /// was read for long says that its early drawing was made for nothing.
+    #[must_use]
+    pub const fn finished_ahead(&self) -> u32 {
+        self.finished_ahead
     }
 
     /// Hands over page one as it was drawn while it was read (ADR 1855): the request for it at
@@ -1049,6 +1059,9 @@ impl<R: DrawRequest> Drawing<R> {
                 .as_ref()
                 .filter(|_| window.is_none())
                 .and_then(|ahead| ahead.take_for(request.list(), target));
+            if ahead.is_some() {
+                self.finished_ahead = self.finished_ahead.saturating_add(1);
+            }
             let job = Job {
                 request,
                 interrupt: interrupt.clone(),

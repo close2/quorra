@@ -668,7 +668,9 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    to start from, reads its marks first and leaves §14.9's structure until its text is asked for
    (ADR 3285); page one at launch is read the same way by `open.rs::first_read`, on a thread of
    its own while the document's state is consulted on another (ADR 1855,
-   `crates/viewer-core/src/viewer/anticipation.rs`), and so is a page a window's command brings
+   `crates/viewer-core/src/viewer/anticipation.rs`), and is drawn meanwhile for the window as it will be
+   with this document in it, beneath the row of the line above the page where there will be one
+   (`crates/viewer-host/src/loading.rs::Window`, ADR 11214), and so is a page a window's command brings
    onto the screen unread — a turn, a link followed, or a scroll, zoom or resize that uncovers it
    — which the window handles with `handle_unread` and whose read `Viewer::read_out` hands to a
    thread the window spawns (ADRs 2344, 8342, 8365), or goes on being read where the page was
@@ -781,7 +783,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365 and ADR 11248. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214 and ADR 11248. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 
