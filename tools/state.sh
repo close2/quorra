@@ -566,8 +566,8 @@ section_writer() {
     run "optimize over the corpus (RFC 0002 section 9's layers 2 and 3, and its idempotence gate)" \
         '^transform-optimize:' \
         walk small -- cargo test --profile gates -p pdf-transform --test optimize_corpus -- --ignored --nocapture
-    run "repair over the corpus (damaged files saved whole, and whole ones damaged here; ADR 11220)" \
-        '^repair' \
+    run "repair over the corpus and over files damaged here (ADR 11220)" \
+        '^repair[,:]' \
         walk small -- cargo test --profile gates -p pdf-transform --test repair_corpus -- --ignored --nocapture
     # RFC 0002 section 9's fourth layer, and the only gate here that asks somebody else: the five
     # writers' output read by poppler, mupdf and qpdf, each foreign reading compared with that

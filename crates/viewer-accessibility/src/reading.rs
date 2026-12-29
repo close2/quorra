@@ -492,6 +492,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::TypingLanguage(..)
         | Command::Separations(..)
         | Command::Guidelines(..)
+        | Command::LayoutWhereUnstated(..)
         | Command::NullFontSubstitute(..)
         | Command::PlaysHere(..)
         | Command::ShowsVideoHere(..)

@@ -357,6 +357,9 @@ pub struct Viewer {
     /// [`pdf_model::view::ViewState`] by [`Command::Guidelines`]. `false` until a host says
     /// otherwise, under which no page carries one. ADR 2440.
     guidelines: bool,
+    /// The arrangement of a document that states none, by [`Command::LayoutWhereUnstated`]:
+    /// Table 29's default until a host says otherwise. ADR 11241.
+    layout_where_unstated: pdf_model::viewer_preferences::PageLayout,
     /// Whether text under a `/Font` entry that is null is what this reader has asked to see drawn.
     ///
     /// Held here for `separations`' reason and pushed into each document's
@@ -557,6 +560,7 @@ impl Viewer {
             typing_language: None,
             separations: false,
             guidelines: false,
+            layout_where_unstated: pdf_model::viewer_preferences::PageLayout::SinglePage,
             null_font_substitute: false,
             plays_here: false,
             shows_video_here: false,
@@ -1071,6 +1075,8 @@ impl Viewer {
                 events.push(damage(viewport));
             }
             Command::RotateView(asked) => self.rotate_view(asked, events),
+            // For the documents opened after it, by `adopt`; one that is open has its arrangement.
+            Command::LayoutWhereUnstated(layout) => self.layout_where_unstated = layout,
             // Recorded here and applied in `settle`, where the magnification is: both are facts
             // about the window that have to reach every open document's view state, and a
             // document opened after this command has to get it too.

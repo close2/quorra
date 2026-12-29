@@ -99,6 +99,17 @@ pub enum SettingError {
         /// The value as it was given.
         value: String,
     },
+    /// A word for how a window looks ([`crate::kept_settings::Look`]) given a value it does not
+    /// take.
+    #[error("{word}{value}: no such setting. It takes {takes}")]
+    NotALook {
+        /// The word, with its `=`.
+        word: &'static str,
+        /// The value as it was given.
+        value: String,
+        /// What it takes.
+        takes: String,
+    },
     /// [`SEPARATIONS`] given *ask* or *warn* by a host with no command line
     /// ([`super::Settings::set`]): a preference with two settings has no question to put.
     #[error(

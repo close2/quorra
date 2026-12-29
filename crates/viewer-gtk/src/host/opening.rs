@@ -24,6 +24,9 @@ impl Host {
     /// The first one opens the document, which is what makes page one's raster the size of the
     /// window it will be shown in rather than of a guess.
     pub(super) fn resized(&mut self, width: i32, height: i32) {
+        if let Some(size) = self.window_size() {
+            self.state.takes_size(size);
+        }
         self.scale = super::window::surface_scale(&self.ui.chrome);
         let scale = self.scale;
         self.chrome.borrow_mut().scale = scale;
@@ -45,6 +48,21 @@ impl Host {
             self.look_at_the_opening();
         }
         self.scroll_on_with_the_line();
+    }
+
+    /// The window's size when it is neither maximised nor full screen, which is what GTK's own
+    /// default size is once the window is up.
+    fn window_size(&self) -> Option<(u32, u32)> {
+        let (width, height) = self.ui.window.default_size();
+        Some((width.try_into().ok()?, height.try_into().ok()?))
+    }
+
+    /// The size the window goes with is kept for the next one, where the person gave it
+    /// (ADR 11240).
+    pub(super) fn leave_the_size(&self) {
+        if let Some(size) = self.window_size() {
+            self.state.closes_at(size);
+        }
     }
 
     /// A look at the document still opening on every [`viewer_host::loading::TICK`], until

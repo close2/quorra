@@ -112,6 +112,7 @@ const fn spares_the_read(command: &Command) -> bool {
         | Command::Audience(_)
         | Command::Separations(_)
         | Command::Guidelines(_)
+        | Command::LayoutWhereUnstated(_)
         | Command::NullFontSubstitute(_)
         | Command::Delegate(_)
         | Command::Oversize(_)

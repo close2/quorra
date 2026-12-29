@@ -223,6 +223,10 @@ pub(super) mod command_kind {
     pub(in crate::protocol) const REOPENED: u8 = 74;
     // The view turned, which nothing of the document is (ADR 11248).
     pub(in crate::protocol) const ROTATE_VIEW: u8 = 75;
+    // The arrangement of a document that states none. It crosses because the confined worker holds
+    // the viewer that lays the pages out, and only the host reads the reader's settings (ADR
+    // 11241).
+    pub(in crate::protocol) const LAYOUT_WHERE_UNSTATED: u8 = 76;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -617,6 +621,11 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         Command::RotateView(asked) => {
             writer.u8(k::ROTATE_VIEW);
             encode_rotate_view(&mut writer, *asked);
+        }
+        Command::LayoutWhereUnstated(layout) => {
+            writer
+                .u8(k::LAYOUT_WHERE_UNSTATED)
+                .u8(panels::layout_code(*layout));
         }
         // §12.4.4's mode crosses for the reason every other policy does: the confined process
         // holds the document and therefore §12.4.4.2's current navigation node, and whether a
@@ -1037,6 +1046,9 @@ pub(crate) fn decode_command_holding(
         }),
         k::LAYOUT => Command::Layout(panels::layout_of(reader.u8("a page layout")?)?),
         k::ROTATE_VIEW => Command::RotateView(decode_rotate_view(&mut reader)?),
+        k::LAYOUT_WHERE_UNSTATED => Command::LayoutWhereUnstated(panels::layout_of(
+            reader.u8("the page layout where none is stated")?,
+        )?),
         k::ANSWER => Command::Answer {
             document: reader.document(what)?,
             proceed: reader.bool("an answer")?,

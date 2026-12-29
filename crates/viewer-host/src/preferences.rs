@@ -17,10 +17,10 @@
 //! The value is held in the window's state, as
 //! [`crate::native_window::WindowState::null_font_substitute`] and
 //! [`crate::native_window::WindowState::separations`] are: for the window's life, reaching every
-//! document it opens afterwards, and started from the command line's word. Nothing is written to a
-//! file and nothing is read from one at launch: `CLAUDE.md` section 2 forbids configuration
-//! scanning on the launch path, and a stored author's name would be a name some later launch writes
-//! into a file without the reader having said it that day (ADR 4191).
+//! document it opens afterwards, and started from the command line's word. None of the three is in
+//! the person's file of settings ([`crate::kept_settings`]): that file is read before page one and
+//! holds only what page one's look needs, and a stored author's name would be a name some later
+//! launch writes into a document without the reader having said it that day (ADRs 4191, 11240).
 //!
 //! # And the language the reader types in
 //!

@@ -387,6 +387,9 @@ pub(crate) fn describe_command(command: &Command) -> String {
             None => "typing language: nothing stated".to_owned(),
         },
         Command::Separations(simulate) => format!("separation simulation {simulate}"),
+        Command::LayoutWhereUnstated(layout) => {
+            format!("page layout {layout:?} where a document states none")
+        }
         Command::Guidelines(shown) => format!("page-boundary guidelines {shown}"),
         Command::NullFontSubstitute(substitute) => {
             format!("substitute for a null /Font entry {substitute}")

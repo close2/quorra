@@ -87,6 +87,16 @@ pub(crate) const CARRIED: [&str; 8] = [
     viewer_host::IGNORE_RESTRICTIONS,
 ];
 
+/// The words about the window itself and the person's file of settings, which this side reads and
+/// the worker never sees (ADR 11240).
+const OF_THE_WINDOW: [&str; 5] = [
+    viewer_host::kept_settings::WINDOW_SIZE,
+    viewer_host::kept_settings::TOOLS,
+    viewer_host::kept_settings::PAGE_LAYOUT,
+    viewer_host::kept_settings::AS_DELIVERED,
+    viewer_host::kept_settings::SETTINGS,
+];
+
 /// What this window says of a file dropped on it (ADRs 4149, 9175).
 ///
 /// ADR 4149's rule first, as every window holds a drop to it: a path that is not absolute is
@@ -118,12 +128,31 @@ pub(crate) fn not_carried(word: &str) -> &'static str {
     }
 }
 
-/// Reads the process's arguments or says why not, and leaves with status 2 where it cannot.
-pub(crate) fn arguments() -> Arguments {
-    read(std::env::args().skip(1)).unwrap_or_else(|refusal| {
+/// Reads the process's arguments or says why not, and leaves with status 2 where it cannot; with
+/// them, where what the person changes is kept.
+///
+/// The person's file of settings is read here, before the worker is started and on the side that
+/// has the filesystem.
+pub(crate) fn arguments() -> (Arguments, viewer_host::kept_settings::Keeper) {
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let start = viewer_host::kept_settings::at_launch(&typed, viewer_ui::window_size::DELIVERED);
+    let read = start
+        .list(&typed)
+        .map_err(|refused| refused.to_string())
+        .and_then(|list| match list {
+            Some(list) => {
+                for line in list.lines() {
+                    viewer_host::tell!("{line}");
+                }
+                std::process::exit(0);
+            }
+            None => read(start.words(), std::env::args().skip(1)),
+        });
+    let arguments = read.unwrap_or_else(|refusal| {
         viewer_host::say!("{refusal}");
         std::process::exit(2);
-    })
+    });
+    (arguments, start.keeper())
 }
 
 /// The usage line, which is the refusal for a command line this window cannot read.
@@ -135,17 +164,20 @@ fn usage() -> String {
     )
 }
 
-/// Reads a command line, the program's name already taken off, or answers the sentence that says
+/// Reads a command line, the program's name already taken off, onto `typed`, or answers the sentence that says
 /// why not.
 ///
 /// Apart from [`arguments`] so that a test reads a command line the way a launch does, without a
 /// process to start.
-pub(crate) fn read(words: impl Iterator<Item = String>) -> Result<Arguments, String> {
+pub(crate) fn read(
+    mut typed: viewer_host::policy::Words,
+    words: impl Iterator<Item = String>,
+) -> Result<Arguments, String> {
     let mut path = None;
     let mut topics = 0u8;
     let mut processor = false;
     let mut faces = false;
-    let mut typed = viewer_host::policy::Words::default();
+    let mut scripts_typed = false;
     let mut arguments = words;
     while let Some(argument) = arguments.next() {
         // Read as every window reads them (ADRs 1581, 2120, 2156): the reader's words on this
@@ -154,8 +186,10 @@ pub(crate) fn read(words: impl Iterator<Item = String>) -> Result<Arguments, Str
         let taken = typed
             .take(std::ffi::OsStr::new(&argument), &mut arguments)
             .map_err(|complaint| complaint.to_string())?;
+        scripts_typed |= argument == viewer_host::SCRIPTS;
         if let Some(viewer_host::policy::Taken::Setting(word)) = taken
             && !CARRIED.contains(&word)
+            && !OF_THE_WINDOW.contains(&word)
         {
             return Err(format!("{argument}: {}", not_carried(word)));
         }
@@ -177,17 +211,18 @@ pub(crate) fn read(words: impl Iterator<Item = String>) -> Result<Arguments, Str
     }
     let path = path.ok_or_else(usage)?;
     // RFC 0008 section 6.3's level is pinned here, and a person who asked for another is told so
-    // rather than given a word this window would not obey (`doc/questions/A193`, ADR 1616).
+    // rather than given a word this window would not obey (`doc/questions/A193`, ADR 1616). A level
+    // kept from another window is not one asked of this one.
     let asked = typed.reader().scripts;
-    if asked != viewer_host::Scripts::Off {
+    if scripts_typed && asked != viewer_host::Scripts::Off {
         viewer_host::say!(
             "note: {} {}: {}",
             viewer_host::SCRIPTS,
             asked.as_str(),
             viewer_host::SCRIPTS_PINNED
         );
-        typed.scripts(viewer_host::Scripts::Off);
     }
+    typed.scripts(viewer_host::Scripts::Off);
     let (settings, reader) = typed.into_parts();
     Ok(Arguments {
         path,

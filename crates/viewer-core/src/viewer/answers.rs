@@ -211,8 +211,14 @@ impl Viewer {
                 information: pdf_model::metadata::Information::read(&open.document),
                 metadata: pdf_model::xmp::Xmp::document(&open.document),
             },
+            // The arrangement the document opened at, which is the reader's where the document
+            // states none (ADR 11241).
             Query::Opening => {
-                Answer::Opening(pdf_model::viewer_preferences::Opening::read(&open.document))
+                let mut opening = pdf_model::viewer_preferences::Opening::read(&open.document);
+                if open.stated_layout.is_none() {
+                    opening.layout = self.layout_where_unstated;
+                }
+                Answer::Opening(opening)
             }
             Query::Preferences => Answer::Preferences(
                 pdf_model::viewer_preferences::ViewerPreferences::read(&open.document),

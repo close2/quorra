@@ -16,6 +16,15 @@
 use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKind};
 use crate::status::Status;
 
+/// The words a window follows by itself and no caller of this interface is told: its size, the form
+/// of its tools, and the two about the file they are kept in.
+const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 4] = [
+    viewer_host::kept_settings::WINDOW_SIZE,
+    viewer_host::kept_settings::TOOLS,
+    viewer_host::kept_settings::AS_DELIVERED,
+    viewer_host::kept_settings::SETTINGS,
+];
+
 /// What a host stated, and the sentence its last word was refused with.
 #[derive(Debug, Default)]
 pub struct Stated {
@@ -102,12 +111,22 @@ impl Stated {
     /// that takes no value, `2` where its value was `next`. With `next` `None`, a word that wants
     /// a value is refused as a command line ending at it is.
     ///
+    /// The words that only a window which keeps its own look can follow are none of the words here:
+    /// a caller told that one was taken would believe in a size or a form of the tools it never gets
+    /// (ADR 11240).
+    ///
     /// # Errors
     ///
     /// [`Status::WrongKind`] where it is one of the words and is refused — a value missing, a
     /// directory that is not one, a level its word does not take; the sentence is
     /// [`Self::refusal`], and nothing changes.
     pub fn take(&mut self, word: &str, next: Option<&str>) -> Result<usize, Status> {
+        if OF_A_WINDOW_THAT_KEEPS_ITS_LOOK
+            .iter()
+            .any(|own| word.starts_with(own))
+        {
+            return Ok(0);
+        }
         let mut rest = next.into_iter();
         match self.words.take(std::ffi::OsStr::new(word), &mut rest) {
             Ok(taken) => {
@@ -220,6 +239,27 @@ mod tests {
             assert_eq!(by_word.take(word, None), Ok(1), "{word}");
         }
         assert_eq!(by_number.settings(), by_word.settings());
+    }
+
+    /// A word that would change nothing for a caller is not taken, and is not called wrong either;
+    /// the arrangement of pages is a command, and does reach one.
+    #[test]
+    fn a_word_only_a_window_can_follow_is_none_of_the_words() {
+        let mut stated = Stated::default();
+        for word in [
+            "--window-size=800x600",
+            "--window-size=wide",
+            "--tools=row",
+            "--as-delivered",
+            "--settings",
+        ] {
+            assert_eq!(stated.take(word, None), Ok(0), "{word}");
+        }
+        assert_eq!(stated.words(), Stated::default().words());
+        assert_eq!(
+            stated.take("--page-layout=two-pages-continuous", None),
+            Ok(1)
+        );
     }
 
     /// The document memo's budget arrives by number where the word puts it, in mebibytes, and a

@@ -38,10 +38,9 @@ use pdf_transform::{Budget, Listed, MemorySinks, Plan, Policy, Secret, Source, a
 )]
 mod corpus_passwords;
 
-/// Fails the gate if this build cannot reach the sandboxed image decoder (trap 10).
-///
-/// The damaged file and its copy are drawn by the same build, so without the worker they would agree on
-/// pages whose images are missing.
+/// Fails the gate if this build cannot reach the sandboxed image decoder (trap 10): both sides of
+/// this walk's comparison are drawn by the same build, so without it they would agree on pages with
+/// the images missing.
 fn require_the_sandbox() {
     if let Err(error) = pdf_model::image::sandboxed_decoder() {
         panic!(

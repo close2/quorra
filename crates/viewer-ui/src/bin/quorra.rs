@@ -344,7 +344,13 @@ fn main() {
         proxy_pages,
         supersample,
         coverage,
+        mut keeper,
     } = arguments(launch.began);
+    // On the terminal, where this window says what it has to say.
+    for owed in keeper.owed() {
+        viewer_host::tell!("note: {owed}");
+    }
+    let look = reader.look;
     let viewer_host::Settings {
         restrictions,
         links,
@@ -473,6 +479,8 @@ fn main() {
         ahead,
         instancing,
         launch,
+        look,
+        keeper,
     });
 
     // Its own step, so that the event loop's below is `EventLoop::new` and nothing of this

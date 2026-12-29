@@ -1940,8 +1940,13 @@ void PageArea::mouseReleaseEvent(QMouseEvent* event)
 MainWindow::MainWindow(rust::Box<Host> host)
     : host_(std::move(host)), tabs_(new QTabWidget), page_(new PageArea), status_(plainLabel({}, nullptr))
 {
-    const rust::Vec<std::int32_t> size = host_->window_size();
-    resize(size.size() >= 2 ? size[0] : 1000, size.size() >= 2 ? size[1] : 1100);
+    const QtFirstSize size = host_->window_size();
+    QSize inside(size.width, size.height);
+    // The size a person left may be a larger screen's (ADR 11240).
+    if (size.kept && screen() != nullptr) {
+        inside = inside.boundedTo(screen()->availableSize());
+    }
+    resize(inside);
     setWindowTitle(text(host_->title()));
     // A dropped file opens beside the document in front, as a chosen one does (ADR 4149).
     setAcceptDrops(true);
@@ -2329,6 +2334,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // The host has said already that the window goes, or a nested event loop holds the host: a
     // dialogue of this window's is up, which is answered first.
     if (host_->closing_the_window()) {
+        // Held where a nested event loop holds the host: that size is not kept, which costs less
+        // than a second borrow of the host would.
+        if (!busy_) {
+            Busy guard(busy_);
+            leaveTheSize();
+        }
         QMainWindow::closeEvent(event);
         return;
     }
@@ -2338,12 +2349,21 @@ void MainWindow::closeEvent(QCloseEvent* event)
     }
     Busy guard(busy_);
     if (host_->may_close_the_window()) {
+        leaveTheSize();
         QMainWindow::closeEvent(event);
         return;
     }
     // Work in no file, in some tab: the question is on the update (ADR 10054).
     event->ignore();
     applyUpdates();
+}
+
+// The size the window goes with, for the next one; a maximised or full-screen window's is the one it
+// had before (ADR 11240).
+void MainWindow::leaveTheSize()
+{
+    const QRect inner = isMaximized() || isFullScreen() ? normalGeometry() : geometry();
+    host_->window_closes_at(inner.width(), inner.height());
 }
 
 void MainWindow::aimTheKeyboard()
@@ -2524,6 +2544,9 @@ void MainWindow::reportPlacement()
         return at;
     };
     host_->window_placed(place(outer), place(inner));
+    if (!isMaximized() && !isFullScreen()) {
+        host_->window_takes(inner.width(), inner.height());
+    }
     // The display's own refresh, which is how long a zoom command's old picture is held (ADR 2510).
     const QScreen* display = screen();
     host_->display_refreshed(display != nullptr ? static_cast<std::int32_t>(std::lround(display->refreshRate() * 1000.0)) : 0);

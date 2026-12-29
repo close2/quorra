@@ -115,10 +115,29 @@ impl Words {
             self.settings.scripts = self.reader.scripts;
             return Ok(Some(Taken::Reader));
         }
-        Ok(self
-            .settings
-            .take(&word.to_string_lossy())?
-            .map(Taken::Setting))
+        let spelt = word.to_string_lossy();
+        if let Some((constant, value)) = crate::kept_settings::look(&spelt) {
+            // How the window looks before its document is known (ADR 11240).
+            self.stands(value?);
+            return Ok(Some(Taken::Setting(constant)));
+        }
+        // Obeyed before any word is read ([`crate::kept_settings::at_launch`] and its `list`), so
+        // here each is known and sets nothing.
+        for known in [
+            crate::kept_settings::AS_DELIVERED,
+            crate::kept_settings::SETTINGS,
+        ] {
+            if word == known {
+                return Ok(Some(Taken::Setting(known)));
+            }
+        }
+        Ok(self.settings.take(&spelt)?.map(Taken::Setting))
+    }
+
+    /// What the person's file of settings says, before the words are read that are nearer than it.
+    pub(crate) fn stands(&mut self, value: crate::kept_settings::Value) {
+        value.put(&mut self.settings, &mut self.reader.look);
+        self.reader.scripts = self.settings.scripts;
     }
 
     /// One of the reader's words with its value, as [`Self::take`] reads it after the word.

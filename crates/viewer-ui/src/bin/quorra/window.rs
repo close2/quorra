@@ -29,6 +29,11 @@ use viewer_host::Clock;
 use viewer_host::card_keys::{Card, Goes};
 
 impl App {
+    /// The window's inside in points, where that is a size of its own.
+    fn window_size(&self) -> Option<(u32, u32)> {
+        viewer_ui::window_size::of(&self.state.as_ref()?.window)
+    }
+
     /// One pointer event of `e`'s mode at `at`, through `viewer_host::Annotating`: the edit it
     /// ends with sent, and the outline redrawn (ADR 8389).
     pub(crate) fn arrange(&mut self, at: (f32, f32), action: PointerAction) {
@@ -339,11 +344,10 @@ impl ApplicationHandler for App {
         // What a clip's window of its own can be on this display, for the core (ADR 3587).
         self.media_screens = crate::media_window::screens(event_loop);
 
-        // A4 and US Letter whole at the opening `FitPage`, inside a 1080-line display's work area
-        // with the title bar; the counted first frame is taken at it (ADR 3105).
+        // The counted first frame is taken at the size delivered (ADR 3105).
         let attributes = Window::default_attributes()
             .with_title(self.title.clone())
-            .with_inner_size(winit::dpi::LogicalSize::new(800.0, 1000.0));
+            .with_inner_size(viewer_ui::window_size::first(self.look, event_loop));
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -478,6 +482,13 @@ impl ApplicationHandler for App {
                 }
                 // Another size moves the page anyway.
                 self.give_the_line_its_row();
+                // Until a frame is up, and while Table 147's `/FitWindow` is answered, no person
+                // had a part in the size (ADR 11240).
+                if (self.presented.is_none() || self.presenting.owes_placing())
+                    && let Some(size) = self.window_size()
+                {
+                    self.keeper.sized(size);
+                }
                 self.tell_the_opening();
                 self.dispatch(Command::Resize {
                     width: size.width.saturating_sub(self.panel.inset(scale)).max(1),
@@ -517,6 +528,12 @@ impl ApplicationHandler for App {
         // Closing the last document is closing the window, and this is where that happens: the
         // key table hands out a `WindowAct` and has no event loop to reach (ADR 1264).
         if self.leaving {
+            if let Some(said) = self
+                .window_size()
+                .and_then(|size| self.keeper.closes_at(size))
+            {
+                viewer_host::tell!("note: {said}");
+            }
             event_loop.exit();
         }
     }

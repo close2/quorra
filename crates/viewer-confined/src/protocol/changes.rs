@@ -140,7 +140,7 @@ pub(super) fn write(writer: &mut Writer, now: &Raster, patches: &[Patch]) {
     }
 }
 
-/// Reads the boxes of [`write`] into `pixels`, rows of a raster `width` by `height`.
+/// Reads the boxes of [`write()`] into `pixels`, rows of a raster `width` by `height`.
 ///
 /// The worker is the untrusted side: a box outside the raster, one of no pixels, or one whose bytes are
 /// not its extent's is refused, and there are no more boxes than bands.

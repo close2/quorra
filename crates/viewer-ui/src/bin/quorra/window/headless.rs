@@ -49,6 +49,8 @@ mod a_box_and_a_question;
 mod closing;
 #[path = "headless/context_menu.rs"]
 mod context_menu;
+#[path = "headless/kept_settings.rs"]
+mod kept_settings;
 #[path = "headless/keys_everybody_knows.rs"]
 mod keys_everybody_knows;
 #[path = "headless/message_line.rs"]
@@ -173,6 +175,8 @@ fn launched(
         ahead: None,
         instancing: None,
         launch,
+        look: viewer_host::kept_settings::Look::default(),
+        keeper: viewer_host::kept_settings::Keeper::default(),
     })
 }
 

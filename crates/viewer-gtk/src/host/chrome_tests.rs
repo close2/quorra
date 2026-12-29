@@ -1036,3 +1036,50 @@ fn the_close_button_asks_about_unsaved_work() {
     host.borrow_mut().answer_the_question(about, true);
     assert!(!window.is_visible(), "a yes closes without saving");
 }
+
+/// The window comes up as the person left the last one, and what they change is the next one's:
+/// the size, the form of the tools, the arrangement of a document that states none (ADR 11240).
+#[gtk4::test]
+fn the_window_is_as_the_person_left_it() {
+    use viewer_host::kept_settings::AtLaunch;
+    use viewer_host::native_window::NativeWindow as _;
+    use viewer_host::tools::Form;
+    let file = std::env::temp_dir().join(format!("quorra-gtk-kept-{}.txt", std::process::id()));
+    std::fs::write(&file, "window-size = 640x480\ntools = ribbon\n").expect("the settings");
+    let start = AtLaunch::of(file.clone(), crate::DELIVERED);
+    let (settings, reader) = start.words().into_parts();
+    let document = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf");
+    let opening = Opening::start(
+        &document,
+        None,
+        WidgetAppearances::Delegated,
+        settings,
+        reader,
+    )
+    .expect("the committed document is on disk");
+    let app = super::test_application::registered();
+    let host = Host::open(&app, opening, Trace::off(Instant::now()));
+    host.borrow_mut().state_mut().keeper = start.keeper();
+    let window = host.borrow().ui.window.clone();
+    assert_eq!(window.default_size(), (640, 480));
+    assert_eq!(host.borrow().state.tools.form, Form::Large);
+    host.borrow_mut().resized(400, 400);
+    turn_until(&host, "took the opened document", |host| {
+        host.state.anticipated.is_none() && host.state.awaiting.is_none()
+    });
+    host.borrow_mut().state.presented = true;
+
+    let row = viewer_host::menu::ENTRIES
+        .iter()
+        .position(|entry| entry.does == viewer_host::menu::Does::Tools(Form::Small))
+        .expect("the entry");
+    host.borrow_mut().choose_command(row);
+    window.set_default_size(700, 500);
+    window.close();
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("the settings"),
+        "window-size = 700x500\n",
+        "the row of small tools is what this program is delivered with"
+    );
+    drop(std::fs::remove_file(file));
+}

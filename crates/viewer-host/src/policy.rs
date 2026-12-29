@@ -1833,7 +1833,7 @@ fn start_program(
 /// A string from outside this program — a document's URI, a path, a name — as a note of this program says
 /// it: between quotation marks, on one line, and cut in its middle where it is long
 /// ([`pdf_model::quoting`]; ADRs 4392, 10704).
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     pdf_model::quoting::quoted_within(text, pdf_model::quoting::ADDRESS)
 }
 

@@ -485,6 +485,14 @@ attaching a file is in reach there, and the menu of a right click leads to it in
 menu at what the keyboard is on, and in the two toolkits' windows a long press of a finger or a pen does. The marking stays, a refused command is left out, and the document adds nothing. What is
 offered and what a line does is `viewer_host::context_menu`'s, off the one table (ADR 11212). The Windows window has all of it over the C interface but the tab's, since it has no strip of tabs (ADR 11232).
 
+### What a person chose, kept for the next window
+
+`viewer_host::kept_settings` is one text file: the window's size, the form of the tools, the arrangement
+of a document that states none, and each level the person changed. All the windows over `viewer-host`
+that a person starts from a command line read it once under their words, write one line as it is
+changed and the size as they close; `--as-delivered` does neither and `--settings` prints the list. The
+window over the C interface is handed no file. ADRs 11240, 11241.
+
 ### A document's restrictions, in every window's menu
 
 **What a document asserts over its reader is the reader's to set, in a menu every window has.**

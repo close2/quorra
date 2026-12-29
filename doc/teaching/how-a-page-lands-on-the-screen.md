@@ -653,8 +653,8 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
 `Command`, and the viewer answers with `Event`s.
 
 1. A person scrolls, zooms or turns the view; the host sends `Command::…` to
-   `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). Layout (Table 29's `/PageLayout`) decides
-   which pages are on screen (`crates/viewer-core/src/layout.rs`), and
+   `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). Layout (Table 29's `/PageLayout`, or the
+   reader's own where the document states none, ADR 11241) decides which pages are on screen (`crates/viewer-core/src/layout.rs`), and
    `crates/viewer-core/src/viewer/layout.rs` (`interpret_arranged`, `schedule`) reads those pages
    and asks for their renders. A page is built in one place, `crates/viewer-core/src/open/pages.rs`,
    where the quarters a person has turned the view by are added to its `/Rotate` (ADR 11248).
@@ -783,7 +783,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214 and ADR 11248. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241 and ADR 11248. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

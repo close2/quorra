@@ -7,6 +7,7 @@ mod closing;
 mod deep_names;
 mod ef_host_route;
 mod file_select_reads;
+mod kept_settings;
 mod language_question;
 mod launch_refusals;
 mod made_again;

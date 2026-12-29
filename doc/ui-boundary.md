@@ -49,6 +49,8 @@ What follows is why each later addition passed the test.
 - **`Command::RotateView(RotateView)`** — a quarter turn of what is shown, which only the viewer can
   carry through every place on the page a host asks about; `Viewing` carries the turn, so a host that
   echoes one brings it back (ADR 11248).
+- **`Command::LayoutWhereUnstated(PageLayout)`** — the reader's own arrangement for a document whose
+  catalog states none, sent once before the first open and answered through `Query::Opening` (ADR 11241).
 - **`Query::View` and `Command::View(Viewing)`** — every command that makes a view is relative and
   the viewer clamps it, so no host can say where the reader is. **A host does not compose a
   `Viewing`; it echoes one** (ADR 0737).

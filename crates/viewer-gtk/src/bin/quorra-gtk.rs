@@ -17,6 +17,7 @@ use pdf_model::view::WidgetAppearances;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use viewer_gtk::{Host, Opening};
+use viewer_host::kept_settings::at_launch;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::{IGNORE_RESTRICTIONS, Topic, Trace, parse_topics};
 
@@ -53,12 +54,15 @@ struct Arguments {
     confined: bool,
 }
 
-/// Reads the command line, or says what is wrong with it.
-fn arguments(words: impl Iterator<Item = String>) -> Result<Arguments, String> {
+/// Reads the command line onto what the person's file of settings says, or says what is wrong
+/// with it.
+fn arguments(
+    mut said: viewer_host::policy::Words,
+    words: impl Iterator<Item = String>,
+) -> Result<Arguments, String> {
     let mut documents: Vec<viewer_host::Named> = Vec::new();
     let mut topics = 0;
     let mut widget_appearances = WidgetAppearances::Delegated;
-    let mut said = viewer_host::policy::Words::default();
     let mut proxy_pages = viewer_host::stand_in::RETAINED_PAGES;
     let mut processor = false;
     let mut confined = false;
@@ -126,7 +130,28 @@ fn arguments(words: impl Iterator<Item = String>) -> Result<Arguments, String> {
 
 fn main() -> glib::ExitCode {
     let began = Instant::now();
-    let arguments = match arguments(std::env::args().skip(1)) {
+    // What the person changed, read once and before the words that are nearer than it (ADR 11240).
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let delivered = if typed.iter().any(|word| word == "--confined") {
+        viewer_gtk::CONFINED_AS_DELIVERED
+    } else {
+        viewer_gtk::DELIVERED
+    };
+    let start = at_launch(&typed, delivered);
+    match start.list(&typed) {
+        Ok(None) => {}
+        Ok(Some(list)) => {
+            for line in list.lines() {
+                viewer_host::tell!("{line}");
+            }
+            return glib::ExitCode::SUCCESS;
+        }
+        Err(refused) => {
+            viewer_host::say!("{refused}");
+            return glib::ExitCode::FAILURE;
+        }
+    }
+    let arguments = match arguments(start.words(), std::env::args().skip(1)) {
         Ok(arguments) => arguments,
         Err(complaint) => {
             viewer_host::say!("{complaint}");
@@ -140,7 +165,7 @@ fn main() -> glib::ExitCode {
     };
     trace.say(Topic::Launch, format_args!("arguments read"));
     if arguments.confined {
-        return confined(&arguments, trace);
+        return confined(&arguments, start.keeper(), trace);
     }
     let settings = arguments.settings;
     // **The document opens, and page one is interpreted, before GTK is asked for anything**
@@ -177,6 +202,7 @@ fn main() -> glib::ExitCode {
             return;
         };
         let host = Host::open(app, opening, trace);
+        host.borrow_mut().state_mut().keeper = start.keeper();
         host.borrow_mut().retain_pages(arguments.proxy_pages);
         if let Some(lane) = lane.take() {
             host.borrow_mut().draw_on_the_device(lane);
@@ -193,7 +219,11 @@ fn main() -> glib::ExitCode {
 /// no opening to start before GTK, and the worker's start overlaps GTK's own on the courier's
 /// thread instead (ADR 5005). Every document named after the first opens behind it in a worker
 /// and a tab of its own (ADR 5166).
-fn confined(arguments: &Arguments, trace: Trace) -> glib::ExitCode {
+fn confined(
+    arguments: &Arguments,
+    keeper: viewer_host::kept_settings::Keeper,
+    trace: Trace,
+) -> glib::ExitCode {
     let path = arguments.document.path.clone();
     let also = arguments.also.clone();
     let confining = viewer_gtk::Confining {
@@ -219,6 +249,7 @@ fn confined(arguments: &Arguments, trace: Trace) -> glib::ExitCode {
         trace.say(Topic::Launch, format_args!("GTK ready"));
         let window =
             viewer_gtk::ConfinedWindow::open(app, &path, confining.clone(), device.take(), trace);
+        window.borrow_mut().keeps_in(keeper.clone());
         window.borrow().open_behind(also.clone());
         held.borrow_mut().push(window);
     });
@@ -227,7 +258,10 @@ fn confined(arguments: &Arguments, trace: Trace) -> glib::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::arguments;
+    /// The command line on its own, over no file of settings.
+    fn arguments(words: impl Iterator<Item = String>) -> Result<super::Arguments, String> {
+        super::arguments(viewer_host::policy::Words::default(), words)
+    }
 
     #[test]
     fn a_fragment_is_split_off_the_path_undecoded() {

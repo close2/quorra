@@ -397,6 +397,10 @@ impl App {
                 }),
             );
             if (wanted.0 - inner.0).abs() > 1.0 || (wanted.1 - inner.1).abs() > 1.0 {
+                // The size a document asks for is not one the person gave the window (ADR 11240).
+                let asked = winit::dpi::PhysicalSize::new(wanted.0, wanted.1)
+                    .to_logical::<u32>(state.window.scale_factor());
+                self.keeper.sized((asked.width, asked.height));
                 let _unchanged_now = state
                     .window
                     .request_inner_size(winit::dpi::PhysicalSize::new(wanted.0, wanted.1));

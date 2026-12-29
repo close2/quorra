@@ -91,6 +91,8 @@ pub struct Launch {
     refused: Option<std::sync::mpsc::Receiver<String>>,
     /// Who plays the window's sounds, as the core was told (ADRs 3350, 3417).
     hearing: crate::sound::Hearing,
+    /// How the reader had the window look, for its first size and its tools (ADR 11240).
+    look: crate::kept_settings::Look,
 }
 
 impl Launch {
@@ -136,6 +138,7 @@ impl Launch {
         let proxy = reader.proxy.clone();
         let trusting = reader.trusting();
         let preferences = crate::Preferences::stated(&reader);
+        let look = reader.look;
         let (refusals, refused) = match refusals {
             Refusals::Held => {
                 let (sending, held) = std::sync::mpsc::channel();
@@ -196,7 +199,14 @@ impl Launch {
             preferences,
             refused,
             hearing,
+            look,
         }
+    }
+
+    /// How the reader had the window look, for a toolkit that builds it before it holds the state.
+    #[must_use]
+    pub const fn look(&self) -> crate::kept_settings::Look {
+        self.look
     }
 
     /// The open file, for a launch trace's count of its bytes.
@@ -222,6 +232,7 @@ impl Launch {
         .trusting(self.trusting)
         .preferring(self.preferences)
         .heard_by(self.hearing)
+        .with_look(self.look)
         .refusing(self.refused)
         .opening(self.anticipated)
     }

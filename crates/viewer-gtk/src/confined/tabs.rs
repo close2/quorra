@@ -63,6 +63,9 @@ pub(crate) struct Strip {
     pub(super) archive: RefCell<Option<viewer_core::Archiving>>,
     /// The questions the window's documents raised, one on the screen at a time.
     pub(super) questions: super::asking::Questions,
+    /// Where the size the person gives the window is kept: on this side, which has the filesystem
+    /// (ADR 11240).
+    pub(super) keeper: RefCell<viewer_host::kept_settings::Keeper>,
 }
 
 /// Not derived: each document holds its strip, so a derived form would print the strip inside
@@ -85,7 +88,13 @@ impl Strip {
         notebook.set_show_border(false);
         notebook.set_scrollable(true);
         let window = gtk4::ApplicationWindow::new(app);
-        window.set_default_size(800, 1000);
+        // not a repair: a size the person never gave is the one delivered.
+        let (width, height) = confining
+            .reader
+            .look
+            .window_size
+            .unwrap_or(super::DELIVERED.window_size);
+        window.set_default_size(width.cast_signed(), height.cast_signed());
         window.set_child(Some(&notebook));
         crate::host::pressed_at::watch(&window);
         let strip = Rc::new(Self {
@@ -97,6 +106,7 @@ impl Strip {
             typing: RefCell::new(confining.reader.typing_language.clone()),
             archive: RefCell::new(confining.reader.archive.clone()),
             questions: super::asking::Questions::default(),
+            keeper: RefCell::default(),
             confining,
             trace,
             closed: Cell::new(false),
@@ -134,6 +144,7 @@ impl Strip {
         let me = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
             if let Some(strip) = me.upgrade() {
+                strip.leaves_the_size();
                 strip.closed.set(true);
                 // Each courier's end let go: every worker is killed and reaped as its thread ends,
                 // and the documents with them, which held the strip.
@@ -154,6 +165,30 @@ impl Strip {
             }
             glib::Propagation::Proceed
         });
+    }
+
+    /// The window's size when it is neither maximised nor full screen, as GTK keeps it.
+    fn window_size(&self) -> Option<(u32, u32)> {
+        let (width, height) = self.window.default_size();
+        Some((width.try_into().ok()?, height.try_into().ok()?))
+    }
+
+    /// The window has the size it came up with, which no person gave it.
+    pub(super) fn takes_the_size(&self) {
+        if let Some(size) = self.window_size() {
+            self.keeper.borrow_mut().sized(size);
+        }
+    }
+
+    /// The size the window goes with is kept for the next one, where the person gave it
+    /// (ADR 11240).
+    fn leaves_the_size(&self) {
+        let said = self
+            .window_size()
+            .and_then(|size| self.keeper.borrow().closes_at(size));
+        if let Some(said) = said {
+            viewer_host::say!("note: {said}");
+        }
     }
 
     /// A key on the toplevel: the strip's three rows of the shared table, and every other key the

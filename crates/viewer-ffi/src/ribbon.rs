@@ -2,7 +2,7 @@
 //! letters, and the few steps it takes by itself (ADR 11204).
 //!
 //! `viewer_host::ribbon` decides all of it, as it does for the Qt and the GTK window (ADR 11188). A
-//! tab is known by its place among [`tabs`] and a group by its place in its tab; a command by its
+//! tab is known by its place among [`ribbon::tabs`] and a group by its place in its tab; a command by its
 //! row in the menus, as in [`crate::tools`].
 //!
 //! **A window without a document has a ribbon too**, and no [`Window`](crate::Window) to keep its state: its caller
