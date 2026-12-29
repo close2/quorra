@@ -947,7 +947,9 @@ window answers while its worker draws**: each command goes to the worker on a th
 waited for no longer than `WARN`; past it the title says what the worker is doing, Escape, `q` and
 the close act at once, and every other key is held and done in order once the worker is free (ADR
 1827); a page that is what the worker last sent is named and does not cross again, which the host checks
-against what it holds (ADR 10210); and in `quorra-gtk --confined` a page's last picture stands, scaled,
+against what it holds (ADR 10210); a turn back onto a page of marks names it too (ADR 11198), an edit on a
+page of pixels sends the rows that differ (ADR 11199), and in `quorra-confined` what is asked after a
+command goes behind it, so that one act is one wait (ADR 11197); and in `quorra-gtk --confined` a page's last picture stands, scaled,
 while its next draw is out — `quorra-confined` keeps its last frame until the next is whole, and Qt has
 no confined window (ADR 10211). **The page a person comes to next is read ahead of
 them**, at rest and beside a scroll, in the direction it goes; a page reached first goes on being read,

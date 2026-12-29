@@ -145,10 +145,17 @@ pub(crate) struct Shown {
 }
 
 /// Sends `command` and asks for the frame and view it leaves: the errand of every command.
+///
+/// Everything goes down at once, so that the window waits one time for one command (ADR 11197).
 pub(crate) fn commanded(confined: &mut Confined, command: &Command, sent: Instant) -> Commanded {
+    let may_leave = viewer_host::kept_edits::may_leave_a_field(command);
+    let behind = [Query::Frame, Query::View, Query::Focus];
+    let behind = if may_leave { &behind[..] } else { &behind[..2] };
+    // A question that could not go down with the command is asked below and refused there.
+    let _ = confined.ask_behind(behind);
     let answered = confined.handle(command);
     // A worker that does not answer this is found by the frame's question behind it.
-    let focus = if answered.is_ok() && viewer_host::kept_edits::may_leave_a_field(command) {
+    let focus = if answered.is_ok() && may_leave {
         match confined.query(Query::Focus) {
             Ok(Reply::Focus { object, .. }) => Some(object),
             _ => None,
@@ -167,6 +174,7 @@ pub(crate) fn commanded(confined: &mut Confined, command: &Command, sent: Instan
 /// Sends `commands` in one exchange, with one frame and view behind them: the edits made again in a
 /// new worker (ADR 9821).
 fn commanded_all(confined: &mut Confined, commands: &[Command], sent: Instant) -> Commanded {
+    let _ = confined.ask_behind(&[Query::Frame, Query::View]);
     let answered = confined.handle_all(commands);
     let shown = answered.is_ok().then(|| shown(confined, sent));
     Commanded {
@@ -415,9 +423,10 @@ impl Host {
             && (self.typing.is_some() || !self.modifiers.shift_key())
     }
 
-    /// Whether the worker holds a change no save has written, or is out with one.
+    /// Whether the worker holds a change no save has written, or is out with one, by its own word or
+    /// by this window's count of what the person did.
     pub(crate) fn holds_unsaved_work(&self) -> bool {
-        self.edits.unsaved() || self.changing || self.kept.a_change_is_out()
+        self.edits.unsaved() || self.changing || self.kept.a_change_is_unwritten()
     }
 
     /// Whether a letter pressed now may be meant for a field: which one has the keyboard is still to be

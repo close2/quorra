@@ -42,6 +42,7 @@
 //! | `script_calls` | a call on the window's script runner, and its answer |
 
 mod answer;
+pub(crate) mod changes;
 mod command;
 pub(crate) mod display_list;
 mod edit;
@@ -91,7 +92,7 @@ pub(crate) use wire::{Reader, Writer};
 /// question — and a host would discover that at the worst moment there is, in the middle of putting
 /// a reader back after a death, as a refusal of something the reader never asked for. The greeting
 /// is the cheap place to find it out instead.
-pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF45";
+pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF46";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).
@@ -329,6 +330,9 @@ const PAYLOAD_PIXELS_AGAIN: u8 = 3;
 /// Frame payload: the marks the last frame answer the host took carried of this page, at the target
 /// that follows, which a zoom changes and the marks do not (ADR 10210).
 const PAYLOAD_LIST_AGAIN: u8 = 4;
+/// Frame payload: the boxes in which the pixels, whole or a window, are others than the ones the last
+/// frame answer the host took carried of this page (ADR 11199).
+const PAYLOAD_PIXELS_CHANGED: u8 = 5;
 
 /// A restriction level byte that is not a level: this document departs from the window in nothing
 /// here.

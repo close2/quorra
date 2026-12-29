@@ -23,6 +23,7 @@
 //! is one way round: pixels drawn again to the same bytes are a new serial and one copy too many.
 
 use std::ops::Deref;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pdf_render::Raster;
@@ -53,10 +54,12 @@ impl PixelSerial {
 /// A raster a window shows, with the serial of its pixels.
 ///
 /// Read as the [`Raster`] it is. A clone has the same pixels and so the same serial, until one of
-/// the two is written.
+/// the two is written. **A clone costs no second raster**: the bytes are shared until one of the two is
+/// written, and copied then, so that a confined worker can keep what it sent of a page to compare the
+/// next picture with (ADR 11199).
 #[derive(Debug, Clone)]
 pub struct PagePixels {
-    raster: Raster,
+    raster: Arc<Raster>,
     serial: PixelSerial,
 }
 
@@ -65,7 +68,7 @@ impl PagePixels {
     #[must_use]
     pub fn new(raster: Raster) -> Self {
         Self {
-            raster,
+            raster: Arc::new(raster),
             serial: PixelSerial::next(),
         }
     }
@@ -82,7 +85,7 @@ impl PagePixels {
     /// The serial moves whether or not a byte is written, which is the side to err on.
     pub fn rows_mut(&mut self) -> &mut [u8] {
         self.serial = PixelSerial::next();
-        &mut self.raster.data
+        &mut Arc::make_mut(&mut self.raster).data
     }
 }
 

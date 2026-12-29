@@ -139,7 +139,39 @@ fn check(reply: &Reply) {
     }
 }
 
+/// A frame answer that carries page 0 as white pixels, 24 by 40: what a second answer's changed pixels
+/// are written over and its names name.
+fn a_page_of_pixels() -> Vec<u8> {
+    let (width, height) = (24_u32, 40_u32);
+    let samples = vec![255; width as usize * height as usize * 4];
+    // `answer_kind::FRAME`, one page, page 0, as `PAYLOAD_RASTER`. The first run fails where the format
+    // has moved from under this.
+    let mut bytes = vec![14];
+    bytes.extend(1_u64.to_be_bytes());
+    bytes.extend(1_u64.to_be_bytes());
+    bytes.extend(0_u64.to_be_bytes());
+    bytes.push(0);
+    bytes.extend(width.to_be_bytes());
+    bytes.extend(height.to_be_bytes());
+    bytes.push(0);
+    bytes.extend((samples.len() as u64).to_be_bytes());
+    bytes.extend(samples);
+    bytes.extend([0; 9]);
+    bytes
+}
+
 fuzz_target!(|data: &[u8]| {
+    // Over the page before it as well as by itself: what a frame leaves out is read there alone.
+    static BEFORE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let before = BEFORE.get_or_init(|| {
+        let before = a_page_of_pixels();
+        assert!(matches!(wire::answer(&before), Ok(Reply::Frame(pages)) if pages.len() == 1));
+        before
+    });
+    if let Ok(reply) = wire::answer_behind(before, data) {
+        check(&reply);
+    }
+
     // Every decoder over the same bytes: a message is a payload without its frame header, and
     // which of the four a payload is for is the header's business rather than the payload's.
     let answer = wire::answer(data);

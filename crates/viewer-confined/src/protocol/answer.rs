@@ -14,14 +14,16 @@ use super::measurement::{decode_located, decode_traced, encode_located, encode_t
 use super::payload::{
     HeldLists, decode_list_again, decode_list_payload, decode_raster_payload, decode_window_payload,
 };
+use super::query::FrameHeld;
 use super::view_fields::{
     cut_code, cut_of, decode_viewing, encode_viewing, tagging_code, tagging_of,
 };
 use super::wire::{Counts, Element, Reader, Writer, read_quads};
 use super::{
-    PAYLOAD_LIST, PAYLOAD_LIST_AGAIN, PAYLOAD_PIXELS_AGAIN, PAYLOAD_RASTER, PAYLOAD_WINDOW,
+    PAYLOAD_LIST, PAYLOAD_LIST_AGAIN, PAYLOAD_PIXELS_AGAIN, PAYLOAD_PIXELS_CHANGED, PAYLOAD_RASTER,
+    PAYLOAD_WINDOW,
 };
-use super::{display_list, panels};
+use super::{changes, display_list, panels};
 
 /// Answer discriminants. One per variant of [`viewer_core::Answer`] that crosses.
 pub(super) mod answer_kind {
@@ -98,7 +100,7 @@ pub(super) mod answer_kind {
 /// stop.
 #[cfg(test)]
 pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8>, Uncarried> {
-    encode_answer_after(answer, marks, &mut Sent::default(), 0)
+    encode_answer_after(answer, marks, &mut Sent::default(), FrameHeld::default())
 }
 
 /// Encodes one answer.
@@ -108,9 +110,9 @@ pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8
 /// list is — see [`Marks`]. An empty one is a viewer whose every page crosses as pixels, which is
 /// what the boundary carried before ADR 0607.
 ///
-/// `sent` is what the last frame answer carried, and `held` the last one the host says it took whole
-/// ([`OwnedQuery::frame_held`](super::OwnedQuery::frame_held)): a page that is still what that answer
-/// carried is named and not sent (ADR 10210).
+/// `sent` is what the last frame answer carried, and `held` what the host says it holds
+/// ([`OwnedQuery::frame_held`](super::OwnedQuery::frame_held)): a page that is still what is held is
+/// named and not sent (ADR 10210).
 ///
 /// # Errors
 ///
@@ -125,7 +127,7 @@ pub(crate) fn encode_answer_after(
     answer: &Answer<'_>,
     marks: &Marks,
     sent: &mut Sent,
-    held: u64,
+    held: FrameHeld,
 ) -> Result<Vec<u8>, Uncarried> {
     use answer_kind as k;
 
@@ -282,8 +284,22 @@ pub(crate) fn encode_answer_after(
             for (page, entry) in placed {
                 writer.usize(page);
                 let now = entry.identity();
-                let again = sent.carried(page, &now);
+                let mut again = sent.carried(page, &now, held);
                 carried.insert(page, now);
+                let pixels = match &entry {
+                    Placed::Marks(_) => None,
+                    Placed::Pixels(frame) => Some((None, frame.raster)),
+                    Placed::Window(held, window, raster) => {
+                        Some((Some((held.target, *window)), *raster))
+                    }
+                };
+                let mut changed = None;
+                if let Some((of, raster)) = pixels.filter(|_| !again) {
+                    changed = sent.changed(page, of, raster);
+                    sent.keep(page, of, raster);
+                    // Drawn again to the same picture.
+                    again = changed.as_ref().is_some_and(Vec::is_empty);
+                }
                 match entry {
                     Placed::Marks(crossed) if again => {
                         writer
@@ -301,6 +317,16 @@ pub(crate) fn encode_answer_after(
                             .u8(PAYLOAD_PIXELS_AGAIN)
                             .point(*origin)
                             .bool(marks.declined.contains(&page));
+                    }
+                    Placed::Pixels(viewer_core::FrameView { origin, .. })
+                    | Placed::Window(super::windowed::Windowed { origin, .. }, ..)
+                        if changed.is_some() =>
+                    {
+                        writer.u8(PAYLOAD_PIXELS_CHANGED);
+                        if let Some(((_, raster), patches)) = pixels.zip(changed.as_deref()) {
+                            changes::write(&mut writer, raster, patches);
+                        }
+                        writer.point(*origin).bool(marks.declined.contains(&page));
                     }
                     // The target is written out rather than left to be rebuilt from the list's
                     // page size and a scale: it carries the y flip and any tile offset, and
@@ -681,6 +707,7 @@ pub(crate) fn decode_answer_reusing(
                     }
                     PAYLOAD_WINDOW => decode_window_payload(reader, held)?,
                     PAYLOAD_PIXELS_AGAIN => held.pixels_again(page)?,
+                    PAYLOAD_PIXELS_CHANGED => held.pixels_changed(page, reader)?,
                     PAYLOAD_LIST_AGAIN => {
                         listed.insert(page);
                         decode_list_again(reader, page, held)?

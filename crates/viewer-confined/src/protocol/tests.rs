@@ -21,8 +21,8 @@ use crate::Reply;
 
 use super::*;
 use super::{
-    answer::*, command::*, error::*, event::*, frame::*, last_sent::*, marks::*, payload::*,
-    query::*, wire::*,
+    answer::*, changes, command::*, error::*, event::*, frame::*, last_sent::*, marks::*,
+    payload::*, query::*, wire::*,
 };
 
 mod commands;
@@ -32,3 +32,6 @@ mod frames;
 mod panel_answers;
 mod refusals;
 mod script_calls;
+// `python3` runs the seeder.
+#[cfg(target_os = "linux")]
+mod seeds;

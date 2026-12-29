@@ -21,6 +21,14 @@ impl Writer {
         Self::default()
     }
 
+    /// An empty message with room for a question that states a number or two, which is nearly every
+    /// one: a buffer that grew by itself was allocated twice for a page's frame (ADR 11197).
+    pub(crate) fn of_a_few_bytes() -> Self {
+        Self {
+            out: Vec::with_capacity(32),
+        }
+    }
+
     /// What has been written.
     pub(crate) fn finish(self) -> Vec<u8> {
         self.out

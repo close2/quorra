@@ -466,6 +466,36 @@ impl Host {
         self.write_frame(kind, payload, descriptor)
     }
 
+    /// Writes a frame of `kind` for each of `payloads`, in one write, and reads nothing back.
+    ///
+    /// **For questions of a few bytes, where [`Host::send`]'s two writes a frame cost more than the
+    /// copy into one buffer**: nine questions behind a command are one system call and not eighteen
+    /// (ADR 11197). A payload of any size belongs in [`Host::send`], which never copies it.
+    ///
+    /// # Errors
+    ///
+    /// See [`TransportError`].
+    pub fn send_together(&mut self, kind: u8, payloads: &[Vec<u8>]) -> Result<(), TransportError> {
+        if payloads.is_empty() {
+            return Ok(());
+        }
+        self.still_running()?;
+        let bytes = payloads
+            .iter()
+            .map(|payload| payload.len().saturating_add(frame::HEADER_LEN))
+            .sum();
+        let mut together = Vec::with_capacity(bytes);
+        for payload in payloads {
+            together.extend_from_slice(&frame::header(kind, payload.len()));
+            together.extend_from_slice(payload);
+            self.traffic.sent(payload.len());
+        }
+        self.to_worker
+            .write_all(&together)
+            .and_then(|()| self.to_worker.flush())
+            .map_err(|error| self.explain(error))
+    }
+
     /// Reads the worker's next frame, answering any resource request or notice that comes first,
     /// exactly as [`Host::exchange`] does after it has written.
     ///

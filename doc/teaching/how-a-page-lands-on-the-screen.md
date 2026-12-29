@@ -707,7 +707,11 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    host as the smaller of pixels and marks (ADR 0607), and a page past the bound as the window it
    shows (ADR 1944, ADR 1986). A page that is still what the last answer carried does not cross
    again: the worker names it, and the host checks that it holds it
-   (`crates/viewer-confined/src/protocol/last_sent.rs`, ADR 10210). A page a turn asks for is read
+   (`crates/viewer-confined/src/protocol/last_sent.rs`, ADR 10210). A page of marks that a turn has
+   just left is kept beside it and named in the same way on the way back (ADR 11198), and a page of
+   pixels that an edit changed crosses as the rows that differ
+   (`crates/viewer-confined/src/protocol/changes.rs`, ADR 11199). What a host asks after a command
+   goes behind it, so that one act is one wait (`Confined::ask_behind`, ADR 11197). A page a turn asks for is read
    on a thread of the worker's own, and a host that asked for its batch "beside" the read has the
    worker's answers while it goes on, the next key among them
    (`crates/viewer-confined/src/worker/turning.rs`, ADR 10620). `Command::RenderReady` and `Event::NeedsRender` never cross that
@@ -727,6 +731,7 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
        V --> E[event.rs]
        V --> A[answer.rs]
        A --> L[last_sent.rs<br/>sent already?]
+       L --> X[changes.rs<br/>which rows differ?]
        L --> M[marks.rs<br/>pixels or marks?]
        M --> P[payload.rs<br/>raster, list, window]
        P --> D[display_list.rs / windowed.rs]

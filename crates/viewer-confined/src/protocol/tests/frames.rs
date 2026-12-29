@@ -1604,13 +1604,12 @@ fn a_page_wrongly_named_as_the_one_last_sent_is_refused() {
     refused(&mut held, 1, PAYLOAD_PIXELS_AGAIN);
     decode_answer_reusing(&a_list_frame_of(0, 100, 200), &mut held).expect("a frame");
     refused(&mut held, 0, PAYLOAD_PIXELS_AGAIN);
-    decode_answer_reusing(&a_list_frame_of(1, 100, 200), &mut held).expect("a frame");
-    refused(&mut held, 0, PAYLOAD_LIST_AGAIN);
-    held.lost_the_answer();
     refused(&mut held, 1, PAYLOAD_LIST_AGAIN);
+    held.lost_the_answer();
+    refused(&mut held, 0, PAYLOAD_LIST_AGAIN);
     assert_eq!(
-        held.answer(),
-        0,
+        held.held(),
+        FrameHeld::default(),
         "the next question asks for every page whole"
     );
 }
@@ -1632,6 +1631,213 @@ fn a_page_turned_back_onto_may_be_named_as_the_one_last_sent() {
     ));
 }
 
+/// **A turn back is answered with the name of the page and not the page** (ADR 11198): the question
+/// says the page left is held, and what the worker names is the same marks. A page left before that one
+/// is on neither side's list, and a host that keeps none, or lost an answer since, is named none.
+#[test]
+fn a_page_turned_away_from_is_named_on_the_way_back() {
+    let mut held = HeldLists::default();
+    let numbered = |page: usize, answer: u64| {
+        let mut bytes = a_list_frame_of(page, 100, 200);
+        bytes[1..9].copy_from_slice(&answer.to_be_bytes());
+        bytes
+    };
+    let one = decode_answer_reusing(&numbered(0, 1), &mut held).expect("a frame");
+    decode_answer_reusing(&numbered(1, 2), &mut held).expect("a frame");
+    assert_eq!(
+        held.held(),
+        FrameHeld {
+            answer: 2,
+            left: true,
+        }
+    );
+    let back = decode_answer_reusing(&named_again(0, PAYLOAD_LIST_AGAIN), &mut held)
+        .expect("the page left is held");
+    assert!(std::sync::Arc::ptr_eq(
+        &the_list_of(&one),
+        &the_list_of(&back)
+    ));
+    decode_answer_reusing(&numbered(2, 4), &mut held).expect("a frame");
+    assert!(held.held().left, "page 0 is");
+    assert!(
+        decode_answer_reusing(&named_again(1, PAYLOAD_LIST_AGAIN), &mut held).is_err(),
+        "page 1 was left before it"
+    );
+
+    held.told(&Command::MemoBudget(0));
+    decode_answer_reusing(&numbered(3, 5), &mut held).expect("a frame");
+    assert!(!held.held().left, "nothing is kept where no memo is");
+    held.told(&Command::MemoBudget(usize::MAX));
+    decode_answer_reusing(&numbered(4, 6), &mut held).expect("a frame");
+    assert!(held.held().left);
+    held.lost_the_answer();
+    assert!(!held.held().left, "the worker forgets them with the answer");
+}
+
+/// The worker's half: a page is named from before the last answer only where it is the same marks and
+/// the host says it holds them; the two sides keep the same pages by one rule.
+#[test]
+fn a_page_left_is_named_only_to_a_host_that_holds_it() {
+    let list = |level: f32| {
+        std::sync::Arc::new(pdf_render::DisplayList::new(Size {
+            width: level,
+            height: 1.0,
+        }))
+    };
+    let (one, other) = (list(1.0), list(2.0));
+    let mut sent = Sent::default();
+    let mut turned_to = |page: usize, marks: &std::sync::Arc<pdf_render::DisplayList>, answer| {
+        sent.next(FrameHeld {
+            answer,
+            ..FrameHeld::default()
+        });
+        sent.is([(page, SentPage::marks(marks))].into());
+    };
+    turned_to(0, &one, 0);
+    turned_to(1, &other, 1);
+    let held = |left| FrameHeld { answer: 2, left };
+    let carried = |sent: &Sent, marks, left| sent.carried(0, &SentPage::marks(marks), held(left));
+    assert!(carried(&sent, &one, true));
+    assert!(!carried(&sent, &other, true), "an edit made other marks");
+    assert!(!carried(&sent, &one, false), "the host let it go");
+    // A page of pixels that leaves is not kept by the host, and leaves what it does keep standing.
+    sent.next(held(true));
+    sent.is([(2, SentPage::Pixels(a_serial()))].into());
+    sent.next(FrameHeld {
+        answer: 3,
+        left: true,
+    });
+    sent.is([(3, SentPage::marks(&other))].into());
+    assert!(!carried(&sent, &one, true), "page 1 is what was left last");
+    assert!(sent.carried(1, &SentPage::marks(&other), held(true)));
+    sent.next(held(true));
+    assert!(
+        !sent.carried(1, &SentPage::marks(&other), held(true)),
+        "a host that lost the last answer is named nothing from before it"
+    );
+}
+
+/// The serial of pixels of their own.
+fn a_serial() -> viewer_core::PixelSerial {
+    viewer_core::PagePixels::new(Raster {
+        width: 0,
+        height: 0,
+        format: RasterFormat::Rgba8,
+        data: Vec::new(),
+    })
+    .serial()
+}
+
+/// **A letter crosses as the letter** (ADR 11199): what the worker writes of two rasters, read over the
+/// first by the host, is the second, for a change in one place, in two far apart, at the edges, and none.
+#[test]
+fn only_the_pixels_that_changed_cross() {
+    let page = |marked: &[(usize, usize)]| {
+        let (width, height) = (40_usize, 50_usize);
+        let mut data = vec![255_u8; width * height * 4];
+        for (x, y) in marked {
+            data[(y * width + x) * 4] = 0;
+        }
+        viewer_core::PagePixels::new(Raster {
+            width: 40,
+            height: 50,
+            format: RasterFormat::Rgba8,
+            data,
+        })
+    };
+    let mut held = HeldLists::default();
+    let mut sent = Sent::default();
+    let mut lengths = Vec::new();
+    for (answer, marked) in [
+        &[][..],
+        &[(5, 6), (7, 7)],
+        &[(5, 6), (39, 49), (0, 0)],
+        &[(5, 6), (39, 49), (0, 0)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pixels = page(marked);
+        let frames = vec![viewer_core::FrameView {
+            page: 0,
+            raster: &pixels,
+            origin: (0.0, 0.0),
+        }];
+        let mut asked = held.held();
+        assert_eq!(asked.answer, answer as u64);
+        asked.left = false;
+        let bytes =
+            encode_answer_after(&Answer::Frame(frames), &Marks::default(), &mut sent, asked)
+                .expect("a frame crosses");
+        lengths.push(bytes.len());
+        let Ok(Reply::Frame(shown)) = decode_answer_reusing(&bytes, &mut held) else {
+            panic!("a frame answer decodes as one");
+        };
+        assert_eq!(
+            shown[0].payload,
+            crate::Payload::Raster(std::sync::Arc::new(pixels))
+        );
+        assert_eq!(shown[0].again, answer == 3, "the same picture is named");
+    }
+    assert!(
+        lengths[0] > 8000 && lengths[1..].iter().all(|length| *length < 1000),
+        "{lengths:?}"
+    );
+}
+
+/// Pixels of another extent, and a page that is half another, cross whole.
+#[test]
+fn a_page_that_is_mostly_other_pixels_crosses_whole() {
+    let raster = |width: u32, height: u32, level: u8| Raster {
+        width,
+        height,
+        format: RasterFormat::Rgba8,
+        data: vec![level; (width * height * 4) as usize],
+    };
+    assert!(changes::changed(&raster(8, 8, 0), &raster(8, 8, 1)).is_none());
+    assert!(changes::changed(&raster(8, 8, 0), &raster(4, 16, 0)).is_none());
+    assert_eq!(
+        changes::changed(&raster(8, 8, 0), &raster(8, 8, 0)),
+        Some(Vec::new())
+    );
+}
+
+/// **A box the worker claims is held to the pixels it is a part of** (ADR 11199): one that leaves the
+/// page, one of nothing, one whose bytes are not its extent's, more of them than bands, and one of a
+/// page whose pixels this side does not hold are each a refusal.
+#[test]
+fn a_box_that_is_not_a_part_of_the_page_is_refused() {
+    let read = |page: usize, boxes: &[([usize; 4], usize)]| {
+        let mut held = HeldLists::default();
+        decode_answer_reusing(&a_raster_frame(9), &mut held).expect("a frame");
+        let mut writer = Writer::new();
+        writer.u8(answer_kind::FRAME).u64(2).usize(1);
+        writer.usize(page).u8(PAYLOAD_PIXELS_CHANGED);
+        writer.usize(boxes.len());
+        for (place, bytes) in boxes {
+            for side in place {
+                writer.usize(*side);
+            }
+            writer.bytes(&vec![1; *bytes]);
+        }
+        writer.point((0.0, 0.0)).bool(false);
+        decode_answer_reusing(&writer.finish(), &mut held)
+    };
+    assert!(read(0, &[([1, 1, 1, 1], 4)]).is_ok(), "control");
+    for (page, boxes) in [
+        (0, &[([1, 1, 2, 1], 8)][..]),
+        (0, &[([1, 1, 1, 2], 8)]),
+        (0, &[([usize::MAX, 0, 2, 1], 8)]),
+        (0, &[([0, 0, 0, 1], 0)]),
+        (0, &[([0, 0, 1, 0], 0)]),
+        (0, &[([0, 0, 1, 1], 3)]),
+        (0, &[([0, 0, 1, 1], 4), ([0, 0, 1, 1], 4)]),
+        (1, &[([0, 0, 1, 1], 4)]),
+    ] {
+        assert!(read(page, boxes).is_err(), "{page} {boxes:?}");
+    }
+}
+
 /// The worker names nothing to a host that did not take its last answer, and says a page is another
 /// once its pixels are, though they sit in the same place with the same extent (ADR 10210).
 #[test]
@@ -1644,7 +1850,7 @@ fn a_page_is_named_only_to_a_host_that_took_the_last_answer() {
             data: vec![level; 16],
         })
     };
-    let (one, other) = (raster(9), raster(9));
+    let (one, other) = (raster(9), raster(8));
     let mut sent = Sent::default();
     let mut ask = |pixels: &viewer_core::PagePixels, held: u64| {
         let frames = vec![viewer_core::FrameView {
@@ -1652,6 +1858,10 @@ fn a_page_is_named_only_to_a_host_that_took_the_last_answer() {
             raster: pixels,
             origin: (0.0, 0.0),
         }];
+        let held = FrameHeld {
+            answer: held,
+            ..FrameHeld::default()
+        };
         encode_answer_after(&Answer::Frame(frames), &Marks::default(), &mut sent, held)
             .expect("a frame crosses")
             .len()

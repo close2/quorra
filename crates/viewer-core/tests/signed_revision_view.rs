@@ -242,3 +242,49 @@ fn a_signature_the_document_does_not_carry_opens_nothing() {
         "{events:?}"
     );
 }
+
+/// A later revision that takes the signature out of the form does not take it out of the list.
+///
+/// ISO 32000-2 §7.5.6 has an update appended, "leaving its original contents intact", so the signed revision is
+/// still a prefix of the file, and a list that read the last revision's form alone would call the
+/// document unsigned beside notes that name its signature.
+#[test]
+fn a_signature_a_later_revision_took_out_is_still_named() {
+    let mut bytes = two_revisions();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let previous: usize = text
+        .rsplit("startxref\n")
+        .next()
+        .and_then(|tail| tail.lines().next())
+        .and_then(|line| line.parse().ok())
+        .unwrap_or_else(|| panic!("the last section's place"));
+    let catalogue = bytes.len();
+    bytes.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    let page = bytes.len();
+    bytes.extend_from_slice(
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+          /Resources << /Font << /F1 7 0 R >> >> >>\nendobj\n",
+    );
+    let section = bytes.len();
+    bytes.extend_from_slice(
+        format!(
+            "xref\n0 2\n0000000000 65535 f \n{catalogue:010} 00000 n \n3 1\n{page:010} 00000 n \n\
+             trailer\n<< /Size 8 /Root 1 0 R /Prev {previous} >>\nstartxref\n{section}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    viewer
+        .handle(Command::Open {
+            id: CURRENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let Answer::Signatures(named) = viewer.query(Query::Signatures) else {
+        panic!("an open document answers with its signatures");
+    };
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(named[0].contains("Jane Doe"), "{named:?}");
+}

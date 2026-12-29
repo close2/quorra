@@ -353,9 +353,9 @@ how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/compose.r
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/composite.wgsl	21de09965cb43183
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/reduce.wgsl	6b2f8026b8a5a389
 how-a-page-lands-on-the-screen.md	Stage 7	crates/render-raster/src/present.rs	9a4adeb366187cd3
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	f0923d9017e72aca
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	da2c8eb0a3c306a4
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	5ba5895c3246e918
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	e8e67f86dd913d23
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	16a8baae4ed34874
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	1d8e5d0313aeebf9
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/command.rs	46229de9c674e46c
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/event.rs	7945807908a0a85b
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/layout.rs	5af23b609572989e
@@ -373,7 +373,7 @@ how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/oversize.rs	cd0
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-qt/src/host/drawing.rs	f405a74c49dee200
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra.rs	8d6f97ecb3b237c9
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra/dispatch.rs	3cc5cc7f0e58019a
-how-a-page-lands-on-the-screen.md	Stage 7	doc/ui-boundary.md	55d7f83e4ad22fa1
+how-a-page-lands-on-the-screen.md	Stage 7	doc/ui-boundary.md	474d674f334d8f44
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/content.rs	cf8834f53582038d
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/page.rs	ee51ee684ff9519f
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/backend.rs	6e36500410e2096d
