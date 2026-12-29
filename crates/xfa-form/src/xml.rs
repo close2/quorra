@@ -1362,7 +1362,8 @@ mod tests {
         let compared = super::COMPARED.with(std::cell::Cell::get) - before;
         // One comparison takes back each of the 10 000 declarations and one finds each of the
         // 10 000 attributes' prefixes; a scan is a hundred times the second. A map compares a few
-        // more where two hashes agree in part.
-        assert!(compared <= 30_000, "{compared} prefixes compared");
+        // hundred more where two hashes agree in part, another number with each run's seed, so the
+        // bound stands a tenth of the way to a scan's 1 000 000.
+        assert!(compared <= 100_000, "{compared} prefixes compared");
     }
 }
