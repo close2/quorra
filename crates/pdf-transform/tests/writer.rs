@@ -52,7 +52,15 @@ fn attach(
         &Policy::default(),
         &Budget::default(),
     )?;
-    assert_eq!(report.exit(false, false), Exit::Success, "{report:?}");
+    // What a corpus file had to have mended is said (ADR 11065), and nothing else is.
+    assert!(
+        report
+            .warnings
+            .iter()
+            .all(|warning| warning.detail.starts_with("the file had to be mended")),
+        "{report:?}"
+    );
+    assert_eq!(report.exit(false, true), Exit::Success, "{report:?}");
     assert!(matches!(
         &report.outputs[..],
         [pdf_transform::Output {

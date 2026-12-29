@@ -647,12 +647,7 @@ pub fn signer(certificate: &x509::Certificate<'_>) -> Result<Signer, Unreadable>
 
 /// d) ii) 1): the `signingTime` attribute's instant and `/M`'s, each a claim.
 fn claimed(signature: &Signature, cms: Option<&SignedData<'_>>, times: &mut Vec<Timing>) {
-    let attribute = cms
-        .and_then(|cms| cms.attribute(cms::ID_SIGNING_TIME))
-        .filter(|attribute| attribute.signed)
-        .and_then(|attribute| attribute.first.as_ref())
-        .and_then(x509::read_time);
-    if let Some(at) = attribute {
+    if let Some(at) = cms.and_then(crate::signature::signer::signing_time) {
         times.push(Timing {
             kind: TimeKind::ClaimedSigningTime(ClaimedIn::SigningTimeAttribute),
             at,

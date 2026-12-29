@@ -119,6 +119,12 @@ pub fn wake_after() -> std::time::Duration {
     crate::policy::script_answer_wait().saturating_add(std::time::Duration::from_millis(100))
 }
 
+/// How long after a look that found the question still standing a window looks again: the runner's
+/// own thread marks the withdrawal, and on a busy machine it can be later than
+/// [`wake_after`]'s tenth of a second (ADR 11124). Nothing looks before the first wait has run out,
+/// so a person who answers in time costs no look at all.
+pub const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// What a window with no dialogue for a script says, beside the
 /// [`ScriptAnswer::Unanswerable`] it sends.
 ///

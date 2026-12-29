@@ -3,7 +3,7 @@
 
 use skrifa::raw::ps::cff::encoding::Encoding;
 
-use super::{StatedEncoding, codes_of, open, stated_encoding};
+use super::{StatedEncoding, codes_of, int5, open, push_index, push_operator, stated_encoding};
 
 /// A shipped face whose charset is its own, which the supplements below name glyphs of.
 const FACE: &[u8] = include_bytes!("../../../data/standard-fonts/FoxitSerif.pfb");
@@ -71,13 +71,74 @@ fn an_encoding_of_any_bytes_gives_each_code_the_glyph_the_dependency_does() {
     assert_eq!(read, 200, "every table is long enough for what it states");
 }
 
-/// The standard's Table 9 has a program that states no `Encoding` use the predefined one, which
-/// the dependency answers.
+/// A bare program of `.notdef`, `A`, `B` and `C`, its Top DICT stating an `Encoding` at each of
+/// `tables` in turn, format 0 tables of their codes.
+fn stating(tables: &[&[u8]]) -> Vec<u8> {
+    let head = |charset: usize, encodings: &[usize], charstrings: usize| {
+        let mut top = Vec::new();
+        for (at, operator) in std::iter::once((charset, 15))
+            .chain(encodings.iter().map(|&at| (at, 16)))
+            .chain([(charstrings, 17)])
+        {
+            top.extend(int5(i64::try_from(at).expect("a small program")));
+            push_operator(&mut top, operator);
+        }
+        let mut out = vec![1, 0, 4, 4];
+        push_index(&mut out, &[b"F".to_vec()]);
+        push_index(&mut out, &[top]);
+        push_index(&mut out, &[]);
+        push_index(&mut out, &[]);
+        out
+    };
+    // Each offset takes five bytes whatever it is, so the head is as long with the true ones.
+    let charset = head(0, &vec![0; tables.len()], 0).len();
+    // Table 1 of the note numbers `A`, `B` and `C` 34 to 36.
+    let mut body = vec![0, 0, 34, 0, 35, 0, 36];
+    let mut encodings = Vec::new();
+    for table in tables {
+        encodings.push(charset.strict_add(body.len()));
+        body.extend([0, u8::try_from(table.len()).expect("a few codes")]);
+        body.extend_from_slice(table);
+    }
+    let charstrings = charset.strict_add(body.len());
+    push_index(&mut body, &vec![vec![14]; 4]);
+    let mut out = head(charset, &encodings, charstrings);
+    out.extend(body);
+    out
+}
+
+/// A program's own encoding is found through its Top DICT and read in one pass, with the
+/// dependency's answer for each code; of two entries the last stands (Technical Note #5176,
+/// section 4 has each operator once, and a later one replaces what an earlier set).
 #[test]
-fn only_a_programs_own_encoding_is_read_in_one_pass() {
+fn a_programs_own_encoding_is_read_in_one_pass() {
+    let last: &[u8] = &[97, 98, 99];
+    for tables in [&[last][..], &[&[65, 66, 67], last]] {
+        let program = stating(tables);
+        let font = open(&program).expect("the program opens");
+        let charset = font.charset().expect("it has a charset");
+        let stated = stated_encoding(&program).expect("it states an encoding of its own");
+        let codes = codes_of(&stated, &charset);
+        let asked = font.encoding().expect("the dependency reads it");
+        for (code, slot) in (0u8..=255).zip(codes.iter()) {
+            let glyph = asked
+                .map(code)
+                .and_then(|glyph| u16::try_from(glyph.to_u32()).ok());
+            assert_eq!(*slot, glyph, "code {code} of {tables:?}");
+        }
+        assert_eq!(codes[97..100], [Some(1), Some(2), Some(3)], "{tables:?}");
+        assert_eq!(codes[65], None, "{tables:?}");
+    }
+}
+
+/// Technical Note #5176's Table 9 has a program that states no `Encoding` use the predefined one,
+/// which the dependency answers.
+#[test]
+fn a_predefined_encoding_is_not_read_as_a_programs_own() {
     let predefined = open(FACE)
         .expect("a shipped face opens")
         .encoding()
         .is_some_and(|encoding| encoding.predefined().is_some());
-    assert_eq!(stated_encoding(FACE).is_none(), predefined);
+    assert!(predefined, "the face states no encoding of its own");
+    assert!(stated_encoding(FACE).is_none());
 }

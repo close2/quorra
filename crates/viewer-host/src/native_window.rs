@@ -415,6 +415,9 @@ pub struct WindowState {
         pdf_render::TargetSpec,
         (f32, f32),
     )>,
+    /// Which page [`Self::shown`] is, counted from zero, so that where it stands can be read again
+    /// before it is left (ADR 11122).
+    pub shown_page: usize,
     /// The viewport in device pixels, which is the rectangle a transition's frames are drawn in.
     pub viewport: (u32, u32),
     /// The window as the core was last told it, which a page turn's drawing ahead draws into
@@ -531,6 +534,8 @@ pub struct WindowState {
     /// Held here for [`Self::separations`]' reason, off when a window opens as A738 requires, and
     /// moved by [`crate::menu`]'s toggle (ADR 4141).
     pub null_font_substitute: bool,
+    /// The commands this window's *Find a Command…* did last, which stand at its head (ADR 11166).
+    pub recent_commands: crate::command_search::Recent,
     /// The annotation author and the document memo's budget, as the command line started them
     /// and the preferences dialogue last set them (ADR 4191).
     pub preferences: crate::Preferences,
@@ -724,6 +729,7 @@ impl WindowState {
             pump: crate::presentation_pump::Pump::default(),
             arming: None,
             shown: None,
+            shown_page: 0,
             viewport: (1, 1),
             extent: None,
             ahead: Some(ahead),
@@ -755,6 +761,7 @@ impl WindowState {
             separations: settings.separations,
             guidelines: false,
             null_font_substitute: false,
+            recent_commands: crate::command_search::Recent::default(),
             preferences: crate::Preferences::default(),
             tools: crate::tools::Tools::default(),
         }
@@ -3066,6 +3073,9 @@ pub trait NativeWindow {
         if matches!(command, Command::Zoom { .. }) {
             self.hold_the_pictures();
         }
+        if crate::loading::may_turn(&command) {
+            self.follow_the_face();
+        }
         // A read ahead that has ended is taken in first, so that a command that comes to its page
         // finds it read (ADR 10247).
         self.land_the_read_ahead();
@@ -3660,6 +3670,32 @@ pub trait NativeWindow {
         self.state_mut().arming = Some(transition);
     }
 
+    /// The whole pixel the window shows a page at, so that a face is the settled page pixel for
+    /// pixel and the transition's last frame meets it without a seam (ADR 1865); `None` for a page
+    /// that is not on the screen.
+    fn stands_at(&self, page: usize) -> Option<(f32, f32)> {
+        match self.state().viewer.query(Query::PageGeometry(page)) {
+            Answer::Geometry(geometry) => Some(crate::stand_in::whole_pixel(geometry.origin)),
+            _ => None,
+        }
+    }
+
+    /// Reads again where the page on the screen stands, before a command that may turn it.
+    ///
+    /// A window that changes size around a page drawn at the same target moves the page and asks
+    /// for no frame of it: presenting takes the header and the status line away, and a page as wide
+    /// as the window then stands lower than the frame that drew it was told. A transition begun
+    /// from the place that frame was given jumps the page being left (ADR 11122).
+    fn follow_the_face(&mut self) {
+        if self.state().shown.is_none() {
+            return;
+        }
+        let stands = self.stands_at(self.state().shown_page);
+        if let (Some(stands), Some((.., at))) = (stands, self.state_mut().shown.as_mut()) {
+            *at = stands;
+        }
+    }
+
     /// Keeps the page just rendered as a transition's face, and begins one that was armed.
     ///
     /// Two page rasterisations happen here and none per frame: the page being left and the page
@@ -3673,13 +3709,9 @@ pub trait NativeWindow {
         if request.document != self.state().documents.focused() {
             return;
         }
-        // At the whole pixel the window shows the page at, so that a face is the settled page
-        // pixel for pixel and the transition's last frame meets it without a seam (ADR 1865).
-        let origin = match self.state().viewer.query(Query::PageGeometry(request.page)) {
-            Answer::Geometry(geometry) => crate::stand_in::whole_pixel(geometry.origin),
-            _ => (0.0, 0.0),
-        };
+        let origin = self.stands_at(request.page).unwrap_or((0.0, 0.0));
         let arriving = (std::sync::Arc::clone(&request.list), request.target, origin);
+        self.state_mut().shown_page = request.page;
         let Some(transition) = self.state_mut().arming.take() else {
             self.state_mut().shown = Some(arriving);
             return;

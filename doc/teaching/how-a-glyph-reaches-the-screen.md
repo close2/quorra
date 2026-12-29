@@ -234,7 +234,8 @@ name starts being answered from the machine in more than the one case above.
   `draw_bare_cff`, which calls `crates/pdf-font/src/cff.rs::draw_unless_defect`: it resolves the
   sub-font a CID-keyed program keeps for the glyph — the Font DICT its `FDSelect` selects, or, where
   that selects none and the Font DICT INDEX holds one, that one, since every index the format can
-  state is then 0 (`selected_font_dict`, ADR 7806) — refuses the glyph by name where its charstring
+  state is then 0 (`selected_font_dict`, ADR 7806), its Private DICT read once for all the font's
+  glyphs (`cff::Subfonts`, ADR 11157) — refuses the glyph by name where its charstring
   reaches a construction `read-fonts`' Type 2 evaluator draws wrong (ADR 4027, said in stage 3),
   and otherwise runs the evaluator into a pen. Every glyph is asked: one loop over its bytes
   answers for a plain one, and a walk that follows its calls for the rest

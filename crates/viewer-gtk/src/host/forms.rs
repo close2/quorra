@@ -62,28 +62,23 @@ impl Host {
             return;
         }
         let scale = self.scale;
-        let described = self
-            .accessibility
-            .as_ref()
-            .is_some_and(viewer_accessibility::Bridge::attended);
         let sitting = Some(self.state.showing.sitting());
         let another = sitting != self.placed_in && !self.placed.is_empty();
         self.placed_in = sitting;
-        let remade = if described != self.placed_described || another {
+        let remade = if another {
             Remake::Everything
         } else {
             controls::stale(&self.placed, fields)
         };
         if let Remake::These(places) = &remade {
-            self.make_again(fields, places, described);
+            self.make_again(fields, places);
         }
         if remade == Remake::Everything {
-            self.placed_described = described;
             for placed in self.placed.drain(..) {
                 self.ui.fixed.remove(&placed.widget);
             }
             let change = self.field_sink();
-            self.placed = controls::build_all(fields, described, &self.suppress, &change);
+            self.placed = controls::build_all(fields, &self.suppress, &change);
             for placed in &self.placed {
                 self.ui.fixed.put(&placed.widget, 0.0, 0.0);
             }
@@ -96,6 +91,7 @@ impl Host {
                 ),
             );
         }
+        self.name_the_controls(fields);
         let focused = GtkWindowExt::focus(&self.ui.window);
         let fixed = self.ui.fixed.clone();
         let fit = controls::place(
@@ -110,13 +106,25 @@ impl Host {
         self.report_fit(&fit);
     }
 
+    /// Names the placed controls to an assistive technology, where one is listening: as they are
+    /// placed, and those that stood before it arrived as the page is first spoken to it.
+    pub(crate) fn name_the_controls(&self, fields: &[FormField]) {
+        if self
+            .accessibility
+            .as_ref()
+            .is_some_and(viewer_accessibility::Bridge::attended)
+        {
+            controls::named_aloud(&self.placed, fields);
+        }
+    }
+
     /// Makes the controls at these places again, each where it stood, the keyboard and the
     /// half-typed characters going to the new one where the old one had them (ADR 9750).
-    fn make_again(&mut self, fields: &[FormField], places: &[usize], described: bool) {
+    fn make_again(&mut self, fields: &[FormField], places: &[usize]) {
         let change = self.field_sink();
         let focused = GtkWindowExt::focus(&self.ui.window);
         for place in places {
-            let made = controls::build_at(fields, *place, described, &self.suppress, &change);
+            let made = controls::build_at(fields, *place, &self.suppress, &change);
             let (Some(standing), Some(made)) = (self.placed.get_mut(*place), made) else {
                 continue;
             };

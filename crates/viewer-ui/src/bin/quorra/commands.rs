@@ -1,0 +1,156 @@
+//! *Find a Command…* in this window, which has no menus: its list is them (ADRs 10761, 11166).
+//!
+//! What is found is [`viewer_host::command_search`]'s and the card is [`viewer_ui::chrome::CommandCard`].
+//! What is here is this window's half: when the list has the keyboard and the pointer, what a command
+//! needs that this window lacks, and carrying the chosen one out by the way its key would have gone.
+
+use viewer_core::{Answer, Command, Query};
+use viewer_host::command_search::Line;
+use viewer_host::menu::{Does, Entry, Needs};
+use viewer_host::{Mode, WindowAct, tell};
+use viewer_ui::chrome::CommandPress;
+use viewer_ui::winit_input::SYSTEM;
+use winit::keyboard::Key;
+
+use crate::app::App;
+
+/// Why the entry about the row of buttons does nothing here.
+const NO_TOOL_BAR: &str = "This window has no tool bar.";
+
+/// Why the settings are not here.
+const NO_PREFERENCES: &str = "This window has no settings. Start it with --help to see them.";
+
+/// Why no field needs fitting here.
+const FIELDS_FIT: &str = "Every field of this window fits already.";
+
+impl App {
+    /// A key as the list has it, or the key that puts the list up. Whether it was one of them.
+    ///
+    /// Asked ahead of a field being typed into, which takes letters: this is a chord and writes none.
+    pub(crate) fn commands_key(&mut self, key: &Key<&str>) -> bool {
+        let held = self.held_now();
+        let asked = viewer_ui::winit_input::stated(key).and_then(|stated| {
+            let mode = Mode::of(&self.presenting);
+            viewer_host::meaning(SYSTEM, stated, held, mode, self.waiting())
+        });
+        if let Some(viewer_host::Meaning::Window(WindowAct::FindCommand)) = asked {
+            self.find_a_command();
+            return true;
+        }
+        if !self.commands.search.shown {
+            return false;
+        }
+        let lines = self.command_lines();
+        let did = self.commands.key(key, !held.ctrl && !held.alt, &lines);
+        self.command_pressed(did);
+        true
+    }
+
+    /// Puts the list up, or takes it away.
+    pub(crate) fn find_a_command(&mut self) {
+        self.menu.hide();
+        self.commands.search.toggle();
+        self.redraw();
+    }
+
+    /// The button beside the first one: the list, where a person looks for a menu. Not over a card and
+    /// not in a presentation, which shows no chrome.
+    pub(crate) fn other_button(&mut self) {
+        if self.card_up().is_none()
+            && !self.about.shown
+            && matches!(Mode::of(&self.presenting), Mode::Reading)
+        {
+            self.find_a_command();
+        }
+    }
+
+    /// A press while the list is up.
+    pub(crate) fn pressed_the_commands(&mut self, at: (f32, f32)) {
+        let Some(window) = self.window() else {
+            return;
+        };
+        let lines = self.command_lines();
+        let did = self.commands.press(at, window, &lines);
+        self.command_pressed(did);
+    }
+
+    /// The wheel while the list is up: `by` is how far it was turned down the list.
+    pub(crate) fn wheel_the_commands(&mut self, by: f32) {
+        let lines = self.command_lines().len();
+        self.commands
+            .search
+            .step(if by > 0.0 { 1 } else { -1 }, lines);
+        self.redraw();
+    }
+
+    /// What a key or a press did to the list.
+    fn command_pressed(&mut self, did: CommandPress) {
+        match did {
+            CommandPress::Nothing => {}
+            CommandPress::Changed => self.redraw(),
+            CommandPress::Chose(entry) => {
+                self.redraw();
+                self.do_the_command(entry);
+            }
+        }
+    }
+
+    /// Carries `entry` out.
+    fn do_the_command(&mut self, entry: &Entry) {
+        if matches!(entry.does, Does::NullFontSubstitute) {
+            self.null_font_substitute = !self.null_font_substitute;
+            self.dispatch(Command::NullFontSubstitute(self.null_font_substitute));
+            tell!(
+                "note: {}",
+                viewer_host::menu::null_font_note(self.null_font_substitute)
+            );
+            return;
+        }
+        let mode = Mode::of(&self.presenting);
+        self.do_what_was_decided(viewer_host::menu::decided(
+            SYSTEM,
+            &self.viewer,
+            mode,
+            entry,
+        ));
+    }
+
+    /// The lines of the list now.
+    pub(crate) fn command_lines(&self) -> Vec<Line> {
+        self.commands
+            .search
+            .lines(SYSTEM, &|entry| self.command_dimmed(entry))
+    }
+
+    /// Why `entry` can do nothing in this window now.
+    fn command_dimmed(&self, entry: &Entry) -> Option<&'static str> {
+        match (entry.does, entry.acts(SYSTEM)) {
+            (Does::ToolBar, _) => return Some(NO_TOOL_BAR),
+            (_, Some(WindowAct::Preferences)) => return Some(NO_PREFERENCES),
+            (_, Some(WindowAct::FitControls)) => return Some(FIELDS_FIT),
+            _ => {}
+        }
+        entry.missing(match entry.needs {
+            Needs::Nothing => true,
+            Needs::MarkedWords => matches!(
+                self.viewer.query(Query::Selection),
+                Answer::Selected(selected) if !selected.quads.is_empty()
+            ),
+            Needs::HeldThing => self.arranging.held().is_some(),
+            Needs::AnotherDocument => self.documents.len() > 1,
+            Needs::LongDraw => self.still_drawing.is_some(),
+            Needs::Conversion => self.converter.is_running(),
+        })
+    }
+
+    /// The list over the page, where it is up.
+    pub(crate) fn commands_list(&self, width: u32, height: u32) -> Option<pdf_render::DisplayList> {
+        let chrome = self.chrome.as_ref()?;
+        if !self.commands.search.shown {
+            return None;
+        }
+        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        self.commands
+            .draw(chrome, (width, height, scale), &self.command_lines())
+    }
+}

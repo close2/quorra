@@ -231,6 +231,13 @@ pub(crate) enum Held {
         /// When the window took it.
         at: Instant,
     },
+    /// A command chosen from the list, done as its key would be.
+    Chosen {
+        /// The command.
+        entry: &'static viewer_host::menu::Entry,
+        /// When the window took it.
+        at: Instant,
+    },
     /// The question a Tab asks after its move — which field the keyboard is in now — owed
     /// because the move went out with the worker.
     Focus,
@@ -348,6 +355,10 @@ impl Host {
                 Held::Point { .. } => self.trace.say(
                     Topic::Events,
                     format_args!("-> held behind the worker: a point"),
+                ),
+                Held::Chosen { entry, .. } => self.trace.say(
+                    Topic::Events,
+                    format_args!("-> held behind the worker: {}", entry.label),
                 ),
                 Held::Focus | Held::Print(_) => {}
             }
@@ -663,6 +674,10 @@ impl Host {
                     let live = std::mem::replace(&mut self.cursor, cursor);
                     self.measure_at();
                     self.cursor = live;
+                }
+                Held::Chosen { entry, at } => {
+                    self.held_for = Some(at.elapsed());
+                    self.do_the_command(entry);
                 }
                 Held::Focus => self.ask_the_focus(),
                 Held::Print(ask) => self.ask_print(ask),

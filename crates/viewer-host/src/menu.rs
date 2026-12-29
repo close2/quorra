@@ -392,7 +392,8 @@ impl Entry {
     }
 
     /// What the entry's chord means on `system`, for an entry that is one.
-    fn means(&self, system: System) -> Option<Meaning> {
+    #[must_use]
+    pub fn means(&self, system: System) -> Option<Meaning> {
         let Does::Chord { waiting } = self.does else {
             return None;
         };
@@ -401,7 +402,8 @@ impl Entry {
     }
 
     /// What the entry asks of the window itself on `system`, where it is a chord that does.
-    pub(crate) fn acts(&self, system: System) -> Option<WindowAct> {
+    #[must_use]
+    pub fn acts(&self, system: System) -> Option<WindowAct> {
         match self.means(system)? {
             Meaning::Window(act) => Some(act),
             Meaning::Send(_) => None,
@@ -452,22 +454,25 @@ impl Entry {
     /// GTK menu has no tips — leaves it as it is, and choosing it says the sentence ([`chosen`]).
     #[must_use]
     pub fn dimmed(&self, window: &WindowState) -> Option<&'static str> {
-        if self.needs.met(window) {
-            None
-        } else {
-            self.needs.reason()
-        }
+        self.missing(self.needs.met(window))
+    }
+
+    /// [`Self::dimmed`] for a window that keeps no [`WindowState`] and has answered itself whether
+    /// what the entry needs is there.
+    #[must_use]
+    pub const fn missing(&self, met: bool) -> Option<&'static str> {
+        if met { None } else { self.needs.reason() }
     }
 
     /// Whether the entry is about the program rather than about a document, which is what GNOME's
-    /// second menu holds.
+    /// second menu holds. *Find a Command…* is about neither and has a place of its own.
     #[must_use]
     pub fn is_of_the_program(&self) -> bool {
-        matches!(self.heading, Heading::Help)
-            || matches!(
-                self.means(System::Gnome),
-                Some(Meaning::Window(WindowAct::Preferences))
-            )
+        match self.acts(System::Gnome) {
+            Some(WindowAct::Preferences) => true,
+            Some(WindowAct::FindCommand) => false,
+            _ => matches!(self.heading, Heading::Help),
+        }
     }
 }
 
@@ -512,30 +517,14 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
     if let Some(reason) = entry.dimmed(window) {
         return Decided::Say(reason.to_owned()).into();
     }
+    let mode = Mode::of(&window.presenting);
     match entry.does {
-        Does::Chord { waiting } => {
-            let mode = Mode::of(&window.presenting);
-            let meant = entry
-                .chord(system)
-                .and_then(|(key, held)| meaning(system, key, held, mode, waiting));
-            match meant {
-                None => Decided::Nothing,
-                Some(Meaning::Window(act)) => Decided::Window(act),
-                Some(Meaning::Send(markup @ Command::Edit(Edit::Markup { .. }))) => {
-                    crate::answering::mark_up(&window.viewer, markup)
-                }
-                Some(Meaning::Send(command)) => Decided::Send(command),
-            }
-            .into()
-        }
         Does::Files(files) => Chosen {
             files: Some(files),
             ..Decided::Nothing.into()
         },
-        Does::Layout(layout) => Decided::Window(WindowAct::Layout(layout)).into(),
-        Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)).into(),
-        Does::WavyUnderline => {
-            crate::answering::mark_up(&window.viewer, crate::keys::markup(Markup::Squiggly)).into()
+        Does::Chord { .. } | Does::Layout(_) | Does::Panel(_) | Does::WavyUnderline => {
+            decided(system, &window.viewer, mode, entry).into()
         }
         Does::ToolBar => Chosen {
             said: crate::tools::show_or_hide(window).map(str::to_owned),
@@ -548,6 +537,39 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
                 ..Decided::Send(Command::NullFontSubstitute(window.null_font_substitute)).into()
             }
         }
+    }
+}
+
+/// What choosing `entry` means in a window in `mode` showing `viewer`: the half of [`chosen`] that
+/// changes nothing, for a window that keeps no [`WindowState`]. Nothing for the two switches of the
+/// table that are a window's own state, [`Does::ToolBar`] and [`Does::NullFontSubstitute`].
+pub fn decided(
+    system: System,
+    viewer: &dyn crate::answering::Answering,
+    mode: Mode,
+    entry: &Entry,
+) -> Decided {
+    match entry.does {
+        Does::Chord { waiting } => {
+            let meant = entry
+                .chord(system)
+                .and_then(|(key, held)| meaning(system, key, held, mode, waiting));
+            match meant {
+                None => Decided::Nothing,
+                Some(Meaning::Window(act)) => Decided::Window(act),
+                Some(Meaning::Send(markup @ Command::Edit(Edit::Markup { .. }))) => {
+                    crate::answering::mark_up(viewer, markup)
+                }
+                Some(Meaning::Send(command)) => Decided::Send(command),
+            }
+        }
+        Does::Files(files) => Decided::Window(WindowAct::Files(files)),
+        Does::Layout(layout) => Decided::Window(WindowAct::Layout(layout)),
+        Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
+        Does::WavyUnderline => {
+            crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
+        }
+        Does::ToolBar | Does::NullFontSubstitute => Decided::Nothing,
     }
 }
 

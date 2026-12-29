@@ -180,11 +180,15 @@ impl Host {
     }
 
     /// Sends a tick of no time, after which the viewer asks whether the script's question was
-    /// withdrawn, and answers whether it is still outstanding — `false` is a dialogue to close
+    /// withdrawn, and answers how long until the next look, in milliseconds: the runner may be late
+    /// to withdraw it (ADR 11124). Nought is a question withdrawn, whose dialogue is to close
     /// without answering (ADR 1643).
-    pub(crate) fn poll_script_question(&mut self) -> bool {
+    pub(crate) fn poll_script_question(&mut self) -> u32 {
         self.pump(vec![Command::Tick { millis: 0 }]);
-        self.script_question.is_some()
+        if self.script_question.is_none() {
+            return 0;
+        }
+        u32::try_from(viewer_host::script_asks::LOOK_AGAIN.as_millis()).unwrap_or(u32::MAX)
     }
 
     /// What the person answered: the index of the button pressed into

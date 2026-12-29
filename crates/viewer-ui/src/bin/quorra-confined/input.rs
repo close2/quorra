@@ -102,6 +102,12 @@ impl Host {
             return;
         }
         let asked = self.password.shown || self.question.shown;
+        if self.commands.search.shown && !asked {
+            if state == ElementState::Pressed {
+                self.pressed_the_commands();
+            }
+            return;
+        }
         if self.permissions.shown {
             if state == ElementState::Pressed && !asked {
                 self.permissions_pointer();
@@ -285,6 +291,9 @@ impl Host {
                 return;
             }
         };
+        if card.is_none() && !waited && self.commands_key(key) {
+            return;
+        }
         if !waited
             && !matches!(card, Some(Card::Password | Card::Question))
             && self.permissions_key(key)
@@ -396,7 +405,7 @@ impl Host {
     /// no chrome for are named in one arm and answered with one sentence: what it draws is the
     /// page and the cards it puts over it, and a find bar, a panel, a strip of documents or a
     /// dialogue would each be a second window's worth of chrome on the outside of the sandbox.
-    fn window_act(&mut self, act: WindowAct) {
+    pub(crate) fn window_act(&mut self, act: WindowAct) {
         match act {
             // Logical pixels out of the table and device pixels into the command.
             WindowAct::ScrollBy(by) => self.dispatch(viewer_host::scroll_by(by, self.scale())),
@@ -413,9 +422,9 @@ impl Host {
             // `permissions_key` takes `r` before the table, for the menu's own keys; the row
             // means the same menu.
             WindowAct::Restrictions => {
-                self.permissions.toggle(self.permissions_rows());
-                self.redraw();
+                self.show_the_permissions();
             }
+            WindowAct::FindCommand => self.find_a_command(),
             WindowAct::AbortDrawing => self.abort(),
             WindowAct::Copy
             | WindowAct::Find

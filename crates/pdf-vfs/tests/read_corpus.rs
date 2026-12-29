@@ -1129,7 +1129,7 @@ fn attachment_names(name: &str, path: &Path) -> Result<Vec<String>, String> {
         .into_iter()
         .filter_map(|listed| match listed {
             pdf_transform::Listed::Attachment(entry) => Some(entry.name),
-            pdf_transform::Listed::Image(_) => None,
+            pdf_transform::Listed::Image(_) | pdf_transform::Listed::Weighing(_) => None,
         })
         .collect())
 }

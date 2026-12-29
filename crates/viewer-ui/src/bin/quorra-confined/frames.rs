@@ -231,6 +231,16 @@ impl Host {
             .draw(chrome, extent.width, extent.height, scale)
             .into_iter()
             .chain(
+                self.commands
+                    .search
+                    .shown
+                    .then(|| {
+                        let window = (extent.width, extent.height, scale);
+                        self.commands.draw(chrome, window, &self.command_lines())
+                    })
+                    .flatten(),
+            )
+            .chain(
                 self.password
                     .draw(chrome, extent.width, extent.height, scale),
             )

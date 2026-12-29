@@ -432,6 +432,10 @@ impl App {
         let travel = wheel_travel(delta, scale);
         let (across, by) = travel.distance();
         let (across, by) = (-across, -by);
+        if self.commands.search.shown {
+            self.wheel_the_commands(by);
+            return;
+        }
         if self.about.shown {
             let Some((_, height, _)) = window else {
                 return;

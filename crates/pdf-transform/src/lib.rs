@@ -57,9 +57,11 @@ pub(crate) mod form_subset;
 pub mod images;
 pub mod information;
 pub mod json;
+pub mod mend;
 pub mod merge;
 pub mod optimize;
 pub mod optimize_images;
+pub(crate) mod page_resources;
 pub mod page_tree;
 pub mod pages;
 pub mod passwords;
@@ -68,10 +70,12 @@ pub mod range;
 pub mod redact;
 pub mod render;
 pub(crate) mod signatures;
+pub mod smaller;
 pub mod split;
 pub(crate) mod structure;
 pub mod tool;
 pub mod update;
+pub mod weigh;
 
 /// ISO 32000-2 Table 29's entries, every one, in the table's order: the closed list each
 /// whole-file verb's catalog lists are tested against (ADR 3970).
@@ -664,6 +668,11 @@ pub enum Plan {
     Pages(pages::PagesPlan),
     /// One document rewritten smaller — RFC 0002 section 6.5.
     Optimize(optimize::OptimizePlan),
+    /// The same with a loss a person chose: pages whose painting is what is large drawn as
+    /// pictures (ADR 11056). Its own plan, so that no rewrite carries the loss by default.
+    Smaller(Box<optimize::SmallerPlan>),
+    /// What takes the room in a document, said and nothing written (ADR 11056).
+    Weigh(weigh::WeighPlan),
     /// One document's `/Redact` annotations applied — ISO 32000-2 §12.5.6.23, `doc/questions/A64`.
     Redact(redact::RedactPlan),
     /// One document edited **in place**, by §7.5.6's incremental update: a page taken out, a
@@ -691,6 +700,8 @@ impl Plan {
             Self::Split(plan) => plan.source,
             Self::Pages(plan) => plan.source,
             Self::Optimize(plan) => plan.source,
+            Self::Smaller(plan) => plan.rewrite.source,
+            Self::Weigh(plan) => plan.source,
             Self::Redact(plan) => plan.source,
             Self::Update(plan) => plan.source,
             Self::Merge(plan) => plan.inputs.first().map_or(0, |input| input.source),
@@ -740,6 +751,8 @@ impl Plan {
         match self {
             Self::Render(_) => Some(Operation::Print),
             Self::Images(plan) if plan.list_only => None,
+            // Sizes and names, as a listing gives them.
+            Self::Weigh(_) => None,
             Self::Images(_) => Some(Operation::Extract),
             Self::Attachments(plan) => match plan.action {
                 attachments::Action::List => None,
@@ -771,9 +784,11 @@ impl Plan {
             // operation of its own — there is no bit for "make this smaller" — and answering
             // `None` would make the one verb whose whole output is a derived file the one verb
             // no policy is asked about.
-            Self::Split(_) | Self::Merge(_) | Self::Pages(_) | Self::Optimize(_) => {
-                Some(Operation::Assemble)
-            }
+            Self::Split(_)
+            | Self::Merge(_)
+            | Self::Pages(_)
+            | Self::Optimize(_)
+            | Self::Smaller(_) => Some(Operation::Assemble),
             // **Redaction is a content modification, and bit 4 is the residual it falls under.**
             // §12.5.6.23's second phase removes content — none of bits 6 (annotate), 9 (fill) or
             // 11 (assemble pages) — so it is Table 22's "[m]odify the contents of the document by
@@ -1155,9 +1170,10 @@ fn none_of(tried: Option<usize>) -> String {
 /// Why a source did not open, as the report names it: [`Refusal::PasswordRequired`] and the
 /// members of [`Refusal::Unopenable`] a caller acts on differently.
 ///
-/// The status stays RFC 0002 section 4.4's 2 — the file, not this program, stopped the run, which
-/// is ADR 0852 section 4's reading — and this is the name beside it, so that a batch counts "nine
-/// wanted a password" without reading the sentence standard error carries (ADR 6269).
+/// The status is RFC 0002 section 4.4's 2 — the file, not this program, stopped the run, which
+/// is ADR 0852 section 4's reading — and 8 for a password (ADR 11065); this is the name beside it,
+/// so that a batch counts "nine wanted a certificate" without reading the sentence standard error
+/// carries (ADR 6269).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unopened {
     /// ISO 32000-2 §7.6.4.1: neither the empty user password nor any supplied opens it.
@@ -1238,7 +1254,7 @@ impl Refusal {
     }
 
     /// Which source did not open and why, by name, where this refusal is that a source did not
-    /// open at all — the one family of RFC 0002 section 4.4's status 2 a batch has to sort by
+    /// open at all — the one family of RFC 0002 section 4.4's statuses a batch has to sort by
     /// cause, because each cause has a different remedy (ADR 6269).
     #[must_use]
     pub fn unopened(&self) -> Option<(usize, Unopened)> {
@@ -1275,7 +1291,6 @@ impl Refusal {
             | Self::Linearization(_) => Exit::Refused,
             Self::NoSuchSource { .. }
             | Self::Unopenable { .. }
-            | Self::PasswordRequired { .. }
             | Self::Selection { .. }
             | Self::NoBookmarks { .. }
             | Self::NoSuchPage { .. }
@@ -1284,6 +1299,7 @@ impl Refusal {
             | Self::NotInTheTree { .. }
             | Self::Assembly(_)
             | Self::PageTwice { .. } => Exit::Error,
+            Self::PasswordRequired { .. } => Exit::PasswordNeeded,
             // The sinks' two refusals are told by their kind (`Sinks::open`, ADR 4047): a name
             // that already holds a file this run may not replace is declined by name, and a name
             // that is an input is the command line's mistake. Any other failure to write is the
@@ -1308,6 +1324,10 @@ impl Refusal {
 /// path (trap 5: unsupported input stays loud). 2 means the *file* defeated us, 4 means *we*
 /// declined, and a caller can tell them apart without parsing stderr.
 ///
+/// 7 and 8 tell apart three things 2 used to stand for (ADR 11065): a file that is not there and
+/// a password that is wanted are the caller's to put right, and neither says anything of a
+/// document. 9 is kept for a check whose answer is that a file is not what it claims to be.
+///
 /// 5 and 6 are the owner's (`doc/questions/A1412`, ADR 4048). 5 is 4 with files on disk, because
 /// a caller that cleans up after a refusal must know whether there is anything to clean up; 6 is
 /// this program unable to run at all — no confined worker, a broker that stopped, no thread — so
@@ -1329,6 +1349,10 @@ pub enum Exit {
     Partial,
     /// This program could not run: the installation or the machine failed, not the document.
     CouldNotRun,
+    /// A file the caller names is not there, or cannot be read.
+    Unreadable,
+    /// §7.6.4.1: the document needs a password, and none that was given opens it.
+    PasswordNeeded,
 }
 
 impl Exit {
@@ -1343,6 +1367,8 @@ impl Exit {
             Self::Refused => 4,
             Self::Partial => 5,
             Self::CouldNotRun => 6,
+            Self::Unreadable => 7,
+            Self::PasswordNeeded => 8,
         }
     }
 }
@@ -1521,6 +1547,9 @@ pub enum Origin {
         pages: usize,
         /// What each pass changed.
         savings: optimize::Savings,
+        /// Every page whose painting is what is large, and what became of it, where the plan
+        /// asked for them to be drawn.
+        heavy: Vec<smaller::HeavyPage>,
     },
     /// The source document with §7.5.6's update appended, its page list or its §14.3.3 entries
     /// edited in place — `update`'s output.
@@ -1585,6 +1614,8 @@ pub enum Listed {
     Image(images::ImageEntry),
     /// A §7.11.4 embedded file.
     Attachment(attachments::AttachmentEntry),
+    /// What takes the room in the document.
+    Weighing(weigh::Weighing),
 }
 
 /// Something met on the way that did not stop the output.
@@ -1933,6 +1964,7 @@ impl Origin {
                 source,
                 pages,
                 savings,
+                heavy,
             } => {
                 let mut fields = vec![
                     ("kind".to_owned(), Value::text("optimized")),
@@ -1940,6 +1972,10 @@ impl Origin {
                     ("pages".to_owned(), Value::count(*pages)),
                 ];
                 fields.extend(savings.to_json());
+                fields.push((
+                    "heavy_pages".to_owned(),
+                    Value::Array(heavy.iter().map(smaller::HeavyPage::to_json).collect()),
+                ));
                 fields
             }
             other => other.written_json(),
@@ -2016,6 +2052,7 @@ impl Listed {
         match self {
             Self::Image(entry) => entry.to_json(),
             Self::Attachment(entry) => entry.to_json(),
+            Self::Weighing(weighing) => weighing.to_json(),
         }
     }
 }
@@ -2080,7 +2117,12 @@ pub fn apply_protected(
     if protect.is_some()
         && !matches!(
             plan,
-            Plan::Split(_) | Plan::Merge(_) | Plan::Pages(_) | Plan::Optimize(_) | Plan::Redact(_)
+            Plan::Split(_)
+                | Plan::Merge(_)
+                | Plan::Pages(_)
+                | Plan::Optimize(_)
+                | Plan::Smaller(_)
+                | Plan::Redact(_)
         )
     {
         return Err(Refusal::Assembly(
@@ -2148,7 +2190,14 @@ fn run_plan(
         Plan::Split(plan) => split::run(plan, first, sinks, protect, &mut report)?,
         Plan::Merge(plan) => merge::run(plan, &wanted, &opened, sinks, protect, &mut report)?,
         Plan::Pages(plan) => pages::run(plan, 0, &opened, sinks, protect, &mut report)?,
-        Plan::Optimize(plan) => optimize::run(plan, 0, &opened, sinks, protect, &mut report)?,
+        Plan::Optimize(plan) => {
+            optimize::run(plan, None, &opened, sinks, protect, &mut report)?;
+        }
+        Plan::Smaller(plan) => {
+            let heavy = plan.draw_heavy.map(|dots| (dots, budget));
+            optimize::run(&plan.rewrite, heavy, &opened, sinks, protect, &mut report)?;
+        }
+        Plan::Weigh(plan) => weigh::run(*plan, first, budget, &mut report),
         Plan::Redact(plan) => redact::run(
             (plan, budget.form_entries),
             0,
@@ -2158,6 +2207,10 @@ fn run_plan(
             &mut report,
         )?,
         Plan::Update(plan) => update::run(plan, &wanted, &opened, sinks, &mut report)?,
+    }
+    // Asked last: a repair is known when the object it is in has been read (ADR 11065).
+    for (source, document) in wanted.iter().zip(&opened) {
+        report.warnings.extend(mend::warnings(document, *source));
     }
     Ok(report)
 }

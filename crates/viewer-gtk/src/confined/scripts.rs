@@ -130,12 +130,7 @@ impl ConfinedWindow {
         // runs out behind another dialogue as it does on the screen.
         let me = self.me.clone();
         glib::timeout_add_local_once(script_asks::wake_after(), move || {
-            if let Some(this) = me.upgrade() {
-                let mut this = this.borrow_mut();
-                if this.a_script_asks() {
-                    this.dispatch(Command::Tick { millis: 0 });
-                }
-            }
+            look_for_the_withdrawal(me);
         });
     }
 
@@ -158,5 +153,21 @@ impl ConfinedWindow {
         if self.take_down_the_script() {
             self.say(&script_asks::withdrawn(self.file.name()));
         }
+    }
+}
+
+/// Sends the tick of no time after which the worker's viewer asks whether the script's question was
+/// withdrawn, and again a while later for as long as one stands: the runner may be late (ADR 11124).
+fn look_for_the_withdrawal(me: std::rc::Weak<std::cell::RefCell<ConfinedWindow>>) {
+    let stands = me.upgrade().is_some_and(|this| {
+        let mut this = this.borrow_mut();
+        let stands = this.a_script_asks();
+        if stands {
+            this.dispatch(Command::Tick { millis: 0 });
+        }
+        stands
+    });
+    if stands {
+        glib::timeout_add_local_once(script_asks::LOOK_AGAIN, move || look_for_the_withdrawal(me));
     }
 }

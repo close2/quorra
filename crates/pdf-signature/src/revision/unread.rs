@@ -28,6 +28,9 @@ const DECODED: usize = 16 << 20;
 pub(super) struct Written<'a> {
     signed: &'a Document,
     current: &'a Document,
+    /// The numbers the updates' tables state an entry for that another program may read otherwise
+    /// ([`pdf_syntax::xref::XrefTable::stated_in_doubt_from`]).
+    in_doubt: Vec<(u32, u32)>,
     /// Read once, and only where an object was found away from its entry.
     places: OnceCell<Places>,
     /// Where each object stream asked after was found: each of its members asks.
@@ -41,14 +44,46 @@ impl<'a> Written<'a> {
         Self {
             signed,
             current,
+            in_doubt: current.xref().stated_in_doubt_from(signed.bytes().len()),
             places: OnceCell::new(),
             streams: RefCell::default(),
             answered: RefCell::default(),
         }
     }
 
+    /// Whether an update states an entry for object `number` that another program may read otherwise. Then
+    /// there is none to compare: the one read here may be the signed revision's, or one of two
+    /// (ADR 11112).
+    pub(super) fn is_stated_in_doubt(&self, number: u32) -> bool {
+        self.in_doubt
+            .partition_point(|&(first, _)| first <= number)
+            .checked_sub(1)
+            .and_then(|at| self.in_doubt.get(at))
+            .is_some_and(|&(_, last)| number <= last)
+    }
+
+    /// Whether object `number`, which no table moved and both states read alike, has to be asked after all the
+    /// same: its entry is not certain to be right, and a place in the updates may be the object's.
+    ///
+    /// The list is made for each file with an entry that is not, and that is one pass over the updates.
+    pub(super) fn has_another_place(&self, number: u32) -> bool {
+        !self.is_at_its_entry(number) && self.places().name(number)
+    }
+
+    /// Whether the entry of object `number` leads to the first digit of a header, which is what §7.5.4 has
+    /// it do. A member of an object stream is never said to be at its entry, because whether the stream
+    /// holds it is known only once that is decoded ([`Self::is_an_older_writing`] asks).
+    pub(super) fn is_at_its_entry(&self, number: u32) -> bool {
+        let Some(Location::Offset(offset)) = self.current.xref().location(number) else {
+            return false;
+        };
+        let first = self.current.bytes().read(offset..offset.saturating_add(1));
+        first.first().is_some_and(u8::is_ascii_digit)
+    }
+
     /// Whether what this reader finds for object `number`, away from its entry or not at all, may not be what
-    /// the updates say of it. An object found at its entry is what every program finds.
+    /// the updates say of it. An object whose entry leads to its own first digit is what every program finds;
+    /// one behind white-space or a comment there is not.
     ///
     /// An object of an object stream is written where its stream is (§7.5.7), so where the stream was found
     /// away from its entry the question is asked of both.
@@ -89,9 +124,12 @@ impl<'a> Written<'a> {
     /// Whether the updates may have written object `number` elsewhere than at `found`, where this reader
     /// found it (or nowhere, at zero), its entry being for `entry`.
     fn is_passed_over(&self, number: u32, found: usize, entry: Option<usize>) -> bool {
-        let entry = entry.filter(|&entry| self.is_of_the_updates(entry));
         entry.is_some_and(|entry| {
-            found < self.signed.bytes().len() || self.leads_to_it(number, entry)
+            self.is_of_the_updates(entry)
+                && (found < self.signed.bytes().len()
+                    || self
+                        .header_led_to(number, entry)
+                        .is_some_and(|header| header != found))
         }) || self.places().hold_another(number, found, entry)
     }
 
@@ -99,15 +137,19 @@ impl<'a> Written<'a> {
         at >= self.signed.bytes().len()
     }
 
-    /// Whether `entry`, where object `number` was not read, has that object's header all the same: read as
-    /// any reader reads one, comments between its tokens and all.
-    fn leads_to_it(&self, number: u32, entry: usize) -> bool {
-        self.current.bytes().whole().is_ok_and(|bytes| {
-            let mut lexer = Lexer::at(bytes, entry);
-            lexer.next_token() == Some(Token::Integer(i64::from(number)))
-                && matches!(lexer.next_token(), Some(Token::Integer(_)))
-                && lexer.next_token() == Some(Token::Keyword(b"obj"))
-        })
+    /// Where the header of object `number` begins that `entry` leads to, read as any reader reads one,
+    /// comments ahead of it and between its tokens and all.
+    fn header_led_to(&self, number: u32, entry: usize) -> Option<usize> {
+        // not a repair: a file that could not be held whole has no list either, which refuses the object.
+        let bytes = self.current.bytes().whole().ok()?;
+        let mut lexer = Lexer::at(bytes, entry);
+        lexer.skip_whitespace();
+        let start = lexer.position();
+        let is_signed = matches!(bytes.get(start), Some(b'+' | b'-'));
+        let is_a_header = lexer.next_token() == Some(Token::Integer(i64::from(number)))
+            && matches!(lexer.next_token(), Some(Token::Integer(_)))
+            && lexer.next_token() == Some(Token::Keyword(b"obj"));
+        is_a_header.then(|| start.saturating_add(usize::from(is_signed)))
     }
 
     fn stream_found_at(&self, stream: u32) -> Option<FoundAt> {
@@ -162,7 +204,9 @@ impl Places {
     /// * A header is its number's ([`headers`]), whatever follows it.
     /// * An object stream is each of its members' (§7.5.7), whether or not a table names it.
     /// * What does not parse and has a `stream` in it may be an object stream that holds any object, and so
-    ///   may one whose members were not read.
+    ///   may one whose members were not read, and a dictionary that says it is one and has no data. Where
+    ///   what does not parse ends nobody knows: it is taken to go on past a header that a string or a
+    ///   comment begun in it may hold.
     /// * An `obj` that a comment may part from its numbers may be any object's.
     ///
     /// Each object is read up to the next header, and over the rest of the file only where that did not give
@@ -190,6 +234,13 @@ impl Places {
             .copied()
             .filter(|&start| !hidden.holds(start))
             .collect();
+        // not a repair: an update begins where the signed bytes end, which is inside the file.
+        let last_stream = bytes
+            .get(end..)
+            .unwrap_or_default()
+            .windows(6)
+            .rposition(|word| word == b"stream")
+            .map(|at| end.saturating_add(at));
         let mut allowance = bytes.len();
         let mut left = bytes.len().saturating_add(DECODED);
         let follows = |from: &[usize], start: usize| {
@@ -228,12 +279,17 @@ impl Places {
                 Read::Whole(Object::Stream(stream)) | Read::Cut(Object::Stream(stream)) => {
                     Packed::may_be_in(&stream.dict)
                 }
+                Read::Whole(Object::Dictionary(dict)) | Read::Cut(Object::Dictionary(dict)) => {
+                    Packed::may_be_in(&dict)
+                }
                 Read::Whole(_) | Read::Cut(_) => false,
                 Read::Nothing => {
-                    let own = bytes.get(start..follows(&written, start));
                     // not a repair: a place in `bytes`, so the default is never taken.
-                    let mut words = own.unwrap_or_default().windows(6);
-                    words.any(|word| word == b"stream")
+                    let own = bytes
+                        .get(start..follows(&written, start))
+                        .unwrap_or_default();
+                    is_in(own, b"stream")
+                        || last_stream.is_some_and(|last| last > start) && may_open_a_string(own)
                 }
             };
             if may_hold_any {
@@ -246,6 +302,16 @@ impl Places {
             of_any,
             hidden,
             last_of_any,
+        }
+    }
+
+    /// Whether any place may be a writing of object `number`.
+    fn name(&self, number: u32) -> bool {
+        match self {
+            Self::NotLookedFor => true,
+            Self::Found {
+                by_number, of_any, ..
+            } => !of_any.is_empty() || by_number.contains_key(&number),
         }
     }
 
@@ -285,6 +351,21 @@ impl Places {
                 at > found && !hidden.holds(at) || is_near(at)
             })
     }
+}
+
+/// Whether `word` stands somewhere in `bytes`.
+fn is_in(bytes: &[u8], word: &[u8]) -> bool {
+    bytes.windows(word.len()).any(|at| at == word)
+}
+
+/// Whether a string or a comment may begin in `bytes` (ISO 32000-2 §7.3.4, §7.2.4), so that a header
+/// after them may stand in it: a bracket, a PERCENT SIGN, or a LESS-THAN SIGN that is not one of the two
+/// a dictionary opens with.
+fn may_open_a_string(bytes: &[u8]) -> bool {
+    bytes.iter().any(|byte| matches!(byte, b'(' | b'%'))
+        || bytes
+            .chunk_by(|one, other| one == other)
+            .any(|run| run.first() == Some(&b'<') && !run.len().is_multiple_of(2))
 }
 
 /// What the header at `start` is followed by in `bytes` up to `until`, and how many bytes of them were

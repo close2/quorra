@@ -64,6 +64,7 @@ pub(crate) use archiving::archive_choice;
 mod choice_rows_tests;
 #[cfg(test)]
 mod chrome_tests;
+mod command_list;
 mod commands;
 mod drawing;
 #[cfg(test)]
@@ -524,9 +525,6 @@ pub struct Host {
     layer_switches: crate::tree::Switches,
     /// The controls over the page, and which fields they are for.
     placed: Vec<Placed>,
-    /// Whether [`Self::placed`] were built with their names as their descriptions, for an
-    /// assistive technology that was listening (ADR 4762); one arriving later has them placed again.
-    placed_described: bool,
     /// The file [`Self::placed`] and [`Self::popups`] were built for. A control holds what was
     /// typed into it and two documents may have the same fields, so another file's are other
     /// controls however alike (ADR 9603).
@@ -691,7 +689,6 @@ impl Host {
                 previews: Rc::new(RefCell::new(panel::Previews::new())),
                 layer_switches: crate::tree::Switches::default(),
                 placed: Vec::new(),
-                placed_described: false,
                 placed_in: None,
                 popups_in: None,
                 list_granted: None,

@@ -9,12 +9,15 @@
 //! streams, recompression, dead-object removal, each a decision about the *file* and none about
 //! the page.
 //!
-//! This verb is the second school, and the choice is not a preference: `CLAUDE.md`'s amended
-//! exclusion draws the line at "does the operation invent marks?", and its sentence about this
-//! suite is that "every content stream in their output is a producer's, carried byte for byte or
-//! **recompressed without reinterpretation**". A re-distiller's content streams are its own. So
-//! nothing here decodes a page, and the one thing that decodes a *stream* — the recompressor in
+//! This verb is the second school, and the choice is not a preference: `CLAUDE.md` asks of every
+//! mark who gave it, and one of its three duties is that "**What nobody touched stays as it was**,
+//! letter for letter". A person who asks for a smaller file has touched no page of it, and a
+//! re-distiller's content streams are its own. So nothing here decodes a page unless a person asks
+//! for a loss by name, and the one thing that decodes a *stream* — the recompressor in
 //! [`pdf_syntax::serialize()`] — puts the identical bytes back under a different §7.4 filter.
+//!
+//! The loss that does decode a page is a plan of its own, [`SmallerPlan`]: a page whose painting is
+//! what makes the file large, drawn as the picture this reader draws of it ([`crate::smaller`]).
 //!
 //! # The four lossless passes, and what each is derived from
 //!
@@ -115,7 +118,8 @@ use std::io::Write as _;
 use crate::optimize_images::{ImageRecompression, ImageRecompressor, ImageSavings};
 
 use crate::pattern::{Fill, Pattern};
-use crate::{Origin, Output, Protect, Refusal, Report, Sinks, Warning};
+use crate::smaller::Heavy;
+use crate::{Budget, Origin, Output, Protect, Refusal, Report, Sinks, Warning};
 /// The closure walk is `pdf-syntax`'s, shared with the fresh copy a reader's save writes (ADR
 /// 4219).
 pub(crate) use pdf_syntax::serialize::copy_closure;
@@ -156,6 +160,16 @@ pub struct OptimizePlan {
     /// `None` by default and in every profile: the one pass that changes a sample is asked for by
     /// name or not at all (`doc/questions/A01`, ADR 2138).
     pub images: Option<ImageRecompression>,
+}
+
+/// [`OptimizePlan`] with a loss a person chose by its own word (ADR 11056).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SmallerPlan {
+    /// The rewrite, which loses nothing by itself.
+    pub rewrite: OptimizePlan,
+    /// The dots an inch at which a page whose painting is what is large is drawn, where that takes
+    /// less than half and looks the same ([`crate::smaller`]); `None` draws none.
+    pub draw_heavy: Option<u16>,
 }
 
 /// What one run of the verb changed, for the report and for the walk.
@@ -235,7 +249,7 @@ impl Savings {
 
 /// Rewrites one document smaller and writes it.
 ///
-/// `at` is the document's position among the opened ones — one, for this verb.
+/// `heavy` is the dots an inch its heavy pages are drawn at and the ceilings they are drawn under.
 ///
 /// # Errors
 ///
@@ -244,13 +258,13 @@ impl Savings {
 /// all, and [`Refusal::Sink`] where the output cannot be written.
 pub(crate) fn run(
     plan: &OptimizePlan,
-    at: usize,
+    heavy: Option<(u16, &Budget)>,
     documents: &[Document],
     sinks: &dyn Sinks,
     protect: Option<&Protect>,
     report: &mut Report,
 ) -> Result<(), Refusal> {
-    let document = documents.get(at).ok_or(Refusal::NoSuchSource {
+    let document = documents.first().ok_or(Refusal::NoSuchSource {
         at: plan.source,
         count: documents.len(),
     })?;
@@ -265,6 +279,10 @@ pub(crate) fn run(
     let unsigning = Unsigning::of(document);
     let mut edits = unsigning.unsigned_objects(document, root, &Edits::new());
     without_the_security_store(document, root, &mut edits);
+    let heavy = heavy.map_or_else(Heavy::default, |(dots, budget)| {
+        crate::smaller::draw(document, dots, plan.streams, budget, &edits)
+    });
+    edits.extend(heavy.edits);
     let mut images = plan
         .images
         .map(|asked| ImageRecompressor::new(asked, plan.streams));
@@ -350,6 +368,7 @@ pub(crate) fn run(
                 recompression_saved: written.saved,
                 images: image_savings,
             },
+            heavy: heavy.pages,
         },
     });
     Ok(())

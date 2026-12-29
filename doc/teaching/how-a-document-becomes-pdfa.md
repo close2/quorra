@@ -252,7 +252,8 @@ picture, and its font row incurs no loss: its `Helvetica` is embedded from the f
 is a lower bound on what a conversion may lose, never an instruction to lose it** (ADR 1942): a
 `discard` at a site the document meets does nothing. The third is `annotations/appearance-dictionary-present`, which with
 `forms/need-appearances-absent-or-false` authorises `stand-in-face` and `field-appearances`, losses
-a decision takes only where a constructed appearance is set in a stand-in face or a field's toggle
+a decision takes only where a constructed appearance is set in a stand-in face, for a font the form
+does not define or one with no codes for some of the value (ADR 11156), or a field's toggle
 is left without its state's mark. The invoice's free text names `/Helv`, a face the second conversion embeds, so its
 appearance is `Stated` and takes neither loss.
 
@@ -530,8 +531,8 @@ a `preserve` asked the source attached whole and the attachments were filed with
 out a removal with the source kept nowhere (ADR 9166, ADR 9167). A document that cannot be rewritten at all, or an output that cannot be
 written, is `Refusal::Assembly` or `Refusal::Sink`, the error statuses rather than a refusal by name.
 A source that does not open at all stops earlier still, in `open_and_consult`, as
-`Refusal::PasswordRequired` or `Refusal::Unopenable` at the error status 2: the file, not the
-converter, stopped the run, and `Refusal::unopened` names the cause for the report (ADR 6269). A caller
+`Refusal::PasswordRequired` at status 8, a password wanted (ADR 11065), or `Refusal::Unopenable` at the
+error status 2: the file, not the converter, stopped the run, and `Refusal::unopened` names the cause for the report (ADR 6269). A caller
 holding several passwords hands them over as a list (`crates/pdf-transform/src/passwords.rs`): each is tried
 in its order after the empty one, and a refusal then says how many were tried, never which (ADR 10238).
 
@@ -593,7 +594,7 @@ ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, 
 `crates/pdf-archive-convert/src/site_answers.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
 `crates/pdf-archive-convert/src/numbered.rs`, `crates/pdf-archive-convert/src/content_edits.rs`,
 `crates/pdf-archive-convert/src/fonts/photographed/kept.rs`, `crates/pdf-archive-convert/src/fonts/photographed/pieces.rs`,
-`crates/pdf-archive-convert/src/decisions.rs`, `crates/pdf-transform/src/passwords.rs`, ADR 10059, ADR 10061, ADR 10062, ADR 10070 and ADR 10238.
+`crates/pdf-archive-convert/src/decisions.rs`, `crates/pdf-transform/src/passwords.rs`, ADR 10059, ADR 10061, ADR 10062, ADR 10070, ADR 10238 and ADR 11065.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -755,8 +756,8 @@ The remedies come in five shapes, and they differ by what happens to the documen
    this document's decision took that loss (ADR 6973). A profile may have each font redrawn stated there
    too, an entry a font (ADR 9903). Where the signature row's `preserve` names
    the page, each signature the conversion removes is an entry of its own after the others, naming
-   no requirement since the loss is asked at every target: what holds it, its kind, the signer, the
-   time and the reason the source states, and what verifying it over the source found (ADR 9134),
+   no requirement since the loss is asked at every target: what holds it, its kind, the signer its
+   certificate names and the time its value states (ADR 11111), the reason the source gives, and what verifying it over the source found (ADR 9134),
    and, where the row's `attach-source` asks, the file that still carries it. That file is the
    source itself, filed whole by the attachment machinery `original = "attach"` uses
    (`crates/pdf-archive-convert/src/attach.rs`, ADR 1270): the bytes every signature was made over,
@@ -1055,14 +1056,15 @@ request still outstanding past it is `Failure::CouldNotRun`, exit status 6, beca
 configuration whose requests never settle is a defect here rather than the operator's mistake.
 The exit statuses are `crates/pdf-transform/src/lib.rs::Exit`'s: 0 written, 1 a usage error, 2 an
 error, 3 written with warnings, 4 refused with nothing written, 5 refused with some output written,
-6 could not run. A named loss the archive took is such a warning, so the invoice ends at 3 for its
-`image-smoothing`, and `--quiet-warnings` makes that 0 (ADR 9813). So `convert` never starts a process, and a pass handed a full set of
+6 could not run, 7 no such file or none that can be read, 8 a password wanted. A named loss the archive took is such a warning, so the invoice ends at 3 for its
+`image-smoothing`, and `--quiet-warnings` makes that 0 (ADR 9813); so is each kind of mending the source needed
+where a file was written (`crates/pdf-transform/src/mend.rs::warnings`, ADR 11065). So `convert` never starts a process, and a pass handed a full set of
 recorded results is a pure function of its inputs. `--or-else-to`, or a profile's `[profile]
 or-else-to` where the flag is absent (ADR 9016), is the same caller asking for a second target only
 where the first refused. The binary itself runs the program confined, in
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, with the plan crossing as its command
 line (ADR 2140).
-A run that ends at 2 because its source did not open still answers
+A run that ends at 2 or 8 because its source did not open still answers
 `--report=json`, and `Report::failure_to_json` names the cause there, in `error.unopened`:
 a password, a certificate, bytes that are not a PDF, no cross-reference (ADR 6269).
 
@@ -1076,7 +1078,7 @@ flowchart TD
     EXEC["carry_out_the_requests: executor.rs::execute, results into the plan"]
     AGAIN["convert again, at most MOST_TOOL_PASSES;<br/>a tool request past it: exit 6"]
     RESOLVE{"--resolve-external-data, and a stream resolved?"}
-    DONE["exit status: 0 written, 3 warnings, 4 refused, 5 refused in part, 6 could not run"]
+    DONE["exit status: 0 written, 3 warnings, 4 refused, 5 refused in part, 6 could not run,<br/>7 no such file, 8 a password wanted"]
 
     CONV --> TEXT
     CONV --> JSON
@@ -1094,7 +1096,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224 and ADR 10238,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224 and ADR 10238,
 `crates/pdf-archive-convert/src/report/records.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page

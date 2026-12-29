@@ -1,6 +1,6 @@
 # 11128 — Every command has one picture, from one family drawn by one hand
 
-Status: accepted. Session 3468. Follows ADR 11127. The licence was read at its source on 2026-12-28.
+Status: accepted. Session 3468; points 7 and 8 and the count in point 1 corrected by session 3475, after the pictures were built ([11160](11160-the-pictures-are-a-table-of-outlines-in-the-window-s-shared-half.md)). Follows ADR 11127. The licence was read at its source on 2026-12-28.
 
 ## Context
 
@@ -26,8 +26,8 @@ Status: accepted. Session 3468. Follows ADR 11127. The licence was read at its s
 6. **Words.** In the ribbon always. In the row a picture stands without words only if it is one of these: side panel, back, forward, previous, next, minus, plus, find, save, print, undo, redo, highlight, note, text
    box, more. All others have words there too.
 7. **Compiled in, as outlines**, by a small tool that turns the chosen files into a `static` table and is not run in a build. No file is read and no font installed. Each toolkit
-   draws the outline; a picture is made when it is first shown. The 150 used are some tens of kilobytes; the whole family is not shipped.
-8. **A picture that turns its meaning in languages from right to left** (back, forward, side panel, undo) is mirrored; one with a letter in it is not used.
+   draws the outline; a picture is made when it is first shown. The 131 used are about 108 KiB of numbers; the whole family is not shipped.
+8. **A picture that turns its meaning in languages from right to left** (back, forward, side panel, undo) is mirrored. One with a letter or a digit in it (*Underline*, *Order of the Tab Key*) is used as it is drawn and is never mirrored: a letter turned round is no letter.
 
 **Systems.** The same family on all four. KDE's own theme would give the window the system's pictures, and is what its guide would like; but then the manual, the search and the four
 windows would show different pictures, and Breeze has none for half of the commands.

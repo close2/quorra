@@ -13,7 +13,8 @@
 use std::sync::LazyLock;
 
 use pdf_render::{Path, PathCommand};
-use viewer_host::menu::{self, Chord, Entry, Submenu};
+use viewer_host::command_search::chord_words;
+use viewer_host::menu::{self, Entry, Submenu};
 use viewer_host::picture::{PictureSize, picture};
 use viewer_host::tools;
 use viewer_host::{Key, Modifiers};
@@ -171,39 +172,6 @@ pub(crate) fn pressed_without_a_document(key: Key, held: Modifiers) -> Option<Ac
         .iter()
         .position(|entry| entry.chord(SYSTEM) == chord)?;
     chosen_without_a_document(index).ok()
-}
-
-/// A chord as a person reads it on the keys and in a menu: *Ctrl+Shift+S*.
-fn chord_words((key, held): Chord) -> String {
-    let mut words = String::new();
-    for (down, name) in [
-        (held.ctrl, "Ctrl+"),
-        (held.alt, "Alt+"),
-        (held.shift, "Shift+"),
-    ] {
-        if down {
-            words.push_str(name);
-        }
-    }
-    words.push_str(match key {
-        Key::Zero => "0",
-        Key::One => "1",
-        Key::Two => "2",
-        Key::Nine => "9",
-        Key::Plus => "+",
-        Key::Minus => "-",
-        Key::Equals => "=",
-        Key::Comma => ",",
-        Key::Slash => "/",
-        Key::Question => "?",
-        Key::Escape => "Esc",
-        Key::Delete => "Del",
-        Key::PageUp => "Page Up",
-        Key::PageDown => "Page Down",
-        // A letter, a function key or an arrow, whose name here is the one on the key.
-        other => return format!("{words}{other:?}"),
-    });
-    words
 }
 
 /// `path` as the path data SVG and XAML both read, filled by the nonzero rule: `F1` states that

@@ -150,6 +150,11 @@ pub(super) fn command_actions(me: &Weak<RefCell<Host>>) -> gio::SimpleActionGrou
     actions
 }
 
+/// Whether `entry` is *Find a Command…*, which has a place of its own.
+fn finds_commands(entry: &Entry) -> bool {
+    entry.acts(SYSTEM) == Some(viewer_host::WindowAct::FindCommand)
+}
+
 /// The menu of `⋮`: what is wanted most, and one submenu for each heading.
 pub(super) fn document_menu() -> gio::Menu {
     let menu = gio::Menu::new();
@@ -167,13 +172,21 @@ pub(super) fn document_menu() -> gio::Menu {
         let of_it = sections(
             heading
                 .entries()
-                .filter(|(_, entry)| !entry.is_of_the_program()),
+                .filter(|(_, entry)| !entry.is_of_the_program() && !finds_commands(entry)),
         );
         if of_it.n_items() > 0 {
             headings.append_submenu(Some(heading.title()), &of_it);
         }
     }
     menu.append_section(None, &headings);
+    // At the foot, where a person who went through the headings in vain ends up.
+    let foot = gio::Menu::new();
+    for (index, entry) in ENTRIES.iter().enumerate() {
+        if finds_commands(entry) {
+            foot.append_item(&item(index, entry));
+        }
+    }
+    menu.append_section(None, &foot);
     menu
 }
 

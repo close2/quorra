@@ -421,11 +421,11 @@ impl Host {
             // (ADR 1643).
             // Pinned to `off`, this window's worker runs no script that could ask for a sound; the
             // arm says so rather than receiving a newer worker's event in silence (ADR 1702).
-            Event::Beep { document, sound } => {
+            Event::Beep { sound, .. } => {
                 viewer_host::say!(
                     "note: {}",
                     viewer_host::script_timers::unplayed(
-                        &format!("document {}", document.0),
+                        &self.name(),
                         sound,
                         "this window has no sound for a document's script"
                     )
@@ -436,31 +436,27 @@ impl Host {
             // A sound's own samples are for a window that plays it here; this one hands it off
             // (ADR 3301).
             Event::Media {
-                document,
                 content_type,
                 media,
                 ..
-            } => self.media(document, content_type.as_deref(), media),
+            } => self.media(content_type.as_deref(), media),
             // This window plays nothing itself: every clip went to this machine's player, which a
             // rendition's stop, pause or resume cannot reach from here (ADR 3433).
             Event::OperateMedia {
-                document,
                 annotation,
                 operation,
+                ..
             } => viewer_host::say!(
-                "note: document {}: {}",
-                document.0,
+                "note: {}: {}",
+                self.name(),
                 viewer_host::sound::unassociated(annotation, operation)
             ),
             // Pinned to `off` as for a sound; the arm says so rather than receiving a newer
             // worker's event in silence (ADR 1771).
-            Event::Console { document, request } => {
+            Event::Console { request, .. } => {
                 viewer_host::say!(
                     "note: {}",
-                    viewer_host::script_timers::console(
-                        &format!("document {}", document.0),
-                        request
-                    )
+                    viewer_host::script_timers::console(&self.name(), request)
                 );
             }
             Event::ScriptQuestionWithdrawn { .. } => {

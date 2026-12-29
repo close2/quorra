@@ -1,5 +1,5 @@
 //! The picture beside each command (ADR 11128): one family, Microsoft's Fluent UI System Icons,
-//! and six drawings of this project's own where the family has none.
+//! and a few drawings of this project's own where the family has none.
 //!
 //! The outlines are compiled in as a `static` table that `tools/icons/make.py` writes from the
 //! family's files and `doc/products/ribbon.md`'s names, so nothing is read or parsed at launch and
@@ -199,6 +199,24 @@ mod tests {
                 .windows(2)
                 .all(|two| two[0].command < two[1].command)
         );
+    }
+
+    /// The table of commands and the page name the same picture for a command, so that the picture a
+    /// window shows is the one the table states.
+    #[test]
+    fn the_command_table_and_the_page_name_one_picture() {
+        use crate::menu::{ENTRIES, Picture as Named};
+        for (command, family) in stated() {
+            let Some(entry) = ENTRIES.iter().find(|entry| entry.label == command) else {
+                continue;
+            };
+            let named = match entry.picture {
+                Named::Family(name) => name,
+                Named::Own(_) => "own",
+                Named::Words => "words",
+            };
+            assert_eq!(named, family, "{command}");
+        }
     }
 
     /// Every point of every picture, at each size and both ways of reading, lies in its square.

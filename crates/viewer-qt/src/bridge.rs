@@ -42,7 +42,8 @@
 //! that one promise in one place, with a test on it, is what keeps it.
 
 use crate::host::{
-    Host, leader_cycles, reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
+    Host, command_not_found, command_prompt, leader_cycles, outline_ink, reached_stop, rule_pieces,
+    rule_thickness, wheel_in_pixels,
 };
 
 /// The generated bridge.
@@ -96,7 +97,7 @@ pub mod ffi {
         /// 151's `/C`, set on every outline row and on no other.
         inked: bool,
         /// Table 151's `/C` as `0xRRGGBB`, eight bits a component; read only where
-        /// [`Self::inked`]. Drawn as `Qt::ForegroundRole`.
+        /// [`Self::inked`]. Drawn as `Qt::ForegroundRole`, as [`outline_ink`] says.
         ink: u32,
         /// Table 152's bit 1, "display the item in italic", drawn in `Qt::FontRole`.
         italic: bool,
@@ -663,6 +664,8 @@ pub mod ffi {
         /// other two hosts, because a notice that differs between two binaries of one program is
         /// two claims about one obligation.
         notices: bool,
+        /// *Find a Command…* should be put on the screen, for `notices`' reason (ADR 11166).
+        find_command: bool,
         /// Table 147's `/FitWindow` or `/CenterWindow` is owed now that the first frame is up:
         /// the window asks `place_window` with its own extents and resizes or moves itself by the
         /// answer, because Rust never calls a Qt object (ADR 1429).
@@ -874,6 +877,21 @@ pub mod ffi {
         checked: bool,
     }
 
+    /// One line of *Find a Command…*: `viewer_host::command_search::Line`.
+    #[derive(Debug, Clone)]
+    struct QtCommandLine {
+        /// The entry's index in `viewer_host::menu::ENTRIES`.
+        index: usize,
+        /// Its name.
+        name: String,
+        /// The way to it in the menus, or why it can do nothing now.
+        beneath: String,
+        /// Its key in words, or empty for one that has none.
+        key: String,
+        /// Whether it can do anything now; one that cannot is shown dimmed.
+        enabled: bool,
+    }
+
     /// One place in the row of buttons or in a task's bar: `viewer_host::tools::Place`.
     #[derive(Debug, Clone)]
     struct QtToolPlace {
@@ -932,6 +950,11 @@ pub mod ffi {
     }
 
     extern "Rust" {
+        /// The colour an outline entry that states `ink` is drawn in on `ground`, both
+        /// `0xRRGGBB`; 0 where the window's own colour for text is meant
+        /// (`viewer_host::ItemStyle::ink_on`).
+        fn outline_ink(ink: u32, ground: u32) -> u32;
+
         /// One document, one viewer, and everything a window needs to draw it.
         type Host;
 
@@ -1098,9 +1121,10 @@ pub mod ffi {
         fn answer_script_question(self: &mut Host, button: i32, typed: &str);
         /// How long the script's dialogue waits before asking `poll_script_question`, in ms.
         fn script_question_wait(self: &Host) -> u32;
-        /// Sends a tick of no time and answers whether the script's question is still
-        /// outstanding: `false` is a question withdrawn, its dialogue to close (ADR 1643).
-        fn poll_script_question(self: &mut Host) -> bool;
+        /// Sends a tick of no time and answers how long until the next look at the script's
+        /// question, in milliseconds; nought is a question withdrawn, its dialogue to close
+        /// (ADRs 1643, 11124).
+        fn poll_script_question(self: &mut Host) -> u32;
         /// The headings the restrictions menu bar carries, one per group of `restriction_menu`'s
         /// entries at depth 0 — `viewer_host::Restrictions::headings`.
         ///
@@ -1131,6 +1155,14 @@ pub mod ffi {
         fn command_menu(self: &Host, heading: usize) -> Vec<QtCommandEntry>;
         /// A person chose the entry at `entry` in `viewer_host::menu::ENTRIES`.
         fn choose_command(self: &mut Host, entry: usize);
+        /// What *Find a Command…* lists for what was typed, the likeliest first.
+        fn command_lines(self: &Host, typed: &str) -> Vec<QtCommandLine>;
+        /// A person chose the entry at `entry` in that list.
+        fn choose_found_command(self: &mut Host, entry: usize);
+        /// What stands in that list's empty field.
+        fn command_prompt() -> String;
+        /// What that list says where nothing was found.
+        fn command_not_found(typed: &str) -> String;
         /// What stands in the row of buttons, from left to right.
         fn tool_row(self: &Host) -> Vec<QtToolPlace>;
         /// What stands in the bar of the task chosen, or `behind` its *more*.
@@ -1155,7 +1187,7 @@ pub mod ffi {
         /// The tool in the hand is put down.
         fn put_the_tool_down(self: &mut Host);
         /// The picture of the command called `label`, as steps and coordinates in a square of
-        /// twenty; empty where it stands with its words.
+        /// twenty, the part that is red after a step of 4; empty where it stands with its words.
         fn tool_picture(self: &Host, label: &str, right_to_left: bool) -> Vec<f32>;
         /// Every control the window has just placed, with the minimum its style gives it.
         ///

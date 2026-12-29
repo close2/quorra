@@ -589,6 +589,33 @@ impl Valid {
     }
 }
 
+impl Reservation {
+    /// The reservation a certification path that ended at no anchor is.
+    #[must_use]
+    pub fn of_path(trust: &Trust) -> Self {
+        match trust {
+            Trust::NoAnchorSupplied => Self::NoAnchorSupplied,
+            Trust::NoPathToAnyAnchor { examined } => Self::NoPathToAnyAnchor {
+                examined: *examined,
+            },
+            Trust::Refused { refusal, .. } => Self::PathRefused {
+                refusal: refusal.clone(),
+            },
+            Trust::Cut {
+                bound, examined, ..
+            } => Self::PathSearchCut {
+                bound: *bound,
+                examined: *examined,
+            },
+            // Unreachable while `Anchored::of` answers `Some` for exactly `Trust::Anchored`,
+            // and named rather than folded into one of the three above: [`Trust`] is
+            // `#[non_exhaustive]`, and a variant added later must arrive as a reservation of
+            // its own rather than as somebody else's sentence.
+            _ => Self::PathAnswerNotRecognised,
+        }
+    }
+}
+
 /// §12.8.1's three questions answered together, for one signature.
 ///
 /// **Two variants, closed, and closed on purpose**: a verdict either says the word or says why it
@@ -627,26 +654,7 @@ impl Verdict {
                 timestamps,
                 when,
             ),
-            None => Self::Reserved(match trust {
-                Trust::NoAnchorSupplied => Reservation::NoAnchorSupplied,
-                Trust::NoPathToAnyAnchor { examined } => Reservation::NoPathToAnyAnchor {
-                    examined: *examined,
-                },
-                Trust::Refused { refusal, .. } => Reservation::PathRefused {
-                    refusal: refusal.clone(),
-                },
-                Trust::Cut {
-                    bound, examined, ..
-                } => Reservation::PathSearchCut {
-                    bound: *bound,
-                    examined: *examined,
-                },
-                // Unreachable while `Anchored::of` answers `Some` for exactly `Trust::Anchored`,
-                // and named rather than folded into one of the three above: [`Trust`] is
-                // `#[non_exhaustive]`, and a variant added later must arrive as a reservation of
-                // its own rather than as somebody else's sentence.
-                _ => Reservation::PathAnswerNotRecognised,
-            }),
+            None => Self::Reserved(Reservation::of_path(trust)),
         }
     }
 

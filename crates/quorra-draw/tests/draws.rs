@@ -146,15 +146,15 @@ fn a_page_the_document_does_not_have_is_declined_with_status_four() {
 }
 
 #[test]
-fn a_file_that_does_not_exist_is_status_one_and_bad_arguments_status_two() {
+fn a_file_that_does_not_exist_is_status_seven_and_bad_arguments_status_one() {
     let dir = fixture("statuses");
     assert_eq!(
         run(&[&path(&dir, "absent.pdf"), "-o", &path(&dir, "x.png")])
             .status
             .code(),
-        Some(1)
+        Some(7)
     );
-    assert_eq!(run(&[&path(&dir, "page.pdf")]).status.code(), Some(2));
+    assert_eq!(run(&[&path(&dir, "page.pdf")]).status.code(), Some(1));
 }
 
 #[test]

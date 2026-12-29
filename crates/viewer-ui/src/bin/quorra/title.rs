@@ -21,14 +21,14 @@ pub(crate) const NOT_DRAWN: &str = "this page could not be drawn";
 ///
 /// `named` is already Table 147's choice (`App::named`): "the document title taken from the
 /// dc:title element of the XMP metadata stream" where `/DisplayDocTitle` is true, the file's name
-/// otherwise. `incomplete` is `(items, pages)` from `Query::Reports`, asked for every page on
-/// screen; `None` or no items says nothing.
+/// otherwise. `incomplete` is `Viewer::undrawn`'s `(items, pages)`, asked for every page on
+/// screen; no items says nothing.
 pub(crate) fn composed(
     dirty: bool,
     named: &str,
     caption: &str,
     notes: &str,
-    incomplete: Option<(usize, usize)>,
+    (items, pages): (usize, usize),
 ) -> String {
     let mark = if dirty { "• " } else { "" };
     // No caption before the document is taken in, which is when a bar is in the title.
@@ -37,11 +37,10 @@ pub(crate) fn composed(
     } else {
         format!(" — {caption}")
     };
-    let incomplete = match incomplete {
-        Some((items, pages)) if items > 0 => {
-            format!(" — incomplete: {items} item(s) not drawn on {pages} page(s) on screen")
-        }
-        _ => String::new(),
+    let incomplete = if items > 0 {
+        format!(" — incomplete: {items} item(s) not drawn on {pages} page(s) on screen")
+    } else {
+        String::new()
     };
     viewer_host::terminal::line(format_args!("{mark}{named}{caption}{notes}{incomplete}"))
 }
@@ -92,7 +91,7 @@ mod tests {
     /// 2290's declined pages, which reach the title only through the count.
     #[test]
     fn an_unsaved_document_keeps_its_count_of_what_was_not_drawn() {
-        let title = composed(true, "Report", "page 1 of 2", "", Some((1, 1)));
+        let title = composed(true, "Report", "page 1 of 2", "", (1, 1));
         assert_eq!(
             title,
             "• Report — page 1 of 2 — incomplete: 1 item(s) not drawn on 1 page(s) on screen"
@@ -104,11 +103,10 @@ mod tests {
     #[test]
     fn the_name_is_table_147s_and_an_empty_caption_says_nothing() {
         assert_eq!(
-            composed(false, "dc:title", "", " — reading", Some((3, 2))),
+            composed(false, "dc:title", "", " — reading", (3, 2)),
             "dc:title — reading — incomplete: 3 item(s) not drawn on 2 page(s) on screen"
         );
-        assert_eq!(composed(false, "a.pdf", "", "", Some((0, 0))), "a.pdf");
-        assert_eq!(composed(false, "a.pdf", "", "", None), "a.pdf");
+        assert_eq!(composed(false, "a.pdf", "", "", (0, 0)), "a.pdf");
     }
 
     /// U02: a window on the processor's surface says ADR 3984's sentence whatever its last frame

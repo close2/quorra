@@ -70,6 +70,7 @@ fn every_key_the_table_states_has_one_in_this_toolkit() {
             Stated::W => Gdk::w,
             Stated::Y => Gdk::y,
             Stated::Z => Gdk::z,
+            Stated::Q => Gdk::q,
             Stated::Zero => Gdk::_0,
             Stated::Plus => Gdk::plus,
             Stated::Minus => Gdk::minus,

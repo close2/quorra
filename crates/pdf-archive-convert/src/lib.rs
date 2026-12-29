@@ -694,6 +694,15 @@ fn convert_the_document(
     conversion.decisions = spent.decisions();
     conversion.drawings = pictures.drawings();
     warn_of_the_losses_taken(plan, &conversion, &mut report);
+    if !report.outputs.is_empty() {
+        // Every verb says what its source had to have mended (ADR 11065); a refusal says why
+        // nothing was written, and has its own words for the same repairs.
+        for document in &documents {
+            report
+                .warnings
+                .extend(pdf_transform::mend::warnings(document, plan.source));
+        }
+    }
     Ok(Converted { report, conversion })
 }
 

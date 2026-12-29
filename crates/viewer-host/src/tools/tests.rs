@@ -71,28 +71,29 @@ fn page_size_and_task_are_in_sight_everywhere() {
     }
 }
 
-/// Every button without words has a picture, and it lies in its square, either way round.
+/// ADR 11126's errand *highlight words already marked* is one step wherever the row has no room for
+/// the button: it comes with the marking, and can be pressed then.
+#[test]
+fn highlight_is_one_step_away_once_words_are_marked() {
+    let highlight = Place::Command(named("Highlight").expect("it is in the table"));
+    for system in SYSTEMS {
+        let layout = layout(system);
+        assert!(
+            layout.row.contains(&highlight) != layout.for_marked_words.contains(&highlight),
+            "{system:?}"
+        );
+    }
+}
+
+/// Every button without words has a picture. That it lies in its square is `crate::picture`'s test.
 #[test]
 fn a_button_without_words_has_a_picture() {
-    let more = std::iter::once("More");
     let wordless = ENTRIES
         .iter()
         .filter(|entry| stands_without_words(entry))
         .map(|entry| entry.label);
-    for label in wordless.chain(more) {
-        for right_to_left in [false, true] {
-            let path = picture(label, right_to_left).expect(label);
-            let bounds = path
-                .bounds(pdf_render::Transform::IDENTITY)
-                .expect("a picture has a path");
-            assert!(
-                bounds.min.x >= 0.0
-                    && bounds.min.y >= 0.0
-                    && bounds.max.x <= picture::EXTENT
-                    && bounds.max.y <= picture::EXTENT,
-                "{label}: {bounds:?}"
-            );
-        }
+    for label in wordless.chain(std::iter::once(MORE)) {
+        assert!(crate::picture::picture(label).is_some(), "{label}");
     }
 }
 

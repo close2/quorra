@@ -514,8 +514,8 @@ const SIGNATURE_LOSS: &str = "this conversion rewrote the bytes the signature co
 /// A rewrite leaves no signature that verifies (ISO 32000-2 §12.8.1), and the loss is asked of
 /// every signed source at every target, so no failed row's entry carries it and the entries name
 /// no requirement, as the rebuild's do. Each entry is the report's own facts about the signature
-/// (`super::report::describe_signature`): what holds it, its kind, `/Name`, `/M` and `/Reason`
-/// as the source states them, and the coverage, integrity and authenticity sentences this program
+/// (`super::report::describe_signature`): what holds it, its kind, who signed and when (ADR 11111),
+/// `/Reason` as the source states it, and the coverage, integrity and authenticity sentences this program
 /// wrote when it verified the signature over the source's bytes. A value the source states is
 /// written with every character outside printable ASCII as `<U+XXXX>`. Where the signed original
 /// is attached, `signed_original` is the name it is filed under, and each entry says the
@@ -543,6 +543,7 @@ pub(super) fn signature_entries(
         let stated = |value: Option<&String>| {
             value.map_or_else(|| "not stated".to_owned(), |value| escaped(value))
         };
+        let named = signature.name.as_ref().map(super::report::signer_named);
         // Writing into a `String` cannot fail, so each `write!` result is discarded deliberately.
         let _ = write!(
             out,
@@ -550,10 +551,13 @@ pub(super) fn signature_entries(
              Name: {}\n   Time of signing: {}\n   Reason: {}\n",
             before.saturating_add(offset).saturating_add(1),
             escaped(&signature.at.to_string()),
-            stated(signature.name.as_ref()),
+            stated(named.as_ref()),
             stated(signature.signed_at.as_ref()),
             stated(signature.reason.as_ref()),
         );
+        if let Some(stated) = &signature.stated_name {
+            let _ = writeln!(out, "   Named otherwise by the file: {}", escaped(stated));
+        }
         if let Some(permitted) = &signature.permitted {
             let _ = writeln!(
                 out,

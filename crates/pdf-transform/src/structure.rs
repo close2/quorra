@@ -117,6 +117,8 @@ mod report;
 mod wrapper;
 mod write;
 
+pub(crate) use hierarchy::Hierarchy;
+
 /// How deep the structure hierarchy is walked.
 ///
 /// §14.7.2 puts no bound on the hierarchy's height, so this one is the parser's `max_depth`: a
@@ -174,8 +176,11 @@ pub(crate) trait Host {
     fn replace_object(&mut self, at: usize, id: ObjectId) -> Result<ObjectId, AssemblyError>;
     /// Fills a slot this module reserved.
     fn place_object(&mut self, id: ObjectId, object: Object);
-    /// Refuses a source object to the closure walk, so that nothing drags it in by reference.
-    fn block_object(&mut self, at: usize, id: ObjectId);
+    /// Refuses source elements to the closure walk, so that nothing drags them in by reference.
+    ///
+    /// A host that holds the source's [`Hierarchy`] knows an element without being told, and may
+    /// leave the iterator alone.
+    fn block_elements(&mut self, at: usize, elements: &mut dyn Iterator<Item = ObjectId>);
 }
 
 /// One kept child of a structure element, before the output's numbering is known.
@@ -193,7 +198,7 @@ enum Child {
     /// promise is that "\[e]very kept element is given its slot here, before any page is built,
     /// so that a reference to one from anywhere in the closure maps to the rebuilt element
     /// rather than dragging the source's whole subtree in behind it" — and carrying a content
-    /// item's values inside [`Carry::child`] would break it, because `child` runs while the
+    /// item's values inside [`Carry::keep`] would break it, because `keep` runs while the
     /// hierarchy is still being decided and [`Carry::number`] has not handed out a slot yet. A
     /// document that writes a `/P` back-reference on its object references would then copy the
     /// containing element through the closure walk, and the element's own `replace` a moment
@@ -222,20 +227,6 @@ struct Element {
     page: Option<ObjectId>,
 }
 
-/// What one child of a structure element turned out to be.
-enum Outcome {
-    /// A kept child.
-    Kept(Child),
-    /// A child element stating no children, kept where its parent is, with its `/ID` if any.
-    Contentless(ObjectId, Option<Object>),
-    /// A content item on a page the output does not hold.
-    DroppedItem,
-    /// A marked-content item with no `/Pg` anywhere to place it on.
-    Unplaceable,
-    /// An element that reaches nothing, or a child of no kind Table 355 names.
-    Dropped,
-}
-
 /// §14.7's structure, planned over what the output's pages reach.
 pub(crate) struct Carry {
     /// The output's `/StructTreeRoot`.
@@ -257,6 +248,8 @@ pub(crate) struct Carry {
     next_key: i64,
     /// Table 354's `/RoleMap`, merged.
     role_map: BTreeMap<Vec<u8>, Object>,
+    /// The sources some of whose elements were dropped.
+    pruned: BTreeSet<usize>,
     /// Table 354's `/ClassMap`, merged.
     class_map: BTreeMap<Vec<u8>, Object>,
     /// Per source, the class names §14.7.6.2 made this carry rename: the old bytes to the new.
@@ -327,6 +320,9 @@ impl Carry {
     /// `Ok(None)` where no contributing document states a `/StructTreeRoot`, which is the common
     /// case and costs nothing at all.
     ///
+    /// `shared` is the hierarchy of a verb that writes many outputs out of its one source and read
+    /// the tree once for all of them; `None` has each contributing document's read here.
+    ///
     /// Every kept element is given its slot here, before any page is built, so that a reference
     /// to one from anywhere in the closure maps to the rebuilt element rather than dragging the
     /// source's whole subtree in behind it.
@@ -342,6 +338,7 @@ impl Carry {
         pages: &[CarriedPage],
         warnings: &mut Vec<Warning>,
         source_of: &dyn Fn(usize) -> usize,
+        shared: Option<&Hierarchy>,
     ) -> Result<Option<Self>, Refusal> {
         let mut roots: Vec<(usize, Dictionary)> = Vec::new();
         for at in contributing {
@@ -366,6 +363,7 @@ impl Carry {
             object_keys: Vec::new(),
             next_key: 0,
             role_map: BTreeMap::new(),
+            pruned: BTreeSet::new(),
             class_map: BTreeMap::new(),
             class_renames: BTreeMap::new(),
             role_renames: BTreeMap::new(),
@@ -431,9 +429,17 @@ impl Carry {
         }
 
         for (at, root_dict) in &roots {
-            carry.read_root(host, *at, root_dict, warnings, source_of);
             let pages_here = carried.get(at).cloned().unwrap_or_default();
-            carry.decide(host, *at, root_dict, &pages_here)?;
+            let read;
+            let tree = if let Some(shared) = shared {
+                shared
+            } else {
+                read = host.source(*at).map_or_default(Hierarchy::of);
+                &read
+            };
+            carry.decide(host, *at, tree, &pages_here);
+            // After the elements are decided, because a class only a dropped one names stays.
+            carry.read_root(host, *at, root_dict, warnings, source_of);
         }
         carry.number(host)?;
         carry.wrap_documents(host)?;

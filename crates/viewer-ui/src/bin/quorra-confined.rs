@@ -95,6 +95,8 @@ mod archiving;
 mod arguments;
 #[path = "quorra-confined/asking.rs"]
 mod asking;
+#[path = "quorra-confined/commands.rs"]
+mod commands;
 #[path = "quorra-confined/device.rs"]
 mod device;
 #[path = "quorra-confined/events.rs"]
@@ -133,7 +135,7 @@ use viewer_core::{Command, DocumentId, Event};
 use viewer_host::Asking;
 use viewer_host::drawing::Drawing;
 use viewer_host::trace::{Topic, Trace};
-use viewer_ui::chrome::{Chrome, PasswordCard, QuestionCard, RestrictionsCard};
+use viewer_ui::chrome::{Chrome, CommandCard, PasswordCard, QuestionCard, RestrictionsCard};
 use viewer_ui::software::SoftwareSurface;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
@@ -277,6 +279,8 @@ struct Host {
     /// While it is shown it has the keyboard and the pointer, as the password card does.
     question: QuestionCard,
     permissions: RestrictionsCard,
+    /// *Find a Command…*, which is this window's menu (ADR 11166).
+    commands: CommandCard,
     asked: Option<asking::Asked>,
     /// How many questions the document has put since the person last did something, after which it is
     /// asked about itself (ADR 10445).
@@ -472,6 +476,7 @@ impl Host {
             media_files: viewer_host::MediaFiles::default(),
             question: QuestionCard::default(),
             permissions: RestrictionsCard::default(),
+            commands: CommandCard::default(),
             asked: None,
             in_a_row: viewer_host::question_queue::InARow::default(),
             files: viewer_host::asker::Files::default(),
@@ -596,10 +601,19 @@ impl ApplicationHandler<Woken> for Host {
                 state: ElementState::Pressed,
                 ..
             } if self.permissions.shown => self.left_button(ElementState::Pressed),
+            // Where a person looks for a menu.
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: winit::event::MouseButton::Right,
+                ..
+            } if self.card_up().is_none() => self.find_a_command(),
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
             }
             WindowEvent::MouseWheel { .. } if self.permissions.shown => {}
+            WindowEvent::MouseWheel { delta, .. } if self.commands.search.shown => {
+                self.wheel_the_commands(delta);
+            }
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::RedrawRequested => self.present(),
             // Said rather than ignored (trap 5): ADR 4149 makes a drop open in every window that

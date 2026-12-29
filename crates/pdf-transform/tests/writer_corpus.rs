@@ -338,7 +338,9 @@ fn listing(name: &str, bytes: &[u8]) -> Result<Vec<(String, Option<usize>)>, Str
         .iter()
         .map(|entry| match entry {
             Listed::Attachment(entry) => (entry.name.clone(), entry.page),
-            Listed::Image(_) => panic!("an image in an attachment listing"),
+            Listed::Image(_) | Listed::Weighing(_) => {
+                panic!("not an attachment in an attachment listing")
+            }
         })
         .collect())
 }

@@ -25,6 +25,8 @@
 //! quorra-transform optimize    in.pdf -o out.pdf
 //! quorra-transform optimize    in.pdf --object-streams disable --recompress none -o out.pdf
 //! quorra-transform optimize    in.pdf --images quality=80 -o out.pdf
+//! quorra-transform optimize    in.pdf --what
+//! quorra-transform optimize    in.pdf --draw-heavy=200 -o out.pdf
 //! quorra-transform archive     in.pdf --to 4 -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --authorise image-smoothing -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --or-else-to 4 -o out.pdf
@@ -35,8 +37,9 @@
 //! **Diagnostics go to stderr, always.** stdout carries bytes (under `-o -`) or the report, never
 //! prose — the same discipline as `tools/pdf-retrieve`. The exit status is RFC 0002 section 4.4's:
 //! 0 clean, 2 the file defeated us, 3 written with warnings — a named loss an archive took is one
-//! (ADR 9813) — 4 refused by name with nothing written, 5 refused in part with files written, 6 this
-//! program could not run, 1 a usage error.
+//! (ADR 9813), and so is a source that had to be mended (ADR 11065) — 4 refused by name with nothing
+//! written, 5 refused in part with files written, 6 this program could not run, 7 a file named is not
+//! there or cannot be read, 8 a password is needed, 1 a usage error.
 //!
 //! **This program is the first consumer of `pdf_transform`'s seam and nothing more**: it turns
 //! argv into a [`pdf_transform::Plan`] or a [`pdf_archive_convert::ArchivePlan`], opens paths into [`pdf_transform::Source`]s and [`pdf_transform::Sinks`], and prints what
@@ -64,7 +67,7 @@ use pdf_model::icc::Identification;
 use pdf_transform::attachments::{Action, AttachmentsPlan, OnPage, Payload, parse_iso_8601};
 use pdf_transform::images::ImagesPlan;
 use pdf_transform::merge::{Input, MergePlan};
-use pdf_transform::optimize::OptimizePlan;
+use pdf_transform::optimize::{OptimizePlan, SmallerPlan};
 use pdf_transform::optimize_images::ImageRecompression;
 use pdf_transform::pages::{Angle, Edit, PagesPlan};
 use pdf_transform::passwords::PasswordList;
@@ -72,8 +75,10 @@ use pdf_transform::pattern::Pattern;
 use pdf_transform::range::Selection;
 use pdf_transform::redact::{OnRefusal, RedactPlan};
 use pdf_transform::render::{ImageFormat, RenderPlan, Sizing, parse_boundary};
+use pdf_transform::smaller;
 use pdf_transform::split::{Pieces, SplitPlan};
 use pdf_transform::update::{INFORMATION_KEYS, InfoEntry};
+use pdf_transform::weigh::WeighPlan;
 
 use pdf_syntax::serialize::{ObjectStreams, Streams};
 use pdf_transform::confined::{Reading, World};
@@ -146,6 +151,8 @@ enum Failure {
         named: PathBuf,
         /// Why: the reading's error, or what is wrong with the list, which holds none of it.
         because: String,
+        /// Whether it is the reading that failed: the list is not there or cannot be read.
+        unread: bool,
     },
     /// The terminal the question was put on could not be read from.
     #[error("--restrictions=ask: the answer could not be read ({0})")]
@@ -164,10 +171,8 @@ impl Failure {
     fn exit(&self) -> Exit {
         match self {
             Self::Usage(_) | Self::Configuration(_) => Exit::Usage,
-            Self::Unreadable(..)
-            | Self::Password(..)
-            | Self::PasswordList { .. }
-            | Self::Answer(_) => Exit::Error,
+            Self::Unreadable(..) | Self::PasswordList { unread: true, .. } => Exit::Unreadable,
+            Self::Password(..) | Self::PasswordList { .. } | Self::Answer(_) => Exit::Error,
             Self::Refused(refusal) => refusal.exit(),
             Self::CouldNotRun(_) => Exit::CouldNotRun,
         }
@@ -300,10 +305,10 @@ const VALUED: &[&str] = &[
 
 /// The flags whose value is optional and, when given, is written inline with `=`.
 ///
-/// `--at-bookmarks[=depth]` is the only one and RFC 0002 section 6.1 spells it that way. It
-/// cannot be in [`VALUED`]: a flag that consumed the next argument could not tell
+/// `--at-bookmarks[=depth]` is RFC 0002 section 6.1's and `--draw-heavy[=dots]` is ADR 11056's.
+/// Neither can be in [`VALUED`]: a flag that consumed the next argument could not tell
 /// `--at-bookmarks in.pdf` from a depth.
-const OPTIONAL: &[&str] = &["--at-bookmarks"];
+const OPTIONAL: &[&str] = &["--at-bookmarks", "--draw-heavy"];
 
 /// Every flag this program knows, so an unknown one is a usage error rather than ignored.
 const KNOWN: &[&str] = &[
@@ -315,6 +320,8 @@ const KNOWN: &[&str] = &[
     "--format",
     "--min-pixels",
     "--list",
+    "--what",
+    "--draw-heavy",
     "--native",
     "--no-mask",
     "--page-box",
@@ -462,6 +469,8 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
             "--compression-level",
             "--linearize",
             "--images",
+            "--draw-heavy",
+            "--what",
         ],
         "redact" => &["--image-samples", "--partial-output"],
         "archive" => &[
@@ -841,15 +850,13 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
 
     name_the_profile(io, &arguments, done.conversion.as_mut())?;
     let report = &done.report;
-    for warning in &report.warnings {
-        match warning.page {
-            Some(page) => errln!(io, "warning: page {page}: {}", warning.detail),
-            None => errln!(io, "warning: {}", warning.detail),
-        }
+    for line in warning_lines(report) {
+        errln!(io, "warning: {line}");
     }
     for declined in &report.refused {
         errln!(io, "refused: {}: {}", declined.subject, declined.detail);
     }
+    print_heavy_pages(io, &arguments, report)?;
     // A removed PDF/UA identification is a loss the output embodies, said where a warning is.
     for settled in &report.accessibility {
         if let Some(loss) = settled.settlement.loss() {
@@ -872,6 +879,61 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
         arguments.switch("--strict"),
         arguments.switch("--quiet-warnings"),
     ))
+}
+
+/// The report's warnings as a person reads them: a line each, and one line for what is true of many
+/// pieces of a split.
+///
+/// A split into single pages says the same few things of every page of the document, with other
+/// figures in them (ADR 11059): 7903 lines for ISO 32000-2, in which nobody finds the one that
+/// matters. So the first is said, with how many more pieces it is true of, and the JSON report has
+/// each.
+fn warning_lines(report: &Report) -> Vec<String> {
+    let line = |warning: &pdf_transform::Warning| match warning.page {
+        Some(page) => format!("page {page}: {}", warning.detail),
+        None => warning.detail.clone(),
+    };
+    let pieces: Vec<&str> = report
+        .outputs
+        .iter()
+        .filter(|output| matches!(output.origin, pdf_transform::Origin::Piece { .. }))
+        .map(|output| output.name.as_str())
+        .collect();
+    if pieces.len() < 2 {
+        return report.warnings.iter().map(line).collect();
+    }
+    let names: std::collections::BTreeSet<&str> = pieces.into_iter().collect();
+    // What was said, less the piece's name and the figures: two pieces' lines of one kind.
+    let kind = |said: &str| -> String {
+        let of_a_piece = said
+            .split_once(": ")
+            .filter(|(name, _)| names.contains(name))
+            .map_or(said, |(_, rest)| rest);
+        of_a_piece
+            .chars()
+            .filter(|character| !character.is_ascii_digit())
+            .collect()
+    };
+    let mut lines: Vec<(String, usize)> = Vec::new();
+    let mut known: BTreeMap<String, usize> = BTreeMap::new();
+    for warning in &report.warnings {
+        let said = line(warning);
+        let at = *known.entry(kind(&said)).or_insert(lines.len());
+        match lines.get_mut(at) {
+            Some((_, times)) => *times = times.saturating_add(1),
+            None => lines.push((said, 1)),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(said, times)| match times {
+            1 => said,
+            _ => format!(
+                "{said} [and {} more like it, with other figures; --report=json has each]",
+                times.saturating_sub(1)
+            ),
+        })
+        .collect()
 }
 
 /// What one conversion needs besides its plan: the command line, the opened inputs and the limits
@@ -1394,10 +1456,7 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
             edits: page_edits(arguments)?,
             names: names("pages")?,
         })),
-        "optimize" => Ok(Plan::Optimize(optimize_plan(
-            arguments,
-            names("optimize")?,
-        )?)),
+        "optimize" => optimize_job(arguments, output, || names("optimize")),
         "redact" => redact_plan(arguments, names("redact")?).map(Plan::Redact),
         "archive" => {
             let target = archive_target(arguments)?;
@@ -2498,6 +2557,68 @@ fn optimize_plan(arguments: &Arguments, names: Pattern) -> Result<OptimizePlan, 
     })
 }
 
+/// `optimize`: a weighing under `--what`, a rewrite that draws the heavy pages under
+/// `--draw-heavy`, and the plain rewrite otherwise.
+fn optimize_job(
+    arguments: &Arguments,
+    output: Option<&str>,
+    names: impl Fn() -> Result<Pattern, Failure>,
+) -> Result<Plan, Failure> {
+    if arguments.switch("--what") {
+        if output.is_some() {
+            return Err(Failure::Usage(
+                "--what says what takes the room and writes nothing, so it takes no -o".to_owned(),
+            ));
+        }
+        return Ok(Plan::Weigh(WeighPlan {
+            source: 0,
+            dots: heavy_dots(arguments)?.unwrap_or(smaller::DOTS),
+        }));
+    }
+    let rewrite = optimize_plan(arguments, names()?)?;
+    Ok(match heavy_dots(arguments)? {
+        Some(dots) => Plan::Smaller(Box::new(SmallerPlan {
+            rewrite,
+            draw_heavy: Some(dots),
+        })),
+        None => Plan::Optimize(rewrite),
+    })
+}
+
+/// Says on stderr what became of each heavy page: the loss a person chose, page by page, whatever
+/// else is printed.
+fn print_heavy_pages(
+    io: &mut dyn World,
+    arguments: &Arguments,
+    report: &Report,
+) -> Result<(), Failure> {
+    let dots = heavy_dots(arguments)?.unwrap_or(smaller::DOTS);
+    for output in &report.outputs {
+        if let pdf_transform::Origin::Optimized { heavy, .. } = &output.origin {
+            for page in heavy {
+                errln!(io, "heavy: {}", page.sentence(dots));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `optimize --draw-heavy[=<dots>]`: the dots an inch, [`smaller::DOTS`] where the flag states
+/// none, or `None` without the flag.
+fn heavy_dots(arguments: &Arguments) -> Result<Option<u16>, Failure> {
+    let stated = arguments.parsed::<u16>(&["--draw-heavy"])?;
+    let allowed = smaller::FEWEST_DOTS..=smaller::MOST_DOTS;
+    match stated {
+        Some(dots) if !allowed.contains(&dots) => Err(Failure::Usage(format!(
+            "--draw-heavy takes {} to {} dots an inch, not {dots}",
+            smaller::FEWEST_DOTS,
+            smaller::MOST_DOTS
+        ))),
+        Some(dots) => Ok(Some(dots)),
+        None => Ok(arguments.switch("--draw-heavy").then_some(smaller::DOTS)),
+    }
+}
+
 /// `optimize --images quality=<n>`: RFC 0002 section 6.5's lossy pass, asked for by name.
 ///
 /// `downsample=` is the section's other knob and is refused by name: an image's placed size is
@@ -3026,7 +3147,12 @@ fn protection(
     if !matches!(
         job,
         Job::Seam(
-            Plan::Split(_) | Plan::Merge(_) | Plan::Pages(_) | Plan::Optimize(_) | Plan::Redact(_)
+            Plan::Split(_)
+                | Plan::Merge(_)
+                | Plan::Pages(_)
+                | Plan::Optimize(_)
+                | Plan::Smaller(_)
+                | Plan::Redact(_)
         )
     ) {
         return Err(Failure::Usage(
@@ -3066,15 +3192,24 @@ fn password_from(io: &mut dyn World, fd: u32) -> Result<Secret, Failure> {
 fn password_list_from(io: &mut dyn World, named: PathBuf) -> Result<PasswordList, Failure> {
     let read = io
         .password_list(&named)
-        .map_err(|error| format!("cannot be read ({error})"))
-        .and_then(|bytes| PasswordList::read(bytes).map_err(|error| error.to_string()));
-    read.map_err(|because| Failure::PasswordList { named, because })
+        .map_err(|error| (format!("cannot be read ({error})"), true))
+        .and_then(|bytes| PasswordList::read(bytes).map_err(|error| (error.to_string(), false)));
+    read.map_err(|(because, unread)| Failure::PasswordList {
+        named,
+        because,
+        unread,
+    })
 }
 
 /// A listing on stdout, one line per entry, for a person; `--report=json` is for a program.
 fn print_listing(io: &mut dyn World, report: &Report) {
     for listed in &report.listed {
         match listed {
+            Listed::Weighing(weighing) => {
+                for line in weighing.lines() {
+                    outln!(io, "{line}");
+                }
+            }
             Listed::Image(image) => outln!(
                 io,
                 "page {}\t{}x{}\t{} bpc\t{}\t{}{}{}",
@@ -3142,7 +3277,7 @@ verbs:
   split        one document into many        -o 'page-%d.pdf'
   merge        several documents into one    a.pdf b.pdf [--collate] -o out.pdf
   pages        one document's pages edited   --delete | --rotate | --move | --insert
-  optimize     one document rewritten smaller, losslessly   -o out.pdf
+  optimize     one document rewritten smaller, losslessly   -o out.pdf | --what
   redact       one document's /Redact annotations applied (ISO 32000-2 §12.5.6.23):
                the marked content removed from the content stream and the annotations
                taken away, written as a new file   -o out.pdf
@@ -3298,7 +3433,18 @@ optimize:
                              passwords compose with it; --object-streams disable writes its
                              two cross-reference sections in the form the input's last one
                              has, §7.5.4's table or §7.5.8's stream
-  --images quality=<n>       the one lossy pass, off unless asked for: an image of 8-bit grey
+  --what                     say what takes the room and write nothing: the shares of the
+                             pictures, the fonts, the painting, the attached files and the
+                             rest, the ten largest of each with their page, and what
+                             --draw-heavy would give
+  --draw-heavy[=<dots>]      a loss, off unless asked for: where the lines and areas of a page
+                             take more than 200 kB, they are drawn as a picture at so many dots
+                             an inch (default 200), if that takes less than half and the page
+                             looks the same. Letters, photographs, links, fields, notes and
+                             tags stay. The lines no longer stay sharp when enlarged, and cannot
+                             be taken out or edited. Each heavy page is named on stderr, drawn
+                             or not and why
+  --images quality=<n>       a loss, off unless asked for: an image of 8-bit grey
                              or RGB samples behind lossless filters is re-encoded as baseline
                              JPEG (§7.4.8) at quality n, 1 to 100, in the confined worker, and
                              replaces the producer's stream only where it is smaller. Indexed,

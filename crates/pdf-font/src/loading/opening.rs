@@ -226,6 +226,7 @@ impl LoadedFont {
             stood_in: std::sync::atomic::AtomicBool::new(false),
             refused_one: std::sync::atomic::AtomicBool::new(false),
             clean_subrs: Mutex::default(),
+            subfonts: Mutex::default(),
             codes_by_character: OnceLock::new(),
             agl_by_code: OnceLock::new(),
             hinting: OnceLock::new(),
@@ -311,12 +312,11 @@ impl LoadedFont {
         let descriptor_object = document.get_key(&descendant, "FontDescriptor");
         let descriptor = descriptor_object.as_dict();
 
-        let embedded = match descriptor {
-            Some(descriptor) => embedded_program(document, descriptor, name),
-            None => Err(FontError::NotEmbedded {
+        let embedded = descriptor
+            .ok_or_else(|| FontError::NotEmbedded {
                 name: name.to_owned(),
-            }),
-        };
+            })
+            .and_then(|descriptor| embedded_program(document, descriptor, name));
 
         // §9.10.2's first and third methods, read once each: the producer's `/ToUnicode`, keyed
         // by code, and the collection's `registry-ordering-UCS2` table, keyed by CID. Both serve
@@ -463,6 +463,7 @@ impl LoadedFont {
             stood_in: std::sync::atomic::AtomicBool::new(false),
             refused_one: std::sync::atomic::AtomicBool::new(false),
             clean_subrs: Mutex::default(),
+            subfonts: Mutex::default(),
             codes_by_character: OnceLock::new(),
             agl_by_code: OnceLock::new(),
             hinting: OnceLock::new(),

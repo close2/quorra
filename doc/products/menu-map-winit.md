@@ -150,7 +150,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Text Box |  | T | there elsewhere: by its key only | not in this window | T; in Edit, *Free text annotation* | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath | missing |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath | missing |  | ADR 10830 |
-| Attach a File to a Page… |  |  | there elsewhere: by its key only | not in this window | Ctrl+Shift+D; in Edit |  |
+| Attach a File to a Page… |  |  | there, in the list | not in this window | Ctrl+Shift+D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: by its key only | by its key | M; in View | ADR 10976 |
 | · | | | | | | |
 | Reply |  |  | missing in every window; beneath it is there | missing |  | ADR 10832, 10957 |
@@ -219,7 +219,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Stop the Conversion |  | Shift+Esc | there elsewhere: by its key only | by its key | Shift+Esc |  |
 | Check… |  |  | missing; beneath only partly | missing |  | ADR 10970, 10971, 11055 |
 | · | | | | | | |
-| Attach a File… |  |  | there elsewhere: by its key only | not in this window | Ctrl+D; in Edit | ADR 10838 |
+| Attach a File… |  |  | there, in the list | not in this window | Ctrl+D; in Edit | ADR 10838 |
 | Remove an Attached File… |  |  | there elsewhere: by its key only | not in this window | Ctrl+Del; in Edit |  |
 | What Else Is in This File… |  |  | missing; beneath only partly | missing |  | ADR 10956 |
 | Earlier States… |  |  | missing; beneath only partly: signed ones can be opened | missing |  | ADR 10842, 11071 |
@@ -232,10 +232,11 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
-| Find a Command… |  | Alt+Q | missing beneath | missing |  | ADR 10751 |
+| Find a Command… |  | Alt+Q | there; a right click on the page opens it too | there | Alt+Q | ADR 10751, 11166 |
 | Keys |  | Shift+F1 | missing beneath: a list of keys | missing |  | ADR 10756 |
 | Quorra Help |  | F1 | missing beneath | missing |  | ADR 10751 |
-| Notices |  |  | there elsewhere: by its key only | not in this window | ?, in Document |  |
+| Notices |  |  | missing beneath: what the window has said | missing |  | ADR 10759 |
+| Third-Party Notices |  |  | there, in the list | not in this window | ? |  |
 | About Quorra |  |  | missing beneath | missing |  | ADR 10989 |
 
 ## The row

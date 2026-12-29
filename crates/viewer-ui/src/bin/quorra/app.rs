@@ -673,6 +673,11 @@ pub(crate) struct App {
     /// to turn a document's restrictions off in, which `CLAUDE.md` says shall always be possible
     /// (ADR 1145).
     pub(crate) menu: viewer_ui::chrome::RestrictionsCard,
+    /// *Find a Command…*, which in this window without menus is the menu (ADRs 10761, 11166).
+    pub(crate) commands: viewer_ui::chrome::CommandCard,
+    /// Whether text under a null `/Font` entry is drawn in the substitute, held for `guidelines`'
+    /// reason.
+    pub(crate) null_font_substitute: bool,
     /// The two policies that menu edits: this window's levels, and what the open document departs
     /// from them in.
     ///
@@ -1184,6 +1189,8 @@ impl App {
             password: viewer_ui::chrome::PasswordCard::default(),
             question: viewer_ui::chrome::QuestionCard::default(),
             menu: viewer_ui::chrome::RestrictionsCard::default(),
+            commands: viewer_ui::chrome::CommandCard::default(),
+            null_font_substitute: false,
             restrictions: standing,
             submitter: viewer_host::submit::Submitter::new(),
             files: viewer_host::asker::Files::default(),
@@ -1337,23 +1344,16 @@ impl App {
     /// number does. The items themselves are printed, in the core's own words. **Asked rather than
     /// counted from the event**, since Table 29's arrangements were obeyed: the events arrive one
     /// page at a time as each is interpreted, so a title written from the last of them would say
-    /// what one page of a column of four could not draw. `Query::Reports` answers for every page
-    /// on the screen, which is what the window is showing.
+    /// what one page of a column of four could not draw. `Viewer::undrawn` answers for every page
+    /// on the screen, and leaves out the repairs, which took nothing off a page (ADR 11118).
     pub(crate) fn retitle(&self) {
         if let Some(state) = self.state.as_ref() {
-            let incomplete = match self.viewer.query(Query::Reports) {
-                Answer::Reports(pages) => Some((
-                    pages.iter().map(|page| page.notes.len()).sum(),
-                    pages.iter().filter(|page| !page.notes.is_empty()).count(),
-                )),
-                _ => None,
-            };
             state.window.set_title(&crate::title::composed(
                 self.dirty,
                 &self.named(),
                 &self.caption,
                 &self.said_about_the_drawing(),
-                incomplete,
+                self.viewer.undrawn(),
             ));
         }
     }
@@ -1487,6 +1487,9 @@ impl App {
         // The two cards over the page are answered for the document they were opened over, and one that
         // took the front under them was not asked about (ADR 10348).
         self.menu.hide();
+        if self.commands.search.shown {
+            self.commands.search.toggle();
+        }
         if self.archive_card.take().is_some() {
             viewer_host::tell!("note: {}", viewer_host::archiving::NOT_CHOSEN);
         }

@@ -1322,6 +1322,7 @@ impl ConfinedWindow {
             }
             WindowAct::Restrictions
             | WindowAct::Notices
+            | WindowAct::FindCommand
             | WindowAct::Present
             | WindowAct::Preferences
             | WindowAct::LeaveFullScreen

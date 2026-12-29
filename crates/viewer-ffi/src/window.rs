@@ -1270,6 +1270,7 @@ impl Window {
             | WindowAct::ShowPanel(_)
             | WindowAct::Restrictions
             | WindowAct::Notices
+            | WindowAct::FindCommand
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument

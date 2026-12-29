@@ -460,7 +460,7 @@ found, and a copy that would lack an edit is refused by name (ADRs 10326, 10327)
 what it is about to write, and hands over nothing where one is missing (ADR 10338). Every annotation that update writes carries Table 166's `/M` where a
 host has said what time it is, and none where none has: the renderer has no clock, so the instant
 arrives as `Command::Clock` the way every other fact about the reader's machine does (ADR 1160).
-**No window has a gesture for the attach**, by the owner's word
+**No window has a drag for the attach**, by the owner's word
 that the flows are being reviewed as mockups first; the C ABI has `quorra_attach` and `quorra_detach`,
 because an ABI has no gestures.
 
@@ -470,6 +470,10 @@ because an ABI has no gestures.
 the page. The page's field shows the name the document gives the page (§12.4.2) and its place, takes either, and refuses a page that is not there without
 moving; the size's field takes a number or a name from its list. *Read*, *Comment* and *Document* are the tasks; a tool taken up brings its bar and Escape
 goes back a step at a time. What stands where is `viewer_host::tools`'s, and the widgets come after page one (ADR 11164). The other windows have the menus or the keys alone.
+
+**Every command is found by typing what one wants.** Alt+Q puts a list up in `quorra-qt`, `quorra-gtk`, `quorra` and `quorra-confined`; *bookmarks* leads to
+the *Contents*, a command that can do nothing now says why, and the five used last stand first. In the two windows without menus the list is the menu, so
+attaching a file is in reach there, and a right click opens it too. What is found and in which order is `viewer_host::command_search`'s (ADR 11166).
 
 ### A document's restrictions, in every window's menu
 
@@ -1384,17 +1388,23 @@ hold becomes §7.3.10's null and is counted. It encrypts where a caller asks —
 `AESV3`, the one configuration Table 20 and §7.6.4.1 leave undeprecated, every unpredictable byte
 supplied from outside so that a plaintext write stays byte-deterministic — and never inherits an
 encryption, because revision 6 stores each password as a one-way hash (ADRs 1161, 1162).
+`optimize --what` says what takes the room in a file and writes nothing, and `optimize --draw-heavy`
+draws the paths of a page whose painting makes the file large, where the picture takes less than
+half and looks the same (ADR 11141).
 `optimize --linearize` writes Annex F's linearised file, every offset computed to a fixed point
 before a byte is written, and `pdf_syntax::linearize::state` says of any file whether it is still
 linearised (ADRs 1293, 1309, 1337). `split` cuts by page, by group or at §12.3.3's outline, each
-piece carrying the outline, labels and named destinations its pages reach and naming each
+piece carrying the outline, labels and named destinations its pages reach, of the form's fonts,
+the classes and the resources in common what its pages use (ADRs 11059, 11140), and naming each
 document-level construct it leaves behind (ADR 1461); `merge` reconciles §8.11's optional content,
 §7.9.6's name trees, §12.3.3's outlines, §12.4.2's labels, §14.11.5's output intents, §12.7's form
 and §14.3's metadata, each by a documented construction or a refusal by name (ADRs 0821, 1473, 1474);
 and `pages` rotates, deletes, reorders and inserts within one document. All three carry §14.7's
 logical structure, the parent tree rebuilt under the output's own keys and Table 354's three
 namespaces answered by three clauses (ADRs 0834, 0835), and every verb takes one page-range grammar,
-with §12.4.2's labels addressable as `@iv`. The suite has its own gate, with
+with §12.4.2's labels addressable as `@iv`. Every verb says what of its source had to be mended and
+ends with 3, and a file that cannot be read and a password that is needed have statuses of their own
+(ADR 11065). The suite has its own gate, with
 RFC 0002 §12's perf floor and its inventories held to the document's own structure, and a corpus
 walk per writer beside it, each holding every surviving page to its source page, which `doc/todo/02`
 §2's `pdf-transform` row names (ADRs 0800, 0801, 0802, 0804, 0816, 0817, 0818, 0821, 0830).

@@ -81,6 +81,7 @@
 #[path = "signature/security_store.rs"]
 mod collateral;
 mod legal_information;
+pub(crate) mod signer;
 mod store_losses;
 
 pub use collateral::{
@@ -88,6 +89,7 @@ pub use collateral::{
     StoreRefusal, Vri, VriSubject, security_store, security_store_entries, vri_key,
 };
 pub use legal_information::{Legal, legal};
+pub use signer::SignerName;
 pub use store_losses::StoreLosses;
 
 use std::borrow::Cow;

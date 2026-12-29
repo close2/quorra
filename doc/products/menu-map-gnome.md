@@ -30,7 +30,8 @@ Save · Save a Copy… · Print… · Details… — File ▸ · Edit ▸ · Vie
 | Preferences | Ctrl+, | there elsewhere: in *Document* | Ctrl+Shift+P | ADR 10754 |
 | Keyboard Shortcuts (elsewhere *Keys*) | Ctrl+? | missing beneath | | ADR 10756 |
 | Help | F1 | missing beneath | | ADR 10751 |
-| Notices | | there elsewhere: in *Document* | ? | |
+| Notices | | missing beneath: what the window has said | | ADR 10759 |
+| Third-Party Notices | | there | ? | |
 | About Quorra | | missing beneath | | ADR 10989 |
 
 Ctrl+Q ends the program though no menu says so, as GNOME has it; today it does nothing.
@@ -244,7 +245,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: as own menus beside the four | R, *Restriction levels*, and a menu for each question | ADR 10754 |
 | My Tasks ▸ | tasks kept from a dialogue |  | missing beneath |  | ADR 11050 |
 
-*Find a Command…* (Alt+Q) stands at the foot of ⋮; the rest of *Help* is in ☰.
+*Find a Command…* (Alt+Q) stands at the foot of ⋮, and is there; the rest of *Help* is in ☰.
 
 ## The row, divided over header bar and foot
 
@@ -256,7 +257,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page, Next Page | buttons | there |
 | Zoom Out, Zoom In | buttons | there |
 | zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | there |
-| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | in the bar of *Comment*, but for *Note*, which no window can make yet |
+| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | in the bar of *Comment*, but for *Note*, which no window can make yet; *Highlight* stands at the foot too while words are marked (ADR 11167) |
 | Find… | button | there |
 | the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | Read, Comment and Document are there; the others come with their first tool |
 | Save, Print… | buttons | at the head of ⋮ |

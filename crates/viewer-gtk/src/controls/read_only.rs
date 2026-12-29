@@ -48,7 +48,6 @@ fn placed(field: &FormField) -> (gtk4::Widget, Rc<RefCell<Vec<FieldChange>>>) {
     let placed = build(
         field,
         &field.widgets[0],
-        false,
         &Rc::new(Cell::new(false)),
         &change,
     )

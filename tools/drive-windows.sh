@@ -79,6 +79,11 @@
 # report's lines and the file beside the document read back, and the confined window saying it
 # converts nothing (ADR 1954).
 #
+# And a question a window asks before it acts is answered, and that it was asked is judged: a media
+# file or a sound before it is played or handed on (ADR 3201), an address on this machine before it is
+# reached at every level but `refuse` (ADR 4436), a document that opens full screen before it does
+# (ADR 3991).
+#
 # `--step FUNCTION` runs the named steps alone, in each window asked for; a step that window's list
 # does not hold says `not offered` there, and a name in no list is refused (ADR 2045).
 #
@@ -93,20 +98,30 @@
 # Coordinates are ASKED of the window where it can answer: the drive runs on a private session bus
 # with AT-SPI on it, and the outline rows, the pages tab and row, the check box and the choice are
 # found by role and name and clicked at the centre of `Component.GetExtents` — so a change of layout
-# moves the click with the widget. `quorra-gtk` and `quorra-qt` answer for all of them; `quorra`
+# moves the click with the widget; the popup's icon and the link are found in the two toolkits on the
+# photograph, by the colour each is drawn in. `quorra-gtk` and `quorra-qt` answer for all of them; `quorra`
 # draws its own panels and publishes bounds (accesskit) only for the document's nodes, so its form
 # controls are asked and its panel rows are not. What is not answered falls back to the coordinates
 # measured on the fixtures this script writes, at Xvfb's 1400x1100, and `$OUT/coordinates.tsv` says
 # which each click was. A step that clicks nothing says `wrong` with the title it saw. The release
-# binaries are
-# taken from `--bin` (default: this worktree's release directory); build them first:
+# binaries are taken from `--bin` (default: this worktree's release directory); build them first:
 #   cargo build --release -p viewer-ui --bin quorra --bin quorra-confined -p viewer-gtk \
 #                         --bin quorra-gtk -p viewer-qt --bin quorra-qt
 #   cargo build --release -p viewer-confined --bin pdf-view-worker
+#   cargo build --release -p pdf-media-worker -p quorra-sound -p quorra-transform --bins
 #   cargo build --release -p pdf-script-worker --features engine --bin pdf-script-worker
-# the last in a run of its own, so that no window links the engine (ADR 1616).
-# Needs Xvfb, xdotool, xwd, ImageMagick's `magick` and python3 with pikepdf; the accessibility step
-# and the asked coordinates need at-spi2-core and python3's `gi` Atspi. Nothing here is a gate: a test that skipped silently
+# the last in a run of its own, so that no window links the engine (ADR 1616). The sandbox worker is
+# built as the drive's own `--build` (ADR 1710):
+#   tools/bounded.sh --build '--release -p pdf-sandbox --bins' -- tools/drive-windows.sh
+# The helpers are the
+# programs a window starts beside itself, `HELPERS` below; the drive says at its start which are not
+# there and what is not driven for want of each. `quorra-retrieve-worker` and `quorra-print-worker` are
+# not among them: the first is the command line's and the second is Windows', and no window here
+# starts either.
+# Needs Xvfb, xdotool, xmodmap, xwd, ImageMagick's `magick` and python3 with pikepdf; the accessibility step
+# and the asked coordinates need at-spi2-core and python3's `gi` Atspi (Debian's gir1.2-atspi-2.0; a
+# typelib unpacked elsewhere is named by GI_TYPELIB_PATH), and what asks the toolkit windows anything
+# is `not offered` without them (ADR 11120). Nothing here is a gate: a test that skipped silently
 # would be worse than none (doc/environment.md).
 set -u
 # No `__pycache__` where the workspace's `tools/*` glob would read it as a member (trap 114).
@@ -160,6 +175,8 @@ WINDOW_STEPS+=(presentation_advances presentation_hidden presentation_behind pre
 # §12.2's /FitWindow read back from the geometry record, and a question held while presenting (ADRs
 # 2308, 2309).
 WINDOW_STEPS+=(fit_window presentation_held)
+# Table 29's /PageMode /FullScreen asked of the reader first, answered both ways (ADR 3991).
+WINDOW_STEPS+=(presentation_asked)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -174,11 +191,26 @@ for step in "${STEPS[@]}"; do
         exit 2
     }
 done
-for tool in Xvfb xdotool xwd magick python3; do
+for tool in Xvfb xdotool xmodmap xwd magick python3; do
     command -v "$tool" >/dev/null || { echo "drive-windows: $tool is not installed" >&2; exit 2; }
 done
 for window in "${WINDOWS[@]}"; do
     [ -x "$BIN/$window" ] || { echo "drive-windows: no $BIN/$window — build it first" >&2; exit 2; }
+done
+
+# The programs a window starts beside itself, each with what a person does without it: said before the
+# first step, so that a verdict further down is read with it (ADR 11120).
+HELPERS=("pdf-view-worker:quorra-confined opens nothing"
+    "pdf-sandbox-worker:an image in a format that is decoded confined is not drawn"
+    "pdf-media-worker:no sound and no clip is decoded"
+    "quorra-sound:no sound is played"
+    "quorra-transform-worker:a conversion to PDF/A asks whether to run unconfined"
+    "pdf-script-worker:no document's script runs")
+MISSING_HELPERS=()
+for helper in "${HELPERS[@]}"; do
+    [ -x "$BIN/${helper%%:*}" ] && continue
+    MISSING_HELPERS+=("${helper%%:*}")
+    echo "drive-windows: no $BIN/${helper%%:*} — ${helper#*:}" >&2
 done
 
 export DISPLAY=$DISPLAY_NUMBER
@@ -662,7 +694,8 @@ pdf.save(f"{out}/drive-beep.pdf")
 # pointer and focus events and a read-only field each of them writes its name into, so the log and
 # the saved /V each witness which ran and in which order; and both pages stating Table 198's /O and
 # /C, each logging its event (ADR 1752). A third field's /E only logs, which changes nothing the page
-# draws, so the page is not interpreted again when the cursor enters it (ADR 1771).
+# draws, so the page is not interpreted again when the cursor enters it (ADR 1771); it is not read-only,
+# whose widget does not answer the pointer (Table 227 bit 1, ADR 3413).
 pdf = pikepdf.new()
 font = helv(pdf)
 t1 = page(pdf, font, "Triggers one")
@@ -681,7 +714,7 @@ triggers = {
         Type=Name.Annot, Subtype=Name.Widget, T=String("Seen"), Rect=[72, 450, 540, 480], F=4, Ff=1,
         P=t1.obj, FT=Name.Tx, DA=text, V=String(""), MK=Dictionary(BC=[0, 0, 0], BG=[0.95, 0.95, 0.95]))),
     "Quiet": pdf.make_indirect(Dictionary(
-        Type=Name.Annot, Subtype=Name.Widget, T=String("Quiet"), Rect=[72, 520, 540, 580], F=4, Ff=1,
+        Type=Name.Annot, Subtype=Name.Widget, T=String("Quiet"), Rect=[72, 520, 540, 580], F=4,
         P=t1.obj, FT=Name.Tx, DA=text, V=String(""), MK=Dictionary(BC=[0, 0, 0], BG=[1, 0.95, 0.9]),
         AA=Dictionary(E=Dictionary(S=Name.JavaScript, JS=String(
             'global.quiet = (global.quiet || 0) + 1; console.println("Q ran, entry " + global.quiet);'
@@ -718,7 +751,8 @@ pdf.save(f"{out}/drive-keys.pdf")
 # drive-arrows.pdf: a list box whose Table 199 /K logs the option it is handed and `event.keyDown`,
 # numbered so each line is new: a selection a press made reads false and one an arrow made true
 # (ADR 1786); and beside it a combo box, Table 233 bit 18 set and bit 19 clear, whose /K logs the
-# same under its own letter, for an arrow in its open list (ADR 1799).
+# same under its own letter, for an arrow in its open list (ADR 1799). The run a commit makes of the
+# same script, when the keyboard leaves the box, is no selection and logs nothing.
 pdf = pikepdf.new()
 font = helv(pdf)
 a1 = page(pdf, font, "Arrows")
@@ -728,16 +762,16 @@ picked = pdf.make_indirect(Dictionary(
     Opt=[String("Alpha"), String("Beta"), String("Gamma"), String("Delta")],
     MK=Dictionary(BC=[0, 0, 0], BG=[0.9, 0.95, 1]),
     AA=Dictionary(K=Dictionary(S=Name.JavaScript, JS=String(
-        'global.k = (global.k || 0) + 1; console.println("K " + global.k + " " + event.change'
-        ' + " keyDown " + event.keyDown);')))))
+        'if (!event.willCommit) { global.k = (global.k || 0) + 1;'
+        ' console.println("K " + global.k + " " + event.change + " keyDown " + event.keyDown); }')))))
 dropped = pdf.make_indirect(Dictionary(
     Type=Name.Annot, Subtype=Name.Widget, T=String("Dropped"), TU=String("Dropped"),
     Rect=[320, 400, 520, 430], F=4, P=a1.obj, FT=Name.Ch, Ff=1 << 17, DA=text,
     Opt=[String("One"), String("Two"), String("Three")], V=String("One"),
     MK=Dictionary(BC=[0, 0, 0], BG=[1, 0.95, 0.9]),
     AA=Dictionary(K=Dictionary(S=Name.JavaScript, JS=String(
-        'global.c = (global.c || 0) + 1; console.println("C " + global.c + " " + event.change'
-        ' + " keyDown " + event.keyDown);')))))
+        'if (!event.willCommit) { global.c = (global.c || 0) + 1;'
+        ' console.println("C " + global.c + " " + event.change + " keyDown " + event.keyDown); }')))))
 a1.obj.Annots = Array([picked, dropped])
 pdf.Root.AcroForm = Dictionary(Fields=Array([picked, dropped]), DA=text,
                                DR=Dictionary(Font=Dictionary(Helv=font)))
@@ -794,19 +828,20 @@ rich_note("spaced", "HHHH", f'<span style="{red20};letter-spacing:8pt">HHHH</spa
 rich_note("scaled", "HHHH", f'<span style="{red20};xfa-font-horizontal-scale:200%">HHHH</span>')
 rich_note("tall", "HHHH", f'<span style="{red20};xfa-font-vertical-scale:200%">HHHH</span>')
 # A list item read right to left, its tag red and its words blue (ADR 1666); and a tab to a stop
-# 150 points from the left margin, right-aligned, between a red H and a blue one (ADR 1666).
+# 150 points from the left margin, right-aligned, between a red H and a blue one (ADR 1666). The tab
+# is a span of its own, empty: what an `xfa-tab-count` span holds is discarded (ADR 8517).
 rich_body("rtl-list", "\u05e9\u05dc\u05d5\u05dd",
           f'<ol><li style="{red20}"><span style="color:#0000ff">\u05e9\u05dc\u05d5\u05dd</span>'
           '</li></ol>')
 rich_body("tab", "HH", f'<p style="tab-stops:right 150pt"><span style="{red20}">H</span>'
-          '<span style="color:#0000ff;font-size:20pt;xfa-tab-count:1">H</span></p>')
+          '<span style="xfa-tab-count:1"/><span style="color:#0000ff;font-size:20pt">H</span></p>')
 # A tab in a paragraph read right to left (ADR 1690): an `after` stop 100 points from the left
 # margin, which a green H in a paragraph of its own marks, so the blue word after the tab ends there
 # wherever the window's right edge is.
 rich_body("tab-rtl", "H\r\u05e9\u05dc\u05d5\u05dd\u05e2\u05d5\u05dc\u05dd",
           '<p><span style="color:#00ff00;font-size:20pt">H</span></p>'
           f'<p style="tab-stops:after 100pt"><span style="{red20}">\u05e9\u05dc\u05d5\u05dd</span>'
-          '<span style="color:#0000ff;font-size:20pt;xfa-tab-count:1">\u05e2\u05d5\u05dc\u05dd</span>'
+          '<span style="xfa-tab-count:1"/><span style="color:#0000ff;font-size:20pt">\u05e2\u05d5\u05dc\u05dd</span>'
           '</p>')
 # Three leaders before a left stop 200 points from the left margin (ADR 1722): dots, a 3-point
 # rule and a repeated plus sign, each in the colour of the run whose text holds the tab, before a
@@ -815,13 +850,15 @@ rich_body("tab-rtl", "H\r\u05e9\u05dc\u05d5\u05dd\u05e2\u05d5\u05dc\u05dd",
 def leadered(leader, colour):
     return (f'<p style="tab-stops:left {leader} 200pt">'
             f'<span style="color:{colour};font-size:16pt">H</span>'
-            '<span style="color:#0000ff;font-size:16pt;xfa-tab-count:1">H</span></p>')
+            f'<span style="color:{colour};font-size:16pt;xfa-tab-count:1"/>'
+            '<span style="color:#0000ff;font-size:16pt">H</span></p>')
 rich_body("leader", "HH\rHH\rHH\r\u05e9\u05dc\u05d5\u05dd\u05e2\u05d5\u05dc\u05dd",
           leadered("leader(dots)", "#ff0000") + leadered("leader(rule(solid 3pt))", "#00ff00")
           + leadered("leader(use-content('+'))", "#ff00ff")
           + '<p style="tab-stops:after leader(dots) 100pt">'
           '<span style="color:#00ffff;font-size:16pt">\u05e9\u05dc\u05d5\u05dd</span>'
-          '<span style="color:#000000;font-size:16pt;xfa-tab-count:1">'
+          '<span style="color:#00ffff;font-size:16pt;xfa-tab-count:1"/>'
+          '<span style="color:#000000;font-size:16pt">'
           '\u05e2\u05d5\u05dc\u05dd</span></p>')
 rich_note("rtl", "\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd",
           f'<span style="{red20}">\u05e9\u05dc\u05d5\u05dd</span> '
@@ -1071,6 +1108,16 @@ if [ "$(tr -d ' \n' 2>/dev/null < "/tmp/.X${DISPLAY_NUMBER#:}-lock")" != "$XVFB"
     exit 2
 fi
 
+# The letters of the Arabic searches, each on a key this keyboard leaves empty: xdotool would give each
+# a key for the moment it types it, and a busy toolkit that reads the change late drops the letter
+# (ADR 11120). Key 8 is the lowest a server has and is passed over.
+keycode=8
+for letter in Arabic_alef Arabic_lam Arabic_ain Arabic_ra Arabic_beh Arabic_yeh Arabic_tehmarbuta \
+    Arabic_kaf Arabic_teh Arabic_damma Arabic_fatha; do
+    keycode=$(xmodmap -pke | awk -v after="$keycode" 'NF == 3 && $2 + 0 > after + 0 {print $2; exit}')
+    xmodmap -e "keycode $keycode = $letter" || echo "drive-windows: $letter has no key" >&2
+done
+
 # A private session bus with AT-SPI enabled on it, so that every window driven below publishes its
 # widgets' extents (doc/verify.md's AT-SPI recipe, held for the whole drive).
 # **Its settings are private too** (ADR 9572): at-spi-bus-launcher stores `IsEnabled` as the
@@ -1080,16 +1127,31 @@ fi
 export GSETTINGS_BACKEND=memory
 COORDINATES="$OUT/coordinates.tsv"
 : > "$COORDINATES"
-if command -v dbus-daemon >/dev/null && [ -x /usr/lib/at-spi-bus-launcher ] \
-        && python3 -c 'import gi; gi.require_version("Atspi", "2.0")' 2>/dev/null; then
+# at-spi2-core's two programs are in /usr/lib on Arch and in /usr/libexec on Debian and Fedora.
+AT_SPI=""
+for directory in /usr/libexec /usr/lib /usr/lib/at-spi2-core; do
+    [ -x "$directory/at-spi-bus-launcher" ] && [ -x "$directory/at-spi2-registryd" ] && { AT_SPI=$directory; break; }
+done
+# Why nothing can be asked of a window's widgets, or empty: the reason a step that would says.
+NO_BUS=""
+if ! command -v dbus-daemon >/dev/null; then
+    NO_BUS="dbus-daemon is not installed"
+elif [ -z "$AT_SPI" ]; then
+    NO_BUS="at-spi2-core is not installed"
+elif ! python3 -c 'import gi; gi.require_version("Atspi", "2.0")' 2>/dev/null; then
+    NO_BUS="python3 finds no Atspi typelib (gir1.2-atspi-2.0, or GI_TYPELIB_PATH)"
+fi
+if [ -n "$NO_BUS" ]; then
+    echo "drive-windows: nothing is asked of a widget: $NO_BUS" >&2
+else
     read -r address BUS <<< "$(dbus-daemon --session --fork --print-address=1 --print-pid=1 | tr '\n' ' ')"
     export DBUS_SESSION_BUS_ADDRESS=$address
-    /usr/lib/at-spi-bus-launcher --launch-immediately >/dev/null 2>&1 < /dev/null &
+    "$AT_SPI/at-spi-bus-launcher" --launch-immediately >/dev/null 2>&1 < /dev/null &
     # Each service is waited for by its name on its bus, rather than for two seconds and one.
     for _ in $(seq 1 100); do busctl --user status org.a11y.Bus >/dev/null 2>&1 && break; sleep 0.1; done
     busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true
     A11Y=$(busctl --user call org.a11y.Bus /org/a11y/bus org.a11y.Bus GetAddress | cut -d'"' -f2)
-    /usr/lib/at-spi2-registryd >/dev/null 2>&1 < /dev/null &
+    "$AT_SPI/at-spi2-registryd" >/dev/null 2>&1 < /dev/null &
     for _ in $(seq 1 100); do
         busctl --address="$A11Y" status org.a11y.atspi.Registry >/dev/null 2>&1 && break
         sleep 0.1
@@ -1224,6 +1286,8 @@ launch() { # file [arguments]
     shift
     [ -n "$APP" ] && { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; }
     LOG="$OUT/$WINDOW.$(basename "$file" .pdf).log"
+    # Off every window: a pointer left where the step before had it enters whatever opens under it.
+    xdotool mousemove 1395 1095 2>/dev/null
     if [ "$WINDOW" = quorra-qt ]; then
         QT_XCB_NO_XI2=1 "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "$file" > "$LOG" 2>&1 &
     else
@@ -1317,7 +1381,12 @@ SAVED='saved [0-9]* bytes to'
 shot() { # name
     local dir="$OUT/shots/$WINDOW" w n=0
     mkdir -p "$dir"
-    xwd -root -silent -out "$OUT/root.xwd" && magick "xwd:$OUT/root.xwd" "$dir/$1.png"
+    # The server refuses the picture while a window is changing size under it, so it is asked again.
+    for _ in 1 2 3 4 5; do
+        xwd -root -silent -out "$OUT/root.xwd" 2>/dev/null && break
+        sleep 0.2
+    done
+    magick "xwd:$OUT/root.xwd" "$dir/$1.png"
     for w in $(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -n +2); do
         n=$((n + 1))
         xwd -id "$w" -silent -out "$OUT/window.xwd" 2>/dev/null \
@@ -1367,7 +1436,7 @@ asked_fetch_up() {
     fi
     [ "$1" = yes ] && word="Go ahead" || word="Do not"
     if [ -z "$A11Y" ]; then
-        verdict "$step" "not offered" "no AT-SPI bus to find the dialogue's buttons on"
+        verdict "$step" "not offered" "no button of the dialogue can be found: $NO_BUS"
         return 1
     fi
     # Pressed as soon as the dialogue's button is on the bus, and done once the window has said
@@ -1397,10 +1466,27 @@ outside() {
     if [ "$x" -gt 0 ] || [ "$y" -gt 0 ]; then echo "0 0"; else echo "$((x + w + 5)) $((y + h + 5))"; fi
 }
 # found_since N: whether the window said, after line N of its log, that a search found something —
-# `quorra`'s trace of the core's answer, or the two native windows' "found" note.
-found_since() { tail -n "+$(($1 + 1))" "$LOG" 2>/dev/null | grep -q 'searched: page\|^note: found "'; }
+# `quorra`'s trace of the core's answer, or the two native windows' "found" note, for a
+# word typed or for one the document's address names.
+found_since() { tail -n "+$(($1 + 1))" "$LOG" 2>/dev/null | grep -q 'searched: page\|^note: found \("\|what the document\)'; }
 # What every window says once a search has ended, found or not: what `key_then` waits for.
-SEARCHED='searched: page\|^note: found "\|not in this document'
+SEARCHED='searched: page\|^note: found \("\|what the document\)\|not in this document'
+# search_for WORD: types WORD into the find bar that has the keyboard and searches, leaving the log's
+# length before it in `mark`. xdotool gives a letter this keyboard has not got a key of its own for the moment, and a
+# toolkit that has not seen the change yet drops it, so the word is typed again where the window says
+# it searched for another.
+search_for() {
+    # The trace writes a mark that combines with the letter before it by its number.
+    local said=${1//$'\u064f'/\\\\u\{64f\}}
+    for _ in 1 2 3; do
+        mark=$(lines)
+        type_in "$1"; key_then "$SEARCHED" Return
+        said_since "$mark" "needle: \"$said\"" && return 0
+        key Escape; key f
+        xdotool key --delay 60 --repeat 24 BackSpace
+    done
+    return 1
+}
 # inside_the_field SEEN FX FY FW FH: whether the document node's box the extents probe appended
 # ("… document x y w h") lies inside the field; true where it appended none.
 inside_the_field() {
@@ -1423,6 +1509,28 @@ drawn_on_the_shot() {
     shot "$1"
     colours=$(magick "$OUT/shots/$WINDOW/$1.png" -unique-colors -format %w info: 2>/dev/null)
     [ "${colours:-0}" -gt 3 ]
+}
+# seen_at VARIABLE COLOUR SHOT: puts the middle of what is drawn in COLOUR on the photograph SHOT into
+# VARIABLE, in the main window's own coordinates. The two toolkits lay their panels out by the
+# platform's fonts and theme, so where the page's own marks stand is read rather than remembered; a
+# photograph without the colour leaves the measured place.
+seen_at() {
+    local geometry x y png="$OUT/shots/$WINDOW/$3.png"
+    read -r x y <<< "$(origin)"
+    geometry=$(magick "$png" -alpha off -fuzz 20% -fill white +opaque "$2" -format %@ info: 2>/dev/null)
+    if [[ "$geometry" =~ ^([0-9]+)x([0-9]+)\+([0-9]+)\+([0-9]+)$ ]] && [ "$(coloured "$png" "$2")" -gt 0 ]; then
+        geometry="$((BASH_REMATCH[3] + BASH_REMATCH[1] / 2 - x)) $((BASH_REMATCH[4] + BASH_REMATCH[2] / 2 - y))"
+        printf '%s\t%s\tseen\t%s at %s (measured %s)\n' "$WINDOW" "$1" "$2" "$geometry" "${!1}" >> "$COORDINATES"
+        printf -v "$1" '%s' "$geometry"
+    else
+        printf '%s\t%s\tmeasured\t%s\n' "$WINDOW" "$1" "${!1}" >> "$COORDINATES"
+    fi
+}
+# low_on_the_page: a point on the page of the main window, to the right of any panel and above the
+# status line, as "x y".
+low_on_the_page() {
+    xdotool getwindowgeometry --shell "$(main_window)" 2>/dev/null \
+        | awk -F= '/^WIDTH=/{w=$2} /^HEIGHT=/{h=$2} END {printf "%d %d", w * 3 / 4, h * 17 / 20}'
 }
 # yellow PNG: how many pixels are the drive popup's /C colour, [1 0.9 0.2] — its title bar and icon.
 yellow() {
@@ -1727,6 +1835,13 @@ drive() {
 
     # §12.3.3: an outline item is activated by a click; a Chinese and an Arabic title.
     asked ROW2 '*' "第二章 页面"; asked ROW3 '*' "الفصل 3: السلام"
+    if [ "$WINDOW" != quorra ]; then
+        # The icon's /C and the link's border, which is the one blue mark on page one, once the
+        # outline is up beside the page and the page has its place.
+        shot 01-placed
+        seen_at ICON "#ffe633" 01-placed; seen_at LINK "#0000ff" 01-placed
+        PAGE=$(low_on_the_page)
+    fi
     click $ROW2; shot 02-outline-chinese; expect_title 02-outline-chinese "page 2 of 3 — 第二章 页面"
     click $ROW3; shot 03-outline-arabic; expect_title 03-outline-arabic "page 3 of 3"
 
@@ -1870,11 +1985,22 @@ drive() {
     type_then 'SetField { field: "B", value: Text("3")' 3
     shot 20-tab-order
     asked CHECK "check box" '*'; asked CHOICE "combo box" '*'
+    # The push-button is drawn by the page and no toolkit's control stands there: it is in the column of
+    # field B and the row of the choice.
+    if [ "$WINDOW" != quorra ]; then
+        COLUMN="$BUTTON"; asked COLUMN "*" B
+        BUTTON="${COLUMN% *} ${CHOICE#* }"
+    fi
     click_then 'SetField { field: "D"' $CHECK; click $CHOICE; shot 21-choice-open
     if [ "$WINDOW" = quorra ]; then
         click_then 'SetField { field: "E"' $BLUE
     else
-        mark=$(lines); read -r bx by <<< "$BLUE"; xdotool mousemove "$bx" "$by" click 1
+        # The list is a window of its own, three options tall, and Blue is the last of them.
+        mark=$(lines)
+        read -r bx by <<< "$(xdotool getwindowgeometry --shell \
+            "$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)" 2>/dev/null \
+            | awk -F= '{v[$1]=$2} END {printf "%d %d", v["X"] + v["WIDTH"] / 2, v["Y"] + v["HEIGHT"] * 4 / 5}')"
+        xdotool mousemove "$bx" "$by" click 1
         wait_for 10 said_since "$mark" 'SetField { field: "E"'
     fi
     shot 22-choice-chosen
@@ -1901,7 +2027,9 @@ PY
     shot 24-reopened
     seen=""
     [ -n "$BUS" ] && seen=$(timeout 30 python3 "$OUT/reopened.py" "$APP" "$WINDOW" 2>/dev/null)
-    if [ "$seen" = "1 2 3 True Blue" ]; then
+    if [ -z "$BUS" ]; then
+        verdict 24-reopened "not offered" "$NO_BUS"
+    elif [ "$seen" = "1 2 3 True Blue" ]; then
         verdict 24-reopened works "A C B D E on the bus: $seen"
     else
         verdict 24-reopened wrong "A C B D E on the bus: ${seen:-nothing}"
@@ -1916,7 +2044,7 @@ PY
     seen=""
     [ -n "$BUS" ] && seen=$(timeout 30 python3 "$OUT/extents.py" "$APP" "$WINDOW" 2>/dev/null)
     if [ -z "$BUS" ]; then
-        verdict 29-field-extents "not offered" "no accessibility bus on this machine"
+        verdict 29-field-extents "not offered" "$NO_BUS"
     elif [[ "$seen" == refused:* ]]; then
         verdict 29-field-extents "not offered" "the toolkit's own field answers GetCharacterExtents with an error: $seen"
     elif read -r cx cy cw ch _ fx fy fw fh _ <<< "$seen" && [ -n "$fh" ] && [ "$cw" -gt 0 ] \
@@ -1932,7 +2060,7 @@ PY
     # follows between applications: active with the keyboard in it, inactive once the keyboard is
     # given to the root window — on two documents, an outline's and a form's (ADR 1565).
     if [ -z "$BUS" ]; then
-        verdict 32-window-active "not offered" "no accessibility bus on this machine"
+        verdict 32-window-active "not offered" "$NO_BUS"
     else
         local active inactive file said=""
         for file in drive drive-form; do
@@ -1963,7 +2091,7 @@ PY
     # `quorra` draws, the keyboard in the control a toolkit placed over it (ADR 1566). Two
     # documents, an empty field A and a field N holding "123"; the witness is each saved file's /V.
     if [ -z "$BUS" ]; then
-        verdict 33-aimed-field "not offered" "no accessibility bus on this machine"
+        verdict 33-aimed-field "not offered" "$NO_BUS"
     else
         local aimed field said="" values=""
         for field in drive-form:A drive-field:N; do
@@ -2018,9 +2146,13 @@ PY
     # `--submissions=send` and imported into the form; at `refuse`, said and nothing sent (ADR 1527).
     if [ -n "$PORT" ]; then
         local fetched="http://127.0.0.1:$PORT/values.fdf" served
+        served=$(grep -c 'GET /values.fdf' "$SERVED")
         launch "$FIXTURES/drive-form.pdf#fdf=$fetched" --submissions=send
-        wait_for 10 said_since 0 "import-data: 1 field(s) from $fetched"; shot 31-fragment-fdf
-        if [ "$(said "import-data: 1 field(s) from $fetched, into 1 widget(s)")" -gt 0 ]; then
+        MARK=0
+        if ! address_answered 31-fragment-fdf 'import-data: fetching GET' \
+                "import-data: 1 field(s) from $fetched" 'GET /values.fdf' "$served" "$SERVED"; then
+            :
+        elif shot 31-fragment-fdf; [ "$(said "import-data: 1 field(s) from $fetched, into 1 widget(s)")" -gt 0 ]; then
             verdict 31-fragment-fdf works "$(grep -m1 "import-data: 1 field(s) from" "$LOG")"
         else
             verdict 31-fragment-fdf wrong "$(grep -m1 'import-data' "$LOG" || echo 'no import-data line')"
@@ -2042,6 +2174,9 @@ PY
             served=$(grep -c 'GET /values.fdf' "$SERVED")
             launch "$FIXTURES/drive-form.pdf#fdf=$fetched" --submissions=ask
             asked_fetch_up "$answer" || continue
+            MARK=0
+            [ "$answer" = no ] || address_answered 31-fragment-fdf-ask-yes 'import-data: fetching GET' \
+                "import-data: 1 field(s) from $fetched" 'GET /values.fdf' "$served" "$SERVED" || continue
             shot "31-fragment-fdf-ask-$answer"
             if [ "$answer" = yes ] && [ "$(said "import-data: 1 field(s) from $fetched, into 1 widget(s)")" -gt 0 ] \
                     && [ "$(grep -c 'GET /values.fdf' "$SERVED")" -eq $((served + 1)) ]; then
@@ -2060,7 +2195,7 @@ PY
     # A right-to-left word on a page whose text runs in visual order through presentation forms.
     if [ -f "$FIXTURES/arabic.pdf" ]; then
         launch "$FIXTURES/arabic.pdf"
-        click 400 600; key f; mark=$(lines); type_in "العربية"; key_then "$SEARCHED" Return
+        click 400 600; key f; search_for "العربية"
         shot 25-find-arabic
         if found_since "$mark"; then
             verdict 25-find-arabic works "found"
@@ -2072,14 +2207,14 @@ PY
     # ADR 1477: a word typed without its marks finds one printed with them, and a mark typed is
     # asked for — "كتب" finds "كَتَبَ", "كُتُب" (dammas) does not.
     launch "$FIXTURES/drive-vowelled.pdf"
-    click 400 600; key f; mark=$(lines); type_in "كتب"; key_then "$SEARCHED" Return; shot 25-find-vowelled
+    click 400 600; key f; search_for "كتب"; shot 25-find-vowelled
     if found_since "$mark"; then
         verdict 25-find-vowelled works "the bare word found the vowelled one"
     else
         verdict 25-find-vowelled wrong "the bare word did not find the vowelled one"
     fi
     launch "$FIXTURES/drive-vowelled.pdf"
-    click 400 600; key f; mark=$(lines); type_in "كُتُب"; key_then "$SEARCHED" Return
+    click 400 600; key f; search_for "كُتُب"
     if found_since "$mark"; then
         verdict 25-find-other-mark wrong "a word with dammas found one with fathas"
     else
@@ -2087,7 +2222,7 @@ PY
     fi
     # ADR 1490: a TJ in reading order under a mirroring Tm reads back as one word, and is found.
     launch "$FIXTURES/drive-mirrored.pdf"
-    click 400 600; key f; mark=$(lines); type_in "عرب"; key_then "$SEARCHED" Return; shot 25-find-mirrored
+    click 400 600; key f; search_for "عرب"; shot 25-find-mirrored
     if found_since "$mark"; then
         verdict 25-find-mirrored works "the word under a mirroring Tm is found"
     else
@@ -2162,51 +2297,17 @@ PY
 # bus started is stopped by the pid the bus names: a service D-Bus activated for the window (the
 # registry, a portal) outlives `dbus-run-session` and holds any pipe it inherited open for ever.
 accessibility() {
-    command -v dbus-run-session >/dev/null && [ -x /usr/lib/at-spi-bus-launcher ] || {
-        verdict 26-accessibility "not offered" "at-spi2-core is not installed"; return; }
+    if [ -z "$BUS" ]; then
+        verdict 26-accessibility "not offered" "$NO_BUS"
+        return
+    fi
     local answer="$OUT/$WINDOW.accessibility" found
     rm -f "$answer"
-    # On the drive's own bus where it is up: a second at-spi-bus-launcher on this display would
-    # take over the accessibility bus's socket, which is keyed by the display, and the windows
-    # driven after this one would publish nothing.
-    if [ -n "$BUS" ]; then
-        launch "$FIXTURES/drive.pdf"
-        # Asked until a DocumentFrame is on the bus or the ceiling passes: the bridge publishes the
-        # tree once page one is up (ADR 1605).
-        wait_for 20 frames_published "$answer"
-        kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
-    else
-    QT_XCB_NO_XI2=1 timeout 60 dbus-run-session -- bash -c '
-        /usr/lib/at-spi-bus-launcher --launch-immediately & sleep 2
-        busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true
-        a11y=$(busctl --user call org.a11y.Bus /org/a11y/bus org.a11y.Bus GetAddress | cut -d"\"" -f2)
-        /usr/lib/at-spi2-registryd & sleep 1
-        "$1" "$2" & app=$!; sleep 7
-        python3 - > "$3" <<PY
-import gi
-gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi
-frames = 0
-def walk(node, depth):
-    global frames
-    if node is None or depth > 6:
-        return
-    if node.get_role() == Atspi.Role.DOCUMENT_FRAME:
-        frames += 1
-    for index in range(node.get_child_count()):
-        walk(node.get_child_at_index(index), depth + 1)
-desktop = Atspi.get_desktop(0)
-for index in range(desktop.get_child_count()):
-    walk(desktop.get_child_at_index(index), 0)
-print(frames)
-PY
-        kill $app
-        for pid in $( { busctl --user list --no-legend; busctl --address="$a11y" list --no-legend; } \
-                      2>/dev/null | awk "\$2 ~ /^[0-9]+\$/ {print \$2}" | sort -u); do
-            [ "$pid" != $$ ] && [ "$(cat /proc/$pid/comm 2>/dev/null)" != dbus-daemon ] && kill "$pid"
-        done
-        wait' _ "$BIN/$WINDOW" "$FIXTURES/drive.pdf" "$answer" >/dev/null 2>&1 < /dev/null
-    fi
+    launch "$FIXTURES/drive.pdf"
+    # Asked until a DocumentFrame is on the bus or the ceiling passes: the bridge publishes the tree
+    # once page one is up (ADR 1605).
+    wait_for 20 frames_published "$answer"
+    kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
     found=$(tail -1 "$answer" 2>/dev/null)
     if [ "${found:-0}" -gt 0 ] 2>/dev/null; then
         verdict 26-accessibility works "$found DocumentFrame node(s) on the bus"
@@ -2318,7 +2419,7 @@ PY
     if [ "$WINDOW" = quorra-gtk ] || [ "$WINDOW" = quorra-qt ]; then
         local shown held
         if [ -z "$BUS" ]; then
-            verdict 39-field-shown "not offered" "no accessibility bus on this machine"
+            verdict 39-field-shown "not offered" "$NO_BUS"
         else
             wait_for 10 controls_show '$12.50 $7.00 $19.50' Price1 Price2 Total
             shown=$(timeout 20 python3 "$OUT/shown.py" "$APP" Price1 Price2 Total 2>/dev/null)
@@ -2410,7 +2511,7 @@ scripts_answer() { # step yes|no: answers the ask level's question, or says why 
     fi
     [ "$2" = yes ] && word="Go ahead" || word="Do not"
     if [ -z "$A11Y" ]; then
-        verdict "$1" "not offered" "no AT-SPI bus to find the dialogue's buttons on"
+        verdict "$1" "not offered" "no button of the dialogue can be found: $NO_BUS"
         return 1
     fi
     if ! wait_for 20 pressed "$word"; then
@@ -2505,7 +2606,7 @@ script_title() {
     local id
     for id in $(xdotool search --pid "$APP" 2>/dev/null); do
         xdotool getwindowname "$id" 2>/dev/null
-    done | grep -m1 'a script in'
+    done | grep -im1 'a script in'
 }
 asked_titled() { [ -n "$(script_title)" ]; }
 script_asks() {
@@ -2913,6 +3014,9 @@ list_arrows() {
         *) PICKED="230 494" ;;
     esac
     asked PICKED "*" "Picked"
+    # A toolkit's four rows are shorter than the field, so the last of them is at its middle: the press
+    # is one row above it, which leaves the arrow a row to go to.
+    [ "$WINDOW" != quorra ] && PICKED="${PICKED% *} $((${PICKED#* } - 15))"
     mark=$(lines)
     click $PICKED
     if [ "$WINDOW" != quorra ]; then
@@ -2955,7 +3059,7 @@ combo_arrows() {
         quorra-qt) DROPPED="805 555" ;;
         *) DROPPED="543 475" ;;
     esac
-    asked DROPPED "*" "Dropped"
+    asked DROPPED "combo box" "*"
     mark=$(lines)
     click $DROPPED
     [ "$WINDOW" = quorra-qt ] && key Escape
@@ -3402,7 +3506,9 @@ signature_policy() {
     fi
     before=$(policy_served)
     launch "$FIXTURES/drive-policy.pdf" --submissions=send
-    wait_for 15 said_since 0 "It is opened beside this document"
+    MARK=0
+    address_answered 66-signature-policy 'signature policy' "It is opened beside this document" \
+        'GET /policy.pdf' "$before" "$SERVED"
     wait_for 15 holds_colour 66-signature-policy "#ff00ff"
     magenta=$(coloured "$OUT/shots/$WINDOW/66-signature-policy.png" "#ff00ff")
     seen=$(grep -o 'is the document the signer committed to: it hashes to the [A-Z0-9-]* digest they signed over it' "$LOG" | head -1)
@@ -3413,7 +3519,10 @@ signature_policy() {
     fi
     before=$(policy_served)
     launch "$FIXTURES/drive-policy-altered.pdf" --submissions=send
-    wait_for 15 said_since 0 "does not hash to the"; shot 66-signature-policy-altered
+    MARK=0
+    address_answered 66-signature-policy-altered 'signature policy' "does not hash to the" \
+        'GET /policy.pdf' "$before" "$SERVED"
+    shot 66-signature-policy-altered
     magenta=$(coloured "$OUT/shots/$WINDOW/66-signature-policy-altered.png" "#ff00ff")
     seen=$(grep -o 'does not hash to the [A-Z0-9-]* digest the signer signed over it, so it is not shown as their policy' "$LOG" | head -1)
     if [ -n "$seen" ] && [ "${magenta:-0}" -lt 1000 ] && [ "$(policy_served)" -eq $((before + 1)) ]; then
@@ -3449,7 +3558,9 @@ content = pikepdf.Stream(pdf, zlib.compress(b"0 g\n" * 50_000_000 + b"1 0 0 rg 0
 content.Filter = Name.FlateDecode
 pdf.pages.append(pikepdf.Page(Dictionary(Type=Name.Page, MediaBox=[0, 0, 612, 792],
                                          Contents=pdf.make_indirect(content))))
-pdf.save(sys.argv[1], compress_streams=False)
+# Written as it is filtered: a stream saved inflated is past `DIVIDE_FROM`, and a page read in pieces
+# is another page than this step's.
+pdf.save(sys.argv[1], compress_streams=False, stream_decode_level=pikepdf.StreamDecodeLevel.none)
 PY
     # The first frame is the page, and the page is what is late: the step waits for the window.
     LAUNCHED=a_window
@@ -3521,8 +3632,9 @@ confined() {
 }
 
 # --- step 81: a page that draws for seconds is shown as it is built (ADR 1825) ----------------------
-# page_as_built: the drive's own page — red over its top half, then the bottom half filled blue two
-# hundred thousand times, then a green band over the foot as its very last mark — drawn by
+# page_as_built: the drive's own page — red over its top half, then the bottom half filled four
+# hundred times with a half-transparent blue slant — opaque ones draw too soon for a page in progress
+# to be seen — then a green band over the foot as its very last mark — drawn by
 # `viewer_host::Drawing`, which glances at a draw past `GLIMPSE_AFTER`. The window's `frames` trace
 # says `shown as it stands` for each picture of the page in flight and `first frame on the screen` only
 # for the finished page; the step photographs the window once the first of those is said and the
@@ -3542,10 +3654,12 @@ page_as_built() {
 import sys, zlib, pikepdf
 from pikepdf import Name, Dictionary
 pdf = pikepdf.new()
-body = b"1 0 0 rg 0 396 612 396 re f\n0 0 1 rg\n" + b"0 0 612 396 re f\n" * 200_000 + b"0 1 0 rg 0 0 612 60 re f\n"
+body = (b"1 0 0 rg 0 396 612 396 re f\nq /Half gs 0 0 1 rg\n"
+        + b"0 0 m 612 9 l 612 396 l 0 387 l f\n" * 400 + b"Q 0 1 0 rg 0 0 612 60 re f\n")
 content = pikepdf.Stream(pdf, zlib.compress(body, 9))
 content.Filter = Name.FlateDecode
 pdf.pages.append(pikepdf.Page(Dictionary(Type=Name.Page, MediaBox=[0, 0, 612, 792],
+                                         Resources=Dictionary(ExtGState=Dictionary(Half=Dictionary(ca=0.5))),
                                          Contents=pdf.make_indirect(content))))
 pdf.save(sys.argv[1], compress_streams=False)
 PY
@@ -3559,8 +3673,8 @@ PY
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
         return
     fi
-    sleep 0.3
-    shot "$step-built"
+    # The first picture may hold none of the marks yet, so it is photographed until the first is on it.
+    wait_for 60 holds_colour "$step-built" "#ff0000"
     local before red green
     before=$(said 'first frame on the screen')
     red=$(coloured "$OUT/shots/$WINDOW/$step-built.png" "#ff0000")
@@ -3669,10 +3783,12 @@ PY2
 # nothing else to draw — zoomed by Control and the wheel about the window's middle. The window holds
 # the old picture for one refresh and the zoomed frame replaces it, so `stands in at` must not be
 # said after the notch (A657, ADR 2510). A frame that did miss the refresh on a loaded machine is
-# the rule working and says the sentence, so a notch is tried again, in and out, up to five times;
-# five misses in a row are `wrong`, the log beside them.
+# the rule working and says the sentence, so a notch is tried again, in and out, up to five times. A
+# stand-in said before a refresh had passed is `wrong`. Five notches whose every stand-in came after
+# the refresh are a machine that drew no frame inside one, and the step is `not offered` with the
+# shortest time a frame took: the window kept the rule, and the hold was not there to be seen.
 zoom_stand_in_lands() {
-    local step=82-zoom-held file="$FIXTURES/drive-zoom-fast.pdf" traced=$LAUNCH_TRACE mark landed="" tries=0 button
+    local step=82-zoom-held file="$FIXTURES/drive-zoom-fast.pdf" traced=$LAUNCH_TRACE mark landed="" tries=0 button took=""
     [ -s "$file" ] || python3 - "$file" <<'PY2'
 import sys, zlib, pikepdf
 from pikepdf import Name, Dictionary
@@ -3702,9 +3818,20 @@ PY2
         fi
         sleep 0.3
         said_since "$mark" "stands in at" || landed=yes
+        # Milliseconds from the notch to its first stand-in and to its frame, as the window timed them.
+        took+=$(tail -n "+$((mark + 1))" "$LOG" | awk '
+            / Zoom \{/ && !began {began = $2}
+            /stands in at/ && began && !stood {stood = $2}
+            / RenderReady \{/ && began && !ready {ready = $2}
+            END {if (stood && ready) printf "%d %d\\n", (stood - began) * 1000 + 0.5, (ready - began) * 1000 + 0.5}')
     done
-    if [ -z "$landed" ]; then
-        verdict "$step" wrong "a stand-in was said at all $tries notches: $(tail -n "+$((mark + 1))" "$LOG" | grep -m1 'stands in at')"
+    local soonest shortest
+    read -r soonest shortest <<< "$(printf '%b' "$took" | awk '
+        NR == 1 || $1 < s {s = $1} NR == 1 || $2 < f {f = $2} END {print s + 0, f + 0}')"
+    if [ -z "$landed" ] && [ "$soonest" -ge 15 ]; then
+        verdict "$step" "not offered" "no frame landed inside a refresh here: the quickest of $tries took $shortest ms, and each stand-in waited for the refresh ($soonest ms at the soonest)"
+    elif [ -z "$landed" ]; then
+        verdict "$step" wrong "a stand-in was said $soonest ms after a notch, before a refresh had passed: $(tail -n "+$((mark + 1))" "$LOG" | grep -m1 'stands in at')"
     else
         local held=no
         said_since "$mark" "holds its" && held=yes
@@ -4110,14 +4237,28 @@ PY2
     fi
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
 }
+# media_asked STEP FILE WHAT: clicks the middle of FILE's page, whose one annotation is a clip's, at the
+# default level: the window asks before it plays the clip or hands it on (`--media-files=ask`, ADR
+# 3201), having done neither, and answered no it says so of WHAT, the clip as the file names it.
+media_asked() {
+    local step=$1 file=$2 what=$3 done='\(hands a media clip\|plays a sound\)'
+    local declined="$done.*$what.*\\(declined\\|not played\\): you answered"
+    link_clicked "$step" "$file" || return
+    if said_since "$MARK" "$done"; then
+        verdict "$step" wrong "acted before the question was answered: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 "$done")"
+    elif link_answer "$step" no "$declined"; then
+        verdict "$step" works "asked, answered no: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "$declined.*")"
+    fi
+    kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+}
 # rendition_click: a click on §12.5.6.18's screen annotation reaches its §12.6.4.14 rendition, and the
-# window hands the clip over as `Event::Media` — the confined window from its worker, which judges
+# window is given the clip as `Event::Media` — the confined window from its worker, which judges
 # the clip (ADR 1987), and the other three from their own viewer, through the same
 # `viewer_host::handed_media` (ADR 2045). The drive's own page: one screen annotation over the whole
 # of it, playing a clip named by a URL, so a click at the window's middle is on it at any arrangement
 # and no file is written for the hand-off.
 rendition_click() {
-    local step=89-rendition-click file="$FIXTURES/drive-rendition.pdf" mark X Y WIDTH HEIGHT
+    local step=89-rendition-click file="$FIXTURES/drive-rendition.pdf"
     [ -s "$file" ] || python3 - "$file" <<'PY2'
 import sys, pikepdf
 from pikepdf import Name, Dictionary, Array, String
@@ -4135,18 +4276,7 @@ screen.A = Dictionary(S=Name.Rendition, OP=0, AN=screen, R=rendition)
 page.obj.Annots = Array([screen])
 pdf.save(sys.argv[1])
 PY2
-    launch "$file"
-    eval "$(xdotool getwindowgeometry --shell "$(main_window)" | grep -E '^(X|Y|WIDTH|HEIGHT)=')"
-    mark=$(lines)
-    xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1
-    wait_for 15 said_since "$mark" "hands a media clip to this window for a player"
-    shot "$step"
-    if said_since "$mark" "hands a media clip to this window for a player"; then
-        verdict "$step" works "$(tail -n "+$((mark + 1))" "$LOG" | grep -o 'hands a media clip[^;]*' | head -1)"
-    else
-        verdict "$step" wrong "the click said nothing of the clip: $LOG"
-    fi
-    kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+    media_asked "$step" "$file" 'https://example.org/clip.mp4'
 }
 # movie_click: a click on §12.5.6.17's movie annotation hands its movie over as `Event::Media`, through
 # the hand-off a rendition's clip uses and the same `viewer_host::handed_media` sentence (ADR 2382) —
@@ -4154,7 +4284,7 @@ PY2
 # one movie annotation over the whole of it, its Table 306 `/F` a URL, so a click at the window's
 # middle is on it at any arrangement and no file is written for the hand-off.
 movie_click() {
-    local step=89-movie-click file="$FIXTURES/drive-movie.pdf" mark X Y WIDTH HEIGHT
+    local step=89-movie-click file="$FIXTURES/drive-movie.pdf"
     [ -s "$file" ] || python3 - "$file" <<'PY2'
 import sys, pikepdf
 from pikepdf import Name, Dictionary, Array, String
@@ -4170,26 +4300,14 @@ movie = pdf.make_indirect(Dictionary(Type=Name.Annot, Subtype=Name.Movie,
 page.obj.Annots = Array([movie])
 pdf.save(sys.argv[1])
 PY2
-    launch "$file"
-    eval "$(xdotool getwindowgeometry --shell "$(main_window)" | grep -E '^(X|Y|WIDTH|HEIGHT)=')"
-    mark=$(lines)
-    xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1
-    wait_for 15 said_since "$mark" "https://example.org/movie.mov"
-    shot "$step"
-    if said_since "$mark" "hands a media clip to this window for a player — https://example.org/movie.mov"; then
-        verdict "$step" works "$(tail -n "+$((mark + 1))" "$LOG" | grep -o 'hands a media clip[^;]*' | head -1)"
-    else
-        verdict "$step" wrong "the click said nothing of the movie: $LOG"
-    fi
-    kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+    media_asked "$step" "$file" 'https://example.org/movie.mov'
 }
 # sound_click: a click on §12.5.6.16's sound annotation whose sound object holds its own samples hands
 # them over as a RIFF WAVE file this program wrote (ADR 2398) — eight µ-law codes, so the file is the
 # 58-byte non-PCM header and the codes unchanged, 66 bytes — through the same `viewer_host::handed_media`
 # sentence, the confined window's from its worker. One annotation over the whole page, as the movie's.
 sound_click() {
-    local step=89-sound-click file="$FIXTURES/drive-sound.pdf" mark X Y WIDTH HEIGHT
-    local said='hands a media clip to this window for a player — audio/vnd.wave; codec=7, "sound.wav", 66 bytes'
+    local step=89-sound-click file="$FIXTURES/drive-sound.pdf"
     [ -s "$file" ] || python3 - "$file" <<'PY2'
 import sys, pikepdf
 from pikepdf import Name, Dictionary, Array
@@ -4207,18 +4325,8 @@ sound = pdf.make_indirect(Dictionary(Type=Name.Annot, Subtype=Name.Sound,
 page.obj.Annots = Array([sound])
 pdf.save(sys.argv[1], compress_streams=False)
 PY2
-    launch "$file"
-    eval "$(xdotool getwindowgeometry --shell "$(main_window)" | grep -E '^(X|Y|WIDTH|HEIGHT)=')"
-    mark=$(lines)
-    xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1
-    wait_for 15 said_since "$mark" "sound.wav"
-    shot "$step"
-    if said_since "$mark" "$said"; then
-        verdict "$step" works "$said"
-    else
-        verdict "$step" wrong "the click said nothing of the sound's samples: $LOG"
-    fi
-    kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+    # The samples alone where the window plays them itself, the WAVE file where it hands one on.
+    media_asked "$step" "$file" '"sound.wav", \(66 bytes\|8 bytes of samples\)'
 }
 # --- steps 90 and 91: a link and a file a document names, at the reader's levels (ADR 2040) ---------
 # link_levels: §12.6.4.8's link and §12.6.4.3's remote go-to, each one link over the whole of the
@@ -4290,7 +4398,7 @@ link_answer() {
     fi
     [ "$2" = yes ] && word="Go ahead" || word="Do not"
     if [ -z "$A11Y" ]; then
-        verdict "$1" "not offered" "no AT-SPI bus to find the dialogue's buttons on"
+        verdict "$1" "not offered" "no button of the dialogue can be found: $NO_BUS"
         return 1
     fi
     if ! wait_for 20 pressed "$word"; then
@@ -4301,6 +4409,25 @@ link_answer() {
     [ -z "${3:-}" ] || wait_for 10 said_since "$MARK" "$3" && return 0
     verdict "$1" wrong "pressed \"$word\", and the window never said $3: $LOG"
     return 1
+}
+# address_answered STEP SENT IMPORTED REQUEST BEFORE LOG: the question a loopback address is put to the
+# reader under whatever the level is, `refuse` excepted (`doc/questions/A1755`, ADR 4436), answered yes.
+# The window has said what it sends (SENT) and the server's LOG still counts BEFORE lines matching
+# REQUEST; the answer lets it go, and IMPORTED is the window's own word that the reply came.
+address_answered() {
+    if ! wait_for 10 said_since "$MARK" "$2"; then
+        shot "$1"
+        verdict "$1" wrong "the window never said $2: $LOG"
+        return 1
+    fi
+    # The address is resolved off the window's thread and nothing on the terminal says that the
+    # question has gone up; the toolkits' is waited for by its button, `quorra`'s card gets this second.
+    sleep 1
+    if [ "$(grep -c "$4" "$6")" -ne "$5" ]; then
+        verdict "$1" wrong "a loopback address was reached before the question about it was answered"
+        return 1
+    fi
+    link_answer "$1" yes "$3"
 }
 link_levels() {
     local handed="$OUT/handler/handed.log" uri=https://example.org/linked step answer level before
@@ -4404,11 +4531,16 @@ launch_menu() {
     mark=$(lines)
     key r
     if [ "$WINDOW" = quorra ]; then
-        # The last act is launched documents; stop at its last level, then back to ask.
-        xdotool key --clearmodifiers --delay 10 --repeat 100 Down
-        key Up Up Return
+        # The card's last level is the last act's, and `Act::ALL` puts six acts of four levels after
+        # launched documents: their 24, then `open` and `warn`, are above the end.
+        xdotool key --clearmodifiers --delay 10 --repeat 300 Down
+        xdotool key --clearmodifiers --delay 10 --repeat 26 Up
+        key Return
     elif [ "$WINDOW" = quorra-confined ]; then
-        key Down Return
+        # `permissions::OFFERED` puts three acts after it.
+        xdotool key --clearmodifiers --delay 10 --repeat 300 Down
+        xdotool key --clearmodifiers --delay 10 --repeat 14 Up
+        key Return
     elif [ "$WINDOW" = quorra-gtk ]; then
         # GTK's submenu widgets do not expose an AT-SPI action; use their keyboard path.
         key Down Down Return
@@ -4599,16 +4731,17 @@ PY4
     submission_fixtures "$port"
     # The two acts, each its own file, the request line the server writes for it, and the sentence
     # the worker or the core says once the answer is imported.
-    local act file request imported declined
+    local act file request imported declined sent
     for act in submit fetch; do
         if [ "$act" = submit ]; then
             file="$FIXTURES/drive-submit.pdf" url="http://127.0.0.1:$port/submit"
             request="^POST /submit [1-9]" imported="submit-form answer: 1 field(s) imported from $url"
-            declined="submit-form: declined — "
+            declined="submit-form: declined — " sent="submit-form: POST \"$url\""
         else
             file="$FIXTURES/drive-fetch.pdf" url="http://127.0.0.1:$port/values.fdf"
             request="^GET /values.fdf " imported="import-data: 1 field(s) from $url"
             declined="import-data: declined — \"$url\" was not fetched: "
+            sent="import-data: fetching GET \"$url\""
         fi
         local number=92
         [ "$act" = fetch ] && number=93
@@ -4621,7 +4754,9 @@ PY4
                 continue
             fi
             if [ "$answer" = yes ]; then
-                link_answer "$step" yes "$imported" || continue
+                # Two questions: the level's, and then the loopback address's.
+                link_answer "$step" yes "$sent" || continue
+                address_answered "$step" "$sent" "$imported" "$request" "$before" "$log" || continue
             else
                 link_answer "$step" no "${declined}you answered" || continue
             fi
@@ -4629,7 +4764,7 @@ PY4
             shot "$step"
             if [ "$answer" = yes ] && said_since "$MARK" "$imported" \
                     && [ "$(grep -c "$request" "$log")" -eq $((before + 1)) ]; then
-                verdict "$step" works "asked, held, answered yes: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "$imported[^.]*")"
+                verdict "$step" works "asked twice, held, answered yes: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "$imported[^.]*")"
             elif [ "$answer" = no ] && said_since "$MARK" "${declined}you answered" \
                     && [ "$(grep -c "$request" "$log")" -eq "$before" ]; then
                 verdict "$step" works "asked, answered no, and the server was not asked"
@@ -4642,7 +4777,11 @@ PY4
             before=$(grep -c "$request" "$log")
             link_clicked "$step" "$file" --submissions=$level || continue
             said="$imported"
-            [ "$level" = refuse ] && said="$declined"
+            if [ "$level" = refuse ]; then
+                said="$declined"
+            else
+                address_answered "$step" "$sent" "$imported" "$request" "$before" "$log" || continue
+            fi
             wait_for 10 said_since "$MARK" "$said"
             shot "$step"
             if [ "$level" = refuse ] && said_since "$MARK" "$declined" \
@@ -4650,10 +4789,10 @@ PY4
                 verdict "$step" works "not asked and not sent: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "${declined}[^;(]*")"
             elif [ "$level" = warn ] && said_since "$MARK" "$imported" && said_since "$MARK" "without asking you first" \
                     && [ "$(grep -c "$request" "$log")" -eq $((before + 1)) ]; then
-                verdict "$step" works "not asked, sent, said and imported: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "$imported[^.]*")"
+                verdict "$step" works "asked of its loopback address alone, sent, said and imported: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "$imported[^.]*")"
             elif [ "$level" = send ] && said_since "$MARK" "$imported" \
                     && [ "$(grep -c "$request" "$log")" -eq $((before + 1)) ]; then
-                verdict "$step" works "not asked, sent and imported: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "$imported[^.]*")"
+                verdict "$step" works "asked of its loopback address alone, sent and imported: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "$imported[^.]*")"
             else
                 verdict "$step" wrong "$(grep -c "$request" "$log") request(s) after $before: $(tail -n "+$((MARK + 1))" "$LOG" | grep -E 'submit-form|import-data' | tr '\n' ' ')"
             fi
@@ -4780,11 +4919,15 @@ for colour, (x, y), trans, dur in slides:
 pdf.save(sys.argv[1])
 PY2
     cat > "$OUT/transition_watch.py" <<'PY2'
-# transition_watch.py SECONDS X Y WIDTH HEIGHT: the step's camera and its judgement, one line out:
-# settled pictures, the distinct moving pictures in each transition, how many are neither page.
+# transition_watch.py SECONDS X Y WIDTH HEIGHT KEPT: the step's camera and its judgement, one line out:
+# settled pictures, the distinct moving pictures in each transition, how many are neither page. The
+# first of those is kept as KEPT-neither.ppm, between the two pages it is neither of.
 import sys, subprocess, time, zlib, struct
 import numpy as np
 seconds, x, y, width, height = float(sys.argv[1]), *map(int, sys.argv[2:6])
+def keep(name, picture):
+    with open(f'{sys.argv[6]}-{name}.ppm', 'wb') as out:
+        out.write(f'P6 {width} {height} 255\n'.encode() + zlib.decompress(picture))
 def grab():
     raw = subprocess.run(['xwd', '-root', '-silent'], capture_output=True, check=True).stdout
     fields = struct.unpack('>25I', raw[:100])
@@ -4832,6 +4975,9 @@ for before, after in zip(settled, settled[1:]):
         if outside.any():
             # Where they are, so that a seam along the page's edge reads apart from a page moved.
             ys, xs = np.nonzero(outside)
+            if not neither:
+                for name, one in (('before', before), ('neither', i), ('after', after)):
+                    keep(name, seen[one][0])
             neither.append(f'{int(outside.sum())} px at {seen[i][1]:.3f} s within '
                            f'x {xs.min()}..{xs.max()}, y {ys.min()}..{ys.max()}')
 print(len(settled), ' '.join(map(str, moving)) or '-', len(neither), '; '.join(neither[:3]) or '-',
@@ -4854,7 +5000,8 @@ PY2
             kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
             continue
         fi
-        judged=$(timeout 60 python3 "$OUT/transition_watch.py" 9 "$X" "$Y" "$WIDTH" "$HEIGHT")
+        mkdir -p "$OUT/shots/$WINDOW"
+        judged=$(timeout 60 python3 "$OUT/transition_watch.py" 9 "$X" "$Y" "$WIDTH" "$HEIGHT" "$OUT/shots/$WINDOW/$step$arm")
         IFS=$'\t' read -r settled moving neither which <<< "$judged"
         if [ -z "$judged" ]; then
             verdict "$step$arm" wrong "the camera judged nothing"
@@ -5467,7 +5614,7 @@ presentation_hidden() {
 presentation_behind() {
     local step=99-presentation-behind file="$FIXTURES/drive-present-deck.pdf" id seen beside
     presentation_fixture "$file" 1 FullScreen
-    launch "$FIXTURES/drive.pdf" "$file"
+    launch "$FIXTURES/drive.pdf" "$file" --full-screen=enter
     id=$(main_window)
     seen=$(pages_seen "$id" 8)
     beside=$(said "drive.pdf opened beside")
@@ -5524,7 +5671,7 @@ presentation_switched() {
     local other="$FIXTURES/drive-present-switch-target.pdf" id began turned=- seen X Y WIDTH HEIGHT
     local mark beside=presenting back=windowed
     presentation_switched_fixture "$file" "$other"
-    launch "$file" --remote-documents=open
+    launch "$file" --remote-documents=open --full-screen=enter
     id=$(main_window)
     if ! wait_for 5 eval '[ "$(page_of "$id")" = 1 ] && said_since 0 "$PRESENTED_ON"'; then
         verdict "$step" wrong "the deck did not open presenting on slide 1: $(title)"
@@ -5647,7 +5794,7 @@ PY2
 presentation_held() {
     local step=106-presentation-held file="$FIXTURES/drive-present-held.pdf" X Y WIDTH HEIGHT
     held_fixture "$file"
-    launch "$file" --links=ask
+    launch "$file" --links=ask --full-screen=enter
     # The toolkits' trace of the core told its mode, under `events`, and `quorra`'s own line.
     if ! wait_for 5 said_since 0 "$PRESENTED_ON"; then
         verdict "$step" wrong "the deck did not open presenting: $(title)"
@@ -5675,6 +5822,28 @@ presentation_held() {
 # measured from the union of its pieces (ADR 1348) — written to FILE where nothing is there yet.
 # Five rather than one because which of them the union measures moves with the magnification, and
 # three or more are at every window width from 609 to 1300 device pixels.
+# --- step 107: a document that opens full screen asks first (ADR 3991) ---------------------------
+# presentation_asked: the held step's deck, whose catalog states Table 29's /PageMode /FullScreen,
+# opened at the default level: nothing is presented until the question is answered, a yes presents
+# and a no leaves the document in the window.
+presentation_asked() {
+    local file="$FIXTURES/drive-present-held.pdf" answer step wanted
+    held_fixture "$file"
+    for answer in yes no; do
+        step=107-presentation-asked-$answer
+        wanted="$PRESENTED_ON"
+        [ "$answer" = no ] && wanted="the document stays in the window — you answered"
+        launch "$file"
+        MARK=0
+        sleep 1.5
+        if said_since 0 "$PRESENTED_ON"; then
+            verdict "$step" wrong "the document took the screen before the question was answered"
+        elif link_answer "$step" "$answer" "$wanted"; then
+            verdict "$step" works "asked, held in the window, answered $answer: $(grep -m1 -o "$wanted" "$LOG")"
+        fi
+        kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+    done
+}
 union_fixture() {
     [ -s "$1" ] || python3 - "$1" <<'PY2'
 import sys, pikepdf

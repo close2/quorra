@@ -994,3 +994,138 @@ fn a_piece_keeps_what_the_page_s_ancestor_answered_for() {
         }
     }
 }
+
+/// How many bytes each font and picture of the documents below weighs, so that a piece's length
+/// counts them.
+const WEIGHT: usize = 20_000;
+
+/// Two pages with one dictionary of fonts and pictures between them, stated by `place`: page 1's
+/// content is `content`, page 2's draws the second picture. `drawing` is the first picture's
+/// dictionary, and `annotation` an annotation of page 1.
+fn pages_in_common(inherited: bool, content: &str, drawing: &str, annotation: &str) -> Vec<u8> {
+    let weight = "0".repeat(WEIGHT);
+    let stream = |entries: &str, data: &str| {
+        format!(
+            "<< {entries} /Length {} >>\nstream\n{data}\nendstream",
+            data.len()
+        )
+    };
+    let (tree, page) = if inherited {
+        ("/Resources 5 0 R", "")
+    } else {
+        ("", "/Resources 5 0 R")
+    };
+    let page = |contents: usize, annotations: &str| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] {page} /Contents {contents} 0 R \
+             /Annots [{annotations}] >>"
+        )
+    };
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 {tree} >>"),
+        page(6, annotation),
+        page(7, ""),
+        "<< /XObject << /A 8 0 R /B 9 0 R >> /Font << /F 10 0 R >> \
+         /ColorSpace << /DefaultRGB [/CalRGB << /WhitePoint [0.95 1 1.09] >>] >> >>"
+            .to_owned(),
+        stream("", content),
+        stream("", "/B Do"),
+        stream(&format!("/Type /XObject {drawing} /Private 11 0 R"), "q Q"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << >> /Private 12 0 R",
+            "q Q",
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Private 13 0 R >>".to_owned(),
+        stream("", &weight),
+        stream("", &weight),
+        stream("", &weight),
+    ];
+    tagged_file(&objects.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// ADR 11140, counted: of a dictionary two pages have in common a piece of one carries what that
+/// page's content names, and everything where the content does not show what is used. Each case
+/// says how many of the three heavy entries cross.
+#[test]
+fn a_piece_carries_the_shared_resources_its_page_uses() {
+    const OWN: &str = "/Subtype /Form /BBox [0 0 1 1] /Resources << >>";
+    const NONE_OF_ITS_OWN: &str = "/Subtype /Form /BBox [0 0 1 1]";
+    let borrowing_note = "<< /Type /Annot /Subtype /Stamp /Rect [0 0 9 9] /AP << /N 8 0 R >> >>";
+    for (content, drawing, annotation, heavy) in [
+        ("/A Do", OWN, "", 1),
+        ("BT /F 9 Tf (x) Tj ET", OWN, "", 1),
+        ("0 0 1 1 re f", OWN, "", 0),
+        // A name in a string is not a name.
+        ("BT (/B Do) Tj ET", OWN, "", 0),
+        // Table 93: a form without resources looks its names up in the page's.
+        ("/A Do", NONE_OF_ITS_OWN, "", 3),
+        ("", NONE_OF_ITS_OWN, borrowing_note, 3),
+        ("", OWN, borrowing_note, 1),
+        // §8.9.7: the samples of an inline image are no tokens.
+        ("BI /W 1 /H 1 /BPC 8 /CS /G ID ( EI /A Do", OWN, "", 3),
+    ] {
+        for inherited in [false, true] {
+            let bytes = pages_in_common(inherited, content, drawing, annotation);
+            let (_, outputs) = split(&bytes, "1-end", Pieces::EachPage);
+            let first = piece(&outputs, "piece-1.pdf");
+            assert_eq!(
+                first.len() / WEIGHT,
+                heavy,
+                "{content:?} {drawing:?} {annotation:?}, inherited: {inherited}"
+            );
+            assert_eq!(draw(&first), draw(&bytes), "{content:?}");
+            // §8.6.5.6: a default colour space is used without being named.
+            let read = Document::open(first).expect("it opens");
+            let page = Pages::new(&read).get(0).expect("a page");
+            let spaces = read.get_key(&page.resources, "ColorSpace");
+            assert!(
+                spaces
+                    .as_dict()
+                    .is_some_and(|spaces| spaces.get("DefaultRGB").is_some())
+            );
+        }
+    }
+    // A piece that holds every page the dictionary serves carries it whole, as its producer
+    // wrote it.
+    let bytes = pages_in_common(false, "", OWN, "");
+    let (_, outputs) = split(&bytes, "1-end", Pieces::Groups);
+    assert_eq!(piece(&outputs, "piece-1.pdf").len() / WEIGHT, 3);
+}
+
+/// §14.7.6.2: a class does nothing until an element's `/C` names it, so a piece carries the
+/// classes its elements name and not what the others hold.
+#[test]
+fn a_piece_carries_the_classes_its_elements_name() {
+    let stream = "<< /Length 5 >>\nstream\nq Q n\nendstream";
+    let bytes = tagged_file(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 5 0 R /StructParents 0 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 5 0 R /StructParents 1 >>",
+        stream,
+        "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] /ParentTreeNextKey 2 \
+         /ParentTree << /Nums [0 [7 0 R] 1 [8 0 R]] >> \
+         /ClassMap << /One << /O /Layout >> /Two << /O /Table >> /Three << /O /List >> >> >>",
+        "<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K [0] /C [/One 0 /Three] >>",
+        "<< /Type /StructElem /S /P /P 6 0 R /Pg 4 0 R /K [0] /C /Two >>",
+    ]);
+    for (pages, classes) in [
+        ("1", vec!["One", "Three"]),
+        ("2", vec!["Two"]),
+        ("1-end", vec!["One", "Three", "Two"]),
+    ] {
+        let (_, outputs) = split(&bytes, pages, Pieces::Groups);
+        let read = Document::open(piece(&outputs, "piece-1.pdf")).expect("it opens");
+        let catalog = read.catalog().expect("a catalog");
+        let root = read.get_key(&catalog, "StructTreeRoot");
+        let map = read.get_key(root.as_dict().expect("a tree"), "ClassMap");
+        let stated: Vec<String> = map
+            .as_dict()
+            .expect("a class map")
+            .iter()
+            .map(|(name, _)| String::from_utf8_lossy(name.as_bytes()).into_owned())
+            .collect();
+        assert_eq!(stated, classes, "pages {pages}");
+    }
+}

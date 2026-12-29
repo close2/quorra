@@ -93,6 +93,8 @@ mod arguments;
 mod arrivals;
 #[path = "quorra/cadence.rs"]
 mod cadence;
+#[path = "quorra/commands.rs"]
+mod commands;
 #[path = "quorra/composer.rs"]
 mod composer;
 #[path = "quorra/dispatch.rs"]

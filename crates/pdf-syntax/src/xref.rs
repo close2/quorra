@@ -89,6 +89,9 @@ pub struct XrefTable {
     /// `(first, count)` ranges the file's own section headers declared and this reader did not
     /// read. See [`Self::declared_and_unread`].
     unread: Vec<(u32, u32)>,
+    /// Where each section stands that states something of a number another program may take otherwise,
+    /// and the first and last number of each such range. See [`Self::stated_in_doubt_from`].
+    in_doubt: Vec<(usize, u32, u32)>,
     /// The highest number a table this one replaced had stated. See [`Self::keep_stated`].
     stated_by_replaced: Option<u32>,
     /// The highest number an in-use entry stated past its own section's `/Size`, which Table 15
@@ -139,11 +142,29 @@ impl XrefTable {
     /// Records what reading the section at `at` repaired: the entries it lost, and its own.
     fn note_section(&mut self, section: &Section, at: usize) {
         self.section_offsets.push(at);
-        if section.lost > 0 || !section.unread.is_empty() {
+        if section.lost > 0 || !section.declared.unread.is_empty() {
             self.note(&repair::XREF_ENTRIES_LOST, Site::Offset(at));
         }
         for class in &section.repaired {
             self.note(class, Site::Offset(at));
+        }
+        let ranges = section
+            .declared
+            .unread
+            .iter()
+            .chain(&section.declared.restated);
+        self.in_doubt.extend(
+            ranges
+                .map(|&(first, count)| (at, first, first.saturating_add(count.saturating_sub(1)))),
+        );
+        if section
+            .repaired
+            .iter()
+            .any(|class| class.name == repair::XREF_ENTRY_DUPLICATED.name)
+        {
+            let twice = section.entries.statements().stated_two_ways();
+            self.in_doubt
+                .extend(twice.into_iter().map(|number| (at, number, number)));
         }
         for repair in &section.parsed {
             self.repairs.record(*repair);
@@ -252,6 +273,38 @@ impl XrefTable {
     #[must_use]
     pub fn left_entries_unread(&self) -> bool {
         !self.unread.is_empty()
+    }
+
+    /// The numbers that a section standing at `offset` or after it states an entry for that another
+    /// program may read otherwise than this one, as ranges of a first and a last number, ascending
+    /// and apart from one another. ISO 32000-2 §7.5.4 has one entry for a number in a section, and one
+    /// of two keywords in it. The ranges are of
+    ///
+    /// * an entry declared and not read ([`Self::declared_and_unread`]), also where an older section
+    ///   describes the number;
+    /// * a number stated twice in one section with two different entries, of which this reader takes one;
+    /// * a subsection whose numbers this reader corrected by the objects its entries lead to, under the
+    ///   numbers it declared.
+    ///
+    /// For a caller that compares two states of a file, where the older entry read in place of the
+    /// newer one would tell the object as unchanged.
+    #[must_use]
+    pub fn stated_in_doubt_from(&self, offset: usize) -> Vec<(u32, u32)> {
+        let mut ranges: Vec<(u32, u32)> = self
+            .in_doubt
+            .iter()
+            .filter(|&&(at, _, _)| at >= offset)
+            .map(|&(_, first, last)| (first, last))
+            .collect();
+        ranges.sort_unstable();
+        ranges.dedup_by(|next, kept| {
+            let is_joined = next.0 <= kept.1.saturating_add(1);
+            if is_joined {
+                kept.1 = kept.1.max(next.1);
+            }
+            is_joined
+        });
+        ranges
     }
 
     /// Whether a `/Prev` named a section this reader could not read.
@@ -812,6 +865,49 @@ impl Statements {
             count: 1,
             section,
         });
+    }
+
+    /// The numbers these state in two ways: at two places, or at one and as free.
+    ///
+    /// For one section's statements where two of its subsections overlap, which §7.5.4 forbids.
+    fn stated_two_ways(&self) -> Vec<u32> {
+        let mut in_use: Vec<(u32, Location)> = self
+            .in_use
+            .iter()
+            .map(|filed| (filed.number, filed.location))
+            .collect();
+        in_use.sort_by_key(|&(number, _)| number);
+        let mut free: Vec<(u32, u32)> = self
+            .free
+            .iter()
+            .map(|run| {
+                (
+                    run.first,
+                    run.first.saturating_add(run.count.saturating_sub(1)),
+                )
+            })
+            .collect();
+        free.sort_unstable();
+        // The furthest any run up to each reaches, so that one search answers for them all.
+        let mut reached = 0;
+        for run in &mut free {
+            reached = run.1.max(reached);
+            run.1 = reached;
+        }
+        let is_free = |number: u32| {
+            free.partition_point(|&(first, _)| first <= number)
+                .checked_sub(1)
+                .and_then(|before| free.get(before))
+                .is_some_and(|&(_, last)| number <= last)
+        };
+        in_use
+            .chunk_by(|(one, _), (other, _)| one == other)
+            .filter_map(|stated| {
+                let &(number, first) = stated.first()?;
+                (is_free(number) || stated.iter().any(|&(_, place)| place != first))
+                    .then_some(number)
+            })
+            .collect()
     }
 
     /// A classic section's entries, one per number as §7.5.4 writes them.
@@ -1871,7 +1967,7 @@ fn read_from_startxref(
         }
         table.stated_past_size = table.stated_past_size.max(section.past_size);
         table.entries_lost = table.entries_lost.saturating_add(section.lost);
-        table.unread.extend(section.unread);
+        table.unread.extend(section.declared.unread);
         if read_position > 1 {
             table.merge_older_trailer(&section.trailer, next);
         } else {
@@ -1902,7 +1998,7 @@ fn read_from_startxref(
                 budget.charge(&extra.entries)?;
                 table.stated_past_size = table.stated_past_size.max(extra.past_size);
                 table.entries_lost = table.entries_lost.saturating_add(extra.lost);
-                table.unread.extend(extra.unread);
+                table.unread.extend(extra.declared.unread);
                 table
                     .sections
                     .push(extra.entries.into_stated(&mut retained));
@@ -2095,6 +2191,17 @@ fn declare_unreached(table: &mut XrefTable) {
     }
 }
 
+/// The object numbers a section's own headers declared otherwise than its entries were read:
+/// `(first, count)` pairs, in the section's own order.
+#[derive(Debug, Clone, Default)]
+struct Declared {
+    /// Those whose entries were not read. See [`XrefTable::declared_and_unread`] for what a caller may
+    /// do with one and why it is not the same fact as an absent entry.
+    unread: Vec<(u32, u32)>,
+    /// Each subsection whose numbers [`realigned`] corrected, as the file has it.
+    restated: Vec<(u32, u32)>,
+}
+
 /// One cross-reference section's entries and trailer.
 struct Section {
     /// A classic table's entries in its own order, in-use apiece and free as runs, or a stream's
@@ -2106,12 +2213,8 @@ struct Section {
     /// Zero for a classic table, whose short subsection is a different shape and is handled
     /// where it is read. See [`read_xref_stream`] for what states the number.
     lost: u64,
-    /// Object numbers this section's own headers declared and whose entries were not read.
-    ///
-    /// `(first, count)` pairs, in the section's own order. See
-    /// [`XrefTable::declared_and_unread`] for what a caller may do with one and why it is not
-    /// the same fact as an absent entry.
-    unread: Vec<(u32, u32)>,
+    /// What this section's own headers declared and its entries do not bear out.
+    declared: Declared,
     /// Whether the section is §7.5.4's classic table, which begins with the `xref` keyword.
     ///
     /// False for §7.5.8's cross-reference stream, which has no such keyword — §7.5.8.1 forbids
@@ -2371,7 +2474,7 @@ fn read_classic_table(
     budget: usize,
 ) -> Option<Section> {
     let mut entries = Vec::new();
-    let mut unread: Vec<(u32, u32)> = Vec::new();
+    let mut declared = Declared::default();
     let mut repaired: Vec<&'static RepairClass> = Vec::new();
     let mut free_head = None;
     // Each subsection's lowest and highest number, for §7.5.4's one entry per number.
@@ -2410,14 +2513,16 @@ fn read_classic_table(
                     // header (ISO 32000-2 §7.3.10), which is where `Document` takes it.
                     let Some((position, kind)) = classic_entry(lexer, entry_at) else {
                         note_subsection_reach(lexer, entry_at, count.saturating_sub(index), budget);
-                        let read = realigned(file, subsection, &mut repaired);
+                        let read = realigned(file, subsection, &mut declared, &mut repaired);
                         spans.extend(span_of(&read));
                         note_overlapping_subsections(&mut spans, &mut repaired);
                         entries.extend(read);
-                        unread.push((first.saturating_add(index), count.saturating_sub(index)));
+                        declared
+                            .unread
+                            .push((first.saturating_add(index), count.saturating_sub(index)));
                         return Some(finish(
                             Statements::of_classic(entries, read_position),
-                            unread,
+                            declared,
                             lexer,
                             entry_at,
                             limits,
@@ -2443,7 +2548,7 @@ fn read_classic_table(
                                 Some(Location::Offset(position.saturating_add(base))),
                             ));
                         } else {
-                            unread.push((number, 1));
+                            declared.unread.push((number, 1));
                         }
                     } else if kind == b"f" {
                         if number == 0 {
@@ -2458,10 +2563,10 @@ fn read_classic_table(
                         // one — `n\x1f`, where the entry's two-byte end-of-line is not one of
                         // the three the clause allows — says neither *in use* nor *free*. It is
                         // therefore an entry this reader did not read rather than a deletion.
-                        unread.push((number, 1));
+                        declared.unread.push((number, 1));
                     }
                 }
-                let read = realigned(file, subsection, &mut repaired);
+                let read = realigned(file, subsection, &mut declared, &mut repaired);
                 spans.extend(span_of(&read));
                 entries.extend(read);
             }
@@ -2472,7 +2577,7 @@ fn read_classic_table(
                     entries: Records::Classic(Statements::of_classic(entries, read_position)),
                     trailer,
                     lost: 0,
-                    unread,
+                    declared,
                     classic: true,
                     free_head,
                     repaired,
@@ -2491,7 +2596,7 @@ fn read_classic_table(
     let at = lexer.position();
     Some(finish(
         Statements::of_classic(entries, read_position),
-        unread,
+        declared,
         lexer,
         at,
         limits,
@@ -2702,6 +2807,7 @@ const SUBSECTION_WITNESSES: usize = 4;
 fn realigned(
     file: &FileBytes,
     subsection: Vec<(u32, Option<Location>)>,
+    declared: &mut Declared,
     repaired: &mut Vec<&'static RepairClass>,
 ) -> Vec<(u32, Option<Location>)> {
     let witnesses: Vec<Option<i64>> = subsection
@@ -2727,6 +2833,11 @@ fn realigned(
         return subsection;
     }
     repaired.push(&repair::XREF_SUBSECTION_REALIGNED);
+    // The numbers the header gave the entries that were read; one that was not is unread already.
+    declared.restated.extend(
+        span_of(&subsection)
+            .map(|(first, last)| (first, last.saturating_sub(first).saturating_add(1))),
+    );
 
     subsection
         .into_iter()
@@ -2772,7 +2883,7 @@ fn header_number(lexer: &mut crate::lexer::Lexer<'_>) -> Option<u32> {
 /// Builds a section, looking for a trailer from `offset` onwards in the lexer's input.
 fn finish(
     entries: Statements,
-    unread: Vec<(u32, u32)>,
+    declared: Declared,
     lexer: &mut crate::lexer::Lexer<'_>,
     offset: usize,
     limits: Limits,
@@ -2792,7 +2903,7 @@ fn finish(
         entries: Records::Classic(entries),
         trailer: trailer.unwrap_or_default(),
         lost: 0,
-        unread,
+        declared,
         classic: true,
         free_head,
         repaired,
@@ -2886,9 +2997,12 @@ fn read_xref_stream(
         entries: Records::Stream(records),
         trailer: stream.dict.clone(),
         lost,
-        unread: stopped.map_or_else(Vec::new, |(pair_index, reached)| {
-            subsections_from(&index, pair_index, reached)
-        }),
+        declared: Declared {
+            unread: stopped.map_or_else(Vec::new, |(pair_index, reached)| {
+                subsections_from(&index, pair_index, reached)
+            }),
+            restated: Vec::new(),
+        },
         classic: false,
         free_head,
         repaired,

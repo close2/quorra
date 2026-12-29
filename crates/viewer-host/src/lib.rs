@@ -164,6 +164,7 @@ pub mod attaching;
 pub mod c_text;
 pub mod card_keys;
 pub mod clock;
+pub mod command_search;
 pub mod copying;
 pub mod cursor;
 pub mod documents;

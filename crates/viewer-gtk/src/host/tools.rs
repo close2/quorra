@@ -13,9 +13,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
-use gtk4::{gio, glib, pango};
-use pdf_render::PathCommand;
+use gtk4::{gdk, gio, glib, pango};
+use pdf_render::{Path, PathCommand};
 use viewer_host::menu::{ENTRIES, Entry};
+use viewer_host::picture::PictureSize;
 use viewer_host::tools::{self, Aim, Look, Place, TASKS};
 
 use super::commands::{MENU_ACTIONS, accelerator, action_name};
@@ -119,6 +120,8 @@ fn has_the_keyboard(entry: &gtk4::Entry) -> bool {
 #[derive(Clone, Debug)]
 struct Filled {
     lamps: Vec<Lamp>,
+    /// The entries whose button is there while words are marked, and not otherwise.
+    for_marked_words: Vec<usize>,
     page: Typed,
     of: gtk4::Label,
     size: Typed,
@@ -202,11 +205,14 @@ impl ToolWidgets {
         self.filled.borrow().is_some()
     }
 
-    /// Every button in sight that is a command, with the command's name.
+    /// Every button that is a command and is there now, in the bar or behind its *more*, with the command's name.
     #[cfg(test)]
     pub(super) fn buttons(&self) -> Vec<(&'static str, gtk4::Button)> {
         let fixed = self.filled.borrow();
-        let fixed = fixed.iter().flat_map(|filled| filled.lamps.clone());
+        let fixed = fixed
+            .iter()
+            .flat_map(|filled| filled.lamps.clone())
+            .filter(|lamp| lamp.button.get_visible());
         fixed
             .chain(self.lamps.borrow().clone())
             .map(|lamp| (ENTRIES[lamp.index].label, lamp.button))
@@ -283,15 +289,15 @@ impl ToolWidgets {
 }
 
 /// The picture of the command called `label`, drawn in the colour of the words around it.
-fn picture(label: &'static str) -> Option<gtk4::DrawingArea> {
+pub(super) fn picture(label: &'static str) -> Option<gtk4::DrawingArea> {
     let area = gtk4::DrawingArea::new();
     let mirrored = area.direction() == gtk4::TextDirection::Rtl;
-    let path = tools::picture(label, mirrored)?;
+    let shapes = viewer_host::picture::picture(label)?.shapes(PictureSize::Row, mirrored);
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the side of a small square in whole logical pixels"
     )]
-    let side = tools::PICTURE_EXTENT as i32;
+    let side = PictureSize::Row.extent() as i32;
     area.set_content_width(side);
     area.set_content_height(side);
     area.set_valign(gtk4::Align::Center);
@@ -299,30 +305,41 @@ fn picture(label: &'static str) -> Option<gtk4::DrawingArea> {
     // Its button says what it is.
     area.set_accessible_role(gtk4::AccessibleRole::Presentation);
     area.set_draw_func(move |area, cr, _, _| {
-        let at = |point: pdf_render::Point| (f64::from(point.x), f64::from(point.y));
-        for command in path.commands() {
-            match *command {
-                PathCommand::MoveTo(to) => cr.move_to(at(to).0, at(to).1),
-                PathCommand::LineTo(to) => cr.line_to(at(to).0, at(to).1),
-                PathCommand::CurveTo(a, b, to) => {
-                    let (a, b, to) = (at(a), at(b), at(to));
-                    cr.curve_to(a.0, a.1, b.0, b.1, to.0, to.1);
-                }
-                PathCommand::Close => cr.close_path(),
-            }
-        }
-        let colour = area.color();
-        cr.set_source_rgba(
-            f64::from(colour.red()),
-            f64::from(colour.green()),
-            f64::from(colour.blue()),
-            f64::from(colour.alpha()),
-        );
-        if let Err(error) = cr.fill() {
-            viewer_host::say!("note: cannot draw the picture of a button: {error}");
+        let words = area.color();
+        fill(cr, &shapes.ink, words);
+        if let Some(red) = &shapes.destructive {
+            // A light red where the words are light, as faint as they are.
+            let light = words.red() + words.green() + words.blue() > 1.5;
+            let (red_part, rest) = if light { (1.0, 0.4) } else { (0.77, 0.08) };
+            fill(cr, red, gdk::RGBA::new(red_part, rest, rest, words.alpha()));
         }
     });
     Some(area)
+}
+
+/// Fills `path` in `colour`, whatever size and scale the toolkit has set `cr` up for.
+fn fill(cr: &gtk4::cairo::Context, path: &Path, colour: gdk::RGBA) {
+    let at = |point: pdf_render::Point| (f64::from(point.x), f64::from(point.y));
+    for command in path.commands() {
+        match *command {
+            PathCommand::MoveTo(to) => cr.move_to(at(to).0, at(to).1),
+            PathCommand::LineTo(to) => cr.line_to(at(to).0, at(to).1),
+            PathCommand::CurveTo(a, b, to) => {
+                let (a, b, to) = (at(a), at(b), at(to));
+                cr.curve_to(a.0, a.1, b.0, b.1, to.0, to.1);
+            }
+            PathCommand::Close => cr.close_path(),
+        }
+    }
+    cr.set_source_rgba(
+        f64::from(colour.red()),
+        f64::from(colour.green()),
+        f64::from(colour.blue()),
+        f64::from(colour.alpha()),
+    );
+    if let Err(error) = cr.fill() {
+        viewer_host::say!("note: cannot draw the picture of a button: {error}");
+    }
 }
 
 /// The picture and the words of `entry` as a button shows them, `words` where it must have them.
@@ -391,7 +408,7 @@ fn command(index: usize) -> String {
 
 /// Puts the style sheet of the tools on the display.
 fn style() {
-    if let Some(display) = gtk4::gdk::Display::default() {
+    if let Some(display) = gdk::Display::default() {
         let provider = gtk4::CssProvider::new();
         provider.load_from_data(STYLE);
         gtk4::style_context_add_provider_for_display(
@@ -448,6 +465,20 @@ impl Maker<'_> {
         });
         button
     }
+
+    /// The commands of `places` as buttons at the end of `into` that are not to be seen yet.
+    fn hidden(&mut self, places: &[Place], into: &gtk4::Box) -> Vec<usize> {
+        let mut entries = Vec::new();
+        for place in places {
+            if let Place::Command(index) = *place {
+                let button = self.button(index);
+                button.set_visible(false);
+                into.append(&button);
+                entries.push(index);
+            }
+        }
+        entries
+    }
 }
 
 /// A button that opens a menu, called `name` for who cannot see it.
@@ -494,6 +525,7 @@ impl Host {
         let hand_child = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         let filled = Filled {
             lamps: Vec::new(),
+            for_marked_words: Vec::new(),
             page,
             of: gtk4::Label::new(None),
             size,
@@ -549,8 +581,10 @@ impl Host {
                 }
             }
         }
+        let for_marked_words = maker.hidden(&layout.for_marked_words, &widgets.foot_start);
         *widgets.filled.borrow_mut() = Some(Filled {
             lamps: maker.lamps,
+            for_marked_words,
             ..filled
         });
         let listener = me;
@@ -601,7 +635,7 @@ impl Host {
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let listener = self.me.clone();
         keys.connect_key_pressed(move |_, key, _, _| {
-            if key != gtk4::gdk::Key::Escape {
+            if key != gdk::Key::Escape {
                 return glib::Propagation::Proceed;
             }
             with(&listener, |host| {
@@ -699,6 +733,15 @@ impl Host {
                 light(&lamp.button, *lit);
             }
         }
+        for lamp in &filled.lamps {
+            if filled.for_marked_words.contains(&lamp.index) {
+                let ready = look
+                    .lit
+                    .iter()
+                    .any(|lit| lit.entry == lamp.index && lit.dimmed.is_none());
+                lamp.button.set_visible(ready);
+            }
+        }
         if let Some(index) = look.apart {
             let entry = &ENTRIES[index];
             while let Some(old) = filled.hand_child.first_child() {
@@ -761,7 +804,7 @@ impl Host {
             "More Tools\nThe tools there is no room for here.",
             &gio::Menu::new(),
         );
-        match picture("More") {
+        match picture(tools::MORE) {
             Some(dots) => more.set_child(Some(&dots)),
             None => more.set_label("More Tools"),
         }

@@ -523,6 +523,7 @@ pub(crate) fn take_what_goes(
             Held::Click { cursor, state, .. } if goes.takes(&pointer(cursor, state)) => {
                 gone.push(pointer(cursor, state));
             }
+            Held::Chosen { .. } if keys_go => {}
             Held::Point { .. } if matches!(goes, Goes::Everything | Goes::AllButAnswers) => {}
             other => held.push_back(other),
         }

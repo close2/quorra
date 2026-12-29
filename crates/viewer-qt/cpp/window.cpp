@@ -857,8 +857,13 @@ QVariant PanelModel::data(const QModelIndex& index, int role) const
     }
     // Table 151's `/C`, "the colour that shall be used for the outline entry's text", in the
     // DeviceRGB components `viewer_host::ItemStyle::ink` rounded to eight bits.
+    // What it is drawn in on this theme's ground is the shared half's to say (ADR 11165).
     if (role == Qt::ForegroundRole && row.inked) {
-        return QBrush(QColor::fromRgb(static_cast<QRgb>(row.ink)));
+        const auto* view = qobject_cast<const QWidget*>(QObject::parent());
+        const QPalette palette = view != nullptr ? view->palette() : QGuiApplication::palette();
+        const std::uint32_t ink =
+            outline_ink(row.ink, palette.color(QPalette::Base).rgb() & 0xFFFFFFU);
+        return ink == 0 ? QVariant() : QBrush(QColor::fromRgb(static_cast<QRgb>(ink)));
     }
     if (role == Qt::ToolTipRole && !row.detail.empty()) {
         return plainTip(text(row.detail));
@@ -3465,7 +3470,13 @@ void MainWindow::applyUpdates()
     // the moment the document is taken in, whatever update that happened inside.
     const int permille = host_->loading_permille();
     loading_->setVisible(permille >= 0);
-    if (permille >= 0 && loading_->value() != permille) {
+    // Nothing of the page has been read yet, and how long that lasts is not known: an empty bar that
+    // stands still looks like a window that has stopped, and Qt's bar without a range moves.
+    const int range = permille == 0 ? 0 : 1000;
+    if (loading_->maximum() != range) {
+        loading_->setRange(0, range);
+    }
+    if (permille > 0 && loading_->value() != permille) {
         loading_->setValue(permille);
     }
     pumpSearch();
@@ -3566,6 +3577,9 @@ void MainWindow::applyUpdates()
     }
     if (update.preferences) {
         QTimer::singleShot(0, this, [this] { editPreferences(); });
+    }
+    if (update.find_command) {
+        QTimer::singleShot(0, this, [this] { findACommand(); });
     }
     if (update.fresh_copy) {
         QTimer::singleShot(0, this, [this] { offerFreshCopy(); });
@@ -4608,7 +4622,13 @@ void MainWindow::nameControls()
     for (QWidget* control : controls_) {
         const QVariant named = control->property("quorraNamed");
         if (named.isValid()) {
-            control->setAccessibleName(text(host_->control_spoken(named.toULongLong())));
+            const QString spoken = text(host_->control_spoken(named.toULongLong()));
+            control->setAccessibleName(spoken);
+            // On this platform Qt answers a combo box's choice where its name is asked for, so
+            // which field it is goes beside it.
+            if (qobject_cast<QComboBox*>(control) != nullptr) {
+                control->setAccessibleDescription(spoken);
+            }
         }
     }
 }
@@ -5102,14 +5122,17 @@ void MainWindow::askForAScript()
     // the answer sent after `exec` then reaches nothing (ADR 1643).
     QTimer wake;
     wake.setSingleShot(true);
-    connect(&wake, &QTimer::timeout, &dialog, [this, &dialog] {
-        bool outstanding = true;
+    connect(&wake, &QTimer::timeout, &dialog, [this, &dialog, &wake] {
+        std::uint32_t again = 0;
         {
             Busy guard(busy_);
-            outstanding = host_->poll_script_question();
+            again = host_->poll_script_question();
         }
-        if (!outstanding) {
+        if (again == 0) {
             dialog.reject();
+        } else {
+            // The runner may be late to withdraw it, so it is looked for again (ADR 11124).
+            wake.start(static_cast<int>(again));
         }
     });
     wake.start(static_cast<int>(host_->script_question_wait()));
