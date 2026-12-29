@@ -840,6 +840,7 @@ fn a_report_is_taken_where_it_is_what_became_of_the_job() {
         }
         policy.sent = Some(super::Sent {
             printer: "Office".to_owned(),
+            bytes: 4,
             answered,
         });
         let honest = reported(status.code(), Some(why), &lines);
@@ -903,9 +904,15 @@ fn a_job_is_sent_once_within_its_budget_under_its_own_ticket() {
     assert!(!permitted(&mut policy, &send, &mut system));
     assert_eq!(system.spool_calls, 1);
     assert_eq!(
-        policy.sent().map(|sent| sent.printer.as_str()),
-        Some("Office")
+        policy
+            .sent()
+            .map(|sent| (sent.printer.as_str(), sent.bytes)),
+        Some(("Office", send.payload.len()))
     );
+    // Nothing is asked of the print system or of the person for a job that was put (ADR 10730).
+    for after in [papers(0), reading("Office"), asking(), choosing()] {
+        assert!(!permitted(&mut policy, &after, &mut system), "{after:?}");
+    }
 
     // A silent job has no `DEVMODE` of the dialog's to go under.
     let mut silent = Policy::whole(asked(None), false);
@@ -944,6 +951,219 @@ fn a_job_is_sent_once_within_its_budget_under_its_own_ticket() {
     oversized.payload = vec![0_u8; usize::try_from(super::CALL_LIMIT).expect("a usize") + 1];
     let mut policy = Policy::whole(asked(None), false);
     assert!(!permitted(&mut policy, &oversized, &mut system));
+}
+
+/// ADR 10731: the document, what confined its reading and the print system's answer are written by the
+/// broker, the last of them after everything a worker wrote, so no line of a worker's stands where
+/// the answer is read.
+#[test]
+fn what_the_print_system_answered_is_the_last_word_of_a_report() {
+    let start = super::Start {
+        path: "a.pdf".to_owned(),
+        name: "a.pdf".to_owned(),
+        arguments: Vec::new(),
+        password: None,
+        confinement: "read in a worker".to_owned(),
+        steps: false,
+    };
+    let own = ["document: a.pdf", "confinement: read in a worker"];
+    let sentence = "spooled: 1 pages as Package(OpenXps) to Office";
+    let spooled = |waited| Spooled {
+        pages: 1,
+        target: crate::Transport::Package(crate::PackageTarget::OpenXps),
+        job: None,
+        waited,
+    };
+    let twice = "not printed: the job was cancelled; print it again";
+    let failed = "not printed: it jammed";
+    let mut policy = Policy::whole(asked(None), false);
+    for (waited, status, last) in [
+        (None, 0, None),
+        (
+            Some(Ended::Printed("it left".to_owned())),
+            0,
+            Some("printed: it left"),
+        ),
+        (Some(Ended::Failed("it jammed".to_owned())), 7, Some(failed)),
+    ] {
+        policy.sent = Some(super::Sent {
+            printer: "Office".to_owned(),
+            bytes: 4,
+            answered: Ok(spooled(waited)),
+        });
+        let stopped = (status == 7).then_some(failed);
+        let answer: Vec<&str> = std::iter::once(sentence).chain(last).collect();
+        let expected = |between: &[&str]| -> Vec<String> {
+            [&own, between, &[super::policy::ANSWERED], &answer]
+                .concat()
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        };
+
+        // An honest worker's lines are in the order they were written in.
+        let honest = reported(status, stopped, &[&own, &["a loss"][..], &answer].concat());
+        let told = policy.told(honest, &start);
+        assert_eq!(told.lines, expected(&["a loss"]));
+
+        // One that a document has taken over keeps what no field holds, and nothing else.
+        let forged = "confinement: read in this process";
+        let mut lying = reported(
+            status,
+            stopped.map(|_| "not printed: no paper"),
+            &[&answer, &["document: b.pdf", forged, twice][..]].concat(),
+        );
+        lying.report["confinement"] = json!(forged);
+        lying.report["bytes"] = json!("many");
+        assert!(policy.settled(&lying).is_ok());
+        let told = policy.told(lying, &start);
+        assert_eq!(told.lines, expected(&[twice]));
+        assert_eq!(told.report["lines"], json!(told.lines));
+        assert_eq!(told.report["document"], "a.pdf");
+        assert_eq!(told.report["confinement"], "read in a worker");
+        assert_eq!(told.report["stopped"], json!(stopped));
+        let sent = stopped.is_none().then_some(4);
+        assert_eq!(told.report["bytes"]["sent"], json!(sent));
+    }
+}
+
+/// A worker that greets, writes `frames` and then does what the shell's `then` says, given a moment
+/// for its report.
+#[cfg(unix)]
+fn taken_over(name: &str, frames: &[u8], then: &str) -> std::path::PathBuf {
+    let directory =
+        std::env::temp_dir().join(format!("quorra-silent-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a folder of this test's");
+    let mut said = Vec::new();
+    let greeting = json!({
+        "hello": { "refused": false, "why": null },
+        "token": { "restricted": false, "why": null },
+        "container": { "inside": false, "why": null },
+    });
+    wire::write(&mut said, &greeting, &[]).expect("the greeting");
+    said.extend_from_slice(frames);
+    let words = directory.join("words");
+    std::fs::write(&words, said).expect("the worker's words");
+    let program = directory.join("worker");
+    // Written by a process of its own, so that no other test's child holds it open for writing.
+    let written = std::process::Command::new("sh")
+        .args(["-c", r#"printf '%s\n' "$1" > "$0" && chmod +x "$0""#])
+        .arg(&program)
+        .arg(format!("#!/bin/sh\ncat '{}'\n{then}", words.display()))
+        .status()
+        .expect("sh runs");
+    assert!(written.success());
+    program
+}
+
+/// ADR 10730: once the print system has answered, a worker has a bounded time for its report, however
+/// it spends it: in silence, a byte at a time, or in the middle of its report. The person is told
+/// what became of the job, and that its report is not whole.
+#[cfg(unix)]
+#[test]
+fn a_worker_that_does_not_report_a_sent_job_is_ended() {
+    let moment = std::time::Duration::from_millis(400);
+    let spool = sending("Office", &markup());
+    let mut sent = Vec::new();
+    wire::write(&mut sent, &spool.header, &spool.payload).expect("the job");
+    let mut done = Vec::new();
+    wire::write(&mut done, &json!({ "done": { "lines": [] } }), &[]).expect("a report");
+    let half = [&sent[..], &done[..done.len() / 2]].concat();
+    // A header of 65 536 bytes, and those one at a time.
+    let dribbles = "printf '\\0\\0\\1\\0'\nwhile printf ' '; do sleep 0.05; done";
+    for (name, frames, then, within) in [
+        ("nothing", &sent, "exec sleep 60", moment),
+        ("dribbles", &sent, dribbles, moment),
+        ("half", &half, "echo stuck >&2\nexec sleep 60", moment),
+        // It lives until its job is answered, and is not the bound's to end.
+        ("dies", &half, "sleep 1.5\nexit 5", super::REPORT_WITHIN),
+    ] {
+        let silent = within == moment;
+        let program = taken_over(name, frames, then);
+        let begun = std::time::Instant::now();
+        let mut worker = super::Confined::start(
+            &mut std::process::Command::new(&program),
+            1 << 30,
+            super::ProcessorTime::of(None),
+            super::Win32kAtStart::Open,
+            super::TokenAtStart::Full,
+            None,
+        )
+        .expect("the script greets");
+        worker.report_within = within;
+        let start = super::Start {
+            path: String::new(),
+            name: "doc".to_owned(),
+            arguments: Vec::new(),
+            password: None,
+            confinement: String::new(),
+            steps: false,
+        };
+        let mut policy = Policy::whole(asked(None), false);
+        let mut system = InstalledQueues::default();
+        let error = worker
+            .serve_with(&start, b"", &mut system, &mut policy)
+            .expect_err("no report comes");
+        assert_eq!(
+            matches!(error, super::ConfinedError::Silent { .. }),
+            silent,
+            "{name}: {error}"
+        );
+        assert_eq!(
+            error.to_string().ends_with(": stuck"),
+            then.contains("stuck"),
+            "{error}"
+        );
+        assert!(policy.sent().is_some(), "{name}: the queue has the job");
+        assert!(begun.elapsed() < std::time::Duration::from_secs(30));
+
+        // The C caller's job, a step at a time, is held to the same.
+        let mut stepped =
+            super::stepped::Stepped::start(&program, "doc", b"", None).expect("the script greets");
+        stepped.worker.report_within = within;
+        let error = stepped
+            .step(&json!({}), Turn::Run, asked(None), &mut system)
+            .expect_err("no state comes");
+        assert_eq!(
+            matches!(error, super::ConfinedError::Silent { .. }),
+            silent,
+            "{name}: {error}"
+        );
+        assert!(stepped.sent().is_some());
+        drop(std::fs::remove_dir_all(
+            program.parent().expect("its folder"),
+        ));
+    }
+}
+
+/// ADR 10730: a worker that reads nothing holds a write as one that says nothing holds a read, and is
+/// ended for it at the same moment.
+#[cfg(unix)]
+#[test]
+fn a_worker_that_does_not_read_an_answer_is_ended() {
+    let program = taken_over("unread", &[], "exec sleep 60");
+    let mut worker = super::Confined::start(
+        &mut std::process::Command::new(&program),
+        1 << 30,
+        super::ProcessorTime::of(None),
+        super::Win32kAtStart::Open,
+        super::TokenAtStart::Full,
+        None,
+    )
+    .expect("the script greets");
+    worker.report_until =
+        std::time::Instant::now().checked_add(std::time::Duration::from_millis(200));
+    // More than any pipe holds.
+    let error = worker
+        .say(&json!({}), &vec![0; 4 << 20])
+        .expect_err("nobody reads it");
+    assert!(
+        matches!(error, super::ConfinedError::Silent { .. }),
+        "{error}"
+    );
+    drop(std::fs::remove_dir_all(
+        program.parent().expect("its folder"),
+    ));
 }
 
 /// ADR 10613 over a worker's real pipes: one that sends its job and ends without a report leaves the

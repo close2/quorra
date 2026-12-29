@@ -22,7 +22,7 @@ fn temporary(name: &str) -> PathBuf {
 
 /// The references the question Shift + T put holds, and its text; `None` where it put none.
 fn shift_t(host: &mut Host) -> Option<(Vec<String>, String)> {
-    host.key(T, true, false);
+    host.key(T, true, false, false);
     match &host.question {
         Some((viewer_host::native_window::Asked::TrustedLists { references }, words)) => {
             Some((references.clone(), words.reasons.clone()))

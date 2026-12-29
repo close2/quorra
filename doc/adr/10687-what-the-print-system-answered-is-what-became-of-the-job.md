@@ -1,5 +1,8 @@
 # 10687 — What the print system answered is what became of the job
 
+> **Amended by ADRs 10730, 10731 and 10733**: the worker has a minute for its report, the print system's answer is written after its
+> lines by the broker, and a delivered job keeps its report when a step is asked of it out of order.
+
 Status: accepted, 2026-12-27. Amends ADRs 10613, 10611 and 5254. Context: review 3433, C01, C02 and C04. Code: `crates/print-windows/src/confined/policy.rs`
 (`Sent`, `Policy::settled`), `job/carried.rs`, `job/report.rs`, `bin/quorra-print/confined.rs`. Tests: `confined/tests.rs`;
 `tests/the_job_in_a_worker.rs`; `tests/confined_worker.rs`.

@@ -13,37 +13,83 @@ use gtk4::prelude::*;
 use pdf_model::view::WidgetAppearances;
 use viewer_host::{ReaderWords, Scripts, Settings, trace::Trace};
 
-use super::commands::{accelerator, command_menus};
-use super::window::header;
+use super::commands::{CommandMenus, accelerator, command_actions, document_menu, program_menu};
 use super::{Host, Opening};
 
 /// The XKB keycode of the key a United States board writes `o` on: `KEY_O`, 24, plus eight.
 const XKB_O: u32 = 32;
 
-/// **Each tool button carries its words** as its accessible label and its tooltip, and still
-/// shows its glyph (review 2392-Q11, ADR 4142). GTK hands a test no reader of an accessible
-/// property's value, so the label is checked present with GTK's own test function and the words
-/// are read from the tooltip they are set beside.
+/// **Each button of the tools says its name and is not there before page one** (review 2392-Q11,
+/// ADRs 4142, 11164). GTK hands a test no reader of an accessible property's value, so the label is
+/// checked present with GTK's own test function and the words are read from the tooltip they are
+/// set beside.
 #[gtk4::test]
-fn the_tool_buttons_are_named_in_words() {
-    let (_bar, buttons) = header(&Weak::new());
-    let names: Vec<String> = buttons
-        .iter()
-        .map(|button| button.tooltip_text().map_or_default(String::from))
-        .collect();
-    assert_eq!(names, ["Previous page", "Next page", "Zoom out", "Zoom in"]);
-    for button in &buttons {
+fn the_tools_are_named_in_words_and_come_after_page_one() {
+    let host = a_window();
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    let buttons = host.borrow().ui.tools.buttons();
+    let names: Vec<&str> = buttons.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        [
+            "Side Panel",
+            "Open…",
+            "Find…",
+            "Previous Page",
+            "Next Page",
+            "Zoom Out",
+            "Zoom In"
+        ]
+    );
+    for (name, button) in &buttons {
         assert!(
             gtk4::test_accessible_has_property(button, gtk4::AccessibleProperty::Label),
-            "{:?} has no accessible label",
-            button.label()
+            "{name} has no accessible label"
         );
+        let tip = button.tooltip_text().map_or_default(String::from);
+        assert!(tip.starts_with(name), "{name} has the tooltip {tip}");
     }
-    let glyphs: Vec<String> = buttons
+    assert!(!super::tools::ToolWidgets::new().is_filled(), "built empty");
+}
+
+/// **A page that is not there is refused beside what was typed**, which stays, and one that is there
+/// is turned to; a task brings its bar and Escape takes it away (ADRs 10752, 10757).
+#[gtk4::test]
+fn a_page_is_typed_and_a_task_brings_its_bar() {
+    let host = a_window();
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    let mut host = host.borrow_mut();
+    let entry = host.ui.tools.page_entry().expect("the page's entry");
+    assert_eq!(
+        entry.text(),
+        "Cover",
+        "the name the document gives page one"
+    );
+    entry.set_text("999");
+    host.take_typed(true, "999");
+    assert_eq!(entry.text(), "999");
+    assert!(entry.has_css_class("error"));
+    assert!(host.ui.status.text().contains("no page “999”"));
+    host.take_typed(true, "2");
+    host.show_the_tools();
+    assert_ne!(entry.text(), "999");
+    assert!(!entry.has_css_class("error"));
+
+    assert!(!host.ui.tools.bar.is_visible());
+    host.state.tools.task = viewer_host::menu::Task::Comment;
+    host.show_the_tools();
+    assert!(host.ui.tools.bar.is_visible());
+    let names: Vec<&str> = host
+        .ui
+        .tools
+        .buttons()
         .iter()
-        .map(|button| button.label().map_or_default(String::from))
+        .map(|(name, _)| *name)
         .collect();
-    assert_eq!(glyphs, ["‹", "›", "−", "+"]);
+    assert!(names.contains(&"Highlight"), "{names:?}");
+    host.key(gtk4::gdk::Key::Escape, viewer_host::Modifiers::NONE);
+    host.show_the_tools();
+    assert!(!host.ui.tools.bar.is_visible());
 }
 
 /// **The free text editor's text view and the remove-a-file list are named by their prompts**
@@ -85,22 +131,50 @@ fn the_annotation_dialogues_name_their_controls() {
     chooser.destroy();
 }
 
-/// **Every entry of the key table's menus is an action**, under one submenu per heading, and an
-/// entry shows the chord the table states for it in GTK's own words (review 2392-Q10, ADR 4140).
+/// The labels in `menu`, in every section and submenu of it, each submenu's before its entries'.
+fn labels(menu: &gio::MenuModel) -> Vec<String> {
+    let mut found = Vec::new();
+    for at in 0..menu.n_items() {
+        if let Some(label) = menu.item_attribute_value(at, "label", None) {
+            found.extend(label.str().map(str::to_owned));
+        }
+        for link in ["section", "submenu"] {
+            if let Some(below) = menu.item_link(at, link) {
+                found.extend(labels(&below));
+            }
+        }
+    }
+    found
+}
+
+/// **Every entry of the key table's menus is an action**, and every one stands in one of the two
+/// menus, the program's own in the second; and an entry shows the chord the table states for it in
+/// GTK's own words (review 2392-Q10, ADRs 4140, 10750).
 #[gtk4::test]
 fn every_command_entry_is_an_action_with_its_chord() {
-    let (model, actions) = command_menus(&Weak::new());
+    let actions = command_actions(&Weak::new());
     assert_eq!(
         actions.list_actions().len(),
         viewer_host::menu::ENTRIES.len()
     );
-    assert_eq!(
-        usize::try_from(model.n_items()).ok(),
-        Some(viewer_host::menu::Heading::ALL.len())
-    );
+    let document = labels(document_menu().upcast_ref());
+    let program = labels(program_menu().upcast_ref());
+    assert_eq!(document[..3], ["Save", "Print…", "Details…"]);
+    assert_eq!(program, ["Preferences…", "Notices"]);
+    for entry in viewer_host::menu::ENTRIES {
+        let label = entry.label.to_owned();
+        assert_eq!(
+            document.contains(&label),
+            !program.contains(&label),
+            "{label} stands in one of the two menus"
+        );
+        if let Some(submenu) = entry.within {
+            assert!(document.iter().any(|label| label == submenu.label));
+        }
+    }
     let find = viewer_host::menu::ENTRIES
         .iter()
-        .find(|entry| entry.label == "Find")
+        .find(|entry| entry.label == "Find…")
         .expect("a Find entry");
     assert_eq!(accelerator(find).as_deref(), Some("<Control>f"));
     let toggle = viewer_host::menu::ENTRIES
@@ -108,26 +182,24 @@ fn every_command_entry_is_an_action_with_its_chord() {
         .find(|entry| matches!(entry.does, viewer_host::menu::Does::NullFontSubstitute))
         .expect("the null font toggle");
     assert_eq!(accelerator(toggle), None, "no key states the toggle");
+    let back = viewer_host::menu::ENTRIES
+        .iter()
+        .find(|entry| entry.label == "Back")
+        .expect("a Back entry");
+    assert_eq!(accelerator(back).as_deref(), Some("<Alt>Left"));
 }
 
 /// **The command menus wait for page one** (review 2473-W06, ADR 8632): the window is built with
-/// the bar empty, and the first frame on the screen furnishes it with every heading.
+/// two buttons that open nothing, and the first frame on the screen furnishes both.
 #[gtk4::test]
 fn the_command_menus_are_furnished_once_page_one_is_up() {
     let host = a_window();
     turn_until(&host, "put up its first frame", |host| host.state.presented);
     let host = host.borrow();
-    let model = host
-        .ui
-        .commands
-        .menu_model()
-        .expect("the first frame furnished the bar");
-    assert_eq!(
-        usize::try_from(model.n_items()).ok(),
-        Some(viewer_host::menu::Heading::ALL.len())
-    );
-    let unfurnished = super::commands::command_bar();
-    assert!(unfurnished.menu_model().is_none(), "built empty");
+    assert!(host.ui.commands.is_furnished());
+    assert!(host.ui.commands.program.menu_model().is_some());
+    assert!(host.ui.commands.program.is_primary(), "F10 opens it");
+    assert!(!CommandMenus::new().is_furnished(), "built empty");
 }
 
 /// The window's loop, turned until `done` holds or two minutes pass.
@@ -205,7 +277,7 @@ fn a_russian_o_key_and_the_menu_reach_what_the_keys_reach() {
     );
     let panel = viewer_host::menu::ENTRIES
         .iter()
-        .position(|entry| entry.label == "Pages panel")
+        .position(|entry| entry.label == "Side Panel")
         .expect("a panel entry");
     host.choose_command(panel);
     assert_eq!(
@@ -218,8 +290,27 @@ fn a_russian_o_key_and_the_menu_reach_what_the_keys_reach() {
         .expect("the null font toggle");
     host.choose_command(toggle);
     assert!(host.state.null_font_substitute);
+    let layers = viewer_host::menu::ENTRIES
+        .iter()
+        .position(|entry| entry.label == "Layers")
+        .expect("the panel's tabs have entries");
     let said = host.ui.status.text();
     assert!(said.contains("substitute"), "{said}");
+    host.choose_command(layers);
+    assert!(host.panel_wanted, "the entry shows the panel");
+    let shown = host.ui.tabs.current_page();
+    assert_eq!(
+        shown,
+        Some(super::panels::notebook_page(viewer_host::Tab::Layers))
+    );
+    // This toolkit's menus have no tips, so a command that waits for a selection says so.
+    let highlight = viewer_host::menu::ENTRIES
+        .iter()
+        .position(|entry| entry.label == "Highlight")
+        .expect("a highlight entry");
+    host.choose_command(highlight);
+    let said = host.ui.status.text();
+    assert_eq!(said, viewer_host::keys::SELECT_FIRST);
 }
 
 /// The toplevel dialogue titled `title`, once the loop has put it up.
@@ -271,7 +362,7 @@ fn attached(host: &Host) -> Vec<String> {
     viewer_host::attaching::detachable(&host.state.viewer).expect("a viewer here knows")
 }
 
-/// **§7.11.4's file goes into the document and comes out again from the Edit menu**, and a file
+/// **§7.11.4's file goes into the document and comes out again from the menus**, and a file
 /// carried to a page is placed by the next press (review 2392-Q08, ADR 4147).
 #[gtk4::test]
 fn a_file_is_attached_and_removed_from_the_menu() {
@@ -318,7 +409,7 @@ fn a_free_text_annotation_is_drawn_and_typed_into() {
     let host = a_window();
     let free_text = viewer_host::menu::ENTRIES
         .iter()
-        .position(|entry| entry.label == "Free text annotation")
+        .position(|entry| entry.label == "Text Box")
         .expect("a free text entry");
     host.borrow_mut().choose_command(free_text);
     for (x, y, action) in [
@@ -328,7 +419,7 @@ fn a_free_text_annotation_is_drawn_and_typed_into() {
     ] {
         host.borrow_mut().pointer(x, y, action);
     }
-    let dialog = dialogue(&host, "Free text annotation");
+    let dialog = dialogue(&host, "Text Box");
     let view = descendant::<gtk4::TextView>(dialog.upcast_ref(), &|_| true).expect("an editor");
     view.buffer().set_text("what the reader wrote");
     click(&dialog, "OK");
@@ -355,7 +446,7 @@ fn a_free_text_accepted_after_the_focus_moved_is_refused_and_edits_neither() {
     let host = a_window();
     let free_text = viewer_host::menu::ENTRIES
         .iter()
-        .position(|entry| entry.label == "Free text annotation")
+        .position(|entry| entry.label == "Text Box")
         .expect("a free text entry");
     host.borrow_mut().choose_command(free_text);
     for (x, y, action) in [
@@ -365,7 +456,7 @@ fn a_free_text_accepted_after_the_focus_moved_is_refused_and_edits_neither() {
     ] {
         host.borrow_mut().pointer(x, y, action);
     }
-    let dialog = dialogue(&host, "Free text annotation");
+    let dialog = dialogue(&host, "Text Box");
     let first = host.borrow().state.documents.focused();
     let document = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/PDF20_AN001-BPC.pdf")
@@ -404,7 +495,7 @@ fn a_free_text_accepted_after_the_file_was_replaced_is_refused() {
     let host = a_window_on(&path);
     let free_text = viewer_host::menu::ENTRIES
         .iter()
-        .position(|entry| entry.label == "Free text annotation")
+        .position(|entry| entry.label == "Text Box")
         .expect("a free text entry");
     host.borrow_mut().choose_command(free_text);
     for (x, y, action) in [
@@ -413,7 +504,7 @@ fn a_free_text_accepted_after_the_file_was_replaced_is_refused() {
     ] {
         host.borrow_mut().pointer(x, y, action);
     }
-    let dialog = dialogue(&host, "Free text annotation");
+    let dialog = dialogue(&host, "Text Box");
     host.borrow_mut().state.showing.replaced_in_place();
     let view = descendant::<gtk4::TextView>(dialog.upcast_ref(), &|_| true).expect("an editor");
     view.buffer().set_text("what the reader wrote");
@@ -748,8 +839,9 @@ fn a_print_job_holds_a_drop_a_press_and_a_tool_button_until_it_ends() {
     assert!(said.contains("print"), "the press is said as held: {said}");
 
     host.borrow_mut().say("");
-    let buttons = host.borrow().ui.tool_buttons.clone();
-    for button in &buttons {
+    let buttons = host.borrow().ui.tools.buttons();
+    assert_ne!(buttons.len(), 0, "the tools are there");
+    for (_, button) in &buttons {
         button.emit_clicked();
     }
     let said = host.borrow().ui.status.text();
@@ -819,7 +911,7 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
     std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
     let host = host.borrow();
     assert!(
-        !host.ui.commands.is_visible(),
+        !host.ui.commands.document.is_visible() && !host.ui.commands.program.is_visible(),
         "the command menus are hidden"
     );
     assert!(host.ui.menu.is_visible(), "the levels' menu stays");
@@ -827,7 +919,7 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
     let plain = a_window();
     let plain = plain.borrow();
     assert!(
-        plain.ui.commands.is_visible() && plain.ui.menu.is_visible(),
+        plain.ui.commands.document.is_visible() && plain.ui.menu.is_visible(),
         "a document that does not ask hides neither"
     );
 }

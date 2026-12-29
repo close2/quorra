@@ -47,6 +47,8 @@ mod searches;
 mod a_box_and_a_question;
 #[path = "headless/closing.rs"]
 mod closing;
+#[path = "headless/keys_everybody_knows.rs"]
+mod keys_everybody_knows;
 #[path = "headless/signature_report.rs"]
 mod signature_report;
 #[path = "headless/the_panel_of_the_document_in_front.rs"]

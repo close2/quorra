@@ -1574,6 +1574,8 @@ pub unsafe extern "C" fn quorra_key_press(
     let held = viewer_host::Modifiers {
         shift,
         ctrl: command,
+        // The call has no argument for it, so a caller keeps a press with Alt to itself.
+        alt: false,
     };
     let mode = match present {
         PresentKind::Off => viewer_host::Mode::Reading,

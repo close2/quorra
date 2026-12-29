@@ -118,7 +118,7 @@ fn a_key_behind_what_waits_is_kept_and_decided_or_given_up() {
         let before = Command::Activate(pdf_syntax::ObjectId::new(3, 0));
         let before = viewer_host::in_order::Behind::new(before, &host.state.viewer, front);
         host.state.behind_the_turn.push_back(before);
-        host.key(SPACE, false, false);
+        host.key(SPACE, false, false, false);
         assert_eq!(host.state.behind_the_turn.len(), 2, "it waits in its turn");
         assert!(!stands(&host).1);
         if given_up {

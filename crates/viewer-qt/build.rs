@@ -127,8 +127,12 @@ fn main() {
         .include_dir("cpp")
         // A header, so `cxx-qt-build` runs `moc` over it and compiles what moc writes.
         .cpp_file("cpp/window.h")
+        .cpp_file("cpp/tools.cpp")
         .cpp_file("cpp/window.cpp")
         .build();
+    println!("cargo::rerun-if-changed=cpp/parts.h");
+    println!("cargo::rerun-if-changed=cpp/tools.cpp");
+    println!("cargo::rerun-if-changed=cpp/tools.h");
     println!("cargo::rerun-if-changed=cpp/window.cpp");
     println!("cargo::rerun-if-changed=cpp/window.h");
 

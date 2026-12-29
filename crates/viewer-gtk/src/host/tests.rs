@@ -6,24 +6,21 @@ use viewer_host::Tab;
 
 /// This host's whole contribution to what a modifier means, checked without a display.
 ///
-/// Three things, and each was wrong here before ADR 1192: Shift crosses, Control crosses,
-/// and a modifier this program does not bind is folded into neither. The last is what makes
-/// `viewer_host::ctrl_meaning` answer nothing for an Alt a window manager is about to take.
+/// Shift, Control and Alt cross, each as itself, and a modifier this program does not bind is folded
+/// into none of them (ADR 1192).
 #[test]
-fn both_modifiers_the_table_reads_cross_and_no_others_do() {
+fn the_modifiers_the_table_reads_cross_and_no_others_do() {
     use gtk4::gdk::ModifierType as Held;
     assert_eq!(modifiers(Held::empty()), viewer_host::Modifiers::NONE);
     assert_eq!(modifiers(Held::SHIFT_MASK), viewer_host::Modifiers::SHIFT);
     assert_eq!(modifiers(Held::CONTROL_MASK), viewer_host::Modifiers::CTRL);
     assert_eq!(
         modifiers(Held::SHIFT_MASK | Held::CONTROL_MASK),
-        viewer_host::Modifiers {
-            shift: true,
-            ctrl: true
-        }
+        viewer_host::Modifiers::CTRL_SHIFT
     );
+    assert_eq!(modifiers(Held::ALT_MASK), viewer_host::Modifiers::ALT);
     assert_eq!(
-        modifiers(Held::ALT_MASK | Held::SUPER_MASK | Held::META_MASK),
+        modifiers(Held::SUPER_MASK | Held::META_MASK),
         viewer_host::Modifiers::NONE,
         "a modifier this program does not bind is not passed off as one it does"
     );
@@ -50,6 +47,17 @@ fn every_key_the_table_states_has_one_in_this_toolkit() {
             Stated::D => Gdk::d,
             Stated::E => Gdk::e,
             Stated::F => Gdk::f,
+            Stated::G => Gdk::g,
+            Stated::U => Gdk::u,
+            Stated::One => Gdk::_1,
+            Stated::Two => Gdk::_2,
+            Stated::Nine => Gdk::_9,
+            Stated::Comma => Gdk::comma,
+            Stated::F3 => Gdk::F3,
+            Stated::F4 => Gdk::F4,
+            Stated::F5 => Gdk::F5,
+            Stated::F7 => Gdk::F7,
+            Stated::F9 => Gdk::F9,
             Stated::H => Gdk::h,
             Stated::K => Gdk::k,
             Stated::L => Gdk::l,
@@ -182,7 +190,7 @@ fn a_keypad_key_is_its_main_keyboards_twin() {
 #[test]
 fn an_unbound_key_is_nothing_rather_than_something() {
     assert_eq!(key_pressed(Gdk::F1), None);
-    assert_eq!(key_pressed(Gdk::g), None);
+    assert_eq!(key_pressed(Gdk::j), None);
 }
 
 /// A right-to-left paragraph's stops reach Pango from the line's start edge with each side

@@ -48,6 +48,8 @@ pub const FREE_TEXT_INK: [f32; 3] = [0.7, 0.1, 0.1];
 #[derive(Debug, Default)]
 pub struct Annotating {
     state: State,
+    /// Whether the text box is armed again after each one drawn.
+    kept: bool,
 }
 
 /// The gesture's states.
@@ -132,10 +134,11 @@ impl Annotating {
     ///
     /// Answers the sentence the window says, since the mode changes nothing on the screen.
     pub fn toggle_free_text(&mut self) -> &'static str {
+        self.kept = false;
         match self.state {
             State::Idle | State::Swallowing | State::Arranging(_) | State::Dragging(_) => {
                 self.state = State::FreeTextArmed;
-                "drag out a rectangle for a free text annotation (ISO 32000-2 §12.5.6.6)"
+                "Drag out a box on the page, then type into it. Escape puts the tool down."
             }
             State::Carrying(_) => {
                 self.state = State::Idle;
@@ -143,7 +146,7 @@ impl Annotating {
             }
             State::FreeTextArmed | State::FreeTextFrom(_) => {
                 self.state = State::Idle;
-                "not drawing a free text annotation after all"
+                "The tool is put down."
             }
         }
     }
@@ -155,11 +158,11 @@ impl Annotating {
     pub fn toggle_arranging(&mut self) -> &'static str {
         if matches!(self.state, State::Arranging(_) | State::Dragging(_)) {
             self.state = State::Idle;
-            "the page's annotations are let go"
+            "The tool is put down."
         } else {
             self.state = State::Arranging(None);
-            "press an annotation to hold it: drag it to move it, drag a corner to resize it, Delete \
-             to delete it, `e` to stop (ISO 32000-2 §12.5.2, §12.5.5)"
+            "Click a comment on the page to hold it: drag it to move it, a corner to change its size, \
+             Delete to take it away. Escape puts the tool down."
         }
     }
 
@@ -250,6 +253,35 @@ impl Annotating {
         );
         self.state = State::Carrying(Box::new(chosen));
         said
+    }
+
+    /// Whether a file is chosen and waits for its place on a page.
+    #[must_use]
+    pub const fn is_carrying(&self) -> bool {
+        matches!(self.state, State::Carrying(_))
+    }
+
+    /// The text box stays in the hand after each one drawn, until it is put down; nothing where it is
+    /// not what is armed.
+    pub fn keep(&mut self) {
+        self.kept = matches!(self.state, State::FreeTextArmed);
+    }
+
+    /// Escape's step back: a rectangle begun is given up and the tool stays, anything else is put
+    /// down. Answers whether the tool stays.
+    pub fn step_back(&mut self) -> bool {
+        if matches!(self.state, State::FreeTextFrom(_)) {
+            self.state = State::FreeTextArmed;
+            return true;
+        }
+        self.put_down();
+        false
+    }
+
+    /// Whatever is armed or held, put down.
+    pub fn put_down(&mut self) {
+        self.state = State::Idle;
+        self.kept = false;
     }
 
     /// Whether a gesture is armed, which is what a window shows in its pointer's shape.
@@ -343,15 +375,21 @@ impl Annotating {
                 Placed::Taken
             }
             // The mode ends with the release whether or not the rectangle has an area: the core
-            // makes nothing of one that does not, and a mode left armed would seem stuck.
-            State::FreeTextFrom(from) if released => Placed::FreeTextDrawn {
-                command: Command::Edit(Edit::FreeText {
-                    from,
-                    to: at,
-                    colour: FREE_TEXT_INK,
-                }),
-                middle: (f32::midpoint(from.0, at.0), f32::midpoint(from.1, at.1)),
-            },
+            // makes nothing of one that does not, and a mode left armed would seem stuck — unless
+            // the person asked for the tool to stay ([`Self::keep`]).
+            State::FreeTextFrom(from) if released => {
+                if self.kept {
+                    self.state = State::FreeTextArmed;
+                }
+                Placed::FreeTextDrawn {
+                    command: Command::Edit(Edit::FreeText {
+                        from,
+                        to: at,
+                        colour: FREE_TEXT_INK,
+                    }),
+                    middle: (f32::midpoint(from.0, at.0), f32::midpoint(from.1, at.1)),
+                }
+            }
             State::Carrying(chosen) if pressed => {
                 self.state = State::Swallowing;
                 Placed::Attached(chosen.into_command(AttachHome::Page { at }))

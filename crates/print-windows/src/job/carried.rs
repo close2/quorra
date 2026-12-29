@@ -309,7 +309,14 @@ pub(crate) fn take_state(
     carried.report = state["report"].clone();
     job.stage = left.stage;
     job.record.status = left.status;
-    job.record.lines = left.lines;
+    job.record.lines = match job
+        .carried
+        .as_ref()
+        .and_then(|carried| carried.worker.sent())
+    {
+        Some(sent) => sent.after(left.lines),
+        None => left.lines,
+    };
     job.record.restrictions = left.restrictions;
     job.record.losses = left.losses;
     job.question = left.question;

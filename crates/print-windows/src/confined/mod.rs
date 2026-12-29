@@ -37,6 +37,7 @@ pub mod wire;
 
 use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use print_job::capabilities::InputBin;
 use serde_json::{Value, json};
@@ -88,6 +89,16 @@ pub const DOCUMENT_LIMIT: u64 = 2 << 30;
 /// The largest payload the broker reads from the worker: a package or a band stream, which the job
 /// holds to its spool budget before it is written, so anything past the ceiling is not a package.
 pub const PACKAGE_LIMIT: u64 = MEMORY_CEILING;
+
+/// How long a worker may take to report a job once the print system has answered it (ADR 10730).
+///
+/// A choice. Nothing is left to do then but to write a few lines and, for a job driven in steps, the
+/// package a second time to its broker, which takes a second or so at the default budget; and a
+/// person who waits a minute for a job that is in the queue still learns that it is there.
+pub const REPORT_WITHIN: Duration = Duration::from_mins(1);
+
+/// The confinement line where no worker was started to be confined.
+pub const NOT_STARTED: &str = "no worker was started, so nothing confines the document's reading";
 
 /// The call a worker makes before it reads a page (ADR 10610).
 const PAGE_BEGUN: &str = "page_begun";
@@ -359,21 +370,20 @@ pub fn container_may_run(program: &std::path::Path, container: &str) -> Result<b
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StartTimes {
     /// The `AppContainer`'s profile made, or found where it exists; zero where none was named.
-    pub profile: std::time::Duration,
+    pub profile: Duration,
     /// The process created suspended, put in its job object and resumed, the profile's time
     /// included.
-    pub created: std::time::Duration,
+    pub created: Duration,
     /// From its resumption to its hello read: the program loaded and its token and policy read
     /// back.
-    pub hello: std::time::Duration,
+    pub hello: Duration,
 }
 
 impl StartTimes {
     /// The times as ADR 4711's report carries them, in whole microseconds.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        let micros =
-            |duration: std::time::Duration| u64::try_from(duration.as_micros()).unwrap_or(u64::MAX);
+        let micros = |duration: Duration| u64::try_from(duration.as_micros()).unwrap_or(u64::MAX);
         json!({
             "profile_us": micros(self.profile),
             "created_us": micros(self.created),
@@ -418,7 +428,20 @@ pub enum ConfinedError {
     )]
     OutOfTime {
         /// What it was given.
-        allowed: std::time::Duration,
+        allowed: Duration,
+        /// The last line it wrote to its standard error, after a colon, where it wrote one.
+        said: String,
+    },
+    /// The print system had answered the job and the worker did not report it, and was ended for
+    /// that (ADR 10730).
+    #[error(
+        "the worker was ended because it had not reported the job {} s after the print system \
+         answered it{said}",
+        within.as_secs()
+    )]
+    Silent {
+        /// What it was given.
+        within: Duration,
         /// The last line it wrote to its standard error, after a colon, where it wrote one.
         said: String,
     },
@@ -558,6 +581,10 @@ pub struct Confined {
     token: Token,
     container: Container,
     times: StartTimes,
+    /// How long it has for its report once the print system has answered its job.
+    report_within: Duration,
+    /// When that has passed, where the print system has answered.
+    report_until: Option<Instant>,
     /// Whether the worker process has already been terminated and reaped.
     exited: bool,
 }
@@ -578,8 +605,9 @@ impl Confined {
     /// with a restricted token where `token` asks (ADR 5221), and in the `AppContainer` named
     /// `container`, with no capability, where one is named (ADR 5159) — the two made as one
     /// token; then reads its hello. On Windows only the program and the arguments are read from
-    /// `command`: a worker is given the system's directory and the two variables that name it, and
-    /// nothing of this process's own (ADR 10614).
+    /// `command`: a worker is given the system's directory and the two variables that name it (ADR
+    /// 10614), and in a container this process's `LOCALAPPDATA`, without which Windows starts none
+    /// (ADR 10690).
     ///
     /// # Errors
     ///
@@ -594,7 +622,7 @@ impl Confined {
         token: TokenAtStart,
         container: Option<&str>,
     ) -> Result<Self, ConfinedError> {
-        let asked = std::time::Instant::now();
+        let asked = Instant::now();
         #[cfg(windows)]
         let (process, job, input, output, errors, profile) = {
             use crate::abi::confine::{Ceilings, Layers, NotStarted, Started};
@@ -654,7 +682,7 @@ impl Confined {
             )
         };
         #[cfg(not(windows))]
-        let profile = std::time::Duration::ZERO;
+        let profile = Duration::ZERO;
         let created = asked.elapsed();
         let mut confined = Self {
             process,
@@ -671,8 +699,10 @@ impl Confined {
             times: StartTimes {
                 profile,
                 created,
-                hello: std::time::Duration::ZERO,
+                hello: Duration::ZERO,
             },
+            report_within: REPORT_WITHIN,
+            report_until: None,
             exited: false,
         };
         // Without a reader the worker would wait on a full pipe, so a thread the system does not
@@ -785,8 +815,28 @@ impl Confined {
         } else {
             policy.answer(frame, system)?
         };
-        wire::write(&mut self.input, &answer, &payload)
-            .map_err(|error| self.ended(&error.to_string()))
+        if policy.sent().is_some() {
+            // From the print system's answer on, whatever time the job took to get there: the
+            // person's own wait in the queue is part of that answer.
+            self.report_until = Instant::now().checked_add(self.report_within);
+        }
+        self.say(&answer, &payload)
+    }
+
+    /// One frame written to the worker; a failed pipe is its death, read as such.
+    ///
+    /// Under the report's bound as [`Self::next`] is: a worker that does not read leaves a write
+    /// waiting on a full pipe as one that does not answer leaves a read.
+    fn say(&mut self, header: &Value, payload: &[u8]) -> Result<(), ConfinedError> {
+        let input = &mut self.input;
+        let said = by(self.report_until, &mut self.process, || {
+            wire::write(input, header, payload).map_err(WireError::Pipe)
+        });
+        match said {
+            Some(Ok(())) => Ok(()),
+            Some(Err(error)) => Err(self.ended(&error.to_string())),
+            None => Err(self.silent()),
+        }
     }
 
     /// The worker held to `time` from here on.
@@ -824,17 +874,21 @@ impl Confined {
                 "steps": start.steps,
             }
         });
-        wire::write(&mut self.input, &header, document)
-            .map_err(|error| self.ended(&error.to_string()))
+        self.say(&header, document)
     }
 
     /// The worker's next frame; its end or a failed pipe is its death, read as such.
     fn next(&mut self, limit: u64) -> Result<Frame, ConfinedError> {
-        match wire::read(&mut self.output, limit) {
-            Ok(Some(frame)) => Ok(frame),
-            Ok(None) => Err(self.ended("its output ended")),
-            Err(WireError::Pipe(error)) => Err(self.ended(&error.to_string())),
-            Err(error) => {
+        let output = &mut self.output;
+        let read = by(self.report_until, &mut self.process, || {
+            wire::read(output, limit)
+        });
+        match read {
+            None => Err(self.silent()),
+            Some(Ok(Some(frame))) => Ok(frame),
+            Some(Ok(None)) => Err(self.ended("its output ended")),
+            Some(Err(WireError::Pipe(error))) => Err(self.ended(&error.to_string())),
+            Some(Err(error)) => {
                 self.exited = true;
                 drop(exit_of(&mut self.process, true));
                 Err(error.into())
@@ -855,17 +909,7 @@ impl Confined {
             Ok(ended) => ended,
             Err(error) => format!("{how}; its exit was not read: {error}"),
         };
-        // The thread ends with the worker's standard error, which the worker's end closed.
-        let said = self
-            .said
-            .take()
-            .and_then(|thread| thread.join().ok())
-            .unwrap_or_default();
-        let said = if said.is_empty() {
-            String::new()
-        } else {
-            format!(": {said}")
-        };
+        let said = self.last_words();
         #[cfg(windows)]
         if crate::abi::confine::processor_time(&self.process)
             .is_ok_and(|used| used >= self.time.allowed())
@@ -892,6 +936,62 @@ impl Confined {
             memory,
         }
     }
+
+    /// The worker ended by [`by`] for the time it took over its report, said.
+    fn silent(&mut self) -> ConfinedError {
+        self.exited = true;
+        ConfinedError::Silent {
+            within: self.report_within,
+            said: self.last_words(),
+        }
+    }
+
+    /// The last line an ended worker wrote to its standard error, after a colon, or nothing.
+    fn last_words(&mut self) -> String {
+        // The thread ends with the worker's standard error, which the worker's end closed.
+        self.said
+            .take()
+            .and_then(|thread| thread.join().ok())
+            .filter(|said| !said.is_empty())
+            .map_or_else(String::new, |said| format!(": {said}"))
+    }
+}
+
+/// What `talk` said over the worker's pipe, or `None` where it had not finished `until` then and the
+/// worker was ended for it. With no such moment `talk` is waited for as long as it takes.
+///
+/// A pipe has no deadline of its own on either system, so `talk` runs on a thread and this one keeps
+/// the time: the worker's end closes the pipe, which ends a read or a write that waited on it. The
+/// moment is one for everything the worker still has to say, so a byte a minute buys it nothing.
+fn by<T: Send>(
+    until: Option<Instant>,
+    process: &mut Process,
+    talk: impl FnOnce() -> Result<T, WireError> + Send,
+) -> Option<Result<T, WireError>> {
+    let Some(until) = until else {
+        return Some(talk());
+    };
+    let (talking, talked) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().spawn_scoped(scope, move || {
+            // Dropped when the talk is over, or panics, which is what the other end waits for.
+            let _talking = talking;
+            talk()
+        });
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(error) => return Some(Err(WireError::Pipe(error))),
+        };
+        let left = until.saturating_duration_since(Instant::now());
+        let in_time = talked.recv_timeout(left) != Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+        if !in_time {
+            drop(exit_of(process, true));
+        }
+        let said = thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        in_time.then_some(said)
+    })
 }
 
 /// The last non-empty line of `errors`, read to its end, at most 4 KiB of it kept.
@@ -1058,12 +1158,10 @@ fn ticket_to(ticket: JobTicket<'_>) -> Value {
 }
 
 /// A call's ceiling on following the job, in milliseconds.
-fn wait_of(header: &Value) -> Result<Option<std::time::Duration>, WireError> {
+fn wait_of(header: &Value) -> Result<Option<Duration>, WireError> {
     match &header["wait_ms"] {
         Value::Null => Ok(None),
-        wait => Ok(Some(std::time::Duration::from_millis(wire::number(
-            wait, "the wait",
-        )?))),
+        wait => Ok(Some(Duration::from_millis(wire::number(wait, "the wait")?))),
     }
 }
 

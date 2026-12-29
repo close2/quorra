@@ -72,18 +72,21 @@ impl App {
         }) {
             return false;
         }
-        let held = viewer_host::Modifiers {
-            shift: self.shift,
-            ctrl: self.control,
-        };
+        let held = self.held_now();
         let page = viewer_host::Keyboard::Page;
         if viewer_host::pressed(&self.viewer, arrow, held).is_none() {
             return false;
         }
         let mode = viewer_host::Mode::of(&self.presenting);
-        if let viewer_host::Decided::Fill(commands) =
-            viewer_host::decide(&self.viewer, arrow, held, mode, self.waiting(), page)
-        {
+        if let viewer_host::Decided::Fill(commands) = viewer_host::decide(
+            viewer_ui::winit_input::SYSTEM,
+            &self.viewer,
+            arrow,
+            held,
+            mode,
+            self.waiting(),
+            page,
+        ) {
             for command in commands {
                 self.dispatch(command);
             }

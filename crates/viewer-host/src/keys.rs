@@ -96,10 +96,14 @@
 //! - **Shift with `o` opens a signature's signed revision** ([`WindowAct::SignedRevision`]): `o`
 //!   opens the panel of what the document holds, and the shifted letter opens what it held when
 //!   it was signed; the standard names no key for it (ADR 3992).
-//! - **Control with `d` attaches a file to the document, Control and Shift with `d` to a page, and
-//!   Control with Delete removes one** ([`WindowAct::Files`]): §7.11.4's three file commands, which
-//!   the toolkit windows' Edit menus also offer, on a chord so that `quorra`, which has no menu,
-//!   reaches them; the standard names no key for any of them (ADR 8887).
+//! - **Control with Delete removes an attached file** ([`WindowAct::Files`]); attaching one stands in
+//!   the menus alone, because it writes into the document and a chord hit by mistake should not
+//!   (ADR 10756).
+//! - **Control with `d`, and Alt with Enter, show what is known about the document**
+//!   ([`WindowAct::ShowPanel`]): the key most programs open a file's details on (ADR 10756).
+//! - **The chords every program of a system shares work beside our letters** (ADR 10756): Control
+//!   with `z`, `y`, `a`, the signs and the digits, Alt with the arrows, and the function keys. Four
+//!   of them differ from system to system, which is what [`System`] is for (ADR 11148).
 //! - **While a presentation is running, the three keys that ask for chrome mean nothing.** §7.7.2's
 //!   Table 29 states `FullScreen` as
 //!
@@ -118,7 +122,7 @@
 //! those never reaches this table, and which widget has the focus is not something a shared value
 //! can know. What this module states is what a press means **once it has reached the page**.
 //!
-//! **Modifiers are [`Modifiers`], and there are two of them.** `shift` is §12.5.1's tab key, which needs
+//! **Modifiers are [`Modifiers`], and there are three of them.** `shift` is §12.5.1's tab key, which needs
 //! a direction that winit reports one key for. `ctrl` is the conventional binding for an operation
 //! a person already knows the key for, and it is here because of what its absence did: the table
 //! never saw a Control at all, so every host discarded it before asking, and Ctrl + P entered
@@ -131,10 +135,14 @@
 //! desktop added — and answering it with the unmodified binding is a window acting on a keystroke
 //! that was not addressed to it. ADR 1192.
 //!
+//! **Alt has a table of its own too** (`alt_meaning`), of three rows, and binds nothing else: a
+//! letter with Alt opens a menu, which is the toolkit's.
+//!
 //! What the chrome takes first is unchanged and is still each host's: by the time a press reaches
 //! the page, the widget that wanted Ctrl + C has already had it.
 
 use pdf_model::view::{FieldName, Markup};
+use pdf_model::viewer_preferences::PageLayout;
 use pdf_syntax::ObjectId;
 
 use crate::answering::{Answering, NotYet};
@@ -160,14 +168,16 @@ pub enum Key {
     B,
     /// The letter `c` — §14.8.2.5's copy.
     C,
-    /// The letter `d` — with Control, §7.11.4's attached files: a file attached to the document,
-    /// and with Shift as well to a page ([`WindowAct::Files`], ADR 8887).
+    /// The letter `d` — with Control, what is known about the document
+    /// ([`WindowAct::ShowPanel`], ADR 10756).
     D,
     /// The letter `e` — take hold of an annotation on the page, to delete, move or resize it
     /// ([`crate::annotating`], ADR 8389).
     E,
     /// The letter `f` — the find bar.
     F,
+    /// The letter `g` — with Control, the next place the search finds.
+    G,
     /// The letter `h` — §12.5.6.10's highlight.
     H,
     /// The letter `k` — §12.5.6.10's strike-out.
@@ -187,20 +197,30 @@ pub enum Key {
     S,
     /// The letter `t` — §12.5.6.6's free text.
     T,
+    /// The letter `u` — §12.5.6.10's underline.
+    U,
     /// The letter `w` — the magnification every §12.7 control fits at.
     W,
     /// The letter `y` — redo.
     Y,
     /// The letter `z` — undo.
     Z,
-    /// The digit `0` — fit the page.
+    /// The digit `0` — fit the page; with Control, what the system uses it for ([`System`]).
     Zero,
+    /// The digit `1` — with Control, the page at its actual size on Windows.
+    One,
+    /// The digit `2` — with Control, the page's width fitted.
+    Two,
+    /// The digit `9` — with Control, the whole page fitted on GNOME and KDE.
+    Nine,
     /// `+`, on whichever of a layout's keys produces it.
     Plus,
     /// `-`.
     Minus,
     /// `=`, which is `+` without the Shift on most layouts and is bound as its equal.
     Equals,
+    /// `,` — with Control, the preferences.
+    Comma,
     /// `/` — the find bar's other key, which every host has bound since it had a find bar.
     Slash,
     /// `?` — the third-party notices this binary is obliged to carry.
@@ -232,6 +252,16 @@ pub enum Key {
     PageUp,
     /// Page Down.
     PageDown,
+    /// The function key F3 — the next place the search finds, and with Shift the one before.
+    F3,
+    /// The function key F4 — the side panel on Windows and in the plain window.
+    F4,
+    /// The function key F5 — §12.4.4's presentation.
+    F5,
+    /// The function key F7 — the side panel on KDE.
+    F7,
+    /// The function key F9 — the side panel on GNOME.
+    F9,
 }
 
 impl Key {
@@ -253,6 +283,11 @@ impl Key {
                 | Self::Down
                 | Self::PageUp
                 | Self::PageDown
+                | Self::F3
+                | Self::F4
+                | Self::F5
+                | Self::F7
+                | Self::F9
         )
     }
 
@@ -268,6 +303,7 @@ impl Key {
         Self::D,
         Self::E,
         Self::F,
+        Self::G,
         Self::H,
         Self::K,
         Self::L,
@@ -277,13 +313,18 @@ impl Key {
         Self::R,
         Self::S,
         Self::T,
+        Self::U,
         Self::W,
         Self::Y,
         Self::Z,
         Self::Zero,
+        Self::One,
+        Self::Two,
+        Self::Nine,
         Self::Plus,
         Self::Minus,
         Self::Equals,
+        Self::Comma,
         Self::Slash,
         Self::Question,
         Self::Escape,
@@ -299,6 +340,11 @@ impl Key {
         Self::Down,
         Self::PageUp,
         Self::PageDown,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F7,
+        Self::F9,
     ];
 }
 
@@ -309,15 +355,19 @@ impl Key {
 /// them is which, and the two do entirely different things — `shift` chooses between two rows of
 /// the same table, `ctrl` chooses a different table.
 ///
-/// A modifier this program does not name is not here at all: Alt, Meta and the platform key
-/// belong to a window manager and to a toolkit's accelerators, and a host that folded one of them
-/// into `ctrl` would bind a key it was not given.
+/// A modifier this program does not name is not here at all: Meta and the platform key belong to a
+/// window manager, and a host that folded one of them into `ctrl` would bind a key it was not
+/// given. Alt is here for three rows ([`WindowAct::ShowPanel`] and the history of views); with any
+/// other key it means nothing, since a letter with Alt opens a toolkit's menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Modifiers {
     /// Shift, which §12.5.1's tab key needs a direction from.
     pub shift: bool,
     /// Control, which selects [`ctrl_meaning`]'s table instead of the unmodified one.
     pub ctrl: bool,
+    /// Alt, which steps along the history of views with an arrow and shows the document's details
+    /// with Enter (ADR 10756).
+    pub alt: bool,
 }
 
 impl Modifiers {
@@ -325,17 +375,72 @@ impl Modifiers {
     pub const NONE: Self = Self {
         shift: false,
         ctrl: false,
+        alt: false,
     };
     /// Shift alone.
     pub const SHIFT: Self = Self {
         shift: true,
-        ctrl: false,
+        ..Self::NONE
     };
     /// Control alone.
     pub const CTRL: Self = Self {
-        shift: false,
         ctrl: true,
+        ..Self::NONE
     };
+    /// Control and Shift together.
+    pub const CTRL_SHIFT: Self = Self {
+        shift: true,
+        ..Self::CTRL
+    };
+    /// Alt alone.
+    pub const ALT: Self = Self {
+        alt: true,
+        ..Self::NONE
+    };
+}
+
+/// Whose customs a window follows, which decides the few keys the systems do not agree about.
+///
+/// Four commands have another key from one system to the next: the actual size, the whole page, the
+/// side panel, and which of two keys a menu shows for redoing and for the document's details. A
+/// person's fingers know their system's, whatever program is open (ADR 10756), so a window names
+/// its system and [`meaning`] answers for it. Everything else is the same on all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum System {
+    /// Windows.
+    Windows,
+    /// GNOME, whose window is the GTK one.
+    Gnome,
+    /// KDE, whose window is the Qt one.
+    Kde,
+    /// The windows that draw their own controls, on whatever system: they take Windows' keys, the
+    /// ones most people have met (`doc/products/menu-map-winit.md`).
+    Plain,
+}
+
+impl System {
+    /// Every system, so that a check can ask about each.
+    pub const ALL: [Self; 4] = [Self::Windows, Self::Gnome, Self::Kde, Self::Plain];
+
+    /// The function key this system's programs show and hide a side panel with.
+    #[must_use]
+    pub const fn side_panel_key(self) -> Key {
+        match self {
+            Self::Windows | Self::Plain => Key::F4,
+            Self::Gnome => Key::F9,
+            Self::Kde => Key::F7,
+        }
+    }
+
+    /// The digit that means the page's actual size with Control, and the one that means the whole
+    /// page. GNOME and KDE call Control and `0` the *normal size*; Windows' programs fit the page.
+    #[must_use]
+    pub const fn size_keys(self) -> (Key, Key) {
+        match self {
+            Self::Windows | Self::Plain => (Key::One, Key::Zero),
+            Self::Gnome | Self::Kde => (Key::Zero, Key::Nine),
+        }
+    }
 }
 
 /// Whether §12.4.4's presentation is running, which two rows of the table depend on.
@@ -387,6 +492,16 @@ pub enum WindowAct {
     Copy,
     /// Show the find bar, or put the keyboard back in it.
     Find,
+    /// The next place what the find bar holds is found at, or the one before; with nothing to look
+    /// for, the find bar is shown so that a person can say what (ADR 10982's *Find Next*).
+    FindAgain {
+        /// Whether to go back rather than on.
+        backward: bool,
+    },
+    /// Show the panel, turned to this tab: [`crate::Tab::Document`] is what *Details…* shows.
+    ///
+    /// Shows and never hides, unlike [`Self::Panel`]: it names what a person wants to see.
+    ShowPanel(crate::Tab),
     /// Show or hide the panel of trees — §12.3.3's outline, §8.11.4.3's layers, §7.11.4's files.
     Panel,
     /// Show the levels this reader has set for what a document asserts over them
@@ -439,6 +554,10 @@ pub enum WindowAct {
     LeaveFullScreen,
     /// Move on to the next of Table 29's six arrangements ([`crate::arrangement`]).
     NextLayout,
+    /// Change to this one of Table 29's arrangements, which a menu names (ADR 11148).
+    ///
+    /// A window act for [`Self::NextLayout`]'s reason: which arrangement is on is the window's state.
+    Layout(PageLayout),
     /// Magnify until every §12.7 control fits the `/Rect` its document states ([`crate::fit`]).
     FitControls,
     /// Arm §12.5.6.6's free-text drag: the next drag on the page draws the annotation's rectangle.
@@ -550,9 +669,8 @@ pub enum WindowAct {
     ///
     /// **A window act rather than a [`Command`] although it ends in one**, for
     /// [`Self::OpenDocument`]'s reason: the file is chosen from the host's filesystem, which the
-    /// core never sees (`doc/ui-boundary.md` rule 2). It is the act the Edit menu's three
-    /// [`crate::menu::Does::Files`] entries ask for, on a chord, so a window with no menu reaches
-    /// them too.
+    /// core never sees (`doc/ui-boundary.md` rule 2). It is the act the menus' three
+    /// [`crate::menu::Does::Files`] entries ask for; removing one has a chord as well.
     Files(Files),
 }
 
@@ -606,10 +724,40 @@ pub const HIGHLIGHT: [f32; 3] = [1.0, 0.9, 0.2];
 /// §12.5.6.10's strike-out colour, on the same footing as [`HIGHLIGHT`] and for the same reason.
 pub const STRIKE_OUT: [f32; 3] = [0.85, 0.15, 0.15];
 
+/// §12.5.6.10's underline colour, and its wavy underline's, on the same footing as [`HIGHLIGHT`]: a
+/// blue, so that it is told from the strike-out and from the page's own black lines.
+pub const UNDERLINE: [f32; 3] = [0.1, 0.35, 0.8];
+
+/// The magnification a page has its actual size at: logical pixels for each point.
+///
+/// A logical pixel is a ninety-sixth of an inch by the convention of every system this program runs
+/// on, and a point a seventy-second (§8.3.2.3), so a page drawn at 96/72 has on the screen the size
+/// it has on paper — as nearly as the display tells the truth about its own size.
+pub const ACTUAL_SIZE: f32 = 96.0 / 72.0;
+
+/// §12.5.6.10's markup of the words marked, in its colour.
+#[must_use]
+pub const fn markup(kind: Markup) -> Command {
+    let colour = match kind {
+        Markup::Highlight => HIGHLIGHT,
+        Markup::StrikeOut => STRIKE_OUT,
+        Markup::Underline | Markup::Squiggly => UNDERLINE,
+    };
+    Command::Edit(Edit::Markup { kind, colour })
+}
+
+/// The magnification changed about the middle of the window: a keyboard names no point.
+const fn zoomed(zoom: Zoom) -> Meaning {
+    Meaning::Send(Command::Zoom { zoom, at: None })
+}
+
 /// What a press means, or nothing for a key this program does not bind.
 ///
+/// `system` answers for the four keys the systems do not agree about ([`System`]).
+///
 /// [`Modifiers::ctrl`] chooses the table: with Control down the answer is [`ctrl_meaning`]'s and a key
-/// that has no row there means nothing at all. Without it, [`Modifiers::shift`] answers §12.5.1's tab
+/// that has no row there means nothing at all; [`Modifiers::alt`] does the same with its three rows.
+/// Without either, [`Modifiers::shift`] answers §12.5.1's tab
 /// key and the print job, `mode` answers §12.4.4.2's arrow keys and Table 29's chrome, and
 /// `waiting` answers the third of Escape's three rows.
 ///
@@ -617,11 +765,20 @@ pub const STRIKE_OUT: [f32; 3] = [0.85, 0.15, 0.15];
 /// find bar and a modal card each take the keyboard first, and which of them has it is the host's
 /// own question.
 #[must_use]
-pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Option<Meaning> {
+pub fn meaning(
+    system: System,
+    key: Key,
+    held: Modifiers,
+    mode: Mode,
+    waiting: Waiting,
+) -> Option<Meaning> {
     let presenting = matches!(mode, Mode::Presenting);
     let warned = matches!(waiting, Waiting::Warned);
+    if held.alt {
+        return alt_meaning(key, held, mode);
+    }
     if held.ctrl {
-        return ctrl_meaning(key, held, mode);
+        return ctrl_meaning(system, key, held, mode);
     }
     let shift = held.shift;
     Some(match key {
@@ -643,9 +800,10 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
         // Enter presses a push-button §12.5.1's focus is on, which a host asks
         // `crate::pressed` about before this table; with none focused there is nothing on the
         // page for the key to press, and turning a page on it would be a second Space.
-        // `d` is bound with Control alone: the file commands open a dialogue, and an unmodified
-        // letter is a tool on the page (ADR 8887).
-        Key::Enter | Key::D => return None,
+        // `d`, `g`, the comma and three of the digits are bound with Control alone.
+        Key::Enter | Key::D | Key::G | Key::One | Key::Two | Key::Nine | Key::Comma => {
+            return None;
+        }
         Key::Left | Key::PageUp => Meaning::Send(Command::GoTo(PageTarget::Previous)),
         // §12.4.4.2's "arrow key press" while a presentation is running, and the view's own
         // movement otherwise. A presented page fills the screen, so nothing is lost either way.
@@ -657,18 +815,9 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
         Key::End => Meaning::Send(Command::GoTo(PageTarget::Last)),
         // No anchor on any of the three: a keyboard names no point, so the core magnifies about
         // the viewport's centre.
-        Key::Plus | Key::Equals => Meaning::Send(Command::Zoom {
-            zoom: Zoom::In,
-            at: None,
-        }),
-        Key::Minus => Meaning::Send(Command::Zoom {
-            zoom: Zoom::Out,
-            at: None,
-        }),
-        Key::Zero => Meaning::Send(Command::Zoom {
-            zoom: Zoom::FitPage,
-            at: None,
-        }),
+        Key::Plus | Key::Equals => zoomed(Zoom::In),
+        Key::Minus => zoomed(Zoom::Out),
+        Key::Zero => zoomed(Zoom::FitPage),
         Key::W => Meaning::Window(WindowAct::FitControls),
         // ISO 19005's conversion on Shift, for `Print`'s reason below: `A` unshifted selects
         // everything and has since this table existed, the standard names no key for either, and
@@ -694,17 +843,11 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
         Key::S => Meaning::Send(Command::Save),
         Key::Z => Meaning::Send(Command::Undo),
         Key::Y => Meaning::Send(Command::Redo),
-        // §12.5.6.10 over what is selected. Four subtypes and one key apiece would be four
-        // bindings a person has to learn; these are the two a person means by "mark this", and a
-        // host with a menu can offer the other two.
-        Key::H => Meaning::Send(Command::Edit(Edit::Markup {
-            kind: Markup::Highlight,
-            colour: HIGHLIGHT,
-        })),
-        Key::K => Meaning::Send(Command::Edit(Edit::Markup {
-            kind: Markup::StrikeOut,
-            colour: STRIKE_OUT,
-        })),
+        // §12.5.6.10 over what is selected. The fourth subtype, the wavy underline, stands in the
+        // menus alone: a key a person has to learn for the seldom one is no use to them.
+        Key::H => Meaning::Send(markup(Markup::Highlight)),
+        Key::K => Meaning::Send(markup(Markup::StrikeOut)),
+        Key::U => Meaning::Send(markup(Markup::Underline)),
         Key::C => Meaning::Window(WindowAct::Copy),
         // **Shift and P rather than Control and P, and it is a choice this table had already
         // made.** The standard names no key for printing at all, and the module documentation
@@ -714,7 +857,8 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
         // expects is the one already spoken for — which leaves Shift, the modifier this table
         // does read, on the letter the job is named after. ADR 1180.
         Key::P if shift => Meaning::Window(WindowAct::Print),
-        Key::P => Meaning::Window(WindowAct::Present),
+        // F5 is the key every slide program starts on; pressed again, either stops.
+        Key::P | Key::F5 => Meaning::Window(WindowAct::Present),
         Key::L => Meaning::Window(WindowAct::NextLayout),
         // The trusted lists fetched, on Shift for `Print`'s reason: `t` unshifted arms
         // §12.5.6.6's free text, and no clause names a key for either. A question this asks is
@@ -736,7 +880,9 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
         Key::M => Meaning::Window(WindowAct::Measure),
         // Table 29's `FullScreen` shows "no menu bar, window controls, or any other window
         // visible", so the three keys that ask for chrome ask for nothing while one is running.
-        Key::F | Key::Slash | Key::O | Key::Question | Key::R if presenting => return None,
+        Key::F | Key::Slash | Key::O | Key::Question | Key::R | Key::F3 if presenting => {
+            return None;
+        }
         Key::F | Key::Slash => Meaning::Window(WindowAct::Find),
         Key::O if shift => Meaning::Window(WindowAct::SignedRevision),
         Key::O => Meaning::Window(WindowAct::Panel),
@@ -744,7 +890,35 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
         // The menu is chrome too, and for `Question`'s reason it asks for nothing while a
         // presentation is running — the row above puts `R` in that list.
         Key::R => Meaning::Window(WindowAct::Restrictions),
+        Key::F3 => Meaning::Window(WindowAct::FindAgain { backward: shift }),
+        // The side panel's key is each system's own, and the other systems' mean nothing here.
+        Key::F4 | Key::F7 | Key::F9 => {
+            if presenting || key != system.side_panel_key() {
+                return None;
+            }
+            Meaning::Window(WindowAct::Panel)
+        }
     })
+}
+
+/// What a press with Alt held down means: three rows, and nothing for any other key.
+///
+/// The arrows step back and forward along the views as they do in a browser and in every system's
+/// file manager, and Enter shows what is known about the document, which is what Windows, GNOME and
+/// KDE show a file's properties with (ADR 10756). With Control as well it is another program's
+/// chord, or a character a keyboard writes with both.
+fn alt_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
+    if held.ctrl || held.shift {
+        return None;
+    }
+    match key {
+        Key::Left => Some(Meaning::Send(Command::History(Retrace::Back))),
+        Key::Right => Some(Meaning::Send(Command::History(Retrace::Forward))),
+        Key::Enter if matches!(mode, Mode::Reading) => {
+            Some(Meaning::Window(WindowAct::ShowPanel(crate::Tab::Document)))
+        }
+        _ => None,
+    }
 }
 
 /// What a press with Control held down means, which is a table of its own.
@@ -756,20 +930,17 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
 /// that does not exist would be a key that appears to do nothing, which is why Ctrl + O arrived
 /// with the chooser it opens rather than before it (ADR 1275).
 ///
-/// Two of them already had an unmodified key and keep it. `s` is still §7.5.6's save and `c`
-/// is still §14.8.2.5's copy, because a table three windows agree about is not improved by taking
-/// a binding away from the people using it; what Control adds is the key everything else on the
-/// desktop uses for the same job.
+/// Most of them already had an unmodified key and keep it: a table four windows agree about is not
+/// improved by taking a binding away from the people using it, and what Control adds is the key
+/// everything else on the desktop uses for the same job (ADR 10756).
 ///
-/// **Shift changes no row here**, so Ctrl + Shift + P prints. A person holding a third key down has
-/// not asked for another meaning, and the shifted rows of the unmodified table are about
-/// *direction* — §12.5.1's tab — which none of these rows has. **Two rows are read with it, and
-/// each is a row of its own rather than another meaning of one**: Ctrl + Shift + A puts the archive
-/// chooser up again where the window has chosen, and Ctrl + A has no row. The conversion is on
-/// Shift + A, and choosing it again is that key with Control added, on the letter it is named
-/// after; every letter Shift alone could take is bound unshifted (ADR 1985). Ctrl + Shift + R is
-/// the second on the same rule: Shift + R fetches the revocation status, and the same key with
-/// Control added saves what it fetched into the document (ADR 4216).
+/// **Shift changes a row only where it is written here**: redoing beside undoing, the search
+/// backwards beside the search, and three rows that are commands of their own. Ctrl + Shift + A
+/// puts the archive chooser up again, on Shift + A's key with Control added (ADR 1985); Ctrl +
+/// Shift + R saves what Shift + R fetched (ADR 4216); Ctrl + Shift + P is the preferences, beside
+/// the comma every other program has them on. Ctrl + Shift + D means nothing. Everywhere else a
+/// person holding a third key down has not asked for another meaning, and on many keyboards `+` is
+/// written with Shift.
 ///
 /// # And a key with no row means nothing
 ///
@@ -782,8 +953,19 @@ pub fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Optio
 /// the find bar's row is taken away while a presentation is running, exactly as its unmodified
 /// key is.
 #[must_use]
-pub fn ctrl_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
+pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
+    let (actual_size, whole_page) = system.size_keys();
     Some(match key {
+        Key::Z if held.shift => Meaning::Send(Command::Redo),
+        Key::Z => Meaning::Send(Command::Undo),
+        Key::Y => Meaning::Send(Command::Redo),
+        Key::Plus | Key::Equals => zoomed(Zoom::In),
+        Key::Minus => zoomed(Zoom::Out),
+        Key::Two => zoomed(Zoom::FitWidth),
+        _ if key == actual_size => zoomed(Zoom::Scale(ACTUAL_SIZE)),
+        _ if key == whole_page => zoomed(Zoom::FitPage),
+        Key::Home => Meaning::Send(Command::GoTo(PageTarget::First)),
+        Key::End => Meaning::Send(Command::GoTo(PageTarget::Last)),
         Key::C => Meaning::Window(WindowAct::Copy),
         Key::S => Meaning::Send(Command::Save),
         // §7.6.4.2's bit 3 is asked by the message this act sends once the window knows what
@@ -798,18 +980,23 @@ pub fn ctrl_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
             Meaning::Window(WindowAct::Preferences)
         }
         Key::P => Meaning::Window(WindowAct::Print),
-        // Three rows go away while a presentation is running, and for one reason: Table 29's
+        // These rows go away while a presentation is running, and for one reason: Table 29's
         // `FullScreen` shows "no menu bar, window controls, or any other window visible", so the
         // find bar and the strip of open documents are both chrome the clause takes away — and a
         // key whose only effect is on something nobody can see is a key with no effect
         // (ADRs 1192, 1264).
-        // The file commands' two keys go with them, for the archive chooser's reason below.
-        Key::F | Key::Tab | Key::W | Key::O | Key::D | Key::Delete
+        // The panel, the preferences and the file command go with them, for the archive chooser's
+        // reason below.
+        Key::F | Key::G | Key::Tab | Key::W | Key::O | Key::D | Key::Comma | Key::Delete
             if matches!(mode, Mode::Presenting) =>
         {
             return None;
         }
         Key::F => Meaning::Window(WindowAct::Find),
+        Key::G => Meaning::Window(WindowAct::FindAgain {
+            backward: held.shift,
+        }),
+        Key::Comma => Meaning::Window(WindowAct::Preferences),
         // Two conventional bindings this program's tab strip earns, on ADR 1192's rule: a
         // modifier this program binds is one it has a row for, and these are the two rows a
         // window holding more than one document needs (ADR 1264).
@@ -825,27 +1012,28 @@ pub fn ctrl_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
         Key::A if held.shift && !matches!(mode, Mode::Presenting) => {
             Meaning::Window(WindowAct::ChooseArchive)
         }
+        Key::A if !held.shift => Meaning::Send(Command::Select(Selection::All)),
         // What Shift + R fetched written into the document, on that key with Control added as the
         // archive chooser's row adds it to Shift + A; Control alone with `r` has no row
         // (ADR 4216).
         Key::R if held.shift => Meaning::Window(WindowAct::SaveRevocation),
-        // §7.11.4's file commands: a file attached to the document on the letter `d`, to a page
-        // with Shift added, and one removed on Delete, the key that already removes the held
-        // annotation. Each puts up a dialogue, a window of its own, so each is gone while a
-        // presentation runs (the first row of this table, ADR 8887).
-        Key::D if held.shift => Meaning::Window(WindowAct::Files(Files::AttachToPage)),
-        Key::D => Meaning::Window(WindowAct::Files(Files::AttachToDocument)),
+        // The document's details; with Shift the key is unbound until pages can be deleted, which
+        // is what other editors have on it (ADR 10756).
+        Key::D if !held.shift => Meaning::Window(WindowAct::ShowPanel(crate::Tab::Document)),
+        // §7.11.4's removal of an attached file, on the key that removes the held annotation. It
+        // puts up a list to choose from, a window of its own (ADR 8887).
         Key::Delete => Meaning::Window(WindowAct::Files(Files::Detach)),
         _ => return None,
     })
 }
 
-/// What every window says when §12.5.6.10's markup key is pressed with nothing selected.
+/// What every window says when §12.5.6.10's markup key is pressed with nothing selected, and why the
+/// menus dim the commands that want a selection.
 ///
 /// The core answers a markup over nothing by doing nothing, which is right and silent, and a
 /// person who pressed a key and saw no change has been told nothing at all (trap 5). [`decide`]
 /// answers it as [`Decided::Say`], so the four hosts say the one sentence (ADR 2092).
-pub const SELECT_FIRST: &str = "select some text first — §12.5.6.10's markups mark up text";
+pub const SELECT_FIRST: &str = "Select some text on the page first.";
 
 /// Who has the keyboard when a press reaches the page, which decides whether §12.5.1's focused
 /// push-button may take it.
@@ -926,6 +1114,7 @@ pub enum Decided {
 /// keyboard to where a tab walk landed, scroll its own view, present.
 #[must_use]
 pub fn decide(
+    system: System,
     viewer: &dyn Answering,
     key: Key,
     held: Modifiers,
@@ -942,7 +1131,7 @@ pub fn decide(
         Ok(None) => {}
         Err(NotYet) => return Decided::NotYet,
     }
-    match meaning(key, held, mode, waiting) {
+    match meaning(system, key, held, mode, waiting) {
         None => Decided::Nothing,
         Some(Meaning::Window(act)) => Decided::Window(act),
         Some(Meaning::Send(markup @ Command::Edit(Edit::Markup { .. }))) => {
@@ -1116,6 +1305,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             40 => Key::D,
             26 => Key::E,
             41 => Key::F,
+            42 => Key::G,
             43 => Key::H,
             45 => Key::K,
             46 => Key::L,
@@ -1125,6 +1315,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             27 => Key::R,
             39 => Key::S,
             28 => Key::T,
+            30 => Key::U,
             25 => Key::W,
             29 => Key::Y,
             52 => Key::Z,
@@ -1138,6 +1329,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x44 => Key::D,
             0x45 => Key::E,
             0x46 => Key::F,
+            0x47 => Key::G,
             0x48 => Key::H,
             0x4b => Key::K,
             0x4c => Key::L,
@@ -1147,6 +1339,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x52 => Key::R,
             0x53 => Key::S,
             0x54 => Key::T,
+            0x55 => Key::U,
             0x57 => Key::W,
             0x59 => Key::Y,
             0x5a => Key::Z,
@@ -1170,14 +1363,35 @@ pub fn beyond_latin(written: char) -> bool {
 mod tests {
     use super::{
         Decided, Key, Keyboard, Meaning, Mode, Modifiers, PRINT_ENDED, PrintKey, Printer,
-        SELECT_FIRST, Waiting, WindowAct, decide, meaning, print_key,
+        SELECT_FIRST, System, Waiting, WindowAct, print_key,
     };
     use pdf_model::view::Markup;
     use viewer_core::{Command, Edit, PageTarget, Retrace, Selection, Viewer};
 
-    /// The table's two markup rows, §12.5.6.10's, which the check in [`decide`] is for.
-    const MARKUP_KEYS: [(Key, Markup); 2] =
-        [(Key::H, Markup::Highlight), (Key::K, Markup::StrikeOut)];
+    /// The table as a window that draws its own controls asks it; the rows that differ by system
+    /// have tests of their own.
+    fn meaning(key: Key, held: Modifiers, mode: Mode, waiting: Waiting) -> Option<Meaning> {
+        super::meaning(System::Plain, key, held, mode, waiting)
+    }
+
+    /// [`super::decide`] for that same window.
+    fn decide(
+        viewer: &Viewer,
+        key: Key,
+        held: Modifiers,
+        mode: Mode,
+        waiting: Waiting,
+        keyboard: Keyboard,
+    ) -> Decided {
+        super::decide(System::Plain, viewer, key, held, mode, waiting, keyboard)
+    }
+
+    /// The table's three markup rows, §12.5.6.10's, which the check in [`decide`] is for.
+    const MARKUP_KEYS: [(Key, Markup); 3] = [
+        (Key::H, Markup::Highlight),
+        (Key::K, Markup::StrikeOut),
+        (Key::U, Markup::Underline),
+    ];
 
     /// The key a United States board writes `o` on is the panel's key under every layout: `щ` on
     /// the Russian one, `ο` on the Greek one (review 2392-Q10).
@@ -1195,8 +1409,8 @@ mod tests {
             latin_letter(Position::WindowsVirtualKey(0x4f)),
             Some(Key::O)
         );
-        // The `g` key, which the table binds nothing to.
-        assert_eq!(latin_letter(Position::Xkb(42)), None);
+        // The `j` key, which the table binds nothing to.
+        assert_eq!(latin_letter(Position::Xkb(44)), None);
         let held = Modifiers::NONE;
         let panel = meaning(Key::O, held, Mode::Reading, Waiting::Nothing);
         assert!(matches!(panel, Some(Meaning::Window(WindowAct::Panel))));
@@ -1237,6 +1451,7 @@ mod tests {
                 | Key::D
                 | Key::E
                 | Key::F
+                | Key::G
                 | Key::H
                 | Key::K
                 | Key::L
@@ -1246,10 +1461,20 @@ mod tests {
                 | Key::R
                 | Key::S
                 | Key::T
+                | Key::U
                 | Key::W
                 | Key::Y
                 | Key::Z
                 | Key::Zero
+                | Key::One
+                | Key::Two
+                | Key::Nine
+                | Key::Comma
+                | Key::F3
+                | Key::F4
+                | Key::F5
+                | Key::F7
+                | Key::F9
                 | Key::Plus
                 | Key::Minus
                 | Key::Equals
@@ -1277,33 +1502,146 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            37,
+            48,
             "the list is the enumeration, and no shorter"
         );
     }
 
-    /// Every key in the list means something while a document is being read.
+    /// Every key in the list means something to a person reading a document on some system.
     ///
-    /// The table is what a host is held to, so a key with no meaning at all would be a row three
+    /// The table is what a host is held to, so a key with no meaning at all would be a row the
     /// hosts translate and none can act on.
     #[test]
     fn no_key_this_program_names_is_bound_to_nothing() {
-        // Enter is the one exception, and it is not bound to nothing: it presses the push-button
-        // §12.5.1's focus is on, which `crate::pressed` answers before this table is asked.
-        // `d` is the other, and it is not bound to nothing either: it is Control's row alone
-        // (ADR 8887).
-        for key in Key::ALL
-            .iter()
-            .filter(|key| !matches!(key, Key::Enter | Key::D))
-        {
-            assert!(
-                meaning(*key, Modifiers::NONE, Mode::Reading, Waiting::Nothing).is_some(),
-                "{key:?} reaches the page and means nothing"
-            );
+        for key in Key::ALL {
+            let held = [Modifiers::NONE, Modifiers::CTRL, Modifiers::ALT];
+            let bound = System::ALL.iter().any(|system| {
+                held.iter().any(|held| {
+                    super::meaning(*system, *key, *held, Mode::Reading, Waiting::Nothing).is_some()
+                })
+            });
+            assert!(bound, "{key:?} reaches the page and means nothing");
         }
+        // Enter alone presses the push-button §12.5.1's focus is on, which `crate::pressed`
+        // answers before this table is asked.
         assert!(meaning(Key::Enter, Modifiers::NONE, Mode::Reading, Waiting::Nothing).is_none());
-        assert!(meaning(Key::D, Modifiers::NONE, Mode::Reading, Waiting::Nothing).is_none());
-        assert!(meaning(Key::D, Modifiers::CTRL, Mode::Reading, Waiting::Nothing).is_some());
+    }
+
+    /// The magnification a system's chord sends, for the four keys the systems differ in.
+    fn size(system: System, key: Key) -> Option<viewer_core::Zoom> {
+        match super::meaning(
+            system,
+            key,
+            Modifiers::CTRL,
+            Mode::Reading,
+            Waiting::Nothing,
+        ) {
+            Some(Meaning::Send(Command::Zoom { zoom, at: None })) => Some(zoom),
+            _ => None,
+        }
+    }
+
+    /// ADR 10756: the two sizes and the side panel are on each system's own keys, and no system
+    /// answers another's.
+    #[test]
+    fn each_system_has_its_own_keys_for_the_sizes_and_the_side_panel() {
+        use viewer_core::Zoom;
+        for system in System::ALL {
+            let (actual, whole, panel) = match system {
+                System::Windows | System::Plain => (Key::One, Key::Zero, Key::F4),
+                System::Gnome => (Key::Zero, Key::Nine, Key::F9),
+                System::Kde => (Key::Zero, Key::Nine, Key::F7),
+            };
+            assert!(matches!(
+                size(system, actual),
+                Some(Zoom::Scale(scale)) if (scale - 96.0 / 72.0).abs() < f32::EPSILON
+            ));
+            assert!(matches!(size(system, whole), Some(Zoom::FitPage)));
+            assert!(matches!(size(system, Key::Two), Some(Zoom::FitWidth)));
+            let other = [Key::Zero, Key::One, Key::Nine]
+                .into_iter()
+                .find(|key| *key != actual && *key != whole)
+                .expect("three keys and two sizes");
+            assert!(
+                size(system, other).is_none(),
+                "{system:?} answers {other:?}"
+            );
+            for key in [Key::F4, Key::F7, Key::F9] {
+                let meant = super::meaning(
+                    system,
+                    key,
+                    Modifiers::NONE,
+                    Mode::Reading,
+                    Waiting::Nothing,
+                );
+                assert_eq!(
+                    matches!(meant, Some(Meaning::Window(WindowAct::Panel))),
+                    key == panel,
+                    "{key:?} on {system:?}"
+                );
+            }
+        }
+    }
+
+    /// The chords every other program has, beside our letters (ADR 10756).
+    #[test]
+    fn the_keys_everybody_knows_work_and_ours_stay() {
+        let read = |key, held| format!("{:?}", meaning(key, held, Mode::Reading, Waiting::Nothing));
+        for (known, ours) in [
+            ((Key::Z, Modifiers::CTRL), (Key::Z, Modifiers::NONE)),
+            ((Key::Y, Modifiers::CTRL), (Key::Y, Modifiers::NONE)),
+            ((Key::Z, Modifiers::CTRL_SHIFT), (Key::Y, Modifiers::NONE)),
+            ((Key::A, Modifiers::CTRL), (Key::A, Modifiers::NONE)),
+            ((Key::Plus, Modifiers::CTRL), (Key::Plus, Modifiers::NONE)),
+            ((Key::Minus, Modifiers::CTRL), (Key::Minus, Modifiers::NONE)),
+            ((Key::Home, Modifiers::CTRL), (Key::Home, Modifiers::NONE)),
+            ((Key::End, Modifiers::CTRL), (Key::End, Modifiers::NONE)),
+            ((Key::F5, Modifiers::NONE), (Key::P, Modifiers::NONE)),
+            ((Key::F4, Modifiers::NONE), (Key::O, Modifiers::NONE)),
+            (
+                (Key::Comma, Modifiers::CTRL),
+                (Key::P, Modifiers::CTRL_SHIFT),
+            ),
+            ((Key::Left, Modifiers::ALT), (Key::Left, Modifiers::SHIFT)),
+            ((Key::Right, Modifiers::ALT), (Key::Right, Modifiers::SHIFT)),
+            ((Key::Enter, Modifiers::ALT), (Key::D, Modifiers::CTRL)),
+            ((Key::F3, Modifiers::NONE), (Key::G, Modifiers::CTRL)),
+            ((Key::F3, Modifiers::SHIFT), (Key::G, Modifiers::CTRL_SHIFT)),
+        ] {
+            let meant = read(known.0, known.1);
+            assert_ne!(meant, "None", "{known:?} means nothing");
+            assert_eq!(meant, read(ours.0, ours.1), "{known:?} is not {ours:?}");
+        }
+        assert_eq!(read(Key::D, Modifiers::CTRL_SHIFT), "None");
+    }
+
+    /// Alt has three rows and every other press with it is somebody else's: a menu's letter, a
+    /// character of the layout, a window manager's chord.
+    #[test]
+    fn alt_binds_three_keys_and_no_other_press_with_it_means_anything() {
+        for key in Key::ALL {
+            let bound = matches!(key, Key::Left | Key::Right | Key::Enter);
+            let meant = meaning(*key, Modifiers::ALT, Mode::Reading, Waiting::Nothing);
+            assert_eq!(meant.is_some(), bound, "Alt with {key:?}");
+            for (shift, ctrl) in [(true, false), (false, true), (true, true)] {
+                let held = Modifiers {
+                    shift,
+                    ctrl,
+                    alt: true,
+                };
+                assert!(meaning(*key, held, Mode::Reading, Waiting::Nothing).is_none());
+            }
+        }
+        assert!(
+            meaning(
+                Key::Enter,
+                Modifiers::ALT,
+                Mode::Presenting,
+                Waiting::Nothing
+            )
+            .is_none(),
+            "a presentation shows no panel"
+        );
     }
 
     /// §12.4.4.2's arrow keys, and the two rows [`Mode`] exists for.
@@ -1475,10 +1813,7 @@ mod tests {
         assert!(matches!(
             meaning(
                 Key::P,
-                Modifiers {
-                    shift: true,
-                    ctrl: true
-                },
+                Modifiers::CTRL_SHIFT,
                 Mode::Reading,
                 Waiting::Nothing
             ),
@@ -1550,10 +1885,7 @@ mod tests {
     /// (ADR 4216).
     #[test]
     fn shift_r_fetches_the_revocation_status_and_control_saves_it() {
-        let both = Modifiers {
-            shift: true,
-            ctrl: true,
-        };
+        let both = Modifiers::CTRL_SHIFT;
         for mode in [Mode::Reading, Mode::Presenting] {
             assert!(matches!(
                 meaning(Key::R, Modifiers::SHIFT, mode, Waiting::Nothing),
@@ -1573,13 +1905,10 @@ mod tests {
     }
 
     /// Ctrl + Shift + A puts the archive chooser up again, Shift + A still converts, and Ctrl + A
-    /// alone means nothing (ADR 1985).
+    /// alone selects everything (ADRs 1985, 10756).
     #[test]
     fn control_and_shift_a_chooses_the_conversion_again() {
-        let both = Modifiers {
-            shift: true,
-            ctrl: true,
-        };
+        let both = Modifiers::CTRL_SHIFT;
         assert!(matches!(
             meaning(Key::A, both, Mode::Reading, Waiting::Nothing),
             Some(Meaning::Window(WindowAct::ChooseArchive))
@@ -1588,7 +1917,10 @@ mod tests {
             meaning(Key::A, Modifiers::SHIFT, Mode::Reading, Waiting::Nothing),
             Some(Meaning::Window(WindowAct::Archive))
         ));
-        assert!(meaning(Key::A, Modifiers::CTRL, Mode::Reading, Waiting::Nothing).is_none());
+        assert!(matches!(
+            meaning(Key::A, Modifiers::CTRL, Mode::Reading, Waiting::Nothing),
+            Some(Meaning::Send(Command::Select(Selection::All)))
+        ));
         assert!(
             meaning(Key::A, both, Mode::Presenting, Waiting::Nothing).is_none(),
             "a chooser is another window, and FullScreen shows none"
@@ -1607,15 +1939,28 @@ mod tests {
         for key in Key::ALL {
             if matches!(
                 key,
-                Key::C
+                Key::A
+                    | Key::C
                     | Key::D
                     | Key::Delete
                     | Key::S
                     | Key::P
                     | Key::F
+                    | Key::G
                     | Key::Tab
                     | Key::W
                     | Key::O
+                    | Key::Y
+                    | Key::Z
+                    | Key::Plus
+                    | Key::Equals
+                    | Key::Minus
+                    | Key::Zero
+                    | Key::One
+                    | Key::Two
+                    | Key::Comma
+                    | Key::Home
+                    | Key::End
             ) {
                 continue;
             }
@@ -1765,6 +2110,7 @@ mod tests {
                 key,
                 Key::Tab
                     | Key::Escape
+                    | Key::F3
                     | Key::P
                     | Key::S
                     | Key::A

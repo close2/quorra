@@ -18,7 +18,9 @@ use super::{DOCUMENT, Host, named, nothing_changed};
 impl Host {
     /// What has changed since this was last called, which also clears it.
     pub(crate) fn take_update(&mut self) -> QtUpdate {
+        let tools = self.tools_moved();
         let mut update = std::mem::replace(&mut self.update, nothing_changed());
+        update.tools = tools;
         update.documents = std::mem::take(&mut self.documents_moved);
         update
     }

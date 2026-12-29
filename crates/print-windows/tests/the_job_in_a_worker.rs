@@ -29,6 +29,7 @@ use std::time::Duration;
 use print_job::capabilities::InputBin;
 #[cfg(unix)]
 use print_windows::confined::wire;
+use print_windows::confined::{NOT_STARTED, policy::ANSWERED};
 use print_windows::devmode::Devmode;
 use print_windows::dialog::{Answer, Choice, Request};
 use print_windows::job::{Delivered, Level, Output, Prepared, PrintJob, Route, Stage, Status};
@@ -62,7 +63,13 @@ fn both(bytes: &[u8], set: impl Fn(&mut PrintJob)) -> (PrintJob, PrintJob) {
 fn alike(here: &PrintJob, there: &PrintJob) {
     assert_eq!(there.stage(), here.stage(), "{:?}", there.report());
     assert_eq!(there.status(), here.status());
-    assert_eq!(there.report(), here.report());
+    // The broker marks where the worker's lines end, and adds nothing else (ADR 10731).
+    let lines: Vec<&String> = there
+        .report()
+        .iter()
+        .filter(|line| *line != ANSWERED)
+        .collect();
+    assert_eq!(lines, here.report().iter().collect::<Vec<_>>());
     assert_eq!(there.losses(), here.losses());
     assert_eq!(there.restrictions(), here.restrictions());
     assert_eq!(there.question(), here.question());
@@ -144,11 +151,13 @@ fn a_document_that_does_not_open_and_a_worker_that_is_not_there_are_stops() {
     let (here, there) = both(b"not a PDF at all", |_| {});
     alike(&here, &there);
     assert_eq!(there.status(), Status::Unopened);
+    assert!(there.confinement().is_some_and(|line| line != NOT_STARTED));
 
     let missing = worker().with_file_name("no-such-print-worker");
     let mut job = PrintJob::open_confined("fixture.pdf", b"%PDF-1.7", None, Some(&missing));
     assert_eq!(job.status(), Status::Unopened);
     assert_eq!(job.stage(), Stage::Stopped);
+    assert_eq!(job.confinement(), Some(NOT_STARTED));
     let said = job.report().join("\n");
     assert!(said.contains("no-such-print-worker"), "{said}");
     assert_eq!(job.prepare().expect_err("stopped").status, Status::Unopened);
@@ -168,6 +177,8 @@ struct Queues {
     ends: Option<std::path::PathBuf>,
     /// What it answers a job with instead of taking it.
     refuses: Option<&'static str>,
+    /// How a job that is followed ends in its queue; printed where `None`.
+    waits: Option<Ended>,
 }
 
 impl Queues {
@@ -206,7 +217,11 @@ impl Queues {
             pages: 1,
             target,
             job: Some(41),
-            waited: wait.map(|wait| Ended::Printed(format!("within {wait:?}"))),
+            waited: wait.map(|wait| {
+                self.waits
+                    .clone()
+                    .unwrap_or_else(|| Ended::Printed(format!("within {wait:?}")))
+            }),
         })
     }
 }
@@ -300,6 +315,24 @@ fn ordered(
     (chooses, says): (Option<&'static str>, bool),
     order: impl Fn(&mut PrintJob),
 ) -> (Vec<String>, PrintJob) {
+    let queues = |log| Queues {
+        log,
+        chooses,
+        says,
+        #[cfg(unix)]
+        ends: None,
+        refuses: None,
+        waits: None,
+    };
+    ordered_on(bytes, queues, order)
+}
+
+/// [`ordered`], on the print system `queues` makes for each job.
+fn ordered_on(
+    bytes: &[u8],
+    queues: impl Fn(Log) -> Queues,
+    order: impl Fn(&mut PrintJob),
+) -> (Vec<String>, PrintJob) {
     let mut done = Vec::new();
     let mut jobs = [
         PrintJob::open("fixture.pdf", bytes.to_vec(), None),
@@ -307,14 +340,7 @@ fn ordered(
     ];
     for job in &mut jobs {
         let log = Log::default();
-        job.set_system(Box::new(Queues {
-            log: Arc::clone(&log),
-            chooses,
-            says,
-            #[cfg(unix)]
-            ends: None,
-            refuses: None,
-        }));
+        job.set_system(Box::new(queues(Arc::clone(&log))));
         order(job);
         done.push(std::mem::take(
             &mut *log.lock().unwrap_or_else(PoisonError::into_inner),
@@ -401,6 +427,50 @@ fn an_honest_order_prints_from_the_worker_what_it_prints_here() {
         drop(job.deliver());
     });
     sent(&done, "Office");
+}
+
+/// ADR 10687: a worker that says what the print system answered is believed where that is a refusal,
+/// a job the person cancelled in its queue or one still there, as where it printed: its report is
+/// whole, and is the one the job here gives.
+#[test]
+fn an_honest_worker_is_believed_of_a_job_that_did_not_print() {
+    let page = fixtures::vector_page();
+    let cancelled = Ended::Failed("the job was cancelled".to_owned());
+    let waiting = Ended::StillQueued("after 1 s it is still in the queue, waiting".to_owned());
+    for (refuses, waits, status) in [
+        (Some("the printer is gone"), None, Status::Unsent),
+        (None, Some(cancelled), Status::Unsent),
+        (None, Some(waiting), Status::StillQueued),
+    ] {
+        for whole in [false, true] {
+            let queues = |log| Queues {
+                log,
+                chooses: None,
+                says: true,
+                #[cfg(unix)]
+                ends: None,
+                refuses,
+                waits: waits.clone(),
+            };
+            let (done, mut job) = ordered_on(&page, queues, |job| {
+                job.set_wait(Some(Duration::from_secs(1)));
+                if whole {
+                    job.run();
+                } else {
+                    prepared_and_delivered(job);
+                }
+            });
+            assert_eq!(done.len(), 1, "{done:?}");
+            assert_eq!(job.status(), status);
+            let report = job.report_json();
+            assert!(report["incomplete"].is_null(), "{report}");
+            assert!(report["bytes"]["sent"].is_null(), "{report}");
+            assert!(job.package().is_some(), "its worker still holds the job");
+            // A person who tries again with the same job does not send it twice.
+            assert_eq!(job.run(), status);
+            assert_eq!(job.deliver().expect_err("stopped").status, status);
+        }
+    }
 }
 
 /// ADR 10611: an order that ends without a job ends without one from the worker too, and says the
@@ -549,12 +619,15 @@ fn a_job_in_the_queue_is_delivered_though_its_worker_dies() {
             None,
             Some(&program),
         );
+        let held = job.confinement().map(str::to_owned);
+        assert!(held.is_some());
         job.set_system(Box::new(Queues {
             log: Arc::clone(&log),
             chooses: None,
             says: true,
             ends: Some(number.clone()),
             refuses: None,
+            waits: None,
         }));
         if whole {
             assert_eq!(job.run(), Status::Warned, "{:?}", job.report());
@@ -574,6 +647,16 @@ fn a_job_in_the_queue_is_delivered_though_its_worker_dies() {
         assert!(
             job.report_json()["incomplete"].is_string(),
             "a program is told that the lists are not whole"
+        );
+        let bytes = &job.report_json()["bytes"];
+        assert!(
+            bytes["sent"].as_u64().is_some_and(|sent| sent > 0),
+            "this process put the job to the print system: {bytes}"
+        );
+        assert_eq!(
+            job.confinement().map(str::to_owned),
+            held,
+            "a worker that is gone read the document as confined as it was"
         );
         drop(job.deliver());
         job.run();
@@ -607,6 +690,7 @@ fn a_job_the_print_system_refused_is_said_in_its_words_though_its_worker_dies() 
             says: true,
             ends: Some(number.clone()),
             refuses: Some("the job may still be in the queue"),
+            waits: None,
         }));
         if whole {
             job.run();
@@ -861,6 +945,7 @@ fn a_worker_that_lies_is_not_believed_over_the_queue() {
             says: true,
             ends: None,
             refuses: None,
+            waits: None,
         }));
         order(&mut job);
         let stage = if queued {
@@ -905,9 +990,39 @@ fn run_past_the_question(job: &mut PrintJob) {
     job.run();
 }
 
+/// ADR 10733: a job of this process's own that is delivered stays delivered as well, whatever step is
+/// asked of it afterwards.
+#[test]
+fn a_job_delivered_from_this_process_stays_delivered() {
+    let mut job = PrintJob::open("fixture.pdf", fixtures::vector_page(), None);
+    job.set_system(Box::new(Queues {
+        log: Log::default(),
+        chooses: None,
+        says: true,
+        #[cfg(unix)]
+        ends: None,
+        refuses: None,
+        waits: None,
+    }));
+    assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
+    let report = job.report_json();
+    assert_eq!(report["stage"], "delivered");
+    let refused = [
+        job.deliver().err(),
+        job.prepare().err(),
+        job.answer(true).err(),
+        job.choose_printer().err(),
+    ];
+    for stop in refused {
+        assert_eq!(stop.map(|stop| stop.status), Some(Status::Usage));
+    }
+    assert_eq!(job.report_json(), report);
+    assert!(job.stop().is_none());
+}
+
 /// ADR 10687: once a job is delivered its worker is asked nothing more, so what it would say
-/// afterwards changes nothing, and a step out of order is refused in this process's own words, in
-/// the report a program reads as well.
+/// afterwards changes nothing; and a step out of order is refused in this process's own words, and
+/// leaves the job delivered in the report a program reads as well (ADR 10733).
 #[cfg(unix)]
 #[test]
 fn a_delivered_job_stays_delivered_whatever_its_worker_says_next() {
@@ -928,7 +1043,11 @@ fn a_delivered_job_stays_delivered_whatever_its_worker_says_next() {
                 &json!({ "ok": 0 }),
                 Stage::Delivered,
                 Status::Printed,
-                &json!({ "spooled": spooled, "lines": [said] }),
+                &json!({
+                    "spooled": spooled,
+                    "lines": [said, "not printed: the job was cancelled"],
+                    "report": { "status": 0, "bytes": { "sent": 1 } },
+                }),
             ),
             not_read(true),
         ],
@@ -940,19 +1059,24 @@ fn a_delivered_job_stays_delivered_whatever_its_worker_says_next() {
         says: true,
         ends: None,
         refuses: None,
+        waits: None,
     }));
     assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
     assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
-    assert_eq!(job.report(), [said]);
+    // ADR 10731: what the worker adds stands before the mark, and the queue's own answer after it.
+    let lines = ["not printed: the job was cancelled", ANSWERED, said];
+    assert_eq!(job.report(), lines);
     assert_eq!(job.report_json()["printer"], "Office");
     assert_eq!(job.report_json()["stage"], "delivered");
+    assert_eq!(job.report_json()["bytes"]["sent"], b"a package".len());
     let stop = job.deliver().expect_err("a job is delivered once");
     assert_eq!(stop.status, Status::Usage);
+    assert!(job.prepare().is_err() && job.answer(true).is_err() && job.choose_printer().is_err());
     let report = job.report_json();
-    assert_eq!(report["status"], 2, "{report}");
-    assert_eq!(report["stage"], "stopped");
-    assert_eq!(report["stopped"], stop.why);
-    assert_eq!(report["lines"], json!([said, stop.why]));
+    assert_eq!(report["status"], 0, "{report}");
+    assert_eq!(report["stage"], "delivered");
+    assert_eq!(report["stopped"], Value::Null);
+    assert_eq!(report["lines"], json!(lines));
     assert_eq!(job.spooled().and_then(|spooled| spooled.job), Some(41));
     drop(std::fs::remove_dir_all(&directory));
 }

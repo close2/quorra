@@ -1958,8 +1958,8 @@ pub(super) fn deliver(
     if let Some(stop) = spooled.stop() {
         return Err(stop);
     }
-    if let Some(Ended::Printed(how)) = &spooled.waited {
-        record.say(format!("printed: {how}"));
+    if let Some(printed) = spooled.printed() {
+        record.say(printed);
     }
     Ok(spooled)
 }
@@ -1975,6 +1975,14 @@ impl Spooled {
             self.job
                 .map_or_else(String::new, |job| format!(", job {job}"))
         )
+    }
+
+    /// The report's line for a followed job that printed, after [`Self::sentence`].
+    pub(crate) fn printed(&self) -> Option<String> {
+        match &self.waited {
+            Some(Ended::Printed(how)) => Some(format!("printed: {how}")),
+            None | Some(Ended::Failed(_) | Ended::StillQueued(_)) => None,
+        }
     }
 
     /// The stop a followed job's end is, where it did not print within the wait.

@@ -68,7 +68,7 @@ fn shift_a_converts_in_the_worker_and_shift_escape_ends_it() {
     host.resized(400, 400, 1.0);
     super::drawn(&mut host);
 
-    host.key(A, true, false);
+    host.key(A, true, false, false);
     assert!(
         host.state.converter.is_running(),
         "the grant started a conversion"
@@ -87,7 +87,7 @@ fn shift_a_converts_in_the_worker_and_shift_escape_ends_it() {
         "the conversion is not the window's process"
     );
 
-    host.key(crate::keys::ESCAPE, true, false);
+    host.key(crate::keys::ESCAPE, true, false, false);
     let ended = read_until(&mut host, |one| matches!(one, Arrived::Stopped(_)));
     assert!(
         !ended

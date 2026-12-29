@@ -1,7 +1,8 @@
 //! What a person does with the keyboard and the pointer: the shared key table's meanings, the
 //! wheel, the toolbar, a selection and its copy, and §12.9's measuring (filed here by ADR 1908).
 
-use viewer_core::{Answer, Command, PageTarget, PointerAction, Query, Zoom};
+use pdf_model::viewer_preferences::PageLayout;
+use viewer_core::{Answer, Command, PointerAction, Query, Zoom};
 use viewer_host::arrangement::next_layout;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::trace::Topic;
@@ -19,14 +20,22 @@ impl Host {
     /// two hosts about the arrow keys, about `f` and about Escape; what is left is
     /// [`keys::stated`] turning a number into a [`viewer_host::Key`] and [`Host::window_act`]
     /// doing the half of the answer that is a widget's rather than a message.
-    pub(crate) fn key(&mut self, code: u32, shift: bool, ctrl: bool) {
-        self.key_at(code, shift, ctrl, 0, 0);
+    pub(crate) fn key(&mut self, code: u32, shift: bool, ctrl: bool, alt: bool) {
+        self.key_at(code, shift, ctrl, alt, 0, 0);
     }
 
     /// A key was pressed, as [`Self::key`], with its place on the keyboard beside it: what a
     /// letter of another script means is the Latin letter at that place ([`keys::at_place`], ADR
     /// 4139).
-    pub(crate) fn key_at(&mut self, code: u32, shift: bool, ctrl: bool, place: u8, position: u32) {
+    pub(crate) fn key_at(
+        &mut self,
+        code: u32,
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+        place: u8,
+        position: u32,
+    ) {
         let Some(stated) = keys::stated(code).or_else(|| keys::at_place(code, place, position))
         else {
             return;
@@ -47,9 +56,10 @@ impl Host {
             if self.state.sounds.stop() || pictures {
                 return;
             }
-            // Holding an annotation takes Escape next: it lets go, and the selection stays.
-            if self.state.showing.annotating.let_go() {
-                self.say("the page's annotations are let go");
+            // The tool in the hand takes Escape next, and the task's bar after it, one step a press
+            // (ADR 10752); the selection stays.
+            if let Some(said) = viewer_host::tools::step_back(&mut self.state) {
+                self.say(said);
                 self.update.chrome = true;
                 return;
             }
@@ -71,6 +81,7 @@ impl Host {
         let held = viewer_host::Modifiers {
             shift: shift || keys::shifted_by_name(code),
             ctrl,
+            alt,
         };
         // A push-button §12.5.1's focus is on takes Space and Enter before the page does, since
         // no toolkit button stands over one to take them (ADR 1357). A key a placed control had
@@ -90,7 +101,15 @@ impl Host {
         let page = viewer_host::Keyboard::Page;
         let mode = viewer_host::Mode::of(&self.state.presenting);
         let waiting = self.waiting();
-        let decided = viewer_host::decide(&self.state.viewer, stated, held, mode, waiting, page);
+        let decided = viewer_host::decide(
+            keys::SYSTEM,
+            &self.state.viewer,
+            stated,
+            held,
+            mode,
+            waiting,
+            page,
+        );
         if matches!(decided, viewer_host::Decided::NotYet) {
             self.keep_the_undecided(stated, held);
         } else {
@@ -122,45 +141,31 @@ impl Host {
         }
     }
 
-    /// The command menus' headings ([`viewer_host::menu::Heading::ALL`]).
+    /// The command menus' headings ([`viewer_host::menu::Heading::shown`]), each with Qt's `&`
+    /// before the letter that opens it with Alt.
     #[expect(
         clippy::unused_self,
         reason = "a method because the bridge declares every call into the window's `Host` on \
                   it, beside `restriction_scopes`, which does read the host"
     )]
     pub(crate) fn command_headings(&self) -> Vec<String> {
-        viewer_host::menu::Heading::ALL
-            .iter()
-            .map(|heading| heading.title().to_owned())
+        viewer_host::menu::Heading::shown()
+            .map(|heading| {
+                heading
+                    .title()
+                    .replacen(heading.letter(), &format!("&{}", heading.letter()), 1)
+            })
             .collect()
     }
 
     /// The entries under the heading at `heading`, in the table's order.
     pub(crate) fn command_menu(&self, heading: usize) -> Vec<crate::bridge::ffi::QtCommandEntry> {
-        let Some(wanted) = viewer_host::menu::Heading::ALL.get(heading) else {
+        let Some(wanted) = viewer_host::menu::Heading::shown().nth(heading) else {
             return Vec::new();
         };
-        viewer_host::menu::ENTRIES
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.heading == *wanted)
-            .map(|(index, entry)| {
-                let (key, held) = entry
-                    .chord()
-                    .map_or((0, viewer_host::Modifiers::NONE), |(key, held)| {
-                        (keys::code(key), held)
-                    });
-                let checked = entry.checked(&self.state);
-                crate::bridge::ffi::QtCommandEntry {
-                    index,
-                    label: entry.label.to_owned(),
-                    key,
-                    shift: held.shift,
-                    ctrl: held.ctrl,
-                    checkable: checked.is_some(),
-                    checked: checked.unwrap_or(false),
-                }
-            })
+        wanted
+            .entries()
+            .map(|(index, entry)| self.entry_shown(index, entry))
             .collect()
     }
 
@@ -179,7 +184,7 @@ impl Host {
         self.state
             .trace
             .say(Topic::Events, format_args!("menu {:?} chosen", entry.label));
-        let chosen = viewer_host::menu::chosen(&mut self.state, entry);
+        let chosen = viewer_host::menu::chosen(keys::SYSTEM, &mut self.state, entry);
         self.act_on(chosen.decided);
         if let Some(said) = chosen.said {
             self.say(&said);
@@ -224,15 +229,29 @@ impl Host {
             // A `QFileDialog` is a Qt object and Rust never calls one, so the key goes out as a
             // flag and the path comes back through `Host::open_chosen` (ADR 1275).
             viewer_host::WindowAct::OpenDocument => self.update.choose_document = true,
-            // The Edit menu's three file entries on their chords: the same dialogue the entry asks
-            // for, through the same flag (ADR 8887).
+            // A file command on its chord: the same dialogue its menu entry asks for, through the
+            // same flag (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
+            // With nothing typed there is nothing to look for again, so the bar asks what.
+            viewer_host::WindowAct::FindAgain { backward } => {
+                if self.state.needle.is_empty() {
+                    self.update.find_bar = true;
+                } else {
+                    NativeWindow::find(self, backward);
+                }
+            }
             // Table 29's "any other window visible" is a *permission* and this is the reader's
             // wish beside it; `Host::chrome` composes the two, so leaving full screen puts back
             // what the reader had rather than what the document last permitted.
             viewer_host::WindowAct::Panel => {
                 self.panel_shown = !self.panel_shown;
+                self.update.window = true;
+            }
+            // The tab is turned to as a document's own `/PageMode` turns to one.
+            viewer_host::WindowAct::ShowPanel(tab) => {
+                self.panel_shown = true;
+                self.panel_asked = Some(tab);
                 self.update.window = true;
             }
             // §12.9's measuring. No pixel of the page is different: what the mode changes is
@@ -262,16 +281,9 @@ impl Host {
             // Table 29's six arrangements are cycled, so what to send depends on which one is in
             // force — a fact about this host's state rather than about the key.
             viewer_host::WindowAct::NextLayout => {
-                self.state.showing.layout = next_layout(self.state.showing.layout);
-                self.dispatch(Command::Layout(self.state.showing.layout));
-                self.say(&format!(
-                    "page layout: {:?} (§7.7.2)",
-                    self.state.showing.layout
-                ));
-                // A new arrangement is a new set of pages on the screen, and therefore a new set
-                // of things they could not draw.
-                self.restate();
+                self.lay_out(next_layout(self.state.showing.layout));
             }
+            viewer_host::WindowAct::Layout(layout) => self.lay_out(layout),
             // What `w` sends depends on what this page's controls measured, so the command cannot
             // be built from the key alone. `viewer-gtk` answers the same way.
             viewer_host::WindowAct::FitControls => match self.fit_magnification {
@@ -329,6 +341,16 @@ impl Host {
             viewer_host::WindowAct::SaveRevocation => self.save_revocation(),
             viewer_host::WindowAct::SignedRevision => self.show_signed_revision(),
         }
+    }
+
+    /// Table 29's arrangement of the pages changed to `layout`, and said.
+    fn lay_out(&mut self, layout: PageLayout) {
+        self.state.showing.layout = layout;
+        self.dispatch(Command::Layout(layout));
+        self.say(&viewer_host::layout_note(layout));
+        // A new arrangement is a new set of pages on the screen, and therefore a new set of things
+        // they could not draw.
+        self.restate();
     }
 
     /// The wheel turned away from the person, in logical pixels where `pixels` says so and in
@@ -505,31 +527,6 @@ impl Host {
                 format_args!("the pointer is over {under:?}"),
             );
         }
-    }
-
-    /// A toolbar button.
-    pub(crate) fn command(&mut self, what: u8) {
-        let command = match what {
-            0 => Command::GoTo(PageTarget::Previous),
-            1 => Command::GoTo(PageTarget::Next),
-            2 => Command::Zoom {
-                zoom: Zoom::Out,
-                at: None,
-            },
-            3 => Command::Zoom {
-                zoom: Zoom::In,
-                at: None,
-            },
-            4 => Command::Zoom {
-                zoom: Zoom::FitPage,
-                at: None,
-            },
-            other => {
-                self.say(&format!("the window sent command {other}, which is none"));
-                return;
-            }
-        };
-        self.dispatch(command);
     }
 
     /// The magnification the page is drawn at now, in the units [`Zoom::Scale`] takes.

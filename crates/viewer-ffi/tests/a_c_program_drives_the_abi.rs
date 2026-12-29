@@ -482,10 +482,10 @@ fn what_it_printed(said: &str) {
         // header's, the acts the windows' keys come to, the markup key's sentence with nothing
         // selected, and Space on the push-button the Tab key reached — whose §12.7.6.2 submission
         // owes Table 240 bit 11, set without bit 8, as a sentence beside the request.
-        "keys 37 (header 37), acts 34 (header 34), unknown is unknown",
+        "keys 48 (header 48), acts 38 (header 38), unknown is unknown",
         "keyboard: Down scrolls 60.0, Control + F is Find, F presenting is Nothing, Control + T is \
          Nothing, Escape warned is AbortDrawing",
-        "keyboard: H with nothing selected says \"select some text first",
+        "keyboard: H with nothing selected says \"Select some text on the page first",
         "keyboard: Space on the focused button 11 submits to https://example.org/submit, owing 1 \
          sentence(s): Table 240 bit 11's ExclNonUserAnnots shall be used only when",
         // A page past `MAX_PIXELS` under `QUORRA_OVERSIZE_LISTED`: asked for whole at 40 logical
@@ -859,7 +859,7 @@ fn what_the_window_owed(said: &str) {
          answer with; full screen 0",
         // Table 29's `/PageLayout`, obeyed when the document opened and said, as every window says
         // it.
-        "said: this document opens in the OneColumn page layout (§7.7.2)",
+        "said: this document asks for the page layout Continuous",
         // The first resize joined the open and the timer ran until the window asked for none: page
         // one, drawn on the drawing thread at the 800 x 1000 viewport, the size the vocabulary's
         // program gets for page two at the same viewport.
@@ -880,7 +880,7 @@ fn what_the_window_owed(said: &str) {
          processor: this window has no graphics device lane, act Nothing",
         // Control + F is the find bar, a widget, so it is handed back; H with nothing selected is
         // the sentence `viewer_host::decide` owes, said by the window.
-        "window keys: Control + F is Find, H is Nothing and said \"select some text first",
+        "window keys: Control + F is Find, H is Nothing and said \"Select some text on the page first",
         // The find bar's search, from page two, read a page per tick: the phrase is not on the
         // copyright page and is on the third, which `pdftotext` agrees with as evidence.
         "said: searching for \"Black Point\": 5 page(s) left",

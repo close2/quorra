@@ -28,7 +28,7 @@ use super::questions::closes_on_escape;
 use super::{Host, with};
 
 impl Host {
-    /// A file command chosen from the Edit menu: its dialogue, or the sentence that there is
+    /// A file command chosen from the menus: its dialogue, or the sentence that there is
     /// nothing for one to offer.
     pub(super) fn ask_for_files(&mut self, files: Files) {
         match files {
@@ -276,7 +276,7 @@ pub(crate) fn free_text_editor(
     accepted: impl Fn(String) + 'static,
 ) {
     let dialog = gtk4::Window::new();
-    dialog.set_title(Some("Free text annotation"));
+    dialog.set_title(Some("Text Box"));
     dialog.set_modal(true);
     dialog.set_transient_for(Some(parent));
     dialog.set_default_size(420, 220);

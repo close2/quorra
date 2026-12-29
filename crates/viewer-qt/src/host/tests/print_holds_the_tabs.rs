@@ -33,7 +33,7 @@ fn two_documents(label: &str) -> (Host, std::path::PathBuf) {
 
 /// A print of the document in front, granted and standing.
 fn printing(host: &mut Host) {
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     assert!(
         host.take_update().print_dialogue,
         "the grant asks for a dialogue"
@@ -58,7 +58,7 @@ fn a_tab_chosen_while_the_print_stands_waits_and_the_strip_is_put_back() {
         "the strip is told to show the focused tab again"
     );
 
-    host.key(0x57, false, true);
+    host.key(0x57, false, true, false);
     assert_eq!(host.documents().len(), 2, "a close waits for the job too");
     assert_eq!(host.focused_document(), 0);
 
@@ -129,7 +129,7 @@ fn the_print_dialogue_holds_the_window_before_its_first_question() {
         "one guard, held from the first question to the last word"
     );
     assert!(
-        window.contains("~Busy() { flag_ = was_; }"),
+        include_str!("../../../cpp/parts.h").contains("~Busy() { flag_ = was_; }"),
         "a guard taken inside the dialogue's would let the dialogue's go"
     );
 }

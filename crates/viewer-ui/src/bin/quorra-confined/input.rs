@@ -380,7 +380,13 @@ impl Host {
     pub(crate) fn meaning(&self, key: &Key<&str>) -> Option<Meaning> {
         let stated = viewer_ui::winit_input::stated(key)?;
         let held = viewer_ui::winit_input::held(self.modifiers);
-        viewer_host::meaning(stated, held, Mode::Reading, Waiting::Nothing)
+        viewer_host::meaning(
+            viewer_ui::winit_input::SYSTEM,
+            stated,
+            held,
+            Mode::Reading,
+            Waiting::Nothing,
+        )
     }
 
     /// The half of the shared table that is a window's rather than the document's.
@@ -413,12 +419,15 @@ impl Host {
             WindowAct::AbortDrawing => self.abort(),
             WindowAct::Copy
             | WindowAct::Find
+            | WindowAct::FindAgain { .. }
             | WindowAct::Panel
+            | WindowAct::ShowPanel(_)
             | WindowAct::Notices
             | WindowAct::Present
             | WindowAct::Preferences
             | WindowAct::LeaveFullScreen
             | WindowAct::NextLayout
+            | WindowAct::Layout(_)
             | WindowAct::FitControls
             | WindowAct::FreeText
             | WindowAct::Arrange

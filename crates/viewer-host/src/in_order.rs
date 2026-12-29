@@ -961,6 +961,7 @@ pub fn key_waits(
         return false;
     }
     let may_operate = !held.ctrl
+        && !held.alt
         && matches!(
             key,
             Key::Space | Key::Enter | Key::Up | Key::Down | Key::Left | Key::Right

@@ -1,30 +1,42 @@
-//! The key table's commands as a menu bar in the header: `viewer_host::menu`'s entries, each with
-//! its chord shown beside it (review 2392-Q10, ADR 4140).
+//! The commands as two menus in the header: `viewer_host::menu`'s entries, each with its chord shown
+//! beside it (review 2392-Q10, ADRs 4140, 11148).
+//!
+//! **Two buttons and no menu bar**, which is how GNOME's programs hold their commands: `⋮` has what
+//! one does with the document, the three most wanted at its head and the headings below them, and
+//! `☰`, which F10 opens, what is about the program (ADR 10750).
+//!
+//! **An entry that can do nothing now is not dimmed here.** A `GMenu` item has no tooltip, so a
+//! dimmed one could not say why; chosen, it says the sentence ([`viewer_host::menu::chosen`]).
 //!
 //! **Built once, after page one is on the screen** (`CLAUDE.md` section 2, "Nothing eager"; review
-//! 2473-W06, ADR 8632). The bar is put in the header empty when the window is built and furnished
-//! by [`furnish`] at the first frame on the screen — the moment §14.7's bridge waits for too — or
-//! earlier where the pointer reaches the header before any frame does, which is a window whose
-//! document shows no page. Measured under Xvfb at ADR 8632: building the table's model, actions and
-//! bar took 46 ms (median of 25) and put a window's first frame at 178 ms against 129 ms without
-//! it. The restrictions menu is built when opened because what it holds is a function of a policy;
-//! this one is a fixed table, and its one toggle carries its state in a stateful action, which GTK
-//! ticks by itself. So nothing here is re-read once it is built.
+//! 2473-W06, ADR 8632). The buttons are put in the header without a menu when the window is built
+//! and furnished by [`CommandMenus::furnish`] at the first frame on the screen — the moment §14.7's
+//! bridge waits for too — or earlier where the pointer reaches the header before any frame does,
+//! which is a window whose document shows no page. Measured under Xvfb at ADR 8632: building the
+//! table's model and actions took 46 ms (median of 25) and put a window's first frame at 178 ms
+//! against 129 ms without it. What changes after that is the ticks, which are read when a menu
+//! opens.
 
 use std::cell::RefCell;
 use std::rc::Weak;
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
+use viewer_host::menu::{ENTRIES, Entry, Heading};
 
-use super::input::keyval;
+use super::input::{SYSTEM, keyval};
 use super::{Host, with};
 
 /// The action group the command menus' entries live in, inserted on the window.
 pub(super) const MENU_ACTIONS: &str = "command";
 
+/// What stands at the head of the document's menu, before the headings: what a person opens a menu
+/// for most often, by the labels the table has. They stand under *File* as well, where a person who
+/// goes heading by heading looks for them.
+const AT_THE_HEAD: [&str; 3] = ["Save", "Print…", "Details…"];
+
 /// An entry's action name inside [`MENU_ACTIONS`]: its index in [`viewer_host::menu::ENTRIES`].
-fn action_name(index: usize) -> String {
+pub(super) fn action_name(index: usize) -> String {
     format!("entry-{index}")
 }
 
@@ -33,8 +45,8 @@ fn action_name(index: usize) -> String {
 /// Shown and never installed: an accelerator set on the application would take the key before a
 /// placed field with the keyboard could, and the key already reaches the table through the
 /// window's controller (ADR 4140). A `GMenu` item's `accel` attribute is display only.
-pub(super) fn accelerator(entry: &viewer_host::menu::Entry) -> Option<glib::GString> {
-    let (key, held) = entry.chord()?;
+pub(super) fn accelerator(entry: &Entry) -> Option<glib::GString> {
+    let (key, held) = entry.chord(SYSTEM)?;
     let mut modifiers = gtk4::gdk::ModifierType::empty();
     if held.shift {
         modifiers |= gtk4::gdk::ModifierType::SHIFT_MASK;
@@ -42,76 +54,193 @@ pub(super) fn accelerator(entry: &viewer_host::menu::Entry) -> Option<glib::GStr
     if held.ctrl {
         modifiers |= gtk4::gdk::ModifierType::CONTROL_MASK;
     }
+    if held.alt {
+        modifiers |= gtk4::gdk::ModifierType::ALT_MASK;
+    }
     Some(gtk4::accelerator_name(keyval(key), modifiers))
 }
 
-/// The bar the command menus go in, empty until [`furnish`] fills it.
-pub(super) fn command_bar() -> gtk4::PopoverMenuBar {
-    gtk4::PopoverMenuBar::from_model(None::<&gio::MenuModel>)
+/// The two buttons that open the command menus.
+#[derive(Clone, Debug)]
+pub(crate) struct CommandMenus {
+    /// `⋮`: the commands about the document.
+    pub(super) document: gtk4::MenuButton,
+    /// `☰`: the commands about the program, which is the menu F10 opens.
+    pub(super) program: gtk4::MenuButton,
 }
 
-/// Fills `bar` with the command menus and puts the actions their entries name on `window`; once,
-/// so a second call does nothing.
-pub(super) fn furnish(
-    bar: &gtk4::PopoverMenuBar,
-    window: &impl IsA<gtk4::Widget>,
-    me: &Weak<RefCell<Host>>,
-) {
-    if bar.menu_model().is_some() {
-        return;
-    }
-    let (model, actions) = command_menus(me);
-    window.insert_action_group(MENU_ACTIONS, Some(&actions));
-    bar.set_menu_model(Some(&model));
-}
-
-/// The command menus' model, one submenu per heading, and the actions their entries name.
-pub(super) fn command_menus(me: &Weak<RefCell<Host>>) -> (gio::Menu, gio::SimpleActionGroup) {
-    let actions = gio::SimpleActionGroup::new();
-    let model = gio::Menu::new();
-    for heading in viewer_host::menu::Heading::ALL {
-        let section = gio::Menu::new();
-        for (index, entry) in viewer_host::menu::ENTRIES.iter().enumerate() {
-            if entry.heading != heading {
-                continue;
-            }
-            let name = action_name(index);
-            let toggle = matches!(entry.does, viewer_host::menu::Does::NullFontSubstitute);
-            // A toggle starts off, which is A738's "off by default" and what `WindowState` holds
-            // when a window opens.
-            let action = if toggle {
-                gio::SimpleAction::new_stateful(&name, None, &false.to_variant())
-            } else {
-                gio::SimpleAction::new(&name, None)
-            };
-            let listener = me.clone();
-            action.connect_activate(move |action, _| {
-                let mut now = None;
-                with(&listener, |host| {
-                    host.choose_command(index);
-                    now = Some(host.state.null_font_substitute);
-                });
-                if toggle && let Some(now) = now {
-                    action.set_state(&now.to_variant());
-                }
-            });
-            actions.add_action(&action);
-            let item =
-                gio::MenuItem::new(Some(entry.label), Some(&format!("{MENU_ACTIONS}.{name}")));
-            if let Some(accel) = accelerator(entry) {
-                item.set_attribute_value("accel", Some(&accel.to_variant()));
-            }
-            section.append_item(&item);
+impl CommandMenus {
+    /// The two buttons, without their menus until [`Self::furnish`].
+    pub(super) fn new() -> Self {
+        let button = |icon: &str, name: &str| {
+            let button = gtk4::MenuButton::new();
+            button.set_icon_name(icon);
+            button.set_tooltip_text(Some(name));
+            button.update_property(&[gtk4::accessible::Property::Label(name)]);
+            button
+        };
+        let program = button("open-menu-symbolic", "Main Menu");
+        program.set_primary(true);
+        Self {
+            document: button("view-more-symbolic", "Commands for This Document"),
+            program,
         }
-        model.append_submenu(Some(heading.title()), &section);
     }
-    (model, actions)
+
+    /// Whether the menus are there to open.
+    pub(super) fn is_furnished(&self) -> bool {
+        self.document.menu_model().is_some()
+    }
+
+    /// Shown, or hidden as §12.2's `/HideMenubar` asks.
+    pub(super) fn set_visible(&self, visible: bool) {
+        self.document.set_visible(visible);
+        self.program.set_visible(visible);
+    }
+
+    /// Gives the buttons their menus and puts the actions the entries name on `window`; once, so a
+    /// second call does nothing.
+    pub(super) fn furnish(&self, window: &impl IsA<gtk4::Widget>, me: &Weak<RefCell<Host>>) {
+        if self.is_furnished() {
+            return;
+        }
+        let actions = command_actions(me);
+        window.insert_action_group(MENU_ACTIONS, Some(&actions));
+        self.document.set_menu_model(Some(&document_menu()));
+        self.program.set_menu_model(Some(&program_menu()));
+        // A switch may have been moved by its key since the menu was last open.
+        let listener = me.clone();
+        self.document.connect_active_notify(move |button| {
+            if button.is_active() {
+                with(&listener, |host| tick(host, &actions));
+            }
+        });
+    }
+}
+
+/// Ticks each switch's entry as the window stands.
+fn tick(host: &Host, actions: &gio::SimpleActionGroup) {
+    for (index, entry) in ENTRIES.iter().enumerate() {
+        if let Some(on) = entry.checked(SYSTEM, &host.state)
+            && let Some(action) = actions.lookup_action(&action_name(index))
+            && let Ok(action) = action.downcast::<gio::SimpleAction>()
+        {
+            action.set_state(&on.to_variant());
+        }
+    }
+}
+
+/// An action for every entry, which chooses it.
+pub(super) fn command_actions(me: &Weak<RefCell<Host>>) -> gio::SimpleActionGroup {
+    let actions = gio::SimpleActionGroup::new();
+    for (index, entry) in ENTRIES.iter().enumerate() {
+        let name = action_name(index);
+        // A switch is ticked as the window stands when its menu opens ([`tick`]).
+        let action = if entry.is_switch(SYSTEM) {
+            gio::SimpleAction::new_stateful(&name, None, &false.to_variant())
+        } else {
+            gio::SimpleAction::new(&name, None)
+        };
+        let listener = me.clone();
+        action.connect_activate(move |_, _| {
+            with(&listener, |host| host.choose_command(index));
+        });
+        actions.add_action(&action);
+    }
+    actions
+}
+
+/// The menu of `⋮`: what is wanted most, and one submenu for each heading.
+pub(super) fn document_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let head = gio::Menu::new();
+    for label in AT_THE_HEAD {
+        for (index, entry) in ENTRIES.iter().enumerate() {
+            if entry.label == label {
+                head.append_item(&item(index, entry));
+            }
+        }
+    }
+    menu.append_section(None, &head);
+    let headings = gio::Menu::new();
+    for heading in Heading::shown() {
+        let of_it = sections(
+            heading
+                .entries()
+                .filter(|(_, entry)| !entry.is_of_the_program()),
+        );
+        if of_it.n_items() > 0 {
+            headings.append_submenu(Some(heading.title()), &of_it);
+        }
+    }
+    menu.append_section(None, &headings);
+    menu
+}
+
+/// The menu of `☰`: what is about the program.
+pub(super) fn program_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (index, entry) in ENTRIES.iter().enumerate() {
+        if entry.is_of_the_program() {
+            menu.append_item(&item(index, entry));
+        }
+    }
+    menu
+}
+
+/// `entries` in the sections their lines divide them into, those inside a submenu in a menu of
+/// their own.
+fn sections<'a>(entries: impl Iterator<Item = (usize, &'a Entry)>) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let mut section = gio::Menu::new();
+    let mut inner: Option<(&str, gio::Menu, gio::Menu)> = None;
+    menu.append_section(None, &section);
+    for (index, entry) in entries {
+        let within = entry.within.map(|submenu| submenu.label);
+        let opens = within != inner.as_ref().map(|(label, ..)| *label);
+        // The line above a submenu's first entry is above the submenu itself.
+        if entry.line && (opens || within.is_none()) && section.n_items() > 0 {
+            section = gio::Menu::new();
+            menu.append_section(None, &section);
+        }
+        if opens {
+            inner = within.map(|label| {
+                let (whole, first) = (gio::Menu::new(), gio::Menu::new());
+                whole.append_section(None, &first);
+                section.append_submenu(Some(label), &whole);
+                (label, whole, first)
+            });
+        }
+        match &mut inner {
+            Some((_, whole, part)) => {
+                if entry.line && !opens {
+                    *part = gio::Menu::new();
+                    whole.append_section(None, part);
+                }
+                part.append_item(&item(index, entry));
+            }
+            None => section.append_item(&item(index, entry)),
+        }
+    }
+    menu
+}
+
+/// One entry as a menu item: its label, its action and the chord shown beside it.
+fn item(index: usize, entry: &Entry) -> gio::MenuItem {
+    let item = gio::MenuItem::new(
+        Some(entry.label),
+        Some(&format!("{MENU_ACTIONS}.{}", action_name(index))),
+    );
+    if let Some(accel) = accelerator(entry) {
+        item.set_attribute_value("accel", Some(&accel.to_variant()));
+    }
+    item
 }
 
 impl Host {
-    /// [`furnish`] over this window's bar: at the first frame on the screen, or when the pointer
-    /// reaches the header before one (ADR 8632).
+    /// [`CommandMenus::furnish`] over this window's two buttons: at the first frame on the screen,
+    /// or when the pointer reaches the header before one (ADR 8632).
     pub(super) fn furnish_the_command_menus(&mut self) {
-        furnish(&self.ui.commands, &self.ui.window, &self.me);
+        self.ui.commands.furnish(&self.ui.window, &self.me);
     }
 }

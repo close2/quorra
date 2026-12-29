@@ -464,6 +464,13 @@ arrives as `Command::Clock` the way every other fact about the reader's machine 
 that the flows are being reviewed as mockups first; the C ABI has `quorra_attach` and `quorra_detach`,
 because an ABI has no gestures.
 
+### The tools beside the page, in the two toolkit windows
+
+**A row of buttons, and a bar for a task.** `quorra-qt` has the row under its menu bar; `quorra-gtk` divides it between its header bar and the foot of
+the page. The page's field shows the name the document gives the page (§12.4.2) and its place, takes either, and refuses a page that is not there without
+moving; the size's field takes a number or a name from its list. *Read*, *Comment* and *Document* are the tasks; a tool taken up brings its bar and Escape
+goes back a step at a time. What stands where is `viewer_host::tools`'s, and the widgets come after page one (ADR 11164). The other windows have the menus or the keys alone.
+
 ### A document's restrictions, in every window's menu
 
 **What a document asserts over its reader is the reader's to set, in a menu every window has.**

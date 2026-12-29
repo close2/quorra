@@ -30,16 +30,19 @@
 //! 5. **A chosen job goes under the dialog's own `DEVMODE`**, byte for byte.
 //!
 //! **What became of the job is the print system's to say** (ADR 10687): [`Sent`] keeps its answer,
-//! and a worker's report that states anything else is not taken ([`Policy::settled`]).
+//! and a worker's report that states anything else is not taken ([`Policy::settled`]). A worker's
+//! words that no field holds are its own, so the print system's are written after them, by the broker
+//! ([`Policy::told`], ADR 10731). Once a job was put, nothing more is asked of this process.
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::wire::{self, Frame};
-use super::{CALL_LIMIT, ConfinedError, Finished, answer, devmode_of, wait_of};
+use super::{CALL_LIMIT, ConfinedError, Finished, Start, answer, devmode_of, wait_of};
 use crate::job::{Status, Stop, not_spooled};
 use crate::system::PrintSystem;
+use crate::wait::Ended;
 use crate::{Spooled, dialog};
 
 /// What the person, or the host for them, asked of the job: the broker's own copy.
@@ -136,32 +139,45 @@ struct Prepared {
     max_spool: u64,
 }
 
+/// The line between what the worker says of its document and what the print system answered (ADR
+/// 10731).
+pub const ANSWERED: &str =
+    "the lines above are the confined worker's; what the print system answered is below";
+
 /// A job put to a queue, with what the print system answered: the one account of whether it printed
 /// that no document has touched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
     /// The queue.
     pub printer: String,
+    /// What was put to it, in bytes: the package's length, or the band stream's.
+    pub bytes: usize,
     /// What the queue took, or the stop its refusal is.
     pub answered: Result<Spooled, Stop>,
 }
 
 impl Sent {
     /// The report's lines for a job whose worker's own report is not taken: what was sent, and
-    /// what is not known because `why`. Nobody is to print it again for want of a report. Where the
-    /// job stopped, [`Self::stop`]'s sentence comes after them.
+    /// what is not known because `why`. Nobody is to print it again for want of a report, unless the
+    /// queue says that it failed there: then it is to be printed again. Where the job stopped,
+    /// [`Self::stop`]'s sentence comes after them.
     #[must_use]
     pub fn lines(&self, why: &str) -> Vec<String> {
         const KNOWN: &str = "what the document lost, or was printed past, is known only as far as \
                              it is said here";
         match &self.answered {
-            Ok(spooled) => vec![
-                spooled.sentence(&self.printer),
-                format!(
-                    "the job was sent, and its report is not whole: {why}; {KNOWN}. Printing it \
-                     again prints it twice"
-                ),
-            ],
+            Ok(spooled) => {
+                let again = match spooled.waited {
+                    Some(Ended::Failed(_)) => "",
+                    None | Some(Ended::Printed(_) | Ended::StillQueued(_)) => {
+                        ". Printing it again prints it twice"
+                    }
+                };
+                vec![
+                    spooled.sentence(&self.printer),
+                    format!("the job was sent, and its report is not whole: {why}; {KNOWN}{again}"),
+                ]
+            }
             Err(_) => vec![format!(
                 "the job was put to {}, and its report is not whole: {why}; {KNOWN}",
                 self.printer
@@ -191,6 +207,32 @@ impl Sent {
     #[must_use]
     pub fn status(&self) -> Status {
         self.stop().map_or(Status::Warned, |stop| stop.status)
+    }
+
+    /// What the print system answered, in the lines the job's own code ends its report with: what the
+    /// queue took, and how a followed job ended there or why it stopped.
+    #[must_use]
+    pub fn account(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .spooled()
+            .map(|spooled| spooled.sentence(&self.printer))
+            .into_iter()
+            .collect();
+        match (self.stop(), self.spooled().and_then(Spooled::printed)) {
+            (Some(stop), _) => lines.push(stop.why),
+            (None, printed) => lines.extend(printed),
+        }
+        lines
+    }
+
+    /// The worker's `lines`, and after them, under [`ANSWERED`], the broker's own [`Self::account`],
+    /// which is taken out of theirs (ADR 10731).
+    pub(crate) fn after(&self, mut lines: Vec<String>) -> Vec<String> {
+        let account = self.account();
+        lines.retain(|line| line != ANSWERED && !account.contains(line));
+        lines.push(ANSWERED.to_owned());
+        lines.extend(account);
+        lines
     }
 
     /// Whether a report's `lines` say what the print system answered, in the sentences an honest
@@ -348,6 +390,49 @@ impl Policy {
         )))
     }
 
+    /// `finished`, which [`Self::settled`] took, with what this process knows of the job in its own
+    /// words, over the worker's: the document and what confines its reading, which `start` told the
+    /// worker, and the print system's answer (ADR 10731).
+    #[must_use]
+    pub fn told(&self, finished: Finished, start: &Start) -> Finished {
+        let mut finished = finished;
+        let mine = [
+            ("document", start.path.as_str()),
+            ("confinement", start.confinement.as_str()),
+        ];
+        let mut lines: Vec<String> = mine
+            .iter()
+            .map(|(field, held)| format!("{field}: {held}"))
+            .collect();
+        lines.extend(finished.lines.into_iter().filter(|line| {
+            !mine.iter().any(|(field, _)| {
+                line.strip_prefix(field)
+                    .is_some_and(|rest| rest.starts_with(": "))
+            })
+        }));
+        if let Some(sent) = &self.sent {
+            lines = sent.after(lines);
+        }
+        if let Some(report) = finished.report.as_object_mut() {
+            for (field, held) in mine {
+                report.insert(field.to_owned(), json!(held));
+            }
+            report.insert("status".to_owned(), json!(finished.status));
+            report.insert("lines".to_owned(), json!(lines));
+            if let Some(stop) = self.sent.as_ref().and_then(Sent::stop) {
+                report.insert("stopped".to_owned(), json!(stop.why));
+            }
+            let handed = match &self.sent {
+                Some(sent) => Some(sent.bytes),
+                None => finished.package.as_ref().map(Vec::len),
+            };
+            let delivered = report.get("stage") == Some(&json!("delivered"));
+            state_bytes(report, handed.filter(|_| delivered));
+        }
+        finished.lines = lines;
+        finished
+    }
+
     /// What became of the job at the print system, for a sentence.
     pub(crate) fn became(&self) -> &'static str {
         match &self.sent {
@@ -386,7 +471,7 @@ impl Policy {
     ///
     /// [`ConfinedError::OutOfTurn`] naming `call` where it is not.
     pub(super) fn may_read(&self, call: &str) -> Result<(), ConfinedError> {
-        if self.permits.queue {
+        if self.permits.queue && !self.put {
             Ok(())
         } else {
             Err(out_of_turn(format!(
@@ -571,7 +656,10 @@ impl Policy {
         frame: &Frame,
         system: &mut dyn PrintSystem,
     ) -> Result<(Value, Vec<u8>), ConfinedError> {
-        if !self.permits.question || !matches!(self.question, Question::Unput | Question::Waits) {
+        if !self.permits.question
+            || self.put
+            || !matches!(self.question, Question::Unput | Question::Waits)
+        {
             return Err(out_of_turn("\"ask\" where no question is to be put"));
         }
         self.go_on("ask")?;
@@ -637,6 +725,7 @@ impl Policy {
         let answered = answer(frame, system)?;
         self.sent = Some(Sent {
             printer: printer.to_owned(),
+            bytes: frame.payload.len(),
             // As the worker reads the same answer, so that both say it in the same words.
             answered: match answered.0.get("error") {
                 Some(error) => Err(not_spooled(&wire::error_from(error)?)),
@@ -644,6 +733,18 @@ impl Policy {
             },
         });
         Ok(answered)
+    }
+}
+
+/// ADR 4711's `bytes.sent` in `report`: what a delivered job put to the print system or handed to its
+/// caller, counted in this process, and null for one that was not delivered.
+pub(crate) fn state_bytes(report: &mut serde_json::Map<String, Value>, sent: Option<usize>) {
+    let bytes = report.entry("bytes").or_insert_with(|| json!({}));
+    if !bytes.is_object() {
+        *bytes = json!({});
+    }
+    if let Some(bytes) = bytes.as_object_mut() {
+        bytes.insert("sent".to_owned(), json!(sent));
     }
 }
 

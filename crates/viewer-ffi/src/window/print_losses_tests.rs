@@ -251,10 +251,7 @@ fn the_level_picked_in_the_restrictions_menu_is_the_one_the_print_is_held_at() {
 #[test]
 fn a_question_a_second_print_withdraws_has_no_answer() {
     let (mut window, path) = opened("again", STAMPED, Some(Level::Ask));
-    let held = viewer_host::Modifiers {
-        shift: false,
-        ctrl: true,
-    };
+    let held = viewer_host::Modifiers::CTRL;
     window.press(viewer_host::Key::P, held);
     let first = owed(&mut window);
     assert!(first.iter().any(|(kind, _)| *kind == OwedKind::Question));

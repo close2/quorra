@@ -26,7 +26,7 @@ the row for the person who knows or who reads.
    open tab, or Ctrl+F1, folds the body away; then a tab opens it over the page until something is chosen. **Page and zoom stay in sight, folded too.**
 4. **The row** is one line of small pictures (20) as ADR 10757 has it, and beneath it the bar of the task. Its pictures have no words beside them, save where the picture alone would not
    be understood; the tip has name and key. The bar leaves out what the row above it already shows. *Read* has no bar, so a reader loses one line and no more.
-5. **Both come from the one table** (10750). A row of it gains: the task, the group, the weight (large, small, behind ▾, or menu only), whether it stands in the plain row, and its picture (11128). A window draws
+5. **Both come from the one table** (10750). A row of it gains: the task, the group, the weight (always in sight beside the tabs, as Undo, Redo and Save; large; small; behind ▾; or menu only), whether it stands in the plain row, and its picture (11128). A window draws
    what the table says and adds nothing. **The guard**: a test finds every entry in a menu, in the ribbon and by the search, and fails for one that is missing in any. A new command thus
    arrives in both forms at once.
 6. **What a person meets first**, and why:

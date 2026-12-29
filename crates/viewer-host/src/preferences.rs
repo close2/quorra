@@ -7,7 +7,7 @@
 //! [`crate::reader::ANNOTATION_AUTHOR`] and [`crate::policy::DOCUMENT_MEMO`] are words a window is
 //! *started* at (ADRs 4175, 4171). A reader who started the window from a desktop launcher typed
 //! neither, and a preference that only a terminal reaches is one that reader does not have. So
-//! every window puts up one dialogue that holds both, reached by the Document menu's "Preferences…"
+//! every window puts up one dialogue that holds both, reached by the File menu's "Preferences…"
 //! and by Control with Shift and P (ADR 4191), and what the reader types there is read by
 //! [`Preferences::set`] exactly as the command line's word is read: the same parser for the budget
 //! ([`crate::policy::document_memo`]), the same commands sent.
@@ -356,24 +356,26 @@ mod tests {
     }
 
     /// The dialogue has a key on any layout (ADRs 4139, 4191): Control, Shift and the key a United
-    /// States layout writes P on, which a Cyrillic layout writes `З` on, and a menu entry naming it.
+    /// States layout writes P on, which a Cyrillic layout writes `З` on; a menu entry names it, beside the comma other programs have it on.
     #[test]
     fn the_dialogue_has_a_key_on_any_layout_and_an_entry() {
-        use crate::keys::{Meaning, Mode, Modifiers, Position, Waiting, latin_letter, meaning};
-        let both = Modifiers {
-            shift: true,
-            ctrl: true,
+        use crate::keys::{
+            Key, Meaning, Mode, Modifiers, Position, System, Waiting, latin_letter, meaning,
         };
+        let both = Modifiers::CTRL_SHIFT;
         for position in [Position::Xkb(33), Position::WindowsVirtualKey(0x50)] {
             let key = latin_letter(position).expect("a letter's place");
             assert!(matches!(
-                meaning(key, both, Mode::Reading, Waiting::Nothing),
+                meaning(System::Plain, key, both, Mode::Reading, Waiting::Nothing),
                 Some(Meaning::Window(crate::WindowAct::Preferences))
             ));
-            assert!(meaning(key, both, Mode::Presenting, Waiting::Nothing).is_none());
+            assert!(
+                meaning(System::Plain, key, both, Mode::Presenting, Waiting::Nothing).is_none()
+            );
         }
         assert!(crate::menu::ENTRIES.iter().any(|entry| {
-            entry.label == "Preferences…" && entry.chord() == Some((crate::keys::Key::P, both))
+            entry.label == "Preferences…"
+                && entry.chord(System::Plain) == Some((Key::Comma, Modifiers::CTRL))
         }));
     }
 }

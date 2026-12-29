@@ -854,7 +854,7 @@ pub(crate) fn operated_by(
     key: crate::Key,
     held: crate::Modifiers,
 ) -> Result<Option<Pressed>, NotYet> {
-    let Some(way) = way_of(key).filter(|_| !held.ctrl) else {
+    let Some(way) = way_of(key).filter(|_| !held.ctrl && !held.alt) else {
         return Ok(None);
     };
     let Answer::Focus { object, .. } = viewer.ask(Query::Focus)? else {

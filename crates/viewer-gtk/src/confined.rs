@@ -1228,27 +1228,16 @@ impl ConfinedWindow {
             self.say(held);
             return true;
         }
-        let held = viewer_host::Modifiers {
-            shift: modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK),
-            ctrl: modifiers.contains(gtk4::gdk::ModifierType::CONTROL_MASK),
-        };
+        let held = crate::host::modifiers(modifiers);
         // What is running or held here takes its key first, as in the in-process window.
         let taken = match key {
-            Key::Escape if !held.ctrl => self.escape_ends_something(held.shift),
+            Key::Escape if !held.ctrl && !held.alt => self.escape_ends_something(held.shift),
             // A clip held at its start or paused shows again before the key turns the page (ADR
             // 3545).
-            Key::space if !held.ctrl => self.resume_the_clip(),
-            // This window's own three keys, which the shared table binds to nothing.
-            Key::q if !held.ctrl => {
+            Key::space if !held.ctrl && !held.alt => self.resume_the_clip(),
+            // This window's own key, which the shared table binds to nothing.
+            Key::q if !held.ctrl && !held.alt => {
                 self.window.close();
-                true
-            }
-            Key::a if held.ctrl => {
-                self.dispatch(Command::Select(Selection::All));
-                true
-            }
-            Key::g | Key::G if held.ctrl => {
-                self.find_next(held.shift);
                 true
             }
             _ => false,
@@ -1260,7 +1249,8 @@ impl ConfinedWindow {
             return false;
         };
         // This window runs no presentation, so a key is always one of a window being read in.
-        match viewer_host::meaning(stated, held, viewer_host::Mode::Reading, self.waiting()) {
+        let reading = viewer_host::Mode::Reading;
+        match viewer_host::meaning(crate::host::SYSTEM, stated, held, reading, self.waiting()) {
             Some(viewer_host::Meaning::Send(Command::Save)) => self.save(),
             Some(viewer_host::Meaning::Send(command @ Command::Focused(_))) => {
                 self.walked = true;
@@ -1308,7 +1298,14 @@ impl ConfinedWindow {
                 self.find.0.set_search_mode(true);
                 self.find.1.grab_focus();
             }
+            // With nothing typed there is nothing to look for again, so the bar asks what.
+            WindowAct::FindAgain { .. } if self.needle.is_empty() => {
+                self.find.0.set_search_mode(true);
+                self.find.1.grab_focus();
+            }
+            WindowAct::FindAgain { backward } => self.find_next(backward),
             WindowAct::Panel => self.toggle_panels(),
+            WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
             WindowAct::Print => self.ask_to_print(),
             WindowAct::Archive => self.archive_key(false),
             WindowAct::ChooseArchive => self.archive_key(true),
@@ -1329,6 +1326,7 @@ impl ConfinedWindow {
             | WindowAct::Preferences
             | WindowAct::LeaveFullScreen
             | WindowAct::NextLayout
+            | WindowAct::Layout(_)
             | WindowAct::FitControls
             | WindowAct::Measure
             | WindowAct::Separations

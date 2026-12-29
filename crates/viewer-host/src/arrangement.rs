@@ -30,6 +30,38 @@ pub const fn next_layout(layout: PageLayout) -> PageLayout {
     }
 }
 
+/// The place of an arrangement in Table 29's order, for a caller that numbers them.
+#[must_use]
+pub const fn layout_index(layout: PageLayout) -> usize {
+    match layout {
+        PageLayout::SinglePage => 0,
+        PageLayout::OneColumn => 1,
+        PageLayout::TwoColumnLeft => 2,
+        PageLayout::TwoColumnRight => 3,
+        PageLayout::TwoPageLeft => 4,
+        PageLayout::TwoPageRight => 5,
+    }
+}
+
+/// What a person calls an arrangement: the label of its menu entry, in every window.
+#[must_use]
+pub const fn layout_name(layout: PageLayout) -> &'static str {
+    match layout {
+        PageLayout::SinglePage => "Single Page",
+        PageLayout::OneColumn => "Continuous",
+        PageLayout::TwoPageLeft => "Two Pages",
+        PageLayout::TwoColumnLeft => "Two Pages, Continuous",
+        PageLayout::TwoPageRight => "Two Pages, Cover Alone",
+        PageLayout::TwoColumnRight => "Two Pages, Cover Alone, Continuous",
+    }
+}
+
+/// What a window says when the arrangement changes, which a short document does not show by itself.
+#[must_use]
+pub fn layout_note(layout: PageLayout) -> String {
+    format!("Page Layout: {}", layout_name(layout))
+}
+
 #[cfg(test)]
 mod tests {
     use pdf_model::viewer_preferences::PageLayout;
@@ -41,7 +73,8 @@ mod tests {
     fn the_cycle_visits_every_arrangement_once_and_returns() {
         let mut seen = Vec::new();
         let mut layout = PageLayout::SinglePage;
-        for _ in 0..6 {
+        for place in 0..6 {
+            assert_eq!(super::layout_index(layout), place);
             seen.push(layout);
             layout = next_layout(layout);
         }

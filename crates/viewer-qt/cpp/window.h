@@ -51,6 +51,8 @@ class QTreeView;
 namespace quorra_qt {
 
 class NoteView;
+class ToolButton;
+class ToolStrip;
 
 /// A combo box whose drop-down list is displayed at the core's grant and not at the press
 /// (ADR 2791).
@@ -636,7 +638,7 @@ private:
     /// The dialogue decides nothing: it spells a path, and what the path becomes is the Rust
     /// side's `viewer_host::open_chosen`, which is ADR 1240's rule for the other chooser here.
     void chooseADocument();
-    /// One of §7.11.4's file commands from the Edit menu (`QtUpdate::files`): a `QFileDialog`
+    /// One of §7.11.4's file commands from the menus (`QtUpdate::files`): a `QFileDialog`
     /// whose file the Rust side attaches, or a list of the attached files' names whose choice it
     /// removes (ADR 4147).
     void chooseFiles(unsigned char files);
@@ -709,6 +711,33 @@ private:
     /// `say`, once no call into the host is running: at once where none is, and otherwise put
     /// back in line, as `arrive` is, so that the host is never called while it is held.
     void sayWhenFree(const QString& what);
+    /// Puts the menus on the bar, by title; each is filled when it opens.
+    void buildMenus();
+    /// Makes room for the row of buttons and for the bar beneath it, both empty.
+    void buildTools();
+    /// Puts the buttons and the two fields into that room, once: after the first page is on the
+    /// screen, since no page waits for a button (CLAUDE.md section 2).
+    void fillTools();
+    /// Puts the buttons of the chosen task into the bar.
+    void fillTaskBar();
+    /// Shows in the buttons, the fields and the bar what `viewer_host::tools` says of them now.
+    void showTools();
+    /// The widget of one place in the row or in a bar.
+    QWidget* toolWidget(const QtToolPlace& place, QWidget* parent);
+    /// The entry with the page's number and what stands beside it, and the entry with the size.
+    QWidget* pageField(const QtToolPlace& place, QWidget* parent);
+    QWidget* sizeField(const QtToolPlace& place, QWidget* parent);
+    /// What was typed into one of the two is taken, or refused in its place with the reason.
+    void takeTyped(QLineEdit* entry, bool page, const QString& typed);
+    /// `entry` shows `shown` again, and no refusal.
+    void restoreTyped(QLineEdit* entry, const QString& shown);
+    /// What has no room in the row, or in the bar with what the ribbon keeps behind an arrow.
+    void fillMore(QMenu* menu, bool row, const std::vector<std::size_t>& hidden);
+    /// One command as a menu's entry.
+    QAction* addCommand(QMenu* menu, const QtCommandEntry& entry);
+    /// The sizes, and the tasks, as a menu's entries.
+    void addSizes(QMenu* menu);
+    void addTasks(QMenu* menu);
     /// Builds the find bar: a real `QLineEdit` and two buttons in a `QToolBar`.
     void buildFindBar();
     /// Posts one step of the search on a zero-delay timer, for as long as pages remain.
@@ -851,6 +880,19 @@ private:
     QToolBar* find_;
     /// The navigate bar, which with the find bar is what §12.2's `/HideToolbar` names.
     QToolBar* navigate_ = nullptr;
+    /// The bar of the task, beneath the row, and what stands in each.
+    QToolBar* taskBar_ = nullptr;
+    ToolStrip* row_ = nullptr;
+    ToolStrip* bar_ = nullptr;
+    /// The two fields, what stands beside the first, the choice of the task and the tool in the
+    /// hand; none until `fillTools`.
+    QLineEdit* pageEntry_ = nullptr;
+    QLabel* pageOf_ = nullptr;
+    QComboBox* sizeEntry_ = nullptr;
+    ToolButton* taskButton_ = nullptr;
+    ToolButton* handButton_ = nullptr;
+    /// The task `bar_` was last filled for, or -1.
+    int taskShown_ = -1;
     /// CLAUDE.md's four restriction levels, one menu per scope.
     ///
     /// The bar is kept rather than found again, because §12.2's `/HideMenubar` hides only the

@@ -299,7 +299,7 @@ internal sealed class WindowDialogs
                     TextWrapping = TextWrapping.Wrap,
                     MinHeight = 120,
                 };
-                card.Title = "Free text annotation";
+                card.Title = "Text Box";
                 card.Content = Stack(Text("What the annotation says:"), freeTextBox);
                 card.PrimaryButtonText = "OK";
                 card.CloseButtonText = "Cancel";

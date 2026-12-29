@@ -542,6 +542,8 @@ pub unsafe extern "C" fn quorra_window_press(
     let held = viewer_host::Modifiers {
         shift,
         ctrl: command,
+        // The call has no argument for it, so a caller keeps a press with Alt to itself.
+        alt: false,
     };
     let (kind, distance) = window.press(key.key(), held);
     *act = kind.code();

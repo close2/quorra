@@ -433,7 +433,18 @@ extern "C" {
 #define QUORRA_KEY_E          34u
 #define QUORRA_KEY_DELETE     35u
 #define QUORRA_KEY_D          36u
-#define QUORRA_KEY_COUNT 37u
+#define QUORRA_KEY_G           37u
+#define QUORRA_KEY_U           38u
+#define QUORRA_KEY_ONE         39u
+#define QUORRA_KEY_TWO         40u
+#define QUORRA_KEY_NINE        41u
+#define QUORRA_KEY_COMMA       42u
+#define QUORRA_KEY_F3          43u
+#define QUORRA_KEY_F4          44u
+#define QUORRA_KEY_F5          45u
+#define QUORRA_KEY_F7          46u
+#define QUORRA_KEY_F9          47u
+#define QUORRA_KEY_COUNT 48u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -478,7 +489,11 @@ extern "C" {
 #define QUORRA_ACT_ATTACH_TO_DOCUMENT 31u
 #define QUORRA_ACT_ATTACH_TO_PAGE     32u
 #define QUORRA_ACT_DETACH             33u
-#define QUORRA_ACT_COUNT 34u
+#define QUORRA_ACT_FIND_NEXT          34u
+#define QUORRA_ACT_FIND_PREVIOUS      35u
+#define QUORRA_ACT_SHOW_PANEL         36u /* `by` is the QUORRA_TAB_* */
+#define QUORRA_ACT_LAYOUT             37u        /* `by` is Table 29's arrangement, counted in its order */
+#define QUORRA_ACT_COUNT 38u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per
@@ -1589,8 +1604,8 @@ int32_t quorra_data_format_of_name(const char *name, uint32_t *format);
  *
  * Asked as every window asks: Space and Enter press a push-button §12.5.1's focus is on, then the
  * shared table decides. A command it means is sent here, and `events` is what that produced; what
- * only the window can do is `act`, QUORRA_ACT_*, with SCROLL_BY's distance in `by` (0 otherwise;
- * `by` may be NULL). A Control the table does not bind means nothing (ADR 1192). A key or a
+ * only the window can do is `act`, QUORRA_ACT_*, with SCROLL_BY's distance or SHOW_PANEL's tab in `by`
+ * (0 otherwise; `by` may be NULL). A Control the table does not bind means nothing (ADR 1192). A key or a
  * `present` this build does not define is QUORRA_WRONG_KIND and nothing is sent.
  */
 int32_t quorra_key_press(quorra_viewer *viewer, uint32_t key, bool shift, bool command,
@@ -3025,7 +3040,9 @@ int32_t quorra_tab_label(uint32_t tab, char *out, size_t cap, size_t *needed);
  *
  * Each step's int32_t is a QUORRA_* status for the pointers; what the step did is written through
  * exit_status, the number quorra-print would exit with (QUORRA_PRINT_*), and the job's report
- * says why. A stopped job answers every later step with the same exit status. On every system
+ * says why. A stopped job answers every later step with the same exit status. A delivered job
+ * answers QUORRA_PRINT_USAGE to any but quorra_print_job_run, which answers its status, and keeps
+ * its stage and its report: it is not to be printed again (ADR 10733). On every system
  * but Windows, a job prepares and hands over its package (quorra_print_job_set_package_only); its
  * printer, its dialog and its spool answer QUORRA_PRINT_UNSENT and say why.
  * ------------------------------------------------------------------------------------------- */
@@ -3072,8 +3089,12 @@ int32_t quorra_print_job_open(const uint8_t *bytes, size_t len, const char *name
  * the queue has taken the job, stops the job at QUORRA_PRINT_UNOPENED, the report saying why. One
  * that ends after that leaves the job delivered: the status is QUORRA_PRINT_WARNED, or the queue's
  * own under a wait, and the report says that the rest is not known and that printing again prints
- * twice; quorra_print_losses then has only what was known before (ADR 10613).
- * quorra_print_job_confinement is the line saying what confines the reading and what does not. */
+ * twice; quorra_print_losses then has only what was known before (ADR 10613). One that says nothing
+ * for a minute after the queue has answered is ended and counts as one that ended (ADR 10730). In
+ * the report of a job sent from a worker, what the print system answered is below a line that says
+ * so, and what is above it is the worker's (ADR 10731).
+ * quorra_print_job_confinement is the line saying what confines the reading and what does not; a
+ * job keeps it when its worker is gone, and where none started it says that (ADR 10732). */
 int32_t quorra_print_job_open_in(const uint8_t *bytes, size_t len, const char *name,
                                  const char *password, const char *worker,
                                  quorra_print_job **job);

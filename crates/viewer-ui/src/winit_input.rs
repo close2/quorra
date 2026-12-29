@@ -8,7 +8,7 @@
 
 use winit::keyboard::{Key, NamedKey};
 
-/// winit's modifier state as the two modifiers [`viewer_host::keys`] reads.
+/// winit's modifier state as the three modifiers [`viewer_host::keys`] reads.
 ///
 /// **A function rather than two lines in the event arm**, so that the one thing a `winit` window decides
 /// about a modifier can be tested without a window: a `ModifiersState` is a set of bits and
@@ -16,15 +16,15 @@ use winit::keyboard::{Key, NamedKey};
 ///
 /// **The table's `ctrl` is the platform's command modifier, named by its role** (ADRs 2048, 2072):
 /// Control on Linux and Windows, ⌘ on macOS, where Control + wheel is the system's own screen
-/// zoom and ⌘ is the key every program's save, copy and zoom are on. The other of the two, Alt,
-/// and the rest are deliberately not folded into either: they belong to a window manager, and a
-/// host that passed one of them as the command modifier would bind a key it was not given (ADRs
-/// 1192, 2856).
+/// zoom and ⌘ is the key every program's save, copy and zoom are on. The other of the two and the
+/// rest are deliberately folded into nothing: they belong to a window manager, and a host that
+/// passed one of them as the command modifier would bind a key it was not given (ADRs 1192, 2856).
 #[must_use]
 pub fn held(state: winit::keyboard::ModifiersState) -> viewer_host::Modifiers {
     viewer_host::Modifiers {
         shift: state.shift_key(),
         ctrl: state.contains(COMMAND),
+        alt: state.alt_key(),
     }
 }
 
@@ -47,6 +47,11 @@ pub fn stated(key: &Key<&str>) -> Option<viewer_host::Key> {
     Some(match *key {
         Key::Named(NamedKey::Escape) => Stated::Escape,
         Key::Named(NamedKey::Delete) => Stated::Delete,
+        Key::Named(NamedKey::F3) => Stated::F3,
+        Key::Named(NamedKey::F4) => Stated::F4,
+        Key::Named(NamedKey::F5) => Stated::F5,
+        Key::Named(NamedKey::F7) => Stated::F7,
+        Key::Named(NamedKey::F9) => Stated::F9,
         Key::Named(NamedKey::Tab) => Stated::Tab,
         Key::Named(NamedKey::Space) => Stated::Space,
         Key::Named(NamedKey::Enter) => Stated::Enter,
@@ -84,6 +89,12 @@ fn character(text: &str) -> Option<viewer_host::Key> {
         'd' => Stated::D,
         'e' => Stated::E,
         'f' => Stated::F,
+        'g' => Stated::G,
+        'u' => Stated::U,
+        '1' => Stated::One,
+        '2' => Stated::Two,
+        '9' => Stated::Nine,
+        ',' => Stated::Comma,
         'h' => Stated::H,
         'k' => Stated::K,
         'l' => Stated::L,
@@ -105,6 +116,10 @@ fn character(text: &str) -> Option<viewer_host::Key> {
         _ => return None,
     })
 }
+
+/// The system whose own chords a window that draws its own controls answers and names: no
+/// toolkit's, so the ones most programs share.
+pub const SYSTEM: viewer_host::System = viewer_host::System::Plain;
 
 /// What one `winit` wheel event travelled, as the shared row counts it: turned away from the
 /// person positive, a wheel in notches and a touchpad in logical pixels (ADR 2274).
@@ -157,6 +172,17 @@ mod tests {
                 Stated::D => Key::Character("d"),
                 Stated::E => Key::Character("e"),
                 Stated::F => Key::Character("f"),
+                Stated::G => Key::Character("g"),
+                Stated::U => Key::Character("u"),
+                Stated::One => Key::Character("1"),
+                Stated::Two => Key::Character("2"),
+                Stated::Nine => Key::Character("9"),
+                Stated::Comma => Key::Character(","),
+                Stated::F3 => Key::Named(NamedKey::F3),
+                Stated::F4 => Key::Named(NamedKey::F4),
+                Stated::F5 => Key::Named(NamedKey::F5),
+                Stated::F7 => Key::Named(NamedKey::F7),
+                Stated::F9 => Key::Named(NamedKey::F9),
                 Stated::H => Key::Character("h"),
                 Stated::K => Key::Character("k"),
                 Stated::L => Key::Character("l"),
@@ -199,12 +225,10 @@ mod tests {
 
     /// A `winit` window's whole contribution to what a modifier means, checked without a window.
     ///
-    /// Three things, and each was wrong here before ADR 1192: Shift crosses, the platform's
-    /// command modifier crosses (ADR 2856), and a modifier this program does not bind is folded
-    /// into neither — which is what makes `viewer_host::ctrl_meaning` answer nothing for a key a
-    /// window manager is about to take.
+    /// Shift, Alt and the platform's command modifier cross, each as itself (ADR 2856), and a
+    /// modifier this program does not bind is folded into none of them (ADR 1192).
     #[test]
-    fn both_modifiers_the_table_reads_cross_and_no_others_do() {
+    fn the_modifiers_the_table_reads_cross_and_no_others_do() {
         use winit::keyboard::ModifiersState as Held;
         // Whichever of Control and ⌘ is not this platform's command modifier.
         let other = if cfg!(target_os = "macos") {
@@ -217,13 +241,11 @@ mod tests {
         assert_eq!(held(super::COMMAND), viewer_host::Modifiers::CTRL);
         assert_eq!(
             held(Held::SHIFT | super::COMMAND),
-            viewer_host::Modifiers {
-                shift: true,
-                ctrl: true
-            }
+            viewer_host::Modifiers::CTRL_SHIFT
         );
+        assert_eq!(held(Held::ALT), viewer_host::Modifiers::ALT);
         assert_eq!(
-            held(Held::ALT | other),
+            held(other),
             viewer_host::Modifiers::NONE,
             "a modifier this program does not bind is not passed off as one it does"
         );

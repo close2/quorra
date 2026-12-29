@@ -14,13 +14,7 @@ use super::{OwedKind, Window};
 /// Control + Shift + P's record: the dialogue's entries as the window states them now.
 fn asked(window: &mut Window) -> Vec<String> {
     let _ = window.take_owed();
-    window.press(
-        Key::P,
-        Modifiers {
-            shift: true,
-            ctrl: true,
-        },
-    );
+    window.press(Key::P, Modifiers::CTRL_SHIFT);
     let owed = window.take_owed();
     let records: Vec<String> = (0..owed.len())
         .filter(|&index| owed.kind(index) == Some(OwedKind::Preferences))

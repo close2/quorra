@@ -10,12 +10,13 @@ namespace Quorra.App;
 /// <summary>The keys the shared table binds, as Windows names them.</summary>
 internal static class Keys
 {
-    // The three punctuation keys VirtualKey has no member for, by their Win32 numbers: VK_OEM_PLUS
-    // (`=` and, shifted, `+`), VK_OEM_MINUS and VK_OEM_2 (`/` and, shifted, `?`). Their places are
+    // The four punctuation keys VirtualKey has no member for, by their Win32 numbers: VK_OEM_PLUS
+    // (`=` and, shifted, `+`), VK_OEM_MINUS, VK_OEM_COMMA and VK_OEM_2 (`/` and, shifted, `?`). Their places are
     // the US layout's, a documented choice of this step (ADR 2136); a layout that puts `+` or `/`
     // elsewhere reaches the same keys through the number pad's Add and Divide.
     private const VirtualKey OemPlus = (VirtualKey)0xBB;
     private const VirtualKey OemMinus = (VirtualKey)0xBD;
+    private const VirtualKey OemComma = (VirtualKey)0xBC;
     private const VirtualKey OemQuestion = (VirtualKey)0xBF;
 
     /// <summary>The QUORRA_KEY_* <paramref name="key"/> is, or null for one the table does not bind.</summary>
@@ -29,8 +30,10 @@ internal static class Keys
         VirtualKey.A => Native.QUORRA_KEY_A,
         VirtualKey.B => Native.QUORRA_KEY_B,
         VirtualKey.C => Native.QUORRA_KEY_C,
+        VirtualKey.D => Native.QUORRA_KEY_D,
         VirtualKey.E => Native.QUORRA_KEY_E,
         VirtualKey.F => Native.QUORRA_KEY_F,
+        VirtualKey.G => Native.QUORRA_KEY_G,
         VirtualKey.H => Native.QUORRA_KEY_H,
         VirtualKey.K => Native.QUORRA_KEY_K,
         VirtualKey.L => Native.QUORRA_KEY_L,
@@ -40,10 +43,20 @@ internal static class Keys
         VirtualKey.R => Native.QUORRA_KEY_R,
         VirtualKey.S => Native.QUORRA_KEY_S,
         VirtualKey.T => Native.QUORRA_KEY_T,
+        VirtualKey.U => Native.QUORRA_KEY_U,
         VirtualKey.W => Native.QUORRA_KEY_W,
         VirtualKey.Y => Native.QUORRA_KEY_Y,
         VirtualKey.Z => Native.QUORRA_KEY_Z,
         VirtualKey.Number0 or VirtualKey.NumberPad0 => Native.QUORRA_KEY_ZERO,
+        VirtualKey.Number1 or VirtualKey.NumberPad1 => Native.QUORRA_KEY_ONE,
+        VirtualKey.Number2 or VirtualKey.NumberPad2 => Native.QUORRA_KEY_TWO,
+        VirtualKey.Number9 or VirtualKey.NumberPad9 => Native.QUORRA_KEY_NINE,
+        OemComma => Native.QUORRA_KEY_COMMA,
+        VirtualKey.F3 => Native.QUORRA_KEY_F3,
+        VirtualKey.F4 => Native.QUORRA_KEY_F4,
+        VirtualKey.F5 => Native.QUORRA_KEY_F5,
+        VirtualKey.F7 => Native.QUORRA_KEY_F7,
+        VirtualKey.F9 => Native.QUORRA_KEY_F9,
         VirtualKey.Add => Native.QUORRA_KEY_PLUS,
         OemPlus => shift ? Native.QUORRA_KEY_PLUS : Native.QUORRA_KEY_EQUALS,
         VirtualKey.Subtract or OemMinus => Native.QUORRA_KEY_MINUS,

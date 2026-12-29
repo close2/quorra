@@ -32,7 +32,8 @@ impl Host {
         QtChrome {
             full_screen: self.state.presenting.full_screen(),
             menu_bar: chrome.menu_bar,
-            tool_bar: chrome.tool_bar,
+            // The document's wish and the reader's own (ADR 10757).
+            tool_bar: chrome.tool_bar && !self.state.tools.hidden,
             window_ui: chrome.window_ui,
             // **Two conditions rather than one since ADR 0526**: Table 29's permission, and the
             // reader's own wish, which `o` moves. Composed here so that leaving full screen puts

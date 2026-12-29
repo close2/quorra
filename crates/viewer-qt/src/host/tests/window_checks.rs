@@ -178,7 +178,7 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
     });
     std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
-    let commands = viewer_host::menu::Heading::ALL.len();
+    let commands = viewer_host::menu::Heading::shown().count();
     assert!(
         shown.len() > commands,
         "the levels' menus follow the commands: {shown:#?}"
@@ -194,15 +194,22 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
     );
 }
 
-/// 2392-Q02 across the whole window: every label `window.cpp` makes is `plainLabel`'s but the
+/// The C++ the window is written in.
+const CPP: &str = concat!(
+    include_str!("../../../cpp/parts.h"),
+    include_str!("../../../cpp/window.cpp"),
+    include_str!("../../../cpp/tools.cpp")
+);
+
+/// 2392-Q02 across the whole window: every label the C++ makes is `plainLabel`'s but the
 /// one rich reply thread, and every tooltip it sets is `plainTip`'s (ADR 4044). The offscreen
 /// check above reads the status line; this holds the sinks no test can open a dialogue on.
 #[test]
 fn every_label_and_tooltip_in_the_window_is_plain_text() {
-    let window = include_str!("../../../cpp/window.cpp");
+    let window = CPP;
     let helper = window
         .find("QLabel* plainLabel(")
-        .expect("window.cpp defines plainLabel");
+        .expect("parts.h defines plainLabel");
     let helper_end = helper
         + window[helper..]
             .find("\n}\n")
@@ -230,9 +237,9 @@ fn every_label_and_tooltip_in_the_window_is_plain_text() {
 /// password entry has (ADR 4128); the offscreen check above holds what the cap does.
 #[test]
 fn no_entry_counts_max_len_in_utf16_units() {
-    let window = include_str!("../../../cpp/window.cpp");
+    let window = CPP;
     assert!(
         !window.contains("->setMaxLength(") && !window.contains(".setMaxLength("),
-        "window.cpp caps an entry with QLineEdit::setMaxLength, which counts UTF-16 units"
+        "the window caps an entry with QLineEdit::setMaxLength, which counts UTF-16 units"
     );
 }

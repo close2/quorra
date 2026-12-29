@@ -230,7 +230,18 @@ internal static partial class Native
     internal const uint QUORRA_KEY_E = 34;
     internal const uint QUORRA_KEY_DELETE = 35;
     internal const uint QUORRA_KEY_D = 36;
-    internal const uint QUORRA_KEY_COUNT = 37;
+    internal const uint QUORRA_KEY_G = 37;
+    internal const uint QUORRA_KEY_U = 38;
+    internal const uint QUORRA_KEY_ONE = 39;
+    internal const uint QUORRA_KEY_TWO = 40;
+    internal const uint QUORRA_KEY_NINE = 41;
+    internal const uint QUORRA_KEY_COMMA = 42;
+    internal const uint QUORRA_KEY_F3 = 43;
+    internal const uint QUORRA_KEY_F4 = 44;
+    internal const uint QUORRA_KEY_F5 = 45;
+    internal const uint QUORRA_KEY_F7 = 46;
+    internal const uint QUORRA_KEY_F9 = 47;
+    internal const uint QUORRA_KEY_COUNT = 48;
 
     internal const uint QUORRA_ACT_NOTHING = 0;
     internal const uint QUORRA_ACT_SAY = 1;
@@ -266,7 +277,11 @@ internal static partial class Native
     internal const uint QUORRA_ACT_ATTACH_TO_DOCUMENT = 31;
     internal const uint QUORRA_ACT_ATTACH_TO_PAGE = 32;
     internal const uint QUORRA_ACT_DETACH = 33;
-    internal const uint QUORRA_ACT_COUNT = 34;
+    internal const uint QUORRA_ACT_FIND_NEXT = 34;
+    internal const uint QUORRA_ACT_FIND_PREVIOUS = 35;
+    internal const uint QUORRA_ACT_SHOW_PANEL = 36;
+    internal const uint QUORRA_ACT_LAYOUT = 37;
+    internal const uint QUORRA_ACT_COUNT = 38;
 
     internal const uint QUORRA_CONTROL_ENTRY = 0;
     internal const uint QUORRA_CONTROL_CHECK = 1;

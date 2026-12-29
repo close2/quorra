@@ -535,7 +535,15 @@ impl Window {
             viewer_host::Mode::Reading
         };
         let waiting = self.waiting();
-        match viewer_host::decide(&self.state.viewer, key, held, mode, waiting, page) {
+        match viewer_host::decide(
+            crate::keyboard::SYSTEM,
+            &self.state.viewer,
+            key,
+            held,
+            mode,
+            waiting,
+            page,
+        ) {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
                 (ActKind::Nothing, 0.0)
@@ -1188,15 +1196,14 @@ impl Window {
                 self.say(&viewer_host::guidelines_note(self.state.guidelines));
             }
             WindowAct::NextLayout => {
-                self.state.showing.layout =
-                    viewer_host::arrangement::next_layout(self.state.showing.layout);
-                self.dispatch(Command::Layout(self.state.showing.layout));
-                self.say(&format!(
-                    "page layout: {:?} (§7.7.2)",
-                    self.state.showing.layout
-                ));
-                self.restate();
+                self.lay_out(viewer_host::next_layout(self.state.showing.layout));
             }
+            WindowAct::Layout(layout) => self.lay_out(layout),
+            // With nothing typed there is nothing to look for again, so the caller's bar asks what.
+            WindowAct::FindAgain { .. } if self.state.needle.is_empty() => {
+                return ActKind::of(WindowAct::Find);
+            }
+            WindowAct::FindAgain { backward } => NativeWindow::find(self, backward),
             // §7.6.4.2's bit 3, decided as the three windows decide it, and the grant comes back
             // as a `PRINT` record (ADRs 1180, 2121, 2157).
             WindowAct::Print => match viewer_host::print_key(viewer_host::Printer::Preview {
@@ -1240,6 +1247,7 @@ impl Window {
             }
             WindowAct::Find
             | WindowAct::Panel
+            | WindowAct::ShowPanel(_)
             | WindowAct::Restrictions
             | WindowAct::Notices
             | WindowAct::NextDocument
@@ -1250,6 +1258,14 @@ impl Window {
             | WindowAct::Files(_) => return ActKind::of(act),
         }
         (ActKind::Nothing, 0.0)
+    }
+
+    /// Table 29's arrangement of the pages changed to `layout`, and said.
+    fn lay_out(&mut self, layout: pdf_model::viewer_preferences::PageLayout) {
+        self.state.showing.layout = layout;
+        self.dispatch(Command::Layout(layout));
+        self.say(&viewer_host::layout_note(layout));
+        self.restate();
     }
 
     /// One command through the viewer, with what it produced put back on the queue.

@@ -69,7 +69,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Print… |  | Ctrl+P | there | Ctrl+P | ADR 11061, 11067 |
 | Print Several… |  |  | missing beneath |  | ADR 11068 |
 | · | | | | | |
-| Details… |  | Alt+Return | there elsewhere: panel *About*, to be read only | O, panel *About* | ADR 11062, 10837, 10990 |
+| Details… |  | Alt+Return | there: it opens the panel's *About*, which is the same thing under the name a panel has room for; to be read only | O, panel *About* | ADR 11062, 10837, 10990 |
 | Show in File Manager |  |  | missing beneath |  |  |
 | Next Document |  | Ctrl+Tab | there | Ctrl+Tab |  |
 | Close Tab |  | Ctrl+W | there | Ctrl+W, *Close document* |  |
@@ -117,7 +117,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Fit Width |  | Ctrl+2 | missing in every window; beneath it is there |  |  |
 | Fit Fields |  |  | there | W, *Fit the form's fields* |  |
 | · | | | | | |
-| Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages Continuous; Cover Page Alone; Right to Left |  | there elsewhere: the key walks through them; none can be chosen by name | L, *Next page layout*, one after the other |  |
+| Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left |  | there but for *Right to Left* | L walks through them |  |
 | Rotate View ▸ | Left; Right; as in the File | Ctrl+Left, Ctrl+Right | missing beneath |  | ADR 10753 |
 | Page Colours ▸ | as Written; Dark; Sepia; as the System |  | missing beneath |  | ADR 10979 |
 | As Text |  |  | missing beneath |  | ADR 10980 |
@@ -231,7 +231,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Split… |  |  | missing in every window; beneath it is there |  | ADR 11057 |
 | Make Smaller… |  |  | missing in every window; beneath it is there |  | ADR 11056 |
 | Recognise Text… |  |  | missing beneath |  | ADR 10952 |
-| Make an Archive Copy… |  | Shift+A | there elsewhere: *Archive…* and *Choose the archive conversion…* | Shift+A; Ctrl+Shift+A | ADR 11053 |
+| Make an Archive Copy… |  | Shift+A | there; *Choose the Archive Kind…* beside it, until the choice stands in its dialogue | Shift+A; Ctrl+Shift+A | ADR 11053 |
 | Stop the Conversion |  | Shift+Esc | there | Shift+Esc |  |
 | Check… |  |  | missing; beneath only partly |  | ADR 10970, 10971, 11055 |
 | · | | | | | |
@@ -250,16 +250,16 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | in the row, in this order | what it is | ours today |
 |---|---|---|
-| Side Panel | switch | there elsewhere: menu and key |
-| Back, Forward | buttons | there elsewhere: menu and key |
-| page number | field: type a number or the page's own name (*iv*, *A-3*), Enter; "of 212" beside it | missing; going to a page is there beneath |
+| Side Panel | switch | there |
+| Back, Forward | buttons | menu and key; the header bar has no room for them |
+| page number | field: type a number or the page's own name (*iv*, *A-3*), Enter; "of 212" beside it | there |
 | Previous Page, Next Page | buttons | there |
 | Zoom Out, Zoom In | buttons | there |
-| zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | missing; every zoom is there beneath |
-| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | missing in the row |
-| Find… | button or field | there elsewhere: menu and key |
-| the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | missing beneath |
-| Save, Print… | buttons | there elsewhere: menu and key |
+| zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | there |
+| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | in the bar of *Comment*, but for *Note*, which no window can make yet |
+| Find… | button | there |
+| the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | Read, Comment and Document are there; the others come with their first tool |
+| Save, Print… | buttons | at the head of ⋮ |
 
 ## The bar of a task
 
@@ -273,7 +273,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
 | Document | Combine…, Split…, Make Smaller…, Recognise Text…, Make an Archive Copy…, Check… | ADR 10967, 11053 to 11057 |
 
-All bars are missing today; the tools that exist are reached as the tables above say. ADR 10752: a bar offers tools and locks nothing. Text can be marked, links followed and fields filled whatever bar is up. Esc puts the tool down, a second Esc the bar away.
+The bars of *Comment* and *Document* are there with the commands that exist (ADR 11164). ADR 10752: a bar offers tools and locks nothing. Text can be marked, links followed and fields filled whatever bar is up. Esc puts the tool down, a second Esc the bar away.
 
 ## Context menus
 

@@ -50,7 +50,7 @@ fn printing(label: &str, bytes: &[u8], level: viewer_host::printing::PrintLosses
     let mut host = opened(&path);
     std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
     chosen_from_the_menu(&mut host, level);
-    host.key(0x50, true, false);
+    host.key(0x50, true, false, false);
     assert!(
         host.take_update().print_dialogue,
         "the grant asks for a dialogue"

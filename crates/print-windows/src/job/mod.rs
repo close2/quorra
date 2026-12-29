@@ -322,6 +322,9 @@ pub struct PrintJob {
     /// Where the job is held in a confined worker and driven a step at a time (ADR 5254): the
     /// worker, and what it sent back that this process's job would otherwise hold itself.
     carried: Option<carried::Carried>,
+    /// What confines the document's reading where it is not this process that reads it, kept when
+    /// the worker is gone.
+    confinement: Option<String>,
 }
 
 impl std::fmt::Debug for PrintJob {
@@ -369,6 +372,7 @@ impl PrintJob {
             spooled: None,
             system: std::sync::Mutex::new(system),
             carried: None,
+            confinement: None,
         };
         match steps::open(bytes, password) {
             Ok(opened) => job.document = Some(opened),
@@ -409,6 +413,7 @@ impl PrintJob {
             spooled: None,
             system: std::sync::Mutex::new(Box::new(ThisProcess)),
             carried: None,
+            confinement: None,
         };
         let worker = match worker {
             Some(worker) => Ok(worker.to_path_buf()),
@@ -424,6 +429,7 @@ impl PrintJob {
         });
         match started {
             Ok(worker) => {
+                job.confinement = Some(worker.confinement().to_owned());
                 job.carried = Some(carried::Carried {
                     worker,
                     package: None,
@@ -433,6 +439,7 @@ impl PrintJob {
                 drop(job.stepped(carried::Step::State));
             }
             Err(why) => {
+                job.confinement = Some(crate::confined::NOT_STARTED.to_owned());
                 job.stopped(Stop {
                     status: Status::Unopened,
                     why: format!("the document was not read: {why}"),
@@ -442,13 +449,13 @@ impl PrintJob {
         job
     }
 
-    /// The report's confinement line where the job is held in a confined worker
-    /// ([`crate::confined::Installed::sentence`]), and `None` where it is read in this process.
+    /// The report's confinement line of a job [`Self::open_confined`] made, and `None` where the
+    /// document is read in this process. It is what the worker that read the document was held by
+    /// ([`crate::confined::Installed::sentence`]), whether or not that worker still lives, or
+    /// [`crate::confined::NOT_STARTED`].
     #[must_use]
     pub fn confinement(&self) -> Option<&str> {
-        self.carried
-            .as_ref()
-            .map(|carried| carried.worker.confinement())
+        self.confinement.as_deref()
     }
 
     /// `step` taken by the job's worker, where it has one; `None` where the job is this process's.
@@ -523,6 +530,7 @@ impl PrintJob {
         why: &str,
     ) -> Result<carried::Outcome, Stop> {
         self.record.printer = Some(sent.printer.clone());
+        self.record.package_bytes = Some(sent.bytes);
         self.record.lines.extend(sent.lines(why));
         self.record.incomplete = Some(why.to_owned());
         let spooled = match &sent.answered {
@@ -1020,7 +1028,7 @@ impl PrintJob {
     }
 
     /// `Ok` in `stage`; the stop already made where the job has stopped; else a step out of order,
-    /// which stops the job with status 2 and `why`.
+    /// refused with status 2 and `why`.
     fn in_stage(&mut self, stage: Stage, why: &str) -> Result<(), Stop> {
         if self.stage == stage {
             return Ok(());
@@ -1031,12 +1039,18 @@ impl PrintJob {
         Err(self.out_of_order(why))
     }
 
-    /// A step taken out of order: status 2, said.
+    /// A step taken out of order: status 2, said, and the job stopped by it — but for one that is
+    /// delivered. That one is on its way to paper, so the step is refused and the job keeps its
+    /// stage, its status and its report, by which nobody prints it again (ADR 10733).
     fn out_of_order(&mut self, why: &str) -> Stop {
-        self.stopped(Stop {
+        let stop = Stop {
             status: Status::Usage,
             why: format!("a step out of order: {why}"),
-        })
+        };
+        if self.stage == Stage::Delivered {
+            return stop;
+        }
+        self.stopped(stop)
     }
 
     /// Records `stop` as the report's last line and the job's status, and answers it.

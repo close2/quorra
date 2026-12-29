@@ -18,7 +18,7 @@ use viewer_core::{
     Answer, Command, DocumentId, Edit, FocusMove, PageTarget, PointerAction, Query,
     RestrictionLevel, RestrictionPolicy, RestrictionScope, Viewer,
 };
-use viewer_host::{Decided, Key, Keyboard, Mode, Modifiers, Waiting, decide};
+use viewer_host::{Decided, Key, Keyboard, Mode, Modifiers, System, Waiting, decide};
 
 /// The check box.
 const BOX: ObjectId = ObjectId::new(5, 0);
@@ -130,6 +130,7 @@ fn focused_in(bytes: Vec<u8>, wanted: ObjectId) -> Viewer {
 /// What `key` comes to while the page has the keyboard.
 fn decided(viewer: &Viewer, key: Key) -> Decided {
     decide(
+        System::Plain,
         viewer,
         key,
         Modifiers::NONE,
