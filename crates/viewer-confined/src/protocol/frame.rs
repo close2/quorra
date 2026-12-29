@@ -7,8 +7,8 @@ use pdf_sandbox::lockdown::Confinement;
 use super::{
     FRAME_ANSWER, FRAME_ANTICIPATE, FRAME_CANCEL_READ_AHEAD, FRAME_COMMAND, FRAME_COMMAND_BESIDE,
     FRAME_EVENTS, FRAME_EVENTS_READING, FRAME_HEADER_LEN, FRAME_QUERY, FRAME_READ_AHEAD,
-    FRAME_READ_ON, FRAME_REFUSAL, FRAME_ROUTE, FRAME_SCRIPT, FRAME_SCRIPT_ANSWER, HANDSHAKE_LEN,
-    IDENTITY,
+    FRAME_READ_ON, FRAME_REFUSAL, FRAME_ROUTE, FRAME_SCRIPT, FRAME_SCRIPT_ANSWER, FRAME_STEPS,
+    HANDSHAKE_LEN, IDENTITY,
 };
 
 /// A payload's kind and length, to be written in front of it.
@@ -70,6 +70,7 @@ pub(crate) fn parse_frame_header(header: [u8; FRAME_HEADER_LEN]) -> Option<(u8, 
             | FRAME_COMMAND_BESIDE
             | FRAME_READ_ON
             | FRAME_EVENTS_READING
+            | FRAME_STEPS
     ) {
         return None;
     }

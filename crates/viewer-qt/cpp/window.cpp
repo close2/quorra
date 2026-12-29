@@ -750,6 +750,33 @@ QString PanelModel::keyOfFlatRow(int flat) const
     return text(rows_[static_cast<std::size_t>(flat)].key);
 }
 
+bool PanelModel::isBeneath(int flat) const
+{
+    return flat >= 0 && static_cast<std::size_t>(flat) < rows_.size()
+        && rows_[static_cast<std::size_t>(flat)].beneath;
+}
+
+int PanelModel::flatRowOfKey(const QString& key) const
+{
+    for (std::size_t flat = 0; flat < rows_.size() && !key.isEmpty(); ++flat) {
+        if (rows_[flat].beneath && text(rows_[flat].key) == key) {
+            return static_cast<int>(flat);
+        }
+    }
+    return -1;
+}
+
+QString PanelModel::lineOf(const QModelIndex& index) const
+{
+    for (QModelIndex at = index.siblingAtColumn(0); at.isValid(); at = parent(at)) {
+        const int flat = flatRow(at);
+        if (isBeneath(flat) && !keyOfFlatRow(flat).isEmpty()) {
+            return keyOfFlatRow(flat);
+        }
+    }
+    return {};
+}
+
 QModelIndex PanelModel::index(int row, int column, const QModelIndex& parent) const
 {
     const Node* node = nodeAt(parent);
@@ -808,7 +835,9 @@ QVariant PanelModel::data(const QModelIndex& index, int role) const
     const QtRow& row = rows_[static_cast<std::size_t>(flat)];
     if (role == Qt::DisplayRole) {
         if (index.column() == 0) {
-            return text(row.label);
+            // A line of What I Changed has the width of the panel, with its place beneath it.
+            return row.beneath && !row.detail.empty() ? text(row.label) + QLatin1Char('\n') + text(row.detail)
+                                                      : text(row.label);
         }
         if (headings_.empty()) {
             return text(row.detail);
@@ -852,8 +881,9 @@ QVariant PanelModel::data(const QModelIndex& index, int role) const
     // Table 152's flags, "display the item in italic" and "display the item in bold", set the
     // same `Qt::FontRole` §12.3.5.1's mark does; an outline row never carries that mark, so the
     // two never meet on one row, and bold is bold whichever asked.
-    if (role == Qt::FontRole && (row.emphasis || row.bold || row.italic)) {
+    if (role == Qt::FontRole && (row.emphasis || row.bold || row.italic || row.stands == 2)) {
         QFont font;
+        font.setStrikeOut(row.stands == 2);
         font.setBold(row.emphasis || row.bold);
         font.setItalic(row.italic);
         return font;
@@ -870,10 +900,17 @@ QVariant PanelModel::data(const QModelIndex& index, int role) const
     }
     // A sentence about the document is dimmed and still read, so it is in the palette's ink for a hint
     // and not in that of a thing that is switched off, which is hardly to be seen on some themes.
-    if (role == Qt::ForegroundRole && row.note) {
+    if (role == Qt::ForegroundRole && (row.note || row.stands != 0)) {
         const auto* view = qobject_cast<const QWidget*>(QObject::parent());
         return QBrush((view != nullptr ? view->palette() : QGuiApplication::palette())
                           .color(QPalette::PlaceholderText));
+    }
+    if (role == Qt::AccessibleTextRole && row.beneath && !row.detail.empty()) {
+        return QStringLiteral("%1, %2").arg(text(row.label), text(row.detail));
+    }
+    // The whole of what a narrow panel cuts short.
+    if (role == Qt::ToolTipRole && row.beneath) {
+        return plainTip(data(index.siblingAtColumn(0), Qt::DisplayRole).toString());
     }
     if (role == Qt::ToolTipRole && !row.detail.empty()) {
         return plainTip(text(row.detail));
@@ -2089,6 +2126,8 @@ MainWindow::MainWindow(rust::Box<Host> host)
         }
     }
 
+    connect(tabs_, &QTabWidget::currentChanged, this, [this] { tellTheTab(); });
+
     for (QWidget* list : panelLists()) {
         list->installEventFilter(this);
     }
@@ -2213,6 +2252,21 @@ MainWindow::MainWindow(rust::Box<Host> host)
             page_->probeRecord("dispatch-end", {{"sequence", static_cast<qint64>(sequence)}, {"operation", "zoom"}});
             page_->probeRecord("wheel-outcome", {{"sequence", static_cast<qint64>(sequence)}, {"outcome", "accepted"}});
         }
+        applyUpdates();
+    });
+}
+
+void MainWindow::tellTheTab()
+{
+    // From the loop: the tab may have been turned to by an update of this window's, and what is told
+    // may bring another.
+    QTimer::singleShot(0, this, [this] {
+        if (busy_) {
+            QTimer::singleShot(50, this, [this] { tellTheTab(); });
+            return;
+        }
+        Busy guard(busy_);
+        host_->panel_turned_to(static_cast<std::size_t>(std::max(tabs_->currentIndex(), 0)));
         applyUpdates();
     });
 }
@@ -3313,6 +3367,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         && enterInAList(watched, static_cast<QKeyEvent*>(event))) {
         return true;
     }
+    if (event->type() == QEvent::Resize) {
+        // Once the resize has reached the rows' own area.
+        auto* view = qobject_cast<QTreeView*>(watched);
+        if (view != nullptr && !view->uniformRowHeights()) {
+            QTimer::singleShot(0, view, [view] { fitTheLines(view); });
+        }
+    }
     if (event->type() == QEvent::Expose && watched == windowHandle()) {
         QTimer::singleShot(0, this, [this] { exposureChanged(); });
         return QMainWindow::eventFilter(watched, event);
@@ -3413,6 +3474,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
             QTimer::singleShot(0, this, [this] { arrowKey_ = false; });
         }
     }
+    if (event->type() == QEvent::KeyPress && altChordInAField(watched, static_cast<QKeyEvent*>(event))) {
+        keyPressEvent(static_cast<QKeyEvent*>(event));
+        return true;
+    }
     if (watched == page_ && event->type() == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);
         const bool tab = key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab;
@@ -3422,6 +3487,26 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         }
     }
     return QMainWindow::eventFilter(watched, event);
+}
+
+// A letter pressed with Alt is a chord of the window's wherever the keyboard is. Qt's text editors put
+// the letter into the text, where they leave the chords of Ctrl to the window. AltGr is another
+// modifier, and what it types is typed.
+bool MainWindow::altChordInAField(const QObject* watched, const QKeyEvent* event) const
+{
+    const auto held = event->modifiers() & (Qt::AltModifier | Qt::ControlModifier | Qt::MetaModifier | Qt::GroupSwitchModifier);
+    if (held != Qt::AltModifier || event->text().isEmpty() || !event->text().at(0).isPrint()) {
+        return false;
+    }
+    if (watched == noteEditor_ && noteEditor_ != nullptr) {
+        return true;
+    }
+    for (const QObject* at = watched; at != nullptr && at != page_; at = at->parent()) {
+        if (at->property("quorraControl").isValid()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void MainWindow::pointerThroughControl(QObject* watched, QEvent* event)
@@ -3626,6 +3711,9 @@ void MainWindow::applyUpdates()
     pumpDrawing();
     if (update.window) {
         applyChrome();
+    }
+    if (update.changes) {
+        enterTheChanges();
     }
     if (update.placement) {
         placeWindow();
@@ -4207,6 +4295,94 @@ void MainWindow::showFrame()
     }
 }
 
+MainWindow::LinesInView MainWindow::linesInView(std::size_t which) const
+{
+    const PanelModel* model = models_[which];
+    const QTreeView* view = trees_[which];
+    LinesInView lines;
+    for (int row = 0; row < model->rowCount({}); ++row) {
+        const QModelIndex at = model->index(row, 0, {});
+        if (model->isBeneath(model->flatRow(at)) && view->isExpanded(at)) {
+            lines.opened.push_back(model->lineOf(at));
+        }
+    }
+    lines.chosen = model->lineOf(view->currentIndex());
+    lines.scrolled = view->verticalScrollBar()->value();
+    return lines;
+}
+
+void MainWindow::showTheLines(std::size_t which, const LinesInView& lines)
+{
+    const PanelModel* model = models_[which];
+    QTreeView* view = trees_[which];
+    bool any = false;
+    for (int row = 0; row < model->rowCount({}); ++row) {
+        const QModelIndex at = model->index(row, 0, {});
+        if (!model->isBeneath(model->flatRow(at))) {
+            continue;
+        }
+        any = true;
+        view->setFirstColumnSpanned(row, {}, true);
+        for (int under = 0; under < model->rowCount(at); ++under) {
+            view->setFirstColumnSpanned(under, at, true);
+        }
+        if (lines.opened.contains(model->lineOf(at))) {
+            view->setExpanded(at, true);
+        }
+    }
+    // Two lines are taller than one, and only the list that has them pays for measuring its rows.
+    view->setUniformRowHeights(!any);
+    view->header()->setStretchLastSection(!any);
+    const QModelIndex chosen = model->indexOfFlatRow(model->flatRowOfKey(lines.chosen));
+    if (chosen.isValid()) {
+        view->setCurrentIndex(chosen);
+    }
+    if (lines.scrolled > 0) {
+        // The rows have to be laid out before the bar has a range to stand in.
+        view->doItemsLayout();
+        view->verticalScrollBar()->setValue(lines.scrolled);
+    }
+}
+
+// A long sentence is cut off and not scrolled to: with room to the right, the arrow keys that open a
+// line would move the list sideways instead.
+void MainWindow::fitTheLines(QTreeView* view)
+{
+    QHeaderView* header = view->header();
+    const int wide = view->viewport()->width();
+    // What the document says about itself is in two columns, and those lines are across both.
+    const auto* model = qobject_cast<const PanelModel*>(view->model());
+    int first = header->minimumSectionSize();
+    for (int row = 0; model != nullptr && row < model->rowCount({}); ++row) {
+        const QModelIndex at = model->index(row, 0, {});
+        if (!model->isBeneath(model->flatRow(at))) {
+            first = std::max(first, view->indentation() + view->sizeHintForIndex(at).width());
+        }
+    }
+    first = std::min(first, std::max(wide - header->minimumSectionSize(), 0));
+    header->setStretchLastSection(false);
+    header->resizeSection(0, first);
+    header->resizeSection(1, std::max(wide - first, 0));
+}
+
+void MainWindow::enterTheChanges()
+{
+    for (std::size_t which = 0; which < models_.size(); ++which) {
+        const PanelModel* model = models_[which];
+        for (int row = 0; model != nullptr && row < model->rowCount({}); ++row) {
+            const QModelIndex at = model->index(row, 0, {});
+            if (model->isBeneath(model->flatRow(at))) {
+                trees_[which]->setCurrentIndex(at);
+                // Its heading and what is done with the whole list stand above the newest line.
+                trees_[which]->scrollTo(model->index(row > 1 ? row - 2 : 0, 0, {}),
+                                        QAbstractItemView::PositionAtTop);
+                trees_[which]->setFocus(Qt::OtherFocusReason);
+                return;
+            }
+        }
+    }
+}
+
 // `asked` holds one bit per place in `viewer_host::Tab::ALL`: a panel whose answer has not moved
 // keeps its scroll and the rows a person opened.
 void MainWindow::rebuildPanels(std::uint8_t asked)
@@ -4237,7 +4413,9 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
             models_[which]->follow(rows)) {
             continue;
         }
+        const LinesInView lines = everyPanel ? LinesInView{} : linesInView(which);
         models_[which]->setRows(rows);
+        showTheLines(which, lines);
         // §12.3.3 gives an outline item's `/Count` a sign for it — "[i]f the outline item is open,
         // Count is the sum of the number of visible descendent outline items" — so a tree that
         // opened everything, or nothing, would be discarding a statement the file made.
@@ -4250,6 +4428,9 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
             }
         }
         trees_[which]->resizeColumnToContents(0);
+        if (!trees_[which]->uniformRowHeights()) {
+            fitTheLines(trees_[which]);
+        }
         built += static_cast<int>(rows.size());
     }
     // §12.3.4's page count, which is all that is eager about that panel: the rows exist, the
@@ -6512,6 +6693,25 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
         fail(QStringLiteral("a field typed into on a turned page is %1 by %2, or unseen")
                  .arg(field->width())
                  .arg(field->height()));
+    }
+    // Alt and Q in a field opens the list of commands and types nothing.
+    auto* typed = qobject_cast<QLineEdit*>(window.controls_[7]);
+    typed->setFocus();
+    turn(20);
+    const QString before = typed->text();
+    bool listed = false;
+    QTimer::singleShot(200, &window, [&listed] {
+        if (auto* dialogue = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            listed = true;
+            dialogue->reject();
+        }
+    });
+    QKeyEvent commands(QEvent::KeyPress, Qt::Key_Q, Qt::AltModifier, QStringLiteral("q"));
+    QCoreApplication::sendEvent(typed, &commands);
+    turn(400);
+    if (!listed || typed->text() != before) {
+        fail(QStringLiteral("Alt and Q in a field %1 the list of commands, the field holding \"%2\"")
+                 .arg(listed ? QStringLiteral("opened") : QStringLiteral("did not open"), typed->text()));
     }
     return failed;
 }

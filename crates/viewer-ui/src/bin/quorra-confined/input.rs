@@ -431,6 +431,7 @@ impl Host {
             | WindowAct::FindAgain { .. }
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
+            | WindowAct::ShowChanges
             | WindowAct::Notices
             | WindowAct::Present
             | WindowAct::Preferences

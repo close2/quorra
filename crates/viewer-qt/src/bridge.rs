@@ -75,7 +75,8 @@ pub mod ffi {
         expanded: bool,
         /// What acting on the row does. 0 is inert; 1 activates an outline item (§12.3.3);
         /// 2 moves an optional content group's switch (§8.11.4.3); and 3 takes an embedded
-        /// file out (§7.11.4).
+        /// file out (§7.11.4); 4 is a line of *What I Changed*, or something done with one or with
+        /// the list.
         action: u8,
         /// For action 2 only: whether the group is on.
         on: bool,
@@ -132,6 +133,12 @@ pub mod ffi {
         /// What `attachment_preview` and `scatter_place` name a file by; §7.7.4's tree key rather
         /// than Table 43's `/UF`, because the key is what the collection addresses a file with.
         key: String,
+        /// Whether [`Self::detail`] is a second line beneath the label and not a column beside it: a
+        /// line of *What I Changed*, whose [`Self::key`] is its name in that list, and what is under it.
+        beneath: bool,
+        /// Whether such a line is in the document: 0 it is, 1 it is taken back and drawn pale, 2 it was
+        /// taken out by itself and is struck through as well.
+        stands: u8,
     }
 
     /// Where one of §12.3.6's `FreeForm` thumbnails goes, as a fraction of the surface.
@@ -566,6 +573,8 @@ pub mod ffi {
         frame: bool,
         /// Which panels must be shown again: one bit per place in `viewer_host::Tab::ALL`.
         panels: u8,
+        /// Whether *What I Changed* is to be brought into sight and given the keyboard.
+        changes: bool,
         /// The set of controls changed, so the widgets must be rebuilt rather than moved.
         controls: bool,
         /// The selection or §12.5.1's focus ring moved.
@@ -1531,6 +1540,8 @@ pub mod ffi {
         fn panel_label(self: &Host, tab: u8) -> String;
         /// Why panel `tab` has nothing in it, or empty where it has something.
         fn panel_empty(self: &Host, tab: u8) -> String;
+        /// The panel's tab `tab` is in front now.
+        fn panel_turned_to(self: &mut Host, tab: usize);
         /// Whether acting on a row of panel `tree` shows another place of the document.
         fn row_goes_there(self: &Host, tree: u8, index: usize) -> bool;
         /// Which of the panels is §12.3.4's — the one that is a list of pictures rather than rows.

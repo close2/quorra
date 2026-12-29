@@ -366,7 +366,12 @@ fn push_panel(rows: &[PanelRow], depth: u32, into: &mut Vec<PanelEntry>) {
                 String::new(),
             ),
             RowAction::Extract { name } => (RowKind::Extract, (0, 0), false, false, name.clone()),
-            RowAction::Inert => (RowKind::Inert, (0, 0), false, false, String::new()),
+            // The lines of *What I Changed*, which the lists of this interface do not have yet.
+            RowAction::ShowChange(_)
+            | RowAction::BackTo(_)
+            | RowAction::TakeOut(_)
+            | RowAction::CopyChanges
+            | RowAction::Inert => (RowKind::Inert, (0, 0), false, false, String::new()),
         };
         into.push(PanelEntry {
             label: row.label.clone(),
@@ -399,7 +404,13 @@ fn push_rows(rows: &[PanelRow], depth: u32, into: &mut Vec<Row>) {
             // nothing — which is the right answer for a caller that named the wrong thing.
             object: match &row.action {
                 RowAction::Activate(id) => (id.number, id.generation),
-                RowAction::Toggle { .. } | RowAction::Extract { .. } | RowAction::Inert => (0, 0),
+                RowAction::Toggle { .. }
+                | RowAction::Extract { .. }
+                | RowAction::ShowChange(_)
+                | RowAction::BackTo(_)
+                | RowAction::TakeOut(_)
+                | RowAction::CopyChanges
+                | RowAction::Inert => (0, 0),
             },
             style: OutlineStyle {
                 rgb: row.style.map_or(0, |style| {

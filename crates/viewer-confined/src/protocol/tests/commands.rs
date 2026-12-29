@@ -305,6 +305,7 @@ fn every_carried_command_round_trips() {
         Command::Undo,
         Command::BackTo(viewer_core::Moment { edits: 7, acts: 1 }),
         Command::TakeOut(viewer_core::Moment { edits: 3, acts: 0 }),
+        Command::ShowChange(viewer_core::Moment { edits: 2, acts: 4 }),
         Command::Redo,
         Command::Extract {
             name: "attachment.txt".to_owned(),

@@ -7,7 +7,7 @@
 //! every gesture asks, and answering it twice in two modules is how the two would come apart.
 
 use viewer_core::{Answer, Command, Layer, PageTarget, PointerAction, Query};
-use viewer_host::ZoomTravel;
+use viewer_host::{RowAction, ZoomTravel};
 use viewer_ui::chrome::{Content, Hit, Step};
 use viewer_ui::winit_input::wheel_travel;
 
@@ -134,6 +134,7 @@ impl App {
             metadata: self.metadata.as_ref(),
             page_count: self.page_count,
             pages: Some(&self.pages),
+            changes: &self.changes.rows,
         }
     }
 
@@ -190,6 +191,69 @@ impl App {
                 ),
             );
         }
+    }
+
+    /// The rows of *What I Changed*, told again where the panel shows them and they are not the ones
+    /// it has. Beside [`Self::fill_visible_pages`] and for its reason: while the panel is shut, or shows
+    /// another of its lists, an edit costs a comparison and nothing is built (ADR 11280).
+    pub(crate) fn fill_the_changes(&mut self) {
+        if !self.panel.shows_the_changes() {
+            return;
+        }
+        let document = self.documents.focused();
+        let of = (document, self.viewer.past_count(document));
+        if self.changes.of == Some(of) {
+            return;
+        }
+        let layers = self.layers();
+        let line = self.panel.line(self.content(&layers));
+        self.changes = Changes {
+            of: Some(of),
+            rows: if of.1 == 0 {
+                Vec::new()
+            } else {
+                viewer_host::past::rows(&viewer_host::past::lines(&self.viewer, document))
+            },
+        };
+        let (height, scale) = self
+            .window()
+            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let mut panel = std::mem::take(&mut self.panel);
+        panel.follow_the_line(line, self.content(&layers), height, scale);
+        self.panel = panel;
+    }
+
+    /// The *What I Changed* of the *Edit* menu: the panel at that list, with the keyboard on its newest
+    /// line (ADR 11280).
+    pub(crate) fn show_the_changes(&mut self) {
+        self.panel.show(viewer_host::Tab::Document);
+        self.fill_the_changes();
+        let (height, scale) = self
+            .window()
+            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let layers = self.layers();
+        let mut panel = std::mem::take(&mut self.panel);
+        panel.enter_the_changes(self.content(&layers), height, scale);
+        self.panel = panel;
+        self.resize_page();
+    }
+
+    /// The list of what was changed, on the clipboard for whoever has to say what was.
+    fn copy_the_changes(&mut self) {
+        let text = viewer_host::past::written_out(&self.viewer, self.documents.focused());
+        viewer_host::tell!("{}", viewer_host::past::copied(&text));
+        if text.is_empty() {
+            return;
+        }
+        if let Err(error) = self.platform_clipboard.put(&text) {
+            viewer_host::tell!("note: {error}, so the copy stayed inside this program");
+        }
+        self.clipboard = text;
+    }
+
+    /// The panel's list in words, while the keyboard is in it and it is not the document's own.
+    pub(crate) fn panel_aloud(&self) -> Option<viewer_accessibility::Asked> {
+        self.panel.aloud(self.content(&[]))
     }
 
     /// §12.3.6's preview pictures for the rows the files panel is about to draw, and Table 158's
@@ -288,6 +352,7 @@ impl App {
                 metadata: self.metadata.as_ref(),
                 page_count: self.page_count,
                 pages: Some(&self.pages),
+                changes: &self.changes.rows,
             },
             scale,
         );
@@ -379,6 +444,7 @@ impl App {
                 metadata: self.metadata.as_ref(),
                 page_count: self.page_count,
                 pages: Some(&self.pages),
+                changes: &self.changes.rows,
             },
             scale,
         );
@@ -393,7 +459,13 @@ impl App {
         if self.lists_due
             && matches!(
                 hit,
-                Some(Hit::Activate(_) | Hit::Extract(_) | Hit::SetGroup { .. } | Hit::GoTo(_))
+                Some(
+                    Hit::Activate(_)
+                        | Hit::Extract(_)
+                        | Hit::SetGroup { .. }
+                        | Hit::GoTo(_)
+                        | Hit::Change(_)
+                )
             )
         {
             viewer_host::tell!("note: {}", viewer_host::native_window::PANELS_BEHIND);
@@ -424,6 +496,16 @@ impl App {
             // §12.3.4: a click on a page's miniature shows that page. A page index rather than
             // a destination — the thumbnail *is* the page, so there is nothing to resolve.
             Some(Hit::GoTo(page)) => self.dispatch(Command::GoTo(PageTarget::Index(page))),
+            Some(Hit::Change(action)) => match action {
+                RowAction::ShowChange(at) => self.dispatch(Command::ShowChange(at)),
+                RowAction::BackTo(at) => self.dispatch(Command::BackTo(at)),
+                RowAction::TakeOut(at) => self.dispatch(Command::TakeOut(at)),
+                RowAction::CopyChanges => self.copy_the_changes(),
+                RowAction::Activate(_)
+                | RowAction::Toggle { .. }
+                | RowAction::Extract { .. }
+                | RowAction::Inert => {}
+            },
             Some(Hit::Redraw) => self.redraw(),
             Some(Hit::Nothing) | None => {}
         }
@@ -546,6 +628,7 @@ impl App {
                     metadata: self.metadata.as_ref(),
                     page_count: self.page_count,
                     pages: Some(&self.pages),
+                    changes: &self.changes.rows,
                 },
                 height,
                 scale,
@@ -612,6 +695,15 @@ impl App {
     }
 }
 
+/// The rows of *What I Changed* as the panel has them, and of which document and list they are.
+#[derive(Debug, Default)]
+pub(crate) struct Changes {
+    /// The document and [`viewer_core::Viewer::past_count`] of the list, or nothing before the first.
+    of: Option<(viewer_core::DocumentId, u64)>,
+    /// Its rows.
+    rows: Vec<viewer_host::PanelRow>,
+}
+
 /// The `/EmbeddedFiles` keys of the rows carrying one of §12.3.6's pictures of an attachment.
 ///
 /// In the order the panel draws them, which is what `Sidebar::visible_previews` indexes into:
@@ -622,7 +714,7 @@ fn preview_keys(rows: &[viewer_host::PanelRow], out: &mut Vec<String>) {
         if row
             .picture
             .is_some_and(viewer_host::panel::Picture::wants_the_files_own_picture)
-            && let viewer_host::RowAction::Extract { name } = &row.action
+            && let RowAction::Extract { name } = &row.action
         {
             out.push(name.clone());
         }

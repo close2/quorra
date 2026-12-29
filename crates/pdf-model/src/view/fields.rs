@@ -321,9 +321,7 @@ impl ViewState {
                 })
                 .collect(),
         );
-        let held = self.scripting.drawn.entry(widget).or_default();
-        held.retain(|kept| !kept.replaces(&property));
-        held.push(property);
+        self.replace_options(widget, property);
     }
 
     /// Whether Table 227's `ReadOnly` reaches any widget of this field, as the view state stands:

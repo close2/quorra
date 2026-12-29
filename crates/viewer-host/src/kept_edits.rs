@@ -1330,14 +1330,13 @@ impl KeptEdits {
     fn count(&mut self, act: &Act) {
         match act {
             Act::Edit(Edit::SetField { field, .. }) => self.unwritten.typed(field),
-            Act::Edit(_) => self.unwritten.changed(),
+            // A taking out is an entry of the log like any other: an undo puts back what went.
+            Act::Edit(_) | Act::TakeOut(_) => self.unwritten.changed(),
             Act::Commit(field, _) => self.unwritten.committed(field),
             Act::Cancel(field) => self.unwritten.cancelled(field),
             Act::Undo => self.unwritten.undo(),
             Act::Redo => self.unwritten.redo(),
             Act::BackTo(_) => self.unwritten.went_back(),
-            // An entry of the log like any other: an undo puts back what it took out.
-            Act::TakeOut(_) => self.unwritten.changed(),
             Act::Left | Act::CommitsAll => {}
         }
     }

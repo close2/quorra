@@ -48,7 +48,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use pdf_render::{Color, Command, DisplayList, FillRule, Paint, Path, PathCommand, Transform};
 use pdf_syntax::ObjectId;
 
-use viewer_core::Layer;
+use viewer_core::{Layer, Moment};
 
 use listing::{Listed, Listing};
 
@@ -1050,6 +1050,14 @@ enum Marker {
         /// Table 99's `/Locked`, which forbids offering the switch at all.
         locked: bool,
     },
+    /// The same triangle on a line of *What I Changed*, which is known by its name in that list: a
+    /// place in it would be another line's after the next change (ADR 11280).
+    Line {
+        /// The line's name.
+        at: Moment,
+        /// Whether what can be done with it is showing.
+        open: bool,
+    },
     /// The picture a §12.3.5 row carries: Table 153's `/View T` "small icon", and §12.3.6's
     /// larger thumbnail and preview.
     ///
@@ -1072,6 +1080,9 @@ enum Act {
     Extract(String),
     /// §12.3.4: show this page, by its zero-based index.
     GoTo(usize),
+    /// Something of *What I Changed*: a line's place, going back to it, taking it out, or the list
+    /// copied.
+    Change(viewer_host::RowAction),
 }
 
 /// The whole of a list, for the arrangements that place every row by its own name.
@@ -1105,6 +1116,11 @@ struct Row {
     units: usize,
     /// §12.3.4's thumbnail, drawn inside the row's box above the label.
     image: Option<pdf_render::Image>,
+    /// The line of *What I Changed* the row is, or is beneath. Its [`Self::detail`] stands under the
+    /// label and not after it.
+    line: Option<Moment>,
+    /// Whether the label is struck through.
+    struck: bool,
 }
 
 impl Row {
@@ -1121,6 +1137,8 @@ impl Row {
             group: None,
             units: 1,
             image: None,
+            line: None,
+            struck: false,
         }
     }
 }
@@ -1147,11 +1165,42 @@ fn shared_row(row: &viewer_host::PanelRow) -> Row {
     let mut drawn = Row::plain(0, row.label.clone());
     drawn.detail.clone_from(&row.detail);
     drawn.style = Style {
-        bold: row.detail.is_some(),
+        bold: row.detail.is_some() || row.emphasis,
         italic: false,
     };
     if let viewer_host::RowAction::Activate(object) = row.action {
         drawn.act = Act::Activate(object);
+    }
+    drawn
+}
+
+/// A row that is a line of *What I Changed*, or is `beneath` one, or is about the list.
+///
+/// Pale where the document no longer has it, struck through where it was taken out by itself, and
+/// slanted where it is the point of a save, as in the toolkit windows; its second line says so in words.
+fn changes_row(row: &viewer_host::PanelRow, beneath: Option<Moment>) -> Row {
+    let line = beneath.or_else(|| row.change.map(|change| change.at));
+    let mut drawn = Row::plain(usize::from(beneath.is_some()), row.label.clone());
+    drawn.line = line;
+    drawn.detail.clone_from(&row.detail);
+    drawn.units = if line.is_some() && row.detail.is_some() {
+        2
+    } else {
+        1
+    };
+    drawn.style.bold = row.emphasis;
+    if row.note {
+        drawn.colour = DIMMED;
+    }
+    if row.action != viewer_host::RowAction::Inert {
+        drawn.act = Act::Change(row.action.clone());
+    }
+    if let Some(change) = row.change {
+        drawn.style.italic = change.saved;
+        drawn.struck = change.stands == viewer_host::past::Stands::TakenOut;
+        if change.stands != viewer_host::past::Stands::Done {
+            drawn.colour = DIMMED;
+        }
     }
     drawn
 }
@@ -1200,6 +1249,9 @@ pub struct Content<'a> {
     /// the index what identifies a page when no label does — and [`None`] is a host that has
     /// fetched none of them, which is every host until somebody opens that tab.
     pub pages: Option<&'a viewer_host::Miniatures<pdf_render::Image>>,
+    /// The rows of *What I Changed* ([`viewer_host::past::rows`]), which stand under what the document
+    /// says about itself: none where nothing was done, and none while nobody looks (ADR 11280).
+    pub changes: &'a [viewer_host::PanelRow],
 }
 
 /// §12.3.5's collection as this panel needs it: the dictionary, and where the clause says to open.
@@ -1249,6 +1301,9 @@ pub enum Hit {
         /// Whether it is now on.
         on: bool,
     },
+    /// Something of *What I Changed*: a line's place, going back to it, taking it out, or the list
+    /// copied.
+    Change(viewer_host::RowAction),
     /// The sidebar changed shape — a tab, a disclosure — and wants drawing again.
     Redraw,
     /// Inside the sidebar, on nothing that acts. Swallowed, so it does not reach the page.
@@ -1269,6 +1324,8 @@ pub struct Sidebar {
     /// closed, a negative integer". A document that opens its first two levels opens them here,
     /// and this records only what a person changed.
     toggled: std::collections::BTreeSet<usize>,
+    /// The lines of *What I Changed* under which what can be done with them is showing.
+    opened: std::collections::BTreeSet<Moment>,
     /// How far each list is scrolled, in logical pixels, never negative.
     scroll: [f32; 6],
     /// Which row the pointer is over, for the hover highlight.
@@ -1302,6 +1359,8 @@ pub struct Sidebar {
 pub struct Places {
     /// [`Sidebar`]'s outline items opened or closed by hand.
     toggled: std::collections::BTreeSet<usize>,
+    /// The lines of *What I Changed* opened.
+    opened: std::collections::BTreeSet<Moment>,
     /// How far each list is scrolled.
     scroll: [f32; 6],
 }
@@ -1315,17 +1374,23 @@ impl Sidebar {
         self.keyboard = false;
         Places {
             toggled: std::mem::take(&mut self.toggled),
+            opened: std::mem::take(&mut self.opened),
             scroll: std::mem::take(&mut self.scroll),
         }
     }
 
     /// Puts the lists back where the person left them in this document.
     pub fn put_places(&mut self, places: Places) {
-        let Places { toggled, scroll } = places;
+        let Places {
+            toggled,
+            opened,
+            scroll,
+        } = places;
         self.hovered = None;
         self.cursor = None;
         self.keyboard = false;
         self.toggled = toggled;
+        self.opened = opened;
         self.scroll = scroll;
     }
 
@@ -1608,6 +1673,10 @@ impl Sidebar {
                         self.disclose(id);
                         Hit::Redraw
                     }
+                    Marker::Line { at, .. } => {
+                        self.disclose_line(at);
+                        Hit::Redraw
+                    }
                     // §8.11.4.3 on `/Locked`: "[t]he state of a locked group cannot be changed
                     // through the user interface of an interactive PDF processor." So the switch is
                     // drawn — a person is entitled to see the state — and clicking it does nothing.
@@ -1630,6 +1699,13 @@ impl Sidebar {
     fn disclose(&mut self, id: usize) {
         if !self.toggled.insert(id) {
             self.toggled.remove(&id);
+        }
+    }
+
+    /// Shows or hides what can be done with a line of *What I Changed*.
+    fn disclose_line(&mut self, at: Moment) {
+        if !self.opened.insert(at) {
+            self.opened.remove(&at);
         }
     }
 
@@ -1802,11 +1878,7 @@ impl Sidebar {
                     out.push(shared_row(row));
                 }
             }
-            Tab::Document => {
-                for row in &viewer_host::property_rows(content.information, content.metadata) {
-                    out.push(shared_row(row));
-                }
-            }
+            Tab::Document => self.document_rows(content, &mut out),
         }
         out
     }
@@ -1849,6 +1921,8 @@ impl Sidebar {
                 group: None,
                 units: 1,
                 image: None,
+                line: None,
+                struck: false,
             });
             if item.children.is_empty() {
                 continue;
@@ -1862,6 +1936,81 @@ impl Sidebar {
                 count(&item.children, &mut skipped);
                 *next = next.saturating_add(skipped);
             }
+        }
+    }
+
+    /// §14.3.3's information, and under it what the person changed.
+    fn document_rows(&self, content: Content<'_>, out: &mut Listing) {
+        for row in &viewer_host::property_rows(content.information, content.metadata) {
+            out.push(shared_row(row));
+        }
+        for row in content.changes {
+            let mut drawn = changes_row(row, None);
+            let open = drawn.line.is_some_and(|at| self.opened.contains(&at));
+            if let Some(at) = drawn.line.filter(|_| !row.children.is_empty()) {
+                drawn.marker = Marker::Line { at, open };
+            }
+            let line = drawn.line;
+            out.push(drawn);
+            if open {
+                for under in &row.children {
+                    out.push(changes_row(under, line));
+                }
+            }
+        }
+    }
+
+    /// The words of one row, the name's line standing on `foot`: its label, struck through where it
+    /// is taken back, and beside it or beneath it what else it says.
+    fn draw_words(
+        &self,
+        list: &mut DisplayList,
+        chrome: &Chrome,
+        row: &Row,
+        (indent, foot): (f32, f32),
+        scale: f32,
+    ) {
+        let (size, width) = (TEXT_SIZE * scale, self.wide(scale));
+        let row_height = TEXT_SIZE * ROW_HEIGHT * scale;
+        // Clipped by measurement rather than by a clip path: the label is truncated to what
+        // fits and an ellipsis says so, which is what a list of sentences needs. A clip would
+        // cut a letter in half and say nothing.
+        let baseline = foot - row_height * 0.3;
+        let room = width - indent - 8.0 * scale;
+        let label = elide(chrome, &row.label, size, row.style, room);
+        let after = chrome.text(
+            list,
+            &label,
+            (indent, baseline),
+            size,
+            row.style,
+            row.colour,
+        );
+        if row.struck {
+            let middle = baseline - size * 0.28;
+            rectangle(list, (indent, middle, after - indent, scale), row.colour);
+        }
+        if let Some(detail) = &row.detail {
+            let (left, baseline) = if row.line.is_some() {
+                (indent, baseline + row_height * 0.9)
+            } else {
+                (after + 6.0 * scale, baseline)
+            };
+            let detail = elide(
+                chrome,
+                detail,
+                size,
+                Style::default(),
+                width - left - 8.0 * scale,
+            );
+            chrome.text(
+                list,
+                &detail,
+                (left, baseline),
+                size,
+                Style::default(),
+                DIMMED,
+            );
         }
     }
 
@@ -1926,10 +2075,10 @@ impl Sidebar {
             // the width the panel has, never magnified: the entry is "a small image … of the
             // page's appearance", and a thumbnail blown up past its own grid is a blur claiming
             // to be a page.
-            if let Some(image) = row.image {
+            if let Some(image) = &row.image {
                 draw_thumbnail(
                     &mut list,
-                    &image,
+                    image,
                     (0.0, top, width, tall_row - row_height),
                     scale,
                 );
@@ -1939,47 +2088,20 @@ impl Sidebar {
                 reason = "a nesting depth, which pdf-model bounds"
             )]
             let indent = (MARKER + INDENT * row.depth as f32) * scale;
+            // A line of What I Changed has its name in its first line and its place in the second; a
+            // miniature has its label in the last.
+            let foot = if row.line.is_some() {
+                top + row_height
+            } else {
+                top + tall_row
+            };
             draw_marker(
                 &mut list,
                 row.marker,
-                (
-                    indent - MARKER * 0.5 * scale,
-                    top + tall_row - row_height * 0.5,
-                ),
+                (indent - MARKER * 0.5 * scale, foot - row_height * 0.5),
                 scale,
             );
-            // Clipped by measurement rather than by a clip path: the label is truncated to what
-            // fits and an ellipsis says so, which is what a list of sentences needs. A clip would
-            // cut a letter in half and say nothing.
-            let baseline = top + tall_row - row_height * 0.3;
-            let room = width - indent - 8.0 * scale;
-            let label = elide(chrome, &row.label, size, row.style, room);
-            let after = chrome.text(
-                &mut list,
-                &label,
-                (indent, baseline),
-                size,
-                row.style,
-                row.colour,
-            );
-            if let Some(detail) = row.detail {
-                let left = after + 6.0 * scale;
-                let detail = elide(
-                    chrome,
-                    &detail,
-                    size,
-                    Style::default(),
-                    width - left - 8.0 * scale,
-                );
-                chrome.text(
-                    &mut list,
-                    &detail,
-                    (left, baseline),
-                    size,
-                    Style::default(),
-                    DIMMED,
-                );
-            }
+            self.draw_words(&mut list, chrome, &row, (indent, foot), scale);
         }
 
         // The tab strip is drawn *last*, over its own background: a scrolled row's top half would
@@ -2420,7 +2542,7 @@ fn draw_marker(list: &mut DisplayList, marker: Marker, centre: (f32, f32), scale
     let (cx, cy) = centre;
     match marker {
         Marker::None => {}
-        Marker::Disclosure { open, .. } => {
+        Marker::Disclosure { open, .. } | Marker::Line { open, .. } => {
             let size = 7.0 * scale;
             let (half, reach) = (size * 0.5, size * 0.45);
             let corners = if open {

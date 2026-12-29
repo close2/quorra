@@ -1,6 +1,7 @@
 //! The six panels: their rows, built when a panel is first shown, and what a press on a row does.
 
-use std::rc::Rc;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -58,7 +59,10 @@ impl Host {
                     metadata,
                 } => {
                     self.name_the_tab(&information);
-                    panel::property_rows(&information, metadata.as_ref())
+                    let mut rows = panel::property_rows(&information, metadata.as_ref());
+                    let in_sight = self.the_changes_are_in_sight();
+                    rows.extend(self.state.change_rows(in_sight));
+                    rows
                 }
                 _ => panel::property_rows(&pdf_model::metadata::Information::default(), None),
             }),
@@ -97,6 +101,7 @@ impl Host {
         self.previews.borrow_mut().clear();
         // Another document's switches, or none yet.
         self.layer_switches = tree::Switches::default();
+        self.changes = None;
         self.dedicate_to_the_collection();
         for tab in Tab::ALL {
             self.rebuild_panel(*tab);
@@ -107,6 +112,8 @@ impl Host {
     /// Builds the panels owed, where the core has the window's document in front
     /// (`WindowState::take_the_panels_owed`).
     pub(super) fn build_the_panels_owed(&mut self) {
+        let in_sight = self.the_changes_are_in_sight();
+        self.state.owe_the_changes(in_sight);
         let owed = self.state.take_the_panels_owed();
         if owed.len() == Tab::ALL.len() {
             self.build_panels();
@@ -119,6 +126,34 @@ impl Host {
             }
             self.rebuild_panel(tab);
         }
+    }
+
+    /// Whether the panel that holds *What I Changed* is on the screen, turned to.
+    fn the_changes_are_in_sight(&self) -> bool {
+        self.ui
+            .slots
+            .get(Tab::Document.index())
+            .is_some_and(WidgetExt::is_mapped)
+    }
+
+    /// The *What I Changed* of the *Edit* menu: the panel at that list, with the keyboard on its newest
+    /// line (ADR 11280).
+    pub(super) fn show_the_changes(&mut self) {
+        self.panel_wanted = true;
+        self.ui
+            .tabs
+            .set_current_page(Some(notebook_page(Tab::Document)));
+        self.apply_chrome();
+        let me = self.me.clone();
+        // After the panel has come on to the screen, which is when its list is filled.
+        glib::idle_add_local_once(move || {
+            with(&me, |host| {
+                host.build_the_panels_owed();
+                if let Some(kept) = &host.changes {
+                    kept.enter_the_changes();
+                }
+            });
+        });
     }
 
     /// Builds one panel from its own answer, replacing whatever its slot held.
@@ -134,6 +169,11 @@ impl Host {
         // moved, the one just pressed among them.
         if let (Tab::Layers, Panel::Rows(rows)) = (tab, &filled)
             && self.layer_switches.follow(rows)
+        {
+            return;
+        }
+        if let (Tab::Document, Panel::Rows(rows), Some(kept)) = (tab, &filled, &mut self.changes)
+            && kept.follow(rows)
         {
             return;
         }
@@ -167,9 +207,13 @@ impl Host {
                     slot.append(&tree::scatter(rows, &act, &pictures));
                 } else {
                     let switches = tree::Switches::default();
-                    slot.append(&tree::tree(rows, &act, &pictures, &switches, &leave));
+                    let (widget, kept) = tree::tree(rows, &act, &pictures, &switches, &leave);
+                    slot.append(&widget);
                     if tab == Tab::Layers {
                         self.layer_switches = switches;
+                    }
+                    if tab == Tab::Document {
+                        self.changes = Some(kept);
                     }
                 }
             }
@@ -366,7 +410,7 @@ impl Host {
         })
     }
 
-    fn row_sink(&self) -> Rc<dyn Fn(&RowAction)> {
+    pub(super) fn row_sink(&self) -> Rc<dyn Fn(&RowAction)> {
         let me = self.me.clone();
         Rc::new(move |action| {
             let action = action.clone();
@@ -378,6 +422,13 @@ impl Host {
                         return;
                     }
                     RowAction::Extract { name } => Command::Extract { name },
+                    RowAction::ShowChange(at) => Command::ShowChange(at),
+                    RowAction::BackTo(at) => Command::BackTo(at),
+                    RowAction::TakeOut(at) => Command::TakeOut(at),
+                    RowAction::CopyChanges => {
+                        host.copy_the_changes();
+                        return;
+                    }
                     RowAction::Inert => return,
                 };
                 if host.a_row_may_act() {
@@ -422,4 +473,24 @@ pub(crate) const fn notebook_page(tab: Tab) -> u32 {
         Tab::Articles => 4,
         Tab::Document => 5,
     }
+}
+
+/// Fills *What I Changed* as a person turns to the panel that holds it, which is not kept up to date
+/// while nobody sees it (ADR 11280). A panel up before page one waits for the page, as every other does.
+pub(super) fn fill_the_changes_once_seen(slots: &[gtk4::Box], me: &Weak<RefCell<Host>>) {
+    let Some(slot) = slots.get(Tab::Document.index()) else {
+        return;
+    };
+    let me = me.clone();
+    slot.connect_map(move |_| {
+        let me = me.clone();
+        // The window may be the one that turned to it, and is then in the middle of an act.
+        glib::idle_add_local_once(move || {
+            with(&me, |host| {
+                if host.state.presented {
+                    host.build_the_panels_owed();
+                }
+            });
+        });
+    });
 }

@@ -75,6 +75,30 @@ impl Viewer {
         }
     }
 
+    /// [`Command::ShowChange`]: the page one entry of the list was made on, with the place on it in
+    /// the middle of the window. A jump, so that the way back leads to the view left behind.
+    pub(super) fn show_change(&mut self, at: crate::Moment, events: &mut Vec<Event>) {
+        let Some((page, place)) = self.focused().and_then(|open| open.where_was(at)) else {
+            return;
+        };
+        let (viewport, scale) = (self.viewport, self.scale);
+        self.turn_to(PageTarget::Index(page), events);
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
+        // A page event of the page left may have led the reader elsewhere, which stands.
+        if open.page_index != page {
+            return;
+        }
+        if let Some(place) = place
+            && let Some(object) = open.page(page)
+        {
+            let place = pdf_model::content::page_space_at(&object, place.0, place.1);
+            crate::layout::bring_to_middle(open, page, place, viewport, scale);
+        }
+        events.push(super::layout::damage(viewport));
+    }
+
     /// Puts the log's cursor at `cursor` and rebuilds the state there.
     fn stand_at(&mut self, cursor: usize, events: &mut Vec<Event>) {
         let (Some(id), Some(open)) = (self.focused, self.focused()) else {

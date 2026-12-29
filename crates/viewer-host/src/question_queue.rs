@@ -228,6 +228,9 @@ pub const fn is_the_persons(command: &Command) -> bool {
         Command::Activate(_)
         | Command::SetGroup { .. }
         | Command::GoTo(_)
+        | Command::ShowChange(_)
+        | Command::BackTo(_)
+        | Command::TakeOut(_)
         | Command::Extract { .. } => true,
         _ => false,
     }

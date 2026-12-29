@@ -4,6 +4,7 @@
 //! among them itself, by the same rule (ADR 10758 point 5): a click leaves the keyboard in the list,
 //! Enter goes where the row leads and gives it to the page.
 
+use viewer_core::Moment;
 use viewer_host::panel::RowAction;
 
 use super::{
@@ -40,6 +41,7 @@ impl Hit {
     pub const fn goes_there(&self) -> bool {
         match self {
             Self::Activate(object) => RowAction::Activate(*object).goes_there(),
+            Self::Change(action) => action.goes_there(),
             Self::GoTo(_) => true,
             Self::Extract(_) | Self::SetGroup { .. } | Self::Redraw | Self::Nothing => false,
         }
@@ -140,6 +142,12 @@ impl Sidebar {
                 self.disclose(id);
                 Hit::Redraw
             }
+            (Step::Open | Step::Close, Marker::Line { at, open })
+                if open != (step == Step::Open) =>
+            {
+                self.disclose_line(at);
+                Hit::Redraw
+            }
             (
                 Step::Act,
                 Marker::Switch {
@@ -151,6 +159,86 @@ impl Sidebar {
             (Step::Act, _) => row.act.into(),
             _ => Hit::Nothing,
         }
+    }
+
+    /// Whether *What I Changed* is on the screen: the tab it stands in is in front.
+    #[must_use]
+    pub const fn shows_the_changes(&self) -> bool {
+        self.shown && matches!(self.tab, Tab::Document)
+    }
+
+    /// Which line of *What I Changed* the keyboard is on, or beneath.
+    #[must_use]
+    pub fn line(&self, content: Content<'_>) -> Option<Moment> {
+        let at = self.cursor.filter(|_| self.shows_the_changes())?;
+        self.rows(content, EVERY_ROW)
+            .into_iter()
+            .nth(at)
+            .and_then(|listed| listed.row.line)
+    }
+
+    /// The list is another one now: the keyboard stays on `line`, wherever that is in it.
+    pub fn follow_the_line(
+        &mut self,
+        line: Option<Moment>,
+        content: Content<'_>,
+        height: u32,
+        scale: f32,
+    ) {
+        self.hovered = None;
+        if line.is_some() {
+            self.cursor = self
+                .rows(content, EVERY_ROW)
+                .iter()
+                .position(|listed| listed.row.line == line);
+        }
+        // A list that has become shorter is not left scrolled past its end.
+        self.scroll(0.0, content, height, scale);
+    }
+
+    /// Shows *What I Changed* from its heading, with the keyboard on its newest line (ADR 11280).
+    pub fn enter_the_changes(&mut self, content: Content<'_>, height: u32, scale: f32) {
+        self.show(Tab::Document);
+        self.keyboard = true;
+        let rows = self.places(content);
+        let Some(newest) = rows.iter().position(|place| place.row.line.is_some()) else {
+            return;
+        };
+        self.cursor = Some(newest);
+        let heading = rows
+            .get(newest.saturating_sub(2))
+            .map_or(0.0, |place| place.top);
+        self.scroll(heading, content, height, scale);
+    }
+
+    /// The list that holds *What I Changed* in words, while the keyboard is in it.
+    ///
+    /// The other lists are a document's own, which its structure and its pages say as well; this one is
+    /// said nowhere else.
+    #[must_use]
+    pub fn aloud(&self, content: Content<'_>) -> Option<viewer_accessibility::Asked> {
+        if !self.has_the_keyboard() || !self.shows_the_changes() {
+            return None;
+        }
+        let parts = self
+            .rows(content, EVERY_ROW)
+            .into_iter()
+            .map(|listed| {
+                let mut words = listed.row.label;
+                if let Some(detail) = listed.row.detail {
+                    words.push_str(", ");
+                    words.push_str(&detail);
+                }
+                viewer_accessibility::Part::Row {
+                    chosen: self.cursor == Some(listed.index),
+                    words,
+                }
+            })
+            .collect();
+        Some(viewer_accessibility::Asked {
+            title: self.tab.label().to_owned(),
+            parts,
+        })
     }
 
     /// The rows the keyboard moves among, each with where it is: logical pixels from the foot of the
@@ -230,6 +318,7 @@ impl From<Act> for Hit {
             Act::Activate(object) => Self::Activate(object),
             Act::Extract(name) => Self::Extract(name),
             Act::GoTo(page) => Self::GoTo(page),
+            Act::Change(action) => Self::Change(action),
             Act::None => Self::Nothing,
         }
     }

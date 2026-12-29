@@ -24,6 +24,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::Layout(layout) => Meaning::Window(WindowAct::Layout(layout)),
         Does::RotateView(asked) => Meaning::Send(viewer_core::Command::RotateView(asked)),
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
+        Does::WhatIChanged => Meaning::Window(WindowAct::ShowChanges),
         Does::WavyUnderline => {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
@@ -194,6 +195,7 @@ fn each_label_names_what_it_does() {
         ("Preferences…", "Window(Preferences)"),
         ("Undo", "Send(Undo)"),
         ("Redo", "Send(Redo)"),
+        ("What I Changed", "Window(ShowChanges)"),
         ("Copy", "Window(Copy)"),
         ("Delete", "Window(DeleteHeld)"),
         ("Select All", "Send(Select(All))"),

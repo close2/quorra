@@ -379,6 +379,8 @@ pub(crate) struct App {
     /// pump, and not while a command waits behind a turn's read (ADR 9767). Until then the lists
     /// and the properties are those of the document left, and no row of them is acted on.
     pub(crate) lists_due: bool,
+    /// The rows of *What I Changed*, as the panel has them.
+    pub(crate) changes: crate::sidebar::Changes,
     /// What the running pumps hold of the commands that waited (`viewer_host::in_order::Order`).
     pub(crate) order: viewer_host::in_order::Order,
     /// Whether the first frame has reached the window, which is when the command line's later
@@ -1155,6 +1157,7 @@ impl App {
             opener: FindBar::default(),
             filing: crate::filing::Filing::default(),
             lists_due: false,
+            changes: crate::sidebar::Changes::default(),
             order: viewer_host::in_order::Order::default(),
             launched: false,
             strip: viewer_ui::chrome::DocumentStrip::default(),
@@ -1548,6 +1551,7 @@ impl App {
         self.drawing = None;
         self.list_asked = None;
         self.signed_shown = 0;
+        self.changes = crate::sidebar::Changes::default();
         drop(self.panel.take_places());
     }
 

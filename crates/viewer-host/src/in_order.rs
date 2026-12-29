@@ -306,6 +306,7 @@ impl Given {
             | Command::Tick { .. }
             | Command::Resize { .. }
             | Command::GoTo(_)
+            | Command::ShowChange(_)
             | Command::Zoom { .. }
             | Command::Scroll { .. }
             | Command::View(_)

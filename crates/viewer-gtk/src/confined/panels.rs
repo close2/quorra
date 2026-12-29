@@ -314,9 +314,7 @@ impl ConfinedWindow {
             let rows = panel::rows(*tab, &self.heard).unwrap_or_default();
             dim(panel::why_empty(*tab, &rows));
             let switches = crate::tree::Switches::default();
-            slot.append(&crate::tree::tree(
-                &rows, &act, &pictures, &switches, &leave,
-            ));
+            slot.append(&crate::tree::tree(&rows, &act, &pictures, &switches, &leave).0);
         }
         #[cfg(test)]
         {
@@ -355,7 +353,7 @@ impl ConfinedWindow {
             slot.append(&crate::tree::scatter(rows, &act, &pictures));
         } else {
             let switches = crate::tree::Switches::default();
-            slot.append(&crate::tree::tree(rows, &act, &pictures, &switches, &leave));
+            slot.append(&crate::tree::tree(rows, &act, &pictures, &switches, &leave).0);
         }
     }
 
@@ -499,7 +497,12 @@ impl ConfinedWindow {
                 }
                 // §7.11.4's bytes come back as `Event::Extracted`, which `extracted` writes.
                 RowAction::Extract { name } => this.dispatch(Command::Extract { name }),
-                RowAction::Inert => {}
+                // This window's list has no lines of *What I Changed*.
+                RowAction::ShowChange(_)
+                | RowAction::BackTo(_)
+                | RowAction::TakeOut(_)
+                | RowAction::CopyChanges
+                | RowAction::Inert => {}
             }
         })
     }

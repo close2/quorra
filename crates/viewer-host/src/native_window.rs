@@ -388,6 +388,9 @@ pub struct WindowState {
     /// owed here, and taken by the window at the end of its pump
     /// ([`WindowState::take_the_panels_owed`]).
     pub panels: crate::panel::PanelsOwed,
+    /// Which list of what was changed the panel shows ([`viewer_core::Viewer::past_count`]), or
+    /// nothing while nobody can see one ([`Self::owe_the_changes`]).
+    pub changes_shown: Option<u64>,
     /// §12.4.4.1's clock, while a presentation is running.
     ///
     /// **`None` is a window with no timer armed at all**, rather than a timer that wakes to find
@@ -758,6 +761,7 @@ impl WindowState {
             trace,
             needle: String::new(),
             panels: crate::panel::PanelsOwed::default(),
+            changes_shown: None,
             clock: None,
             pump: crate::presentation_pump::Pump::default(),
             arming: None,
@@ -881,6 +885,31 @@ impl WindowState {
     #[must_use]
     pub fn asker(&self, document: DocumentId) -> crate::asker::Asker {
         self.pump.files().asker(document)
+    }
+
+    /// Has the list of what was changed built again where it is `in_sight` and is another one than
+    /// it shows. Asked before [`Self::take_the_panels_owed`], and once the panel or its tab is turned to.
+    ///
+    /// While it is shut nothing is told and nothing is built, whatever is edited; a document nothing
+    /// was done to costs a comparison (ADR 11280).
+    pub fn owe_the_changes(&mut self, in_sight: bool) {
+        if !in_sight {
+            return;
+        }
+        let count = self.viewer.past_count(self.documents.focused());
+        if self.changes_shown.unwrap_or(0) != count {
+            self.panels.owe(crate::panel::Tab::Document);
+        }
+    }
+
+    /// The rows of *What I Changed* for the panel being built, or none where it is not `in_sight`.
+    pub fn change_rows(&mut self, in_sight: bool) -> Vec<crate::panel::PanelRow> {
+        let document = self.documents.focused();
+        self.changes_shown = in_sight.then(|| self.viewer.past_count(document));
+        if self.changes_shown.unwrap_or(0) == 0 {
+            return Vec::new();
+        }
+        crate::past::rows(&crate::past::lines(&self.viewer, document))
     }
 
     /// The panels to build again now that the window's commands have run, in the order they are
@@ -2088,6 +2117,17 @@ pub trait NativeWindow {
         if let Some(copied) = crate::copied(logical, page_order) {
             self.say(&copied.said());
             self.to_clipboard(copied.text);
+        }
+    }
+
+    /// The list of what was changed, on the clipboard for whoever has to say what was
+    /// ([`crate::past::written_out`]).
+    fn copy_the_changes(&mut self) {
+        let document = self.state().documents.focused();
+        let text = crate::past::written_out(&self.state().viewer, document);
+        self.say(&crate::past::copied(&text));
+        if !text.is_empty() {
+            self.to_clipboard(text);
         }
     }
 

@@ -37,6 +37,7 @@
 //! | `command`, `event`, `query`, `answer` | one message family each: discriminants, encode, decode |
 //! | `view_fields`, `edit` | the fields a command shares |
 //! | `marks`, `payload` | what a page crosses as, and the lists a host holds |
+//! | `steps` | what *Undo* and *Redo* would do |
 //! | `measurement` | §12.9's measurement and a located point |
 //! | `panels`, `display_list`, `windowed`, `script_dialogues`, `published_policy` | the larger payloads |
 //! | `script_calls` | a call on the window's script runner, and its answer |
@@ -59,6 +60,7 @@ mod published_policy;
 mod query;
 pub(crate) mod script_calls;
 mod script_dialogues;
+mod steps;
 #[cfg(test)]
 mod tests;
 mod view_fields;
@@ -77,6 +79,7 @@ pub(crate) use frame::{encode_handshake, header, parse_frame_header};
 pub(crate) use marks::{Carries, Marks, decode_route, encode_route};
 pub(crate) use payload::HeldLists;
 pub(crate) use query::{OwnedQuery, decode_query, encode_frame_query, encode_query};
+pub(crate) use steps::{decode_steps, decode_steps_of, encode_steps, encode_steps_of};
 pub(crate) use wire::{Reader, Writer};
 
 /// Greeting bytes, changed whenever this format changes incompatibly.
@@ -206,6 +209,12 @@ pub(crate) const FRAME_READ_ON: u8 = 15;
 /// Frame kind: a [`FRAME_EVENTS`] from a worker that is still reading a page the view waits for. Sent
 /// only in answer to the two frames above.
 pub(crate) const FRAME_EVENTS_READING: u8 = 16;
+/// Frame kind: what an undo would take back in one document and a redo do again, from the host with the
+/// document's number, and from the worker with the two (`steps`, ADR 11283).
+///
+/// A frame of its own rather than a question for the reason [`FRAME_READ_AHEAD`] is one:
+/// `viewer-core` answers it by a method, and to its host.
+pub(crate) const FRAME_STEPS: u8 = 17;
 
 /// Writes a [`FRAME_READ_ON`]'s payload: whether the answer waits for the page's end.
 pub(crate) fn encode_read_on(to_its_end: bool) -> Vec<u8> {

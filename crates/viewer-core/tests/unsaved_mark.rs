@@ -20,7 +20,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pdf_model::restriction::Operation;
-use pdf_model::view::{Resumed, ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner};
+use pdf_model::view::{
+    Colour, Display, Property, Resumed, ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner,
+};
 use viewer_core::{
     AlertButton, AlertButtons, AlertIcon, Answer, Answered, Command, Committing, DocumentId, Edit,
     Entered, Event, PageTarget, PointerAction, Printing, Purpose, Query, RestrictionLevel,
@@ -1256,4 +1258,130 @@ fn a_question_ends_with_the_runner_that_put_it() {
     open.send(Command::Undo);
     assert_eq!(open.value("other"), "", "the answer is the second commit's");
     assert_eq!(open.value("name"), "first");
+}
+
+/// A runner whose scripts are words: `hide` takes the field `other` off the screen, `paint` colours it,
+/// and `write` gives it a value.
+#[derive(Debug)]
+struct Decorating;
+
+impl ScriptRunner for Decorating {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        let set = |property| ScriptEdit::Property {
+            field: "other".to_owned(),
+            widget: None,
+            property,
+        };
+        let edits = event.script.split(' ').filter_map(|word| match word {
+            "hide" => Some(set(Property::Display(Display::Hidden))),
+            "paint" => Some(set(Property::FillColor(Colour::Rgb([1.0, 0.0, 0.0])))),
+            "write" => Some(ScriptEdit::Value {
+                field: "other".to_owned(),
+                value: "written".to_owned(),
+            }),
+            _ => None,
+        });
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits: edits.collect(),
+            report: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Decorators;
+
+impl ScriptRunners for Decorators {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(Decorating)
+    }
+}
+
+/// Whether the field `other` is on the screen, by where the form puts it.
+fn other_shows(open: &Watched) -> bool {
+    matches!(
+        open.viewer.query(Query::FieldAt(open.at(120.0, 165.0))),
+        Answer::Field { .. }
+    )
+}
+
+/// **What a script did to a field's look is taken back with the act that made it run** (ADR 11284): a
+/// commit whose script hides a field and colours it gives the field back when it is undone, and does both
+/// again when it is redone.
+#[test]
+fn an_undo_of_a_commit_gives_back_how_a_field_looked() {
+    let mut open = Watched::open_on(
+        Scripting::Run(Arc::new(Decorators)),
+        form_with(
+            "",
+            "",
+            "/AA << /V << /S /JavaScript /JS (hide paint) >> >>",
+            "/S /ResetForm",
+        ),
+    );
+    open.send(Command::Presented);
+    assert!(other_shows(&open));
+    open.fill("name", "typed");
+    open.commit("name");
+    assert!(!other_shows(&open));
+    open.send(Command::Undo);
+    assert!(other_shows(&open));
+    open.is(false, "the colour went with the value");
+    open.send(Command::Redo);
+    assert!(!other_shows(&open));
+    open.is(true, "and came again with it");
+}
+
+/// A button whose script also writes a value is a step of its own, and the look goes with the value;
+/// one that only hides or shows a part of the form is a look at another part, which leaves no step, takes no
+/// undone edit away, and stands whatever is undone. So does §12.6.4.11's hide action.
+#[test]
+fn a_button_that_only_shows_or_hides_is_no_step_of_the_undo() {
+    let pressing = |action: &str| {
+        let mut open = Watched::open_on(Scripting::Run(Arc::new(Decorators)), form("", "", action));
+        open.send(Command::Presented);
+        open.fill("name", "typed");
+        open.commit("name");
+        open
+    };
+    let mut open = pressing("/S /JavaScript /JS (hide write)");
+    open.press_reset();
+    assert!(!other_shows(&open));
+    open.send(Command::Undo);
+    assert!(other_shows(&open), "hidden with the value it wrote");
+    assert_eq!(open.value("name"), "typed");
+
+    for action in ["/S /JavaScript /JS (hide)", "/S /Hide /T (other)"] {
+        let mut open = pressing(action);
+        open.send(Command::Undo);
+        open.press_reset();
+        assert!(!other_shows(&open), "{action}");
+        open.send(Command::Redo);
+        assert_eq!(open.value("name"), "typed", "{action} lost no undone edit");
+        open.send(Command::Undo);
+        assert_eq!(open.value("name"), "stated", "{action}");
+        assert!(!other_shows(&open), "{action} stands");
+        // An edit that takes the undone one's place leaves it standing too.
+        open.fill("name", "again");
+        open.send(Command::Undo);
+        assert!(!other_shows(&open), "{action} stands behind a new edit");
+    }
+}
+
+/// What a document's scripts hide as it opens is how it opened, and an undo of everything leaves it.
+#[test]
+fn an_undo_of_everything_leaves_what_the_opening_hid() {
+    let mut open = Watched::open_with(
+        Scripting::Run(Arc::new(Decorators)),
+        "/OpenAction << /S /JavaScript /JS (hide paint) >>",
+        "",
+    );
+    open.send(Command::Presented);
+    open.fill("name", "typed");
+    open.send(Command::Undo);
+    assert!(!other_shows(&open));
+    open.is(false, "as it opened");
 }

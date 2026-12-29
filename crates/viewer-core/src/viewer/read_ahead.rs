@@ -70,6 +70,7 @@ const fn spares_the_read(command: &Command) -> bool {
         // The view moved, or did not.
         Command::Scroll { .. }
         | Command::GoTo(_)
+        | Command::ShowChange(_)
         | Command::View(_)
         | Command::History(_)
         | Command::Zoom { .. }

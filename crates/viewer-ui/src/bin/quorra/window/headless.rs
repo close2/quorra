@@ -65,6 +65,8 @@ mod two_questions;
 mod typed_during_a_read;
 #[path = "headless/typing_and_its_field.rs"]
 mod typing_and_its_field;
+#[path = "headless/what_i_changed.rs"]
+mod what_i_changed;
 #[path = "headless/what_waits.rs"]
 mod what_waits;
 

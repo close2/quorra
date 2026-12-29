@@ -1201,6 +1201,7 @@ impl App {
                 self.panel.take_the_keyboard();
                 self.resize_page();
             }
+            viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             viewer_host::WindowAct::Panel => {
                 self.panel.toggle();
                 self.resize_page();

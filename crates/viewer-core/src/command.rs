@@ -785,6 +785,12 @@ pub enum Command {
     /// something later rests on the entry nothing is done and [`crate::Event::HeldInPlace`] says
     /// what (ADR 11257).
     TakeOut(crate::Moment),
+    /// Go to where one entry of [`crate::Viewer::past`] was made, in the middle of the window, and
+    /// change nothing.
+    ///
+    /// A page and a place on it, which a window cannot give with [`Self::GoTo`]: where a field or a
+    /// comment stands is the document's. Nothing for an entry that stands on no page (ADR 11281).
+    ShowChange(crate::Moment),
     /// §7.11.4: take an embedded file's bytes out of the document.
     ///
     /// Answered with [`crate::Event::Extracted`] carrying the decoded bytes, or with

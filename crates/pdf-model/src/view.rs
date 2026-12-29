@@ -38,6 +38,7 @@ mod field_name;
 mod field_tree;
 mod fields;
 mod form_import;
+mod looks;
 mod markup;
 mod optional_content;
 mod pages;
@@ -67,6 +68,7 @@ pub(crate) use field_tree::{Omitted, field_table, field_table_on_page, widgets_u
 pub use field_tree::{field_of_widget, widgets_by_field_name, widgets_on_page_by_field_name};
 pub(crate) use fields::alternative_name;
 pub use fields::{entered_at_most, field_at, field_at_in_view, field_name, is_file_select};
+pub use looks::Looks;
 pub use script_model::{
     Alignment, AnnotationChange, AnnotationReach, AnnotationState, BookmarkState, BorderStyle,
     Colour, CommitKey, ConsoleCommand, ConsoleRequest, Display, DocumentState, DocumentTrigger,
@@ -154,6 +156,9 @@ pub struct ViewState {
     /// for this viewing session. Two sets rather than a map from identity to boolean because the
     /// common case is that both are empty and neither allocates.
     shown: BTreeSet<ObjectId>,
+    /// What was said of how things look since a host that keeps an edit log last took it
+    /// ([`Self::take_looks`]).
+    looks: looks::SinceAsked,
     /// Widgets §12.7.6.3's reset-form action has reset, by object identity.
     ///
     /// Empty until a reset is performed, which is every document until somebody clicks. A set
@@ -1413,6 +1418,7 @@ impl ViewState {
             sequences_stopped: 0,
             runner: scripts::Runner::default(),
             scripting: scripts::Scripting::default(),
+            looks: looks::SinceAsked::default(),
             in_file: None,
         }
     }

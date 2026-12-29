@@ -430,6 +430,7 @@ pub(super) fn build_window(
     // wording — six panels rather than the three this host drew until `doc/todo/30`'s item 4, and
     // a seventh added there appears here without a line changing.
     let (tabs, slots) = panel_notebook(Tab::ALL);
+    super::panels::fill_the_changes_once_seen(&slots, me);
     tabs.set_size_request(PANEL_WIDTH - 20, -1);
 
     let split = gtk4::Paned::new(gtk4::Orientation::Horizontal);

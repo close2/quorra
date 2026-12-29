@@ -437,6 +437,10 @@ impl ActKind {
         let kind = match act {
             WindowAct::ScrollBy(by) => return (Self::ScrollBy, by),
             WindowAct::ShowPanel(tab) => return (Self::ShowPanel, place(tab.index())),
+            // The list stands under this tab in the windows that have it.
+            WindowAct::ShowChanges => {
+                return (Self::ShowPanel, place(viewer_host::Tab::Document.index()));
+            }
             WindowAct::Layout(layout) => {
                 return (
                     Self::Layout,

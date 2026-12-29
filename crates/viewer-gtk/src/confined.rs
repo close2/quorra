@@ -1346,6 +1346,7 @@ impl ConfinedWindow {
                 return false;
             }
             WindowAct::Restrictions
+            | WindowAct::ShowChanges
             | WindowAct::Notices
             | WindowAct::FindCommand
             | WindowAct::Present

@@ -358,6 +358,16 @@ fn answer_every_frame(
                             }
                             Err(error) => refuse(&error.to_string()),
                         },
+                        protocol::FRAME_STEPS => match protocol::decode_steps_of(&payload) {
+                            Ok(document) => {
+                                let (undo, redo) = viewer.undo_and_redo(document);
+                                (
+                                    protocol::FRAME_STEPS,
+                                    protocol::encode_steps(undo.as_ref(), redo.as_ref()),
+                                )
+                            }
+                            Err(error) => refuse(&error.to_string()),
+                        },
                         protocol::FRAME_CANCEL_READ_AHEAD => {
                             viewer.cancel_read_ahead();
                             events_frame(&[])

@@ -90,14 +90,14 @@ impl ViewState {
         let mut fields: Option<crate::view::FieldTable> = None;
         for target in &action.targets {
             match target {
-                HideTarget::Annotation(id) => self.set_hidden(*id, action.hide),
+                HideTarget::Annotation(id) => self.hide_by_action(*id, action.hide),
                 HideTarget::Field(name) => {
                     // Built at most once per action, and only for an action that names a
                     // field: the walk is over `/AcroForm /Fields`, which most documents do
                     // not have and no document needs for the reference form.
                     let table = fields.get_or_insert_with(|| widgets_by_field_name(document));
                     for id in table.get(name).into_iter().flatten() {
-                        self.set_hidden(*id, action.hide);
+                        self.hide_by_action(*id, action.hide);
                     }
                 }
             }

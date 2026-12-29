@@ -77,6 +77,8 @@ pub(crate) enum Answer {
         /// `Query::Fields`' answer, asked only where something is focused.
         fields: Option<Vec<viewer_core::FormField>>,
     },
+    /// What *Undo* and *Redo* would do, for the list of commands (ADR 11283).
+    Steps(Result<viewer_confined::Steps, ConfinedError>),
     /// §12.9's path measured through this many points.
     Measured {
         /// The points the path had when it was asked.
@@ -249,6 +251,8 @@ pub(crate) enum Held {
     /// The question a Tab asks after its move — which field the keyboard is in now — owed
     /// because the move went out with the worker.
     Focus,
+    /// What *Undo* and *Redo* would do, for the list of commands that is up.
+    Steps,
     /// A print job's question, owed behind the errand out when the job asked it.
     Print(crate::printing::PrintAsk),
 }
@@ -341,6 +345,7 @@ impl Host {
         if let Some(dirty) = self.kept.moved_mark() {
             self.marked(dirty);
         }
+        self.owe_the_steps();
     }
 
     /// Takes something the reader did while the worker was busy, and says so at once — the line
@@ -368,7 +373,7 @@ impl Host {
                     Topic::Events,
                     format_args!("-> held behind the worker: {}", entry.label),
                 ),
-                Held::Focus | Held::Print(_) => {}
+                Held::Focus | Held::Steps | Held::Print(_) => {}
             }
         }
         // A resize states the window's size rather than a step, so only the newest one is owed.
@@ -575,6 +580,7 @@ impl Host {
                 self.asking_focus = false;
                 self.focused(focus, fields);
             }
+            Answer::Steps(steps) => self.take_the_steps(steps),
             Answer::Measured { points, reply } => Self::measured(points, reply),
             Answer::Unchanged => {}
             Answer::Counted(Ok((losses, sizes))) => self.print_counted(losses, sizes),
@@ -689,6 +695,7 @@ impl Host {
                     self.do_the_command(entry);
                 }
                 Held::Focus => self.ask_the_focus(),
+                Held::Steps => self.ask_the_steps(),
                 Held::Print(ask) => self.ask_print(ask),
             }
             // A held act that sent nothing leaves no annotation behind for the next one.

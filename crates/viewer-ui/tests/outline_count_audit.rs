@@ -66,6 +66,7 @@ fn content(outline: &Outline) -> Content<'_> {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     }
 }
 

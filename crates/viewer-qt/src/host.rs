@@ -172,6 +172,8 @@ pub struct Host {
     /// The panel the C++ side is to turn to, once: what a document opened on or left full screen
     /// for. Which one is showing is the reader's from then on (ADR 9772).
     panel_asked: Option<Tab>,
+    /// Which tab of the panel is in front, by its place in [`Tab::ALL`], as the C++ side says.
+    panel_tab: usize,
     /// What the grant said about the job, for the dialogue that opens on it.
     ///
     /// `None` where none is running. Read once rather than queried per dialogue field, because
@@ -357,6 +359,7 @@ fn nothing_changed() -> QtUpdate {
     QtUpdate {
         frame: false,
         panels: 0,
+        changes: false,
         controls: false,
         chrome: false,
         popups: false,
@@ -482,6 +485,7 @@ impl Host {
             panel_shown: false,
             opening_mode: None,
             panel_asked: None,
+            panel_tab: 0,
             print: None,
             archive_choice: None,
             press_print: None,

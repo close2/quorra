@@ -63,6 +63,7 @@ fn only(outline: &Outline) -> Content<'_> {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     }
 }
 
@@ -416,6 +417,7 @@ fn a_layer_switch_throws_unless_the_document_locked_it() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -472,6 +474,7 @@ fn the_file_tab_names_what_is_embedded_and_says_when_nothing_is() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -505,6 +508,7 @@ fn the_file_tab_names_what_is_embedded_and_says_when_nothing_is() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     assert!(ink(&panel.draw(&chrome, listed, HEIGHT, 1.0), 26..46) > 40);
     // The row's click is §7.11.4 from a person's side: the bytes are inside the document, and
@@ -543,6 +547,7 @@ fn a_file_outside_the_document_is_drawn_in_the_file_tab_and_takes_nothing_out() 
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -641,21 +646,14 @@ fn a_collection_puts_its_files_in_folders_with_the_schemas_columns() {
         attachment("readme.txt", 12),
     ];
     let content = Content {
-        outline: &outline,
-        layers: &[],
         attachments: &files,
-        external_files: &[],
-        articles: &[],
         collection: Some(viewer_ui::chrome::Presentation {
             collection: &collection,
             initial: &pdf_model::collection::Initial::Container,
             order: &[],
             previews: &viewer_host::panel::Previews::new(),
         }),
-        information: &NOTHING,
-        metadata: None,
-        page_count: 0,
-        pages: None,
+        ..only(&outline)
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -733,6 +731,7 @@ fn no_embedded_file_is_lost_because_its_key_names_a_folder_that_is_not_there() {
             metadata: None,
             page_count: 0,
             pages: None,
+            changes: &[],
         };
         let mut panel = Sidebar::default();
         panel.toggle();
@@ -806,6 +805,7 @@ fn a_collections_initial_document_is_the_row_set_in_bold() {
             metadata: None,
             page_count: 0,
             pages: None,
+            changes: &[],
         };
         let mut panel = Sidebar::default();
         panel.toggle();
@@ -867,6 +867,7 @@ fn a_collections_initial_document_is_the_row_set_in_bold() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -923,6 +924,7 @@ fn the_read_tab_lists_a_thread_and_a_click_follows_it() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -961,6 +963,7 @@ fn the_read_tab_lists_a_thread_and_a_click_follows_it() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     assert!(
         ink(&panel.draw(&chrome, listed, HEIGHT, 1.0), 26..46) > 40,
@@ -1073,6 +1076,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -1104,6 +1108,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         metadata: Some(&packet),
         page_count: 0,
         pages: None,
+        changes: &[],
         ..stated
     };
     assert!(
@@ -1119,6 +1124,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         metadata: Some(&refused),
         page_count: 0,
         pages: None,
+        changes: &[],
         ..stated
     };
     assert!(
@@ -1132,6 +1138,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
         ..stated
     };
     assert!(ink(&panel.draw(&chrome, silent, HEIGHT, 1.0), 26..46) > 40);
@@ -1188,6 +1195,7 @@ fn the_pages_tab_draws_a_thumbnail_and_a_click_goes_to_its_page() {
         metadata: None,
         page_count: 2,
         pages: Some(&pages),
+        changes: &[],
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -1973,6 +1981,7 @@ fn a_free_form_thumbnail_is_where_the_click_finds_it() {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     let mut panel = Sidebar::default();
     panel.toggle();

@@ -104,6 +104,7 @@ impl ViewState {
             hidden_forms: _,
             hidden: _,
             shown: _,
+            looks: _,
             awaiting: _,
             supplied: _,
             chosen: _,

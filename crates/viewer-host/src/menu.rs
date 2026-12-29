@@ -313,6 +313,8 @@ pub enum Does {
     RotateView(RotateView),
     /// The side panel shown, turned to this tab.
     Panel(Tab),
+    /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
+    WhatIChanged,
     /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
     WavyUnderline,
     /// §12.5.6.5's link the keyboard is on followed, which no key states.
@@ -353,6 +355,8 @@ pub enum Needs {
     ToUndo,
     /// Something taken back, with nothing new done since.
     ToRedo,
+    /// A list of what was changed, with what was taken back in it.
+    Changes,
 }
 
 impl Needs {
@@ -369,6 +373,7 @@ impl Needs {
             Self::LargeTools => Some("Only the large tools with words can be folded away."),
             Self::ToUndo => Some("There is no change to take back."),
             Self::ToRedo => Some("There is nothing taken back that could be done again."),
+            Self::Changes => Some("You have changed nothing in this document."),
         }
     }
 
@@ -385,6 +390,7 @@ impl Needs {
             Self::LongDraw => window.warned.is_some(),
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
+            Self::Changes => window.viewer.past_count(window.documents.focused()) > 0,
             Self::ToUndo | Self::ToRedo => {
                 let document = window.documents.focused();
                 let (undo, redo) = window.viewer.undo_and_redo(document);
@@ -474,6 +480,7 @@ impl Entry {
             Does::Files(_)
             | Does::RotateView(_)
             | Does::Panel(_)
+            | Does::WhatIChanged
             | Does::WavyUnderline
             | Does::FollowLink
             | Does::Notices => false,
@@ -501,6 +508,7 @@ impl Entry {
             Does::Files(_)
             | Does::RotateView(_)
             | Does::Panel(_)
+            | Does::WhatIChanged
             | Does::WavyUnderline
             | Does::FollowLink
             | Does::Notices => None,
@@ -604,6 +612,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::Layout(_)
         | Does::RotateView(_)
         | Does::Panel(_)
+        | Does::WhatIChanged
         | Does::WavyUnderline
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
         Does::ToolBar => Chosen {
@@ -676,6 +685,7 @@ pub fn decided(
         Does::Layout(layout) => Decided::Window(WindowAct::Layout(layout)),
         Does::RotateView(asked) => Decided::Send(Command::RotateView(asked)),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
+        Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
         Does::WavyUnderline => {
             crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
         }

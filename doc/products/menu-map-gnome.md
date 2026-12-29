@@ -81,7 +81,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|
 | Undo |  | Ctrl+Z | there | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840 |
 | Redo |  | Ctrl+Shift+Z | there | Ctrl+Shift+Z, Ctrl+Y, Y; says what | ADR 10840 |
-| What I Changed |  |  | missing; the list is there beneath (ADRs 11256 to 11258) |  | ADR 10840 |
+| What I Changed |  |  | there: a list in the panel, under *About* | click, *Back to Here*, *Take This One Out* | ADR 10840, 11280 |
 | · | | | | | |
 | Cut |  | Ctrl+X | missing beneath |  | ADR 10841 |
 | Copy |  | Ctrl+C | there | Ctrl+C |  |

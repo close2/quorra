@@ -172,6 +172,9 @@ What follows is why each later addition passed the test.
 - Page one's interpretation before a viewport, `Viewer::anticipate`, crosses as a frame kind of the
   same sort, `FRAME_ANTICIPATE`, asked for after the open so that the open's answer does not wait
   for the page and the page asks its host for anything inside an exchange (ADR 4271).
+- What *Undo* would take back and *Redo* do again, `Viewer::undo_and_redo`, crosses as `FRAME_STEPS`, asked
+  while the list of commands is up. The host refuses a text, a list of pages or a nesting larger than
+  the viewer makes (ADR 11283).
 - `Command::Scripts` crosses as its arm, never as the runner maker it holds: the worker's viewer is
   handed a relay per document, and each run and each question call is a frame kind of the confined
   wire's own, `FRAME_SCRIPT`, which the host answers with `FRAME_SCRIPT_ANSWER` from the runner the

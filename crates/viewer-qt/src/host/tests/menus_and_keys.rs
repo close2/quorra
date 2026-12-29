@@ -241,3 +241,72 @@ fn a_command_found_by_its_word_is_done_and_remembered() {
     assert_eq!(host.panel_shown, !before);
     assert_eq!(host.command_lines("")[0].index, panel);
 }
+
+/// *What I Changed* is told to the panel only while the panel is on the screen at it, and its command
+/// brings it there; a line goes back from inside itself (ADR 11280).
+#[test]
+fn what_was_changed_is_listed_while_it_is_looked_at() {
+    let mut host = opened(&super::committed());
+    let about = u8::try_from(viewer_host::Tab::Document.index()).expect("six panels");
+    let listed = |host: &Host| -> Vec<(String, u32, String)> {
+        host.rows(about)
+            .into_iter()
+            .skip_while(|row| row.label != "What I Changed")
+            .map(|row| (row.label, row.depth, row.detail))
+            .collect()
+    };
+    let note = |text: &str| {
+        viewer_core::Command::Edit(viewer_core::Edit::Note {
+            at: (100.0, 100.0),
+            text: text.to_owned(),
+        })
+    };
+    host.dispatch(note("one"));
+    assert!(listed(&host).is_empty(), "nobody looks");
+    let found = host.command_lines("what i changed")[0].index;
+    host.choose_found_command(found);
+    assert!(host.panel_shown && host.update.changes);
+    host.dispatch(note("two"));
+    let lines = listed(&host);
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|(_, depth, _)| *depth == 0)
+            .map(|(label, _, detail)| format!("{label}|{detail}"))
+            .collect::<Vec<_>>(),
+        [
+            "What I Changed|",
+            "Copy the List|",
+            "Note \"two\"|Page Cover",
+            "Note \"one\"|Page Cover",
+            "The Document as Opened|"
+        ]
+    );
+    let back = host
+        .rows(about)
+        .iter()
+        .rposition(|row| row.label == "Back to Here")
+        .expect("the document as opened has it");
+    host.activate_row(about, back);
+    assert!(
+        host.rows(about)
+            .iter()
+            .filter(|row| row.label.starts_with("Note"))
+            .all(|row| row.stands == 1 && row.beneath),
+        "both are pale"
+    );
+    // Turned away from, the list is not told of what is done.
+    host.panel_turned_to(0);
+    host.dispatch(note("three"));
+    assert!(
+        !listed(&host)
+            .iter()
+            .any(|(label, _, _)| label.contains("three"))
+    );
+    host.panel_turned_to(usize::from(about));
+    assert!(
+        listed(&host)
+            .iter()
+            .any(|(label, _, _)| label.contains("three"))
+    );
+}

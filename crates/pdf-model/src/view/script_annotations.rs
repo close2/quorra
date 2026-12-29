@@ -237,11 +237,7 @@ impl ViewState {
         }
         match change {
             AnnotationChange::Hidden(hidden) => {
-                self.set_hidden(annotation, *hidden);
-                self.scripting
-                    .annotations
-                    .hidden
-                    .insert(annotation, *hidden);
+                self.hide_by_script(annotation, *hidden);
             }
             AnnotationChange::Contents(text) => {
                 if !self.set_free_text(document, annotation, text)

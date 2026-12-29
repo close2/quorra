@@ -1,6 +1,6 @@
 # 11256 — A deed is told as a value when it is done, and worded in the host
 
-Status: accepted, 2026-12-29. Builds points 1, 2 and 5 of ADR [10840](10840-the-past-is-a-list-in-plain-words-and-everything-is-in-it.md). Context: `doc/questions/A2948`.
+Status: accepted, 2026-12-29; the third row of its table is replaced by ADR [11284](11284-how-a-script-made-a-field-look-goes-with-the-act-that-ran-it.md). Builds points 1, 2 and 5 of ADR [10840](10840-the-past-is-a-list-in-plain-words-and-everything-is-in-it.md). Context: `doc/questions/A2948`.
 Code: `crates/viewer-core/src/past.rs`, `crates/viewer-core/src/open/past.rs`, `crates/viewer-host/src/past.rs`. Clauses: ISO 32000-2 §12.4.2, §12.7.5.3, §14.9.3.
 
 ## The question

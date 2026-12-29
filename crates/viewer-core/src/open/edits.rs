@@ -21,6 +21,9 @@ use super::{Done, Open};
 pub(crate) struct Beside {
     /// What moved, by how many entries of the log stood before it.
     pub(super) moved: BTreeMap<usize, pdf_model::view::MovedFields>,
+    /// What was said of how fields and annotations look and is in no entry, by how many entries of the
+    /// log stood before it (ADR 11284).
+    looks: BTreeMap<usize, pdf_model::view::Looks>,
     /// The act that made each entry, in the log's order.
     acts: Vec<u64>,
     /// What each entry was, in the log's order, as the list of what was done says it.
@@ -28,6 +31,8 @@ pub(crate) struct Beside {
     /// The saves of this document, each at its place in the log, for the list of what was done
     /// (ADR 11258).
     pub(super) saves: Vec<super::past::SavePoint>,
+    /// How often the list of what was done came to be another one ([`crate::Viewer::past_count`]).
+    pub(super) told: u64,
     /// The act being carried out.
     act: u64,
     /// The last number given to an act.
@@ -38,9 +43,11 @@ impl Default for Beside {
     fn default() -> Self {
         Self {
             moved: BTreeMap::new(),
+            looks: BTreeMap::new(),
             acts: Vec::new(),
             noted: Vec::new(),
             saves: Vec::new(),
+            told: 0,
             act: FIRST_ACT,
             latest: FIRST_ACT,
         }
@@ -280,6 +287,8 @@ impl Open {
     /// two edits touched one field. Replaying costs one pass over the log per undo, and the log
     /// is what a person did in one sitting.
     pub(crate) fn replay(&mut self) {
+        self.past_moved();
+        self.keep_looks(false);
         let log = std::mem::take(&mut self.log);
         self.go_on_with(REPLAYED);
         self.view.clear_all_fields();
@@ -288,6 +297,7 @@ impl Open {
         self.view.clear_all_attachments();
         self.view.clear_all_rearrangements();
         self.view.clear_added_pages();
+        self.view.clear_all_looks();
         self.restand();
         self.move_beside(0);
         let out = self.taken_out(&log);
@@ -296,6 +306,7 @@ impl Open {
                 // Nothing the document did rests on it ([`Self::taking_out`]), and what was added
                 // after it is named by the numbers it had.
                 self.view.numbers_at_least(self.numbers_after(at));
+                self.look_beside(at.saturating_add(1), false);
                 continue;
             }
             // An import adds its pages before the annotations that may be on them.
@@ -308,9 +319,13 @@ impl Open {
             }
             self.move_beside(at.saturating_add(1));
         }
+        for after in self.cursor.saturating_add(1)..=log.len() {
+            self.look_beside(after, false);
+        }
         self.log = log;
         // Everything the replay moved is what the log and `beside` say already.
         let _ = self.view.take_moved_fields();
+        let _ = self.view.take_looks();
         // An undo may have taken an added page away, the one being read among them.
         self.recount();
         self.page_index = self.page_index.min(self.page_count.saturating_sub(1));
@@ -327,6 +342,40 @@ impl Open {
             self.view.move_fields(moved);
             self.restand();
         }
+        self.look_beside(after, true);
+    }
+
+    /// Says again how things look, as it was said after the log's first `after` entries: all of it where
+    /// the entry before it `stands`, and else what no undo takes back.
+    fn look_beside(&mut self, after: usize, stands: bool) {
+        let Some(looks) = self.beside.looks.get(&after) else {
+            return;
+        };
+        if stands {
+            self.view.put_looks(looks);
+        } else {
+            let mut looks = looks.clone();
+            looks.keep_what_stands();
+            self.view.put_looks(&looks);
+        }
+    }
+
+    /// Keeps what was said of how things look since this was last asked, beside the entry it followed.
+    /// What scripts said goes `with_the_entry` when that is undone; and else it stands, as a person's
+    /// click on a button that shows a part of the form does (ADR 11284).
+    fn keep_looks(&mut self, with_the_entry: bool) {
+        let mut looks = self.view.take_looks();
+        if looks.is_empty() {
+            return;
+        }
+        if with_the_entry {
+            looks.go_with_the_entry();
+        }
+        self.beside
+            .looks
+            .entry(self.cursor)
+            .or_default()
+            .then(looks);
     }
 
     /// Keeps what moved the fields since the last entry and is no entry itself, beside the entry
@@ -336,17 +385,30 @@ impl Open {
     /// person to lose them. **A page added always is a step**: its objects take numbers, which an
     /// edit undone before it and redone after it would find taken (ADR 10082).
     fn keep_beside(&mut self) {
+        let own = self.made_the_last(self.beside.act);
+        self.keep_beside_as(own);
+    }
+
+    /// [`Self::keep_beside`], where what moved is known to be the last entry's `own` doing or not.
+    /// How things look goes with that entry where it is, or where values moved with it, which do.
+    fn keep_beside_as(&mut self, own: bool) {
         let Some(moved) = self.view.take_moved_fields() else {
+            self.keep_looks(own);
             return;
         };
         if moved.adds_pages() && !self.made_the_last(self.beside.act) {
             self.step_of(moved);
         } else {
+            // What a script did after an edit may hold that edit in its place.
+            if self.cursor > 0 {
+                self.past_moved();
+            }
             self.beside
                 .moved
                 .entry(self.cursor)
                 .or_default()
                 .then(moved);
+            self.keep_looks(true);
         }
     }
 
@@ -363,6 +425,8 @@ impl Open {
             Doing::Persons => {
                 if let Some(moved) = self.view.take_moved_fields() {
                     self.step_of(moved);
+                } else {
+                    self.keep_looks(false);
                 }
             }
             Doing::Answers => self.keep_what_an_answer_did(Some(self.beside.act)),
@@ -380,11 +444,13 @@ impl Open {
     /// was asked and nothing of what the person took back meanwhile (ADR 10146).
     pub(crate) fn keep_what_an_answer_did(&mut self, act: Option<u64>) {
         if act.is_some_and(|act| act == REPLAYED || self.made_the_last(act)) {
-            self.keep_beside();
+            self.keep_beside_as(true);
         } else if let Some(moved) = self.view.take_moved_fields() {
             // not a repair: a run past the most a view state keeps a record of has no act, and the
             //   answer's own is the nearest there is.
             self.step_between(moved, act.unwrap_or(self.beside.act));
+        } else {
+            self.keep_looks(false);
         }
     }
 
@@ -398,9 +464,12 @@ impl Open {
 
     /// `moved` as an entry of its own, a new edit as any is: what was undone goes.
     fn step_of(&mut self, moved: pdf_model::view::MovedFields) {
+        let looks = self.view.take_looks();
         let before = self.before(&Done::Acted);
         self.log_applied(Done::Acted, before);
         self.beside.moved.insert(self.cursor, moved);
+        self.view.put_looks(&looks);
+        self.keep_looks(true);
     }
 
     /// `moved` as an entry of its own, made by `act`, with what was undone still behind it.
@@ -410,8 +479,10 @@ impl Open {
             self.step_of(moved);
             return;
         }
+        self.past_moved();
         let undone = self.cursor.saturating_add(1);
         let behind = self.beside.moved.split_off(&undone);
+        let looks_behind = self.beside.looks.split_off(&undone);
         self.log.insert(self.cursor, Done::Acted);
         self.beside.acts.insert(self.cursor, act);
         let before = self.before(&Done::Acted);
@@ -425,6 +496,12 @@ impl Open {
                 .into_iter()
                 .map(|(place, moved)| (place.saturating_add(1), moved)),
         );
+        self.beside.looks.extend(
+            looks_behind
+                .into_iter()
+                .map(|(place, looks)| (place.saturating_add(1), looks)),
+        );
+        self.keep_looks(true);
     }
 
     /// The act being carried out.
@@ -680,6 +757,8 @@ impl Open {
             self.keep_beside();
         } else if let Some(moved) = self.view.take_moved_fields() {
             self.step_between(moved, self.beside.act);
+        } else {
+            self.keep_looks(false);
         }
         done
     }
@@ -740,18 +819,33 @@ impl Open {
     /// A new edit after an undo discards what was undone: the log is one sequence with a cursor,
     /// which is what makes a replay of its prefix the whole of the state.
     fn log_applied(&mut self, done: Done, before: Before) {
+        self.past_moved();
         let noted = self.noted(&done, before);
         self.log.truncate(self.cursor);
         self.beside.noted.truncate(self.cursor);
         self.beside.noted.push(noted);
         self.forget_saves_past(self.cursor);
         self.beside.acts.truncate(self.cursor);
-        self.beside.moved.split_off(&self.cursor.saturating_add(1));
+        let undone = self.cursor.saturating_add(1);
+        self.beside.moved.split_off(&undone);
+        // What stands though the entry before it is undone and gone stands behind the last one left.
+        for mut looks in self.beside.looks.split_off(&undone).into_values() {
+            looks.keep_what_stands();
+            if !looks.is_empty() {
+                self.beside
+                    .looks
+                    .entry(self.cursor)
+                    .or_default()
+                    .then(looks);
+            }
+        }
         self.log.push(done);
         self.cursor = self.log.len();
         self.beside.acts.push(self.beside.act);
-        // What moved the fields is the entry itself, which a replay applies again.
+        // What moved the fields is the entry itself, which a replay applies again, and so is what its
+        // scripts said of how they look.
         let _ = self.view.take_moved_fields();
+        let _ = self.view.take_looks();
     }
 
     /// Commits what was typed into one field, and logs the commit where there was one.
@@ -785,12 +879,15 @@ impl Open {
     /// applies, so they are kept beside it.
     pub(crate) fn log_import(&mut self, data: std::sync::Arc<pdf_model::forms_data::FormsData>) {
         let moved = self.view.take_moved_fields();
+        let looks = self.view.take_looks();
         let done = Done::Import { data };
         let before = self.before(&done);
         self.log_applied(done, before);
         if let Some(moved) = moved {
             self.beside.moved.insert(self.cursor, moved);
         }
+        self.view.put_looks(&looks);
+        self.keep_looks(true);
     }
 
     /// Abandons what was typed into one field since its last commit, and logs it where there was

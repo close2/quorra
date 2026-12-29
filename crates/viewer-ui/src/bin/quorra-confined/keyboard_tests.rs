@@ -520,7 +520,45 @@ fn a_command_is_found_by_its_word_in_the_confined_window() {
     }
     type_(&mut host, "measure");
     host.press(&Key::Named(NamedKey::Enter));
+    // Behind the question of what an undo would do, which the list put to the worker.
+    turns(&mut host, |_| false);
     assert!(!host.commands.search.shown && host.measuring.is_on());
+}
+
+/// The list says what *Undo* would take back, which only the worker knows, and dims what has nothing to do.
+#[test]
+fn the_list_of_commands_says_what_undo_would_take_back() {
+    let mut host = opened_on(a_form());
+    let line = |host: &mut Host, label: &str| {
+        host.find_a_command();
+        assert!(host.commands.search.shown);
+        turns(host, |_| false);
+        let found = host
+            .command_lines()
+            .into_iter()
+            .find(|line| viewer_host::menu::ENTRIES[line.entry].label == label)
+            .expect("the command");
+        host.find_a_command();
+        (found.way, found.dimmed)
+    };
+    let (way, dimmed) = line(&mut host, "Undo");
+    assert!(!way.contains('·') && dimmed.is_some(), "{way} {dimmed:?}");
+    host.press(&Key::Named(NamedKey::Tab));
+    type_(&mut host, "Ada");
+    turns(&mut host, |_| false);
+    let (way, dimmed) = line(&mut host, "Undo");
+    assert!(way.ends_with("\"Ada\" to \"AdaAda\" on page 1"), "{way}");
+    assert_eq!(dimmed, None);
+    assert!(line(&mut host, "Redo").1.is_some());
+    host.do_the_command(
+        viewer_host::menu::ENTRIES
+            .iter()
+            .find(|entry| entry.label == "Undo")
+            .expect("the entry"),
+    );
+    turns(&mut host, |_| false);
+    let (way, dimmed) = line(&mut host, "Redo");
+    assert!(way.contains("Ada") && dimmed.is_none(), "{way} {dimmed:?}");
 }
 
 /// The restrictions menu has its faces though no card was up before it, or it took the keys unseen.

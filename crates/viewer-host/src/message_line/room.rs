@@ -60,6 +60,7 @@ pub const fn moves_the_page(command: &Command) -> bool {
     matches!(
         command,
         Command::GoTo(_)
+            | Command::ShowChange(_)
             | Command::Scroll { .. }
             | Command::Zoom { .. }
             | Command::RotateView(_)

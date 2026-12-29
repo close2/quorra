@@ -283,6 +283,9 @@ struct Host {
     permissions: RestrictionsCard,
     /// *Find a Command…*, which is this window's menu (ADR 11166).
     commands: CommandCard,
+    /// What *Undo* and *Redo* would do, as the worker said it for the list that is up; nothing before
+    /// its answer is in.
+    steps: Option<viewer_host::past::Steps>,
     asked: Option<asking::Asked>,
     /// How many questions the document has put since the person last did something, after which it is
     /// asked about itself (ADR 10445).
@@ -482,6 +485,7 @@ impl Host {
             question: QuestionCard::default(),
             permissions: RestrictionsCard::default(),
             commands: CommandCard::default(),
+            steps: None,
             asked: None,
             in_a_row: viewer_host::question_queue::InARow::default(),
             files: viewer_host::asker::Files::default(),

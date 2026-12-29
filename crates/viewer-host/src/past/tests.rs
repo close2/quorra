@@ -1,7 +1,7 @@
 use pdf_model::view::{CommentState, Markup};
 use viewer_core::{Deed, HeldBy, Moment, PageName, PastEntry, Step, Thing};
 
-use super::{Stands, Steps, held, quoted, sentence, worded};
+use super::{Stands, Steps, WORDS, copied, held, quoted, rows, sentence, worded};
 use crate::command_search::{Recent, found};
 use crate::keys::System;
 use crate::menu::{ENTRIES, Entry, Needs};
@@ -196,13 +196,13 @@ fn a_page_has_the_name_the_document_gives_it() {
 
 #[test]
 fn long_words_are_cut_at_a_word() {
-    assert_eq!(quoted("short enough"), "\"short enough\"");
+    assert_eq!(quoted("short enough", WORDS), "\"short enough\"");
     assert_eq!(
-        quoted("the invoice was sent to the wrong address"),
+        quoted("the invoice was sent to the wrong address", WORDS),
         "\"the invoice was sent to the…\""
     );
     assert_eq!(
-        quoted("Donaudampfschifffahrtsgesellschaftskapitän"),
+        quoted("Donaudampfschifffahrtsgesellschaftskapitän", WORDS),
         "\"Donaudampfschifffahrtsgesell…\"",
         "one long word is cut where the room ends"
     );
@@ -302,4 +302,84 @@ fn the_list_says_where_the_document_stands_and_what_holds_a_line() {
         Some("This cannot be taken out alone. This rests on it: note on page 4 moved.")
     );
     assert_eq!(held(HeldBy::Gone, &past), "This is taken back already.");
+}
+
+/// The list as the windows' trees get it (ADR 11280): newest on top, where it was done beneath it, what
+/// can be done with a line inside the line, and the document as it was opened at the foot.
+#[test]
+fn the_rows_say_the_place_and_offer_what_can_be_done() {
+    let at = |edits| Moment { edits, acts: 0 };
+    let entry = |edits, deed, taken_back, taken_out, held_by| PastEntry {
+        at: at(edits),
+        step: step(deed),
+        taken_back,
+        taken_out,
+        held_by,
+    };
+    let secret = Deed::Secret {
+        field: "PIN".to_owned(),
+    };
+    let past = [
+        entry(4, secret, true, false, Some(HeldBy::Gone)),
+        entry(3, Deed::Moved(Thing::Note), false, false, None),
+        entry(
+            2,
+            Deed::Note {
+                text: "ask Ada".to_owned(),
+            },
+            false,
+            false,
+            Some(HeldBy::Later(at(3))),
+        ),
+        entry(
+            1,
+            Deed::Deleted(Thing::Stamp),
+            false,
+            true,
+            Some(HeldBy::Gone),
+        ),
+    ];
+    let shown: Vec<String> = rows(&worded(&past))
+        .iter()
+        .map(|row| {
+            let under: Vec<String> = row
+                .children
+                .iter()
+                .map(|child| {
+                    let detail = child.detail.as_deref();
+                    detail.map_or_else(
+                        || child.label.clone(),
+                        |detail| format!("{} ({detail})", child.label),
+                    )
+                })
+                .collect();
+            format!(
+                "{} | {} | {}",
+                row.label,
+                row.detail.as_deref().unwrap_or_default(),
+                under.join(", ")
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "What I Changed |  | ",
+            "Copy the List |  | ",
+            "\"PIN\" filled in | Page 4, taken back | Back to Here",
+            "Note moved | Page 4 | Take This One Out",
+            "Note \"ask Ada\" | Page 4 | Back to Here, \
+             Cannot Be Taken Out Alone (Rests on it: note on page 4 moved)",
+            "Stamp deleted | Page 4, taken out | Back to Here",
+            "The Document as Opened |  | Back to Here",
+        ]
+    );
+    assert!(rows(&[]).is_empty(), "nothing done is no list");
+}
+
+#[test]
+fn a_copied_list_is_counted() {
+    assert!(copied("").contains("no list"));
+    assert_eq!(copied("a\n"), "The list is copied: one change.");
+    assert_eq!(copied("a\nb\n"), "The list is copied: 2 changes.");
 }

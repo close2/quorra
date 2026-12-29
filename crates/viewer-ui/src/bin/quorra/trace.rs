@@ -474,6 +474,7 @@ pub(crate) fn describe_command(command: &Command) -> String {
         Command::Undo => "undo".to_owned(),
         Command::BackTo(at) => format!("back to {} and {}", at.edits, at.acts),
         Command::TakeOut(at) => format!("take out {} and {}", at.edits, at.acts),
+        Command::ShowChange(at) => format!("show change {} and {}", at.edits, at.acts),
         Command::Redo => "redo".to_owned(),
         Command::Save => "save".to_owned(),
         Command::SaveRevocation => "save with the fetched revocation material".to_owned(),

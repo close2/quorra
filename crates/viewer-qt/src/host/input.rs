@@ -285,14 +285,12 @@ impl Host {
             // what the reader had rather than what the document last permitted.
             viewer_host::WindowAct::Panel => {
                 self.panel_shown = !self.panel_shown;
+                self.build_the_panels_owed();
                 self.update.window = true;
             }
             // The tab is turned to as a document's own `/PageMode` turns to one.
-            viewer_host::WindowAct::ShowPanel(tab) => {
-                self.panel_shown = true;
-                self.panel_asked = Some(tab);
-                self.update.window = true;
-            }
+            viewer_host::WindowAct::ShowPanel(tab) => self.show_panel(tab),
+            viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             // §12.9's measuring. No pixel of the page is different: what the mode changes is
             // that a press is a point rather than the start of the text selection.
             viewer_host::WindowAct::Measure => {

@@ -476,6 +476,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         Command::Present(..)
         | Command::Resize { .. }
         | Command::GoTo(..)
+        | Command::ShowChange(..)
         | Command::Zoom { .. }
         | Command::Scroll { .. }
         | Command::View(..)

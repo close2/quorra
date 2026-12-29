@@ -649,6 +649,16 @@ pub struct Structured {
     pub cut: viewer_core::StructureCut,
 }
 
+/// What an undo would take back and a redo do again, each where there is something
+/// ([`Confined::undo_and_redo`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Steps {
+    /// What an undo takes back.
+    pub undo: Option<viewer_core::Step>,
+    /// What a redo does again.
+    pub redo: Option<viewer_core::Step>,
+}
+
 /// The answer to a [`Query`], owned.
 ///
 /// [`viewer_core::Answer`] borrows the viewer's own state, and there is no viewer on this side of
@@ -1623,6 +1633,23 @@ impl Confined {
                 self.scripts.heard(&events);
                 Ok(self.asked.admit_unprompted(events))
             }
+            protocol::FRAME_REFUSAL => Err(refusal(&payload)),
+            _ => Err(ConfinedError::UnrecognisedFrame),
+        }
+    }
+
+    /// What [`Command::Undo`] would take back in `document` now, and what [`Command::Redo`] would do again:
+    /// [`viewer_core::Viewer::undo_and_redo`] across the boundary, answered from what each edit wrote
+    /// down as it was made. No page is read for it (ADR 11283).
+    ///
+    /// # Errors
+    ///
+    /// See [`ConfinedError`].
+    pub fn undo_and_redo(&mut self, document: DocumentId) -> Result<Steps, ConfinedError> {
+        let asked = protocol::encode_steps_of(document);
+        let (kind, payload) = self.exchange(protocol::FRAME_STEPS, &asked, None)?;
+        match kind {
+            protocol::FRAME_STEPS => Ok(protocol::decode_steps(&payload)?),
             protocol::FRAME_REFUSAL => Err(refusal(&payload)),
             _ => Err(ConfinedError::UnrecognisedFrame),
         }

@@ -3,20 +3,26 @@
 //! The list and its card are the ones `quorra` has. This window shows no words marked, no panel and no
 //! second document, so what needs them stands in the list with that reason: a person who looks for
 //! *Copy* learns where it is, and not that the program has none.
+//!
+//! **What *Undo* would take back is the worker's to say**, for the log of what was done is in it. It is
+//! asked while the list is up and at no other time, and the list does not wait: until the answer is in, the
+//! two stand there with their own names (ADR 11283).
 
 use std::time::Instant;
 
+use viewer_confined::ConfinedError;
 use viewer_core::{Command, Query, Selection};
 use viewer_host::command_search::Line;
 use viewer_host::menu::{Does, Entry, Needs, decided};
+use viewer_host::past::Steps;
 use viewer_host::{Decided, Mode, WindowAct};
 use viewer_ui::chrome::{Chrome, CommandPress};
 use viewer_ui::winit_input::SYSTEM;
 use winit::event::MouseScrollDelta;
 use winit::keyboard::Key;
 
-use crate::Host;
-use crate::exchange::Held;
+use crate::exchange::{Answer, Held};
+use crate::{DOCUMENT, Host};
 
 /// Why a command this window has no place for does nothing.
 const ELSEWHERE: &str =
@@ -56,6 +62,7 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::FindAgain { .. }
         | WindowAct::Panel
         | WindowAct::ShowPanel(_)
+        | WindowAct::ShowChanges
         | WindowAct::Notices
         | WindowAct::Present
         | WindowAct::Preferences
@@ -82,7 +89,7 @@ const fn has(act: WindowAct) -> bool {
 impl Host {
     /// A key as the list has it, or the key that puts the list up. Whether it was one of them.
     ///
-    /// Taken at once however busy the worker is, for the list asks it nothing.
+    /// Taken at once however busy the worker is, for the list waits for no answer of it.
     pub(crate) fn commands_key(&mut self, key: &Key) -> bool {
         let key = key.as_ref();
         if let Some(viewer_host::Meaning::Window(WindowAct::FindCommand)) = self.meaning(&key) {
@@ -106,7 +113,40 @@ impl Host {
         }
         self.permissions.hide();
         self.commands.search.toggle();
+        self.steps = None;
+        self.owe_the_steps();
         self.card_changed();
+    }
+
+    /// Owes the list what *Undo* and *Redo* would do now, where the list is up. Asked once the worker is
+    /// free, behind all that was done before.
+    pub(crate) fn owe_the_steps(&mut self) {
+        if self.commands.search.shown && !self.held.iter().any(|held| matches!(held, Held::Steps)) {
+            self.hold(Held::Steps);
+        }
+    }
+
+    /// Asks the worker what *Undo* and *Redo* would do, where the list that says it is still up.
+    pub(crate) fn ask_the_steps(&mut self) {
+        if self.commands.search.shown && self.confined.is_some() {
+            self.start(|confined| Answer::Steps(confined.undo_and_redo(DOCUMENT)));
+        }
+    }
+
+    /// Takes in what they would do.
+    pub(crate) fn take_the_steps(&mut self, steps: Result<viewer_confined::Steps, ConfinedError>) {
+        match steps {
+            Ok(steps) => {
+                self.steps = Some(Steps::made_of(steps.undo.as_ref(), steps.redo.as_ref()));
+            }
+            Err(problem) => {
+                self.died(&problem);
+                return;
+            }
+        }
+        if self.commands.search.shown {
+            self.card_changed();
+        }
     }
 
     /// Whether the interface's own faces are there, loaded the first time a card needs them; said where
@@ -189,6 +229,9 @@ impl Host {
             .commands
             .search
             .lines(SYSTEM, &|entry| self.command_dimmed(entry));
+        if let Some(steps) = &self.steps {
+            steps.beneath(&mut lines);
+        }
         if self.commands.search.typed().is_empty() {
             lines.sort_by_key(|line| line.dimmed == Some(ELSEWHERE));
         }
@@ -215,10 +258,11 @@ impl Host {
         entry.missing(match entry.needs {
             Needs::LongDraw => self.waiting.is_some(),
             Needs::Conversion => self.converter.is_running(),
-            // What was done is in the worker's log, and an undo that finds nothing does nothing.
+            // Not dimmed before the worker has said it: an undo that finds nothing does nothing.
+            Needs::ToUndo => self.steps.as_ref().is_none_or(|steps| steps.undo.is_some()),
+            Needs::ToRedo => self.steps.as_ref().is_none_or(|steps| steps.redo.is_some()),
             Needs::Nothing
-            | Needs::ToUndo
-            | Needs::ToRedo
+            | Needs::Changes
             | Needs::MarkedWords
             | Needs::HeldThing
             | Needs::AnotherDocument

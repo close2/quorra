@@ -200,8 +200,9 @@ There are two shapes of window, and the difference is who draws the field.
   for a few keys alone: F6, which goes round the window's parts, and, while the tools stand large with
   words, Ctrl + F1, Alt with a tab's letter, and a letter or Escape while the letters are shown
   (`crates/viewer-host/src/ribbon.rs::press`, ADR 11188). The menu key, and Shift with F10, opens the
-  toolkit's own menu of a text field, with this program's lines beneath it (ADR 11212). Every other key is
-  the control's.
+  toolkit's own menu of a text field, with this program's lines beneath it (ADR 11212). A letter with Alt
+  alone is the window's too, which GTK's controls leave to it and Qt's would type
+  (`crates/viewer-qt/cpp/window.cpp`'s `altChordInAField`, ADR 11282). Every other key is the control's.
 - **`quorra` draws the field itself.** It places no toolkit control: a click aims the keyboard at
   the field (`crates/viewer-ui/src/bin/quorra/typing/aiming.rs::aim_at_field`, through `Query::FieldAt`),
   and the caret and the selection are asked of the core (`Query::Caret`, `Query::FieldSelection`)
@@ -326,7 +327,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250 and ADR 11251, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251 and ADR 11282, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -370,7 +371,8 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    that an undo and a redo replay the log (ADR 1787), and marks the page stale. What the document did to
    its fields itself — its opening's scripts, a reset, an import, a timer — is no entry a person made
    and is kept beside the entry it followed, so the replay puts it back where it stood
-   (`crates/pdf-model/src/view/beside_the_log.rs`, ADR 10051). What a person's answer lets a script do
+   (`crates/pdf-model/src/view/beside_the_log.rs`, ADR 10051), and with it how its scripts made a field look, where the
+   act that ran them is in the log (`crates/pdf-model/src/view/looks.rs`, ADR 11284). What a person's answer lets a script do
    goes with the act that asked while that is the last one, and is a step of its own after it
    (ADRs 10106, 10146), and a press in the command after a button's value goes with that value (ADR 10319). An undo stops only where `crates/viewer-core/src/open/edits.rs::steps_at`
    allows: a field's typing and the commit that ended it are one step, so no undo leaves a field typed
@@ -458,7 +460,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256 and ADR 11257, and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257 and ADR 11284, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 

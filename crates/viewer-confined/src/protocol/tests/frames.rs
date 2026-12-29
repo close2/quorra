@@ -735,7 +735,12 @@ fn a_page_read_beside_the_answers_crosses_and_how_long_round_trips() {
 /// its three states and refuses anything else (ADR 4244).
 #[test]
 fn a_read_ahead_and_its_cancel_cross_and_its_answer_round_trips() {
-    for kind in [FRAME_READ_AHEAD, FRAME_CANCEL_READ_AHEAD, FRAME_ANTICIPATE] {
+    for kind in [
+        FRAME_READ_AHEAD,
+        FRAME_CANCEL_READ_AHEAD,
+        FRAME_ANTICIPATE,
+        FRAME_STEPS,
+    ] {
         let header = confined_transport::frame::header(kind, 0);
         assert_eq!(parse_frame_header(header), Some((kind, 0)));
     }

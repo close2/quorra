@@ -67,6 +67,7 @@ fn panel(outline: &Outline) -> pdf_render::DisplayList {
         metadata: None,
         page_count: 0,
         pages: None,
+        changes: &[],
     };
     let chrome = Chrome::compiled_in_only().expect("compiled-in faces are available");
     let mut sidebar = Sidebar::default();

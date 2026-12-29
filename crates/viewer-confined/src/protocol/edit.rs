@@ -84,12 +84,7 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
         Edit::Markup { kind, colour } => {
             writer
                 .u8(1)
-                .u8(match kind {
-                    Markup::Highlight => 0,
-                    Markup::Underline => 1,
-                    Markup::StrikeOut => 2,
-                    Markup::Squiggly => 3,
-                })
+                .u8(markup_code(*kind))
                 .f32(colour[0])
                 .f32(colour[1])
                 .f32(colour[2]);
@@ -225,8 +220,35 @@ fn decode_comment(code: u8, reader: &mut Reader<'_>) -> Result<Edit, ProtocolErr
     })
 }
 
+/// One byte for one of §12.5.6.10's four marks over words.
+pub(super) fn markup_code(kind: Markup) -> u8 {
+    match kind {
+        Markup::Highlight => 0,
+        Markup::Underline => 1,
+        Markup::StrikeOut => 2,
+        Markup::Squiggly => 3,
+    }
+}
+
+/// [`markup_code`] read back, refusing a byte no mark has.
+pub(super) fn markup_of(reader: &mut Reader<'_>) -> Result<Markup, ProtocolError> {
+    let what = "a markup kind";
+    Ok(match reader.u8(what)? {
+        0 => Markup::Highlight,
+        1 => Markup::Underline,
+        2 => Markup::StrikeOut,
+        3 => Markup::Squiggly,
+        value => {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: u32::from(value),
+            });
+        }
+    })
+}
+
 /// One byte for one of Table 174's seven states.
-fn state_code(state: CommentState) -> u8 {
+pub(super) fn state_code(state: CommentState) -> u8 {
     match state {
         CommentState::Marked => 0,
         CommentState::Unmarked => 1,
@@ -239,7 +261,7 @@ fn state_code(state: CommentState) -> u8 {
 }
 
 /// [`state_code`] read back, refusing a byte no state has.
-fn state_of(reader: &mut Reader<'_>) -> Result<CommentState, ProtocolError> {
+pub(super) fn state_of(reader: &mut Reader<'_>) -> Result<CommentState, ProtocolError> {
     let what = "an annotation state";
     Ok(match reader.u8(what)? {
         0 => CommentState::Marked,
@@ -279,18 +301,7 @@ pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError
             value: decode_entered(reader)?,
         },
         1 => Edit::Markup {
-            kind: match reader.u8("a markup kind")? {
-                0 => Markup::Highlight,
-                1 => Markup::Underline,
-                2 => Markup::StrikeOut,
-                3 => Markup::Squiggly,
-                value => {
-                    return Err(ProtocolError::Unrecognised {
-                        what: "a markup kind",
-                        value: u32::from(value),
-                    });
-                }
-            },
+            kind: markup_of(reader)?,
             colour: [
                 reader.f32("a markup colour")?,
                 reader.f32("a markup colour")?,

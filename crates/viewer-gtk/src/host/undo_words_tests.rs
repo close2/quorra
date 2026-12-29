@@ -82,3 +82,78 @@ fn undo_and_redo_say_what() {
     host.state.viewer.handle(Command::Undo).for_each(drop);
     assert_eq!(labels(&menu).len(), before.len(), "and nothing else moved");
 }
+
+/// *What I Changed* stands in the panel once it is asked for, follows what is done without being built
+/// again, and takes a change back from inside its line (ADR 11280).
+#[gtk4::test]
+fn what_was_changed_is_listed_and_followed() {
+    use viewer_host::RowAction;
+
+    let host = a_window();
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    let note = |text: &str| {
+        Command::Edit(Edit::Note {
+            at: (100.0, 100.0),
+            text: text.to_owned(),
+        })
+    };
+    {
+        let mut host = host.borrow_mut();
+        host.dispatch(note("one"));
+        assert!(host.state.changes_shown.is_none(), "nobody looks");
+        let entry = ENTRIES
+            .iter()
+            .position(|entry| entry.label == "What I Changed");
+        host.choose_command(entry.expect("the table has it"));
+    }
+    turn_until(&host, "listed the change", |host| {
+        host.state.changes_shown.is_some_and(|count| count > 0)
+    });
+    let built = host.borrow().changes.clone().expect("a tree");
+    assert_eq!(built.lines(), ["Note \"one\"", "The Document as Opened"]);
+    host.borrow_mut().dispatch(note("two"));
+    // The same tree, not another one: `built` sees the new line.
+    assert_eq!(
+        built.lines(),
+        ["Note \"two\"", "Note \"one\"", "The Document as Opened"]
+    );
+    let opened = viewer_core::Moment::default();
+    let act = host.borrow().row_sink();
+    act(&RowAction::BackTo(opened));
+    assert_eq!(host.borrow().state.viewer.past(super::DOCUMENT).len(), 2);
+    assert!(
+        host.borrow()
+            .state
+            .viewer
+            .past(super::DOCUMENT)
+            .iter()
+            .all(|entry| entry.taken_back)
+    );
+}
+
+/// Turned to by hand, the panel has the list as well: nobody has to ask for it by its name.
+#[gtk4::test]
+fn the_list_is_filled_as_its_panel_is_turned_to() {
+    let host = a_window();
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    let tabs = {
+        let mut host = host.borrow_mut();
+        host.dispatch(Command::Edit(Edit::Note {
+            at: (100.0, 100.0),
+            text: "one".to_owned(),
+        }));
+        host.ui
+            .tabs
+            .set_current_page(Some(super::panels::notebook_page(viewer_host::Tab::Pages)));
+        host.panel_wanted = true;
+        host.apply_chrome();
+        assert!(host.state.changes_shown.is_none());
+        host.ui.tabs.clone()
+    };
+    tabs.set_current_page(Some(super::panels::notebook_page(
+        viewer_host::Tab::Document,
+    )));
+    turn_until(&host, "listed the change", |host| {
+        host.state.changes_shown.is_some_and(|count| count > 0)
+    });
+}

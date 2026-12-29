@@ -545,6 +545,8 @@ pub struct Host {
     /// The switches of the layers panel, which follow the document's states without the panel being
     /// built again (ADR 9769).
     layer_switches: crate::tree::Switches,
+    /// The tree of the panel that holds *What I Changed*, which follows that list (ADR 11280).
+    changes: Option<crate::tree::Kept>,
     /// The controls over the page, and which fields they are for.
     placed: Vec<Placed>,
     /// The file [`Self::placed`] and [`Self::popups`] were built for. A control holds what was
@@ -710,6 +712,7 @@ impl Host {
                 miniatures: Rc::new(RefCell::new(Miniatures::new())),
                 previews: Rc::new(RefCell::new(panel::Previews::new())),
                 layer_switches: crate::tree::Switches::default(),
+                changes: None,
                 placed: Vec::new(),
                 placed_in: None,
                 popups_in: None,

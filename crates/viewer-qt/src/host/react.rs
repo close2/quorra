@@ -85,8 +85,7 @@ impl Host {
                 break;
             }
         }
-        let owed = self.state.take_the_panels_owed();
-        self.build_the_panels(&owed);
+        self.build_the_panels_owed();
         if self.refresh() {
             self.leave_the_fields();
         }

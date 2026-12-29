@@ -132,7 +132,8 @@ impl App {
                 None => self
                     .commands
                     .aloud(&self.command_lines())
-                    .or_else(|| self.line_aloud()),
+                    .or_else(|| self.line_aloud())
+                    .or_else(|| self.panel_aloud()),
             };
         };
         match card {

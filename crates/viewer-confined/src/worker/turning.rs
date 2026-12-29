@@ -433,6 +433,7 @@ fn may_bring_a_page(command: &Command, until: Until) -> bool {
                     | Command::Edit(Edit::Turn { .. })
                     | Command::Find(_)
                     | Command::History(_)
+                    | Command::ShowChange(_)
                     | Command::Focus(_)
             )
 }

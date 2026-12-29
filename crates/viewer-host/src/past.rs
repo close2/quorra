@@ -21,20 +21,27 @@ use pdf_model::view::{CommentState, Markup};
 use viewer_core::{Deed, DocumentId, HeldBy, Moment, PageName, PastEntry, Step, Thing, Viewer};
 
 use crate::menu::Entry;
+use crate::panel::{PanelRow, RowAction};
 
 /// The most characters of a value, a note's words or marked text in a sentence. Two of them and a
 /// page still fit a menu.
 const WORDS: usize = 28;
 
-/// The most bytes [`crate::untrusted::said`] is given for them, in any alphabet.
-const BYTES: usize = 4 * (WORDS + 1);
+/// The most characters of the same in the list written out as text, which nobody has to fit
+/// anywhere: all a [`Deed`] carries.
+const WRITTEN: usize = 160;
 
-/// `text` in quotation marks, no longer than [`WORDS`]: cut after a whole word where there is one
+/// The most bytes [`crate::untrusted::said`] is given for `most` characters of any alphabet.
+const fn bytes(most: usize) -> usize {
+    most.saturating_add(1).saturating_mul(4)
+}
+
+/// `text` in quotation marks, no longer than `most` characters: cut after a whole word where there is one
 /// in the second half of what fits, and in the middle of a word where one word is all there is.
-fn quoted(text: &str) -> String {
+fn quoted(text: &str, most: usize) -> String {
     let text = text.trim();
-    let Some((past, _)) = text.char_indices().nth(WORDS) else {
-        return format!("\"{}\"", crate::untrusted::said(text, BYTES));
+    let Some((past, _)) = text.char_indices().nth(most) else {
+        return format!("\"{}\"", crate::untrusted::said(text, bytes(most)));
     };
     let (fits, rest) = text.split_at(past);
     let kept = if rest.starts_with(char::is_whitespace) {
@@ -42,28 +49,31 @@ fn quoted(text: &str) -> String {
     } else {
         fits.rfind(char::is_whitespace)
             .map(|at| fits.split_at(at).0)
-            .filter(|kept| kept.chars().count() >= WORDS / 2)
+            .filter(|kept| kept.chars().count() >= most / 2)
             // not a repair: one long word is cut where the room ends, there being no better place.
             .unwrap_or(fits)
     };
-    format!("\"{}…\"", crate::untrusted::said(kept.trim_end(), BYTES))
+    format!(
+        "\"{}…\"",
+        crate::untrusted::said(kept.trim_end(), bytes(most))
+    )
 }
 
 /// A field by its name, or the words for one that has none.
-fn field_called(name: &str) -> String {
+fn field_called(name: &str, most: usize) -> String {
     if name.trim().is_empty() {
         "a field without a name".to_owned()
     } else {
-        quoted(name)
+        quoted(name, most)
     }
 }
 
 /// A space and `text` in quotation marks, or nothing where there is no text.
-fn with(text: &str) -> String {
+fn with(text: &str, most: usize) -> String {
     if text.trim().is_empty() {
         String::new()
     } else {
-        format!(" {}", quoted(text))
+        format!(" {}", quoted(text, most))
     }
 }
 
@@ -71,7 +81,7 @@ fn with(text: &str) -> String {
 fn called(page: &PageName) -> String {
     match &page.label {
         Some(label) if !label.trim().is_empty() => {
-            crate::untrusted::said(label.trim(), BYTES).clone()
+            crate::untrusted::said(label.trim(), bytes(WORDS))
         }
         _ => page.index.saturating_add(1).to_string(),
     }
@@ -79,10 +89,15 @@ fn called(page: &PageName) -> String {
 
 /// Where: *" on page 4"*, *" on pages 2 to 3"*, or nothing for what is on no page.
 fn place(pages: &[PageName]) -> String {
+    pages_called(pages).map_or_default(|pages| format!(" on {pages}"))
+}
+
+/// *"page 4"* or *"pages 2 to 3"*, or nothing for what is on no page.
+fn pages_called(pages: &[PageName]) -> Option<String> {
     match pages {
-        [] => String::new(),
-        [page] => format!(" on page {}", called(page)),
-        [first, .., last] => format!(" on pages {} to {}", called(first), called(last)),
+        [] => None,
+        [page] => Some(format!("page {}", called(page))),
+        [first, .., last] => Some(format!("pages {} to {}", called(first), called(last))),
     }
 }
 
@@ -129,44 +144,55 @@ const fn state(state: CommentState) -> &'static str {
 /// What was done and where, in one sentence without its full stop.
 #[must_use]
 pub fn sentence(step: &Step) -> String {
+    within(step, WORDS)
+}
+
+/// [`sentence`] with at most `most` characters of each text of the document's or the person's.
+fn within(step: &Step, most: usize) -> String {
     let on = place(&step.pages);
     match &step.deed {
         Deed::Filled { field, from, to } => {
-            let field = field_called(field);
+            let field = field_called(field, most);
             match (from.is_empty(), to.is_empty()) {
                 _ if from == to => format!("{field} filled in{on}"),
-                (true, _) => format!("{} in {field}{on}", quoted(to)),
-                (false, true) => format!("{} taken out of {field}{on}", quoted(from)),
-                (false, false) => format!("{} to {}{on}", quoted(from), quoted(to)),
+                (true, _) => format!("{} in {field}{on}", quoted(to, most)),
+                (false, true) => format!("{} taken out of {field}{on}", quoted(from, most)),
+                (false, false) => format!("{} to {}{on}", quoted(from, most), quoted(to, most)),
             }
         }
-        Deed::Secret { field } => format!("{} filled in{on}", field_called(field)),
-        Deed::Ticked { field, on: true } => format!("{} ticked{on}", field_called(field)),
+        Deed::Secret { field } => format!("{} filled in{on}", field_called(field, most)),
+        Deed::Ticked { field, on: true } => format!("{} ticked{on}", field_called(field, most)),
         Deed::Ticked { field, on: false } => {
-            format!("Tick taken out of {}{on}", field_called(field))
+            format!("Tick taken out of {}{on}", field_called(field, most))
         }
-        Deed::Picked { field } => format!("Choice in {}{on}", field_called(field)),
+        Deed::Picked { field } => format!("Choice in {}{on}", field_called(field, most)),
         Deed::FileChosen { field, file } => {
-            format!("File{} chosen for {}{on}", with(file), field_called(field))
+            format!(
+                "File{} chosen for {}{on}",
+                with(file, most),
+                field_called(field, most)
+            )
         }
-        Deed::GivenUp { field } => format!("Typing in {} given up{on}", field_called(field)),
+        Deed::GivenUp { field } => format!("Typing in {} given up{on}", field_called(field, most)),
         Deed::Marked { markup, words } if words.is_empty() => {
             format!("Words {}{on}", marked(*markup))
         }
-        Deed::Marked { markup, words } => format!("{} {}{on}", quoted(words), marked(*markup)),
-        Deed::TextBox { text } => format!("Text box{}{on}", with(text)),
+        Deed::Marked { markup, words } => {
+            format!("{} {}{on}", quoted(words, most), marked(*markup))
+        }
+        Deed::TextBox { text } => format!("Text box{}{on}", with(text, most)),
         Deed::TextBoxText { text } if text.is_empty() => format!("Text box emptied{on}"),
-        Deed::TextBoxText { text } => format!("Text box changed to{}{on}", with(text)),
-        Deed::Note { text } => format!("Note{}{on}", with(text)),
+        Deed::TextBoxText { text } => format!("Text box changed to{}{on}", with(text, most)),
+        Deed::Note { text } => format!("Note{}{on}", with(text, most)),
         Deed::NoteText { text } if text.is_empty() => format!("Note emptied{on}"),
-        Deed::NoteText { text } => format!("Note changed to{}{on}", with(text)),
-        Deed::Reply { text } => format!("Reply{}{on}", with(text)),
+        Deed::NoteText { text } => format!("Note changed to{}{on}", with(text, most)),
+        Deed::Reply { text } => format!("Reply{}{on}", with(text, most)),
         Deed::State(to) => format!("{}{on}", state(*to)),
         Deed::Deleted(what) => format!("{}{on} deleted", thing(*what)),
         Deed::Moved(what) => format!("{}{on} moved", thing(*what)),
         Deed::Resized(what) => format!("{}{on} made another size", thing(*what)),
-        Deed::Attached { file } => format!("File{} attached{on}", with(file)),
-        Deed::Detached { file } => format!("File{} taken out of the document", with(file)),
+        Deed::Attached { file } => format!("File{} attached{on}", with(file, most)),
+        Deed::Detached { file } => format!("File{} taken out of the document", with(file, most)),
         Deed::Imported => "Form data taken in from a file".to_owned(),
         Deed::ByTheDocument => "Fields changed by the document itself".to_owned(),
         Deed::TakenOut { deed, .. } => {
@@ -174,7 +200,7 @@ pub fn sentence(step: &Step) -> String {
                 deed: (**deed).clone(),
                 pages: step.pages.clone(),
             };
-            format!("Taken out: {}", behind_a_colon(&sentence(&what)))
+            format!("Taken out: {}", behind_a_colon(&within(&what, most)))
         }
         Deed::Saved => "Saved".to_owned(),
     }
@@ -187,6 +213,14 @@ fn behind_a_colon(sentence: &str) -> String {
     letters
         .next()
         .map_or_default(|first| first.to_lowercase().chain(letters).collect())
+}
+
+/// Words of this program's with a capital, as they begin a line.
+fn capital(words: &str) -> String {
+    let mut letters = words.chars();
+    letters
+        .next()
+        .map_or_default(|first| first.to_uppercase().chain(letters).collect())
 }
 
 /// What *Undo* and *Redo* would do now, each in its sentence, or nothing where there is nothing.
@@ -203,9 +237,16 @@ impl Steps {
     #[must_use]
     pub fn of(viewer: &Viewer, document: DocumentId) -> Self {
         let (undo, redo) = viewer.undo_and_redo(document);
+        Self::made_of(undo.as_ref(), redo.as_ref())
+    }
+
+    /// The sentences for what an undo takes back and a redo does again, as a viewer in another process
+    /// answered them.
+    #[must_use]
+    pub fn made_of(undo: Option<&Step>, redo: Option<&Step>) -> Self {
         Self {
-            undo: undo.as_ref().map(sentence),
-            redo: redo.as_ref().map(sentence),
+            undo: undo.map(sentence),
+            redo: redo.map(sentence),
         }
     }
 
@@ -260,14 +301,26 @@ impl Entry {
 }
 
 /// Whether the document has what a line says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Stands {
     /// It has.
+    #[default]
     Done,
     /// It is taken back, and pale until something new is done.
     TakenBack,
     /// It was taken out by itself, which is struck through and stays in its place.
     TakenOut,
+}
+
+/// What a row of the panel is where it is a line of *What I Changed*.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Change {
+    /// The line's name, by which a window finds it again in a list built anew.
+    pub at: Moment,
+    /// Whether it is the point of a save, which has the moment of the line beneath it.
+    pub saved: bool,
+    /// Whether the document has it.
+    pub stands: Stands,
 }
 
 /// One line of *What I Changed*.
@@ -278,6 +331,10 @@ pub struct Line {
     pub at: Moment,
     /// What was done and where.
     pub sentence: String,
+    /// What was done, without where: the first line of a narrow panel.
+    pub what: String,
+    /// Where, as the second: *"Page 4"*.
+    pub place: Option<String>,
     /// The page a click on the line goes to, zero-based.
     pub page: Option<usize>,
     /// Whether it is the point of a save, which is drawn as one and takes no click.
@@ -288,6 +345,9 @@ pub struct Line {
     pub back_to_here: bool,
     /// Why it cannot be taken out by itself, in a sentence, or nothing where it can.
     pub held: Option<String>,
+    /// The same as a second line beneath *Cannot Be Taken Out Alone*, or nothing where it can be or
+    /// where there is nothing to take out.
+    pub rests: Option<String>,
 }
 
 /// Everything done to `document`, the newest first.
@@ -305,6 +365,11 @@ pub fn worded(past: &[PastEntry]) -> Vec<Line> {
         .map(|entry| Line {
             at: entry.at,
             sentence: sentence(&entry.step),
+            what: sentence(&Step {
+                deed: entry.step.deed.clone(),
+                pages: Vec::new(),
+            }),
+            place: pages_called(&entry.step.pages).map(|pages| capital(&pages)),
             page: entry.step.pages.first().map(|page| page.index),
             saved: entry.step.deed == Deed::Saved,
             stands: match (entry.taken_back, entry.taken_out) {
@@ -314,8 +379,147 @@ pub fn worded(past: &[PastEntry]) -> Vec<Line> {
             },
             back_to_here: here.is_none_or(|here| here.at != entry.at),
             held: entry.held_by.map(|by| held(by, past)),
+            rests: entry.held_by.and_then(|by| rests(by, past)),
         })
         .collect()
+}
+
+/// The entry of `past` that is `at`, in its sentence behind a colon, or words for one it no longer has.
+fn later(at: Moment, past: &[PastEntry]) -> String {
+    // not a repair: a list that has moved on since names no line, and the reason stands.
+    past.iter().find(|entry| entry.at == at).map_or_else(
+        || "a later change".to_owned(),
+        |entry| behind_a_colon(&sentence(&entry.step)),
+    )
+}
+
+/// What holds an entry, short enough for a panel's second line.
+fn rests(by: HeldBy, past: &[PastEntry]) -> Option<String> {
+    match by {
+        HeldBy::Later(at) => Some(format!("Rests on it: {}", later(at, past))),
+        HeldBy::AScript => Some("Fields were worked out from it".to_owned()),
+        HeldBy::ItsReach => Some("It may have changed any field".to_owned()),
+        HeldBy::NoChange | HeldBy::Gone => None,
+    }
+}
+
+/// The rows of *What I Changed* beneath what the panel says about the document, or none where nothing
+/// was done (ADR 11280).
+///
+/// Each line has what can be done with it beneath it, shut, so that a window needs no more for it than
+/// its tree has already: a mouse opens it at its arrow, a keyboard with Right, and a screen reader says
+/// that there is something to open.
+#[must_use]
+pub fn rows(lines: &[Line]) -> Vec<PanelRow> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let does = |label: &str, action| PanelRow {
+        action,
+        ..PanelRow::item(label.to_owned())
+    };
+    let mut rows = vec![
+        PanelRow {
+            emphasis: true,
+            ..PanelRow::item(HEADING.to_owned())
+        },
+        does("Copy the List", RowAction::CopyChanges),
+    ];
+    rows.extend(lines.iter().map(|line| {
+        let mut under = Vec::new();
+        if line.back_to_here {
+            under.push(does("Back to Here", RowAction::BackTo(line.at)));
+        }
+        match (&line.held, &line.rests) {
+            (None, _) => under.push(does("Take This One Out", RowAction::TakeOut(line.at))),
+            (Some(_), Some(rests)) => under.push(PanelRow {
+                detail: Some(rests.clone()),
+                ..PanelRow::saying("Cannot Be Taken Out Alone")
+            }),
+            (Some(_), None) => {}
+        }
+        PanelRow {
+            detail: beneath(line),
+            action: if line.page.is_some() {
+                RowAction::ShowChange(line.at)
+            } else {
+                RowAction::Inert
+            },
+            change: Some(Change {
+                at: line.at,
+                saved: line.saved,
+                stands: line.stands,
+            }),
+            children: under,
+            ..PanelRow::item(line.what.clone())
+        }
+    }));
+    let opened = Moment::default();
+    let mut origin = PanelRow {
+        change: Some(Change {
+            at: opened,
+            saved: false,
+            stands: Stands::Done,
+        }),
+        ..PanelRow::item("The Document as Opened".to_owned())
+    };
+    // Where everything is taken back it stands there already. A line of a save made before the first
+    // change is at the same moment, and is the way back itself.
+    let saved_there = lines.iter().any(|line| line.at == opened);
+    if lines.iter().any(|line| line.stands != Stands::TakenBack) && !saved_there {
+        origin.children = vec![does("Back to Here", RowAction::BackTo(opened))];
+    }
+    if !saved_there {
+        rows.push(origin);
+    }
+    rows
+}
+
+/// What the part of the panel is called, and the command that shows it.
+pub const HEADING: &str = "What I Changed";
+
+/// The second line of a row: where, and whether the document has it, which a person who does not see
+/// that the row is pale is told as well.
+fn beneath(line: &Line) -> Option<String> {
+    let stands = match line.stands {
+        Stands::Done => None,
+        Stands::TakenBack => Some("taken back"),
+        Stands::TakenOut => Some("taken out"),
+    };
+    match (&line.place, stands) {
+        (Some(place), Some(stands)) => Some(format!("{place}, {stands}")),
+        (Some(place), None) => Some(place.clone()),
+        (None, Some(stands)) => Some(capital(stands)),
+        (None, None) => None,
+    }
+}
+
+/// What was changed in `document`, written out for somebody who has to be told: a line for each change
+/// the document has now, in the order they were made (ADR 11280).
+///
+/// What was taken back or out is no change of the document's, and neither is a save.
+#[must_use]
+pub fn written_out(viewer: &Viewer, document: DocumentId) -> String {
+    let past = viewer.past(document);
+    let mut text = String::new();
+    for entry in past.iter().rev() {
+        let changed = !matches!(entry.step.deed, Deed::Saved | Deed::TakenOut { .. });
+        if changed && !entry.taken_back && !entry.taken_out {
+            text.push_str(&within(&entry.step, WRITTEN));
+            text.push('\n');
+        }
+    }
+    text
+}
+
+/// What a window says once the list is on the clipboard, or where there is nothing to put there.
+#[must_use]
+pub fn copied(text: &str) -> String {
+    match text.lines().count() {
+        0 => "Nothing you changed is in the document, so there is no list to copy.".to_owned(),
+        1 => "The list is copied: one change.".to_owned(),
+        many => format!("The list is copied: {many} changes."),
+    }
 }
 
 /// Why something cannot be taken out by itself, and what can be done, in words for the person who
@@ -323,14 +527,10 @@ pub fn worded(past: &[PastEntry]) -> Vec<Line> {
 #[must_use]
 pub fn held(by: HeldBy, past: &[PastEntry]) -> String {
     match by {
-        HeldBy::Later(at) => {
-            // not a repair: a list that has moved on since names no line, and the reason stands.
-            let later = past.iter().find(|entry| entry.at == at).map_or_else(
-                || "a later change".to_owned(),
-                |entry| behind_a_colon(&sentence(&entry.step)),
-            );
-            format!("This cannot be taken out alone. This rests on it: {later}.")
-        }
+        HeldBy::Later(at) => format!(
+            "This cannot be taken out alone. This rests on it: {}.",
+            later(at, past)
+        ),
         HeldBy::AScript => "This cannot be taken out alone: the document worked out other fields \
                             after it. Go back to before it instead."
             .to_owned(),

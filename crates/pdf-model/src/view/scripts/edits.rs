@@ -446,63 +446,18 @@ impl ViewState {
         } else {
             property
         };
-        let member = property.member();
-        if widget.is_some() {
-            self.scripting
-                .one_widget
-                .extend(widgets.iter().map(|widget| (*widget, member)));
-        } else {
-            for widget in &widgets {
-                self.scripting.one_widget.remove(&(*widget, member));
-            }
-        }
-        self.scripting
-            .overrides
-            .entry(field.to_owned())
-            .or_default()
-            .record(widget, property.clone());
         match property {
-            Property::Display(display) => {
-                for widget in &widgets {
-                    self.set_hidden(*widget, !display.on_screen());
-                }
-            }
-            // Table 227 bit 1 bars a *user*, and `set_field` is where a user's value
-            // arrives, so that is where the override is read.
-            Property::ReadOnly(_) => {}
-            // What the appearance draws, and `required`, which a save writes: kept
-            // per widget for `AnnotationView::scripted`, and the page drawn again
-            // (ADR 1617).
-            // A caption is Table 192's `/CA`, `/AC` or `/RC`, drawn and saved the same
-            // way (ADR 1626).
-            Property::TextColor(_)
-            | Property::FillColor(_)
-            | Property::StrokeColor(_)
-            | Property::BorderStyle(_)
-            | Property::Alignment(_)
-            | Property::LineWidth(_)
-            | Property::TextSize(_)
-            | Property::TextFont(_)
-            | Property::CharLimit(_)
-            | Property::Required(_)
-            | Property::Caption(..)
-            | Property::Style(_)
-            // Table 234's `/Opt` as a script rewrote it: what a list box draws, what a host's
-            // control lists and what a save writes, each read as the entry it writes (ADR 1737).
-            | Property::Options(_) => {
-                for widget in &widgets {
-                    let held = self.scripting.drawn.entry(*widget).or_default();
-                    held.retain(|kept| !kept.replaces(property));
-                    held.push(property.clone());
-                }
-                *values = true;
-            }
-            other @ Property::TextFlag(..) => self.report(format!(
+            // Neither is drawn: a field on the screen or off it is no other ink of its own, and a
+            // field that is locked refuses a person's value where one arrives.
+            Property::Display(_) | Property::ReadOnly(_) => {}
+            Property::TextFlag(..) => self.report(format!(
                 "{field}: a script set Field.{}; this view state keeps it and the \
                  drawn appearance does not carry it (ADR 1603)",
-                other.member()
+                property.member()
             )),
+            _ => *values = true,
         }
+        self.set_property(field, widget, widgets, property.clone());
     }
 
     /// A script's `OCG.state = …`, made as a person's layer switch makes it, or reported where no

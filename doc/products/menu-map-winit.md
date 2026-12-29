@@ -63,7 +63,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Undo |  | Ctrl+Z | there elsewhere: by its key only | by its key | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840 |
 | Redo |  | Ctrl+Y, Ctrl+Shift+Z | there elsewhere: by its key only | by its key | Ctrl+Shift+Z, Ctrl+Y, Y; says what | ADR 10840 |
-| What I Changed |  |  | missing; the list is there beneath (ADRs 11256 to 11258) | missing |  | ADR 10840 |
+| What I Changed |  |  | there elsewhere: *Find a Command…* shows it in the panel, under *About* | not in this window | click, *Back to Here*, *Take This One Out* | ADR 10840, 11280 |
 | · | | | | | | |
 | Cut |  | Ctrl+X | missing beneath | missing |  | ADR 10841 |
 | Copy |  | Ctrl+C | there elsewhere: by its key only | not in this window | Ctrl+C |  |

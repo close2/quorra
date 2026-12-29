@@ -867,8 +867,8 @@ pub fn read_ahead_stopped(page: usize) -> String {
 /// tick, inside which §12.4.4.1's `/Dur` and §12.4.4.2's navigation node advance the page (ADR
 /// 2360); and every command that can follow a destination (§12.3.2) to a page — an annotation,
 /// outline item or thread bead activated (§12.6.4.2's `GoTo` among its actions), a box turned with
-/// what it does (ADR 10147), a find that lands on its hit, and a step along the history of views
-/// (ADR 8342); and every command that can [`uncover`](uncovers) an unread page beside a read one
+/// what it does (ADR 10147), a find that lands on its hit, a step along the history of views (ADR
+/// 8342), and the place of a change gone to (ADR 11281); and every command that can [`uncover`](uncovers) an unread page beside a read one
 /// (ADR 8365). A window handles one with its read left to it ([`Viewer::handle_unread`]); while a
 /// read is out, [`waits`] says which of them wait behind it.
 #[must_use]
@@ -882,6 +882,7 @@ pub fn may_turn(command: &Command) -> bool {
                 | Command::Edit(Edit::Turn { .. })
                 | Command::Find(_)
                 | Command::History(_)
+                | Command::ShowChange(_)
         )
 }
 
@@ -971,6 +972,7 @@ fn moves_only_the_view(command: &Command) -> bool {
                 | Command::Tick { .. }
                 | Command::Find(_)
                 | Command::History(_)
+                | Command::ShowChange(_)
                 | Command::RenderReady { .. }
                 | Command::Declined { .. }
                 | Command::Pointer {

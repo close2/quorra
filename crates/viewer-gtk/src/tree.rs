@@ -25,8 +25,10 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, pango};
 
 use pdf_syntax::ObjectId;
+use viewer_core::Moment;
 use viewer_host::c_text;
 use viewer_host::panel::{self, PanelRow, Picture, RowAction};
+use viewer_host::past::{Change, Stands};
 
 /// A file's own preview picture, where this host has decoded one.
 ///
@@ -118,22 +120,189 @@ impl Switches {
     }
 }
 
+/// A tree on the screen, which follows a list of rows that has grown or changed without being built
+/// again: what a person opened, chose and scrolled to stays, and so does the keyboard (ADR 11280).
+#[derive(Debug, Clone)]
+pub(crate) struct Kept {
+    /// The rows it shows.
+    rows: Vec<PanelRow>,
+    /// Those of the first level, as the list's model has them.
+    store: gio::ListStore,
+    /// The list, inside its scrolled window.
+    list: gtk4::ListView,
+}
+
+/// The line of *What I Changed* a row is, or is beneath.
+fn line_of(row: &PanelRow) -> Option<Moment> {
+    match row.action {
+        RowAction::BackTo(at) | RowAction::TakeOut(at) => Some(at),
+        _ => row.change.map(|change| change.at),
+    }
+}
+
+/// The row at `position` of `list`, among those a person has opened.
+fn row_at(list: &gtk4::ListView, position: u32) -> Option<gtk4::TreeListRow> {
+    list.model()?.item(position).and_downcast()
+}
+
+/// What `row` of the list shows.
+fn shown_by(row: &gtk4::TreeListRow) -> Option<PanelRow> {
+    let held = row.item().and_downcast::<glib::BoxedAnyObject>()?;
+    let row = held.borrow::<PanelRow>().clone();
+    Some(row)
+}
+
+/// Every row a person has opened down to, with its position.
+fn open_rows(list: &gtk4::ListView) -> Vec<(u32, gtk4::TreeListRow, PanelRow)> {
+    let count = list.model().map_or(0, |model| model.n_items());
+    (0..count)
+        .filter_map(|position| {
+            let row = row_at(list, position)?;
+            let shown = shown_by(&row)?;
+            Some((position, row, shown))
+        })
+        .collect()
+}
+
+/// Brings the row at `position` into sight and gives it the keyboard, once the list has laid it out.
+fn enter(list: &gtk4::ListView, position: u32) {
+    // An action of the list's own, which answers for a position it has.
+    let _ = list.activate_action("list.scroll-to-item", Some(&position.to_variant()));
+    let list = list.downgrade();
+    glib::idle_add_local_once(move || {
+        let Some(list) = list.upgrade() else {
+            return;
+        };
+        let mut child = list.first_child();
+        while let Some(widget) = child {
+            let here = row_of(&widget).is_some_and(|row| row.position() == position);
+            if here {
+                widget.grab_focus();
+                return;
+            }
+            child = widget.next_sibling();
+        }
+    });
+}
+
+impl Kept {
+    /// Shows `rows` where they begin as the ones shown do, by changing only the lines that differ;
+    /// `false` is another list altogether, which is a tree to be built.
+    pub(crate) fn follow(&mut self, rows: &[PanelRow]) -> bool {
+        let same = |pair: &(&PanelRow, &PanelRow)| pair.0 == pair.1;
+        let head = self.rows.iter().zip(rows).take_while(same).count();
+        if head == 0 {
+            return false;
+        }
+        let (old, new) = (
+            self.rows.get(head..).unwrap_or_default(),
+            rows.get(head..).unwrap_or_default(),
+        );
+        let tail = old
+            .iter()
+            .rev()
+            .zip(new.iter().rev())
+            .take_while(same)
+            .count();
+        let gone = old.len().saturating_sub(tail);
+        let came = new
+            .get(..new.len().saturating_sub(tail))
+            .unwrap_or_default();
+        if gone == 0 && came.is_empty() {
+            return true;
+        }
+        let model = self.list.model().and_downcast::<gtk4::SingleSelection>();
+        let opened: Vec<Moment> = open_rows(&self.list)
+            .iter()
+            .filter(|(_, row, _)| row.is_expanded())
+            .filter_map(|(_, _, shown)| line_of(shown))
+            .collect();
+        let chosen = model
+            .as_ref()
+            .and_then(|model| row_at(&self.list, model.selected()))
+            .and_then(|row| shown_by(&row))
+            .and_then(|row| line_of(&row));
+        let entered = self.list.focus_child().is_some();
+        let came: Vec<glib::BoxedAnyObject> = came
+            .iter()
+            .map(|row| glib::BoxedAnyObject::new(row.clone()))
+            .collect();
+        self.store.splice(place(head), place(gone), &came);
+        self.rows = rows.to_vec();
+        for (_, row, shown) in open_rows(&self.list) {
+            if row.depth() == 0 && line_of(&shown).is_some_and(|at| opened.contains(&at)) {
+                row.set_expanded(true);
+            }
+        }
+        let again = open_rows(&self.list)
+            .iter()
+            .find(|(_, row, shown)| {
+                row.depth() == 0 && chosen.is_some() && line_of(shown) == chosen
+            })
+            .map(|(position, _, _)| *position);
+        if let (Some(model), Some(position)) = (model, again) {
+            model.set_selected(position);
+            if entered {
+                enter(&self.list, position);
+            }
+        }
+        true
+    }
+
+    /// What the lines of *What I Changed* on the screen say.
+    #[cfg(test)]
+    pub(crate) fn lines(&self) -> Vec<String> {
+        open_rows(&self.list)
+            .into_iter()
+            .filter(|(_, _, row)| row.change.is_some())
+            .map(|(_, _, row)| row.label)
+            .collect()
+    }
+
+    /// Brings what was changed into sight, its heading with it, and gives the newest line the keyboard.
+    pub(crate) fn enter_the_changes(&self) {
+        let rows = open_rows(&self.list);
+        let Some((newest, _, _)) = rows.iter().find(|(_, _, row)| row.change.is_some()) else {
+            return;
+        };
+        if let Some(model) = self.list.model().and_downcast::<gtk4::SingleSelection>() {
+            model.set_selected(*newest);
+        }
+        // From beneath, so that the list comes to stand with its heading at the top.
+        for position in [
+            place(rows.len()).saturating_sub(1),
+            newest.saturating_sub(2),
+        ] {
+            let _ = self
+                .list
+                .activate_action("list.scroll-to-item", Some(&position.to_variant()));
+        }
+        enter(&self.list, *newest);
+    }
+}
+
+/// A count of rows as GTK states one.
+fn place(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
 /// A scrollable tree over these rows, with `act` called for every row a person acts on. Enter on a row
 /// that shows another place ends in `leave`, and on a layer it moves the switch.
 ///
 /// `pictures` answers a file's own preview where the row asks for one, and is called from `bind`
 /// — so a collection of a hundred files opens the embedded documents of the rows on the screen
 /// and no others, which is the demand-driven rule §12.3.4's page list already follows. `switches`
-/// holds this tree's switches from here on.
+/// holds this tree's switches from here on. The second answer is what the tree is followed by.
 pub(crate) fn tree(
     rows: &[PanelRow],
     act: &Rc<dyn Fn(&RowAction)>,
     pictures: &Previews,
     switches: &Switches,
     leave: &Rc<dyn Fn()>,
-) -> gtk4::Widget {
+) -> (gtk4::Widget, Kept) {
     switches.begin(rows);
-    let model = gtk4::TreeListModel::new(store(rows), false, false, |parent| {
+    let first = store(rows);
+    let model = gtk4::TreeListModel::new(first.clone(), false, false, |parent| {
         let row = parent.downcast_ref::<glib::BoxedAnyObject>()?;
         let children = row.borrow::<PanelRow>().children.clone();
         if children.is_empty() {
@@ -187,13 +356,67 @@ pub(crate) fn tree(
             }
         }
     });
+    open_by_arrows(&list);
     bind_again_on_another_theme(&list);
 
     let scroller = gtk4::ScrolledWindow::new();
     scroller.set_child(Some(&list));
     scroller.set_vexpand(true);
     scroller.set_hexpand(true);
-    scroller.upcast()
+    let kept = Kept {
+        rows: rows.to_vec(),
+        store: first,
+        list,
+    };
+    (scroller.upcast(), kept)
+}
+
+/// Right shows what is under the row the keyboard is on, and Left hides it, or goes to the row above it
+/// where nothing is shown.
+///
+/// `GtkTreeExpander` has these keys itself and only while it has the focus, which in this list the row
+/// around it has.
+fn open_by_arrows(list: &gtk4::ListView) {
+    let keys = gtk4::EventControllerKey::new();
+    let within = list.downgrade();
+    keys.connect_key_pressed(move |_, key, _, held| {
+        let bare = !held.intersects(
+            gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::ALT_MASK
+                | gdk::ModifierType::SHIFT_MASK,
+        );
+        let row = within
+            .upgrade()
+            .filter(|_| bare)
+            .and_then(|list| Some((row_of(&list.focus_child()?)?, list)));
+        let Some((row, list)) = row else {
+            return glib::Propagation::Proceed;
+        };
+        match key {
+            gdk::Key::Right if row.is_expandable() => row.set_expanded(true),
+            gdk::Key::Left if row.is_expanded() => row.set_expanded(false),
+            gdk::Key::Left => {
+                let Some(above) = row.parent() else {
+                    return glib::Propagation::Proceed;
+                };
+                if let Some(model) = list.model().and_downcast::<gtk4::SingleSelection>() {
+                    model.set_selected(above.position());
+                }
+                enter(&list, above.position());
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+    list.add_controller(keys);
+}
+
+/// The row of the tree a row's widget shows.
+fn row_of(widget: &gtk4::Widget) -> Option<gtk4::TreeListRow> {
+    widget
+        .first_child()
+        .and_downcast::<gtk4::TreeExpander>()?
+        .list_row()
 }
 
 /// The darkest ground a light theme gives a list, near enough, and the lightest a dark one does.
@@ -370,6 +593,11 @@ fn bind(
     if let Some(attributes) = item_style(&row, ground) {
         label.set_attributes(Some(&attributes));
     }
+    if let Some(change) = row.change {
+        stand(&label, change);
+        // A narrow panel cuts a long sentence, and this is where the whole of it is read.
+        line.set_tooltip_text(Some(&c_text::shown(&row.label)));
+    }
     // `PanelRow::languages` is §14.9.2.1's: an outline entry's or a layer name's language is the
     // catalog's `/Lang`, and a §7.9.2.2.2 escape inside the title overrides it from where it
     // stands. `GtkAccessible` has no language property, so the label states each run the way this
@@ -401,7 +629,12 @@ fn bind(
         if let Some(detail) = row.detail.as_deref() {
             let second = gtk4::Label::new(Some(&c_text::shown(detail)));
             second.set_xalign(0.0);
-            second.set_ellipsize(pango::EllipsizeMode::End);
+            if row.note {
+                // The reason for something, which is no use cut off.
+                second.set_wrap(true);
+            } else {
+                second.set_ellipsize(pango::EllipsizeMode::End);
+            }
             second.add_css_class("dim-label");
             text.append(&second);
         }
@@ -434,10 +667,7 @@ fn bind(
     // §12.3.3: "[c]licking the text of any visible item activates the item". The gesture is on the
     // *text* rather than on the whole row, because a click on a layer's switch must change the
     // layer and not also activate the row the switch sits in.
-    if matches!(
-        row.action,
-        RowAction::Activate(_) | RowAction::Extract { .. }
-    ) {
+    if !matches!(row.action, RowAction::Toggle { .. } | RowAction::Inert) {
         let click = gtk4::GestureClick::new();
         let act = Rc::clone(act);
         let action = row.action.clone();
@@ -446,6 +676,24 @@ fn bind(
     }
 
     item.set_child(Some(&expander));
+}
+
+/// How a line of *What I Changed* stands: pale where it is taken back, struck through where it was taken
+/// out by itself, and slanted where it is the point of a save. Its second line says so in words.
+fn stand(label: &gtk4::Label, change: Change) {
+    let attributes = pango::AttrList::new();
+    match change.stands {
+        Stands::Done => {}
+        Stands::TakenBack => label.add_css_class("dim-label"),
+        Stands::TakenOut => {
+            label.add_css_class("dim-label");
+            attributes.insert(pango::AttrInt::new_strikethrough(true));
+        }
+    }
+    if change.saved {
+        attributes.insert(pango::AttrInt::new_style(pango::Style::Italic));
+    }
+    label.set_attributes(Some(&attributes));
 }
 
 /// Table 151's `/C` and Table 152's italic and bold, as the attributes of the row's label.

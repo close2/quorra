@@ -433,6 +433,7 @@ impl Host {
                 self.ui.tabs.set_current_page(Some(notebook_page(tab)));
                 self.apply_chrome();
             }
+            viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             // §12.9's measuring. Nothing is drawn differently: what the mode changes is that a
             // press on the page is a point rather than the start of the text selection.
             viewer_host::WindowAct::Measure => {

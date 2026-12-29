@@ -142,6 +142,16 @@ public:
     /// that the view needs and the model's roles do not carry.
     QString keyOfFlatRow(int flat) const;
 
+    /// Whether a flattened row is a line of *What I Changed*, or is beneath one: it has the panel's
+    /// whole width, and its second line under the first.
+    bool isBeneath(int flat) const;
+
+    /// The flattened row of the line of that list called `key`, or -1.
+    int flatRowOfKey(const QString& key) const;
+
+    /// The name of the line of that list `index` is or is beneath, or empty.
+    QString lineOf(const QModelIndex& index) const;
+
     QModelIndex index(int row, int column, const QModelIndex& parent) const override;
     QModelIndex parent(const QModelIndex& child) const override;
     int rowCount(const QModelIndex& parent) const override;
@@ -619,6 +629,34 @@ private:
     void placeControls();
     /// Rebuilds the three trees.
     void rebuildPanels(std::uint8_t asked);
+
+    /// What a person has opened, chosen and scrolled to among the lines of *What I Changed*, by the
+    /// lines' names, which outlast the rows (ADR 11280).
+    struct LinesInView
+    {
+        QStringList opened;
+        QString chosen;
+        int scrolled = 0;
+    };
+
+    /// That, of panel `which` as it stands.
+    LinesInView linesInView(std::size_t which) const;
+
+    /// The lines of panel `which` across its whole width, and as `lines` has them.
+    void showTheLines(std::size_t which, const LinesInView& lines);
+
+    /// The columns of a list that has such lines as wide as the panel, and no wider.
+    static void fitTheLines(QTreeView* view);
+
+    /// *What I Changed* in sight, with the keyboard on its newest line.
+    void enterTheChanges();
+
+    /// Whether this press in a field, or in a note's editor, is one of the window's Alt chords, which
+    /// the editor would type.
+    bool altChordInAField(const QObject* watched, const QKeyEvent* event) const;
+
+    /// Tells the host which of the panel's tabs is in front.
+    void tellTheTab();
     /// Brings the strip of open documents level with what the host holds.
     ///
     /// One tab per document, and the one view this window has moved into whichever is current.

@@ -1277,6 +1277,7 @@ impl Window {
             WindowAct::Find
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
+            | WindowAct::ShowChanges
             | WindowAct::Restrictions
             | WindowAct::Notices
             | WindowAct::FindCommand

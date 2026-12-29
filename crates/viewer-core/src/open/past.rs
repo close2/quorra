@@ -709,8 +709,72 @@ impl Open {
         past
     }
 
+    /// The list is another one from here on.
+    pub(super) const fn past_moved(&mut self) {
+        self.beside.told = self.beside.told.saturating_add(1);
+    }
+
+    /// [`crate::Viewer::past_count`].
+    pub(crate) const fn past_count(&self) -> u64 {
+        self.beside.told
+    }
+
+    /// Where the entry named `at` was made: its page, and the point of it in default user space
+    /// where one is known. Nothing for an entry on no page and for a moment that names none.
+    ///
+    /// Asked of the document as it stands, so a thing moved since is found where it is now, and one
+    /// taken away where the file has it.
+    pub(crate) fn where_was(&self, at: Moment) -> Option<(usize, Option<(f32, f32)>)> {
+        let lines = self.lines();
+        let line = lines
+            .ranges
+            .iter()
+            .find(|line| lines.after(line.end) == at)?;
+        let index = self.told(line)?.pages.first()?.index;
+        let page = self.page(index)?;
+        let shown =
+            pdf_model::structure::shown_annotation_rectangles(&self.document, &self.view, &page);
+        let filed = std::cell::OnceCell::new();
+        let rect_of = |annotation: &ObjectId| {
+            shown.get(annotation).copied().or_else(|| {
+                filed
+                    .get_or_init(|| {
+                        pdf_model::structure::annotation_rectangles(&self.document, &page.dict)
+                    })
+                    .get(annotation)
+                    .copied()
+            })
+        };
+        let point = self.log.get(line.clone())?.iter().rev().find_map(|entry| {
+            Some(match entry {
+                Done::Markup { pages, .. } => {
+                    let (_, quads) = pages.iter().find(|(on, _)| Some(*on) == page.id)?;
+                    let [x0, y0, .., x3, y3] = *quads.first()?;
+                    (x0.midpoint(x3), y0.midpoint(y3))
+                }
+                Done::FreeText { rect, .. } => middle(*rect),
+                Done::Note { at: [x, y], .. } => (*x, *y),
+                Done::Attach { filing } => match &filing.home {
+                    pdf_model::view::FilingHome::Page { rect, .. } => middle(*rect),
+                    pdf_model::view::FilingHome::Document => return None,
+                },
+                _ => match entry.target() {
+                    Target::Field(field) => pdf_model::view::widgets_by_field_name(&self.document)
+                        .widgets_of(field)?
+                        .iter()
+                        .find_map(rect_of)
+                        .map(middle)?,
+                    Target::Annotation(annotation) => middle(rect_of(&annotation)?),
+                    Target::File(_) | Target::Nothing | Target::Anything => return None,
+                },
+            })
+        });
+        Some((index, point))
+    }
+
     /// Remembers that `save` holds the document as it is.
     pub(super) fn save_point(&mut self, save: Option<crate::SaveNumber>) {
+        self.past_moved();
         if save.is_none() {
             // What is on the disk now is newer than any save not spoken of.
             self.beside.saves.retain(|point| point.on_disk);
@@ -737,6 +801,7 @@ impl Open {
 
     /// The host's word that `save` is on the disk.
     pub(super) fn save_reached(&mut self, save: crate::SaveNumber) {
+        self.past_moved();
         for point in &mut self.beside.saves {
             point.on_disk |= point.save == Some(save);
         }
@@ -767,6 +832,11 @@ impl Moment {
             self.acts = self.acts.saturating_add(1);
         }
     }
+}
+
+/// The middle of a rectangle.
+const fn middle([left, bottom, right, top]: [f32; 4]) -> (f32, f32) {
+    (left.midpoint(right), bottom.midpoint(top))
 }
 
 /// The field's name out of what it was.

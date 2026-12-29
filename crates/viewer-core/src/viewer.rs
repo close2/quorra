@@ -1086,6 +1086,7 @@ impl Viewer {
             Command::Redo => self.move_cursor(1, events),
             Command::BackTo(at) => self.back_to(at, events),
             Command::TakeOut(at) => self.take_out(at, events),
+            Command::ShowChange(at) => self.show_change(at, events),
             Command::Save => {
                 if let Some(id) = self.focused {
                     self.save(id, events, None, editing::Store::AsMarked);
@@ -1287,6 +1288,13 @@ impl Viewer {
     #[must_use]
     pub fn past(&self, document: DocumentId) -> Vec<crate::PastEntry> {
         self.documents.get(&document).map_or_default(Open::past)
+    }
+
+    /// A number that is another one whenever [`Self::past`] may answer another list, and 0 while
+    /// nothing was done: what a window compares before it asks for the list again.
+    #[must_use]
+    pub fn past_count(&self, document: DocumentId) -> u64 {
+        self.documents.get(&document).map_or(0, Open::past_count)
     }
 
     /// What [`Command::Undo`] would take back in `document` now, and what [`Command::Redo`] would do

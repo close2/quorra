@@ -5,6 +5,7 @@
 use viewer_core::{Answer, Command, PageTarget, Query};
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::panel::{Icon, PanelRow, RowAction, Tab};
+use viewer_host::past::Stands;
 use viewer_host::trace::Topic;
 
 use crate::bridge::ffi::{QtPage, QtRow, QtScatter};
@@ -33,6 +34,13 @@ impl Host {
         let command = match flat.action.clone() {
             RowAction::Activate(object) => Command::Activate(object),
             RowAction::Extract { name } => Command::Extract { name },
+            RowAction::ShowChange(at) => Command::ShowChange(at),
+            RowAction::BackTo(at) => Command::BackTo(at),
+            RowAction::TakeOut(at) => Command::TakeOut(at),
+            RowAction::CopyChanges => {
+                self.copy_the_changes();
+                return;
+            }
             // A switch is moved by `toggle_row` and a heading does nothing: §8.11.4.3's leading
             // text string is "a collection of related groups" under a heading, and the heading is
             // not a layer.
@@ -299,7 +307,10 @@ impl Host {
                         .documents
                         .relabel(self.state.documents.focused(), label);
                     self.documents_moved = true;
-                    property_rows(&information, metadata.as_ref())
+                    let mut rows = property_rows(&information, metadata.as_ref());
+                    let in_sight = self.the_changes_are_in_sight();
+                    rows.extend(self.state.change_rows(in_sight));
+                    rows
                 }
                 _ => property_rows(&pdf_model::metadata::Information::default(), None),
             },
@@ -323,6 +334,44 @@ impl Host {
         self.panel_shown = tab.is_some();
         self.panel_asked = tab;
         self.update.window = true;
+    }
+
+    /// Whether the panel that holds *What I Changed* is on the screen, turned to.
+    fn the_changes_are_in_sight(&self) -> bool {
+        self.panel_shown && self.panel_tab == Tab::Document.index()
+    }
+
+    /// Builds the panels owed, *What I Changed* among them where it is in sight and has moved.
+    pub(super) fn build_the_panels_owed(&mut self) {
+        let in_sight = self.the_changes_are_in_sight();
+        self.state.owe_the_changes(in_sight);
+        let owed = self.state.take_the_panels_owed();
+        self.build_the_panels(&owed);
+    }
+
+    /// The panel's tab `tab` is in front now, by a person's press or by [`Self::panel_wanted`].
+    pub(crate) fn panel_turned_to(&mut self, tab: usize) {
+        self.panel_tab = tab;
+        self.build_the_panels_owed();
+    }
+
+    /// Puts the panel up, turned to `tab`.
+    pub(super) fn show_panel(&mut self, tab: Tab) {
+        self.panel_shown = true;
+        self.panel_asked = Some(tab);
+        self.build_the_panels_owed();
+        self.update.window = true;
+    }
+
+    /// The *What I Changed* of the *Edit* menu: the panel at that list, with the keyboard on its newest
+    /// line (ADR 11280).
+    pub(super) fn show_the_changes(&mut self) {
+        self.panel_shown = true;
+        self.panel_asked = Some(Tab::Document);
+        self.panel_tab = Tab::Document.index();
+        self.build_the_panels_owed();
+        self.update.window = true;
+        self.update.changes = true;
     }
 
     /// Builds every panel from its own answer.
@@ -384,7 +433,7 @@ pub(super) const fn panel_bit(tab: Tab) -> u8 {
 /// A tree of rows, depth first, with each row's depth beside it.
 pub(super) fn flatten(rows: &[PanelRow]) -> Vec<Flat> {
     let mut flat = Vec::new();
-    push_rows(rows, 0, &mut flat);
+    push_rows(rows, 0, false, &mut flat);
     flat
 }
 
@@ -397,7 +446,6 @@ pub(super) fn pages_panel_index() -> u8 {
     u8::try_from(Tab::Pages.index()).unwrap_or(u8::MAX)
 }
 
-/// One level of the tree and everything under it.
 /// One of the panel's miniatures as the bridge carries it, or the empty row a page or file that
 /// states none is.
 ///
@@ -429,7 +477,8 @@ fn qt_page(label: String, image: Option<&pdf_render::Image>) -> QtPage {
     }
 }
 
-fn push_rows(rows: &[PanelRow], depth: u32, into: &mut Vec<Flat>) {
+/// One level of the tree and everything under it, `within` a line of *What I Changed* or not.
+fn push_rows(rows: &[PanelRow], depth: u32, within: bool, into: &mut Vec<Flat>) {
     // `PanelRow::languages` — §14.9.2.1's language of an outline entry or a layer name — do not
     // cross: Qt's item views give a row's accessible interface no locale a model can set, and a
     // `QLocale` on the view would state one language for every panel. Said here rather than
@@ -440,7 +489,12 @@ fn push_rows(rows: &[PanelRow], depth: u32, into: &mut Vec<Flat>) {
             RowAction::Activate(_) => (1, false, false),
             RowAction::Toggle { on, locked, .. } => (2, *on, *locked),
             RowAction::Extract { .. } => (3, false, false),
+            RowAction::ShowChange(_)
+            | RowAction::BackTo(_)
+            | RowAction::TakeOut(_)
+            | RowAction::CopyChanges => (4, false, false),
         };
+        let beneath = within || row.change.is_some();
         into.push(Flat {
             row: QtRow {
                 label: row.label.clone(),
@@ -457,7 +511,8 @@ fn push_rows(rows: &[PanelRow], depth: u32, into: &mut Vec<Flat>) {
                     let [red, green, blue] = style.ink;
                     u32::from_be_bytes([0, red, green, blue])
                 }),
-                italic: row.style.is_some_and(|style| style.italic),
+                italic: row.style.is_some_and(|style| style.italic)
+                    || row.change.is_some_and(|change| change.saved),
                 bold: row.style.is_some_and(|style| style.bold),
                 headings: row.cells.iter().map(|cell| cell.heading.clone()).collect(),
                 values: row.cells.iter().map(|cell| cell.value.clone()).collect(),
@@ -471,14 +526,21 @@ fn push_rows(rows: &[PanelRow], depth: u32, into: &mut Vec<Flat>) {
                     Some(viewer_host::panel::Picture::Thumbnail(_)) => 2,
                     Some(viewer_host::panel::Picture::Preview(_)) => 3,
                 },
-                key: match &row.action {
-                    RowAction::Extract { name } => name.clone(),
+                key: match (&row.action, row.change) {
+                    (RowAction::Extract { name }, _) => name.clone(),
+                    (_, Some(change)) => format!("{}.{}", change.at.edits, change.at.acts),
                     _ => String::new(),
+                },
+                beneath,
+                stands: match row.change.map(|change| change.stands) {
+                    None | Some(Stands::Done) => 0,
+                    Some(Stands::TakenBack) => 1,
+                    Some(Stands::TakenOut) => 2,
                 },
             },
             action: row.action.clone(),
         });
-        push_rows(&row.children, depth.saturating_add(1), into);
+        push_rows(&row.children, depth.saturating_add(1), beneath, into);
     }
 }
 

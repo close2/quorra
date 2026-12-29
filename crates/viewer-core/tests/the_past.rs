@@ -372,6 +372,77 @@ fn back_to_a_moment_is_one_step_and_goes_both_ways() {
     assert!(!dirty(&viewer));
 }
 
+/// The page and its scroll.
+fn stands_at(viewer: &Viewer) -> (usize, (f32, f32)) {
+    match viewer.query(Query::View) {
+        Answer::View(view) => (view.page, view.scroll),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The place of a change is brought to the middle of the window, the document stays as it is, and the
+/// way back leads to where the reader was.
+#[test]
+fn a_change_is_gone_to_and_nothing_is_changed() {
+    let mut viewer = opened();
+    note(&mut viewer, "look");
+    let on_one = newest(&viewer).at;
+    does(&mut viewer, Command::GoTo(PageTarget::Last));
+    typed(&mut viewer, "f1", "3 June");
+    let on_two = newest(&viewer).at;
+    let scale = viewer_core::Zoom::Scale(4.0);
+    does(
+        &mut viewer,
+        Command::Zoom {
+            zoom: scale,
+            at: None,
+        },
+    );
+    let (list, count) = (past(&viewer), viewer.past_count(DOCUMENT));
+
+    does(&mut viewer, Command::ShowChange(on_one));
+    let (page, scroll) = stands_at(&viewer);
+    assert_eq!(page, 0);
+    // The note was put at (200, 100) of a window 400 pixels a side that showed the whole page.
+    let middle = (scroll.0 + 200.0, scroll.1 + 200.0);
+    assert!(
+        (middle.0 - 800.0).abs() < 2.0 && (middle.1 - 400.0).abs() < 2.0,
+        "{middle:?}"
+    );
+    does(&mut viewer, Command::ShowChange(on_two));
+    assert_eq!(stands_at(&viewer).0, 1);
+    does(&mut viewer, Command::History(viewer_core::Retrace::Back));
+    assert_eq!(stands_at(&viewer), (0, scroll));
+
+    assert_eq!(past(&viewer), list);
+    assert_eq!(viewer.past_count(DOCUMENT), count, "nothing was done");
+    let gone = Moment { edits: 99, acts: 0 };
+    does(&mut viewer, Command::ShowChange(gone));
+    assert_eq!(stands_at(&viewer), (0, scroll), "a moment nobody has");
+}
+
+/// Whatever may give another list gives another number, and nothing done is 0.
+#[test]
+fn another_list_has_another_number() {
+    let mut viewer = opened();
+    assert_eq!(viewer.past_count(DOCUMENT), 0);
+    let mut told = vec![0];
+    note(&mut viewer, "one");
+    told.push(viewer.past_count(DOCUMENT));
+    let at = newest(&viewer).at;
+    does(&mut viewer, Command::Undo);
+    told.push(viewer.past_count(DOCUMENT));
+    does(&mut viewer, Command::Redo);
+    told.push(viewer.past_count(DOCUMENT));
+    written(&mut viewer);
+    told.push(viewer.past_count(DOCUMENT));
+    does(&mut viewer, Command::TakeOut(at));
+    told.push(viewer.past_count(DOCUMENT));
+    does(&mut viewer, Command::BackTo(at));
+    told.push(viewer.past_count(DOCUMENT));
+    assert!(told.is_sorted_by(|one, next| one < next), "{told:?}");
+}
+
 #[test]
 fn one_in_the_middle_is_taken_out_and_an_undo_puts_it_back() {
     let mut viewer = opened();
@@ -714,6 +785,7 @@ fn reach(command: &Command) -> Reach {
         | Command::CommitField { .. }
         | Command::CancelField { .. } => Reach::TheLog,
         Command::GoTo(_)
+        | Command::ShowChange(_)
         | Command::Tick { .. }
         | Command::Close(_)
         | Command::Answer { .. }

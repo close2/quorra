@@ -9,8 +9,9 @@
 use pdf_model::view::{CommentState, Markup};
 
 /// The most characters of a person's or a document's text one [`Deed`] carries. A window cuts it
-/// shorter still; this bounds what a list of a long day's typing holds.
-pub(crate) const MOST_CHARACTERS: usize = 160;
+/// shorter still; this bounds what a list of a long day's typing holds. A longer text is given one
+/// character more than this, so that a window sees that it goes on.
+pub const MOST_CHARACTERS: usize = 160;
 
 /// A place in the past: the document as it was after this many edits of a person's, and after this
 /// many things the document did to itself since the last of them.

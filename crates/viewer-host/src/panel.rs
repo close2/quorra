@@ -44,7 +44,7 @@ use pdf_model::viewer_preferences::PageMode;
 use pdf_model::xmp::{Xmp, XmpError};
 use pdf_render::Image;
 use pdf_syntax::{Object, ObjectId};
-use viewer_core::{Answer, Layer, Query};
+use viewer_core::{Answer, Layer, Moment, Query};
 
 use crate::answering::{Answering, NotYet};
 
@@ -112,6 +112,15 @@ pub enum RowAction {
         /// The `/EmbeddedFiles` key, which is what the command names.
         name: String,
     },
+    /// A line of *What I Changed*: the place it was done at — [`viewer_core::Command::ShowChange`].
+    ShowChange(Moment),
+    /// Everything above that line taken back, or everything up to it done again —
+    /// [`viewer_core::Command::BackTo`].
+    BackTo(Moment),
+    /// That line taken out by itself — [`viewer_core::Command::TakeOut`].
+    TakeOut(Moment),
+    /// The list of what was changed, written out onto the clipboard ([`crate::past::written_out`]).
+    CopyChanges,
     /// A row that does nothing when acted on.
     ///
     /// §8.11.4.3's leading text string is exactly this: an array *with* one is "a collection of
@@ -125,7 +134,7 @@ impl RowAction {
     /// the page, where a click leaves it in the list (ADR 10758 point 5).
     #[must_use]
     pub const fn goes_there(&self) -> bool {
-        matches!(self, Self::Activate(_))
+        matches!(self, Self::Activate(_) | Self::ShowChange(_))
     }
 }
 
@@ -197,6 +206,9 @@ pub struct PanelRow {
     /// (`pdf_model::structure::language_runs`, ADR 3633). Empty on every other panel's rows, and
     /// where neither the text nor the document states a language.
     pub languages: Vec<(usize, String)>,
+    /// The line of *What I Changed* this row is, which has its [`Self::detail`] beneath the label and
+    /// not beside it, and is pale or struck through where the document no longer has it.
+    pub change: Option<crate::past::Change>,
     /// The rows underneath it.
     pub children: Vec<PanelRow>,
 }
@@ -451,6 +463,7 @@ impl PanelRow {
             cells: Vec::new(),
             picture: None,
             languages: Vec::new(),
+            change: None,
             children: Vec::new(),
         }
     }
@@ -562,6 +575,7 @@ fn row_of_item(item: &Item, language: Option<&str>) -> PanelRow {
             .iter()
             .map(|child| row_of_item(child, language))
             .collect(),
+        change: None,
     }
 }
 
@@ -597,6 +611,7 @@ fn row_of_layer(layer: &Layer) -> PanelRow {
             on,
             locked,
         } => PanelRow {
+            change: None,
             // Table 96's `/Name` is "suitable for presentation in an interactive PDF processor's
             // user interface", and a group that states none still has to be shown: a row with no
             // text would be a switch nobody can name, so the object stands in for it.
@@ -623,6 +638,7 @@ fn row_of_layer(layer: &Layer) -> PanelRow {
             languages,
             children,
         } => PanelRow {
+            change: None,
             label: label.clone().unwrap_or_default(),
             detail: None,
             expanded: true,
@@ -678,6 +694,7 @@ pub fn attachment_rows<A: ListedFile>(attachments: &[A]) -> Vec<PanelRow> {
             picture: None,
             languages: Vec::new(),
             children: Vec::new(),
+            change: None,
         })
         .collect()
 }
