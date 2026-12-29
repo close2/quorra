@@ -126,6 +126,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Back |  | Alt+Left | there | Shift+Left |  |
 | Forward |  | Alt+Right | there | Shift+Right |  |
+| Follow the Link |  |  | there |  | 11212 |
 | Next Field |  | Tab | there | Tab |  |
 | Previous Field |  | Shift+Tab | there | Shift+Tab |  |
 | Next Comment |  |  | missing beneath |  | ADR 10832 |
@@ -282,7 +283,7 @@ The bars of *Comment* and *Document* are there with the commands that exist (ADR
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **None of them is there today**: in no window of ours does a right click open anything, but for three entries about attached files in GTK's confined window (`confined/annotating.rs:285`). Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width*), marked words (*Copy · Highlight · Underline · Strike Out · Find…*), a comment (*Hold a Thing · Delete*), a link (*Follow the Link · Delete*), a field (Qt's own lines, then *Fit Fields*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|

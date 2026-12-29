@@ -53,17 +53,6 @@ impl App {
         self.redraw();
     }
 
-    /// The button beside the first one: the list, where a person looks for a menu. Not over a card and
-    /// not in a presentation, which shows no chrome.
-    pub(crate) fn other_button(&mut self) {
-        if self.card_up().is_none()
-            && !self.about.shown
-            && matches!(Mode::of(&self.presenting), Mode::Reading)
-        {
-            self.find_a_command();
-        }
-    }
-
     /// A press while the list is up.
     pub(crate) fn pressed_the_commands(&mut self, at: (f32, f32)) {
         let Some(window) = self.window() else {
@@ -96,7 +85,7 @@ impl App {
     }
 
     /// Carries `entry` out.
-    fn do_the_command(&mut self, entry: &Entry) {
+    pub(crate) fn do_the_command(&mut self, entry: &Entry) {
         if matches!(entry.does, Does::NullFontSubstitute) {
             self.null_font_substitute = !self.null_font_substitute;
             self.dispatch(Command::NullFontSubstitute(self.null_font_substitute));

@@ -97,6 +97,8 @@ mod cadence;
 mod commands;
 #[path = "quorra/composer.rs"]
 mod composer;
+#[path = "quorra/context_menu.rs"]
+mod context_menu;
 #[path = "quorra/dispatch.rs"]
 mod dispatch;
 #[path = "quorra/files.rs"]

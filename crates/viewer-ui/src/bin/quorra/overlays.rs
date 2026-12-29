@@ -669,6 +669,8 @@ pub(crate) struct Overlays {
     menu: Option<pdf_render::DisplayList>,
     /// *Find a Command…*, over the menu, which it closes (ADR 11166).
     commands: Option<pdf_render::DisplayList>,
+    /// The menu of a right click (ADR 11212).
+    context_menu: Option<pdf_render::DisplayList>,
     /// ISO 19005's conversion being chosen, beside the menu and for its reason: a card of the
     /// reader's own choices, over a document that is still the document (ADR 1966).
     archive: Option<pdf_render::DisplayList>,
@@ -711,6 +713,7 @@ impl Overlays {
             about: app.about_list(width, height),
             menu: app.menu_list(width, height),
             commands: app.commands_list(width, height),
+            context_menu: app.context_menu_list(width, height),
             archive: app.archive_list(width, height),
             print: app.print_list(width, height),
             question: app.question_list(width, height),
@@ -748,6 +751,7 @@ impl Overlays {
             self.about.as_ref(),
             self.menu.as_ref(),
             self.commands.as_ref(),
+            self.context_menu.as_ref(),
             self.archive.as_ref(),
             self.print.as_ref(),
             self.question.as_ref(),

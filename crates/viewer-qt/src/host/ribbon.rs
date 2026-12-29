@@ -3,7 +3,7 @@
 
 use viewer_host::menu::{ENTRIES, Task};
 use viewer_host::ribbon::{self, Group, Press, Reach, Shape, Step, Widths};
-use viewer_host::tools::{self, Place};
+use viewer_host::tools::Place;
 
 use crate::bridge::ffi::{QtGroup, QtReach, QtRibbonStep, QtTabLine, QtToolPlace};
 use crate::keys;
@@ -54,7 +54,7 @@ impl Host {
     )]
     pub(crate) fn ribbon_tabs(&self) -> Vec<String> {
         ribbon::tabs()
-            .flat_map(|task| [task.title().to_owned(), tools::task_tip(task).to_owned()])
+            .flat_map(|task| [task.title().to_owned(), ribbon::tab_tip(task).to_owned()])
             .collect()
     }
 

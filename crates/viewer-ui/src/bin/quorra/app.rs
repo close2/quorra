@@ -675,6 +675,8 @@ pub(crate) struct App {
     pub(crate) menu: viewer_ui::chrome::RestrictionsCard,
     /// *Find a Command…*, which in this window without menus is the menu (ADRs 10761, 11166).
     pub(crate) commands: viewer_ui::chrome::CommandCard,
+    /// The menu of a right click, while one is open (ADR 11212).
+    pub(crate) context_menu: Option<crate::context_menu::OpenMenu>,
     /// Whether text under a null `/Font` entry is drawn in the substitute, held for `guidelines`'
     /// reason.
     pub(crate) null_font_substitute: bool,
@@ -1190,6 +1192,7 @@ impl App {
             question: viewer_ui::chrome::QuestionCard::default(),
             menu: viewer_ui::chrome::RestrictionsCard::default(),
             commands: viewer_ui::chrome::CommandCard::default(),
+            context_menu: None,
             null_font_substitute: false,
             restrictions: standing,
             submitter: viewer_host::submit::Submitter::new(),
@@ -1487,6 +1490,7 @@ impl App {
         // The two cards over the page are answered for the document they were opened over, and one that
         // took the front under them was not asked about (ADR 10348).
         self.menu.hide();
+        self.context_menu = None;
         if self.commands.search.shown {
             self.commands.search.toggle();
         }

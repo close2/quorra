@@ -166,6 +166,16 @@ impl Annotating {
         }
     }
 
+    /// Takes hold of `annotation`, as a press on it while arranging does, and starts the mode where it
+    /// was not on: it was pointed at in a menu.
+    ///
+    /// Answers the sentence the window says. Replaces whatever else was armed.
+    pub fn hold(&mut self, annotation: ObjectId) -> &'static str {
+        self.state = State::Arranging(Some(annotation));
+        "Drag it to move it, a corner to change its size. Delete takes it away. Escape puts the \
+         tool down."
+    }
+
     /// Whether annotations are being taken hold of, which is what decides that Escape lets go.
     #[must_use]
     pub const fn is_arranging(&self) -> bool {

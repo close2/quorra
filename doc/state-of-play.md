@@ -479,7 +479,11 @@ made after (ADR 11204). The form lasts as long as the window.
 
 **Every command is found by typing what one wants.** Alt+Q puts a list up in `quorra-qt`, `quorra-gtk`, `quorra`, `quorra-confined` and the Windows window (ADR 11205); *bookmarks* leads to
 the *Contents*, a command that can do nothing now says why, and the five used last stand first. In the two windows without menus the list is the menu, so
-attaching a file is in reach there, and a right click opens it too. What is found and in which order is `viewer_host::command_search`'s (ADR 11166).
+attaching a file is in reach there, and the menu of a right click leads to it in `quorra`. What is found and in which order is `viewer_host::command_search`'s (ADR 11166).
+
+**A right click offers what fits the thing under it**, in `quorra-qt`, `quorra-gtk` and `quorra`: the page, marked words, a comment, a link, a field or a tab. The menu key and Shift+F10 open the same
+menu at what the keyboard is on, and in the two toolkits' windows a long press of a finger or a pen does. The marking stays, a refused command is left out, and the document adds nothing. What is
+offered and what a line does is `viewer_host::context_menu`'s, off the one table (ADR 11212).
 
 ### A document's restrictions, in every window's menu
 

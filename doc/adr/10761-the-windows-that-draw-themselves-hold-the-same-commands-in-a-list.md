@@ -18,7 +18,7 @@ the first is the only window there is.
 ## Decision
 
 1. **On Linux and Windows no menu bar is drawn.** The list of commands (10751) is the menu: all headings and entries of the
-   [map](../products/menu-map-winit.md), opened by Alt+Q, by *more* in the row, and by a right click on nothing.
+   [map](../products/menu-map-winit.md), opened by Alt+Q, by *more* in the row, and by a right click on nothing (in `quorra` by a line of the menu there: [11212](11212-one-menu-under-the-pointer-for-three-windows.md)).
 2. **The row is drawn** (10757), and F9 hides it. At the first start it is there, so the window explains itself.
 3. **On macOS the system's menu bar is filled** from the same table. This is not a matter of taste: a program without *File* and *Edit* there is
    unfinished in the eyes of everybody who uses that system.

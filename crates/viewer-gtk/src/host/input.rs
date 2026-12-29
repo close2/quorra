@@ -16,6 +16,7 @@ use viewer_host::trace::Topic;
 
 use crate::controls::{self, OnAControl};
 
+use super::context_menu::{Resting, Tells, beneath_the_field_s_own, by_touch};
 use super::panels::notebook_page;
 use super::{Host, with};
 
@@ -713,6 +714,7 @@ pub(super) fn listen(
     window: &gtk4::ApplicationWindow,
     overlay: &gtk4::Overlay,
     chrome: &gtk4::DrawingArea,
+    documents: &gtk4::Notebook,
     me: &Weak<RefCell<Host>>,
     probe: &Rc<super::window::ZoomProbe>,
 ) {
@@ -782,16 +784,21 @@ pub(super) fn listen(
     });
     window.add_controller(keys);
 
-    // **Ctrl + Tab is taken before the focused widget sees it**, and only that press. GTK binds it
-    // to moving the keyboard focus out of whatever holds it, so on its way up to the controller
-    // above it was spent on a button and the strip of documents never moved — found by driving
-    // this window with three documents open. The capture phase is kept to the one binding the
-    // toolkit would otherwise take; every other key still reaches the focused widget first, which
-    // is what a §12.7 field being typed into needs (ADR 1275).
+    // **Ctrl + Tab and the menu key are taken before the focused widget sees them.** GTK binds the
+    // first to moving the keyboard focus out of whatever holds it, so on its way up to the controller
+    // above it is spent on a button and the strip of documents never moves; a window spends the menu
+    // key, and Shift with F10, on its menu bar. The capture phase is kept to these: every other key
+    // still reaches the focused widget first, which is what a §12.7 field being typed into needs
+    // (ADRs 1275, 11212).
     let tabs = gtk4::EventControllerKey::new();
     tabs.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let listener = me.clone();
     tabs.connect_key_pressed(move |_, key, _, held| {
+        let mut spent = false;
+        with(&listener, |host| spent = host.menu_key(key, held));
+        if spent {
+            return glib::Propagation::Stop;
+        }
         let tab = matches!(key, gtk4::gdk::Key::Tab | gtk4::gdk::Key::ISO_Left_Tab);
         if !tab || !held.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
             return glib::Propagation::Proceed;
@@ -807,7 +814,9 @@ pub(super) fn listen(
 
     listen_motion(overlay, me, probe);
 
-    presses(overlay, me);
+    let resting = Rc::default();
+    presses(overlay, me, &resting);
+    super::context_menu::listen(overlay, documents, me, &resting);
 
     super::annotating::take_drops(window, me);
 }
@@ -1018,7 +1027,7 @@ fn listen_motion(
 
 /// The primary button on the page: the page's own drag, and the press a placed control takes,
 /// each told to the core once (ADR 1752).
-fn presses(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>) {
+fn presses(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>, resting: &Rc<Resting>) {
     // A press on one of §12.7's controls is read off the raw events before the control sees it,
     // told to the core, and passed on untouched (`Host::pointer_through_a_control`).
     let raw = gtk4::EventControllerLegacy::new();
@@ -1030,9 +1039,23 @@ fn presses(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>) {
             gtk4::gdk::EventType::ButtonRelease => PointerAction::Released,
             _ => return glib::Propagation::Proceed,
         };
-        let primary = event
+        let button = event
             .downcast_ref::<gtk4::gdk::ButtonEvent>()
-            .is_some_and(|button| button.button() == gtk4::gdk::BUTTON_PRIMARY);
+            .map(gtk4::gdk::ButtonEvent::button);
+        let primary = button == Some(gtk4::gdk::BUTTON_PRIMARY);
+        // A field's own menu opens on this press, and has this program's lines beneath it by then.
+        if (button, action) == (Some(gtk4::gdk::BUTTON_SECONDARY), PointerAction::Pressed)
+            && let Some(widget) = controller.widget()
+            && let Some((x, y)) = in_widget(&widget, event)
+        {
+            with(&listener, |host| {
+                if let Some(control) = host.control_at(x, y) {
+                    let at = widget.pick(x, y, gtk4::PickFlags::DEFAULT);
+                    let at = at.unwrap_or_else(|| control.widget.clone());
+                    beneath_the_field_s_own(host, &at);
+                }
+            });
+        }
         if let (true, Some(widget)) = (primary, controller.widget())
             && let Some((x, y)) = in_widget(&widget, event)
         {
@@ -1044,13 +1067,17 @@ fn presses(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>) {
     });
     overlay.add_controller(raw);
 
-    let drag = gtk4::GestureDrag::new();
-    let listener = me.clone();
-    drag.connect_drag_begin(move |_, x, y| {
+    drags(overlay, me, resting);
+}
+
+/// The page's own drag. A finger's or a pen's press is told once it is known not to be a long one, which
+/// asks for a menu ([`Resting`]).
+fn drags(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>, resting: &Rc<Resting>) {
+    let press = |me: &Weak<RefCell<Host>>, x: f64, y: f64| {
         // A control that does not claim its press lets this gesture see it too; the press is the
         // control's, told once above.
         let mut on_the_page = false;
-        with(&listener, |host| {
+        with(me, |host| {
             host.dragging_a_control = host.on_a_control.is_down();
             on_the_page = !host.dragging_a_control;
             if on_the_page {
@@ -1059,32 +1086,45 @@ fn presses(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>) {
         });
         if on_the_page {
             // After GTK's own handling of the same press, which is what moves its focus.
-            let listener = listener.clone();
+            let listener = me.clone();
             glib::idle_add_local_once(move || with(&listener, Host::page_takes_the_keyboard));
         }
+    };
+    let drag = gtk4::GestureDrag::new();
+    let (listener, waiting) = (me.clone(), Rc::clone(resting));
+    drag.connect_drag_begin(move |gesture, x, y| {
+        if waiting.begins(by_touch(gesture), (x, y)) {
+            press(&listener, x, y);
+        }
     });
-    let listener = me.clone();
-    drag.connect_drag_update(move |gesture, dx, dy| {
-        let Some((x, y)) = gesture.start_point() else {
-            return;
-        };
-        with(&listener, |host| {
-            if !host.dragging_a_control {
-                host.pointer(x + dx, y + dy, PointerAction::Dragged);
+    let goes_on = |lifted: bool| {
+        let (listener, waiting) = (me.clone(), Rc::clone(resting));
+        move |gesture: &gtk4::GestureDrag, dx: f64, dy: f64| {
+            let Some((x, y)) = gesture.start_point() else {
+                return;
+            };
+            match waiting.goes_on(dx, dy, lifted) {
+                Tells::Nothing => return,
+                Tells::PressedFirst(x, y) => press(&listener, x, y),
+                Tells::This => {}
             }
-        });
-    });
-    let listener = me.clone();
-    drag.connect_drag_end(move |gesture, dx, dy| {
-        let Some((x, y)) = gesture.start_point() else {
-            return;
-        };
-        with(&listener, |host| {
-            if !std::mem::take(&mut host.dragging_a_control) {
-                host.pointer(x + dx, y + dy, PointerAction::Released);
-            }
-        });
-    });
+            with(&listener, |host| {
+                let (on_a_control, action) = if lifted {
+                    (
+                        std::mem::take(&mut host.dragging_a_control),
+                        PointerAction::Released,
+                    )
+                } else {
+                    (host.dragging_a_control, PointerAction::Dragged)
+                };
+                if !on_a_control {
+                    host.pointer(x + dx, y + dy, action);
+                }
+            });
+        }
+    };
+    drag.connect_drag_update(goes_on(false));
+    drag.connect_drag_end(goes_on(true));
     overlay.add_controller(drag);
 }
 

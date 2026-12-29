@@ -20,7 +20,9 @@
 //! sentences are [`crate::finding`], and what is under the pointer is [`crate::Under::at`] and
 //! [`crate::form::field_at`], asked about the pointer's point (ADR 5101).
 
-use viewer_core::{Answer, Command, Query, Viewer};
+use pdf_model::restriction::Operation;
+use pdf_syntax::ObjectId;
+use viewer_core::{Answer, Command, Holding, Query, Viewer};
 
 use crate::keys::{Decided, SELECT_FIRST};
 
@@ -54,6 +56,36 @@ pub trait Answering {
     fn knows(&self, query: Query<'_>) -> bool {
         self.ask(query).is_ok()
     }
+
+    /// Whether the reader's level refuses `operation` outright, on `annotation` where one is named, so
+    /// that a menu can leave out what would only be refused ([`Viewer::refuses`]).
+    ///
+    /// Said of what is **known**: a viewer behind a pipe answers `false`, and the refusal is then said when
+    /// the command is chosen, as it is for a key.
+    fn refuses(&self, _operation: Operation, _annotation: Option<ObjectId>) -> bool {
+        false
+    }
+
+    /// The link `holding` names: the one under a point, or this annotation where it is one.
+    ///
+    /// A viewer behind a pipe says only whether a link is somewhere, so here a point has none that can be
+    /// named, and an annotation is one where the middle of the focused rectangle is.
+    fn link(&self, holding: Holding) -> Option<ObjectId> {
+        let Holding::Object(object) = holding else {
+            return None;
+        };
+        let Answer::Focus {
+            object: focused,
+            quad,
+        } = self.query(Query::Focus)
+        else {
+            return None;
+        };
+        let (left, top, wide, tall) = crate::geometry::bounds(quad);
+        let middle = (left + wide / 2.0, top + tall / 2.0);
+        let over = matches!(self.query(Query::LinkAt(middle)), Answer::Link(true));
+        (focused == object && over).then_some(object)
+    }
 }
 
 /// The viewer behind the pipe has not answered this question yet, which says nothing of what the
@@ -76,6 +108,14 @@ impl Answering for Viewer {
 
     fn knows(&self, _: Query<'_>) -> bool {
         true
+    }
+
+    fn refuses(&self, operation: Operation, annotation: Option<ObjectId>) -> bool {
+        Viewer::refuses(self, operation, annotation)
+    }
+
+    fn link(&self, holding: Holding) -> Option<ObjectId> {
+        Viewer::link(self, holding)
     }
 }
 

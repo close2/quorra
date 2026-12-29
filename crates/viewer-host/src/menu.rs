@@ -53,7 +53,7 @@ mod table;
 
 use pdf_model::view::Markup;
 use pdf_model::viewer_preferences::PageLayout;
-use viewer_core::{Answer, Command, Edit, Query};
+use viewer_core::{Answer, Command, Edit, Holding, Query};
 
 use crate::Tab;
 use crate::attaching::Files;
@@ -313,6 +313,8 @@ pub enum Does {
     Panel(Tab),
     /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
     WavyUnderline,
+    /// §12.5.6.5's link the keyboard is on followed, which no key states.
+    FollowLink,
     /// The row of buttons and the bar beneath it shown, or hidden, which no key states (ADR 10757).
     ToolBar,
     /// The tools in this form (ADR 11127), which no key states.
@@ -445,7 +447,7 @@ impl Entry {
             | Does::Tools(_)
             | Does::FoldTools
             | Does::NullFontSubstitute => true,
-            Does::Files(_) | Does::Panel(_) | Does::WavyUnderline => false,
+            Does::Files(_) | Does::Panel(_) | Does::WavyUnderline | Does::FollowLink => false,
             Does::Chord { .. } => matches!(
                 self.means(system),
                 Some(Meaning::Window(
@@ -467,7 +469,7 @@ impl Entry {
             Does::Tools(form) => Some(window.tools.form == form),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
-            Does::Files(_) | Does::Panel(_) | Does::WavyUnderline => None,
+            Does::Files(_) | Does::Panel(_) | Does::WavyUnderline | Does::FollowLink => None,
             Does::Chord { .. } => match self.means(system)? {
                 Meaning::Window(WindowAct::Separations) => Some(window.separations),
                 Meaning::Window(WindowAct::Guidelines) => Some(window.guidelines),
@@ -557,9 +559,11 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             files: Some(files),
             ..Decided::Nothing.into()
         },
-        Does::Chord { .. } | Does::Layout(_) | Does::Panel(_) | Does::WavyUnderline => {
-            decided(system, &window.viewer, mode, entry).into()
-        }
+        Does::Chord { .. }
+        | Does::Layout(_)
+        | Does::Panel(_)
+        | Does::WavyUnderline
+        | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
         Does::ToolBar => Chosen {
             said: crate::tools::show_or_hide(window).map(str::to_owned),
             ..Decided::Nothing.into()
@@ -580,6 +584,21 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             }
         }
     }
+}
+
+/// The sentence where the keyboard is on no link.
+const NO_LINK: &str = "Press Tab until a link has the frame around it.";
+
+/// The link §12.5.1's focus is on, followed.
+fn follow_the_link(viewer: &dyn crate::answering::Answering) -> Decided {
+    let link = match viewer.query(Query::Focus) {
+        Answer::Focus { object, .. } => viewer.link(Holding::Object(object)),
+        _ => None,
+    };
+    link.map_or_else(
+        || Decided::Say(NO_LINK.to_owned()),
+        |link| Decided::Send(Command::Activate(link)),
+    )
 }
 
 /// What choosing `entry` means in a window in `mode` showing `viewer`: the half of [`chosen`] that
@@ -612,6 +631,7 @@ pub fn decided(
         Does::WavyUnderline => {
             crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
         }
+        Does::FollowLink => follow_the_link(viewer),
         Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute => {
             Decided::Nothing
         }

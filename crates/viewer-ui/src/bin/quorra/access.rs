@@ -127,7 +127,10 @@ impl App {
     /// The card that is up, as it is read out: the one that has the keys. The archive card is not said yet.
     fn card_aloud(&self) -> Option<viewer_accessibility::Asked> {
         let Some(card) = self.card_up() else {
-            return self.commands.aloud(&self.command_lines());
+            return match &self.context_menu {
+                Some(open) => Some(open.card.aloud()),
+                None => self.commands.aloud(&self.command_lines()),
+            };
         };
         match card {
             Card::Question => self.question.aloud(),

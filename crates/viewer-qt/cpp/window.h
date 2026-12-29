@@ -502,6 +502,9 @@ Q_SIGNALS:
     /// Control and the wheel: `amount` turned away from the person, in notches or — where
     /// `pixels` — in pixels, about the pointer at `(x, y)` in device pixels of the viewport.
     void wheelZoomed(float amount, bool pixels, float x, float y, quint64 sequence);
+    /// A person asked for the menu of what is at `at`, in the page's own pixels, or `byKey` of what
+    /// the keyboard is on.
+    void menuAsked(const QPointF& at, const QPoint& global, bool byKey);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -510,6 +513,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
     /// A device-pixel ratio that changes with no change of size is a new viewport too.
     bool event(QEvent* event) override;
     /// Declines Qt's own focus chain, so that Tab on the page — and in a control over it, which
@@ -523,6 +527,17 @@ private:
     QList<QPair<QImage, QRectF>> frames_;
     ChromeOverlay* chrome_;
     bool pressed_ = false;
+    /// A finger's or a pen's press begins: the page is told of it once it is known not to be a long
+    /// one, which asks for a menu and leaves the marked words marked. Answers whether it is one.
+    bool restBegins(const QMouseEvent* event);
+    /// The pointer went on to `to`, or was lifted there. Answers whether the page is told.
+    bool restGoesOn(const QPointF& to, bool lifted);
+    /// Where such a press waits.
+    std::optional<QPointF> restsAt_;
+    /// Whether the press became a menu, and is none of the page's.
+    bool spent_ = false;
+    /// Made at the first such press.
+    QTimer* hold_ = nullptr;
     quint64 probeWindow_ = 0;
     quint64 probeSequence_ = 0;
     quint64 probeGeometrySequence_ = 0;
@@ -766,6 +781,15 @@ private:
     void focusTheOpenTab();
     /// Fills a list of commands for what was typed.
     void listCommands(QListWidget* list, QLabel* none, const QString& typed);
+    /// One command as a menu's entry, which does nothing yet.
+    QAction* commandLine(QMenu* menu, const QtCommandEntry& entry);
+    /// The menu of what is at `at` on the page, or of what the keyboard is on.
+    void openMenuOnThePage(const QPointF& at, const QPoint& global, bool byKey);
+    /// Adds what `shown` holds to `menu`, which is its own from here, and opens it.
+    void popUp(QMenu* menu, const QtContextMenu& shown, const QPoint& where);
+    /// The menu of a tab of the documents, and that of a field that is typed into. Answers whether one
+    /// was opened.
+    bool contextMenuInside(QObject* watched, QContextMenuEvent* event);
     /// One command as a menu's entry.
     QAction* addCommand(QMenu* menu, const QtCommandEntry& entry);
     /// The sizes, and the tasks, as a menu's entries.

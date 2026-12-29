@@ -655,7 +655,7 @@ impl Host {
             .accessible_role(gtk4::AccessibleRole::Tab)
             .css_classes(["flat", "quorra-tab"])
             .focus_on_click(false)
-            .tooltip_text(format!("{}\n{}", task.title(), tools::task_tip(task)))
+            .tooltip_text(format!("{}\n{}", task.title(), ribbon::tab_tip(task)))
             .build();
         button.update_property(&[gtk4::accessible::Property::Label(task.title())]);
         let listener = self.me.clone();

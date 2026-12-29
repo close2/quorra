@@ -882,7 +882,7 @@ void MainWindow::addTasks(QMenu* menu)
     }
 }
 
-QAction* MainWindow::addCommand(QMenu* menu, const QtCommandEntry& entry)
+QAction* MainWindow::commandLine(QMenu* menu, const QtCommandEntry& entry)
 {
     // The chord is shown after a tab, which `QMenu` lays out as the shortcut column, and is
     // never installed with `setShortcut`: the key already reaches the table through
@@ -897,6 +897,12 @@ QAction* MainWindow::addCommand(QMenu* menu, const QtCommandEntry& entry)
         action->setCheckable(true);
         action->setChecked(entry.checked);
     }
+    return action;
+}
+
+QAction* MainWindow::addCommand(QMenu* menu, const QtCommandEntry& entry)
+{
+    QAction* action = commandLine(menu, entry);
     const std::size_t index = entry.index;
     connect(action, &QAction::triggered, this, [this, index] {
         if (busy_) {
