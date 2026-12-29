@@ -135,12 +135,57 @@ internal sealed unsafe class QuorraSettings : IDisposable
         this.handle = handle;
     }
 
-    /// <summary>What a window with no command line holds.</summary>
-    internal static QuorraSettings Create()
+    /// <summary>What the person keeps in their settings file, or, <paramref name="asDelivered"/>, what a
+    /// window holds that neither reads one nor writes one (ADR 11275).</summary>
+    internal static QuorraSettings Kept(bool asDelivered)
     {
         nint settings = 0;
-        Library.Check("quorra_settings_new", Native.quorra_settings_new(&settings));
+        Library.Check("quorra_settings_kept",
+            Native.quorra_settings_kept(asDelivered, WindowRoom.DeliveredWidth, WindowRoom.DeliveredHeight, &settings));
         return new QuorraSettings(settings);
+    }
+
+    /// <summary>Each setting, its value and where that is from, a line each; null where no file is read.</summary>
+    internal string? List()
+    {
+        nint settings = handle;
+        return Library.ReadTextOrNone("quorra_settings_list",
+            (into, cap, needed) => Native.quorra_settings_list(settings, into, cap, needed));
+    }
+
+    /// <summary>The inside of the window the person left or stated, in logical pixels, or null.</summary>
+    internal (uint Width, uint Height)? WindowSize()
+    {
+        uint width = 0;
+        uint height = 0;
+        int status = Native.quorra_settings_window_size(handle, &width, &height);
+        if (status == Native.QUORRA_NO_ANSWER)
+        {
+            return null;
+        }
+        Library.Check("quorra_settings_window_size", status);
+        return (width, height);
+    }
+
+    /// <summary>How the ribbon stands in a window that has no document yet.</summary>
+    internal quorra_ribbon Ribbon()
+    {
+        quorra_ribbon stands = default;
+        Library.Check("quorra_settings_ribbon", Native.quorra_settings_ribbon(handle, &stands));
+        return stands;
+    }
+
+    /// <summary>The inside of the window has this size, neither full screen nor maximised.</summary>
+    internal void TakesSize(QuorraWindow? window, uint width, uint height) => Library.Check(
+        "quorra_settings_takes_size",
+        Native.quorra_settings_takes_size(handle, QuorraWindow.HandleOf(window), width, height));
+
+    /// <summary>The window closes at this size: why it was not kept, or the empty string.</summary>
+    internal string ClosesAt(QuorraWindow? window, uint width, uint height)
+    {
+        nint settings = handle;
+        return Library.ReadText("quorra_settings_closes_at", (into, cap, needed) =>
+            Native.quorra_settings_closes_at(settings, QuorraWindow.HandleOf(window), width, height, into, cap, needed));
     }
 
     /// <summary>

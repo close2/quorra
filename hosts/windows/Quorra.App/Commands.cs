@@ -143,7 +143,7 @@ internal static unsafe class CommandTable
 internal sealed unsafe partial class QuorraWindow
 {
     // The handle, or null for a window that shows no document yet, which the menus' calls take.
-    private static nint HandleOf(QuorraWindow? window) => window?.handle ?? 0;
+    internal static nint HandleOf(QuorraWindow? window) => window?.handle ?? 0;
 
     /// <summary>What each command shows now, its QUORRA_MENU_DIMMED, _TICKED and _LIT by its row.</summary>
     internal static byte[] CommandStates(QuorraWindow? window)

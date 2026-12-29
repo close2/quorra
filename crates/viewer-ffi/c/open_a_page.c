@@ -1443,7 +1443,8 @@ int main(int argc, char **argv)
         if (check("quorra_view", quorra_view(viewer, &again))) {
             printf("view restored: %s\n",
                    (again.page == was.page && again.zoom == was.zoom && again.scale == was.scale
-                    && again.scroll_x == was.scroll_x && again.scroll_y == was.scroll_y)
+                    && again.scroll_x == was.scroll_x && again.scroll_y == was.scroll_y
+                    && again.turned == was.turned)
                        ? "exactly"
                        : "NOT exactly");
         }

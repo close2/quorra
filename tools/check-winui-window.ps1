@@ -2,7 +2,10 @@
 # pressed the way a screen reader reads and presses them: through UI Automation, with no pointer (ADRs
 # 11172, 11173, 11204, 11205). Keys are typed only where a key is what is asked about: the letters of Alt,
 # Alt+Q and Enter in the list. The menu under the pointer (ADR 11232) is asked for with the pointer, with
-# its keys and with a finger, on a small document this script writes.
+# its keys and with a finger, on a small document this script writes. So are the line above the page (ADR
+# 11272), the turned view (11273) and the side panel (11274). Every window but those the settings are about is
+# started as delivered, so that none depends on what an earlier one kept; the settings file of this account is
+# put aside for those and put back (ADR 11275).
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -110,7 +113,8 @@ function Get-Pattern($one, $pattern) {
 # Presses a button or a menu's row, as a screen reader does.
 function Press($one) { (Get-Pattern $one $invoke).Invoke() }
 
-function Start-Window([string[]]$words) {
+function Start-Window([string[]]$words, [switch]$Kept) {
+  if (-not $Kept) { $words = @('--as-delivered') + $words }
   $given = @{ FilePath = (Resolve-Path $Window).Path; PassThru = $true }
   if ($words) { $given.ArgumentList = $words }
   $started = Start-Process @given
@@ -251,11 +255,11 @@ public static int Rest(int x, int y, int rests) {
 # Two pages of 700 by 300 points. On the first a line of words, a link to the second, a square somebody
 # drew, a field for text and a box to tick; the rest of it is empty. The things without words of their own
 # have none, so that marking every word marks the line alone.
-function New-Document([string]$path) {
+function New-Document([string]$path, [string]$catalog = '', [string[]]$more = @()) {
   $words = 'BT /F0 24 Tf 60 240 Td (harbour lights over the water) Tj ET'
   $tick = '<< /Type /XObject /Subtype /Form /BBox [0 0 25 25] /Length 0 >>' + "`nstream`n`nendstream"
   $objects = @(
-    '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R 10 0 R] /DA (/F0 12 Tf 0 g) /DR << /Font << /F0 6 0 R >> >> >> >>'
+    '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R 10 0 R] /DA (/F0 12 Tf 0 g) /DR << /Font << /F0 6 0 R >> >> >>'
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 5 0 R /Resources << /Font << /F0 6 0 R >> >> /Annots [7 0 R 8 0 R 9 0 R 10 0 R] >>'
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> >>'
@@ -265,7 +269,8 @@ function New-Document([string]$path) {
     '<< /Type /Annot /Subtype /Square /Rect [320 160 420 190] /C [1 0 0] /IC [1 0.8 0.8] /F 4 >>'
     '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /Rect [60 80 260 110] /P 3 0 R >>'
     '<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /F 4 /Rect [320 80 345 105] /P 3 0 R /AS /Off /AP << /N << /Yes 11 0 R /Off 11 0 R >> >> >>'
-    $tick)
+    $tick) + $more
+  $objects[0] += " $catalog >>"
   $file = "%PDF-1.7`n"
   $table = "xref`n0 $($objects.Count + 1)`n0000000000 65535 f `n"
   for ($at = 0; $at -lt $objects.Count; $at++) {
@@ -277,6 +282,11 @@ function New-Document([string]$path) {
 }
 $things = Join-Path ([IO.Path]::GetTempPath()) 'quorra-under-the-pointer.pdf'
 New-Document $things
+# The same with a file attached: two things to say, and lists in the side panel that are empty and one that is not.
+$telling = Join-Path ([IO.Path]::GetTempPath()) 'quorra-two-things-to-say.pdf'
+New-Document $telling '/Names << /EmbeddedFiles << /Names [(tide.txt) 12 0 R] >> >>' @(
+  '<< /Type /Filespec /F (tide.txt) /UF (tide.txt) /EF << /F 13 0 R >> >>'
+  "<< /Type /EmbeddedFile /Length 4 >>`nstream`nhigh`nendstream")
 
 # Where a point of that page is on the screen, from the field's own corners: a control stands exactly over
 # its rectangle.
@@ -694,6 +704,215 @@ try {
   else { Verdict $false 'the window with the menus is still there at the end' "it exited with $($under.ExitCode)" }
 }
 
+# The line above the page, the turned view and the side panel, on the document with two things to say.
+$telling = (Resolve-Path $telling).Path
+$told = Start-Window "`"$telling`""
+$id = $told.Id
+try {
+  $fields = 'This document has fields to fill in.'
+  $files = 'A file is attached to this document.'
+  $line = { param([int]$seconds = 12) Wait-For $id { $_.Name -in $fields, $files -and $_.Kind -eq 'Text' } $seconds }
+  $button = { param([string]$name, [int]$seconds = 12) Wait-For $id { $_.Name -eq $name -and $_.Kind -eq 'Button' } $seconds }
+  Step 'the line above the page' {
+    $null = Wait-For $id { $_.Name -eq 'Read' -and $_.Kind -eq 'TabItem' } 120
+    Set-Size $id $wide 760
+    $first = & $line 60
+    Verdict ($null -ne $first) 'a document with something to say has a line above the page' "$($first.Kind) '$($first.Name)'"
+    $does = Wait-For $id { $_.Name -in 'Next Field', 'Show Them' -and $_.Kind -eq 'Button' }
+    $hide = & $button 'Hide It'
+    $more = & $button '1 more'
+    Verdict ($null -ne $does -and $null -ne $hide -and $null -ne $more) 'with what can be done, Hide It and the other thing behind a button' `
+      "'$($does.Name)', '$($hide.Name)', '$($more.Name)'"
+    $inside = Test-Inside $id
+    Verdict $inside.Whole 'it ends inside the window' $inside.Found
+    Shoot 'line'
+    Press $more
+    $other = Wait-For $id { $_.Name -in $fields, $files -and $_.Name -ne $first.Name -and $_.Kind -eq 'Text' }
+    Verdict ($null -ne $other) 'the button shows the other thing' "'$($other.Name)'"
+    Shoot 'line-more'
+    Type-Keys '{ESC}'
+  }
+  Step 'the line by its keys' {
+    Push $id 600 40
+    Type-Keys '{F6}'
+    $at = Get-Focus
+    Verdict ($at -in "Button 'Next Field'", "Button 'Show Them'") 'F6 goes from the page to the line' $at
+    Type-Keys '+{F6}'
+    $at = Get-Focus
+    Verdict ($at -notlike 'Button*') 'and Shift+F6 back to the page' $at
+  }
+  Step 'the line in a narrow window' {
+    Set-Size $id 640 760
+    $null = & $line
+    $inside = Test-Inside $id
+    Verdict $inside.Whole 'the line ends inside a narrow window' $inside.Found
+    Shoot 'line-narrow'
+    Set-Size $id $wide 760
+  }
+  Step 'the line put away' {
+    $first = & $line
+    $before = Get-Spot $id 60 110
+    Press (& $button 'Hide It')
+    Start-Sleep -Milliseconds 700
+    $second = & $line
+    Verdict ($null -ne $second -and $second.Name -ne $first.Name) 'Hide It takes the line away and the other one comes' "'$($first.Name)', then '$($second.Name)'"
+    Press (& $button 'Hide It')
+    Start-Sleep -Milliseconds 700
+    $none = & $line 1
+    $after = Get-Spot $id 60 110
+    Verdict ($null -eq $none) 'and after the last there is none' "'$($none.Name)'"
+    Verdict ($before.Y -eq $after.Y -and $before.X -eq $after.X) 'the page stays where it is' "the field from $($before.X), $($before.Y) to $($after.X), $($after.Y)"
+    Shoot 'line-hidden'
+  }
+  Step 'the list of what was said' {
+    (Get-Pattern (Wait-For $id { $_.Name -eq 'File' -and $_.Kind -ne 'MenuItem' }) $expand).Expand()
+    Press (Wait-For $id { $_.Name -eq 'Notices' -and $_.Kind -eq 'MenuItem' })
+    $head = Wait-For $id { $_.Name -eq 'Notices' -and $_.Kind -in 'Text', 'Window' }
+    $both = @(Read-Elements $id | Where-Object { $_.Name -in $fields, $files -and $_.Kind -eq 'Text' } | ForEach-Object Name | Sort-Object -Unique)
+    Verdict ($null -ne $head -and $both.Count -eq 2) 'Notices lists both, after they were put away' ($both -join ' ')
+    Shoot 'notices'
+    Type-Keys '{ESC}'
+  }
+
+  Step 'the turned view' {
+    $room = { (Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' }).Element.Current.BoundingRectangle }
+    Push $id 600 40 -Right
+    Press (Get-Line (Read-Under $id 'For the page') 'Rotate View Right')
+    Start-Sleep -Seconds 2
+    $at = & $room
+    Verdict ($at.Height -gt $at.Width) 'Rotate View Right turns the page and the field on it' "the field is $($at.Width) by $($at.Height)"
+    # A quarter clockwise: up on the page is right on the screen, and right on the page is down.
+    $size = $at.Height / 200
+    $turned = { param([double]$x, [double]$y) @{ X = [int]($at.Left + ($y - 80) * $size); Y = [int]($at.Top + ($x - 60) * $size) } }
+    $spot = & $turned 370 175
+    [Quorra.Hand]::Click($spot.X, $spot.Y, $true)
+    $menu = Read-Under $id 'For this comment'
+    Verdict $menu.There 'the menu of a comment is where the comment is now' "$($menu.Found), asked for at $($spot.X), $($spot.Y)"
+    Shoot 'turned'
+    Type-Keys '{ESC}'
+    $spot = & $turned 600 40
+    [Quorra.Hand]::Click($spot.X, $spot.Y, $true)
+    Press (Get-Line (Read-Under $id 'For the page') 'Rotate View Left')
+    Start-Sleep -Seconds 2
+    $at = & $room
+    Verdict ($at.Width -gt $at.Height) 'and Rotate View Left turns it back' "the field is $($at.Width) by $($at.Height)"
+  }
+
+  Step 'the side panel' {
+    Push $id 600 40
+    Type-Keys '{F4}'
+    $choice = Wait-For $id { $_.Name -eq 'Panel' -and $_.Kind -eq 'ComboBox' }
+    (Get-Pattern $choice $expand).Expand()
+    $contents = Wait-For $id { $_.Name -eq 'Contents' -and $_.Kind -eq 'ListItem' }
+    $has = Wait-For $id { $_.Name -eq 'Files' -and $_.Kind -eq 'ListItem' }
+    Verdict ($contents.Help -eq 'No contents in this document.' -and -not $has.Help) 'an empty list says so among the others, and one that has something does not' `
+      "Contents: '$($contents.Help)'; Files: '$($has.Help)'"
+    Shoot 'panel-choice'
+    (Get-Pattern $contents $selection).Select()
+    (Get-Pattern $choice $expand).Collapse()
+    $why = Wait-For $id { $_.Name -eq 'No contents in this document.' -and $_.Kind -eq 'Text' }
+    Verdict ($null -ne $why) 'and in its own room' "'$($why.Name)'"
+    Shoot 'panel-empty'
+    (Get-Pattern $choice $expand).Expand()
+    (Get-Pattern (Wait-For $id { $_.Name -eq 'Pages' -and $_.Kind -eq 'ListItem' }) $selection).Select()
+    (Get-Pattern $choice $expand).Collapse()
+    $second = Wait-For $id { $_.Name -eq 'Page 2' -and $_.Kind -eq 'ListItem' }
+    $at = $second.Element.Current.BoundingRectangle
+    [Quorra.Hand]::Click([int]($at.Left + 30), [int]($at.Top + 12), $false)
+    Start-Sleep -Seconds 1
+    $focus = Get-Focus
+    $page = (Read-Page $id).Words
+    Verdict ($page -eq '2' -and $focus -like 'ListItem*') 'a click on a page goes there and leaves the keyboard in the list' "page '$page', the keyboard at $focus"
+    Type-Keys '{UP}{ENTER}'
+    Start-Sleep -Seconds 1
+    $focus = Get-Focus
+    $page = (Read-Page $id).Words
+    Verdict ($page -eq '1' -and $focus -notlike 'ListItem*') 'Enter goes there and gives the page the keyboard' "page '$page', the keyboard at $focus"
+    Shoot 'panel-pages'
+  }
+} finally {
+  if (-not $told.HasExited) { Stop-Process -Id $id -Force }
+  else { Verdict $false 'the window with the line is still there at the end' "it exited with $($told.ExitCode)" }
+}
+
+# What a person's window keeps: its size and the form of its tools, in one file, which is put aside first.
+function Close-Window($window) {
+  (Get-Pattern (Get-Window $window.Id) ([System.Windows.Automation.WindowPattern])).Close()
+}
+function Wait-Until-Closed($window) {
+  if (-not $window.WaitForExit(20000)) { Stop-Process -Id $window.Id -Force; throw 'the window did not close' }
+}
+function Get-Size($window) {
+  $at = (Get-Window $window.Id).Element.Current.BoundingRectangle
+  "$($at.Width) by $($at.Height)"
+}
+$settings = Join-Path $env:LOCALAPPDATA 'quorra\settings.txt'
+$aside = "$settings.aside-by-the-check"
+if (Test-Path $settings) { Move-Item $settings $aside }
+$open = @()
+try {
+  Step 'the size kept' {
+    $ribbon = { param($of) Wait-For $of.Id { $_.Name -eq 'Read' -and $_.Kind -eq 'TabItem' } 120 }
+    $row = { param($of) Wait-For $of.Id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' } 60 }
+    $one = Start-Window "`"$things`"" -Kept
+    $script:open += $one
+    $null = & $ribbon $one
+    Set-Size $one.Id 900 700
+    $left = Get-Size $one
+    Close-Window $one
+    Wait-Until-Closed $one
+    $has = if (Test-Path $settings) { (Get-Content $settings) -join '; ' } else { 'no file' }
+    Verdict (Test-Path $settings) 'a window that was given another size and closed keeps it in the settings file' $has
+
+    # Two at once: one is given a size, the other the plain row, and they close together.
+    $a = Start-Window "`"$things`"" -Kept
+    $b = Start-Window "`"$things`"" -Kept
+    $script:open += $a, $b
+    $null = & $ribbon $a
+    $null = & $ribbon $b
+    $again = Get-Size $a
+    Verdict ($again -eq $left) 'the next window has the size the last was left at' "$left, then $again"
+    Press (Wait-For $b.Id { $_.Name -eq 'Small in One Row' -and $_.Kind -eq 'Button' })
+    $null = & $row $b
+    Set-Size $a.Id 820 640
+    $left = Get-Size $a
+    Close-Window $a
+    Close-Window $b
+    Wait-Until-Closed $a
+    Wait-Until-Closed $b
+    $third = Start-Window "`"$things`"" -Kept
+    $script:open += $third
+    $plain = & $row $third
+    $again = Get-Size $third
+    Verdict ($null -ne $plain -and $again -eq $left) 'of two that close together, the size of the one and the row of the other are both kept' `
+      "$left and the row, then $again and $(if ($plain) { 'the row' } else { 'no row' })"
+    Shoot 'settings-kept'
+    Close-Window $third
+    Wait-Until-Closed $third
+
+    $was = Get-Content $settings -Raw
+    $fresh = Start-Window "`"$things`""
+    $script:open += $fresh
+    $tab = & $ribbon $fresh
+    Set-Size $fresh.Id 700 600
+    Close-Window $fresh
+    Wait-Until-Closed $fresh
+    Verdict ($null -ne $tab -and (Get-Content $settings -Raw) -eq $was) '--as-delivered shows the ribbon again and leaves the file as it is' "$($tab.Kind) '$($tab.Name)'"
+
+    $list = Join-Path ([IO.Path]::GetTempPath()) 'quorra-settings-list.txt'
+    $asked = Start-Process -FilePath (Resolve-Path $Window).Path -ArgumentList '--settings' -PassThru -RedirectStandardOutput $list
+    $null = $asked.Handle
+    $script:open += $asked
+    Wait-Until-Closed $asked
+    $lines = @(Get-Content $list)
+    Verdict ($asked.ExitCode -eq 0 -and $lines.Count -gt 3) '--settings lists the settings and opens no window' "it ended with $($asked.ExitCode): $($lines -join '; ')"
+  }
+} finally {
+  $open | Where-Object { -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force }
+  if (Test-Path $settings) { Remove-Item $settings }
+  if (Test-Path $aside) { Move-Item $aside $settings }
+}
+
 $empty = Start-Window @()
 $id = $empty.Id
 try {
@@ -730,6 +949,13 @@ function Show-Look([string]$look) {
       Verdict $inside.Whole "the ribbon ends inside the window in $look" $inside.Found
     }
     Shoot "$look-ribbon"
+    Step "the side panel in $look" {
+      Push $id 600 40
+      Type-Keys '{F4}'
+      (Get-Pattern (Wait-For $id { $_.Name -eq 'Panel' -and $_.Kind -eq 'ComboBox' }) $expand).Expand()
+      Shoot "$look-panel"
+      Type-Keys '{ESC}{F4}'
+    }
     Step "the letters in $look" {
       Send-Keys $id '%'
       Send-Keys $id 'r'

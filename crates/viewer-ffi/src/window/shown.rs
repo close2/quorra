@@ -64,6 +64,28 @@ impl Window {
         Reads::of(&self.state.viewer)
     }
 
+    /// Why the list of the panel at `tab`, a place in [`viewer_host::Tab::ALL`], is empty.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the panels, and [`Status::NoAnswer`] where the list is not empty or
+    /// the document's outline is still being read.
+    pub fn why_empty(&self, tab: usize) -> Result<&'static str, Status> {
+        use viewer_host::Tab;
+        let tab = *Tab::ALL.get(tab).ok_or(Status::OutOfRange)?;
+        let nothing = |empty: bool| tab.nothing().filter(|_| empty);
+        let why = match tab {
+            Tab::Pages => nothing(self.reads().page_count() == Ok(0)),
+            Tab::Files => nothing(self.reads().attachments().map_or(0, |files| files.len()) == 0),
+            Tab::Contents if self.state.preparing.is_some() => None,
+            Tab::Contents | Tab::Layers | Tab::Articles | Tab::Document => {
+                viewer_host::panel::rows(tab, &self.state.viewer)
+                    .and_then(|rows| viewer_host::panel::why_empty(tab, &rows))
+            }
+        };
+        why.ok_or(Status::NoAnswer)
+    }
+
     /// §12.7's fields with a widget on the page shown, those whose last change still waits behind a
     /// page's read marked: their values are from before it (ADR 10263).
     ///

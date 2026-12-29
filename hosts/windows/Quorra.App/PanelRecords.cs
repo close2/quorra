@@ -26,6 +26,11 @@ internal sealed unsafe partial class QuorraWindow
         return labels;
     }
 
+    /// <summary>Why the list of <paramref name="tab"/> is empty, or null where it is not, or is not known
+    /// to be yet.</summary>
+    internal string? PanelEmpty(uint tab) => Library.ReadTextOrNone("quorra_window_panel_empty",
+        (into, cap, needed) => Native.quorra_window_panel_empty(handle, tab, into, cap, needed));
+
     internal int PageCount
     {
         get

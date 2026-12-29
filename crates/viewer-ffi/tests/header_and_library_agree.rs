@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        536,
+        555,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -885,6 +885,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("LAYOUT", ActKind::Layout),
         ("FIND_COMMAND", ActKind::FindCommand),
         ("SAVE_COPY", ActKind::SaveCopy),
+        ("SAID", ActKind::Said),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -895,8 +896,8 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
 /// 11172, 11173).
 fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::{
-        AskedKind, CommandsTextKind, FieldTextKind, MenuFlags, MenuTextKind, PlaceKind, ToolsKind,
-        ToolsTextKind,
+        AskedKind, CommandsTextKind, FieldTextKind, MenuFlags, MenuTextKind, MessageKind,
+        MessageTextKind, NoticeTextKind, PlaceKind, ToolsKind, ToolsTextKind,
     };
     for (name, value) in [
         ("MENU_HEADING", MenuTextKind::Heading as i64),
@@ -955,6 +956,18 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("ASKED_WITH_THE_KEYBOARD", AskedKind::WithTheKeyboard as i64),
         ("ASKED_AT_TAB", AskedKind::AtTab as i64),
         ("ASKED_IN_A_FIELD", AskedKind::InAField as i64),
+        ("MESSAGE_SENTENCE", MessageTextKind::Sentence as i64),
+        ("MESSAGE_ALOUD", MessageTextKind::Aloud as i64),
+        ("MESSAGE_PICTURE", MessageTextKind::Picture as i64),
+        ("MESSAGE_ACT", MessageTextKind::Act as i64),
+        ("MESSAGE_MORE", MessageTextKind::More as i64),
+        ("MESSAGE_KIND_DECIDE", MessageKind::Decide as i64),
+        ("MESSAGE_KIND_MAY_BE_WRONG", MessageKind::MayBeWrong as i64),
+        ("MESSAGE_KIND_CAN_BE_DONE", MessageKind::CanBeDone as i64),
+        ("MESSAGE_KIND_DONE", MessageKind::Done as i64),
+        ("NOTICE_DOCUMENT", NoticeTextKind::Document as i64),
+        ("NOTICE_SENTENCE", NoticeTextKind::Sentence as i64),
+        ("NOTICE_WORDS", NoticeTextKind::Words as i64),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }

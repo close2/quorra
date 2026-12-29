@@ -42,6 +42,7 @@ internal struct quorra_viewing
     internal float scale;
     internal float scroll_x;
     internal float scroll_y;
+    internal uint turned;
 }
 
 [StructLayout(LayoutKind.Sequential)]
