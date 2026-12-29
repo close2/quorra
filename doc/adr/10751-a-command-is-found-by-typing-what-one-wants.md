@@ -1,6 +1,6 @@
 # 10751 — A command is found by typing what one wants
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. The list is built, and point 4 amended, by ADR 11166. Follows ADR 10750. Touches ADR 1192 (a modifier the table does not know).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. The list is built, and point 4 amended, by ADR 11166; the field stands in the ribbon and not in the row (ADR 11188). Follows ADR 10750. Touches ADR 1192 (a modifier the table does not know).
 
 ## Context
 

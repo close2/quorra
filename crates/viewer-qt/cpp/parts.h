@@ -3,6 +3,10 @@
 
 #pragma once
 
+#include <utility>
+
+#include <QGuiApplication>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QString>
 #include <Qt>
@@ -42,6 +46,21 @@ inline QLabel* plainLabel(const QString& said, QWidget* parent)
 inline QString plainTip(const QString& said)
 {
     return said.isEmpty() ? said : Qt::convertFromPlainText(said, Qt::WhiteSpaceNormal);
+}
+
+/// Where the key of `event` is on the board: which kind of number the platform names it by, and that
+/// number, for a letter of another script. Qt reports the layout's own letter, and the table's Latin
+/// rows are read at the key's place (review 2392-Q10, ADR 4139).
+inline std::pair<unsigned char, quint32> placeOf(const QKeyEvent* event)
+{
+    const QString platform = QGuiApplication::platformName();
+    if (platform == QLatin1String("xcb") || platform.startsWith(QLatin1String("wayland"))) {
+        return {1, event->nativeScanCode()};
+    }
+    if (platform == QLatin1String("windows")) {
+        return {2, event->nativeVirtualKey()};
+    }
+    return {0, 0};
 }
 
 /// Refuses a call into the host that arrives while another one is running.

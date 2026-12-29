@@ -67,6 +67,8 @@ pub(crate) struct CommandMenus {
     pub(super) document: gtk4::MenuButton,
     /// `☰`: the commands about the program, which is the menu F10 opens.
     pub(super) program: gtk4::MenuButton,
+    /// The actions the entries name, once the menus are there.
+    actions: RefCell<Option<gio::SimpleActionGroup>>,
 }
 
 impl CommandMenus {
@@ -84,6 +86,7 @@ impl CommandMenus {
         Self {
             document: button("view-more-symbolic", "Commands for This Document"),
             program,
+            actions: RefCell::default(),
         }
     }
 
@@ -108,26 +111,20 @@ impl CommandMenus {
         window.insert_action_group(MENU_ACTIONS, Some(&actions));
         self.document.set_menu_model(Some(&document_menu()));
         self.program.set_menu_model(Some(&program_menu()));
-        // A switch may have been moved by its key since the menu was last open.
-        let listener = me.clone();
-        self.document.connect_active_notify(move |button| {
-            if button.is_active() {
-                with(&listener, |host| tick(host, &actions));
-            }
-        });
+        *self.actions.borrow_mut() = Some(actions);
+        tick_as_it_opens(&self.document, me);
     }
 }
 
-/// Ticks each switch's entry as the window stands.
-fn tick(host: &Host, actions: &gio::SimpleActionGroup) {
-    for (index, entry) in ENTRIES.iter().enumerate() {
-        if let Some(on) = entry.checked(SYSTEM, &host.state)
-            && let Some(action) = actions.lookup_action(&action_name(index))
-            && let Ok(action) = action.downcast::<gio::SimpleAction>()
-        {
-            action.set_state(&on.to_variant());
+/// Has the switches in the menu of `button` ticked as the window stands each time it opens: one may
+/// have been moved by its key since the menu was last open.
+pub(super) fn tick_as_it_opens(button: &gtk4::MenuButton, me: &Weak<RefCell<Host>>) {
+    let listener = me.clone();
+    button.connect_active_notify(move |button| {
+        if button.is_active() {
+            with(&listener, |host| host.tick_the_switches());
         }
-    }
+    });
 }
 
 /// An action for every entry, which chooses it.
@@ -239,7 +236,7 @@ fn sections<'a>(entries: impl Iterator<Item = (usize, &'a Entry)>) -> gio::Menu 
 }
 
 /// One entry as a menu item: its label, its action and the chord shown beside it.
-fn item(index: usize, entry: &Entry) -> gio::MenuItem {
+pub(super) fn item(index: usize, entry: &Entry) -> gio::MenuItem {
     let item = gio::MenuItem::new(
         Some(entry.label),
         Some(&format!("{MENU_ACTIONS}.{}", action_name(index))),
@@ -255,5 +252,21 @@ impl Host {
     /// or when the pointer reaches the header before one (ADR 8632).
     pub(super) fn furnish_the_command_menus(&mut self) {
         self.ui.commands.furnish(&self.ui.window, &self.me);
+    }
+
+    /// Ticks each switch's entry as the window stands.
+    fn tick_the_switches(&self) {
+        let actions = self.ui.commands.actions.borrow();
+        let Some(actions) = actions.as_ref() else {
+            return;
+        };
+        for (index, entry) in ENTRIES.iter().enumerate() {
+            if let Some(on) = entry.checked(SYSTEM, &self.state)
+                && let Some(action) = actions.lookup_action(&action_name(index))
+                && let Ok(action) = action.downcast::<gio::SimpleAction>()
+            {
+                action.set_state(&on.to_variant());
+            }
+        }
     }
 }

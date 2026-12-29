@@ -228,6 +228,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
 | Menu Bar | | Ctrl+M | missing beneath | | ADR 10750 |
+| Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there, in *View* | | ADR 11188 |
 | Tool Bar | | | there, in *View* | | ADR 10757 |
 | Message Line | | | missing beneath | | ADR 10759 |
 | · | | | | | |

@@ -1178,16 +1178,33 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
 /// keycode is an XKB keycode under X11 and Wayland and a virtual-key code under Windows, which is
 /// the one thing this host decides here (ADR 4139).
 pub(super) fn at_place(key: gtk4::gdk::Key, keycode: u32) -> Option<viewer_host::Key> {
-    use viewer_host::keys::{Position, beyond_latin, latin_letter};
+    use viewer_host::keys::{beyond_latin, latin_letter};
     if !key.to_unicode().is_some_and(beyond_latin) {
         return None;
     }
-    let position = if cfg!(windows) {
+    latin_letter(place_of(keycode))
+}
+
+/// GDK's hardware keycode as the place of the key on the board.
+const fn place_of(keycode: u32) -> viewer_host::keys::Position {
+    use viewer_host::keys::Position;
+    if cfg!(windows) {
         Position::WindowsVirtualKey(keycode)
     } else {
         Position::Xkb(keycode)
-    };
-    latin_letter(position)
+    }
+}
+
+/// The letter or the digit `key` stands for among the letters of the ribbon: itself, and for a
+/// keyboard of another script the one at its place ([`at_place`]'s reason, ADR 4139).
+pub(super) fn letter(key: gtk4::gdk::Key, keycode: u32) -> Option<char> {
+    let written = key
+        .to_unicode()
+        .filter(|written| written.is_alphanumeric())?;
+    if written.is_ascii() {
+        return Some(written);
+    }
+    viewer_host::ribbon::letter_at(place_of(keycode))
 }
 
 /// The keyval a window shows for a key the table states: [`key_pressed`] read backwards, for a

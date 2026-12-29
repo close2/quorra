@@ -459,9 +459,14 @@ pub(super) fn build_window(
     documents.append_page(&first, Some(&gtk4::Label::new(Some(&named(path)))));
 
     let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    column.append(&tools.ribbon.room);
     column.append(&find);
     column.append(&tools.bar);
-    column.append(&documents);
+    // The open tab of a folded ribbon stands over the page (ADR 11188).
+    let under_the_tabs = gtk4::Overlay::new();
+    under_the_tabs.set_child(Some(&documents));
+    under_the_tabs.add_overlay(&tools.ribbon.over_the_page);
+    column.append(&under_the_tabs);
     column.append(&status_bar);
     documents.set_vexpand(true);
     split.set_vexpand(true);
@@ -546,6 +551,7 @@ pub(super) fn build_window(
     let probe = ZoomProbe::new();
     watch_zoom_paints(&fixed, &probe);
     listen(&window, &overlay, &chrome, me, &probe);
+    listen_for_the_tools(&window, &documents, me);
     super::presentation::watch_visibility(&window, me);
 
     window.present();
@@ -575,6 +581,48 @@ pub(super) fn build_window(
         find,
         find_entry,
     }
+}
+
+/// The keys the tools take before the page or a field has them, and the press on the page that puts a
+/// tab over it away.
+fn listen_for_the_tools(
+    window: &gtk4::ApplicationWindow,
+    documents: &gtk4::Notebook,
+    me: &Weak<RefCell<Host>>,
+) {
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let listener = me.clone();
+    keys.connect_key_pressed(move |_, key, keycode, held| {
+        let mut taken = false;
+        with(&listener, |host| {
+            taken = host.tool_key(key, keycode, held);
+        });
+        if taken {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    let listener = me.clone();
+    keys.connect_key_released(move |_, key, _, _| {
+        if matches!(key, gtk4::gdk::Key::Alt_L | gtk4::gdk::Key::Alt_R) {
+            with(&listener, |host| {
+                host.press_the_ribbon(viewer_host::ribbon::Press::AltReleased);
+            });
+        }
+    });
+    window.add_controller(keys);
+    let press = gtk4::GestureClick::new();
+    press.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    press.set_button(0);
+    let listener = me.clone();
+    press.connect_pressed(move |_, _, _, _| {
+        with(&listener, |host| {
+            viewer_host::ribbon::put_away(&mut host.state);
+        });
+    });
+    documents.add_controller(press);
 }
 
 /// The four widgets the page is drawn in, and the order they are stacked in.

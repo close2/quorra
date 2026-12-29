@@ -205,6 +205,7 @@ pub mod reader;
 pub mod report;
 pub mod restriction;
 pub mod revocation_fetch;
+pub mod ribbon;
 /// A program a test writes and runs, written by a child process so that it is never busy when run
 /// (trap 335, ADR 5237).
 #[cfg(all(test, unix))]

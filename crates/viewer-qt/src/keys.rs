@@ -202,16 +202,33 @@ pub(crate) fn stated(code: u32) -> Option<Stated> {
 /// 4139). `place` is the bridge's: 1 an XKB keycode, 2 a Windows virtual-key code.
 #[must_use]
 pub(crate) fn at_place(code: u32, place: u8, position: u32) -> Option<Stated> {
-    use viewer_host::keys::{Position, beyond_latin, latin_letter};
+    use viewer_host::keys::{beyond_latin, latin_letter};
     let written = char::from_u32(code)?;
     if !beyond_latin(written) {
         return None;
     }
-    latin_letter(match place {
-        1 => Position::Xkb(position),
-        2 => Position::WindowsVirtualKey(position),
-        _ => return None,
-    })
+    latin_letter(place_of(place, position)?)
+}
+
+/// The bridge's number for a key's place on the board.
+const fn place_of(place: u8, position: u32) -> Option<viewer_host::keys::Position> {
+    use viewer_host::keys::Position;
+    match place {
+        1 => Some(Position::Xkb(position)),
+        2 => Some(Position::WindowsVirtualKey(position)),
+        _ => None,
+    }
+}
+
+/// The letter or the digit a `Qt::Key` stands for among the letters of the ribbon: itself, and for a
+/// keyboard of another script the one at its place ([`at_place`]'s reason, ADR 4139).
+pub(crate) fn letter(code: u32, place: u8, position: u32) -> Option<char> {
+    // Qt's keys that write nothing are far above the last character.
+    let written = char::from_u32(code).filter(|written| written.is_alphanumeric())?;
+    if written.is_ascii() {
+        return Some(written);
+    }
+    viewer_host::ribbon::letter_at(place_of(place, position)?)
 }
 
 /// The `Qt::Key` a window shows for a key the table states: [`stated`] read backwards, for a

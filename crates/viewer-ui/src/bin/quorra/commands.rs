@@ -125,7 +125,7 @@ impl App {
     /// Why `entry` can do nothing in this window now.
     fn command_dimmed(&self, entry: &Entry) -> Option<&'static str> {
         match (entry.does, entry.acts(SYSTEM)) {
-            (Does::ToolBar, _) => return Some(NO_TOOL_BAR),
+            (Does::ToolBar | Does::Tools(_) | Does::FoldTools, _) => return Some(NO_TOOL_BAR),
             (_, Some(WindowAct::Preferences)) => return Some(NO_PREFERENCES),
             (_, Some(WindowAct::FitControls)) => return Some(FIELDS_FIT),
             _ => {}
@@ -140,6 +140,8 @@ impl App {
             Needs::AnotherDocument => self.documents.len() > 1,
             Needs::LongDraw => self.still_drawing.is_some(),
             Needs::Conversion => self.converter.is_running(),
+            // This window has none, and said so above.
+            Needs::LargeTools => false,
         })
     }
 

@@ -35,6 +35,7 @@ fn the_tools_are_named_in_words_and_come_after_page_one() {
             "Side Panel",
             "Open…",
             "Find…",
+            "Large with Words",
             "Previous Page",
             "Next Page",
             "Zoom Out",
@@ -219,7 +220,7 @@ pub(super) fn turn_until(host: &Rc<RefCell<Host>>, what: &str, done: impl Fn(&Ho
 }
 
 /// The GTK window over the committed document, taken in.
-fn a_window() -> Rc<RefCell<Host>> {
+pub(super) fn a_window() -> Rc<RefCell<Host>> {
     a_window_on(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf"))
 }
 

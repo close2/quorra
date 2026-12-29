@@ -128,6 +128,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Side Panel |  | F9 | there | O, *Pages panel* |  |
 | Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: six of the nine as tabs; Comments, Signatures and Things are missing beneath | tabs of the panel | ADR 10758 |
+| Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Signature Layer |  |  | missing beneath |  | ADR 11102 |
 | · | | | | | |

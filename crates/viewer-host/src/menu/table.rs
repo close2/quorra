@@ -13,6 +13,7 @@ use super::{Chord, Chords, Does, Entry, Heading, Needs, Picture, Submenu, Task, 
 use crate::Tab;
 use crate::attaching::Files;
 use crate::keys::{Key, Modifiers, Waiting};
+use crate::tools::Form;
 
 /// The same chord on every system.
 const fn everywhere(key: Key, held: Modifiers) -> Chords {
@@ -56,6 +57,14 @@ const PANEL: Submenu = Submenu {
     tip: "Shows the panel beside the page with the part you choose.",
     picture: Picture::Family("Apps List Detail"),
     also: &["sidebar", "navigation pane"],
+};
+
+/// The two forms the tools have (ADR 11127).
+const TOOLS: Submenu = Submenu {
+    label: "Tools",
+    tip: "Chooses whether the tools have large pictures with words or stand small in one row.",
+    picture: Picture::Words,
+    also: &["ribbon", "toolbar", "icons"],
 };
 
 /// What a person who sends a document to a printing works looks at.
@@ -709,6 +718,54 @@ pub const ENTRIES: &[Entry] = &[
         picture: Picture::Family("Info"),
         also: &["properties", "information", "metadata"],
         needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::View,
+        within: Some(&TOOLS),
+        line: false,
+        label: "Large with Words",
+        tip: "Gives the tools large pictures with their words, and a tab for each task.",
+        does: Does::Tools(Form::Large),
+        chords: nowhere(),
+        task: Task::Read,
+        group: "Beside the page",
+        weight: Weight::Behind,
+        row: None,
+        picture: Picture::Family("Panel Top Expand"),
+        also: &["ribbon", "tabs", "big icons", "large icons", "toolbar"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::View,
+        within: Some(&TOOLS),
+        line: false,
+        label: "Small in One Row",
+        tip: "Gives the tools small pictures in one row and leaves the room to the page.",
+        does: Does::Tools(Form::Small),
+        chords: nowhere(),
+        task: Task::Read,
+        group: "Beside the page",
+        weight: Weight::Behind,
+        row: None,
+        picture: Picture::Family("Panel Top Contract"),
+        also: &["simple", "compact", "small icons", "hide ribbon", "toolbar"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::View,
+        within: Some(&TOOLS),
+        line: true,
+        label: "Fold the Tools Away",
+        tip: "Leaves only the line of tabs, each of which opens over the page, as Ctrl+F1 does.",
+        does: Does::FoldTools,
+        chords: nowhere(),
+        task: Task::Read,
+        group: "Beside the page",
+        weight: Weight::Behind,
+        row: None,
+        picture: Picture::Words,
+        also: &["collapse", "minimise", "minimize", "ribbon", "unfold"],
+        needs: Needs::LargeTools,
     },
     Entry {
         heading: Heading::View,

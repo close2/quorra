@@ -23,7 +23,7 @@ ADR 11128 chose the family and said the pictures are compiled in as outlines. Th
 
 ## Measured
 
-About 106 KiB of coordinates, where ADR 11128 expected some tens of kilobytes; the test holds it to 128 KiB. The text of the path data in the
+About 109 KiB of coordinates, where ADR 11128 expected some tens of kilobytes; the test holds it to 128 KiB. The text of the path data in the
 family's files is larger. Two of the family's 16s overshoot their square by at most 0.19 of a unit, so a window does not clip a picture to it.
 
 ## Not chosen

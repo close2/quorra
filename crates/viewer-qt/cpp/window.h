@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -32,6 +33,7 @@
 #include <QVector>
 #include <QWidget>
 
+#include "ribbon.h"
 #include "viewer-qt/src/bridge.cxx.h"
 
 class QTextDocument;
@@ -726,7 +728,7 @@ private:
     /// Shows in the buttons, the fields and the bar what `viewer_host::tools` says of them now.
     void showTools();
     /// The widget of one place in the row or in a bar.
-    QWidget* toolWidget(const QtToolPlace& place, QWidget* parent);
+    QWidget* toolWidget(const QtToolPlace& place, QWidget* parent, Face face = Face::Row);
     /// The entry with the page's number and what stands beside it, and the entry with the size.
     QWidget* pageField(const QtToolPlace& place, QWidget* parent);
     QWidget* sizeField(const QtToolPlace& place, QWidget* parent);
@@ -736,6 +738,34 @@ private:
     void restoreTyped(QLineEdit* entry, const QString& shown);
     /// What has no room in the row, or in the bar with what the ribbon keeps behind an arrow.
     void fillMore(QMenu* menu, bool row, const std::vector<std::size_t>& hidden);
+    /// One place as an entry of a menu.
+    void addPlace(QMenu* menu, const QtToolPlace& place);
+    /// Which of the two forms of the tools is there, and whether either is.
+    void showBars();
+    /// Makes the line of tabs and the room beneath it, once: when a person first chooses that form.
+    void buildRibbon();
+    /// Shows in the ribbon what `look` says.
+    void showRibbon(const QtTools& look);
+    /// One group with its large pictures, or with small ones only.
+    QWidget* groupWidget(const QtGroup& group, bool large, QWidget* parent);
+    /// The groups of the tab at `tab`, in every shape.
+    std::vector<Shown> groupsOf(std::size_t tab, QWidget* parent);
+    /// The letters that are shown now, over what they reach.
+    void showLetters(const QtTools& look);
+    /// The open tab of a folded ribbon stands right under the tabs, as wide as the window.
+    void placeTheOpenTab();
+    /// The button or the menu a letter reached is opened, or gets the keyboard.
+    void openReached(const QtReach& reach);
+    /// A key or a press before anything else in the window has it. Answers whether it is taken.
+    bool toolEvent(QObject* watched, QEvent* event);
+    /// The keys inside the tabs and the groups. Answers whether it is taken.
+    bool keyInTheRibbon(QWidget* at, const QKeyEvent* event);
+    /// F6: the keyboard goes to the next of the tools, the side panel and the page.
+    void goRound(bool backwards);
+    /// The first thing of the open tab, or the open tab itself, gets the keyboard.
+    void focusTheOpenTab();
+    /// Fills a list of commands for what was typed.
+    void listCommands(QListWidget* list, QLabel* none, const QString& typed);
     /// One command as a menu's entry.
     QAction* addCommand(QMenu* menu, const QtCommandEntry& entry);
     /// The sizes, and the tasks, as a menu's entries.
@@ -896,6 +926,11 @@ private:
     ToolButton* handButton_ = nullptr;
     /// The task `bar_` was last filled for, or -1.
     int taskShown_ = -1;
+    /// The other form of the tools, and what stands in it once a person has chosen it.
+    QToolBar* ribbonBar_ = nullptr;
+    std::unique_ptr<Ribbon> ribbon_;
+    bool ribbonShown_ = false;
+    friend class ToolKeys;
     /// CLAUDE.md's four restriction levels, one menu per scope.
     ///
     /// The bar is kept rather than found again, because §12.2's `/HideMenubar` hides only the

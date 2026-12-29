@@ -30,7 +30,7 @@ The list is made anew at every letter: 70 lines compared, nothing kept. The wind
 
 ## Left open
 
-The field at the right of the row (10751 point 1) and the changeable row (its point 6). The Windows window knows the key and says that it has no list yet. macOS keeps its own search once
+The changeable row (10751 point 6). The field of its point 1 stands in the ribbon (ADR 11188). The Windows window knows the key and says that it has no list yet. macOS keeps its own search once
 it has a menu bar.
 
 ## Not chosen

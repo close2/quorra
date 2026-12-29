@@ -26,7 +26,9 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::WavyUnderline => {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
-        Does::ToolBar | Does::NullFontSubstitute => return None,
+        Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute => {
+            return None;
+        }
     };
     Some(format!("{meant:?}"))
 }
@@ -89,7 +91,10 @@ fn every_command_the_key_table_states_has_an_entry() {
 fn every_entry_is_one_meaning_of_its_own() {
     let mut seen: Vec<(String, &str)> = Vec::new();
     for entry in ENTRIES {
-        if matches!(entry.does, Does::ToolBar | Does::NullFontSubstitute) {
+        if matches!(
+            entry.does,
+            Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute
+        ) {
             continue;
         }
         let text = offered(System::Plain, entry)
@@ -279,7 +284,7 @@ fn the_inner_words_are_gone() {
 /// one character.
 #[test]
 fn a_name_is_short_and_written_as_a_name() {
-    let small = ["a", "an", "the", "to", "for", "of"];
+    let small = ["a", "an", "the", "to", "for", "of", "in", "with"];
     let labels = ENTRIES
         .iter()
         .map(|entry| entry.label)

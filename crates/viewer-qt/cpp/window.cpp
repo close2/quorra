@@ -2546,6 +2546,7 @@ void MainWindow::resizeEvent(QResizeEvent* event)
     // The *frame* rather than the page area, whose own `resizeEvent` is what sends
     // `Command::Resize`: a window that grew moved the origin of everything inside it.
     QMainWindow::resizeEvent(event);
+    placeTheOpenTab();
     reportPlacement();
 }
 
@@ -3130,19 +3131,7 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
     // ISO 32000-2 §12.5.1's tab key needs a direction, which Shift supplies; Control and
     // Alt select tables of their own, and a chord the table does not bind means nothing rather than
     // the unmodified row — so all three cross and none is decided here (ADR 1192).
-    // Where the key is on the board, in the number this platform names it by, for a letter of
-    // another script: Qt reports the layout's own letter, and the table's Latin rows are read at
-    // the key's place (review 2392-Q10, ADR 4139).
-    const QString platform = QGuiApplication::platformName();
-    unsigned char place = 0;
-    quint32 position = 0;
-    if (platform == QLatin1String("xcb") || platform.startsWith(QLatin1String("wayland"))) {
-        place = 1;
-        position = event->nativeScanCode();
-    } else if (platform == QLatin1String("windows")) {
-        place = 2;
-        position = event->nativeVirtualKey();
-    }
+    const auto [place, position] = placeOf(event);
     host_->key_at(static_cast<unsigned int>(event->key()),
                   (event->modifiers() & Qt::ShiftModifier) != 0,
                   (event->modifiers() & Qt::ControlModifier) != 0,
@@ -3215,6 +3204,37 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     // own focus chain asks the page and is declined by `PageArea::focusNextPrevChild` — would
     // otherwise go to the page's parents, and each of them moves Qt's focus in Qt's order. Handing
     // it to `keyPressEvent` here is what makes it §12.5.1's key, in the document's order.
+    // The field in the line of tabs: its list is there while the keyboard is, the arrows move the
+    // choice in it, and Escape gives the keyboard back to the page (ADR 11188).
+    if (ribbon_ != nullptr && watched == ribbon_->search) {
+        auto* list = ribbon_->found->findChild<QListWidget*>();
+        const auto type = event->type();
+        if (type == QEvent::FocusIn) {
+            listCommands(list, ribbon_->found->findChild<QLabel*>(), ribbon_->search->text());
+            ribbon_->found->show();
+            placeTheOpenTab();
+        } else if (type == QEvent::FocusOut
+                   && static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason) {
+            ribbon_->found->hide();
+            ribbon_->search->clear();
+        } else if (type == QEvent::ShortcutOverride || type == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent*>(event)->key();
+            if (key == Qt::Key_Escape) {
+                event->accept();
+                if (type == QEvent::KeyPress) {
+                    page_->setFocus(Qt::OtherFocusReason);
+                }
+                return true;
+            }
+            const bool moves = key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_PageUp
+                || key == Qt::Key_PageDown;
+            if (type == QEvent::KeyPress && moves) {
+                QCoreApplication::sendEvent(list, event);
+                return true;
+            }
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
     // A note's editor takes Escape before the window's own binding of the key does: accepting the
     // override is what delivers the press to the editor at all (ADR 1726).
     if (watched == noteEditor_ && noteEditor_ != nullptr
@@ -3935,7 +3955,7 @@ void MainWindow::applyChrome()
     const QtChrome chrome = host_->chrome();
     // §12.2: "whether to hide the interactive PDF processor's tool bars when the document is
     // active" — both of them, and the find bar goes with its own string.
-    navigate_->setVisible(chrome.tool_bar);
+    showBars();
     showTools();
     if (!chrome.tool_bar && find_->isVisible()) {
         find_->hide();
@@ -5371,6 +5391,101 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         }
     }
 
+    // The tools' large form (ADR 11188): nothing of it is made until a person chooses it, whatever is
+    // on the screen; then it has every tab and every group, named, and the two fields go over to it and
+    // come back with what stands in them.
+    {
+        if (window.ribbon_ != nullptr) {
+            fail(QStringLiteral("the ribbon was made before anybody asked for it"));
+        }
+        const auto choose = [&window](const char* label) {
+            for (std::size_t heading = 0; heading < window.commands_.size(); ++heading) {
+                for (const QtCommandEntry& entry : window.host_->command_menu(heading)) {
+                    if (entry.label == label) {
+                        Busy guard(window.busy_);
+                        window.host_->choose_command(entry.index);
+                        window.applyUpdates();
+                        return;
+                    }
+                }
+            }
+        };
+        const auto press = [&window](int key, Qt::KeyboardModifiers held) {
+            QKeyEvent down(QEvent::KeyPress, key, held);
+            QCoreApplication::sendEvent(window.page_, &down);
+        };
+        const QString page = window.pageEntry_->text();
+        window.resize(1300, 800);
+        choose("Large with Words");
+        if (window.ribbon_ == nullptr || !window.ribbonBar_->isVisible() || window.navigate_->isVisible()) {
+            fail(QStringLiteral("\"Large with Words\" did not bring the ribbon in place of the row"));
+            return failed;
+        }
+        const Ribbon& ribbon = *window.ribbon_;
+        if (!ribbon.line->isAncestorOf(window.pageEntry_) || window.pageEntry_->text() != page) {
+            fail(QStringLiteral("the page's field did not go over to the ribbon as it was"));
+        }
+        const std::size_t tabs = window.host_->ribbon_tabs().size() / 2;
+        if (static_cast<std::size_t>(ribbon.tabs->bar->count()) != tabs) {
+            fail(QStringLiteral("the ribbon has %1 tabs").arg(ribbon.tabs->bar->count()));
+        }
+        for (std::size_t tab = 0; tab < tabs; ++tab) {
+            ribbon.tabs->bar->setCurrentIndex(static_cast<int>(tab));
+            if (ribbon.tab != static_cast<int>(tab)
+                || ribbon.body->groups().size() != window.host_->ribbon_groups(tab).size()) {
+                fail(QStringLiteral("the tab %1 does not show its groups").arg(tab));
+            }
+            for (QToolButton* button : ribbon.body->findChildren<QToolButton*>()) {
+                QAccessibleInterface* access = QAccessible::queryAccessibleInterface(button);
+                const QString name = access != nullptr ? access->text(QAccessible::Name) : QString();
+                if (name.size() < 3 || button->toolTip().isEmpty()) {
+                    fail(QStringLiteral("a button of the tab %1 is named \"%2\"").arg(tab).arg(name));
+                }
+            }
+        }
+        // A letter with Alt opens its tab, Ctrl+F1 folds the groups away, and a tab then opens over
+        // the page until Escape.
+        press(Qt::Key_R, Qt::AltModifier);
+        if (ribbon.tab != 0 || !ribbon.body->letters()->isVisible()) {
+            fail(QStringLiteral("Alt+R did not open the tab Read with its letters"));
+        }
+        press(Qt::Key_Escape, Qt::NoModifier);
+        press(Qt::Key_Escape, Qt::NoModifier);
+        press(Qt::Key_F1, Qt::ControlModifier);
+        if (ribbon.body->isVisible()) {
+            fail(QStringLiteral("Ctrl+F1 did not fold the groups away"));
+        }
+        press(Qt::Key_C, Qt::AltModifier);
+        if (!ribbon.body->isVisible() || ribbon.body->parentWidget() != &window) {
+            fail(QStringLiteral("a folded ribbon did not open its tab over the page"));
+        }
+        press(Qt::Key_Escape, Qt::NoModifier);
+        press(Qt::Key_Escape, Qt::NoModifier);
+        press(Qt::Key_F1, Qt::ControlModifier);
+        if (!ribbon.body->isVisible() || ribbon.body->parentWidget() != ribbon.room) {
+            fail(QStringLiteral("Ctrl+F1 did not bring the groups back"));
+        }
+        // In a narrow window every group is there still, or behind *more*.
+        press(Qt::Key_R, Qt::AltModifier);
+        press(Qt::Key_Escape, Qt::NoModifier);
+        press(Qt::Key_Escape, Qt::NoModifier);
+        ribbon.body->resize(320, ribbon.body->height());
+        ribbon.line->resize(320, ribbon.line->height());
+        bool lost = false;
+        for (const Shown& group : ribbon.body->groups()) {
+            lost = lost || group.seen() == nullptr;
+        }
+        if (!lost || !ribbon.body->more()->isVisible() || !ribbon.tabs->one->isVisible()
+            || !window.pageEntry_->isVisible()) {
+            fail(QStringLiteral("a narrow ribbon lost its groups, its tabs or the page's number"));
+        }
+        choose("Small in One Row");
+        if (!window.navigate_->isVisible() || window.ribbonBar_->isVisible()
+            || !window.row_->isAncestorOf(window.pageEntry_) || window.pageEntry_->text() != page) {
+            fail(QStringLiteral("\"Small in One Row\" did not bring the row back as it was"));
+        }
+    }
+
     // 2392-Q10: the key table's commands are on the menu bar, ahead of the levels, each with its
     // chord shown in the shortcut column and none installed as a shortcut; and the panel's entry,
     // chosen, does what its key does (ADR 4140).
@@ -5415,6 +5530,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
             fail(QStringLiteral("%1 command entries install a shortcut").arg(shortcuts));
         }
         const QStringList menusInside = {QStringLiteral("Page Layout"), QStringLiteral("Panel"),
+                                         QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),
                                          QStringLiteral("Ask the Issuers")};
         if (inner != menusInside) {

@@ -6,8 +6,7 @@
 //! command, since nothing on the screen names it, and a keyboard whose layout writes another
 //! script may not have the key at all (review 2392-Q10). So every command also has a name and a
 //! place, and it has them **here**, once: the menus of each window are built from this table, and
-//! so will be the row of buttons, the ribbon and the search for a command (ADRs 10750, 10751,
-//! 11148). A window holds what the table says and adds nothing, which is what makes a command
+//! so are the row of buttons, the ribbon and the search for a command (ADRs 10750, 10751, 11148). A window holds what the table says and adds nothing, which is what makes a command
 //! have one name and one place everywhere.
 //!
 //! # What a row holds
@@ -59,6 +58,7 @@ use crate::Tab;
 use crate::attaching::Files;
 use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 use crate::native_window::WindowState;
+use crate::tools::Form;
 
 pub use table::ENTRIES;
 
@@ -205,6 +205,23 @@ impl Task {
             Self::Document => "Document",
         }
     }
+
+    /// The letter that opens the tab, or the *File* menu, with Alt. It is the one of the menu of the
+    /// same name ([`Heading::letter`]), so that a person who changes the form of the tools learns
+    /// nothing new.
+    #[must_use]
+    pub const fn letter(self) -> char {
+        match self {
+            Self::File => 'F',
+            Self::Read => 'R',
+            Self::Comment => 'C',
+            Self::Edit => 'E',
+            Self::Pages => 'P',
+            Self::Form => 'M',
+            Self::Sign => 'S',
+            Self::Document => 'D',
+        }
+    }
 }
 
 /// How much room a command gets in its group of the ribbon.
@@ -296,6 +313,11 @@ pub enum Does {
     WavyUnderline,
     /// The row of buttons and the bar beneath it shown, or hidden, which no key states (ADR 10757).
     ToolBar,
+    /// The tools in this form (ADR 11127), which no key states.
+    Tools(Form),
+    /// The body of the ribbon folded away to its line of tabs, or brought back. Its key, Ctrl+F1, is
+    /// the ribbon's own and not the key table's, since no other form of the tools has a use for it.
+    FoldTools,
     /// A738's reader setting: text under a null `/Font` entry drawn in the substitute, or not. No
     /// key states it: a setting a reader turns on once does not need one (ADR 4141).
     NullFontSubstitute,
@@ -316,6 +338,8 @@ pub enum Needs {
     LongDraw,
     /// An archive copy being made.
     Conversion,
+    /// The tools in the form with words, in sight.
+    LargeTools,
 }
 
 impl Needs {
@@ -329,6 +353,7 @@ impl Needs {
             Self::AnotherDocument => Some("Only one document is open."),
             Self::LongDraw => Some("No page is taking long to draw."),
             Self::Conversion => Some("No archive copy is being made."),
+            Self::LargeTools => Some("Only the large tools with words can be folded away."),
         }
     }
 
@@ -344,6 +369,7 @@ impl Needs {
             Self::AnotherDocument => window.documents.len() > 1,
             Self::LongDraw => window.warned.is_some(),
             Self::Conversion => window.converter.is_running(),
+            Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
         }
     }
 }
@@ -412,7 +438,11 @@ impl Entry {
     #[must_use]
     pub fn is_switch(&self, system: System) -> bool {
         match self.does {
-            Does::Layout(_) | Does::ToolBar | Does::NullFontSubstitute => true,
+            Does::Layout(_)
+            | Does::ToolBar
+            | Does::Tools(_)
+            | Does::FoldTools
+            | Does::NullFontSubstitute => true,
             Does::Files(_) | Does::Panel(_) | Does::WavyUnderline => false,
             Does::Chord { .. } => matches!(
                 self.means(system),
@@ -432,6 +462,8 @@ impl Entry {
         match self.does {
             Does::Layout(layout) => Some(window.showing.layout == layout),
             Does::ToolBar => Some(!window.tools.hidden),
+            Does::Tools(form) => Some(window.tools.form == form),
+            Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::Files(_) | Does::Panel(_) | Does::WavyUnderline => None,
             Does::Chord { .. } => match self.means(system)? {
@@ -515,6 +547,8 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
     if let Some(reason) = entry.dimmed(window) {
         return Decided::Say(reason.to_owned()).into();
     }
+    // What the open tab was brought over the page for is done.
+    crate::ribbon::put_away(window);
     let mode = Mode::of(&window.presenting);
     match entry.does {
         Does::Files(files) => Chosen {
@@ -528,6 +562,14 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             said: crate::tools::show_or_hide(window).map(str::to_owned),
             ..Decided::Nothing.into()
         },
+        Does::Tools(form) => {
+            crate::ribbon::change_form(&mut window.tools, form);
+            Decided::Nothing.into()
+        }
+        Does::FoldTools => {
+            crate::ribbon::fold(&mut window.tools);
+            Decided::Nothing.into()
+        }
         Does::NullFontSubstitute => {
             window.null_font_substitute = !window.null_font_substitute;
             Chosen {
@@ -539,8 +581,9 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
 }
 
 /// What choosing `entry` means in a window in `mode` showing `viewer`: the half of [`chosen`] that
-/// changes nothing, for a window that keeps no [`WindowState`]. Nothing for the two switches of the
-/// table that are a window's own state, [`Does::ToolBar`] and [`Does::NullFontSubstitute`].
+/// changes nothing, for a window that keeps no [`WindowState`]. Nothing for the
+/// table's switches that are a window's own state: [`Does::ToolBar`], [`Does::Tools`],
+/// [`Does::FoldTools`] and [`Does::NullFontSubstitute`].
 pub fn decided(
     system: System,
     viewer: &dyn crate::answering::Answering,
@@ -567,7 +610,9 @@ pub fn decided(
         Does::WavyUnderline => {
             crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
         }
-        Does::ToolBar | Does::NullFontSubstitute => Decided::Nothing,
+        Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute => {
+            Decided::Nothing
+        }
     }
 }
 
