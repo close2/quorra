@@ -45,7 +45,7 @@ impl Window {
         Ok(answer)
     }
 
-    fn choose_entry(&mut self, entry: &Entry) -> (ActKind, f32) {
+    pub(super) fn choose_entry(&mut self, entry: &Entry) -> (ActKind, f32) {
         // A synchronous sound or movie holds the reader against a menu as against a key (ADR 3343).
         if let Some(held) = self.state.held() {
             self.say(held);
@@ -60,7 +60,7 @@ impl Window {
             self.say(&said);
         }
         if chosen.notices {
-            self.say(viewer_host::menu::NO_LIST_HERE);
+            return (ActKind::Said, 0.0);
         }
         match chosen.files {
             Some(files) => ActKind::of(viewer_host::WindowAct::Files(files)),

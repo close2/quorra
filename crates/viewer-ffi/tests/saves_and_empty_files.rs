@@ -269,6 +269,7 @@ fn a_view_that_is_no_number_is_refused_and_changes_nothing() {
             scale: 0.0,
             scroll_x: 0.0,
             scroll_y: 0.0,
+            turned: 0,
         };
         // SAFETY: the session is live and `view` writable.
         let status = unsafe { abi::quorra_view(caller.0, &raw mut view) };
@@ -293,6 +294,10 @@ fn a_view_that_is_no_number_is_refused_and_changes_nothing() {
         },
         scaled(f32::NAN),
         scaled(f32::NEG_INFINITY),
+        abi::PdfvViewing {
+            turned: 45,
+            ..before
+        },
     ] {
         let mut events = null_mut();
         // SAFETY: both pointers are live.

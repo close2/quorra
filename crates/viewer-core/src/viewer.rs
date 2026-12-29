@@ -1316,6 +1316,15 @@ impl Viewer {
             .is_some_and(crate::facts::foreseen)
     }
 
+    /// Whether the report on `document` was made, its signatures' verdicts among it. One that found
+    /// nothing raises no event, so a host that waits for more to say asks this.
+    #[must_use]
+    pub fn report_is_made(&self, document: DocumentId) -> bool {
+        self.documents
+            .get(&document)
+            .is_some_and(|open| open.about.get().is_some())
+    }
+
     /// [`Self::may_have_something_to_say`] of the document in front, for a thread that opened one and
     /// draws its page one before a window has it.
     #[must_use]
@@ -1437,6 +1446,9 @@ fn players_of(plays_here: bool, shows_video_here: bool) -> pdf_model::media::Pla
         (false, _) => pdf_model::media::Players::HandOff,
     }
 }
+
+#[cfg(test)]
+mod kept_tests;
 
 #[cfg(test)]
 mod tests {

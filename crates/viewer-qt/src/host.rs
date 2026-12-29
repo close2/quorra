@@ -443,6 +443,28 @@ impl Host {
         reader: viewer_host::ReaderWords,
         trace: Trace,
     ) -> Result<Self, HostError> {
+        Self::open_beside(
+            viewer_host::Ahead::page_sized(),
+            path,
+            fragment,
+            widget_appearances,
+            settings,
+            reader,
+            trace,
+        )
+    }
+
+    /// [`Self::open`] with the drawing beside the read handed in: a test hands in one that holds the
+    /// read, so that it does not hang on how fast its machine reads (ADR 11214).
+    fn open_beside(
+        ahead: viewer_host::Ahead,
+        path: &Path,
+        fragment: Option<String>,
+        widget_appearances: WidgetAppearances,
+        settings: viewer_host::Settings,
+        reader: viewer_host::ReaderWords,
+        trace: Trace,
+    ) -> Result<Self, HostError> {
         // Open on disk rather than read whole: the core reads what page one needs through the
         // handle, and the file's size stops being the launch's cost (ADR 0809).
         let bytes =
@@ -454,7 +476,8 @@ impl Host {
             Topic::Launch,
             format_args!("opened {} bytes of {} on disk", bytes.len(), path.display()),
         );
-        let launch = Launch::start(
+        let launch = Launch::start_beside(
+            ahead,
             bytes,
             fragment,
             widget_appearances,

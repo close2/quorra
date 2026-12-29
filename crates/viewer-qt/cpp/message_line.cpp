@@ -552,6 +552,27 @@ rust::Vec<rust::String> message_checks(rust::Box<Host> host)
             fail(QStringLiteral("a turned view says \"%1\" and the page begins at %2").arg(says()).arg(window.page_->y()));
         }
     }
+    // Another size of the window moves the page too: a line that stands keeps its row, and one that was
+    // hidden gives it back, whichever side grew (ADR 11214).
+    for (const QSize& by : {QSize(-60, 0), QSize(0, -40)}) {
+        window.resize(window.size() + by);
+        turn(100);
+        if (line() == nullptr || window.page_->y() < line()->height()) {
+            fail(QStringLiteral("a window %1 wide took the row of the line that stands").arg(window.width()));
+        }
+    }
+    while (line() != nullptr) {
+        button(QStringLiteral("Hide It"))->click();
+        turn(20);
+    }
+    if (window.page_->y() == 0) {
+        fail(QStringLiteral("the page moved when the line was hidden"));
+    }
+    window.resize(window.size() + QSize(0, 40));
+    turn(100);
+    if (window.page_->y() != 0) {
+        fail(QStringLiteral("another size left the row of a line that is gone at %1").arg(window.page_->y()));
+    }
     window.showWhatWasSaid();
     auto* notices = window.findChild<QDialog*>(QStringLiteral("notices"));
     QStringList kept;

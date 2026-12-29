@@ -67,8 +67,14 @@ mod hold_tests;
 mod in_order_tests;
 #[cfg(test)]
 mod kept_pixels_tests;
+mod kept_settings;
+#[cfg(test)]
+mod kept_settings_tests;
 #[cfg(test)]
 mod made_again_tests;
+mod message_line;
+#[cfg(test)]
+mod message_line_tests;
 mod opening;
 #[cfg(test)]
 mod opening_tests;
@@ -118,6 +124,7 @@ use std::path::Path;
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Query};
 use viewer_host::PresentationPump as _;
+use viewer_host::message_line::room;
 use viewer_host::native_window::{
     Asked, DOCUMENT, FirstSize, GivesBack, Launch, NativeWindow, Refusals, Showing, Sizing,
     WindowState,
@@ -126,6 +133,7 @@ use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
 pub use context_menu::AskedKind;
+pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
 pub use placement::{WindowExtents, WindowPlacement};
@@ -237,6 +245,8 @@ pub struct Window {
     /// Why what was typed last into the page's or the size's field meant nothing; empty where it
     /// did.
     typed_wrong: String,
+    /// The line above the page (ADR 11272).
+    line: message_line::Line,
     /// While set, the window takes in nothing its threads have finished, so a turn's read stays out
     /// however soon it ends: a test holds the read open here, at something it owns, rather than
     /// racing it (ADR 2437).
@@ -293,7 +303,10 @@ impl Window {
             hearing,
         );
         let mut state = launch.state(path, Trace::off(std::time::Instant::now()));
-        state.tools = crate::RibbonState::first();
+        let mut tools = crate::RibbonState::first();
+        // The person's own form, where they stated one or their settings hold one.
+        tools.form = state.look.tools.unwrap_or(tools.form); // not a repair: nothing was said.
+        state.tools = tools;
         Ok(Self {
             state,
             owing: Owing::default(),
@@ -317,10 +330,27 @@ impl Window {
             refused,
             look: None,
             typed_wrong: String::new(),
+            line: message_line::Line::default(),
             context_menu: None,
             #[cfg(test)]
             holding: false,
         })
+    }
+
+    /// [`Self::open_hearing`] under everything `settings` states, keeping what the person changes where
+    /// they say so (ADR 11275).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::Unreadable`] where the file cannot be opened.
+    pub fn open_under(
+        path: &Path,
+        fragment: Option<String>,
+        settings: &crate::Stated,
+    ) -> Result<Self, Status> {
+        let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
+        window.state.keeper = settings.keeper();
+        Ok(window)
     }
 
     /// Everything owed since the last call, leaving nothing owed.
@@ -368,6 +398,7 @@ impl Window {
         self.scale = scale;
         // The caller's tick looks at a document still opening, so nothing is armed for it here.
         let _ = self.sized(width, height, scale, SIZING);
+        self.scroll_on_with_the_line();
         self.settle();
         Ok(())
     }
@@ -478,6 +509,11 @@ impl Window {
         }
         // A clip's next picture, or the decoding thread's queue while it has queued nothing.
         if let Some(left) = self.picture_wait() {
+            interval = Some(interval.map_or(left, |interval| interval.min(left)));
+        }
+        // A line above the page that says what was done goes by itself.
+        if let Some(at) = self.line.again {
+            let left = at.saturating_duration_since(std::time::Instant::now());
             interval = Some(interval.map_or(left, |interval| interval.min(left)));
         }
         // A search with pages left takes its next page as soon as the caller's loop is idle.
@@ -1192,7 +1228,9 @@ impl Window {
         if self.state.viewer.is_scrolling() {
             self.read_ahead_at_rest();
         }
+        self.ask_what_the_front_owes();
         let now = std::time::Instant::now();
+        self.look_at_the_line(now);
         self.presentation_at = self
             .presentation_wait(now)
             .and_then(|wait| now.checked_add(wait));
@@ -1297,6 +1335,7 @@ impl Window {
         self.dispatch(Command::Layout(layout));
         self.say(&viewer_host::layout_note(layout));
         self.restate();
+        self.keep(viewer_host::kept_settings::Value::PageLayout(layout));
     }
 
     /// One command through the viewer, with what it produced put back on the queue.
@@ -1504,6 +1543,16 @@ impl Window {
 /// carries out: the caller has long been answered that there is none.
 const KEPT_FOR_THE_CALLER: &str = "the page this key was for had still to be read; press it again";
 
+/// Keeps what a window says for the list of notices, which holds what stood on a line above the page and
+/// what a window prints: this library prints nothing, so its sentences are kept where they are owed.
+fn keep_for_the_notices(what: &str) {
+    if !what.is_empty() {
+        let _ = viewer_host::message_line::kept::printed(viewer_host::terminal::line(
+            format_args!("{what}"),
+        )); // What it gives back is the line for a terminal.
+    }
+}
+
 impl NativeWindow for Window {
     fn state(&self) -> &WindowState {
         &self.state
@@ -1519,8 +1568,29 @@ impl NativeWindow for Window {
         if what.is_empty() {
             return;
         }
+        keep_for_the_notices(what);
         what.clone_into(&mut self.status);
         self.owing.owe(Owed::Said(what.to_owned()));
+    }
+
+    /// Kept for the list of notices where the caller shows a line above the page, which says the same
+    /// in a person's words; said as anything else where it shows none.
+    fn note(&mut self, what: &str) {
+        if self.message_row() == 0 {
+            self.tell(what);
+        } else {
+            keep_for_the_notices(what);
+        }
+    }
+
+    fn message_row(&self) -> u32 {
+        self.line.height
+    }
+
+    /// The caller reads the row after each call and gives the page's area its new size; the page is
+    /// scrolled on once that arrives, at [`Window::resize`].
+    fn change_the_room(&mut self, change: room::Change, scrolled: bool) {
+        self.line.scrolls = scrolled.then_some(change.by);
     }
 
     /// Owed to the host, which opens it with the platform's opener (ADR 3217).
@@ -1663,7 +1733,7 @@ impl NativeWindow for Window {
         let presentation_was_due = self.state.pump.synchronizing();
         let behind = self.opened_beside(document);
         if pages == 0 {
-            self.say(&viewer_host::no_pages(&self.named()));
+            self.say_no_pages(document);
         }
         self.state.showing.asking.opened();
         self.state.restrictions.opened();
@@ -1898,7 +1968,11 @@ impl NativeWindow for Window {
                 if let Some(language) = language {
                     self.run(language, &mut queue);
                 }
+                let moved = room::moves_the_page(&command).then(|| room::scrolls(&command));
                 self.run(command, &mut queue);
+                if let Some(scrolled) = moved {
+                    self.settle_the_room(scrolled);
+                }
             }
             self.ask_for_windows();
             self.take_the_thread_back();

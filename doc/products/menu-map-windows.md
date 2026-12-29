@@ -19,15 +19,17 @@ How the state is said: **there**; **there elsewhere** (in another menu, or by a 
 
 The window shows the shared table's menus, the plain row of tools, a find bar, *Open…* and *Save a Copy…* (`hosts/windows/Quorra.App/Menus.cs`, `Tools.cs`, `Find.cs`; ADRs [11172](../adr/11172-the-windows-window-shows-the-one-table-of-commands.md) and [11173](../adr/11173-the-row-of-tools-crosses-the-c-interface-as-places.md)). The columns *ours today* and *key today* below, and the count, are the reading before that, when it had three buttons, a list of panels, and keys.
 
+Since ADRs [11272](../adr/11272-the-line-above-the-page-crosses-the-c-interface.md) to [11275](../adr/11275-the-windows-window-keeps-its-settings-in-the-same-file.md) it has what the other windows have of these, too: the line above the page with *Hide It* and *Notices*, the turned view with its fields, empty lists in the panel that say why, and its size, tools, page layout and levels kept in one file (`hosts/windows/Quorra.App/MessageLine.cs`, `Notices.cs`, `Panels.cs`, `Stated.cs`). It has no strip of tabs yet.
+
 ## How much of it is there
 
 | | entries |
 |---|---|
-| there | 3 |
+| there | 4 |
 | there elsewhere | 43 |
 | missing in this window only | 6 |
 | missing, though beneath it is there | 31 |
-| missing beneath | 58 |
+| missing beneath | 57 |
 
 ## The menus
 
@@ -238,7 +240,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Find a Command… |  | Alt+Q | missing in this window only |  | ADR 10751, 11166 |
 | Keys |  | Shift+F1 | missing beneath: a list of keys |  | ADR 10756 |
 | Quorra Help |  | F1 | missing beneath |  | ADR 10751 |
-| Notices |  |  | missing beneath: what the window has said |  | ADR 10759 |
+| Notices |  |  | there: what the window has said, the newest first |  | ADR 10759, 11272 |
 | Third-Party Notices |  |  | missing in this window only |  |  |
 | About Quorra |  |  | missing beneath |  | ADR 10989 |
 
@@ -302,14 +304,14 @@ A page inside the window, as Windows does it, with the six headings at its left.
 | page | setting | ours today | ADR |
 |---|---|---|---|
 | Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
-|  | Page layout for documents that ask for none | missing beneath; the layouts are there | 10754 |
+|  | Page layout for documents that ask for none | there: the one chosen last | 10754, 11241 |
 |  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
 |  | Draw text without a font in a substitute | missing in this window only | 4141 |
 | Comments and Forms | Name on comments | there; forgotten when the window closes | 4191 |
 |  | Language typed in forms | there; forgotten when the window closes | 4991 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there elsewhere: button *Permissions*; asked for one document and gone with it | 1145 |
+| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there elsewhere: button *Permissions*; kept | 1145, 11240 |
 | Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |

@@ -2167,6 +2167,17 @@ fn a_drag_across_a_line_selects_what_it_crossed() {
         "and *not* a page that has to be drawn again: {events:?}"
     );
 
+    // The same point again, dragged to and then only moved over, is the same selection.
+    for action in [PointerAction::Dragged, PointerAction::Moved] {
+        let again: Vec<_> = viewer
+            .handle(Command::Pointer { at: end, action })
+            .collect();
+        assert!(
+            !again.iter().any(|event| matches!(event, Event::Damage(_))),
+            "the same selection is the same picture: {action:?} {again:?}"
+        );
+    }
+
     let Answer::Selected(selection) = viewer.query(Query::Selection) else {
         panic!("something is selected");
     };
@@ -10112,17 +10123,15 @@ fn a_second_search_answers_what_the_first_did_without_interpreting_a_page_again(
     );
 }
 
-/// An edit forgets every page's readback, because the readback is a function of the view state.
+/// An edit forgets the readback of the page it changed, and of no other.
 ///
-/// §12.5.6.10's markup is the cheapest change of that state to make from a test — it goes through
-/// the same `Open::replay` a field edit, an undo and a redo do — and what it pins is the
-/// conservative rule `Open::stale` states: **every** page goes, not the page that changed. A
-/// cache keyed by page alone would answer the next search out of text produced under the state
-/// before the edit. `settle` reads the page showing again for its marks first, and this document is
-/// tagged, so that reading leaves §14.9's structure for its readback and puts nothing back: the
-/// page returns to the cache when a search first asks it (ADR 3285).
+/// §12.5.6.10's markup is on page one alone, and what a page says is its content and the
+/// annotations its own `/Annots` lists or a person put on it, so the four others are answered out
+/// of the cache by the next search (ADR 11264). `settle` reads page one again for its marks, and
+/// this document is tagged, so that reading leaves §14.9's structure for its readback and puts
+/// nothing back: the page returns to the cache when a search first asks it (ADR 3285).
 #[test]
-fn an_edit_forgets_every_page_the_search_had_read() {
+fn an_edit_forgets_the_page_it_changed_and_no_other() {
     let (mut viewer, _) = opened(800, 1000);
     let mut steps = 0_usize;
     assert_eq!(
@@ -10147,15 +10156,16 @@ fn an_edit_forgets_every_page_the_search_had_read() {
         .readback_cache(DOCUMENT)
         .expect("the document is open");
     assert_eq!(
-        emptied.pages, 0,
-        "the edit forgot them, and the page showing waits for its readback: {emptied:?}"
+        emptied.pages,
+        PAGES.saturating_sub(1),
+        "the edit forgot the page it is on, which waits for its readback: {emptied:?}"
     );
     // The tally is not reset: it is what says whether the cache is working, and zeroing it on
     // every edit would hide the edit rather than report it.
     assert_eq!(emptied.misses, filled.misses);
 
-    // And the next search reads the other four again rather than answering out of the state
-    // before the edit.
+    // And the next search takes page one's readback from the page showing, which was read under
+    // the state after the edit, and reads none of the others.
     let mut after = 0_usize;
     assert_eq!(
         run_search(&mut viewer, "quinquagesima", false, &mut after),
@@ -10165,9 +10175,8 @@ fn an_edit_forgets_every_page_the_search_had_read() {
         .readback_cache(DOCUMENT)
         .expect("the document is open");
     assert_eq!(
-        reread.misses,
-        filled.misses.saturating_add(4),
-        "four pages interpreted again: {reread:?}"
+        reread.misses, filled.misses,
+        "no page interpreted again: {reread:?}"
     );
 }
 

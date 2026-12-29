@@ -381,7 +381,7 @@ fn a_page_s_structure_crosses(said: &str) {
 /// for "black point" lands, and the page after it draws.
 fn what_it_printed(said: &str) {
     for expected in [
-        "abi 2 (header 2), 39 event kind(s) (header 39)",
+        "abi 3 (header 3), 39 event kind(s) (header 39)",
         // ISO 19005's conversion asked for at the reader's default level, granted once, and its
         // report's first line naming the profile the library listed second (ADR 1954), and that
         // profile's own sentence as the windows offer it (ADR 1966).
@@ -482,7 +482,7 @@ fn what_it_printed(said: &str) {
         // header's, the acts the windows' keys come to, the markup key's sentence with nothing
         // selected, and Space on the push-button the Tab key reached — whose §12.7.6.2 submission
         // owes Table 240 bit 11, set without bit 8, as a sentence beside the request.
-        "keys 49 (header 49), acts 40 (header 40), unknown is unknown",
+        "keys 49 (header 49), acts 41 (header 41), unknown is unknown",
         "keyboard: Down scrolls 60.0, Control + F is Find, F presenting is Nothing, Control + T is \
          Nothing, Escape warned is AbortDrawing",
         "keyboard: H with nothing selected says \"Select some text on the page first",

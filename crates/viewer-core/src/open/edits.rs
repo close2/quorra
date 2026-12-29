@@ -331,7 +331,7 @@ impl Open {
         self.page_index = self.page_index.min(self.page_count.saturating_sub(1));
         // And what a full field did not take was said when it was entered.
         let _ = self.view.take_left_out();
-        // The page's ink depends on the values, so the display list and every readback are stale.
+        // Of what is read, the pages this reaches go ([`Self::stale`] asks the state which).
         self.stale();
     }
 
@@ -800,7 +800,7 @@ impl Open {
         let before = self.before(&done);
         let took = self.apply(&done);
         self.log_applied(done, before);
-        // The page's ink depends on the values, so the display list and every readback are stale.
+        // Of what is read, the pages this reaches go ([`Self::stale`] asks the state which).
         self.stale();
         took
     }

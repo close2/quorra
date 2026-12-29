@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
@@ -57,6 +58,7 @@ public sealed partial class MainWindow : Window
     private readonly Ribbon ribbon;
     private readonly CommandList commandList;
     private readonly FindBar find;
+    private readonly MessageLine messages;
     // The size of text the person chose in Windows' settings, kept so that it can say when it changes.
     private readonly Windows.UI.ViewManagement.UISettings system = new();
     private IReadOnlyList<Command> commands = Array.Empty<Command>();
@@ -93,6 +95,8 @@ public sealed partial class MainWindow : Window
     private readonly RestingPress press = new();
     private readonly PointerMenu pointerMenu;
     private bool presentOwed;
+    // The inside of the window as it last was while neither full screen nor maximised.
+    private (uint Width, uint Height)? lastInside;
     // Where the pictures were when the controls were last placed: a control moves with the page,
     // and reading the field tree again on a repaint that moved nothing is a walk for nothing.
     private string? placedAt;
@@ -107,8 +111,8 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
         }
-        dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Say);
-        panels = new WindowPanels(Navigation, PanelChoice, PanelRows, () => window, Guard, Commit);
+        dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Broke);
+        panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty, () => window, Guard, Commit, ToThePage);
         permissions = new WindowPermissions(
             () => Array.Find(new FrameworkElement[] { Menu, PermissionsButton, RibbonBar, Tools },
                 one => one.Visibility == Visibility.Visible) ?? Root,
@@ -125,7 +129,11 @@ public sealed partial class MainWindow : Window
             ribbon.KeepRoom(ribbonStands);
             tools.MakeAgain();
             ShowCommands();
+            // The line above the page has another height.
+            Resize();
         }));
+        messages = new MessageLine(MessageOver, PageRoom, Area, Look, () => window, Commit, FromTheLine,
+            () => system.TextScaleFactor);
         pointerMenu = new PointerMenu(Area, () => window, () => commands, Guard, FromThePointersMenu);
         find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
             () => window, Commit, ToThePage);
@@ -187,6 +195,7 @@ public sealed partial class MainWindow : Window
         });
         Closed += (_, _) =>
         {
+            Guard("the settings kept", KeepTheSize);
             timer.Stop();
             dialogs.Close();
             CompositionTarget.Rendered -= OnRendered;
@@ -205,7 +214,8 @@ public sealed partial class MainWindow : Window
         string? refusal = Library.Refusal();
         if (refusal is not null)
         {
-            Say(refusal);
+            Broke(refusal, "Quorra cannot show a document: viewer_ffi.dll beside it is missing or of another version. "
+                + "Unpack or install Quorra again.");
             return;
         }
         string? differences = Library.Differences();
@@ -216,33 +226,26 @@ public sealed partial class MainWindow : Window
         commands = CommandTable.Read();
         tools.Reads(commands);
         commandList.Reads(commands);
-        ribbonStands = QuorraWindow.Ribbon(null);
-        ribbon.KeepRoom(ribbonStands);
-        ShowRooms(false);
         // Kept with the window: a document opened from its menu opens under the same words.
-        settings = QuorraSettings.Create();
+        Stated stated = Stated.Read(arguments);
+        settings = stated.Settings;
         // This window draws a clip's pictures over its screen annotation (ADR 3578).
         settings.ShowPictures();
-        var paths = new List<string>();
-        foreach (string argument in arguments)
+        if (stated.Probed)
         {
-            if (!argument.StartsWith("--", StringComparison.Ordinal))
-            {
-                paths.Add(argument);
-                continue;
-            }
-            if (argument == WindowProbe.Word)
-            {
-                probe = new WindowProbe(Log);
-                continue;
-            }
-            string? refused = settings.Take(argument);
-            if (refused is not null)
-            {
-                Say(refused);
-                return;
-            }
+            probe = new WindowProbe(Log);
         }
+        ribbonStands = settings.Ribbon();
+        ribbon.KeepRoom(ribbonStands);
+        ShowRooms(false);
+        double at = WindowRoom.Scale(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        WindowRoom.Take(AppWindow, at, settings.WindowSize());
+        if (stated.Refused is string refused)
+        {
+            Say(refused);
+            return;
+        }
+        IReadOnlyList<string> paths = stated.Paths;
         if (paths.Count == 0)
         {
             ShowCommands();
@@ -250,7 +253,9 @@ public sealed partial class MainWindow : Window
             return;
         }
         window = QuorraWindow.Open(paths[0], settings);
-        beside.AddRange(paths.GetRange(1, paths.Count - 1));
+        beside.AddRange(paths.Skip(1));
+        // Before the first layout, so that a document with something to say has its first page drawn once.
+        messages.Foresee(at);
         Settle();
     }
 
@@ -287,6 +292,7 @@ public sealed partial class MainWindow : Window
             (int)Math.Round(Root.ActualWidth), (int)Math.Round(Root.ActualHeight),
             (int)Math.Round(Area.ActualWidth), (int)Math.Round(Area.ActualHeight));
         probe?.Told();
+        messages.Foresee(now);
         window.Resize(width, height, (float)now);
         // The display's own refresh is how long a zoom command's old picture is held (ADR 2510).
         window.Refresh(DisplayRefresh.Millihertz(WinRT.Interop.WindowNative.GetWindowHandle(this)));
@@ -312,7 +318,9 @@ public sealed partial class MainWindow : Window
             {
                 return;
             }
-            List<Owed> owed = window.TakeOwed();
+            // First, so that the page's area has the room the line leaves it before a picture is shown there.
+            messages.Refresh();
+            List<Owed> owed = window.TakeOwed(Broke);
             if (owed.Count == 0)
             {
                 // Nothing is owed: the loop rests, which is when the next page is read ahead, and
@@ -336,7 +344,7 @@ public sealed partial class MainWindow : Window
                 Guard("a record the window owed", () => Act(record));
             }
         }
-        Say($"the window was still owing records after {SettleBound} batches, so this window stopped taking them");
+        Broke($"the window was still owing records after {SettleBound} batches, so this window stopped taking them");
     }
 
     private void ApplyChrome(WindowChrome state, int? panel)
@@ -354,7 +362,7 @@ public sealed partial class MainWindow : Window
         StatusLine.Visibility = shown.Status ? Visibility.Visible : Visibility.Collapsed;
         Navigation.IsPaneToggleButtonVisible = shown.Navigation;
         panels.SetAvailable(shown.Panels, shown.PaneOpen, panel);
-        probe?.Pane(Navigation.IsPaneOpen, PanelChoice.SelectedItem as string);
+        probe?.Pane(Navigation.IsPaneOpen, (PanelChoice.SelectedItem as Microsoft.UI.Xaml.Controls.ComboBoxItem)?.Content as string);
         probe?.Controls(StatusLine.Visibility == Visibility.Visible, Navigation.IsPaneToggleButtonVisible);
     }
 
@@ -686,7 +694,22 @@ public sealed partial class MainWindow : Window
     }
 
     // The notices this program is distributed under, whose words are the library's.
-    private async Task ShowNotices()
+    private Task ShowNotices() => ShowACard("Third-Party Notices", new Microsoft.UI.Xaml.Controls.ScrollViewer
+    {
+        Content = new Microsoft.UI.Xaml.Controls.TextBlock
+        {
+            Text = CommandTable.Notices(),
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+        },
+    });
+
+    // Notices: what this program said, beginning at `about`, the line whose button asked for it.
+    private Task ShowSaid(string? about) =>
+        ShowACard("Notices", Notices.Page(Notices.Read(), about, name => (Style)Root.Resources[name]));
+
+    // Words to read, and one button that puts them away.
+    private async Task ShowACard(string title, FrameworkElement words)
     {
         if (Area.XamlRoot is null)
         {
@@ -695,16 +718,8 @@ public sealed partial class MainWindow : Window
         var card = new Microsoft.UI.Xaml.Controls.ContentDialog
         {
             XamlRoot = Area.XamlRoot,
-            Title = "Third-Party Notices",
-            Content = new Microsoft.UI.Xaml.Controls.ScrollViewer
-            {
-                Content = new Microsoft.UI.Xaml.Controls.TextBlock
-                {
-                    Text = CommandTable.Notices(),
-                    TextWrapping = TextWrapping.Wrap,
-                    IsTextSelectionEnabled = true,
-                },
-            },
+            Title = title,
+            Content = words,
             CloseButtonText = "Close",
             DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close,
         };
@@ -722,11 +737,11 @@ public sealed partial class MainWindow : Window
         }
         catch (QuorraException refused)
         {
-            Say($"{what}: {refused.Message}");
+            Broke($"{what}: {refused.Message}");
         }
         catch (Exception failed)
         {
-            Say(Failed(what, failed));
+            Broke($"{what}: {Inner(failed)}");
         }
     }
 
@@ -854,8 +869,8 @@ public sealed partial class MainWindow : Window
         return taken;
     }
 
-    // F6: the keyboard goes from the tools to the panel, to the page and round again, and backwards with
-    // Shift.
+    // F6: the keyboard goes from the tools to the panel, to the page, to the line above it and round again,
+    // and backwards with Shift.
     private void GoRound(bool backwards)
     {
         bool Tool() => RibbonBar.Visibility == Visibility.Visible
@@ -864,7 +879,7 @@ public sealed partial class MainWindow : Window
                 as Microsoft.UI.Xaml.Controls.Control)?.Focus(FocusState.Keyboard) == true;
         bool Panel() => Navigation.IsPaneOpen && PanelChoice.Focus(FocusState.Keyboard);
         bool Page() => Area.Focus(FocusState.Keyboard);
-        var stops = new Func<bool>[] { Tool, Panel, Page };
+        var stops = new Func<bool>[] { Tool, Panel, Page, messages.TakeKeyboard };
         var at = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
         int from = 2;
         for (; at is not null; at = VisualTreeHelper.GetParent(at))
@@ -877,6 +892,11 @@ public sealed partial class MainWindow : Window
             if (at == PanelChoice || at == PanelRows)
             {
                 from = 1;
+                break;
+            }
+            if (at == messages.Element)
+            {
+                from = 3;
                 break;
             }
         }
@@ -992,8 +1012,40 @@ public sealed partial class MainWindow : Window
 
     private void ToThePage() => Area.Focus(FocusState.Programmatic);
 
-    private void OnRootSizeChanged(object sender, SizeChangedEventArgs e) =>
-        Guard("the tools' room", () => tools.SetRoom(e.NewSize.Width - Tools.Padding.Left - Tools.Padding.Right));
+    private void OnRootSizeChanged(object sender, SizeChangedEventArgs e) => Guard("the tools' room", () =>
+    {
+        tools.SetRoom(e.NewSize.Width - Tools.Padding.Left - Tools.Padding.Right);
+        TakeTheSize(e.NewSize);
+    });
+
+    // The size a person gives the window is kept, which one that fills the screen has not (ADR 11275).
+    private void TakeTheSize(Windows.Foundation.Size inside)
+    {
+        if (settings is not QuorraSettings kept
+            || AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored })
+        {
+            return;
+        }
+        bool first = lastInside is null;
+        (uint width, uint height) = ((uint)Math.Round(inside.Width), (uint)Math.Round(inside.Height));
+        lastInside = (width, height);
+        if (window is not null || first)
+        {
+            kept.TakesSize(window, width, height);
+        }
+    }
+
+    private void KeepTheSize()
+    {
+        if (settings is QuorraSettings kept && lastInside is (uint width, uint height))
+        {
+            string why = kept.ClosesAt(window, width, height);
+            if (why.Length > 0)
+            {
+                Log(why);
+            }
+        }
+    }
 
     // The menus, the tools and the find bar as the library says they stand, once after however many
     // calls came before it, and after what a frame needs.
@@ -1023,6 +1075,17 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    // Something the line above the page offered: Notices opens at what that line said.
+    private void FromTheLine(uint act, float by, string sentence)
+    {
+        if (act == Native.QUORRA_ACT_SAID)
+        {
+            Begin("what was said", () => ShowSaid(sentence));
+            return;
+        }
+        WindowAct(act, by);
+    }
+
     // What only a window can do, after the library has done the rest.
     private void WindowAct(uint act, float by)
     {
@@ -1030,12 +1093,15 @@ public sealed partial class MainWindow : Window
         {
             case Native.QUORRA_ACT_NOTHING:
                 return;
-            // The three a window without a document has too.
+            // The four a window without a document has too.
             case Native.QUORRA_ACT_OPEN_DOCUMENT:
                 Begin("a file to open", OpenChosen);
                 return;
             case Native.QUORRA_ACT_NOTICES:
                 Begin("the notices", ShowNotices);
+                return;
+            case Native.QUORRA_ACT_SAID:
+                Begin("what was said", () => ShowSaid(null));
                 return;
             case Native.QUORRA_ACT_FIND_COMMAND:
                 Guard("the list of commands", commandList.Open);
@@ -1099,7 +1165,7 @@ public sealed partial class MainWindow : Window
                 // The window owes a PREFERENCES record, which Settle routes to the dialogues.
                 break;
             default:
-                Say($"{Library.ActName(act)}: not in this window yet (RFC 0010 step N3a)");
+                Broke($"no arm for the act {Library.ActName(act)}", "This window cannot do that yet.");
                 return;
         }
         Settle();
@@ -1312,14 +1378,14 @@ public sealed partial class MainWindow : Window
         // here, and it is said rather than ended on.
         catch (COMException busy)
         {
-            Say($"the clipboard refused the copy: {busy.Message}");
+            Broke($"the clipboard refused the copy: {busy.Message}", "This was not copied: another program is using the clipboard. Try it again.");
         }
     }
 
     // The one place a refusal from the library is handled: said, and the window carries on. Any
     // other exception an event handler meets — a COMException from WinUI, an overflow from a
     // checked cast, a viewer_ffi.dll of the wrong architecture (BadImageFormatException) — is said
-    // the same way with its type, where it used to end the process without a word (review 2396,
+    // the same way, its type in the inner words, where it used to end the process without a word (review 2396,
     // I03). App.UnhandledException says what escapes every Guard.
     private void Guard(string what, Action action)
     {
@@ -1329,20 +1395,30 @@ public sealed partial class MainWindow : Window
         }
         catch (QuorraException refused)
         {
-            Say($"{what}: {refused.Message}");
+            Broke($"{what}: {refused.Message}");
         }
         catch (Exception failed)
         {
-            Say(Failed(what, failed));
+            Broke($"{what}: {Inner(failed)}");
         }
     }
 
-    /// <summary>The sentence for an exception the library did not raise, with its type.</summary>
-    internal static string Failed(string what, Exception failed) =>
-        $"{what} failed: {failed.GetType().Name}: {failed.Message}";
+    /// <summary>The inner words of an exception: its message, and before it the type of one the library did
+    /// not raise.</summary>
+    internal static string Inner(Exception failed) =>
+        failed is QuorraException ? failed.Message : $"{failed.GetType().Name}: {failed.Message}";
 
-    /// <summary>Says what went wrong outside the window's own handlers, as Guard says it.</summary>
-    internal void SayFailure(string sentence) => Say(sentence);
+    /// <summary>Something went wrong inside this window. The person reads that it did, and the
+    /// <paramref name="inner"/> words, which name functions, stand in the list of notices and the log
+    /// (ADR 11276).</summary>
+    internal void Broke(string inner) => Broke(inner, "Something in this window did not work. Notices has the details.");
+
+    // The same where it is known what a person can no longer do, or can do about it.
+    private void Broke(string inner, string sentence)
+    {
+        Library.Keep(inner);
+        StatusLine.Text = sentence;
+    }
 
     // Windows.System.Launcher on what an OPEN_FILE or OPEN_URI record named. Its answer comes after
     // this batch, so a file or a URL it did not open is handed back through
@@ -1357,11 +1433,12 @@ public sealed partial class MainWindow : Window
             bool launched = kind == Native.QUORRA_OWED_OPEN_FILE
                 ? await Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(handed))
                 : await Launcher.LaunchUriAsync(new Uri(handed));
-            why = launched ? null : "Windows.System.Launcher answered that nothing was launched";
+            why = launched ? null : "Windows has no program for it";
         }
         catch (Exception error)
         {
-            why = error.Message;
+            Library.Keep($"a file or a link handed to Windows: {Inner(error)}");
+            why = "Windows could not open it";
         }
         if (why is string refused)
         {

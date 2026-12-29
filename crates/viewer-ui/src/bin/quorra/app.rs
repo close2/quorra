@@ -1351,11 +1351,12 @@ impl App {
     }
 
     /// Tells the core how much of the window is the page's, after the panel or the line above the page
-    /// appeared or went.
+    /// appeared or went. Either moves the page, so the line's row is what the lines want now (ADR 11214).
     pub(crate) fn resize_page(&mut self) {
         let Some((width, height, scale)) = self.window() else {
             return;
         };
+        self.give_the_line_its_row();
         self.dispatch(Command::Resize {
             width: width.saturating_sub(self.inset()).max(1),
             height: height.saturating_sub(self.room.row()).max(1),
@@ -2183,13 +2184,10 @@ impl App {
         // and whose metadata stream this reader refused, which is the one situation where the
         // fallback to §14.3.3's `/Info /Title` is still a substitution rather than the clause.
         if let Some(Err(error)) = self.metadata.as_ref() {
-            viewer_host::tell!(
-                "note: this document's §14.3.2 metadata stream could not be read: {error}"
-            );
+            viewer_host::tell!("note: this document's metadata could not be read: {error}");
             if self.display_doc_title() {
                 viewer_host::tell!(
-                    "note: it also asks for its title in the title bar (§12.2's \
-                     /DisplayDocTitle), which names XMP's dc:title; §14.3.3's /Info /Title is \
+                    "note: it asks for the title stated there in the title bar; its other title is \
                      shown instead"
                 );
             }

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
@@ -18,6 +19,7 @@ internal sealed class WindowPanels
     private readonly NavigationView navigation;
     private readonly ComboBox choice;
     private readonly ListView list;
+    private readonly TextBlock empty;
     private readonly Func<QuorraWindow?> window;
     private readonly Action<string, Action> guard;
     private readonly Action<string, Action<QuorraWindow>> commit;
@@ -27,14 +29,17 @@ internal sealed class WindowPanels
     private bool changing;
     private bool dirty = true;
     private bool available = true;
+    // Whether the key now down in the list is Enter, which goes where a click only shows.
+    private bool entered;
 
-    internal WindowPanels(NavigationView navigation, ComboBox choice, ListView list,
+    internal WindowPanels(NavigationView navigation, ComboBox choice, ListView list, TextBlock empty,
         Func<QuorraWindow?> window, Action<string, Action> guard,
-        Action<string, Action<QuorraWindow>> commit)
+        Action<string, Action<QuorraWindow>> commit, Action toThePage)
     {
         this.navigation = navigation;
         this.choice = choice;
         this.list = list;
+        this.empty = empty;
         this.window = window;
         this.guard = guard;
         this.commit = commit;
@@ -49,14 +54,25 @@ internal sealed class WindowPanels
             if (!changing) { dirty = true; guard("a panel selected", Refresh); }
         };
         list.ContainerContentChanging += (_, args) => guard("a panel row shown", () => Paint(args));
+        list.PreviewKeyDown += (_, key) => entered = key.Key == Windows.System.VirtualKey.Enter;
+        list.PreviewKeyUp += (_, _) => entered = false;
         list.ItemClick += (_, args) =>
         {
+            // WinUI has one event for both. A click leaves the keyboard in the list, to go on choosing.
+            bool goes = entered;
+            entered = false;
             if (args.ClickedItem is int page)
+            {
                 commit("a page selected", open => open.GoToPage(page));
+                if (goes) toThePage();
+            }
             else if (args.ClickedItem is PanelRow row)
             {
                 if (row.Kind == Native.QUORRA_ROW_ACTIVATE)
+                {
                     commit("a panel item activated", open => open.Activate(row.Number, row.Generation));
+                    if (goes) toThePage();
+                }
                 else if (row.Kind == Native.QUORRA_ROW_EXTRACT && row.Name is string name)
                     commit("an attachment extracted", open => open.Extract(name));
             }
@@ -69,7 +85,8 @@ internal sealed class WindowPanels
     {
         Visibility open = navigation.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         choice.Visibility = open;
-        list.Visibility = open;
+        list.Visibility = empty.Text.Length == 0 ? open : Visibility.Collapsed;
+        empty.Visibility = empty.Text.Length == 0 ? Visibility.Collapsed : open;
     }
 
     internal void SetAvailable(bool shown, bool open, int? panel)
@@ -80,7 +97,7 @@ internal sealed class WindowPanels
             changing = true;
             try
             {
-                if (!labels) { choice.ItemsSource = QuorraWindow.PanelLabels(); labels = true; }
+                Label();
                 choice.SelectedIndex = panel.Value;
                 dirty = true;
             }
@@ -106,6 +123,7 @@ internal sealed class WindowPanels
     /// folded where it is not among them, and another is read when it is chosen (ADR 9827).</summary>
     internal void Changed(IReadOnlyList<bool> remade)
     {
+        if (navigation.IsPaneOpen) guard("the empty panels", Dim);
         int tab = Math.Max(0, choice.SelectedIndex);
         if (tab < remade.Count && !remade[tab]) return;
         dirty = true;
@@ -114,18 +132,19 @@ internal sealed class WindowPanels
 
     private void Refresh()
     {
-        if (!navigation.IsPaneOpen || !dirty || window() is not QuorraWindow open) return;
+        if (!navigation.IsPaneOpen || window() is not QuorraWindow open) return;
         if (!labels)
         {
             changing = true;
             try
             {
-                choice.ItemsSource = QuorraWindow.PanelLabels();
+                Label();
                 choice.SelectedIndex = 0;
-                labels = true;
             }
             finally { changing = false; }
         }
+        Dim();
+        if (!dirty) return;
         uint tab = checked((uint)choice.SelectedIndex);
         rows.Clear();
         collapsed.Clear();
@@ -141,6 +160,34 @@ internal sealed class WindowPanels
             ShowRows();
         }
         dirty = false;
+    }
+
+    // The names of the lists, each an entry of its own so that one can be dimmed.
+    private void Label()
+    {
+        if (labels) return;
+        foreach (string label in QuorraWindow.PanelLabels()) choice.Items.Add(new ComboBoxItem { Content = label });
+        labels = true;
+    }
+
+    // A list that is empty stands dimmed among the others and says why, there and in its own room
+    // (ADR 11274). It can still be chosen.
+    private void Dim()
+    {
+        if (window() is not QuorraWindow open) return;
+        for (int tab = 0; tab < choice.Items.Count; tab++)
+        {
+            string why = open.PanelEmpty((uint)tab) ?? string.Empty;
+            var entry = (ComboBoxItem)choice.Items[tab];
+            entry.Opacity = why.Length == 0 ? 1 : 0.6;
+            ToolTipService.SetToolTip(entry, why.Length == 0 ? null : why);
+            AutomationProperties.SetHelpText(entry, why);
+            if (tab == choice.SelectedIndex && empty.Text != why)
+            {
+                empty.Text = why;
+                ShowInPane();
+            }
+        }
     }
 
     private void ShowRows()
@@ -165,7 +212,10 @@ internal sealed class WindowPanels
         args.Handled = true;
         if (args.Item is int page)
         {
-            content.Children.Add(Text(open.PageLabel(page)));
+            string label = open.PageLabel(page);
+            // A screen reader would read the place in the list, counted from nought.
+            AutomationProperties.SetName(args.ItemContainer, $"Page {label}");
+            content.Children.Add(Text(label));
             if (open.Thumbnail(page) is Thumbnail thumbnail)
             {
                 PageArea.ToPremultipliedBgra(thumbnail.Pixels);
@@ -180,6 +230,7 @@ internal sealed class WindowPanels
             return;
         }
         if (args.Item is not PanelRow row) return;
+        AutomationProperties.SetName(args.ItemContainer, row.Title);
         var line = new StackPanel { Orientation = Orientation.Horizontal,
             Margin = new Thickness(Math.Min(row.Depth, 16) * 12, 0, 0, 0), Spacing = 4 };
         int index = rows.FindIndex(candidate => ReferenceEquals(candidate, row));

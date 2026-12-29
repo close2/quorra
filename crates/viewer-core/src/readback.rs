@@ -26,11 +26,13 @@
 //! `pdf_model::content::interpret_with` stays a pure function of a document, a page and a view
 //! state — the oracle's 1794-page comparison rests on exactly that — so this cache lives *beside*
 //! it, in the viewer's per-document state, and never inside it. What it holds is invalidated
-//! whenever the view state that produced it moves; [`crate::open::Open::stale`] is the one place
-//! that says so.
+//! wherever the view state that produced it moves, page by page; [`crate::open::Open::stale`] is
+//! the one place that says so.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use pdf_model::view::Listed;
 
 use crate::select::Order;
 
@@ -59,6 +61,9 @@ struct Entry {
     /// How that readback stored its right-to-left runs, which a search reads its spellings
     /// against and which only the text layer this cache does not keep could say again.
     order: Arc<Order>,
+    /// The annotations the page lists, whose text is part of the readback: what decides whether a
+    /// value typed somewhere in the document changed it ([`Readbacks::forget_where`]).
+    listed: Listed,
     /// The value of [`Readbacks::clock`] when this entry was last read or written.
     used: u64,
 }
@@ -134,7 +139,12 @@ impl Readbacks {
     ///
     /// A readback larger than the whole budget is not kept at all, rather than emptying the cache
     /// to hold one page that will be evicted by the next insertion.
-    pub(crate) fn put(&mut self, page: usize, text: &Arc<str>, order: &Arc<Order>) {
+    pub(crate) fn put(
+        &mut self,
+        page: usize,
+        (text, order): (&Arc<str>, &Arc<Order>),
+        listed: Listed,
+    ) {
         let size = text.len().saturating_add(order.heap_bytes());
         if size > self.budget {
             return;
@@ -154,6 +164,7 @@ impl Readbacks {
             Entry {
                 text: Arc::clone(text),
                 order: Arc::clone(order),
+                listed,
                 used: self.clock,
             },
         );
@@ -168,10 +179,15 @@ impl Readbacks {
     /// again. Kept where they fit, as many pages as the budget holds are answered at the next
     /// search and only the rest are read (review 3303's P13, ADR 10296, which has the counts). What
     /// it costs is that a search's last pages are not the ones held.
-    pub(crate) fn put_where_it_fits(&mut self, page: usize, text: &Arc<str>, order: &Arc<Order>) {
+    pub(crate) fn put_where_it_fits(
+        &mut self,
+        page: usize,
+        (text, order): (&Arc<str>, &Arc<Order>),
+        listed: Listed,
+    ) {
         let size = text.len().saturating_add(order.heap_bytes());
         if self.bytes.saturating_add(size) <= self.budget {
-            self.put(page, text, order);
+            self.put(page, (text, order), listed);
         }
     }
 
@@ -222,6 +238,20 @@ impl Readbacks {
         }
     }
 
+    /// Forgets the pages of which `changed` says that the annotations they list read otherwise now.
+    ///
+    /// The counters are not touched, for the reason [`Self::clear`] gives.
+    pub(crate) fn forget_where(&mut self, changed: impl Fn(&Listed) -> bool) {
+        let bytes = &mut self.bytes;
+        self.held.retain(|_, entry| {
+            let stays = !changed(&entry.listed);
+            if !stays {
+                *bytes = bytes.saturating_sub(entry.size());
+            }
+            stays
+        });
+    }
+
     /// What this cache is holding, for a host that wants to say so.
     pub(crate) fn report(&self) -> ReadbackCache {
         ReadbackCache {
@@ -263,7 +293,7 @@ pub struct ReadbackCache {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUDGET, ReadbackCache, Readbacks};
+    use super::{BUDGET, Listed, ReadbackCache, Readbacks};
     use std::sync::Arc;
 
     /// A readback of `size` bytes, which is what the budget counts.
@@ -276,7 +306,7 @@ mod tests {
     fn a_page_read_once_is_answered_without_being_read_again() {
         let mut cache = Readbacks::default();
         assert!(cache.get(7).is_none(), "nothing has been put there");
-        cache.put(7, &text(10), &Arc::default());
+        cache.put(7, (&text(10), &Arc::default()), Listed::default());
         assert_eq!(
             cache.get(7).map(|(text, _)| text).as_deref(),
             Some("xxxxxxxxxx")
@@ -299,12 +329,12 @@ mod tests {
     fn the_budget_drops_the_least_recently_used_page_rather_than_growing() {
         // Room for two of these three and not the third.
         let mut cache = Readbacks::with_budget(25);
-        cache.put(0, &text(10), &Arc::default());
-        cache.put(1, &text(10), &Arc::default());
+        cache.put(0, (&text(10), &Arc::default()), Listed::default());
+        cache.put(1, (&text(10), &Arc::default()), Listed::default());
         // Page 0 is now the more recently used of the two, so page 1 is what the third insertion
         // costs.
         assert!(cache.get(0).is_some());
-        cache.put(2, &text(10), &Arc::default());
+        cache.put(2, (&text(10), &Arc::default()), Listed::default());
         assert!(cache.get(1).is_none(), "the least recently used one went");
         assert!(cache.get(0).is_some(), "and the one asked for stayed");
         assert!(cache.get(2).is_some());
@@ -318,8 +348,8 @@ mod tests {
     #[test]
     fn a_page_that_cannot_fit_does_not_empty_the_cache_on_its_way_out() {
         let mut cache = Readbacks::with_budget(25);
-        cache.put(0, &text(20), &Arc::default());
-        cache.put(1, &text(30), &Arc::default());
+        cache.put(0, (&text(20), &Arc::default()), Listed::default());
+        cache.put(1, (&text(30), &Arc::default()), Listed::default());
         assert!(cache.get(1).is_none(), "it never went in");
         assert!(cache.get(0).is_some(), "and it did not take page 0 with it");
         assert_eq!(cache.report().evicted, 0);
@@ -329,8 +359,8 @@ mod tests {
     #[test]
     fn a_page_read_again_replaces_itself_rather_than_being_counted_twice() {
         let mut cache = Readbacks::default();
-        cache.put(3, &text(100), &Arc::default());
-        cache.put(3, &text(40), &Arc::default());
+        cache.put(3, (&text(100), &Arc::default()), Listed::default());
+        cache.put(3, (&text(40), &Arc::default()), Listed::default());
         let held = cache.report();
         assert_eq!((held.pages, held.bytes), (1, 40));
     }
@@ -346,7 +376,7 @@ mod tests {
             for page in pages {
                 if cache.get(page).is_none() {
                     read = read.saturating_add(1);
-                    cache.put_where_it_fits(page, &text(10), &Arc::default());
+                    cache.put_where_it_fits(page, (&text(10), &Arc::default()), Listed::default());
                 }
             }
             read
@@ -360,7 +390,7 @@ mod tests {
         let held = cache.report();
         assert_eq!((held.pages, held.bytes, held.evicted), (6, 60, 0));
         // A page put on the screen is still kept, whatever a search has filled the cache with.
-        cache.put(9, &text(10), &Arc::default());
+        cache.put(9, (&text(10), &Arc::default()), Listed::default());
         assert!(cache.holds(9));
         assert_eq!(cache.report().evicted, 1);
     }
@@ -369,7 +399,7 @@ mod tests {
     #[test]
     fn clearing_forgets_the_pages_and_keeps_the_tally() {
         let mut cache = Readbacks::default();
-        cache.put(0, &text(10), &Arc::default());
+        cache.put(0, (&text(10), &Arc::default()), Listed::default());
         assert!(cache.get(0).is_some());
         cache.clear();
         assert!(cache.get(0).is_none());

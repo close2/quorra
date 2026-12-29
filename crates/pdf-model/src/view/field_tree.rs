@@ -112,18 +112,18 @@ pub(crate) fn field_table_on_page(
 /// review 2498, R07). The table is a function of the bytes alone, and it was rebuilt from nothing
 /// on every frame, every pointer event and every focus change — `Omitted::EveryPage` walking every
 /// page's `/Annots` each time. So `/Fields`' own walk and the every-page table are each made once,
-/// in [`Document::derived`] as `Lineages` is (ADR 2448), and a page's recovery starts from a copy
-/// of the first. ADR 4458.
+/// in [`Document::derived`] as `Lineages` is (ADR 2448), and a page's recovery goes on from the
+/// first without a copy of it: where the page omits no root there is no more to make than the
+/// answer. ADRs 4458, 11265.
 pub(crate) fn field_table(document: &Document, omitted: Omitted<'_>) -> FieldTable {
     let tables = document.derived::<FieldTables>();
     let listed = tables.listed.get_or_init(|| listed_table(document));
     let Some(listed) = listed.as_ref() else {
         return FieldTable::default();
     };
-    let mut walked = listed.walked.clone();
-    let before = walked.leaves.len();
+    let mut walked = listed.walked.going_on();
     match omitted {
-        Omitted::Listed => return listed.table.clone(),
+        Omitted::Listed => {}
         Omitted::OnPage(page) => recover_omitted(document, page, &mut walked),
         Omitted::Calculation => {
             let order = document.get_key(&listed.form, "CO");
@@ -131,11 +131,11 @@ pub(crate) fn field_table(document: &Document, omitted: Omitted<'_>) -> FieldTab
                 let Some(field) = entry.as_reference() else {
                     continue;
                 };
-                if walked.seen.contains(&field) {
+                if walked.entered(field) {
                     continue;
                 }
                 if let Some(root) = named_root(document, field)
-                    && !walked.seen.contains(&root)
+                    && !walked.entered(root)
                 {
                     walked.walk(document, &Object::Reference(root), None);
                 }
@@ -152,17 +152,52 @@ pub(crate) fn field_table(document: &Document, omitted: Omitted<'_>) -> FieldTab
                             recover_omitted(document, page, &mut walked);
                         }
                     }
-                    FieldTable::from_leaves(walked.leaves)
+                    listed.with(walked)
                 })
                 .clone();
         }
     }
-    // A recovery that found nothing leaves `/Fields`' own table, made once.
-    if walked.leaves.len() == before {
-        listed.table.clone()
-    } else {
-        FieldTable::from_leaves(walked.leaves)
+    listed.with(walked)
+}
+
+/// The last of `widgets` that a field names, and the field's name: what a pointer over `page` at
+/// which those widgets are drawn is on. The answer [`Omitted::OnPage`]'s table holds.
+///
+/// Asked wherever the pointer moves, so it makes no table: a widget `/Fields` reaches is looked up
+/// in an index made once, and only where one is reached by nothing listed are this page's omitted
+/// roots walked, by themselves. A widget has one name in either, since no walk enters a node twice.
+/// ADR 11265.
+pub(super) fn last_named(
+    document: &Document,
+    page: &Dictionary,
+    widgets: &[ObjectId],
+) -> Option<(QualifiedName, ObjectId)> {
+    if widgets.is_empty() {
+        return None;
     }
+    let tables = document.derived::<FieldTables>();
+    let listed = tables
+        .listed
+        .get_or_init(|| listed_table(document))
+        .as_ref()?;
+    let mut recovered: Option<Walk<'_>> = None;
+    for &widget in widgets.iter().rev() {
+        if let Some(name) = listed.name_of(widget) {
+            return Some((name.clone(), widget));
+        }
+        if listed.walked.entered(widget) {
+            continue;
+        }
+        let omitted = recovered.get_or_insert_with(|| {
+            let mut walked = listed.walked.going_on();
+            recover_omitted(document, page, &mut walked);
+            walked
+        });
+        if let Some((name, _)) = omitted.leaves.iter().find(|(_, leaf)| *leaf == widget) {
+            return Some((name.clone(), widget));
+        }
+    }
+    None
 }
 
 /// The field whose widgets include `widget`, under [`widgets_by_field_name`]'s name, with every
@@ -224,19 +259,50 @@ pub(crate) struct FieldTables {
 struct Listed {
     /// The interactive form dictionary.
     form: Dictionary,
-    /// The walk, which a recovery continues from.
-    walked: Walk,
+    /// The walk, which a recovery goes on from.
+    walked: Walk<'static>,
     /// The walk's table.
     table: FieldTable,
+    /// Each widget's position in `table`, for [`last_named`].
+    by_widget: OnceLock<BTreeMap<ObjectId, usize>>,
+}
+
+impl Listed {
+    /// The table of this walk and what `more`, going on from it, reached.
+    fn with(&self, more: Walk<'_>) -> FieldTable {
+        // A recovery that found nothing leaves `/Fields`' own table, made once.
+        if more.leaves.is_empty() {
+            return self.table.clone();
+        }
+        let mut leaves = self.walked.leaves.clone();
+        leaves.extend(more.leaves);
+        FieldTable::from_leaves(leaves)
+    }
+
+    /// The name of the field `/Fields` reaches `widget` under.
+    fn name_of(&self, widget: ObjectId) -> Option<&QualifiedName> {
+        let index = self.by_widget.get_or_init(|| {
+            let entries = self.table.iter().enumerate();
+            entries
+                .flat_map(|(position, (_, widgets))| {
+                    widgets.iter().map(move |widget| (*widget, position))
+                })
+                .collect()
+        });
+        let (name, _) = self.table.entry(*index.get(&widget)?)?;
+        Some(name)
+    }
 }
 
 /// A walk of the field tree so far: each widget reached under its field's name in the order
 /// reached, the fields entered, and each `/T` string's text decoded once.
-#[derive(Clone, Default)]
-struct Walk {
+#[derive(Default)]
+struct Walk<'before> {
+    /// The fields the walk this one goes on from entered.
+    before: Option<&'before BTreeSet<ObjectId>>,
     /// Each widget and its field's name, in the order the walk reached them.
     leaves: Vec<(QualifiedName, ObjectId)>,
-    /// The fields entered.
+    /// The fields this walk entered.
     seen: BTreeSet<ObjectId>,
     /// Each `/T` string's text, keyed by where the document holds the string's bytes — held here,
     /// so the place is not reused — so that one indirect string named by every level of a chain is
@@ -264,17 +330,18 @@ fn listed_table(document: &Document) -> Option<Listed> {
         form,
         walked,
         table,
+        by_widget: OnceLock::new(),
     })
 }
 
 /// Walks every root `/Fields` omits that one page's widgets climb to (ADR 1653).
-fn recover_omitted(document: &Document, page: &Dictionary, walked: &mut Walk) {
+fn recover_omitted(document: &Document, page: &Dictionary, walked: &mut Walk<'_>) {
     let annotations = crate::annotation::page_annots(document, page);
     for entry in annotations.as_array().into_iter().flatten() {
         let Some(widget) = entry.as_reference() else {
             continue;
         };
-        if walked.seen.contains(&widget) {
+        if walked.entered(widget) {
             continue;
         }
         let Some(root) = omitted_root(document, widget) else {
@@ -282,7 +349,7 @@ fn recover_omitted(document: &Document, page: &Dictionary, walked: &mut Walk) {
         };
         // A root already walked whose walk did not reach this widget — a `/Parent` the root's
         // `/Kids` does not answer — leaves the widget out, as the `/Fields` walk would.
-        if !walked.seen.contains(&root) {
+        if !walked.entered(root) {
             walked.walk(document, &Object::Reference(root), None);
         }
     }
@@ -323,7 +390,20 @@ fn named_root(document: &Document, node: ObjectId) -> Option<ObjectId> {
     top.filter(|_| named)
 }
 
-impl Walk {
+impl Walk<'_> {
+    /// A walk that enters nothing this one entered, and holds only what it reaches itself.
+    fn going_on(&self) -> Walk<'_> {
+        Walk {
+            before: Some(&self.seen),
+            ..Walk::default()
+        }
+    }
+
+    /// Whether this walk, or the one it goes on from, entered `field`.
+    fn entered(&self, field: ObjectId) -> bool {
+        self.seen.contains(&field) || self.before.is_some_and(|before| before.contains(&field))
+    }
+
     /// The qualified name a `/Fields` entry's `/Parent` chain gives it, if any.
     ///
     /// `None` where the entry states no `/Parent`, or where nothing above it states a `/T` — the
@@ -370,9 +450,10 @@ impl Walk {
                 // dictionary in `/Kids` has no identity a hide action could reach.
                 continue;
             };
-            if !self.seen.insert(id) {
+            if self.entered(id) {
                 continue;
             }
+            self.seen.insert(id);
             let resolved = document.value_of(id);
             let Some(dict) = resolved.as_dict() else {
                 continue;

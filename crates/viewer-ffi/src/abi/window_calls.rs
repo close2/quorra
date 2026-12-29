@@ -88,12 +88,7 @@ pub unsafe extern "C" fn quorra_window_open_under(
     let Some(path) = path else {
         return Status::NullArgument.code();
     };
-    match Window::open_hearing(
-        std::path::Path::new(&path),
-        fragment,
-        settings.words(),
-        settings.hearing(),
-    ) {
+    match Window::open_under(std::path::Path::new(&path), fragment, settings) {
         Ok(opened) => {
             *window = Box::into_raw(Box::new(opened));
             Status::Ok.code()
@@ -1949,6 +1944,31 @@ pub unsafe extern "C" fn quorra_window_outline_read(
         return Status::NullArgument.code();
     };
     hand_over(window.reads().outline(), outline)
+}
+
+/// Why the list of a panel is empty, `tab` a `QUORRA_TAB_*`, for a tab that is dimmed and says so.
+/// `QUORRA_NO_ANSWER` where it is not empty, or is not known to be yet; `QUORRA_OUT_OF_RANGE` for a
+/// number that names no panel (ADR 11274).
+///
+/// # Safety
+///
+/// See the module documentation. `out` is null or writable for `cap` bytes; `needed` is writable, or
+/// null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_panel_empty(
+    window: *const Window,
+    tab: usize,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let Some(window) = window.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    match window.why_empty(tab) {
+        Ok(why) => copy_out(why, out, cap, needed),
+        Err(status) => status.code(),
+    }
 }
 
 /// §8.11.4.3's `/Order` of the document in front, as [`quorra_layers_read`](super::quorra_layers_read) hands it over.

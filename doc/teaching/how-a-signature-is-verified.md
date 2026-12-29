@@ -737,7 +737,8 @@ or when a broken constraint stops withholding the verdict of stage 5.
    answered first, so the sentences are said once (`crates/viewer-core/src/viewer/scripts.rs::presented`,
    ADR 9942); and a confined window whose worker was replaced opens the same file with
    `Command::Reopened`, which says none of them again (ADR 9939). `crates/viewer-core/src/viewer/navigation.rs::report_the_document`
-   answers with `Event::Reported` with no page, where there is anything to say. In a window that
+   answers with `Event::Reported` with no page, where there is anything to say; where there is not, a
+   window that kept a row for it asks `Viewer::report_is_made`. In a window that
    makes reports beside the document (`Viewer::reports_beside`, which every one here does) that
    answer is first one sentence, that the signatures are still being checked: the report is made by a
    `Preparation` on another thread and said when it is handed back, so no scroll or key waits for a

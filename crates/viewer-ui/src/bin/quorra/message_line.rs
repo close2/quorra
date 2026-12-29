@@ -12,7 +12,7 @@ use viewer_accessibility::{Asked, Part};
 use viewer_core::{Command, DocumentId};
 use viewer_host::menu::ENTRIES;
 use viewer_host::message_line::kept::{ago, so_far};
-use viewer_host::message_line::{ActDoes, Saying, Subject, about};
+use viewer_host::message_line::{ActDoes, Saying, Subject, about, room};
 use viewer_ui::chrome::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
 };
@@ -59,7 +59,7 @@ impl App {
         self.messages.forget(document);
         self.messages.expect(document, expected);
         self.line = LineState::default();
-        if self.give_the_line_its_row()
+        if self.give_the_line_its_row().is_some()
             && let Some((width, height, scale)) = self.window()
         {
             queue.push_front(Command::Resize {
@@ -116,16 +116,20 @@ impl App {
     }
 
     /// Makes the row of the line what the lines of the document in front want, without telling the core.
-    /// Whether that changed it.
-    pub(crate) fn give_the_line_its_row(&mut self) -> bool {
+    /// What that changed.
+    pub(crate) fn give_the_line_its_row(&mut self) -> Option<room::Change> {
+        let document = self.documents.focused();
+        // A report with nothing to say is told by no event, and after it no line is to come.
+        if self.messages.expects(document) && self.viewer.report_is_made(document) {
+            self.messages.expect(document, false);
+        }
         let wanted = self.row_wanted();
-        self.room.settle(wanted).is_some()
+        self.room.settle(wanted)
     }
 
     /// The page moves anyway, so the row of the line is what the lines of the document in front want.
     pub(crate) fn settle_the_room(&mut self, scrolled: bool) {
-        let wanted = self.row_wanted();
-        let Some(change) = self.room.settle(wanted) else {
+        let Some(change) = self.give_the_line_its_row() else {
             return;
         };
         self.resize_page();
