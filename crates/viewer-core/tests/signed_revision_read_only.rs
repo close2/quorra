@@ -207,9 +207,10 @@ fn says_read_only(events: &[Event], word: &str) -> bool {
             document, notes, ..
         } => {
             *document == AS_SIGNED
-                && notes
-                    .iter()
-                    .any(|note| note.contains("read-only") && note.contains(word))
+                && notes.iter().any(|note| {
+                    (note.contains("read-only") || note.contains("read and not changed"))
+                        && note.contains(word)
+                })
         }
         _ => false,
     })

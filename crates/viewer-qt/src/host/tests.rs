@@ -389,7 +389,10 @@ fn a_centre_the_platform_will_not_give_is_said_and_titled() {
         "{}",
         host.title()
     );
-    assert_eq!(host.status(), viewer_host::native_window::NOT_CENTRED);
+    assert_eq!(
+        host.status(),
+        viewer_host::plain::plain(viewer_host::native_window::NOT_CENTRED)
+    );
 }
 
 /// A document stating none of Table 147's window entries is titled by its file and placed
@@ -731,7 +734,7 @@ fn a_restricted_document_refuses_and_the_reader_can_turn_that_off() {
     host.key(0x48, false, false, false);
     let said = host.status();
     assert!(
-        said.contains(viewer_host::IGNORE_RESTRICTIONS),
+        said.contains("What This Document May Do"),
         "a refusal names the way out: {said}"
     );
 
@@ -740,7 +743,7 @@ fn a_restricted_document_refuses_and_the_reader_can_turn_that_off() {
     host.key(0x48, false, false, false);
     let said = host.status();
     assert!(
-        !said.contains(viewer_host::IGNORE_RESTRICTIONS),
+        !said.contains("What This Document May Do"),
         "the reader said not to obey it, so nothing is refused: {said}"
     );
     assert!(

@@ -455,5 +455,5 @@ fn the_job_is_the_document_s_print_preferences() {
     let job = PanelJob::of(&Defaults::of(&many), 2, "a job");
     assert_eq!(job.pages, [0, 1]);
     assert_eq!(job.template, JobTemplate::default());
-    assert!(job.summary.contains("/NumCopies 70000"), "{}", job.summary);
+    assert!(job.summary.contains("asks for 70000"), "{}", job.summary);
 }

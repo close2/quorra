@@ -431,7 +431,10 @@ impl ConfinedWindow {
             let picture = entry.thumbnail.as_ref().and_then(|image| {
                 crate::page::thumbnail(image)
                     .inspect_err(|error| {
-                        viewer_host::say!("note: cannot show page {page}'s /Thumb: {error}");
+                        viewer_host::say!(
+                            "note: the small picture of page {page} cannot be \
+                             shown: {error}"
+                        );
                     })
                     .ok()
             });

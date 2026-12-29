@@ -378,8 +378,9 @@ fn leveled(
                 document,
                 &handed.describe(),
                 &format!(
-                    "this reader is set to play no media a document asks for ({MEDIA_FILES}{}); \
-                     {MEDIA_FILES}{} puts it to you first",
+                    "this reader is set to play no media a document asks for ({MEDIA_FILES}{}). \
+                     What This Document May Do, in the menus, changes that ({MEDIA_FILES}{} asks \
+                     first)",
                     MediaFiles::Refuse.as_str(),
                     MediaFiles::Ask.as_str()
                 ),
@@ -391,8 +392,8 @@ fn leveled(
             MediaFiles::Warn => Handing::Hand {
                 handed,
                 note: Some(crate::Said::from(crate::Warning::new(format!(
-                    "it was played without asking you first, because this reader is set to \
-                     {MEDIA_FILES}{}",
+                    "it was played without asking you first, because this reader is set so \
+                     ({MEDIA_FILES}{})",
                     MediaFiles::Warn.as_str()
                 )))),
             },
@@ -405,7 +406,8 @@ fn leveled(
             &handed.describe(),
             &format!(
                 "this reader is set to hand no media file to this machine's player \
-                 ({MEDIA_FILES}{}); {MEDIA_FILES}{} puts it to you first",
+                 ({MEDIA_FILES}{}). What This Document May Do, in the menus, changes that \
+                 ({MEDIA_FILES}{} asks first)",
                 MediaFiles::Refuse.as_str(),
                 MediaFiles::Ask.as_str()
             ),
@@ -417,8 +419,8 @@ fn leveled(
         MediaFiles::Warn => Handing::Hand {
             handed,
             note: Some(crate::Said::from(crate::Warning::new(format!(
-                "it was handed over without asking you first, because this reader is set to \
-                 {MEDIA_FILES}{}",
+                "it was handed over without asking you first, because this reader is set so \
+                 ({MEDIA_FILES}{})",
                 MediaFiles::Warn.as_str()
             )))),
         },
@@ -482,16 +484,16 @@ pub fn asked_to_play(
         Handed::Here { .. } => {
             return crate::restriction::Question {
                 reasons: format!(
-                    "{document} asks to play a sound{kind}: {what}. This reader would play it in this \
-                     window, its samples decoded in a confined worker of its own and converted \
-                     for this machine's audio device (ISO 32000-2 §13.3); no other program is \
-                     started."
+                    "{document} asks to play a sound{kind}: {what}. This reader would play it in \
+                     this window, by a program of its own that sees nothing but the sound (ISO \
+                     32000-2 §13.3); no other program is started."
                 ),
                 choice: format!(
                     "You have set this reader to ask before a document's media is played \
                      ({MEDIA_FILES}{}). \"{}\" plays this one and leaves the level where it is; \
-                     \"{}\" keeps it silent. {MEDIA_FILES}{} stops the question being asked, and \
-                     {MEDIA_FILES}{} stops media being played at all.",
+                     \"{}\" keeps it silent. What This Document May Do, in the menus, changes \
+                     that ({MEDIA_FILES}{} stops the question being asked, and {MEDIA_FILES}{} \
+                     stops media being played at all).",
                     MediaFiles::Ask.as_str(),
                     crate::restriction::GO_AHEAD,
                     crate::restriction::DO_NOT,
@@ -512,9 +514,10 @@ pub fn asked_to_play(
         },
         choice: format!(
             "You have set this reader to ask before handing a media file to a player \
-             ({MEDIA_FILES}{}). \"{}\" hands this one over and leaves the level where it is; \"{}\" \
-             keeps it here. {MEDIA_FILES}{} stops the question being asked, and {MEDIA_FILES}{} \
-             stops media files being handed over at all.",
+             ({MEDIA_FILES}{}). \"{}\" hands this one over and leaves the level where it is; \
+             \"{}\" keeps it here. What This Document May Do, in the menus, changes that \
+             ({MEDIA_FILES}{} stops the question being asked, and {MEDIA_FILES}{} stops media \
+             files being handed over at all).",
             MediaFiles::Ask.as_str(),
             crate::restriction::GO_AHEAD,
             crate::restriction::DO_NOT,
@@ -973,13 +976,13 @@ fn is_named_by_the_table(file_name: &str) -> bool {
 /// [`MEDIA_ENDINGS`] names (ADR 3982).
 fn unnamed_type(content_type: Option<&str>) -> String {
     let stated = content_type.map_or_else(
-        || "it states no type (no /CT)".to_owned(),
-        |kind| format!("its type {kind:?}"),
+        || "the document does not say of what kind it is".to_owned(),
+        |kind| format!("its kind, {kind:?}, is not one this reader hands to a player"),
     );
     format!(
-        "{stated} names no type this reader hands a player, and a file of another type would \
-         have its handler chosen by this machine from its content, which can start a program \
-         (ISO 32000-2 Table 285's /CT; this reader starts no program a document carries)"
+        "{stated}; this machine would then choose what opens it by looking into it, and that \
+         could start a program (ISO 32000-2 Table 285's /CT; this reader starts no program a \
+         document carries)"
     )
 }
 

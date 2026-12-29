@@ -1638,9 +1638,8 @@ impl ConfinedWindow {
     /// One sentence for the reader, on standard error as the window's other notes are — escaped,
     /// because a needle and a copy's count can carry what the reader typed or the document holds.
     fn say(&mut self, what: &str) {
-        let said = of_the_worker(what.to_owned());
-        viewer_host::say!("{said}");
-        self.said = Some(said);
+        viewer_host::say!("{what}");
+        self.said = Some(of_the_worker(viewer_host::plain::plain(what).into_owned()));
     }
 
     /// Says a [`viewer_host::Said`] that may carry a reader's warning (ADR 4062). This window's
@@ -2437,7 +2436,7 @@ impl ConfinedWindow {
         }
         if self.strip.is_front(self.column.upcast_ref()) {
             self.window
-                .set_title(Some(&viewer_host::terminal::line(format_args!("{title}"))));
+                .set_title(Some(&viewer_host::terminal::title(format_args!("{title}"))));
         }
     }
 
@@ -2585,7 +2584,10 @@ fn of_the_worker(said: String) -> String {
 /// `doc/todo/15`'s list names it.
 fn unserved(event: &Event) -> &'static str {
     match event {
-        Event::RecipientRequired { .. } => "§7.6.5's recipient key",
+        Event::RecipientRequired { .. } => {
+            "a document encrypted for certain people, which needs \
+             a certificate and its key"
+        }
         Event::Closed(_) => "a document closed",
         Event::NeedsRender(_) => "a page drawn by this side",
         Event::Submit { .. } => "a form sent to a server (§12.7.6.2)",

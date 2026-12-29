@@ -352,8 +352,8 @@ pub(crate) fn open_action(open: &mut Open) -> Option<Outcome> {
             let onward = opens_another(action);
             held_back.extend(onward.map(|act| {
                 format!(
-                    "the document's open action declines — {act}: this document was opened by \
-                     another one's action, and goes on to no further document by itself"
+                    "what the document asks for as it opens was not done — {act}: this document \
+                     was opened by another one, and goes on to no further document by itself"
                 )
             }));
             onward.is_none()
@@ -443,14 +443,14 @@ pub(crate) fn initial_document(open: &Open) -> Option<Outcome> {
     };
     let mut cannot = |why: &str| {
         outcome.notes.push(format!(
-            "§12.3.5.1 presents {which} first, and it cannot be presented: {why}; the container's \
-             own pages are shown"
+            "this collection asks to show {which} first, and it cannot be shown: {why}; the \
+             collection's own pages are shown (ISO 32000-2 §12.3.5.1)"
         ));
     };
     // Table 153's `/D` "identifies an entry in the `EmbeddedFiles` name tree", so the tree is asked
     // for that key: an associated file showing the same name is not the entry (ADR 4033).
     let Some(file) = pdf_model::attachment::named_text(&open.document, &name) else {
-        cannot("the /EmbeddedFiles entry has no embedded file stream");
+        cannot("the file named as attached is not in the document");
         return Some(outcome);
     };
     let Some(bytes) = open.document.decoded_stream_data(&file.stream) else {
@@ -470,8 +470,9 @@ pub(crate) fn initial_document(open: &Open) -> Option<Outcome> {
         // pages stay shown until the answer comes, and stay if it never does (ADR 8759).
         Err(pdf_syntax::SyntaxError::PasswordRequired) => {
             outcome.notes.push(format!(
-                "§12.3.5.1 presents {which} first, and it asks for a password (§7.6.4.1); the \
-                 container's own pages are shown until one is given"
+                "this collection asks to show {which} first, and that file asks for a password; \
+                 the collection's own pages are shown until one is given (ISO 32000-2 §12.3.5.1, \
+                 §7.6.4.1)"
             ));
             outcome.locked = Some(Box::new(Locked {
                 held: Held::Initial(InitialDocument {
@@ -515,15 +516,15 @@ fn present_initial(
 ) -> Result<String, String> {
     if replacement.page_count == 0 {
         return Err(format!(
-            "§12.3.5.1 presents {which} first, and it cannot be presented: it has no pages; the \
-             container's own pages are shown"
+            "this collection asks to show {which} first, and it cannot be shown: it has no pages; \
+             the collection's own pages are shown (ISO 32000-2 §12.3.5.1)"
         ));
     }
     replacement.parents = vec![Arc::clone(container)];
     replacement.reached = Reached::ByName;
     Ok(format!(
-        "presenting {which} first, {} page(s), as §12.3.5.1's /D asks; the collection's panel \
-         lists the rest",
+        "showing {which} first, {} page(s), as this collection asks; the files panel lists the \
+         rest (ISO 32000-2 §12.3.5.1's /D)",
         replacement.page_count
     ))
 }
@@ -691,9 +692,10 @@ fn rendered(
         RenditionOperation::None => {
             return note(
                 outcome,
-                "Rendition: no /OP this program performs — a /JS alone is a script no runner here \
-                 is handed, and an unrecognised /OP without one makes the action invalid \
-                 (§12.6.4.14)",
+                "this button asks a clip for something this program does not do, so nothing \
+                 happened (ISO 32000-2 §12.6.4.14: Rendition: no /OP this program performs — a \
+                 /JS alone is a script no runner here is handed, and an unrecognised /OP without \
+                 one makes the action invalid)",
             );
         }
     };
@@ -853,7 +855,7 @@ fn unchanging(open: &Open, actions: Vec<Action>) -> Vec<Action> {
         .collect()
 }
 
-/// `subject` is how a refusal names itself to a person — "this link declines", "this item
+/// `subject` is how a refusal names itself to a person — "this link was not followed", "this item
 /// declines" — and nothing else depends on it.
 fn perform(
     open: &mut Open,
@@ -907,7 +909,9 @@ fn resolve(
     // on nothing.
     for action in actions {
         if let Action::Refused(why) = action {
-            outcome.notes.push(format!("{subject} declines — {why}"));
+            outcome.notes.push(format!(
+                "{subject} asks for something that was not done — {why}"
+            ));
         }
     }
 
@@ -1184,8 +1188,8 @@ fn carry_out(
     }
     if origin.before(document, view) {
         outcome.notes.push(format!(
-            "{subject} declines — the XFA form's preSubmit script set $event.cancelAction, which \
-             aborts the submit (XFA 3.3 page 402)"
+            "{subject} was not followed — a script in this form stopped the sending (ISO 32000-2 \
+             Annex K: XFA 3.3 page 402's $event.cancelAction in preSubmit)"
         ));
         origin.after(document, view);
         return;
@@ -1213,7 +1217,9 @@ fn carry_out(
             outcome.submissions.push(submission);
         }
         Err(why) => {
-            outcome.notes.push(format!("{subject} declines — {why}"));
+            outcome.notes.push(format!(
+                "{subject} asks for something that was not done — {why}"
+            ));
             origin.after(document, view);
         }
     }
@@ -1232,8 +1238,9 @@ fn request_file(import: &ImportData, outcome: &mut Outcome) {
 
     if !matches!(import.format, DataFormat::Fdf | DataFormat::Xfdf) {
         outcome.notes.push(format!(
-            "this link declines — {} is neither §12.7.8's FDF nor ISO 19444-1's XFDF, and no \
-             other data format is read",
+            "this link was not followed — {} holds no form values this program can read (ISO \
+             32000-2 §12.7.8: neither FDF nor ISO 19444-1's XFDF, and no other data format is \
+             read)",
             import.file
         ));
         return;
@@ -1446,8 +1453,8 @@ pub(crate) fn replacement_sentence(
         format!(", with {taken} annotation(s) of its popup and thread")
     };
     format!(
-        "{word}: the annotation named {:?} (/NM) on page {} {} by the imported one of that \
-         name{with} (Table 166)",
+        "{word}: the annotation named {:?} on page {} {} by the imported one of that name{with} \
+         (ISO 32000-2 Table 166's /NM)",
         replaced.name,
         replaced.page.saturating_add(1),
         if asked {
@@ -1538,15 +1545,15 @@ fn open_embedded(open: &mut Open, target: &EmbeddedGoTo, outcome: &mut Outcome) 
             // §7.11.2.2's forbidden relative URL is the one form nothing is asked for, because
             // asking would mean having resolved it — which is the hazard that sentence is about.
             TargetRoot::ForbiddenUrl(url) => outcome.notes.push(format!(
-                "this link declines — GoToE: §7.11.2.2 limits a relative URL file specification \
-                 to a path, and {url} is not one"
+                "this link was not followed — GoToE: {url} names no place beside this document \
+                 (ISO 32000-2 §7.11.2.2 limits a relative URL file specification to a path)"
             )),
             TargetRoot::Url {
                 url,
                 relative: true,
             } => outcome.notes.push(format!(
-                "this link declines — GoToE: {url} is a partial URL and where this document \
-                 itself is is not this reader's to know"
+                "this link was not followed — GoToE: {url} is a partial URL and where this \
+                 document itself is is not this reader's to know"
             )),
             TargetRoot::File(_) | TargetRoot::Url { .. } => {
                 outcome.needs_file.push(Requested::Root(target.clone()));
@@ -1561,7 +1568,7 @@ fn open_embedded(open: &mut Open, target: &EmbeddedGoTo, outcome: &mut Outcome) 
         Err(error) => {
             outcome
                 .notes
-                .push(format!("this link declines — GoToE: {error}"));
+                .push(format!("this link was not followed — GoToE: {error}"));
             return;
         }
     };
@@ -1588,7 +1595,7 @@ pub(crate) fn resume_root(open: &Open, target: &EmbeddedGoTo, bytes: &[u8]) -> O
         Ok(root) => root,
         Err(error) => {
             outcome.notes.push(format!(
-                "this link declines — GoToE: cannot read {name}: {error}"
+                "this link was not followed — GoToE: cannot read {name}: {error}"
             ));
             return outcome;
         }
@@ -1597,7 +1604,7 @@ pub(crate) fn resume_root(open: &Open, target: &EmbeddedGoTo, bytes: &[u8]) -> O
         Ok(lineage) => jump_into(target, lineage, &[], &mut outcome),
         Err(error) => outcome
             .notes
-            .push(format!("this link declines — GoToE: {error}")),
+            .push(format!("this link was not followed — GoToE: {error}")),
     }
     outcome
 }
@@ -1609,10 +1616,12 @@ pub(crate) fn resume_root(open: &Open, target: &EmbeddedGoTo, bytes: &[u8]) -> O
 pub(crate) fn decline(purpose: Purpose, requested: Option<&Requested>) -> Outcome {
     let declines = match (purpose, requested) {
         (Purpose::ImportData, _) => "import-data: declined —",
-        (Purpose::TargetRoot, _) => "this link declines — GoToE:",
-        (Purpose::ThreadDocument, _) => "this link declines — Thread:",
-        (Purpose::LaunchDocument, Some(_)) => "this link declines — Launch:",
-        (Purpose::RemoteDocument | Purpose::LaunchDocument, _) => "this link declines — GoToR:",
+        (Purpose::TargetRoot, _) => "this link was not followed — GoToE:",
+        (Purpose::ThreadDocument, _) => "this link was not followed — Thread:",
+        (Purpose::LaunchDocument, Some(_)) => "this link was not followed — Launch:",
+        (Purpose::RemoteDocument | Purpose::LaunchDocument, _) => {
+            "this link was not followed — GoToR:"
+        }
         (Purpose::NamedPage, _) => "named page:",
     };
     let named = requested
@@ -1641,16 +1650,16 @@ fn open_remote(remote: &RemoteGoTo, outcome: &mut Outcome) {
         // §7.11.2.2's forbidden relative URL is the one form nothing is asked for, because
         // asking would mean having resolved it — which is the hazard that sentence is about.
         TargetRoot::ForbiddenUrl(url) => outcome.notes.push(format!(
-            "this link declines — {}: §7.11.2.2 limits a relative URL file specification to a \
-             path, and {url} is not one",
+            "this link was not followed — {}: {url} names no place beside this document (ISO \
+             32000-2 §7.11.2.2 limits a relative URL file specification to a path)",
             remote.act.action_name()
         )),
         TargetRoot::Url {
             url,
             relative: true,
         } => outcome.notes.push(format!(
-            "this link declines — {}: {url} is a partial URL and where this document itself \
-             is is not this reader's to know",
+            "this link was not followed — {}: {url} is a partial URL and where this document \
+             itself is is not this reader's to know",
             remote.act.action_name()
         )),
         TargetRoot::File(_) | TargetRoot::Url { .. } => {
@@ -1696,8 +1705,8 @@ pub(crate) fn resume_remote(open: &mut Open, remote: RemoteGoTo, bytes: &[u8]) -
     // ignored" for it, which it is, since nothing is opened here.
     if remote.act == RemoteAct::Launch && !states_a_pdf_header(bytes) {
         outcome.notes.push(format!(
-            "this link declines — Launch: {name} is not a PDF document (§7.5.2's header), so this \
-             reader does not open it (Table 207)"
+            "this link was not followed — Launch: {name} is not a PDF document (§7.5.2's header), \
+             so this reader does not open it (Table 207)"
         ));
         return outcome;
     }
@@ -1725,7 +1734,7 @@ pub(crate) fn resume_remote(open: &mut Open, remote: RemoteGoTo, bytes: &[u8]) -
         }
         Err(error) => {
             outcome.notes.push(format!(
-                "this link declines — {act}: cannot read {name}: {error}"
+                "this link was not followed — {act}: cannot read {name}: {error}"
             ));
             return outcome;
         }
@@ -1866,7 +1875,9 @@ pub(crate) fn place_remote(remote: &RemoteGoTo, replacement: &mut Open) -> Resul
     let name = remote.file.name();
     let act = remote.act.action_name();
     if replacement.page_count == 0 {
-        return Err(format!("this link declines — {act}: {name} has no pages"));
+        return Err(format!(
+            "this link was not followed — {act}: {name} has no pages"
+        ));
     }
     // Table 207 names a document to be opened and no place in it, so it opens where opening it
     // puts it — which `Open::around` has already decided — rather than at a page nobody named.
@@ -1887,7 +1898,7 @@ pub(crate) fn place_remote(remote: &RemoteGoTo, replacement: &mut Open) -> Resul
         .filter(|(index, _)| *index < replacement.page_count);
     let Some((page_index, view)) = place else {
         return Err(format!(
-            "this link declines — {act}: {name} holds no page this action names"
+            "this link was not followed — {act}: {name} holds no page this action names"
         ));
     };
     // Table 203's `/D` is "\[t]he destination to jump to", and a destination is a page *and*
@@ -1920,15 +1931,15 @@ fn open_threaded(threaded: &ThreadJump, outcome: &mut Outcome) {
     };
     match file {
         TargetRoot::ForbiddenUrl(url) => outcome.notes.push(format!(
-            "this link declines — Thread: §7.11.2.2 limits a relative URL file specification to \
-             a path, and {url} is not one"
+            "this link was not followed — Thread: {url} names no place beside this document (ISO \
+             32000-2 §7.11.2.2 limits a relative URL file specification to a path)"
         )),
         TargetRoot::Url {
             url,
             relative: true,
         } => outcome.notes.push(format!(
-            "this link declines — Thread: {url} is a partial URL and where this document itself \
-             is is not this reader's to know"
+            "this link was not followed — Thread: {url} is a partial URL and where this document \
+             itself is is not this reader's to know"
         )),
         TargetRoot::File(_) | TargetRoot::Url { .. } => {
             outcome.needs_file.push(Requested::Thread(threaded.clone()));
@@ -1972,7 +1983,7 @@ pub(crate) fn resume_threaded(open: &mut Open, threaded: ThreadJump, bytes: &[u8
         }
         Err(error) => {
             outcome.notes.push(format!(
-                "this link declines — Thread: cannot read {name}: {error}"
+                "this link was not followed — Thread: cannot read {name}: {error}"
             ));
             return outcome;
         }
@@ -2002,7 +2013,9 @@ pub(crate) fn place_threaded(
 ) -> Result<String, String> {
     let name = threaded.file.as_ref().map_or("", TargetRoot::name);
     if replacement.page_count == 0 {
-        return Err(format!("this link declines — Thread: {name} has no pages"));
+        return Err(format!(
+            "this link was not followed — Thread: {name} has no pages"
+        ));
     }
     let articles = pdf_model::article::Articles::read(&replacement.document);
     let pages = Pages::new(&replacement.document);
@@ -2016,8 +2029,8 @@ pub(crate) fn place_threaded(
     drop(pages);
     let Some(page_index) = page_index else {
         return Err(format!(
-            "this link declines — Thread: {name} has no such thread or bead, or its bead names \
-             no page of that file"
+            "this link was not followed — Thread: {name} has no such thread or bead, or its bead \
+             names no page of that file"
         ));
     };
     replacement.reached = Reached::AtAPlace;
@@ -2193,13 +2206,13 @@ pub(crate) fn withdraw(open: &mut Open, locked: &Locked) -> Outcome {
     let mut outcome = Outcome::default();
     match &locked.held {
         Held::Remote(remote) => outcome.notes.push(format!(
-            "this link declines — GoToR: {} was not opened, because the password it asks for was \
-             not given (§7.6.4.1)",
+            "this link was not followed — GoToR: {} was not opened, because the password it asks \
+             for was not given (§7.6.4.1)",
             remote.file.name()
         )),
         Held::Thread(threaded) => outcome.notes.push(format!(
-            "this link declines — Thread: {} was not opened, because the password it asks for \
-             was not given (§7.6.4.1)",
+            "this link was not followed — Thread: {} was not opened, because the password it asks \
+             for was not given (§7.6.4.1)",
             threaded.file.as_ref().map_or("", TargetRoot::name)
         )),
         Held::NamedPage(file) => {
@@ -2274,9 +2287,9 @@ fn jump_into(
     let returned = source.iter().any(|known| Arc::ptr_eq(known, &arrived));
     let mut replacement = Open::around_shared(arrived);
     if replacement.page_count == 0 {
-        outcome
-            .notes
-            .push("this link declines — GoToE: the embedded document has no pages".to_owned());
+        outcome.notes.push(
+            "this link was not followed — GoToE: the embedded document has no pages".to_owned(),
+        );
         return;
     }
     let placed = place(&replacement.document, replacement.page_count);

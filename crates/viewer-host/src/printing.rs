@@ -146,8 +146,8 @@ pub fn scale_at(fidelity: Fidelity, dpi: Option<f32>) -> f32 {
 #[must_use]
 pub fn not_to_print(page: usize) -> String {
     format!(
-        "page {} did not print: the document has no such page to print, or its marks will not \
-         fit a raster at this job's resolution",
+        "page {} did not print: the document has no such page to print, or its marks need more \
+         memory than this print job may have",
         page.saturating_add(1)
     )
 }

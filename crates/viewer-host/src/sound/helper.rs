@@ -46,8 +46,9 @@ fn located() -> Result<std::path::PathBuf, String> {
     )
     .map_err(|missing| {
         format!(
-            "the sound helper `{}` was {missing}; build it with `cargo build -p quorra-sound`, or \
-             name it in {}",
+            "a part of this program is missing: the sound helper. Installing the program again \
+             helps (ADR 3329: `{}` was {missing}; build it with `cargo build -p quorra-sound`, or \
+             name it in {})",
             quorra_sound::HELPER_PROGRAM,
             quorra_sound::HELPER_PATH_VARIABLE
         )

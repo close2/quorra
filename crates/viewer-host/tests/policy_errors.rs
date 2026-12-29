@@ -233,8 +233,9 @@ fn an_act_the_policy_declines_is_its_variant() {
     assert_eq!(refused, ExtractionRefusal::Fragment);
     assert_eq!(
         refused.to_string(),
-        "the URI's fragment asked for this embedded file rather than a person, so it was not \
-         written to disk — open it from the files panel to extract it (ISO 32000-2 §O.2.1)"
+        "the address this document was opened with asked for this file and not a person, so it \
+         was not written to disk — open it from the files panel to extract it (ISO 32000-2 \
+         §O.2.1)"
     );
     let refused =
         viewer_host::may_write_extracted(Extraction::Activated).expect_err("not a person's ask");

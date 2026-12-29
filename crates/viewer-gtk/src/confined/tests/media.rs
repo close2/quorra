@@ -113,7 +113,7 @@ fn a_sound_the_level_refuses_is_said_and_nothing_plays() {
         window
             .said
             .as_deref()
-            .is_some_and(|said| said.contains("--media-files="))
+            .is_some_and(|said| said.contains("set to"))
     });
     assert_eq!(sounding::record(&record).opened, 0, "no device was opened");
     assert!(!window.borrow().sounds.started(), "no player was made");

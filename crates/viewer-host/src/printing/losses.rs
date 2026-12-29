@@ -19,6 +19,7 @@
 //! never decided in `pdf-model`. Its default is [`PrintLosses::Ask`], which is what
 //! `print_job::job::decide` does for a dialogue whose reader stated no level.
 
+use crate::plain::plain;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_model::printed::{PRINTS_ANOTHER_VALUE, PRINTS_NO_VALUE};
@@ -245,23 +246,26 @@ fn held(decision: Decision) -> Held {
         },
         Decision::Ask(losses) => Held::Ask {
             question: Question {
-                reasons: format!(
+                reasons: plain(&format!(
                     "This print job would leave out {} the document specifies:\n{}\nNothing has \
                      been sent to the printer, and the job is waiting on your answer.",
                     marks(losses.len()),
                     by_kind(&losses).join("\n")
-                ),
-                choice: format!(
+                ))
+                .into_owned(),
+                choice: plain(&format!(
                     "You have set this reader to ask before printing a page that is missing a \
-                     mark ({PRINT_LOSSES}{}). \"{GO_AHEAD}\" prints the job as it is and leaves the \
-                     level where it is; \"{DO_NOT}\" prints nothing. {PRINT_LOSSES}{} prints and \
-                     says so without asking, and {PRINT_LOSSES}{} refuses every such job.",
+                     mark ({PRINT_LOSSES}{}). \"{GO_AHEAD}\" prints the job as it is and leaves \
+                     the level where it is; \"{DO_NOT}\" prints nothing. What This Document May \
+                     Do, in the menus, changes that ({PRINT_LOSSES}{} prints and says so without \
+                     asking, and {PRINT_LOSSES}{} refuses every such job).",
                     PrintLosses::Ask.as_str(),
                     PrintLosses::Warn.as_str(),
                     PrintLosses::Refuse.as_str(),
-                ),
+                ))
+                .into_owned(),
             },
-            each: each(&losses),
+            each: plain(&each(&losses)).into_owned(),
             declined: format!(
                 "nothing was printed — you answered \"{DO_NOT}\" to a job that would leave out {}: \
                  {}",
@@ -270,8 +274,8 @@ fn held(decision: Decision) -> Held {
             ),
         },
         Decision::Refuse(losses) => Held::Refuse(format!(
-            "nothing was printed: this job would leave out {}, and this reader is set to \
-             {PRINT_LOSSES}{}: {}",
+            "nothing was printed: this job would leave out {}, and this reader is set to refuse \
+             such a job ({PRINT_LOSSES}{}): {}",
             marks(losses.len()),
             PrintLosses::Refuse.as_str(),
             listed(&losses)
@@ -413,6 +417,8 @@ fn kind_of(sentence: &str) -> String {
     if let Some(kind) = of_a_value(sentence) {
         return kind.to_owned();
     }
+    let sentence = &*plain(sentence);
+
     let sentence = sentence
         .strip_prefix("page ")
         .and_then(|rest| rest.split_once(": "))
@@ -543,7 +549,8 @@ mod tests {
         let stamp = |at: usize| Loss {
             page: at / 100,
             sentence: format!(
-                "page {}: an annotation (object {at}) was not drawn: it has no /AP",
+                "page {}: a note or mark (object {at}) was not drawn (ISO 32000-2 §12.5: it has \
+                 no /AP)",
                 at / 100 + 1
             ),
         };
@@ -565,7 +572,7 @@ mod tests {
             [
                 "This print job would leave out 1001 marks the document specifies:",
                 &losses[1000].sentence,
-                "1000 times on pages 1–10: an annotation was not drawn: it has no /AP",
+                "1000 times on pages 1–10: a note or mark was not drawn",
                 "Nothing has been sent to the printer, and the job is waiting on your answer.",
             ]
         );

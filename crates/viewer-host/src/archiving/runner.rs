@@ -284,8 +284,8 @@ impl Converter {
                 NotStarted::NoThread(format!("archive: no thread to convert on: {error}"))
             })?;
         let said = format!(
-            "converting to {} under the profile {:?} in the confined worker {WORKER_PROGRAM}; the \
-             report follows as it runs, and {STOP_KEY} stops it",
+            "converting to {} under the profile {:?}; the report follows as it runs, and \
+             {STOP_KEY} stops it (ISO 19005: in the confined worker {WORKER_PROGRAM})",
             asked.target, asked.profile
         );
         self.canceller = Some(canceller.clone());
@@ -329,9 +329,10 @@ impl Converter {
             Ok(program) => program,
             Err(missing) => {
                 lines.push(format!(
-                    "cannot convert: the confined worker {WORKER_PROGRAM} is {missing}, and this \
-                     library converts nowhere else — build it with `cargo build -p quorra-transform \
-                     --bins`, or name it with ${WORKER_PATH_VARIABLE} (ADR 4553)"
+                    "A part of this program is missing, so nothing was converted. Installing it \
+                     again helps (ADR 4553: the confined worker {WORKER_PROGRAM} is {missing}, \
+                     and this library converts nowhere else — build it with `cargo build -p \
+                     quorra-transform --bins`, or name it with ${WORKER_PATH_VARIABLE})"
                 ));
                 return nothing(asked, lines);
             }
@@ -511,11 +512,10 @@ fn busy(asked: &Archiving) -> String {
 fn unconfined_question(missing: &str) -> crate::restriction::Question {
     crate::restriction::Question {
         reasons: format!(
-            "The confined worker {WORKER_PROGRAM} that converts to ISO 19005 is {missing} — build \
-             it with `cargo build -p quorra-transform --bins`, or name it with \
-             ${WORKER_PATH_VARIABLE}. Without it the conversion would run in this window's own \
-             process, unconfined: the document's bytes would reach the converter with this \
-             window's files and network, and it could not be stopped."
+            "A part of this program is missing, so nothing was converted. Installing it again \
+             helps (ISO 19005: the confined worker {WORKER_PROGRAM} is {missing} — build it with \
+             `cargo build -p quorra-transform --bins`, or name it with ${WORKER_PATH_VARIABLE}; \
+             without it the conversion would run unconfined in this window's own process)"
         ),
         choice: format!(
             "\"{}\" converts in this process, unconfined, this once; \"{}\" converts nothing \

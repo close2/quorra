@@ -23,6 +23,7 @@
 //! [`crate::native_window::NativeWindow`] and names its subjects itself; the rule is one either
 //! way.
 
+use crate::plain::plain;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
@@ -71,15 +72,12 @@ pub enum Kind {
 
 /// What a reader is told while a question at the *ask* level waits for the presentation to end — in
 /// every window, `quorra`'s cards among them (ADR 2329).
-pub const QUESTION_WAITS: &str = "a question waits until the presentation ends: Table 29's full \
-                                  screen shows no other window";
+pub const QUESTION_WAITS: &str = "a question waits until the presentation ends";
 /// What a reader is told while a script's `app.alert` or `app.response` waits for the presentation
 /// to end.
-pub const SCRIPT_WAITS: &str = "a script's question waits until the presentation ends: Table 29's \
-                                full screen shows no other window";
+pub const SCRIPT_WAITS: &str = "a script's question waits until the presentation ends";
 /// What a reader is told while §7.6.4.1's password prompt waits for the presentation to end.
-pub const PASSWORD_WAITS: &str = "the password prompt waits until the presentation ends: Table \
-                                  29's full screen shows no other window";
+pub const PASSWORD_WAITS: &str = "the password prompt waits until the presentation ends";
 /// What a reader is told while a dialogue waits for the one on the screen: a question held unseen
 /// is one they never knew was waiting.
 pub const BEHIND: &str = "another question waits until the one on the screen is answered";
@@ -147,14 +145,15 @@ pub fn readable(text: &str, most: usize) -> Cow<'_, str> {
     ))
 }
 
-/// `words` as a window puts them: this program's own whole, and what the document wants [`readable`] in
+/// `words` as a window puts them ([`crate::plain`]): this program's own whole, and what the document wants [`readable`] in
 /// what [`LONGEST_ASKED`] leaves.
 #[must_use]
-pub fn in_sight(words: crate::Question) -> crate::Question {
-    let room = LONGEST_ASKED.saturating_sub(words.choice.len());
+pub fn in_sight(words: &crate::Question) -> crate::Question {
+    let choice = plain(&words.choice).into_owned();
+    let room = LONGEST_ASKED.saturating_sub(choice.len());
     crate::Question {
-        reasons: readable(&words.reasons, room).into_owned(),
-        choice: words.choice,
+        reasons: readable(&plain(&words.reasons), room).into_owned(),
+        choice,
     }
 }
 
@@ -309,7 +308,7 @@ impl<A> QuestionQueue<A> {
         let dialogue = match dialogue {
             Held::Question { about, words } => Held::Question {
                 about,
-                words: in_sight(words),
+                words: in_sight(&words),
             },
             other => other,
         };
@@ -437,7 +436,7 @@ mod tests {
             choice: "yes or no".to_owned(),
         };
         let short = words("short".to_owned());
-        assert_eq!(in_sight(short.clone()), short);
+        assert_eq!(in_sight(&short), short);
         let long = words(format!(
             "The head \u{2068}https://a.example/{}/the-end\u{2069} the tail",
             "é".repeat(100_000)

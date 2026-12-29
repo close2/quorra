@@ -98,7 +98,7 @@ fn a_read_only_push_button_activated_is_said_and_does_nothing() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         said.iter()
-            .all(|said| said.contains("locked") && said.contains("Table 227")),
+            .all(|said| said.contains("locked") && said.contains("read-only")),
         "{said:?}"
     );
 }

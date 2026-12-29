@@ -163,10 +163,9 @@ pub const INHERIT: &str = "use the window's level";
 /// reader cannot switch off is a restriction imposed on the reader by somebody else's file, and
 /// this program is the reader's." What is kept is not kept in silence, which is trap 5: it is
 /// answered with this sentence (ADR 1145; `doc/questions/A2234`, ADR 6189).
-pub const NOT_THE_DOCUMENTS_TO_HIDE: &str = "this document asks to hide the menu bar (§12.2's /HideMenubar): the command menus are \
-     hidden and every command is still on its key; the menu What This Document \
-     May Do stays, which a document does not get to take away (CLAUDE.md: it shall always be \
-     possible to turn them off). /HideToolbar and /HideWindowUI are obeyed";
+pub const NOT_THE_DOCUMENTS_TO_HIDE: &str = "this document asks to hide the menu bar, and the \
+     menus are hidden; every command is still on its key. The menu What This Document May Do \
+     stays, because that is yours to decide (ISO 32000-2 §12.2's /HideMenubar)";
 
 /// Said where a level of the document's own is picked after another file took the front: the menu showed
 /// the levels of the one before (ADR 10348).
@@ -259,37 +258,41 @@ impl Act {
     pub const fn note(self) -> &'static str {
         match self {
             Self::Submitting => {
-                "ISO 32000-2 §12.7.6.2's submit-form action, and Table Annex O.4's fdf from a server"
+                "Sending what you filled in to the address the form names, and reading a form's \
+                 values from a server"
             }
-            Self::OpeningEmbedded => "ISO 32000-2 §O.2.1's ef parameter",
+            Self::OpeningEmbedded => {
+                "Opening a file carried inside the document, where the \
+                 address of the document asks for it"
+            }
             Self::LaunchedDocuments => {
-                "ISO 32000-2 §12.6.4.6's launch action; programs are always refused"
+                "A file the document names is opened by the program this machine has for it. \
+                 Programs are never started"
             }
             Self::RunningScripts => {
-                "ISO 32000-2 §12.6.4.17's ECMAScript, run confined (RFC 0008 section 6.3)"
+                "Small programs that come with a document. They reach its form and this window, \
+                 and nothing else on this machine"
             }
             Self::HandingMedia => {
-                "ISO 32000-2 §13.2.4.2's clip, §13.3's sound and §13.4's movie, given to the \
-                 desktop's opener; this reader plays none itself"
+                "Sound and film of the document, given to this machine's own player"
             }
             Self::ImportingData => {
-                "ISO 32000-2 §12.7.6.4's import-data action; only a file in or below the \
-                 document's directory"
+                "A file the form names is read into it. Only a file beside the document or below \
+                 it is read"
             }
             Self::EnteringFullScreen => {
-                "ISO 32000-2 Table 29's /PageMode FullScreen; Escape always leaves"
+                "The document may ask to be shown on the whole screen. Escape always leaves it"
             }
             Self::PrintingWithLosses => {
-                "ISO 32000-2 §6.3.2.2's page contents and §12.5.5's appearance streams; counted \
-                 before the first page is spooled"
+                "What cannot be printed is counted before the first page goes to the printer"
             }
             Self::OpeningLinks => {
-                "ISO 32000-2 §12.6.4.8's URI action, given to this machine's opener; a scheme no \
-                 window hands over is always refused"
+                "A link to the web or to a mail address is given to the program this machine has \
+                 for it. Other kinds of address are refused"
             }
             Self::OpeningRemote => {
-                "ISO 32000-2 §12.6.4.3's remote go-to action and the files other actions name; \
-                 only a file in or below the document's directory"
+                "Another PDF file a link names. Only a file beside the document or below it is \
+                 opened"
             }
         }
     }
@@ -553,8 +556,8 @@ pub fn asked(operation: Operation, notes: &[String]) -> Question {
         reasons: crate::untrusted::said(&notes.join("; "), crate::untrusted::SENTENCE_BYTES),
         choice: format!(
             "You have set this reader to ask before {operation}. \"{GO_AHEAD}\" does it this once \
-             and leaves the level where it is; \"{DO_NOT}\" leaves it undone (CLAUDE.md: a \
-             document's restrictions are the reader's to set).",
+             and leaves the level where it is; \"{DO_NOT}\" leaves it undone. The decision is \
+             yours and not the document's.",
             operation = operation.as_str()
         ),
     }
@@ -1314,17 +1317,13 @@ mod tests {
         assert!(said.contains("12.2"), "the clause: {said}");
         assert!(said.contains("/HideMenubar"), "the entry: {said}");
         assert!(
-            said.contains("command menus are hidden")
+            said.contains("the menus are hidden")
                 && said.contains("What This Document May Do stays"),
             "what is obeyed and what is kept (A2234): {said}"
         );
         assert!(
-            said.contains("turn them off"),
+            said.contains("yours to decide"),
             "`CLAUDE.md`'s rule, which is what makes it a choice rather than a refusal: {said}"
-        );
-        assert!(
-            said.contains("/HideToolbar") && said.contains("/HideWindowUI"),
-            "and the two entries that are obeyed: {said}"
         );
     }
 

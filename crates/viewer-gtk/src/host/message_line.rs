@@ -376,12 +376,22 @@ impl Host {
 
     /// Makes the page's area as much shorter as `change` says. The size arrives by itself, and the page
     /// is scrolled on then ([`Self::scroll_on_with_the_line`]).
+    ///
+    /// The layout is asked for once more when the loop is idle. A row that changes with the window's size
+    /// does so while GTK is giving that size out, and GTK drops what a widget asks for within its own
+    /// allocation: the page would keep the old height until something else moved.
     pub(super) fn change_the_row(&mut self, change: Change, scrolled: bool) {
         let margin = match change.row {
             0 => 0,
             row => super::window::logical(f64::from(row), self.scale),
         };
         self.ui.page_area.set_margin_top(margin);
+        let page = self.ui.page_area.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(page) = page.upgrade() {
+                page.queue_resize();
+            }
+        });
         self.ui.message.scrolls = scrolled.then_some(change.by);
     }
 

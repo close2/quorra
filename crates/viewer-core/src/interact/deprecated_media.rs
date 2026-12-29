@@ -46,6 +46,7 @@ pub(crate) fn exhibited(open: &Open, annotation: ObjectId) -> Option<Outcome> {
             pdf_model::media::sound(
                 &open.document,
                 &open.document.get_key(dict, "Sound"),
+                // exact words: the name of a table, handed to the reader of it.
                 "Table 188",
                 &[],
             ),
@@ -66,9 +67,8 @@ pub(crate) fn exhibited(open: &Open, annotation: ObjectId) -> Option<Outcome> {
 /// PRC artwork is excluded (`CLAUDE.md`'s clause 13 entry, `doc/scope-ratifications.md`). A rich
 /// media annotation's press is [`super::rich_media::pressed`]'s (ADR 3855).
 fn artwork_not_rendered() -> String {
-    "this 3D annotation's artwork is not shown — rendering U3D and PRC artwork is excluded from \
-     this program (ISO 32000-2 clause 13), so the annotation keeps its normal appearance, \
-     §13.6.2's inactive state"
+    "this 3D drawing cannot be turned or explored here — this program does not draw 3D models, so \
+     the page keeps the still picture of it (ISO 32000-2 clause 13, §13.6.2's inactive state)"
         .to_owned()
 }
 
@@ -139,9 +139,9 @@ pub(crate) fn posters(
                 _ => Err("its movie file is not embedded".to_owned()),
             },
             Ok(clip) => Err(format!(
-                "Table 306's /Poster true retrieves it from the movie file, and this program's \
-                 window decodes pictures only of an embedded MP4 movie of video/ type, and the \
-                 file is {}",
+                "the picture is to come from the film itself, and this window shows pictures only \
+                 of an MP4 film carried in the document, and the film is {} (ISO 32000-2 Table \
+                 306's /Poster true)",
                 clip.describe()
             )),
             Err(why) => Err(why),
@@ -195,7 +195,8 @@ pub(super) fn movie_requested(
             return note(
                 outcome,
                 &format!(
-                    "Movie: Table 213 defines no /Operation /{name}, so nothing was performed"
+                    "this button asks the film for something nobody defined, so nothing happened \
+                     (ISO 32000-2 Table 213 defines no /Operation /{name})"
                 ),
             );
         }
@@ -220,10 +221,13 @@ pub(super) fn movie_requested(
             outcome,
             match movie.target {
                 MovieTarget::Title(_) => {
-                    "Movie: no movie annotation on the page this action is associated with has the \
-                     title Table 213's /T names"
+                    "this button names a film that is not on this page, so nothing was played \
+                     (ISO 32000-2 Table 213's /T names no movie annotation of the page)"
                 }
-                _ => "Movie: Table 213's /Annotation is not a movie annotation",
+                _ => {
+                    "this button names something that is no film, so nothing was played (ISO \
+                     32000-2 Table 213's /Annotation is not a movie annotation)"
+                }
             },
         );
     };
@@ -281,6 +285,7 @@ pub(super) fn sound_requested(
     );
     // Table 212's entries travel with the clip, for a window that plays the sound itself and so is
     // told them (ADR 3341); a player handed the file is still told none, which `handed` says.
+    // exact words: the name of a table, handed to the reader of it.
     let clip = pdf_model::media::sound(&open.document, &sound.sound, "Table 212", &sound.stated)
         .map(|clip| pdf_model::media::Clip {
             playing: sound.playing,

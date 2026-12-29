@@ -1547,9 +1547,7 @@ const KEPT_FOR_THE_CALLER: &str = "the page this key was for had still to be rea
 /// what a window prints: this library prints nothing, so its sentences are kept where they are owed.
 fn keep_for_the_notices(what: &str) {
     if !what.is_empty() {
-        let _ = viewer_host::message_line::kept::printed(viewer_host::terminal::line(
-            format_args!("{what}"),
-        )); // What it gives back is the line for a terminal.
+        viewer_host::message_line::kept::printed(what);
     }
 }
 
@@ -1569,8 +1567,9 @@ impl NativeWindow for Window {
             return;
         }
         keep_for_the_notices(what);
+        let what = viewer_host::plain::plain(what).into_owned();
         what.clone_into(&mut self.status);
-        self.owing.owe(Owed::Said(what.to_owned()));
+        self.owing.owe(Owed::Said(what));
     }
 
     /// Kept for the list of notices where the caller shows a line above the page, which says the same

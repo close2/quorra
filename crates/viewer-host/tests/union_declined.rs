@@ -78,7 +78,7 @@ fn the_union_s_budget_is_said_where_the_window_is_drawn() {
         assert!(
             declined
                 .sentence
-                .starts_with("a mark of 19743 pieces, 602×72 pixels from (528, 5257)"),
+                .contains("a mark of 19743 pieces, 602×72 pixels from (528, 5257)"),
             "{}",
             declined.sentence
         );
@@ -90,7 +90,7 @@ fn the_union_s_budget_is_said_where_the_window_is_drawn() {
             })
             .filter(|event| {
                 matches!(event, Event::Reported { notes, .. }
-                    if notes.iter().any(|note| note.ends_with("the union's budget")))
+                    if notes.iter().any(|note| note.contains("the union's budget")))
             })
             .count();
     }

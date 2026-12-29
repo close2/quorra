@@ -487,7 +487,8 @@ fn what_it_printed(said: &str) {
          Nothing, Escape warned is AbortDrawing",
         "keyboard: H with nothing selected says \"Select some text on the page first",
         "keyboard: Space on the focused button 11 submits to https://example.org/submit, owing 1 \
-         sentence(s): Table 240 bit 11's ExclNonUserAnnots shall be used only when",
+         sentence(s): the form asks to be sent in a way that does not fit together (Table 240 bit \
+         11's ExclNonUserAnnots shall be used only when",
         // A page past `MAX_PIXELS` under `QUORRA_OVERSIZE_LISTED`: asked for whole at 40 logical
         // pixels per unit rather than refused, and drawn as a window of the viewport grown by a
         // quarter on each side — 1200 x 1500, and no pixel more, since the page stands on a whole
@@ -690,7 +691,7 @@ fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path,
     if lossy {
         named(line("refuse", "said"));
         named(line("ask", "reasons"));
-        assert!(line("ask", "choice").contains("--print-losses=ask"));
+        assert!(line("ask", "choice").contains("What This Document May Do"));
         named(line("ask", "declined"));
         named(line("ask", "each"));
         named(line("warn", "said"));
@@ -796,8 +797,8 @@ fn the_declined_page_is_titled(program: &Path, union: &Path) {
     assert!(
         planted.contains(
             "window declined: title: quorra_window_union_fixture.pdf — page 1 of 1 — drawn on the \
-             processor: this window has no graphics device lane — marks drawn at the library's \
-             sixteenths on page 1"
+             processor: this window does not use the graphics card — fine edges drawn a \
+             little coarser on page 1"
         ),
         "planted, the title does not name the page: {planted}"
     );
@@ -805,7 +806,7 @@ fn the_declined_page_is_titled(program: &Path, union: &Path) {
     assert!(
         control.contains(
             "window declined: title: quorra_window_union_fixture.pdf — page 1 of 1 — drawn on the \
-             processor: this window has no graphics device lane\n"
+             processor: this window does not use the graphics card\n"
         ),
         "unplanted, the title names a decline: {control}"
     );
@@ -818,16 +819,16 @@ fn what_the_titles_say(said: &str) {
         // The same page where the platform places every window itself (`positions = 0`): fitted,
         // not moved, and the centre it was not given said and named in the title after the
         // caption, as the toolkits' titles name it (ADRs 2308, 2328).
-        "said: this document asks for its window in the centre of the screen (§12.2's \
-         /CenterWindow); this platform places every window itself",
+        "said: this document asks for its window in the centre of the screen; this \
+         platform places every window itself",
         "window uncentred: 1 resize(s), 0 move(s), then there is nothing to answer with; title: \
-         quorra_window_placed_fixture.pdf — page 1 of 1 — drawn on the processor: this window has \
-         no graphics device lane — not centred: the platform places this window",
+         quorra_window_placed_fixture.pdf — page 1 of 1 — drawn on the processor: this window does \
+         not use the graphics card — not centred: the platform places this window",
         // Table 29's `FullScreen`: the link's question held while the deck presents, said and owed
         // as no record, then put up by Escape and answered "Do not" (ADR 2309).
         "window held: presenting 1, 0 question(s) while presenting, \"a question waits until the \
-         presentation ends: Table 29's ful\"; after Escape presenting 0, 1 question(s), answered: \
-         link: declined — you answered \"Do not\"; title: quorra_window_held_fixture.pdf — page 1 \
+         presentation ends\"; after Escape presenting 0, 1 question(s), answered: \
+         declined — you answered \"Do not\"; title: quorra_window_held_fixture.pdf — page 1 \
          of 1",
     ] {
         assert!(
@@ -877,7 +878,7 @@ fn what_the_window_owed(said: &str) {
         "window frame: 1 picture(s), page 2, 708x1000",
         // A window with no device lane says so after the caption (ADR 3984).
         "— page 2 of 5 — PDF 2.0 Application Note 001: Black Point Compensation — drawn on the \
-         processor: this window has no graphics device lane, act Nothing",
+         processor: this window does not use the graphics card, act Nothing",
         // Control + F is the find bar, a widget, so it is handed back; H with nothing selected is
         // the sentence `viewer_host::decide` owes, said by the window.
         "window keys: Control + F is Find, H is Nothing and said \"Select some text on the page first",
@@ -919,12 +920,13 @@ fn what_the_window_owed(said: &str) {
         "window closing the other: the last 1, 1 document(s) left open",
         // Tab reaches the push-button and Space presses it: the submission's owed sentence, then
         // the reader's default level for a form leaving this machine, which asks.
-        "said: page 1: this annotation submits — Table 240 bit 11's ExclNonUserAnnots",
+        "said: page 1: this annotation submits — the form asks to be sent in a way that does not \
+         fit together",
         // `viewer_host::may_submit`'s question, its reasons and its choice as one record; the
         // host stands on its first line (ADR 10555).
         "window question: The host this goes to: \u{2068}example.org\u{2069}\nThis docu | You have set this \
          reader to ask before a form is sent",
-        "window answered no: submit-form: declined — you answered \"Do not\". It would have been \
+        "window answered no: declined — you answered \"Do not\". It would have been \
          POST \"https://example.org/submit\"",
         // And the question was taken by the answer, so a dialogue closed twice answers once.
         "a second answer: there is nothing to answer with",
@@ -944,9 +946,9 @@ fn what_the_window_owed(said: &str) {
         // The measured fit: a control half the height it needs fits at a magnification `w` then
         // sends, and once every control fits `w` says so; `viewer_host::ControlFit` is the
         // arithmetic, as it is `viewer-qt`'s (ADR 2169).
-        "window fit: a magnification; W said \"fitting §12.7's control\", act Nothing; once they \
-         fit 0.0 and \"every control on this page already fits its /Rect\"; no sizes: a required \
-         pointer argument was null",
+        "window fit: a magnification; W said \"enlarged so that the fie\", act Nothing; once they \
+         fit 0.0 and \"every field on this page has room as it is\"; no sizes: a required pointer \
+         argument was null",
         // §12.9's two points, put down by two presses while measuring, are a mark the repaint says;
         // the mode ended takes them with it (ADR 2168).
         "window traced path: 4 float(s), from 100,100 to 200,100, the marks repainted; 0 after the \
@@ -954,8 +956,8 @@ fn what_the_window_owed(said: &str) {
         // ISO 19005's chooser, a record on the six targets and the shipped profiles, starting on
         // the first of each; an index past the list leaves it out, closing it says nothing was
         // converted, and a second answer finds nothing to answer (ADR 2121).
-        "archive chooser: Convert to ISO 19005 (PDF/A)\nA profile is the least a conversion may \
-         lose",
+        "archive chooser: Convert to an Archive File (PDF/A)\nA profile is the least a conversion \
+         may lose",
         "window chooser: 6 target(s) from PDF/A-2b, ",
         "starting on 0 and 0, act Nothing; past the list: the index names nothing; closed: nothing \
          was converted: no target and profile were chosen; again: there is nothing to answer with",
@@ -1085,12 +1087,12 @@ fn a_c_program_hands_a_fetched_policy_copy_to_the_documents_validation() {
         // signer's and where its constraints are enforced.
         "bound: opens 0: ",
         "is the document the signer committed to",
-        "they are enforced from this copy once it is handed on to this document's validation",
+        "The rules in it are applied to the signature when this document is checked",
         // `QUORRA_OUT_OF_RANGE` and `QUORRA_WRONG_KIND`, and nothing sent for either.
         "refused: past the list 2, another kind 3, events none",
         // The validation's own words for an enforced copy, on the event the call answered with.
-        "  handed: §12.8.3.4.4 requires a signature handler to enforce that policy's constraints, \
-         and the copy fetched from ",
+        "  handed: the rules that signature was made under were applied to it (ISO 32000-2: \
+         §12.8.3.4.4 ",
         "after: 1 reference(s)",
         reference.as_str(),
     ] {

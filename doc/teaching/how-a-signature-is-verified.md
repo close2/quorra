@@ -53,9 +53,9 @@ prints on its terminal, once the first page is on the screen, is read off a `dev
 under Xvfb — one sentence a line:
 
 ```text
-note: this document is signed by Paul Frey (Qualified Signature) (the name in the signer's certificate, which the file carries), reason: Scopo della firma: Genehmigt, at 2011-01-17T23:52:39+01:00 as the file states it in /M
-note: and that signature verifies under the 2048-bit RSA (PKCS #1 v1.5) key in a certificate the file itself carries, directly over the bytes its /ByteRange names — so those bytes are the ones that were signed and none of them has changed since
-note: that signature carries a timestamp of its own (§12.8.3.3.1's unsigned signature timestamp attribute, RFC 3161 Appendix A), stating genTime 20110117225318.526Z. The imprint inside it is the digest of this signature's own bytes. Whether the authority that issued it is one to believe is the same unanswered question as above
+note: this document is signed by Paul Frey (Qualified Signature) (the name in the signer's certificate, which the file carries), reason: Scopo della firma: Genehmigt, at 2011-01-17T23:52:39+01:00 as the file states it
+note: and that signature verifies under the 2048-bit RSA (PKCS #1 v1.5) key in a certificate the file itself carries, directly over the signed part of the file — so those bytes are the ones that were signed and none of them has changed since
+note: that signature carries a timestamp of its own, of 20110117225318.526Z, made for this signature (ISO 32000-2 §12.8.3.3.1's unsigned signature timestamp attribute, RFC 3161 Appendix A: the genTime it states, and the imprint inside it is the digest of this signature's own bytes). Whether the authority that issued it is one to believe is the same unanswered question as above
 note: of the three questions a signature asks, this program answers two: whether the bytes it covers changed since it was signed (§12.8.1's digest, recomputed above) and whether the signature verifies under the public key in the certificate the file itself carries (§12.8.3.3.1). It does not answer the third — it has no certificate store and makes no network request, so it does not know whether that certificate belongs to anyone you have reason to believe. It says whether a certificate was revoked only from the material the file itself carries, and only once somebody names a certification authority to end the chain at, which nobody has done for this reading. A signature that verifies here was made by whoever holds the key in a certificate that arrived with the document, which is not the same as a valid signature. Nothing here says valid
 ```
 
@@ -747,7 +747,9 @@ or when a broken constraint stops withholding the verdict of stage 5.
    which `forget_about` drops when `Command::Trust` changes whom the reader believes or a fetched
    policy copy arrives, or revocation material that reads as its kind (ADR 8366); a report that was being made under what has been dropped is dropped with it and made
    again. Every window prints each sentence as a `note:` line and keeps it in *Notices*
-   (`crates/viewer-ui/src/bin/quorra/dispatch.rs`, `crates/viewer-host/src/native_window.rs`).
+   (`crates/viewer-ui/src/bin/quorra/dispatch.rs`, `crates/viewer-host/src/native_window.rs`): the terminal
+   gets the whole of it, and *Notices* leaves out the brackets that state a source
+   (`crates/viewer-host/src/plain.rs`, ADR 11304).
 5. **One line above the page says it to anybody.** The same walk over the signatures leaves a value beside
    the sentences: for each signature of a person, who signed and how it stands, `Stands`
    (`notes.rs::signed_by`, `crates/viewer-core/src/facts.rs`). A usage rights signature and a time stamp
@@ -807,7 +809,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185 and ADR 11213, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213 and ADR 11304, `crates/viewer-host/src/plain.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

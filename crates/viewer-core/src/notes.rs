@@ -189,15 +189,16 @@ fn cut_chain_note(document: &Document) -> Option<String> {
         String::new()
     } else {
         format!(
-            "; {unread_streams} of its {} object streams (§7.5.7) could not be read, so what \
-             they hold is missing from what you see",
+            "; part of this file could not be read, so what it holds is missing from what you see \
+             (ISO 32000-2: ; {unread_streams} of its {} object streams (§7.5.7) could not be \
+             read, so what they hold is missing from what you see)",
             recovered.streams
         )
     };
     Some(format!(
-        "this file's cross-reference sections could not all be read (a /Prev names bytes that \
-         are no section, §7.5.5), so the objects they describe were found by scanning for their \
-         own headers{compressed}"
+        "this file's lists of where its parts stand could not all be read, so the parts were \
+         found by looking through the whole file{compressed} (ISO 32000-2 §7.5.5: a /Prev names \
+         bytes that are no cross-reference section)"
     ))
 }
 
@@ -209,6 +210,7 @@ fn cut_chain_note(document: &Document) -> Option<String> {
 /// the page decrypts either way, and the restrictions are the ones written beside the block.
 fn unbound_permissions_note(document: &Document) -> Option<String> {
     use pdf_syntax::UnboundPermissions;
+    // exact words: said only inside the brackets that state a source.
     let why = match document.unbound_permissions()? {
         UnboundPermissions::Absent => "states no /Perms block",
         UnboundPermissions::Short => "states a /Perms block shorter than 16 bytes",
@@ -217,9 +219,10 @@ fn unbound_permissions_note(document: &Document) -> Option<String> {
         }
     };
     Some(format!(
-        "this file's encryption {why} (§7.6.4.3.3 step (f)), so its permissions are not bound to \
-         its encryption key: they are read from the /P entry as written, and nothing checked \
-         that the key was the one its producer used"
+        "whether this file's wishes about printing and copying were changed by somebody cannot be \
+         checked; they are taken as they are written (ISO 32000-2 §7.6.4.3.3 step (f): its \
+         encryption {why}, so its permissions are not bound to its encryption key and are read \
+         from the /P entry as written)"
     ))
 }
 
@@ -241,13 +244,14 @@ fn recovered_note(document: &Document) -> Option<String> {
         String::new()
     } else if recovered.is_whole() {
         format!(
-            ", including {} object(s) stored inside {} object stream(s) (§7.5.7)",
+            " (ISO 32000-2 §7.5.7: {} object(s) stored inside {} object stream(s) among them)",
             recovered.objects, recovered.read
         )
     } else {
         format!(
-            ", including {} object(s) stored inside {} of its {} object streams (§7.5.7) — \
-             the other {} could not be read, so what they hold is missing from what you see",
+            "; part of what they hold could not be read, so it is missing from what you see (ISO \
+             32000-2 §7.5.7: {} object(s) stored inside {} of its {} object streams, and the \
+             other {} could not be read)",
             recovered.objects,
             recovered.read,
             recovered.streams,
@@ -257,7 +261,8 @@ fn recovered_note(document: &Document) -> Option<String> {
         )
     };
     Some(format!(
-        "this file's cross-reference table was broken and was rebuilt by scanning{compressed}"
+        "this file's list of where its parts stand was broken, and was made again by looking \
+         through the whole file{compressed} (ISO 32000-2 §7.5.4's cross-reference table)"
     ))
 }
 
@@ -286,9 +291,9 @@ pub(crate) fn about(
     // this function is off the open path, so the question costs the launch nothing (ADR 1533).
     if let Some(found) = pdf_model::Pages::new(document).found_by_scanning() {
         notes.push(format!(
-            "this file's page tree leads to no page (§7.7.3), so its {found} page(s) were found by \
-             scanning for objects that declare themselves pages, and are shown in the order of \
-             their object numbers rather than an order the file states"
+            "this file does not say where its pages are, so its {found} page(s) were looked for \
+             one by one, and may stand in another order than was meant (ISO 32000-2 §7.7.3: its \
+             page tree leads to no page; they stand in the order of their object numbers)"
         ));
     }
 
@@ -302,9 +307,9 @@ pub(crate) fn about(
     let entries_lost = document.cross_reference_entries_lost();
     if entries_lost > 0 {
         notes.push(format!(
-            "this file's cross-reference stream states {entries_lost} more entries than its data \
-             carries (§7.5.8), so that many object numbers are unknown here rather than deleted — \
-             anything they name is missing from what you see"
+            "part of this file's list of where its parts stand is missing, so what it named is \
+             missing from what you see (ISO 32000-2 §7.5.8: its cross-reference stream states \
+             {entries_lost} more entries than its data carries)"
         ));
     }
 
@@ -440,8 +445,8 @@ fn external_associated_files(document: &Document, notes: &mut Vec<String>) {
                 file.name.as_str()
             };
             notes.push(format!(
-                "this document associates a file that is not inside it: {named} \
-                 ({}, §14.13.2) — it is outside this program's reach and nothing of it is shown",
+                "this document belongs together with a file that is not inside it: {named} — \
+                 nothing of that file is shown (ISO 32000-2 §14.13.2: {})",
                 file.relationship.as_str()
             ));
         }
@@ -494,10 +499,10 @@ pub(crate) fn what_a_print_does_not_do(document: &Document) -> Vec<String> {
         ("that profile", "that device's")
     };
     vec![format!(
-        "this document's colours were prepared for {} (§14.11.5's output intent); this program \
-         reads them through {profile} and prints them as it shows them — the output \
-         transformation into {device} colourants, Table 401's from-CIE direction, is not \
-         performed, and this machine's print system manages the colour from there",
+        "this document's colours were prepared for {} (ISO 32000-2 §14.11.5's output intent); \
+         this program reads them through {profile} and prints them as it shows them , and this \
+         machine's print system does the rest (ISO 32000-2 Table 401: the output transformation \
+         into {device} colourants, its from-CIE direction, is not performed)",
         named.join(" and ")
     )]
 }
@@ -546,38 +551,38 @@ fn xfa_form(document: &Document, notes: &mut Vec<String>) {
     let Some(stated) = pdf_model::xfa::stated(document) else {
         return;
     };
-    let declined = "this program does not generate a form's pages from its XFA template, which \
-                    §K.1 permits a processor to choose";
+    let declined = "this program does not build a form's pages itself (ISO 32000-2 §K.1 permits a \
+         processor to choose)";
     notes.push(match (stated.resource, stated.needs_rendering) {
-        (true, false) => "this document carries an XFA form (Annex K); the form shown and filled \
-                          here is its AcroForm, which §K.2 requires to be consistent with the XFA \
-                          resource, and saving it keeps the form's XFA data consistent with what \
-                          was filled, in the form's own data formats, naming any field it \
-                          cannot and any field the form's validations find empty or of the wrong \
-                          type, and submitting it names the same; a value the form's format \
-                          test refuses is said when the form is shown and an entry it refuses \
-                          as it is made, and a submit the form's events state as a PDF, XFDF, \
-                          URL-encoded, XDP or XML body is made at every level, since neither is \
-                          a script — \
-                          what only the XFA resource states beyond that is not carried out, its \
-                          calculations, its validation scripts and the scripts of the events a \
-                          person's actions, the form's opening and closing, a save, a submit, a \
-                          print, a drop-down list's opening and a change of validation state \
-                          raise, in FormCalc and JavaScript, excepted where this reader lets \
-                          scripts run, a save, a print or a list's opening those scripts decline \
-                          going ahead or not at the level set for it, and its other events and a \
-                          submit that asks to be signed or encrypted are not"
+        (true, false) => "this document has a second form inside it, of a kind called XFA, that \
+             few programs know. The form shown and filled here is the ordinary one, and saving \
+             keeps both alike; what only the second one does, its own sums and checks above all, \
+             is not done (ISO 32000-2: this document carries an XFA form (Annex K); the form \
+             shown and filled here is its AcroForm, which §K.2 requires to be consistent with the \
+             XFA resource, and saving it keeps the form's XFA data consistent with what was \
+             filled, in the form's own data formats, naming any field it cannot and any field the \
+             form's validations find empty or of the wrong type, and submitting it names the \
+             same; a value the form's format test refuses is said when the form is shown and an \
+             entry it refuses as it is made, and a submit the form's events state as a PDF, XFDF, \
+             URL-encoded, XDP or XML body is made at every level, since neither is a script — \
+             what only the XFA resource states beyond that is not carried out, its calculations, \
+             its validation scripts and the scripts of the events a person's actions, the form's \
+             opening and closing, a save, a submit, a print, a drop-down list's opening and a \
+             change of validation state raise, in FormCalc and JavaScript, excepted where this \
+             reader lets scripts run, a save, a print or a list's opening those scripts decline \
+             going ahead or not at the level set for it, and its other events and a submit that \
+             asks to be signed or encrypted are not)"
             .to_owned(),
         (true, true) => format!(
-            "this document is an XFA form that asks to be regenerated when it is opened \
-             (Table 29's /NeedsRendering, Annex K); {declined}, so the pages shown are the ones \
-             the file holds for processors that do not regenerate it, which are often only a \
-             notice, and the form filled here is its AcroForm"
+            "this form makes its pages itself, in a way few programs know (XFA); {declined}, so \
+             what is shown is what the file holds for such programs, which is often only a notice \
+             (ISO 32000-2 Table 29's /NeedsRendering, Annex K: the form filled here is its \
+             AcroForm)"
         ),
         (false, _) => format!(
-            "this document asks to be regenerated from an XFA form when it is opened (Table \
-             29's /NeedsRendering) but carries no XFA resource for it (§K.2); {declined}, and \
-             the pages shown are the ones the file holds"
+            "this document says that its pages are to be made by a form, and it holds no such \
+             form; {declined}, and the pages shown are the ones the file holds (ISO 32000-2 Table \
+             29's /NeedsRendering, §K.2's XFA resource)"
         ),
     });
 }
@@ -625,27 +630,25 @@ fn tagged_structure(document: &Document, notes: &mut Vec<String>) {
     let unenclosed = tree.mathml_outside_a_formula(document);
     if unenclosed > 0 {
         notes.push(format!(
-            "this document says it is tagged (§14.8.1), and {unenclosed} of its structure \
-             elements are §14.8.6.3's MathML `math` type with no Formula element above them — \
-             the subclause requires the math type to be used to enclose the formula under the \
-             Formula structure element type, so a reader is told this is mathematics without \
-             being told which formula it is"
+            "{unenclosed} formula(s) in this document are not marked as formulas, so a screen \
+             reader says that this is mathematics and not which formula it is (ISO 32000-2 \
+             §14.8.1, §14.8.6.3: MathML `math` elements with no Formula element above them, which \
+             the subclause requires to enclose them)"
         ));
     }
     for foreign in tree.namespaces_outside_the_standard(document) {
         let which = foreign.name.as_deref().map_or_else(
             || {
-                "a namespace whose dictionary states no name of its own (§14.7.4.2's Table 356 \
-                requires one)"
+                "a namespace that states no name of its own (§14.7.4.2's Table 356 requires one)"
                     .to_owned()
             },
             |name| format!("the namespace {name}"),
         );
         notes.push(format!(
-            "this document says it is tagged (§14.8.1), and {} of its structure elements end in \
-             {which} — §14.8.6.2 requires every one of them to be in a standard structure \
-             namespace, in §14.8.6.3's MathML, or role mapped into one, so this reader cannot \
-             tell what those elements are and reads them by the names the document wrote",
+            "{} part(s) of this document's structure have kinds this program does not know, so a \
+             screen reader is given them by the names the document uses (ISO 32000-2 §14.8.1, \
+             §14.8.6.2: they end in {which}, and every one is required to be in a standard \
+             structure namespace, in MathML, or role mapped into one)",
             foreign.elements
         ));
     }
@@ -695,9 +698,9 @@ pub(crate) fn losses(open: &mut crate::open::Open) -> Vec<String> {
         format!(", among them {:?}", lost.objects)
     };
     notes.push(format!(
-        "{} object(s) this file stores inside an object stream (§7.5.7) could not be read, \
-         because the stream decoded only as far as its damage and the rest of each object is not \
-         in the file{named} — what refers to them draws without them",
+        "{} part(s) of this file could not be read, because the file is damaged there{named} — \
+         what needs them is shown without them (ISO 32000-2 §7.5.7: the object stream decoded \
+         only as far as its damage)",
         lost.count(),
     ));
     notes
@@ -729,7 +732,7 @@ pub(crate) fn repairs(open: &mut crate::open::Open) -> Vec<String> {
     for class in open.document.repair_classes() {
         if open.repairs_said.insert(class.name) {
             notes.push(format!(
-                "this file departs from {} {REPAIRED}: {} ({})",
+                "a part of this file is not written as it should be {REPAIRED} ({}: {}; {})",
                 class.clause, class.read_instead, class.name
             ));
         }
@@ -768,9 +771,10 @@ pub(crate) fn cuts(open: &mut crate::open::Open) -> Vec<String> {
             continue;
         }
         notes.push(format!(
-            "this file was not read whole, because it asks for more than this program's bound of \
-             {} on {}: {} ({})",
-            cut.limit, bound.counts, bound.not_read, bound.name
+            "this file was not read whole, because it asks for more than this program allows one \
+             file, so something may be missing (CLAUDE.md principle 3, {}: the bound of {} on \
+             {}: {})",
+            bound.name, cut.limit, bound.counts, bound.not_read
         ));
     }
     notes
@@ -785,10 +789,9 @@ pub(crate) fn cuts(open: &mut crate::open::Open) -> Vec<String> {
 /// was right.
 fn scan_refused(refused: pdf_syntax::NoRoom) -> String {
     format!(
-        "this file's cross-reference table names an object that is not where it says, and the \
-         scan that would find it needs the whole file in memory — {} bytes, which this process \
-         cannot hold — so the file was read as far as its table was right and what the table \
-         misplaces draws as nothing (§7.5.4, §C.4)",
+        "part of this file is not where the file says, and the file is too large to be looked \
+         through for it — {} bytes — so what stands there is missing from what you see (ISO \
+         32000-2 §7.5.4, §C.4: a scan needs the whole file in memory)",
         refused.length
     )
 }
@@ -861,7 +864,9 @@ pub(crate) fn restricted(
                 ),
                 // Level 3 and an undefined level both permit, so `asserted` never names them
                 // here; saying which one arrived is better than a sentence that claims a rule.
-                other => format!("this document's /DocMDP states {other:?} — {tail}"),
+                other => format!(
+                    "this document's author limited its changes (§12.8.2.2: {other:?}) — {tail}"
+                ),
             },
             // §12.7.5.5's Table 236 `/P`, whose entry opens "[t]he access permissions granted
             // for this document" and says what they reach: "any incremental changes to the
@@ -880,7 +885,10 @@ pub(crate) fn restricted(
                 ),
                 // Level 3 and an undefined level both permit, so `asserted` never names them
                 // here; saying which one arrived is better than a sentence that claims a rule.
-                other => format!("this document's /Lock /P states {other:?} — {tail}"),
+                other => format!(
+                    "a signature in this document limits what may be changed in it \
+                     (ISO 32000-2 §12.7.5.5's /Lock /P states {other:?}) — {tail}"
+                ),
             },
             // §7.6.4.2's Table 22, and §7.6.4.1's sentence about it: "PDF readers shall respect
             // the intent of the document creator by restricting user access to an encrypted PDF
@@ -913,14 +921,14 @@ pub(crate) fn restricted(
             // is the flag a person would expect to be the reason and is not — its own row says it
             // "does not restrict changes to the annotation's contents".
             Restriction::AnnotationLocked => format!(
-                "this annotation is marked LockedContents (§12.5.3's Table 167, bit 10), so its \
-                 contents, a form field's value among them, may not be changed — {tail}"
+                "what this annotation says, or the value of this field, may not be changed \
+                 (§12.5.3's Table 167, bit 10 LockedContents) — {tail}"
             ),
             // Table 167's bit 8: "do not allow the annotation to be deleted or its properties
             // (including position and size) to be modified by the user" (ADR 8125).
             Restriction::AnnotationPropertiesLocked => format!(
-                "this annotation is marked Locked (§12.5.3's Table 167, bit 8), so it may not be \
-                 deleted, moved or resized — {tail}"
+                "this annotation may not be deleted, moved or resized (§12.5.3's Table 167, bit 8 \
+                 Locked) — {tail}"
             ),
             // §12.11.6, and the number is §12.11.3's: "if the penalty value exceeds 100 then the
             // PDF processor should not attempt to display or process the document." The sentence
@@ -928,40 +936,39 @@ pub(crate) fn restricted(
             // what a person is being asked to act on — and it says which requirements it is a
             // total of, which `about`'s lines name one by one.
             Restriction::RequirementsUnmet { penalty } => format!(
-                "this document requires features this program cannot meet, totalling {penalty} \
-                 penalty points over the 100 above which §12.11.3 says a processor should not \
-                 attempt to display or process it — {tail}"
+                "this document asks for more than this program can do, and says it should not be \
+                 shown without it (§12.11.3: {penalty} penalty points, over 100) — {tail}"
             ),
             // Table 286's `/TF`, named by its own value so that a person can see which of the
             // four the author chose (ADR 1961).
             Restriction::MediaTemporaryFile { value } => format!(
-                "this document's media permissions say ({}) for the temporary file a player \
-                 would be handed (ISO 32000-2 Table 286's /TF) — {tail}",
+                "this document does not allow its clip to be written to a file for a player \
+                 (ISO 32000-2 Table 286's /TF: {}) — {tail}",
                 value.as_str()
             ),
             // XFA 3.3 page 402's flag, named as the form's own script so that a person can tell
             // it from every statement the file makes in ISO 32000-2's own terms (ADR 2763).
             Restriction::SaveCancelled => format!(
-                "this document's XFA form has a preSave script that set $event.cancelAction, \
-                 which XFA 3.3 page 402 says causes the save to abort — {tail}"
+                "a script in this form stopped the save (ISO 32000-2 Annex K: XFA 3.3 page 402's \
+                 $event.cancelAction in preSave) — {tail}"
             ),
             // The same flag under `prePrint`, which page 399 has cancel "whatever action fired
             // the event" (ADR 2777).
             Restriction::PrintCancelled => format!(
-                "this document's XFA form has a prePrint script that set $event.cancelAction, \
-                 which XFA 3.3 page 399 says cancels the print — {tail}"
+                "a script in this form stopped the print (ISO 32000-2 Annex K: XFA 3.3 page 399's \
+                 $event.cancelAction in prePrint) — {tail}"
             ),
             // The form's own validations before a print, which page 1340 has an error cancel the
             // print over (ADR 7182).
             Restriction::PrintInvalid => format!(
-                "this document's XFA form asks for its validations before a print, and one fails \
-                 at the level error, which XFA 3.3 page 1340 says cancels the print — {tail}"
+                "this form is checked before a print, and something is not filled in as it asks \
+                 (ISO 32000-2 Annex K: XFA 3.3 page 1340's level error) — {tail}"
             ),
             // The same flag under a drop-down list's `preOpen` (page 392), which declines to show
             // the list the reader asked for (ADR 2791).
             Restriction::OpeningCancelled => format!(
-                "this document's XFA form has a preOpen script that set $event.cancelAction, \
-                 which XFA 3.3 page 399 says cancels the opening of the field's list — {tail}"
+                "a script in this form keeps the field's list closed (ISO 32000-2 Annex K: XFA \
+                 3.3 page 399's $event.cancelAction in preOpen) — {tail}"
             ),
             // §12.2's `/Enforce` over Table 148's one name (ADR 2840).
             Restriction::PrintScalingEnforced => format!(
@@ -996,17 +1003,17 @@ const EARLIER_REVISIONS_NOT_WALKED: &str = "this file is longer, or holds more e
 fn done_to_the_signature(is_rewritten: bool, is_taken_out: bool, notes: &mut Vec<String>) {
     if is_rewritten {
         notes.push(
-            "a later revision rewrote that signature's dictionary: what is said of it here — \
-             its signer, reason, time and transforms — is what the revision it signed states \
-             (§12.8.1), and the later copy is covered by no signature of its own"
+            "a later save wrote that signature's details anew. What is said of it here, its \
+             signer, reason and time, is what stood there when it was signed (ISO 32000-2 \
+             §12.8.1: the later copy is covered by no signature of its own)"
                 .to_owned(),
         );
     }
     if is_taken_out {
         notes.push(
-            "a later revision took that signature out of the document: no field of the form \
-             names it now, and no entry of the permissions dictionary. The revision it signed \
-             is still in this file (§7.5.6), and it is compared with that"
+            "a later save took that signature out of the document. What it signed is still in \
+             this file, and it is compared with that (ISO 32000-2 §7.5.6: no field of the form \
+             names it now, and no entry of the permissions dictionary)"
                 .to_owned(),
         );
     }
@@ -1472,9 +1479,9 @@ fn anchors_note(
     }
     notes.push(format!(
         "the certification authorities this reader will end a path at were supplied by whoever \
-         started it, from {}: {} of {} read as RFC 5280 certificates. Nothing about them was \
-         checked here — an anchor is trusted because of where it came from, which is not this \
-         program's to know",
+         started it, from {}: {} of {} could be read as certificates (RFC 5280). Nothing about \
+         them was checked here — an anchor is trusted because of where it came from, which is not \
+         this program's to know",
         trust.anchors.source(),
         reading.anchors.len(),
         trust.anchors.len(),
@@ -1485,8 +1492,8 @@ fn anchors_note(
     if trust.acceptance == pdf_signature::verdict::Acceptance::UnknownRevocationAccepted {
         notes.push(
             "and this reader was told to accept a signature whose revocation status it could not \
-             determine — §12.8.4's material in the file answers what it answers, and what it does \
-             not answer is being passed over by your instruction rather than by this program"
+             determine — what the file itself holds on it was used, and what that does not answer \
+             is passed over because you said so (ISO 32000-2 §12.8.4)"
                 .to_owned(),
         );
     }
@@ -1524,10 +1531,11 @@ fn security_store(
         return;
     }
     notes.push(format!(
-        "this document carries a §12.8.4 document security store — the material a validator needs \
-         after the signer's certificate has expired: {} certificate(s), {} certificate revocation \
-         list(s) and {} OCSP response(s), with §12.8.4.4 validation information recorded for {} \
-         signature(s). {} of those lists and responses read as RFC 5280 and RFC 6960 structures",
+        "this document carries what is needed to check its signatures later, when the \
+         certificates have expired: {} certificate(s), {} list(s) of withdrawn certificates and \
+         {} answer(s) about single ones, noted for {} signature(s). {} of those lists and answers \
+         could be read (ISO 32000-2 §12.8.4's document security store, §12.8.4.4's validation \
+         information, RFC 5280 and RFC 6960)",
         store.certificates.len(),
         store.revocation_lists.len(),
         store.ocsp_responses.len(),
@@ -1545,7 +1553,7 @@ fn security_store(
     }
     for refusal in &material.refused {
         notes.push(format!(
-            "one of this document's security store entries is not usable: {refusal}"
+            "one of this document's records for checking signatures is not usable: {refusal}"
         ));
     }
     // Table 262's `/TS`: "A stream containing the DER-encoded timestamp (see Internet RFC 3161 as
@@ -1570,8 +1578,10 @@ fn security_store(
             }
             pdf_signature::signature::VriSubject::WrongCase(index) => {
                 notes.push(format!(
-                    "the §12.8.4.4 validation information keyed {} is keyed by the digest of {} \
-                     written with letters in lower case, where Table 261 states the key in upper case",
+                    "a note about one signature's check is filed under a name spelled otherwise \
+                     than it should be, and was used all the same (ISO 32000-2: the §12.8.4.4 \
+                     validation information keyed {} is keyed by the digest of {} written with \
+                     letters in lower case, where Table 261 states the key in upper case)",
                     vri.signature_digest,
                     signature_named(signatures, index)
                 ));
@@ -1579,8 +1589,10 @@ fn security_store(
             }
             pdf_signature::signature::VriSubject::Unmatched => {
                 notes.push(format!(
-                    "the §12.8.4.4 validation information keyed {} is keyed by the digest of no \
-                     signature in this file, so this program cannot say whose validation it records",
+                    "a note about a signature's check belongs to no signature in this file, so \
+                     what it is about is not known (ISO 32000-2: the §12.8.4.4 validation \
+                     information keyed {} is keyed by the digest of no signature in this file, so \
+                     this program cannot say whose validation it records)",
                     vri.signature_digest
                 ));
                 format!("keyed {}", vri.signature_digest)
@@ -1595,18 +1607,20 @@ fn security_store(
             .map(pdf_signature::timestamp::token_of);
         notes.push(match inner {
             Some(Ok(info)) => format!(
-                "the §12.8.4.4 validation information {whose} was recorded at {}, by a timestamp \
-                 token (Table 262's TS). When that was is the token's claim, not this program's \
-                 finding",
+                "the note about the check of {whose} says it was made at {}. That is the word of \
+                 whoever made the note, and was not confirmed here (ISO 32000-2 §12.8.4.4, Table \
+                 262's TS, a timestamp token)",
                 String::from_utf8_lossy(info.gen_time_as_written)
             ),
             Some(Err(refusal)) => format!(
-                "the §12.8.4.4 validation information {whose} carries a Table 262 TS timestamp \
-                 this program will not read: {refusal}"
+                "the time of one signature's check is noted in a way this program will not read \
+                 (ISO 32000-2: the §12.8.4.4 validation information {whose} carries a Table 262 \
+                 TS timestamp this program will not read: {refusal})"
             ),
             None => format!(
-                "the §12.8.4.4 validation information {whose} carries a Table 262 TS entry that \
-                 is not an RFC 5652 SignedData"
+                "the time of one signature's check is noted in a way that cannot be read (ISO \
+                 32000-2: the §12.8.4.4 validation information {whose} carries a Table 262 TS \
+                 entry that is not an RFC 5652 SignedData)"
             ),
         });
     }
@@ -1700,8 +1714,8 @@ fn document_timestamps(chain: &pdf_signature::timestamp::Chain, notes: &mut Vec<
         return;
     }
     notes.push(format!(
-        "this document carries {} §12.8.5 document timestamp(s), which §12.8.5.3 stacks so that \
-         each protects the structure the one before it left",
+        "this document carries {} time stamp(s) from an authority, each made over the one before \
+         it (ISO 32000-2 §12.8.5, §12.8.5.3)",
         chain.links.len()
     ));
     for (index, link) in chain.links.iter().enumerate() {
@@ -1721,9 +1735,10 @@ fn document_timestamps(chain: &pdf_signature::timestamp::Chain, notes: &mut Vec<
             .len()
             .saturating_add(link.material_uncovered.len());
         notes.push(format!(
-            "document timestamp {} of {} {claim}; its byte range runs to byte {} of this file, \
-             covers {} of the document's earlier signature dictionaries and {} of the \
-             {material_total} piece(s) of §12.8.4 validation material, and the bytes it names {}",
+            "a time stamp in this document, and what it covers (ISO 32000-2: document timestamp \
+             {} of {} {claim}; its byte range runs to byte {} of this file, covers {} of the \
+             document's earlier signature dictionaries and {} of the {material_total} piece(s) of \
+             §12.8.4 validation material, and the bytes it names {})",
             index.saturating_add(1),
             chain.links.len(),
             link.covers_to,
@@ -1771,11 +1786,10 @@ fn document_timestamps(chain: &pdf_signature::timestamp::Chain, notes: &mut Vec<
                 "none of those timestamps tells"
             };
             format!(
-                "{which} this program *when* the document was in that state. A token's genTime is \
-                 a statement by a timestamp authority, and believing it means establishing that \
-                 the authority is one to believe — §12.8.5.2's \"trusted timestamp authority\", \
-                 which is §12.8.1's third question. {}. So the time it states is a claim the file \
-                 makes, and nothing here says otherwise",
+                "{which} this program *when* the document was in that state. The time is the word \
+                 of an authority, and whether that authority is to be believed was asked: {}. So \
+                 the time is a claim of the file, and nothing here says otherwise (ISO 32000-2 \
+                 §12.8.5.2's trusted timestamp authority, §12.8.1's third question)",
                 not_established(outermost)
             )
         }
@@ -1953,29 +1967,31 @@ fn range_notes(
         // file did rather than warning about it.
         pdf_signature::signature::Excluded::TheDigitsOfTheSignatureValue => {
             notes.push(
-                "that signature's /ByteRange leaves out the digits of its signature value \
-                     without the angle brackets around them, which §12.8.3.3.1 asks to fit \
-                     precisely in that space — nothing of this file is left unsigned by it"
+                "that signature leaves two brackets around its own value out of what it covers, \
+                 which changes nothing: no part of this file is left unsigned by it (ISO 32000-2 \
+                 §12.8.3.3.1: its /ByteRange leaves out the digits without the angle brackets \
+                 around them)"
                     .to_owned(),
             );
         }
         pdf_signature::signature::Excluded::NotTheSignatureValue { at, length } => {
             notes.push(format!(
-                "that signature's /ByteRange leaves out {length} bytes at offset {at} that are \
-                     not its own signature value — §12.8.1 excludes the /Contents entry and \
-                     nothing else, so those bytes are in this file and under no digest"
+                "that signature leaves {length} bytes of this file out that are not its own, so \
+                 somebody could change them without the signature noticing (ISO 32000-2 §12.8.1: \
+                 at offset {at}; only the /Contents entry is excluded)"
             ));
         }
         pdf_signature::signature::Excluded::MoreThanOneRegion { regions } => {
             notes.push(format!(
-                "that signature's /ByteRange leaves out {regions} separate regions of this \
-                     file — §12.8.1 excludes the /Contents entry and nothing else"
+                "that signature leaves {regions} separate parts of this file out, so somebody \
+                 could change them without the signature noticing (ISO 32000-2 §12.8.1 excludes \
+                 the /Contents entry and nothing else)"
             ));
         }
         pdf_signature::signature::Excluded::Nothing => {
             notes.push(
-                "that signature's /ByteRange leaves nothing out, so it claims to cover the \
-                     signature value it records (§12.8.1 excludes the /Contents entry)"
+                "that signature says it covers its own value, which cannot be (ISO 32000-2 \
+                 §12.8.1 excludes the /Contents entry: its /ByteRange leaves nothing out)"
                     .to_owned(),
             );
         }
@@ -1990,8 +2006,9 @@ fn range_notes(
     // signed a prefix of a revision rather than a revision.
     if signature.signed_end(document.bytes()) == pdf_signature::signature::SignedEnd::Elsewhere {
         notes.push(
-            "that signature's signed bytes do not stop at an %%EOF marker, so what it signed \
-                 is part of a revision rather than a whole one (§12.8.1)"
+            "that signature stops in the middle of a saved version of the file, so it speaks for a \
+             part of that version and not for all of it (ISO 32000-2 §12.8.1: the signed bytes do \
+             not stop at an %%EOF marker)"
                 .to_owned(),
         );
     }
@@ -2050,9 +2067,7 @@ fn signer_note(signature: &pdf_signature::signature::Signature, notes: &mut Vec<
             format!("{name} (the name in the signer's certificate, which the file carries)")
         }
         Some(SignerName::Dictionary(name)) => {
-            format!(
-                "{name} (the name the file states in /Name, which no certificate here bears out)"
-            )
+            format!("{name} (the name typed into the file, which no certificate here bears out)")
         }
         None => "an unnamed signer".to_owned(),
     };
@@ -2069,8 +2084,8 @@ fn signer_note(signature: &pdf_signature::signature::Signature, notes: &mut Vec<
             pdf_signature::policy_rules::duration::utc(at)
         ),
         (None, Some(stated)) => match signature.signed_at_date() {
-            Some(date) => format!(", at {date} as the file states it in /M"),
-            None => format!(", at {stated} (not a §7.9.4 date) as the file states it in /M"),
+            Some(date) => format!(", at {date} as the file states it"),
+            None => format!(", at {stated} as the file states it (ISO 32000-2 §7.9.4: not a date)"),
         },
         (None, None) => String::new(),
     };
@@ -2087,9 +2102,9 @@ fn signer_note(signature: &pdf_signature::signature::Signature, notes: &mut Vec<
         && stated.trim() != certified.trim()
     {
         notes.push(format!(
-            "the file calls that signer \"{stated}\" in /Name, and the certificate says \
-             \"{certified}\": /Name is whatever was typed there, and Table 255 has it used only \
-             where the signature yields no name"
+            "the file calls that signer \"{stated}\", and the certificate says \"{certified}\": \
+             the first is whatever was typed there, and the certificate's is the one to go by \
+             (ISO 32000-2 Table 255's /Name)"
         ));
     }
 }
@@ -2116,6 +2131,7 @@ fn coverage_note(
         pdf_signature::signature::Coverage::Unsigned { tail } => {
             if signature.must_cover_whole_file() && !signature.covers_its_revision(document.bytes())
             {
+                // exact words: said only inside the brackets that state a source.
                 let held_by = if signature.timestamp {
                     "a document timestamp's".to_owned()
                 } else {
@@ -2125,11 +2141,11 @@ fn coverage_note(
                     )
                 };
                 notes.push(format!(
-                    "{tail} bytes at the end of this file are not covered by that signature, \
-                     and its signed range does not stop at the %%EOF of a revision — Table \
-                     255 requires {held_by} signed range to cover the entire file, which \
-                     §12.8.1 reads as up to the %%EOF ending the update that added it, so \
-                     this file breaks that requirement"
+                    "{tail} bytes at the end of this file are not covered by that signature, and \
+                     it should cover the file to its end (ISO 32000-2 Table 255 requires \
+                     {held_by} signed range to cover the entire file, which §12.8.1 reads as up \
+                     to the %%EOF ending the update that added it; this one breaks that \
+                     requirement)"
                 ));
             } else {
                 notes.push(format!(
@@ -2138,7 +2154,11 @@ fn coverage_note(
             }
         }
         pdf_signature::signature::Coverage::Malformed => {
-            notes.push("that signature's /ByteRange does not describe this file".to_owned());
+            notes.push(
+                "what that signature says it covers does not fit this file (ISO 32000-2 \
+                 §12.8.1's /ByteRange)"
+                    .to_owned(),
+            );
         }
     }
 }
@@ -2152,10 +2172,11 @@ fn indirect_values_note(signature: &pdf_signature::signature::Signature, notes: 
     // counted, because which one was written indirectly is what decides whether it matters.
     if !signature.byte_range.is_empty() && !signature.indirect_values.is_empty() {
         notes.push(format!(
-            "that signature writes {} as indirect references, and §12.8.1 requires every \
-             value in a signature dictionary carrying a byte range digest to be a direct \
-             object — an indirect one can be redefined by a later update without moving a \
-             signed byte",
+            "that signature keeps some of its own details where a later save can change them \
+             without the signature noticing (ISO 32000-2: that signature writes {} as indirect \
+             references, and §12.8.1 requires every value in a signature dictionary carrying a \
+             byte range digest to be a direct object — an indirect one can be redefined by a \
+             later update without moving a signed byte)",
             signature.indirect_values.join(", ")
         ));
     }
@@ -2177,9 +2198,11 @@ fn reference_dictionary_notes(
     // (trap 11); `/V` absent is the table's default 0.
     if signature.reference_is_critical() {
         notes.push(
-            "that signature states /V 1, so this file requires its signature reference \
-             dictionary to be considered critical to validating it (Table 255) — what the \
-             transform method's own second step came to is said separately below"
+            "that signature asks that its rules about later changes are taken seriously; what \
+             came of them is said below (ISO 32000-2: that signature states /V 1, so this file \
+             requires its signature reference dictionary to be considered critical to validating \
+             it (Table 255) — what the transform method's own second step came to is said \
+             separately below)"
                 .to_owned(),
         );
     }
@@ -2206,10 +2229,11 @@ fn reference_dictionary_notes(
         .collect();
     if !outside.is_empty() {
         notes.push(format!(
-            "that signature's reference dictionary names {} as its /DigestMethod, which is \
-             not among the six Table 256 admits — MD5, SHA1, SHA256, SHA384, SHA512 and \
-             RIPEMD160 — so the file has not said which function its modification analysis \
-             is computed under",
+            "that signature names a method of checking that is not one of those allowed (ISO \
+             32000-2: that signature's reference dictionary names {} as its /DigestMethod, which \
+             is not among the six Table 256 admits — MD5, SHA1, SHA256, SHA384, SHA512 and \
+             RIPEMD160 — so the file has not said which function its modification analysis is \
+             computed under)",
             outside.join(", ")
         ));
     }
@@ -2224,10 +2248,12 @@ fn reference_dictionary_notes(
     stated.dedup();
     if !stated.is_empty() {
         notes.push(format!(
-            "that signature's reference dictionary states /DigestMethod {}, which Table 256 \
-             makes the algorithm for computing the digest of its transform method's \
-             modification analysis — and this program's comparison places objects rather than \
-             digesting them, so the name is read and said rather than acted on",
+            "that signature names how changes are to be compared, and this program compares them \
+             in its own way (ISO 32000-2: that signature's reference dictionary states \
+             /DigestMethod {}, which Table 256 makes the algorithm for computing the digest of \
+             its transform method's modification analysis — and this program's comparison places \
+             objects rather than digesting them, so the name is read and said rather than acted \
+             on)",
             stated.join(", ")
         ));
     }
@@ -2277,12 +2303,17 @@ fn carried_attribute_notes(cms: &pdf_signature::cms::SignedData<'_>, notes: &mut
     if let Some(stamped) = pdf_signature::timestamp::signature_timestamp(cms) {
         notes.push(match stamped {
             Ok(stamp) => format!(
-                "that signature carries a timestamp of its own (§12.8.3.3.1's unsigned \
-                 signature timestamp attribute, RFC 3161 Appendix A), stating genTime \
-                 {}. The imprint inside it {} the digest of this signature's own bytes. \
-                 Whether the authority that issued it is one to believe is the same \
+                "that signature carries a timestamp of its own, of {}, made {} (ISO 32000-2 \
+                 §12.8.3.3.1's unsigned signature timestamp attribute, RFC 3161 Appendix A: the \
+                 genTime it states, and the imprint inside it {} the digest of this signature's \
+                 own bytes). Whether the authority that issued it is one to believe is the same \
                  unanswered question as above",
                 stamp.claim.stated,
+                if stamp.covers_the_signature {
+                    "for this signature"
+                } else {
+                    "for something other than this signature"
+                },
                 if stamp.covers_the_signature {
                     "is"
                 } else {
@@ -2290,8 +2321,9 @@ fn carried_attribute_notes(cms: &pdf_signature::cms::SignedData<'_>, notes: &mut
                 }
             ),
             Err(refusal) => format!(
-                "that signature states §12.8.3.3.1's signature timestamp attribute and \
-                 this program will not read what is in it: {refusal}"
+                "that signature carries a time stamp this program could not read (ISO 32000-2: \
+                 that signature states §12.8.3.3.1's signature timestamp attribute and this \
+                 program will not read what is in it: {refusal})"
             ),
         });
     }
@@ -2308,6 +2340,7 @@ fn carried_attribute_notes(cms: &pdf_signature::cms::SignedData<'_>, notes: &mut
 fn pades_departure_note(departure: PadesDeparture) -> String {
     // The one departure that names an attribute rather than a rule, worded before the
     // match so that every arm of it can be a sentence rather than a `Cow`.
+    // exact words: said only inside the brackets that state a source.
     let repeated = match departure {
         PadesDeparture::AttributeStatedMoreThanOnce(attribute) => format!(
             "ETSI EN 319 122-2 Table 1, which §12.8.3.4.4's two profiles are defined \
@@ -2324,7 +2357,9 @@ fn pades_departure_note(departure: PadesDeparture) -> String {
         _ => String::new(),
     };
     format!(
-        "that signature states /SubFilter /ETSI.CAdES.detached, and {}",
+        "that signature breaks a rule of the form it claims to have, so another program may \
+         refuse it (ISO 32000-2: that signature states /SubFilter /ETSI.CAdES.detached, and {})",
+        // exact words: said only inside the brackets that state a source.
         match departure {
             PadesDeparture::RangeDoesNotCoverTheFile =>
                 "§12.8.3.4.2 requires its /ByteRange to cover the entire file",
@@ -2450,8 +2485,9 @@ fn pades_profile_note(
     // which column that was.
     if let Some(profile) = signature.pades_profile(cms) {
         notes.push(format!(
-            "that signature presents itself as §12.8.3.4.4's {}, because it states {} \
-             signature-policy-identifier among its signed attributes",
+            "that signature is made by the European rules for signatures in PDF files (ISO \
+             32000-2: that signature presents itself as §12.8.3.4.4's {}, because it states {} \
+             signature-policy-identifier among its signed attributes)",
             match profile {
                 PadesProfile::BasicElectronicSignature => "PAdES-E-BES profile",
                 PadesProfile::ExplicitPolicyElectronicSignature => "PAdES-E-EPES profile",
@@ -2483,20 +2519,25 @@ fn signing_certificate_notes(cms: &pdf_signature::cms::SignedData<'_>, notes: &m
                  answer"
             ),
             SigningCertificateBinding::Differs { .. } => format!(
-                "that signature's {attribute} attribute names a different certificate \
-                 from the one it carries, which §12.8.3.4.5 (a) says makes it invalid"
+                "that signature is not valid: it names another certificate than the one it \
+                 carries (ISO 32000-2: that signature's {attribute} attribute names a different \
+                 certificate from the one it carries, which §12.8.3.4.5 (a) says makes it invalid)"
             ),
             SigningCertificateBinding::Unreadable { ref error, .. } => format!(
-                "that signature states a {attribute} attribute this program could not \
-                 read ({error}), so §12.8.3.4.5 (a)'s comparison was not made"
+                "whether that signature carries the certificate it names could not be checked \
+                 (ISO 32000-2: that signature states a {attribute} attribute this program could \
+                 not read ({error}), so §12.8.3.4.5 (a)'s comparison was not made)"
             ),
             SigningCertificateBinding::CertificateNotDer { .. } => format!(
-                "that signature states a {attribute} attribute and its certificate is not \
-                 written in DER, so §12.8.3.4.5 (a)'s comparison was not made"
+                "whether that signature carries the certificate it names could not be checked \
+                 (ISO 32000-2: that signature states a {attribute} attribute and its certificate \
+                 is not written in DER, so §12.8.3.4.5 (a)'s comparison was not made)"
             ),
             SigningCertificateBinding::NoSignerCertificate { .. } => format!(
-                "that signature states a {attribute} attribute and carries no certificate \
-                 answering to its signer, so §12.8.3.4.5 (a)'s comparison was not made"
+                "whether that signature carries the certificate it names could not be checked \
+                 (ISO 32000-2: that signature states a {attribute} attribute and carries no \
+                 certificate answering to its signer, so §12.8.3.4.5 (a)'s comparison was not \
+                 made)"
             ),
         });
     }
@@ -2535,8 +2576,10 @@ fn signature_policy(
         Ok(None) => return,
         Err(refusal) => {
             notes.push(format!(
-                "that signature states §12.8.3.4.4's signature-policy-identifier and this program \
-                 will not read what is in it: {refusal}"
+                "the rules that signature was made under are named in a way this program could \
+                 not read (ISO 32000-2: that signature states §12.8.3.4.4's \
+                 signature-policy-identifier and this program will not read what is in it: \
+                 {refusal})"
             ));
             return;
         }
@@ -2720,8 +2763,9 @@ fn policy_constraints(
                 fetched_enforced = true;
             }
             Some(Enforcement::NotEnforced(why)) => notes.push(format!(
-                "§12.8.3.4.4 also requires a signature handler to enforce that policy's \
-                 constraints, and this program did not enforce {source}: {}",
+                "the rules that signature was made under were not applied (ISO 32000-2: \
+                 §12.8.3.4.4 also requires a signature handler to enforce that policy's \
+                 constraints, and this program did not enforce {source}: {})",
                 not_enforced(&why, &source)
             )),
             None => notes.push(format!(
@@ -2749,9 +2793,9 @@ fn policy_constraints(
         why => not_enforced(&why, "the copy this file carries"),
     };
     notes.push(format!(
-        "§12.8.3.4.4 also requires a signature handler to enforce that policy's constraints, and \
-         this program did not: {why}. Everything the signature itself states about the policy is \
-         above"
+        "the rules that signature was made under were not applied (ISO 32000-2: §12.8.3.4.4 also \
+         requires a signature handler to enforce that policy's constraints, and this program did \
+         not: {why}. Everything the signature itself states about the policy is above)"
     ));
 }
 
@@ -2811,8 +2855,9 @@ fn enforced(
         .filter(|finding| finding.verdict == pdf_signature::policy_rules::Verdict::Broken)
         .count();
     notes.push(format!(
-        "§12.8.3.4.4 requires a signature handler to enforce that policy's constraints, and \
-         {source} states them in {syntax}: {} constraint(s), {broken} of them broken",
+        "the rules that signature was made under were applied to it (ISO 32000-2: §12.8.3.4.4 \
+         requires a signature handler to enforce that policy's constraints, and {source} states \
+         them in {syntax}: {} constraint(s), {broken} of them broken)",
         findings.len()
     ));
     notes.extend(findings.iter().map(ToString::to_string));
@@ -2850,7 +2895,7 @@ fn not_enforced(why: &pdf_signature::policy_rules::NotEnforced, copy: &str) -> S
             )
         }
         NotEnforced::FetchedCopyNotBound(Published::Matches { .. }) => {
-            format!("{copy} is bound to the signature by its octets")
+            format!("{copy} is the one the signature names")
         }
         NotEnforced::Unreadable(refusal) => refusal.to_string(),
         NotEnforced::CanonicalDigestNotComputed { canonicalization } => format!(
@@ -2953,8 +2998,9 @@ fn permissions_stated(
                 .to_owned(),
         ),
         Some(pdf_signature::signature::Modification::Unknown(level)) => notes.push(format!(
-            "this document's /DocMDP states /P {level}, which Table 257 does not define; it is \
-             read as permitting rather than as forbidding"
+            "this document's author limited what may be changed in it in a way nobody defined, so \
+             nothing is forbidden for it (ISO 32000-2 Table 257 does not define /DocMDP's /P \
+             {level})"
         )),
         None => {}
     }
@@ -3021,17 +3067,17 @@ fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut 
         {
             notes.push(format!(
                 "nothing was appended to this document after that signature: its signed range \
-                 covers the whole file (§12.8.1), so there is no later change for the second of \
-                 the two steps {clause} states to rank. The revision it signed was not compared \
-                 object by object, because {refusal}"
+                 covers the whole file (§12.8.1), so there is no later change for anything to \
+                 judge. What it signed was not compared with what is there now, because {refusal} \
+                 (ISO 32000-2 {clause}'s second step)"
             ));
             return;
         }
         Err(refusal) => {
             notes.push(format!(
-                "what happened to this document after that signature was not compared with the \
-                 revision it signed: {refusal}. So the second of the two steps {clause} states was \
-                 not taken, and nothing below is a statement about it"
+                "what happened to this document after that signature is not known to this \
+                 program: it could not compare the file with what was signed (ISO 32000-2 \
+                 {clause}'s second step was not taken: {refusal})"
             ));
             return;
         }
@@ -3050,9 +3096,9 @@ fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut 
             "no object of this document"
         };
         notes.push(format!(
-            "{what} changed after that signature: the current file states the \
-             same objects in the same places, under the same catalog, as the revision it signed \
-             ({clause}'s comparison, object by object)"
+            "{what} changed after that signature (ISO 32000-2 {clause}'s comparison, object by \
+             object: the current file states the same objects in the same places, under the same \
+             catalog, as the revision it signed)"
         ));
     } else {
         let said: Vec<String> = counted
@@ -3060,8 +3106,7 @@ fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut 
             .map(|(kind, objects)| format!("{} {}", objects.count(), what_changed(*kind)))
             .collect();
         notes.push(format!(
-            "{changed} object(s) changed after that signature, in {} incremental update(s) \
-             appended after the bytes it signed: {}",
+            "{changed} part(s) of the file changed after that signature, in {} later save(s): {}",
             comparison.updates_after(),
             said.join("; ")
         ));
@@ -3120,10 +3165,10 @@ fn left_out_sentence(entry: &str) -> String {
         ),
     };
     format!(
-        "a later save left out the entry that {says} (/{entry} in the file trailer, which §7.5.6 has \
-         every save state again). This program takes it from the save before, so nothing it shows is \
-         different; another program may {elsewhere}. This is said and not judged: no verdict on that \
-         signature rests on it"
+        "a later save left out the entry that {says} (ISO 32000-2 §7.5.6 has every save state \
+         /{entry} in the file trailer again). This program takes it from the save before, so \
+         nothing it shows is different; another program may {elsewhere}. This is said and not \
+         judged: no verdict on that signature rests on it"
     )
 }
 
@@ -3139,8 +3184,9 @@ fn ranked_by_field_lock(
     let ranking = comparison.rank(level);
     notes.push(match ranking.judgement() {
         Judgement::NoChangeToRank => format!(
-            "that signature's field locks the document at §12.7.5.5's Table 236 {}, and there \
-             is no modification to rank against it",
+            "that signature locks the document against changes, and nothing was changed (ISO \
+             32000-2: that signature's field locks the document at §12.7.5.5's Table 236 {}, and \
+             there is no modification to rank against it)",
             stated_level(level)
         ),
         Judgement::WithinWhatIsPermitted {
@@ -3148,14 +3194,16 @@ fn ranked_by_field_lock(
             disregarded,
             ..
         } => format!(
-            "every one of those changes is one the {} its field's /Lock states permits: \
-             {objects} object(s) ranked against §12.7.5.5's Table 236{}{}. That is a statement \
-             about objects and not a verdict on the signature",
+            "every one of those changes is one that signature allows (ISO 32000-2: every one of \
+             those changes is one the {} its field's /Lock states permits: {objects} object(s) \
+             ranked against §12.7.5.5's Table 236{}{}. That is a statement about objects and not \
+             a verdict on the signature)",
             stated_level(level),
             if disregarded == 0 {
                 String::new()
             } else {
                 format!(
+                    // exact words: said only inside the brackets that state a source.
                     ", and {disregarded} more in update(s) that erratum #131 has Table 236 not \
                      count as changes to the document"
                 )
@@ -3163,16 +3211,15 @@ fn ranked_by_field_lock(
             admitted_besides(comparison)
         ),
         Judgement::NotPermitted { objects, .. } => format!(
-            "{objects} of those changes are ones the {} that signature's field /Lock states does \
-             not permit, and §12.7.5.5's Table 236 says they shall invalidate the signature — \
-             {}",
+            "{objects} of those changes are not allowed by that signature, so it no longer holds \
+             — {1} (ISO 32000-2 §12.7.5.5's Table 236: the {0} its field's /Lock states)",
             stated_level(level),
             which(&ranking.not_permitted)
         ),
         Judgement::NotClassified { objects, .. } => format!(
-            "the {} that signature's field /Lock states forbids none of those changes and this \
-             program will not say they are permitted either: {objects} of them are none of the \
-             operations §12.7.5.5's Table 236 names — {}",
+            "of {objects} of those changes this program cannot say whether that signature allows \
+             them — {1} (ISO 32000-2 §12.7.5.5's Table 236 names none of these operations, and \
+             the {0} its field's /Lock states forbids none)",
             stated_level(level),
             which(&ranking.unrankable)
         ),
@@ -3192,8 +3239,8 @@ fn ranked_by_field_mdp(
         Ok(ranking) => ranking,
         Err(refusal) => {
             notes.push(format!(
-                "that signature locks form fields with a FieldMDP transform, and the changes after \
-                 it were not ranked against it: {refusal} (§12.8.2.4)"
+                "that signature locks fields of the form, and whether one was changed after it \
+                 could not be found out: {refusal} (ISO 32000-2 §12.8.2.4's FieldMDP)"
             ));
             return;
         }
@@ -3209,19 +3256,17 @@ fn ranked_by_field_mdp(
     match ranking.judgement() {
         FieldJudgement::NoChangeToRank => {}
         FieldJudgement::CoveredFieldChanged { objects } => notes.push(format!(
-            "{objects} of those changes are to form fields that signature's FieldMDP transform \
-             locks ({}), and §12.8.2.4 says any modification to those fields shall invalidate \
-             that recipient's signature",
+            "{objects} of those changes are to fields that signature locks ({}), so it no longer \
+             holds (ISO 32000-2 §12.8.2.4's FieldMDP)",
             locked.join(", ")
         )),
         FieldJudgement::NoCoveredFieldChanged { outside, .. } => notes.push(format!(
-            "none of those changes is to a form field that signature's FieldMDP transform locks: \
-             {outside} object(s) belong to fields outside it, which §12.8.2.4 leaves free to change"
+            "none of those changes is to a field that signature locks: {outside} of them are to \
+             other fields, which may be changed (ISO 32000-2 §12.8.2.4's FieldMDP)"
         )),
         FieldJudgement::NotClassified { objects } => notes.push(format!(
-            "that signature's FieldMDP transform locks form fields, and {objects} of the changes \
-             after it could not be attributed to a field, so this program cannot say none of them \
-             touched a locked one (§12.8.2.4)"
+            "that signature locks fields of the form, and {objects} of the changes after it may \
+             be to one of them: this program cannot say (ISO 32000-2 §12.8.2.4's FieldMDP)"
         )),
     }
 }
@@ -3372,6 +3417,7 @@ impl Compared {
     /// signature and §12.8.2.2.2 for every other, and citing the wrong one would point a reader at
     /// a table saying nothing about what they are holding.
     const fn clause(&self) -> &'static str {
+        // exact words: said only inside the brackets that state a source.
         if self.rights.is_some() {
             "§12.8.2.3"
         } else {
@@ -3544,7 +3590,8 @@ impl Since {
             }
             Self::NothingThatCounts => {
                 "the bytes it signed have not changed, and what was appended after them holds \
-                 nothing that §12.8.2.2's Table 257 counts as a change to the document"
+                 nothing that counts as a change to the document (ISO 32000-2 §12.8.2.2's Table \
+                 257)"
                     .to_owned()
             }
             Self::Changed { objects: 0 } => {
@@ -3584,27 +3631,33 @@ enum Restated {
 fn restated_sentence(restated: Restated, level: pdf_signature::signature::Modification) -> String {
     match restated {
         Restated::NoLongerNamed => format!(
-            "the revision that signature signed names it in its permissions dictionary's DocMDP \
-             entry at §12.8.2.2's {}, and a later revision no longer names it in the permissions \
-             dictionary; the changes are ranked against what the signed revision states",
+            "a later save took out the note that says what that signature allows; the note the \
+             signer made is the one used (ISO 32000-2: the revision that signature signed names \
+             it in its permissions dictionary's DocMDP entry at §12.8.2.2's {}, and a later \
+             revision no longer names it in the permissions dictionary; the changes are ranked \
+             against what the signed revision states)",
             stated_level(level)
         ),
         Restated::Level(Some(now)) => format!(
-            "the revision that signature signed states §12.8.2.2's {}, and a later revision \
-             restates it at {}; the changes are ranked against what the signed revision states",
+            "a later save changed what that signature is said to allow; what the signer allowed \
+             is used (ISO 32000-2: the revision that signature signed states §12.8.2.2's {}, and \
+             a later revision restates it at {}; the changes are ranked against what the signed \
+             revision states)",
             stated_level(level),
             stated_level(now)
         ),
         Restated::Level(None) => format!(
-            "the revision that signature signed states §12.8.2.2's {}, and a later revision no \
-             longer states a DocMDP transform for it; the changes are ranked against what the \
-             signed revision states",
+            "a later save took out what that signature allows; what the signer allowed is used \
+             (ISO 32000-2: the revision that signature signed states §12.8.2.2's {}, and a later \
+             revision no longer states a DocMDP transform for it; the changes are ranked against \
+             what the signed revision states)",
             stated_level(level)
         ),
         Restated::StatedOnlyLater => format!(
-            "the revision that signature signed states no DocMDP transform for it, and a later \
-             revision states §12.8.2.2's {}; that restriction is not the signer's, and the \
-             changes are ranked against it all the same",
+            "a later save added a limit to that signature that is not the signer's; it is used \
+             all the same (ISO 32000-2: the revision that signature signed states no DocMDP \
+             transform for it, and a later revision states §12.8.2.2's {}; that restriction is \
+             not the signer's, and the changes are ranked against it all the same)",
             stated_level(level)
         ),
     }
@@ -3632,20 +3685,27 @@ fn rights_restated_sentence(restated: RightsRestated) -> String {
         "the changes are ranked against the rights the signed revision states (§12.8.2.3)";
     match restated {
         RightsRestated::NoLongerNamed => format!(
-            "the revision that signature signed names it in its permissions dictionary's UR3 \
-             entry, and a later revision no longer names it there; {RANKED}"
+            "a later save took out the note that says what rights that signature gives; the note \
+             the signer made is the one used (ISO 32000-2: the revision that signature signed \
+             names it in its permissions dictionary's UR3 entry, and a later revision no longer \
+             names it there; {RANKED})"
         ),
         RightsRestated::Restated => format!(
-            "the revision that signature signed grants Table 258's rights in its /UR3, and a later \
-             revision restates them; {RANKED}"
+            "a later save changed the rights that signature gives; the changes were judged by \
+             those the signer gave (ISO 32000-2: the revision that signature signed grants Table \
+             258's rights in its /UR3, and a later revision restates them; {RANKED})"
         ),
         RightsRestated::NoTransform => format!(
-            "the revision that signature signed grants Table 258's rights in its /UR3, and a later \
-             revision no longer states a UR transform for it; {RANKED}"
+            "a later save took out the rights that signature gives; the changes were judged by \
+             those the signer gave (ISO 32000-2: the revision that signature signed grants Table \
+             258's rights in its /UR3, and a later revision no longer states a UR transform for \
+             it; {RANKED})"
         ),
-        RightsRestated::StatedOnlyLater => "the revision that signature signed grants no Table \
-             258 rights through it, and a later revision does; those rights are not the signer's, \
-             and the changes are ranked against them all the same (§12.8.2.3)"
+        RightsRestated::StatedOnlyLater => "a later save added rights to that signature that are \
+             not the signer's; the changes were judged by them all the same (ISO 32000-2: the \
+             revision that signature signed grants no Table 258 rights through it, and a later \
+             revision does; those rights are not the signer's, and the changes are ranked against \
+             them all the same (§12.8.2.3))"
             .to_owned(),
     }
 }
@@ -3664,8 +3724,10 @@ fn ranked_by_level(
         // Table 257 ranks changes and there are none, which is a different sentence from
         // "every change is permitted" and is said as one.
         Judgement::NoChangeToRank => format!(
-            "that signature is this document's certification signature and it states \
-             §12.8.2.2's {}, and there is no modification for Table 257 to rank",
+            "that signature is its author's word that the document is final or may be changed \
+             only so far, and nothing was changed (ISO 32000-2: that signature is this document's \
+             certification signature and it states §12.8.2.2's {}, and there is no modification \
+             for Table 257 to rank)",
             stated_level(level)
         ),
         Judgement::WithinWhatIsPermitted {
@@ -3673,14 +3735,16 @@ fn ranked_by_level(
             disregarded,
             ..
         } => format!(
-            "every one of those changes is one §12.8.2.2's {} permits: {objects} object(s) \
-             ranked against Table 257's own operations{}{}. That is a statement about objects \
-             and not a verdict on the signature",
+            "every one of those changes is one the document's author allowed (ISO 32000-2: every \
+             one of those changes is one §12.8.2.2's {} permits: {objects} object(s) ranked \
+             against Table 257's own operations{}{}. That is a statement about objects and not a \
+             verdict on the signature)",
             stated_level(level),
             if disregarded == 0 {
                 String::new()
             } else {
                 format!(
+                    // exact words: said only inside the brackets that state a source.
                     ", and {disregarded} more in update(s) Table 257 does not count as \
                      changes to the document at all"
                 )
@@ -3688,15 +3752,15 @@ fn ranked_by_level(
             admitted_besides(comparison)
         ),
         Judgement::NotPermitted { objects, .. } => format!(
-            "{objects} of those changes are ones §12.8.2.2's {} does not permit, and Table \
-             257 says other changes shall invalidate the signature — {}",
+            "{objects} of those changes are not allowed by the document's author, so the \
+             signature no longer holds — {1} (ISO 32000-2 §12.8.2.2's {0}, Table 257)",
             stated_level(level),
             which(&ranking.not_permitted)
         ),
         Judgement::NotClassified { objects, .. } => format!(
-            "Table 257's {} forbids none of those changes and this program will not say they \
-             are permitted either: {objects} of them are none of the operations the table \
-             names, so they are refused rather than ranked — {}",
+            "of {objects} of those changes this program cannot say whether the document's author \
+             allowed them, so they are not taken as allowed — {1} (ISO 32000-2 Table 257's {0} \
+             names none of these operations)",
             stated_level(level),
             which(&ranking.unrankable)
         ),
@@ -3847,14 +3911,16 @@ fn ranked_by_rights(
     let ranking = comparison.against_usage_rights(rights);
     notes.push(match ranking.judgement() {
         RightsJudgement::NoChangeToRank => {
-            "that signature is this document's usage rights signature and there is no \
-             modification for Table 258's rights to rank (§12.8.2.3)"
+            "that signature gives readers rights, and nothing was changed (ISO 32000-2: that \
+             signature is this document's usage rights signature and there is no modification for \
+             Table 258's rights to rank (§12.8.2.3))"
                 .to_owned()
         }
         RightsJudgement::WithinTheRightsGranted { objects } => format!(
-            "every one of those changes is an operation this document's /UR3 grants: \
-             {objects} object(s) ranked against Table 258's own rights (§12.8.2.3){}. That is \
-             a statement about objects and not a verdict on the signature",
+            "every one of those changes is one that signature gives readers the right to make \
+             (ISO 32000-2: every one of those changes is an operation this document's /UR3 \
+             grants: {objects} object(s) ranked against Table 258's own rights (§12.8.2.3){}. \
+             That is a statement about objects and not a verdict on the signature)",
             match ranking.not_a_modification.count() {
                 0 => String::new(),
                 counted => format!(
@@ -3864,14 +3930,14 @@ fn ranked_by_rights(
             }
         ),
         RightsJudgement::OutsideTheRightsGranted { objects } => format!(
-            "{objects} of those changes are modifications Table 258's rights do not permit, \
-             which §12.8.2.3 says is what invalidates a usage rights signature — {}",
+            "{objects} of those changes are ones that signature gives nobody the right to make, \
+             so it no longer holds — {} (ISO 32000-2 §12.8.2.3, Table 258)",
             which(&ranking.not_granted)
         ),
         RightsJudgement::NotClassified { objects } => format!(
-            "this document's /UR3 permits none of those changes any less, and this program \
-             will not say it permits them either: {objects} of them are none of the rights \
-             Table 258 names, so they are refused rather than ranked — {}",
+            "of {objects} of those changes this program cannot say whether that signature gives \
+             the right to make them, so they are not taken as allowed — {} (ISO 32000-2 Table \
+             258's rights in /UR3 name none of them)",
             which(&ranking.unrecognised)
         ),
     });
@@ -3887,10 +3953,11 @@ fn ranked_by_rights(
         .collect();
     if !unreadable.is_empty() {
         notes.push(format!(
-            "that /UR3 also grants {}, and this program cannot recognise {} in a changed \
-             object — Table 258 names {} rights and a comparison of two revisions can see \
-             eight of them, so the ranking above is silent about the rest rather than \
-             having ranked them",
+            "that signature gives more rights than this program can recognise in a change, so \
+             nothing is said of those (ISO 32000-2: that /UR3 also grants {}, and this program \
+             cannot recognise {} in a changed object — Table 258 names {} rights and a comparison \
+             of two revisions can see eight of them, so the ranking above is silent about the \
+             rest rather than having ranked them)",
             unreadable.join(", "),
             if unreadable.len() == 1 {
                 "that right"
@@ -3917,6 +3984,7 @@ fn granted_name(rights: &pdf_signature::signature::UsageRights, array: &str, nam
 /// §12.8.2.2's `/P`, named as the table numbers it.
 fn stated_level(level: pdf_signature::signature::Modification) -> String {
     use pdf_signature::signature::Modification;
+    // exact words: said only inside the brackets that state a source.
     match level {
         Modification::None => "/P 1".to_owned(),
         Modification::FormFilling => "/P 2".to_owned(),
@@ -3933,9 +4001,9 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
     use pdf_signature::revision::Kind;
     match kind {
         Kind::RestatedUnchanged => "written again saying exactly what they said",
-        Kind::CrossReferenceStream => "an update's own cross-reference stream (§7.5.8)",
-        Kind::ObjectStream => "an object stream an update wrote its objects in (§7.5.7)",
-        Kind::OutsideTheDocument => "objects nothing in the document leads to (§7.7.1)",
+        Kind::CrossReferenceStream => "a later save's own list of where things stand (§7.5.8)",
+        Kind::ObjectStream => "what a later save packed its parts in (§7.5.7)",
+        Kind::OutsideTheDocument => "something nothing in the document leads to (§7.7.1)",
         Kind::FieldFilledIn => "a form field filled in",
         Kind::FieldDrawnAgain => {
             "a form field drawn again with the value it had; where the update made it show something \
@@ -3946,34 +4014,33 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::UnsignedSignatureField => {
             "a signature field added or removed with no signature in it"
         }
-        Kind::TemplateInstantiated => "a page instantiated from a template (§12.7.7)",
-        Kind::FieldAppearance => "the appearance stream of a field filled in",
-        Kind::Annotation => "an annotation created, deleted or modified",
-        Kind::AnnotationAppearance => "an annotation's appearance stream",
+        Kind::TemplateInstantiated => "a page made from a pattern the document holds (§12.7.7)",
+        Kind::FieldAppearance => "the picture of a field filled in",
+        Kind::Annotation => "a note or mark made, taken away or changed",
+        Kind::AnnotationAppearance => "the picture of a note or mark",
         Kind::ValidationMaterial => {
-            "validation material or a document timestamp (§12.8.4, §12.8.5)"
+            "what is needed to check signatures later, or a time stamp (§12.8.4, §12.8.5: \
+             validation material or a document timestamp)"
         }
         Kind::ExtensionDeclared => {
-            "the document's catalog, declaring a developer extension beside that material (§7.12)"
+            "the document's own entry, saying that it uses something beyond the standard beside \
+             that material (§7.12)"
         }
         Kind::DeclarationNotFollowed => {
-            "the document's catalog, declaring a developer extension (§7.12) whose update this \
-             program stopped looking for: it goes back through a bounded number of earlier states, \
-             and found nothing for or against the declaration"
+            "the document's own entry, saying that it uses something beyond the standard (§7.12: \
+             a developer extension in the catalog, whose update was looked for through a bounded \
+             number of earlier states, with nothing found for or against it)"
         }
         Kind::ModificationDate => {
-            "objects that say when the document was last changed, and otherwise what was said before \
-             (§14.3.2, §14.3.3)"
+            "parts that say when the document was last changed, and otherwise what was said \
+             before (§14.3.2, §14.3.3)"
         }
-        Kind::CatalogReplaced => "the document's catalog, replaced by another",
-        Kind::Unplaceable => {
-            "an object neither state's cross-reference table places, or that a later update wrote in a \
-             way this program cannot read"
-        }
+        Kind::CatalogReplaced => "the document's own entry, replaced by another",
+        Kind::Unplaceable => "something whose place in the file cannot be read",
         Kind::SignatureAtTwoPlaces => {
-            "of a signature shown at more than one place, the signature and the fields or widgets that \
-             show it, which is no signing: §12.7.5.5 gives a signature field one annotation, since \
-             where a signature stands may bear on what it means"
+            "of a signature shown at more than one place, the signature and the fields that show \
+             it, which is no signing; a signature should stand in one place only (ISO 32000-2 \
+             §12.7.5.5)"
         }
         Kind::SignatureFlags => {
             "the form's flags about its signatures (§12.7.3, Table 225), changed with no signature \
@@ -3990,7 +4057,7 @@ fn which(objects: &pdf_signature::revision::Objects) -> String {
     let entries: Vec<String> = objects
         .in_the_trailer()
         .iter()
-        .map(|entry| format!("the file trailer's /{entry} (Table 15)"))
+        .map(|entry| format!("an entry at the end of the file (Table 15's /{entry})"))
         .collect();
     let numbered = (!numbers.is_empty()).then(|| format!("object(s) {}", numbers.join(", ")));
     numbered
@@ -5190,7 +5257,7 @@ fn times_sentence(times: &[pdf_signature::verdict::applicability::Timing]) -> St
                     format!("the claimed signing time {at} in its signingTime attribute")
                 }
                 TimeKind::ClaimedSigningTime(ClaimedIn::Dictionary) => {
-                    format!("the claimed signing time {at} in its dictionary's /M")
+                    format!("the claimed signing time {at} in the file")
                 }
                 TimeKind::DocumentTimestamp => format!("a document timestamp's time {at}"),
                 TimeKind::SignatureTimestamp => format!("its signature timestamp's time {at}"),
@@ -5534,19 +5601,18 @@ fn changed(integrity: pdf_signature::signature::Integrity) -> String {
                 .to_owned()
         }
         Integrity::RangeNotInThisFile => {
-            "that signature's /ByteRange names bytes outside this file, so there was nothing to \
-             hash"
+            "that signature says it covers more than this file holds, so there was nothing to \
+             check (ISO 32000-2 §12.8.1's /ByteRange)"
                 .to_owned()
         }
         Integrity::RangeNotReadable => {
-            "that signature's /ByteRange names bytes the file on disk would not give — it shrank \
-             under this reader or a read of it failed — so whether the document changed was not \
-             checked rather than reported wrongly"
+            "the file on disk grew shorter or could not be read again, so whether the document \
+             was changed after that signature was not checked (ISO 32000-2 §12.8.1's /ByteRange)"
                 .to_owned()
         }
         Integrity::NoSignatureValue => {
-            "that signature states no /Contents, which Table 255 requires, so there is nothing to \
-             check the document against"
+            "that signature is empty, so there is nothing to check the document against (ISO \
+             32000-2 Table 255 requires /Contents)"
                 .to_owned()
         }
         Integrity::Unreadable(error) => {
@@ -5588,8 +5654,8 @@ fn verifies(
             ..
         } => format!(
             "and that signature verifies under the {key_bits}-bit {} key in a certificate the \
-             file itself carries, directly over the bytes its /ByteRange names — so those bytes \
-             are the ones that were signed and none of them has changed since",
+             file itself carries, directly over the signed part of the file — so those bytes are \
+             the ones that were signed and none of them has changed since",
             family.name()
         ),
         // **The pairing, and the reason this program computes both answers before saying either.**
@@ -5626,30 +5692,29 @@ fn verifies(
              belong together, and nothing here can say which of them moved",
             family.name(),
             if over.binds_the_document() {
-                ", over the bytes its /ByteRange names"
+                ", over the signed part of the file"
             } else {
                 ""
             }
         ),
         Authenticity::NoSignerCertificate { certificates } => format!(
-            "and §12.8.3.3.1 requires the signature to carry the signer's X.509 certificate — none \
-             of the {certificates} it carries is the one it names, so there is no key to check it \
-             against"
+            "and the signer's certificate is not in the file — it carries {certificates} and none \
+             is the one named — so the signature could not be checked (ISO 32000-2 §12.8.3.3.1 \
+             requires it)"
         ),
         Authenticity::CertificateUnreadable(error) => format!(
             "and the signer's certificate could not be read, so the signature was not checked \
              against it: {error}"
         ),
         Authenticity::KeyNotVerifiable { algorithm } => format!(
-            "and the signer's certificate holds a public key of algorithm {algorithm}, which this \
-             program does not verify: it verifies Table 260's three families — RSA under both of \
-             RFC 8017's paddings, DSA and ECDSA — and the EdDSA row ISO/TS 32002 adds to that \
-             table"
+            "and that signature uses a method of signing this program does not know, so it was \
+             not checked (ISO 32000-2 Table 260: algorithm {algorithm}; what is verified is RSA \
+             under both of RFC 8017's paddings, DSA, ECDSA, and the EdDSA row ISO/TS 32002 adds)"
         ),
         Authenticity::CurveNotVerifiable { curve } => format!(
-            "and the signer's certificate holds an elliptic-curve key on curve {curve}, which \
-             this program does not compute on: it computes on the six curves ISO/TS 32002 \
-             Table 3 names, and this is none of them"
+            "and that signature uses a method of signing this program does not know, so it was \
+             not checked (ISO 32000-2: an elliptic-curve key on curve {curve}, which is none of \
+             the six ISO/TS 32002 Table 3 names)"
         ),
         Authenticity::AlgorithmNotVerifiable { algorithm } => format!(
             "and that signature states signature algorithm {algorithm}, which this program does \
@@ -5665,16 +5730,13 @@ fn verifies(
              that contradict each other, so there is nothing to check the signature against"
         ),
         Authenticity::SigningCertificateMismatch { version, digest } => format!(
-            "and its {} attribute states a {digest:?} hash that is not the hash of the certificate \
-             it carries — §12.8.3.4.5 (a) says that makes the signature invalid, and the check is \
-             made before any arithmetic because the certificate a signature is judged against is \
-             exactly what that attribute pins down",
+            "and its {} attribute states a {digest:?} hash that is not the hash of the \
+             certificate it carries — so the signature is not valid (ISO 32000-2 §12.8.3.4.5 (a))",
             version.attribute_name(),
         ),
         Authenticity::SigningCertificateUnverifiable { version, statement } => format!(
-            "and its {} attribute could not be acted on — {statement} — so §12.8.3.4.5 (a)'s \
-             comparison was not made and the signature was not checked against any key; a pass \
-             here would be this program reporting a check it did not make",
+            "and its {} attribute could not be acted on — {statement} — so the signature was not \
+             checked (ISO 32000-2 §12.8.3.4.5 (a)'s comparison was not made)",
             version.attribute_name(),
         ),
         Authenticity::Refused(error) => not_checked(error),
@@ -5682,10 +5744,9 @@ fn verifies(
         Authenticity::RefusedEcdsa(error) => not_checked(error),
         Authenticity::RefusedEdDsa(error) => not_checked(error),
         Authenticity::SignedAttributesNotDer { rule } => format!(
-            "and its signed attributes are not DER encoded — {rule} — which RFC 5652 section 5.3 \
-             requires of them even where the rest of a CMS object is BER, so the bytes the signer \
-             digested are not the bytes this file holds and the signature was not checked against \
-             any key"
+            "and that signature is not written as it must be, so what the signer signed cannot be \
+             worked out and it was not checked (ISO 32000-2 §12.8.3.3.1, RFC 5652 section 5.3: \
+             its signed attributes are not DER encoded — {rule})"
         ),
         Authenticity::UnknownDigest { algorithm } => format!(
             "and it names digest algorithm {algorithm}, which this program does not compute, so \
@@ -5776,13 +5837,10 @@ mod tests {
             length: 6_001_925_614,
         });
         assert!(
-            said.contains("6001925614 bytes, which this process cannot hold"),
+            said.contains("too large to be looked through for it — 6001925614 bytes"),
             "{said}"
         );
-        assert!(
-            said.contains("read as far as its table was right"),
-            "{said}"
-        );
+        assert!(said.contains("missing from what you see"), "{said}");
         assert!(said.contains("§C.4"), "{said}");
     }
 
@@ -5828,7 +5886,7 @@ mod tests {
         let said = about(&tree, &crate::TrustPolicy::default())
             .notes
             .join("\n");
-        assert!(!said.contains("found by scanning"), "{said}");
+        assert!(!said.contains("looked for one by one"), "{said}");
 
         let scanned = document(&[
             "<< /Type /Catalog /Pages 9 0 R >>",
@@ -5839,7 +5897,7 @@ mod tests {
             .notes
             .join("\n");
         assert!(
-            said.contains("its 1 page(s) were found by scanning"),
+            said.contains("its 1 page(s) were looked for one by one"),
             "{said}"
         );
     }
@@ -6022,18 +6080,18 @@ mod tests {
             .notes
             .join("\n");
         assert!(
-            said.contains("2 object(s) changed after that signature, in 1 incremental update(s)"),
+            said.contains("2 part(s) of the file changed after that signature, in 1 later save(s)"),
             "{said}"
         );
         assert!(
-            said.contains("2 an annotation created, deleted or modified"),
+            said.contains("2 a note or mark made, taken away or changed"),
             "{said}"
         );
         // Table 257's level 2 permits "filling in forms, instantiating page templates, and
         // signing" and this is none of the three, so the sentence has to be the table's own
         // consequence and has to name the object.
         assert!(
-            said.contains("2 of those changes are ones §12.8.2.2's /P 2 does not permit"),
+            said.contains("2 of those changes are not allowed by the document's author"),
             "{said}"
         );
         assert!(said.contains("object(s) 3, 6"), "{said}");
@@ -6049,7 +6107,10 @@ mod tests {
             said.contains("every one of those changes is one §12.8.2.2's /P 3 permits"),
             "{said}"
         );
-        assert!(!said.contains("does not permit"), "{said}");
+        assert!(
+            !said.contains("not allowed by the document's author"),
+            "{said}"
+        );
         // **The word no sentence of this report may reach**, at either level: the ranking is a
         // statement about objects and §12.8.1's third question has no trust store behind it.
         assert!(
@@ -6287,7 +6348,9 @@ mod tests {
             .notes
             .join("\n");
         assert!(
-            said.contains("2 of those changes are modifications Table 258's rights do not permit"),
+            said.contains(
+                "2 of those changes are ones that signature gives nobody the right to make"
+            ),
             "{said}"
         );
     }
@@ -6323,14 +6386,11 @@ mod tests {
             .notes
             .join("\n");
         assert!(
-            said.contains("this document's /UR3"),
+            said.contains("what rights that signature gives"),
             "the signature is reported and its rights ranked: {said}"
         );
         assert!(
-            said.contains(
-                "none of the rights Table 258 names, so they are refused rather than \
-                           ranked — object(s) 1"
-            ),
+            said.contains("so they are not taken as allowed — object(s) 1"),
             "the catalog rewritten without /Perms is a change Table 258 ranks: {said}"
         );
     }
@@ -6366,11 +6426,11 @@ mod tests {
             .notes
             .join("\n");
         assert!(
-            said.contains("a later revision took that signature out of the document"),
+            said.contains("a later save took that signature out of the document"),
             "{said}"
         );
         assert!(
-            said.contains("shall invalidate the signature — object(s) 1, 3"),
+            said.contains("so the signature no longer holds — object(s) 1, 3"),
             "{said}"
         );
         let permissions = pdf_signature::signature::permissions(&document);
@@ -6518,7 +6578,7 @@ mod tests {
                 .notes
                 .join("\n");
             assert!(
-                said.contains("a later revision took that signature out of the document"),
+                said.contains("a later save took that signature out of the document"),
                 "{catalog}: {said}"
             );
         }
@@ -6580,7 +6640,7 @@ mod tests {
             .notes
             .join("\n");
         assert!(
-            said.contains("a later revision took that signature out of the document"),
+            said.contains("a later save took that signature out of the document"),
             "{said}"
         );
     }
@@ -6640,7 +6700,7 @@ mod tests {
         ] {
             let said = said(more, page, end, before);
             assert!(
-                said.contains("a later revision took that signature out of the document"),
+                said.contains("a later save took that signature out of the document"),
                 "{more:?} {end:?} {before:?}: {said}"
             );
         }
@@ -6704,8 +6764,7 @@ mod tests {
             said_of(bytes)
         };
         let (kept, lost) = (with_a_title(" /Info 6 0 R"), with_a_title(""));
-        let sentence =
-            "a later save left out the entry that names the document's title and author (/Info";
+        let sentence = "a later save left out the entry that names the document's title and author";
         assert!(!kept.join("\n").contains("a later save left out"));
         let (left_out, others): (Vec<String>, Vec<String>) = lost
             .into_iter()
@@ -6771,7 +6830,10 @@ mod tests {
         let all = stored("<< >>");
         assert!(all.contains(": 2 certificate(s), 1 list(s)"), "{all}");
         for said in [&some, &all] {
-            assert!(!said.contains("does not permit"), "{said}");
+            assert!(
+                !said.contains("not allowed by the document's author"),
+                "{said}"
+            );
             assert_eq!(said.matches(taken).count(), 1, "{said}");
         }
     }
@@ -6904,11 +6966,8 @@ mod tests {
         let said = about(&document, &crate::TrustPolicy::default())
             .notes
             .join("\n");
-        assert!(
-            said.contains("and found nothing for or against the declaration"),
-            "{said}"
-        );
-        assert!(!said.contains("shall invalidate the signature"), "{said}");
+        assert!(said.contains("with nothing found for or against"), "{said}");
+        assert!(!said.contains("no longer holds"), "{said}");
     }
 
     /// **A listed signer's revocation is said with the route it was asked by** (ADR 4160): through
@@ -7051,14 +7110,11 @@ mod tests {
             .notes
             .join("\n");
         assert!(
-            said.contains("carries 1 §12.8.5 document timestamp(s)"),
+            said.contains("this document carries a time stamp (§12.8.5)"),
             "{said}"
         );
         assert!(
-            said.contains(
-                "§12.8.5.3 stacks so that each protects the structure the one before it \
-                           left"
-            ),
+            said.contains("nobody's signature under what it says"),
             "{said}"
         );
         // An empty `/Contents` is not a token, and the sentence says which of the two it could
@@ -7091,7 +7147,7 @@ mod tests {
         let quiet = about(&plain, &crate::TrustPolicy::default())
             .notes
             .join("\n");
-        assert!(!quiet.contains("§12.8.5 document timestamp(s)"), "{quiet}");
+        assert!(!quiet.contains("authority that issued"), "{quiet}");
         assert!(
             !quiet.contains("none of those timestamps tells this program"),
             "{quiet}"
@@ -7246,20 +7302,17 @@ mod tests {
             .join("\n");
         assert!(
             said.contains(
-                "carries a §12.8.4 document security store — the material a validator needs after \
-                 the signer's certificate has expired: 1 certificate(s), 1 certificate revocation \
-                 list(s) and 2 OCSP response(s)"
+                "carries what is needed to check its signatures later, when the \
+                            certificates have expired: 1 certificate(s), 1 list(s) of withdrawn \
+                            certificates and 2 answer(s) about single ones"
             ),
             "{said}"
         );
-        assert!(
-            said.contains("§12.8.4.4 validation information recorded for 1 signature(s)"),
-            "{said}"
-        );
+        assert!(said.contains("noted for 1 signature(s)"), "{said}");
         // Three empty streams are not a CRL and not an OCSP response, and saying so is the whole
         // difference between an answer about a certificate and no answer at all.
         assert!(
-            said.contains("0 of those lists and responses read"),
+            said.contains("0 of those lists and answers could be read"),
             "{said}"
         );
         assert!(
@@ -7531,7 +7584,7 @@ mod tests {
             .join("\n");
         assert!(
             said.contains(
-                "directly over the bytes its /ByteRange names — so those bytes are the ones that \
+                "directly over the signed part of the file — so those bytes are the ones that \
                  were signed and none of them has changed since"
             ),
             "{said}"
@@ -7625,10 +7678,7 @@ mod tests {
         .notes
         .join("\n");
         assert!(
-            said.contains(
-                "1 of its structure elements end in the namespace \
-                           http://example.invalid/tagset"
-            ),
+            said.contains("they end in the namespace http://example.invalid/tagset"),
             "the planted violation is named, with the namespace and the count: {said}"
         );
         assert!(said.contains("§14.8.6.2"), "{said}");
@@ -7720,7 +7770,7 @@ mod tests {
         .notes
         .join("\n");
         assert!(
-            said.contains("1 of its structure elements are §14.8.6.3's MathML"),
+            said.contains("1 formula(s) in this document are not marked as formulas"),
             "the planted violation is named, with the count: {said}"
         );
 
@@ -7772,7 +7822,7 @@ mod tests {
         )
         .notes.join("\n");
         assert!(
-            said.contains("a namespace whose dictionary states no name of its own"),
+            said.contains("a namespace that states no name of its own"),
             "{said}"
         );
     }
@@ -7818,7 +7868,7 @@ mod tests {
             "a verdict is never separable from where its anchors came from: {said}"
         );
         assert!(
-            said.contains("1 of 2 read as RFC 5280 certificates"),
+            said.contains("1 of 2 could be read as certificates"),
             "{said}"
         );
         assert!(
@@ -7830,7 +7880,7 @@ mod tests {
             "the third question is asked once somebody names an anchor: {said}"
         );
         assert!(
-            said.contains("and this is the first thing that stopped it"),
+            said.contains("and this is the first thing that stopped it: "),
             "{said}"
         );
         assert!(
@@ -8428,16 +8478,13 @@ mod tests {
              /AcroForm << /Fields [] /XFA [(xdp:xdp) 3 0 R] >> >>",
         );
         assert!(
-            dynamic.contains("asks to be regenerated when it is opened")
+            dynamic.contains("makes its pages itself")
                 && dynamic.contains("§K.1 permits")
                 && dynamic.contains("often only a notice"),
             "{dynamic}"
         );
         let flag_alone = said("<< /Type /Catalog /Pages 2 0 R /NeedsRendering true >>");
-        assert!(
-            flag_alone.contains("carries no XFA resource"),
-            "{flag_alone}"
-        );
+        assert!(flag_alone.contains("it holds no such form"), "{flag_alone}");
         let acroform = said("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> >>");
         assert!(!acroform.contains("XFA"), "{acroform}");
     }

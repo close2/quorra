@@ -1493,7 +1493,7 @@ answers in two places"
                 viewer_host::script_timers::unplayed(
                     &self.documents.label_of(document),
                     sound,
-                    "this window's toolkit, winit, has no system sound to play"
+                    "this window has no system sound to play"
                 )
             ),
             // `console.show`, `hide` and `clear`: this window's console is its log, so the request

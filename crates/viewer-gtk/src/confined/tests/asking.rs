@@ -167,7 +167,10 @@ fn calculated(name: &str, calculation: &str) -> (String, Option<String>) {
 #[gtk4::test]
 fn a_script_s_beep_through_the_worker_is_said_as_in_process() {
     let (name, said) = calculated("beep", "app.beep\\(2\\); event.value = '7';");
-    assert_eq!(said, Some(crate::host::beep(&name, Sound::Question)));
+    assert_eq!(
+        said,
+        Some(viewer_host::plain::plain(&crate::host::beep(&name, Sound::Question)).into_owned())
+    );
 }
 
 /// **A script's console request is said as in process** (ADR 5445): `console.show` through the
@@ -182,7 +185,10 @@ fn a_script_s_console_request_through_the_worker_is_said_as_in_process() {
     };
     assert_eq!(
         said,
-        Some(viewer_host::script_timers::console(&name, request))
+        Some(
+            viewer_host::plain::plain(&viewer_host::script_timers::console(&name, request))
+                .into_owned()
+        )
     );
 }
 
@@ -212,7 +218,7 @@ fn a_second_question_waits_for_the_answer_to_the_first() {
     let window = a_window_confined(&path, None, confining);
     turn_until(&window, "showed the page", |window| shown(window, 0));
     let says = |sentence: &str| {
-        let sentence = crate::confined::of_the_worker(sentence.to_owned());
+        let sentence = super::shown_of_the_worker(sentence.to_owned());
         assert_eq!(window.borrow().said.as_deref(), Some(sentence.as_str()));
     };
     let link = |at: usize| Event::OpenUri {
@@ -306,7 +312,7 @@ fn idle() {
 fn a_script_and_a_password_wait_behind_a_question() {
     let window = a_window_that_asks("one-dialogue");
     let says = |sentence: &str| {
-        let sentence = crate::confined::of_the_worker(sentence.to_owned());
+        let sentence = super::shown_of_the_worker(sentence.to_owned());
         assert_eq!(window.borrow().said.as_deref(), Some(sentence.as_str()));
     };
     let up = || {

@@ -334,8 +334,10 @@ const MOST_BEHIND: usize = 16 * 1024;
 pub enum ConfinedError {
     /// The worker program could not be found.
     #[error(
-        "the confined viewer `{WORKER_PROGRAM}` was not found next to {executable} — build it \
-         with `cargo build -p viewer-confined --bins`, or name it with ${WORKER_PATH_VARIABLE}"
+        "a part of this program is missing, so nothing can be shown; installing it again helps \
+         (ADR 0846: the confined viewer `{WORKER_PROGRAM}` was not found next to {executable} — \
+         build it with `cargo build -p viewer-confined --bins`, or name it with \
+         ${WORKER_PATH_VARIABLE})"
     )]
     WorkerMissing {
         /// The executable whose directory was searched.

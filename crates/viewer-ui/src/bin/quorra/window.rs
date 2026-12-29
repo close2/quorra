@@ -1240,11 +1240,9 @@ impl App {
             // sends no `Command::Delegate` and places no toolkit control: what it draws is the
             // widget's own appearance stream, which is inside that rectangle by construction. So
             // the answer is the same one the native hosts give for a page whose controls all fit.
-            viewer_host::WindowAct::FitControls => tell!(
-                "note: every §12.7 control on this page already fits its /Rect — this host draws \
-                 the widget's own appearance rather than placing a toolkit control, so there is \
-                 no minimum size to magnify for"
-            ),
+            viewer_host::WindowAct::FitControls => {
+                tell!("note: every field on this page has room as it is");
+            }
             // §12.5.6.6: whether the next drag draws a text box is a mode this host is in, and
             // `viewer-core` has no opinion about chrome by construction (rule 5). The command
             // goes out on the *release*, with both corners.

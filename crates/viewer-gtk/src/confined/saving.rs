@@ -165,7 +165,7 @@ impl ConfinedWindow {
         write: impl FnOnce(&std::path::Path, &pdf_syntax::FileBytes) -> Result<String, String>,
     ) {
         let Some(handed) = self.file.handed() else {
-            self.say("the worker sent a saved document before it was handed one, and nothing was written");
+            self.say("a saved document arrived before it was asked for, and nothing was written");
             return;
         };
         let said = write(self.file.path(), handed);

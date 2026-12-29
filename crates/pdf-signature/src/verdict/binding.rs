@@ -136,20 +136,21 @@ impl fmt::Display for Later {
         match self {
             Self::NotPermitted { transform, objects } => write!(
                 f,
-                "{objects} object(s) changed after it in a way {} does not permit, and that \
-                 clause says such a change shall invalidate the signature",
+                "{objects} object(s) changed after it in a way the signer did not allow, so it no \
+                 longer holds (ISO 32000-2: {} does not permit it, and that clause says such a \
+                 change shall invalidate the signature)",
                 transform.clause()
             ),
             Self::NotRanked { transform, objects } => write!(
                 f,
-                "{objects} object(s) changed after it that this program cannot rank against {}, \
-                 so it cannot say they are permitted",
+                "{objects} object(s) changed after it, and this program cannot say that the \
+                 signer allowed it (ISO 32000-2: it cannot rank them against {})",
                 transform.clause()
             ),
             Self::NotCompared { transform } => write!(
                 f,
-                "the changes after it were not compared with the revision it signed, so whether \
-                 {} permits them was not decided",
+                "the changes after it were not compared with what it signed, so whether the \
+                 signer allowed them was not decided (ISO 32000-2 {})",
                 transform.clause()
             ),
             Self::NotExamined => write!(

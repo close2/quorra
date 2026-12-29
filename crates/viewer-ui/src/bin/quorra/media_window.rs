@@ -205,12 +205,14 @@ impl App {
             WindowKind::FullScreen => {
                 let index = chosen.map_err(|why| {
                     format!(
-                        "Table 304's {} cannot be found: {why}",
+                        "the screen the document asks for cannot be found: {why} (ISO 32000-2 \
+                         Table 304's {})",
                         window.monitor.value()
                     )
                 })?;
                 viewer_host::tell!(
-                    "note: {label}: shown full screen on {}, Table 304's {}",
+                    "note: {label}: shown on the whole of the screen {} (ISO 32000-2 Table 304's \
+                     {})",
                     described[index].name,
                     window.monitor.value()
                 );
@@ -219,7 +221,7 @@ impl App {
             }
             WindowKind::Floating(floating) => {
                 if let Some(title) = &floating.title {
-                    attributes = attributes.with_title(viewer_host::terminal::line(format_args!(
+                    attributes = attributes.with_title(viewer_host::terminal::title(format_args!(
                         "{title} — {label}"
                     )));
                 }
@@ -250,7 +252,8 @@ impl App {
                     let monitor_index = if floating.relative == Relative::Monitor {
                         chosen.map_err(|why| {
                             format!(
-                                "Table 304's {} cannot be found: {why}",
+                                "the screen the document asks for cannot be found: {why} (ISO \
+                                 32000-2 Table 304's {})",
                                 window.monitor.value()
                             )
                         })?

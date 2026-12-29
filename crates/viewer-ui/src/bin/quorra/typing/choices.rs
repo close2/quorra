@@ -309,7 +309,7 @@ impl App {
         };
         if let Some(chosen) = chosen.filter(|chosen| *chosen != selected) {
             viewer_host::tell!(
-                "note: {}: option {option} of Table 234's /Opt selected with an arrow",
+                "note: {}: entry {option} chosen with an arrow (ISO 32000-2 Table 234's /Opt)",
                 choosing.field
             );
             self.chose(choosing.field, Entered::Chosen(chosen), Some(true));

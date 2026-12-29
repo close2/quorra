@@ -141,7 +141,7 @@ impl ConfinedWindow {
     ) {
         self.raise(Dialogue::Question {
             title: title.to_owned(),
-            words: in_sight(words.clone()),
+            words: in_sight(words),
             answer,
         });
     }

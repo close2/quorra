@@ -275,7 +275,7 @@ fn an_untagged_page_says_that_the_document_states_no_structure() {
     // A `Role::Label`'s accessible name comes from its *value*: see `tree::say`.
     let label = note.value().unwrap_or_default();
     assert!(label.contains("no logical structure"), "{label}");
-    assert!(label.contains("14.7"), "{label}");
+    assert!(!label.contains("14.7"), "a person is read words: {label}");
 }
 
 /// What the page could not draw is in the tree, item by item.
@@ -1382,7 +1382,8 @@ fn a_tagged_pages_empty_structure_is_not_called_untagged() {
     let marked = said(viewer_core::Tagging::Unreached { marked: true });
     assert!(!marked.contains("states no logical structure"), "{marked}");
     assert!(marked.contains("declares itself tagged"), "{marked}");
-    assert!(marked.contains("§14.8.1"), "{marked}");
+    assert!(!marked.contains('\u{a7}'), "{marked}");
+
     assert!(marked.contains("producer left out"), "{marked}");
 
     let unmarked = said(viewer_core::Tagging::Unreached { marked: false });
@@ -1877,10 +1878,10 @@ fn an_untagged_pages_text_is_runs_under_the_page_in_the_order_the_page_draws_it(
     let sentence = below[0].value().unwrap_or_default();
     assert!(sentence.contains("no logical structure"), "{sentence}");
     assert!(
-        sentence.contains("the order the page draws it"),
+        sentence.contains("the order it was drawn on the page"),
         "{sentence}"
     );
-    assert!(sentence.contains("14.8.2.5.1"), "{sentence}");
+    assert!(!sentence.contains("14.8"), "{sentence}");
     assert!(sentence.contains("did not state"), "{sentence}");
     let runs: Vec<(Role, Option<&str>)> = below[1..]
         .iter()
@@ -1921,7 +1922,10 @@ fn an_untagged_page_in_article_order_says_so() {
         &[Some(&drawn)],
     );
     let sentence = node(&update, NodeId(16)).value().unwrap_or_default();
-    assert!(sentence.contains("article threads (§12.4.3)"), "{sentence}");
+    assert!(
+        sentence.contains("article threads, bead by bead"),
+        "{sentence}"
+    );
     assert!(
         sentence.contains("neither is a reading order the author stated"),
         "{sentence}"
@@ -2016,19 +2020,19 @@ fn a_tagged_documents_unreached_page_publishes_its_text_in_the_order_the_page_dr
         (
             true,
             viewer_core::DrawnOrder::PageContent,
-            "14.8.2.5.1",
+            "order it was drawn on the page",
             "did not state",
         ),
         (
             false,
             viewer_core::DrawnOrder::PageContent,
-            "14.8.2.5.1",
+            "order it was drawn on the page",
             "did not state",
         ),
         (
             true,
             viewer_core::DrawnOrder::ArticleThreads,
-            "article threads (§12.4.3)",
+            "article threads, bead by bead",
             "neither is a reading order the author stated",
         ),
     ] {
@@ -2225,7 +2229,7 @@ fn no_string_in_the_update_carries_a_nul() {
     assert!(
         strings(&update)
             .iter()
-            .any(|(_, text)| text.contains("U+0000")),
+            .any(|(_, text)| text.contains("cannot be handed to a screen reader")),
         "the replacement is said: {:?}",
         strings(&update)
     );

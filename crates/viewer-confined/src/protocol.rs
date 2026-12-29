@@ -256,7 +256,7 @@ fn archiving_word(target: pdf_archive::Target) -> String {
 fn archiving_target(word: &str) -> Result<pdf_archive::Target, ProtocolError> {
     pdf_archive::Target::parse(word).ok_or(ProtocolError::Unbuildable {
         what: "an archive's target",
-        why: "it is not one of ISO 19005's six targets this program converts to",
+        why: "it is not one of the six archive forms this program converts to",
     })
 }
 

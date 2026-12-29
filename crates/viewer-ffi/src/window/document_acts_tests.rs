@@ -108,7 +108,7 @@ fn the_import_beside_the_document_at_each_level() {
     let said = owed(&mut refused);
     assert!(
         said.iter()
-            .any(|(_, text)| text.contains("data.fdf") && text.contains("12.7.6.4")),
+            .any(|(_, text)| text.contains("data.fdf") && text.contains("not read")),
         "{said:?}"
     );
     let _ = std::fs::remove_dir_all(directory);
@@ -178,7 +178,8 @@ fn a_document_asking_for_full_screen_at_each_level() {
     assert!(
         asked
             .iter()
-            .any(|(kind, text)| *kind == OwedKind::Question && text.contains("Table 29")),
+            .any(|(kind, text)| *kind == OwedKind::Question
+                && text.contains("asks to open full screen")),
         "{asked:?}"
     );
     asking.answer_what_waits(true).expect("a question waits");

@@ -537,8 +537,9 @@ impl std::fmt::Display for UnionDecline {
         let [left, top, width, height] = self.pixels;
         write!(
             formatter,
-            "a mark of {} pieces, {width}×{height} pixels from ({left}, {top}), was drawn at the \
-             library's sixteenths rather than at its exact area because {}",
+            "the fine edges of one shape are drawn a little coarser than the others (ADR 2280: a mark \
+             of {} pieces, {width}×{height} pixels from ({left}, {top}), at the library's sixteenths \
+             rather than at its exact area, because {})",
             self.pieces, self.condition
         )
     }

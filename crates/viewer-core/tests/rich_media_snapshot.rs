@@ -204,7 +204,7 @@ fn the_snapshot_stands_in_for_the_appearance_while_the_player_holds_the_clip() {
     assert!(
         said(&events)
             .iter()
-            .any(|note| note.contains("Table 344's /Snapshot) is displayed")),
+            .any(|note| note.contains("the picture the document gives for it is shown")),
         "{:?}",
         said(&events)
     );

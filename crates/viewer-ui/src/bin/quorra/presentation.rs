@@ -228,9 +228,9 @@ impl App {
             end: None,
         });
         viewer_host::tell!(
-            "presentation: running full screen (§7.7.2's FullScreen page mode) — §12.4.4's /Dur \
-             advances the page, its /Trans is drawn, the arrow keys walk §12.4.4.2's states \
-             before they turn the page, and Escape comes back"
+            "presentation: this is shown on the whole screen. Pages turn by themselves where the \
+             document says so, the arrow keys show the steps of a page before they turn it, and \
+             Escape comes back."
         );
     }
 
@@ -281,7 +281,8 @@ impl App {
         // rather than a reading (ADR 0470).
         if let Some(mode) = self.presenting.on_exit() {
             viewer_host::tell!(
-                "presentation: stopped — §12.2's /NonFullScreenPageMode asks for {mode:?}"
+                "presentation: stopped — this is shown in its window again, in the way the \
+                 document asks for (ISO 32000-2 §12.2's /NonFullScreenPageMode: {mode:?})"
             );
             self.show_page_mode(mode);
         } else {
@@ -335,17 +336,17 @@ impl App {
             return;
         };
         let asked: Vec<&str> = [
-            (preferences.hide_toolbar, "/HideToolbar"),
-            (preferences.hide_menubar, "/HideMenubar"),
-            (preferences.hide_window_ui, "/HideWindowUI"),
+            (preferences.hide_toolbar, "the row of tools"),
+            (preferences.hide_menubar, "the menus"),
+            (preferences.hide_window_ui, "the window's other controls"),
         ]
         .into_iter()
         .filter_map(|(stated, name)| stated.then_some(name))
         .collect();
         if !asked.is_empty() {
             viewer_host::tell!(
-                "note: this document asks for {} (§12.2) — this window has no menu bar, tool bar \
-                 or scroll bars of its own to hide",
+                "note: this document asks to hide {}, and this window has none of them to hide \
+                 (ISO 32000-2 §12.2)",
                 asked.join(", ")
             );
         }
@@ -515,6 +516,7 @@ impl App {
         } else {
             ("hidden", "is parked")
         };
+        // exact words: for a trace, which no window shows.
         let held = if held {
             "§12.4.4.1's clock"
         } else {

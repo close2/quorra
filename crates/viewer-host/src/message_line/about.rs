@@ -274,7 +274,10 @@ pub fn page_differs(page: usize, notes: &[String]) -> Saying {
             "Something on page {} may not look as it was meant.",
             page.saturating_add(1)
         ),
-        said(&notes.join("; "), crate::untrusted::SENTENCE_BYTES),
+        said(
+            &crate::plain::joined(notes),
+            crate::untrusted::SENTENCE_BYTES,
+        ),
         [Some(Act::notices("What Is It?")), None],
     )
 }
@@ -286,7 +289,10 @@ pub fn not_allowed(notes: &[String]) -> Saying {
         Subject::NotAllowed,
         Kind::MayBeWrong,
         "This was not done, because the file asks that it is not.",
-        said(&notes.join("; "), crate::untrusted::SENTENCE_BYTES),
+        said(
+            &crate::plain::joined(notes),
+            crate::untrusted::SENTENCE_BYTES,
+        ),
         [Act::command("Decide…", LEVELS), Some(Act::notices("Why?"))],
     )
 }
@@ -298,7 +304,10 @@ pub fn done_anyway(notes: &[String]) -> Saying {
         Subject::DoneAnyway,
         Kind::Done,
         "Done, though the file asks that it is not.",
-        said(&notes.join("; "), crate::untrusted::SENTENCE_BYTES),
+        said(
+            &crate::plain::joined(notes),
+            crate::untrusted::SENTENCE_BYTES,
+        ),
         [Act::command("Decide…", LEVELS), None],
     )
 }

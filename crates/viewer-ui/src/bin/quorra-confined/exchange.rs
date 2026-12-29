@@ -532,7 +532,7 @@ impl Host {
             ),
             // The next command finds the worker's state as the exchange does, and says it there.
             Err(problem) => {
-                viewer_host::say!("the worker did not read the next page ahead: {problem}");
+                viewer_host::say!("the next page was not read ahead: {problem}");
             }
         }
     }

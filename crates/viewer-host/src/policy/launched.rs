@@ -201,17 +201,18 @@ pub fn launched(
     }
     Some(match level {
         LaunchedDocuments::Refuse => Launched::Refuse(format!(
-            "Launch: declined — {named} is a document that is not a PDF, and this reader is set to \
-             hand no such document to this machine's own handler ({LAUNCHED_DOCUMENTS}{}); \
-             {LAUNCHED_DOCUMENTS}{} puts it to you first",
+            "Launch: declined — {named} is a document that is not a PDF, and this reader is set \
+             to hand no such document to this machine's own handler ({LAUNCHED_DOCUMENTS}{}). \
+             What This Document May Do, in the menus, changes that ({LAUNCHED_DOCUMENTS}{} asks \
+             first)",
             LaunchedDocuments::Refuse.as_str(),
             LaunchedDocuments::Ask.as_str()
         )),
         LaunchedDocuments::Ask => Launched::Ask(asked_to_hand_over(name, path, opener)),
         LaunchedDocuments::Warn => Launched::Hand {
             warning: Some(crate::Warning::new(format!(
-                "it was handed over without asking you first, because this reader is set to \
-                 {LAUNCHED_DOCUMENTS}{}",
+                "it was handed over without asking you first, because this reader is set so \
+                 ({LAUNCHED_DOCUMENTS}{})",
                 LaunchedDocuments::Warn.as_str()
             ))),
         },
@@ -295,8 +296,9 @@ pub fn asked_to_hand_over(name: &str, path: &Path, opener: &str) -> crate::restr
         choice: format!(
             "You have set this reader to ask before handing over a document that is not a PDF \
              ({LAUNCHED_DOCUMENTS}{}). \"{}\" hands this one over and leaves the level where it \
-             is; \"{}\" keeps it here. {LAUNCHED_DOCUMENTS}{} stops the question being asked, and \
-             {LAUNCHED_DOCUMENTS}{} stops such a file being handed over at all.",
+             is; \"{}\" keeps it here. What This Document May Do, in the menus, changes that \
+             ({LAUNCHED_DOCUMENTS}{} stops the question being asked, and {LAUNCHED_DOCUMENTS}{} \
+             stops such a file being handed over at all).",
             LaunchedDocuments::Ask.as_str(),
             crate::restriction::GO_AHEAD,
             crate::restriction::DO_NOT,

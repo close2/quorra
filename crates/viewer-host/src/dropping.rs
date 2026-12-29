@@ -142,12 +142,8 @@ fn path_of(_uri: &str, octets: Vec<u8>) -> Result<PathBuf, String> {
 /// escapes, so octets that are not UTF-8 name no file this system can hold.
 #[cfg(not(unix))]
 fn path_of(uri: &str, octets: Vec<u8>) -> Result<PathBuf, String> {
-    let text = String::from_utf8(octets).map_err(|_| {
-        format!(
-            "{uri} was dropped, and its name's octets are not UTF-8, so it names no file on this \
-             system"
-        )
-    })?;
+    let text = String::from_utf8(octets)
+        .map_err(|_| format!("{uri} was dropped, and its name names no file on this system"))?;
     Ok(PathBuf::from(on_this_platform(text)))
 }
 

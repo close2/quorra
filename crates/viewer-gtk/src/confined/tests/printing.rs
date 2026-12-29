@@ -209,7 +209,7 @@ fn a_press_job_the_workers_count_refuses_sends_nothing_and_says_why() {
     let said = window.borrow().said.clone().unwrap_or_default();
     assert!(
         said.starts_with("nothing was printed")
-            && said.contains("--print-losses=refuse")
+            && said.contains("set to refuse such a job")
             && said.contains("object 4"),
         "the refusal names the level and the stamp: {said}"
     );

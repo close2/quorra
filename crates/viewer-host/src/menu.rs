@@ -705,9 +705,10 @@ pub const NO_LIST_HERE: &str =
 #[must_use]
 pub fn null_font_note(substitute: bool) -> String {
     if substitute {
-        "text under a null /Font entry is drawn in the substitute (§9.3.1, A738)".to_owned()
+        "Words whose font the file does not name are shown in another font (ISO 32000-2 §9.3.1)"
+            .to_owned()
     } else {
-        "text under a null /Font entry is not drawn (§7.3.9, A738)".to_owned()
+        "Words whose font the file does not name are not shown (ISO 32000-2 §7.3.9)".to_owned()
     }
 }
 

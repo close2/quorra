@@ -178,7 +178,7 @@ fn a_movie_action_finds_its_annotation_by_title_and_hands_the_movie_over() {
     assert!(
         notes(&missing)
             .iter()
-            .any(|note| note.contains("no movie annotation on the page")),
+            .any(|note| note.contains("names a film that is not on this page")),
         "{:?}",
         notes(&missing)
     );

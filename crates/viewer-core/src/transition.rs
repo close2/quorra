@@ -637,14 +637,15 @@ pub(crate) fn note(transition: &Transition) -> Option<String> {
         // `CC-MAIN-2021-31` crawl, on 106 pages of seven documents.
         Style::Unrecognised(name) if name.as_bytes().is_empty() => {
             return Some(
-                "transition: an empty /S is not one of Table 164's styles, so the page is shown \
-                 at once"
+                "this document asks for a page change without saying which, so the page is shown \
+                 at once (ISO 32000-2 Table 164: an empty /S)"
                     .to_owned(),
             );
         }
         Style::Unrecognised(name) => {
             return Some(format!(
-                "transition: /{} is not one of Table 164's styles, so the page is shown at once",
+                "this document asks for a page change nobody defined, so the page is shown at \
+                 once (ISO 32000-2 Table 164 has no /{})",
                 String::from_utf8_lossy(name.as_bytes())
             ));
         }
@@ -656,17 +657,17 @@ pub(crate) fn note(transition: &Transition) -> Option<String> {
         return Some(askew(transition));
     }
     let chosen = match transition.style {
-        Style::Blinds => format!("with {BLINDS} lines, a number Table 164 does not state"),
+        Style::Blinds => format!("with {BLINDS} lines (ISO 32000-2 Table 164 states no number)"),
         Style::Dissolve => format!(
             "in square cells, {DISSOLVE_CELLS} along the longer side, replaced in a fixed order \
-             — Table 164 states neither"
+             (ISO 32000-2 Table 164 states neither)"
         ),
         Style::Glitter => format!(
-            "as Dissolve's cells in a band {GLITTER_BAND} of the distance it sweeps wide, a width \
-             Table 164 does not state"
+            "as small squares in a band {GLITTER_BAND} of the distance it sweeps wide (ISO \
+             32000-2 Table 164 states no width)"
         ),
-        Style::Fly => "by flying the pixels in which the two pages differ — Table 164 does not \
-                       say what the changes are"
+        Style::Fly => "by flying the pixels in which the two pages differ (ISO 32000-2 Table 164 \
+             does not say what the changes are)"
             .to_owned(),
         _ => return None,
     };
@@ -684,6 +685,7 @@ pub(crate) fn note(transition: &Transition) -> Option<String> {
 /// relevant only for the Fly transition when the value of SS is not 1.0". A document has to state
 /// a direction the table does not give the style it stated for this to be reached.
 fn askew(transition: &Transition) -> String {
+    // exact words: said only inside the brackets that state a source.
     let stated = match transition.direction {
         Direction::None if transition.style == Style::Fly => {
             "the name /None with an /SS of 1, which ISO 32000-2 Table 164 makes relevant only \
@@ -698,8 +700,8 @@ fn askew(transition: &Transition) -> String {
         }
     };
     format!(
-        "transition: /{} is named but not drawn — its /Di is {stated} — so the page is shown at \
-         once",
+        "the page change this document asks for has no such direction, so the page is shown at \
+         once (ISO 32000-2 Table 164: /{} with a /Di of {stated})",
         spelling(&transition.style)
     )
 }

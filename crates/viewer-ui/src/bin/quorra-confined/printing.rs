@@ -234,7 +234,7 @@ impl Host {
         let (grant, pages, template) = (panel.grant(), panel.pages().to_vec(), panel.template());
         let title = panel.title().to_owned();
         viewer_host::tell!(
-            "note: printing to {} in the press's colourants, over IPP",
+            "note: printing to {} with the inks of the press the document was made for",
             route.queue()
         );
         // The job spools in the press's colourants, so the worker draws its pages for that press
@@ -725,7 +725,7 @@ mod tests {
             .to_owned();
         assert!(
             said.starts_with("nothing was printed")
-                && said.contains("--print-losses=refuse")
+                && said.contains("set to refuse such a job")
                 && said.contains("object 4"),
             "the refusal names the level and the stamp: {said}"
         );

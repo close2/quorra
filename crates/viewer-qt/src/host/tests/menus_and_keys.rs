@@ -115,7 +115,7 @@ fn the_null_font_toggle_draws_the_text_in_the_substitute() {
     host.choose_command(entry);
     assert!(host.state.null_font_substitute);
     assert!(
-        host.status().contains("substitute"),
+        host.status().contains("shown in another font"),
         "the window says what changed: {}",
         host.status()
     );
