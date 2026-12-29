@@ -3,38 +3,92 @@
 //! What the view state moving discards, what a magnification change keeps, the page a point of the
 //! screen falls on, and the selection's ranges over each page's readback.
 
+use std::sync::Arc;
+
+use pdf_model::view::{Drawn, Listed, Reach};
+
 use super::{Interpreted, OnScreen, Open, Readback};
 use crate::viewer::px;
 
+/// What the readings an open document keeps were made under: everything an interpretation is a
+/// function of but the page and the magnification, which [`Open::reinterpret`] answers for.
+#[derive(Debug)]
+pub(crate) struct ReadUnder {
+    /// The document read, which an import's second file replaces.
+    document: Arc<pdf_syntax::Document>,
+    /// The files a page may import from.
+    references: Arc<pdf_model::reference::Supply>,
+    /// What an interpretation reads of the view.
+    drawn: Drawn,
+}
+
+impl ReadUnder {
+    /// What a reading made of `open` now is made under.
+    fn of(open: &Open) -> Self {
+        Self {
+            document: Arc::clone(&open.document),
+            references: Arc::clone(&open.references),
+            drawn: open.view.drawn(),
+        }
+    }
+
+    /// What a reading made under `now` may say differently, or `None` where it is a reading of
+    /// another document or with other files to import from.
+    fn moved_to(&self, now: &Self) -> Option<Reach> {
+        (Arc::ptr_eq(&self.document, &now.document)
+            && Arc::ptr_eq(&self.references, &now.references))
+        .then(|| self.drawn.moved_to(&now.drawn))
+    }
+}
+
 impl Open {
-    /// Drops everything derived from what the page draws, because the view state moved.
+    /// Drops every reading that what has changed since they were made may have made another, and
+    /// keeps the rest.
     ///
-    /// The one place that says what "the ink is stale" means, and it means two things now rather
-    /// than one: the display list of the page showing, and the readback of every page a search
-    /// has read. Both are functions of the document *and* [`Self::view`], and §8.11's layer
-    /// switch, §12.7.5's field value, §12.5.5's appearance under the pointer and §6.3.2.2's
-    /// delegated widgets each move the second of those two.
+    /// The one place that says what "the ink is stale" means. A reading is a function of the
+    /// document, of the files it may import from and of [`Self::view`], so what each kind of change
+    /// makes stale is asked of the state itself ([`pdf_model::view::Drawn::moved_to`]) and is
+    /// nowhere a caller's claim:
     ///
-    /// **Every page's readback goes, not the page that changed.** A layer switched or a value
-    /// typed is a change to the *state*, and the state is what every cached page was interpreted
-    /// against; the precise alternative — forgetting only the page an annotation sits on — needs
-    /// an invariant about which page that is, maintained at two call sites, and a search that
-    /// returned different results after this change would be a defect rather than a speed-up.
-    /// The cost is that a layer switch makes the next search cold again, which is written down
-    /// in ADR 0256 as the deliberate half of the trade.
-    /// **And it is where [`Self::ink`] moves**, for the same reason it is where the display lists
-    /// go: a host holding pixels of a page cannot tell a re-interpretation of unchanged ink from
-    /// an interpretation of changed ink, and this is the only place in this crate that knows.
-    /// **And it is where the replacements go**, which is the difference between this and
-    /// [`Self::reinterpret`] stated once more in the other direction: §12.5.3's content half was
-    /// interpreted against the view state as it then was, so a layer switched or a value typed
-    /// invalidates it exactly as it invalidates the display list beside it.
+    /// - **A layer, the output's purpose, the pages an import adds** and whatever else a page's
+    ///   content stream is read under: every page, and every readback of one, since the state is
+    ///   what every page was read against.
+    /// - **Anything said of an annotation** — a field's value, whoever gave it, the same field's
+    ///   widgets on other pages and every field a calculation or a script then set; §12.5.5's
+    ///   appearance under the pointer; a mark added, moved or taken away; and an undo or a redo of
+    ///   these: the pages that list that annotation. Their annotations are run again over the content half they
+    ///   kept ([`OnScreen::replaceable`]), or, where none is kept yet, the page is read once more
+    ///   and keeps it ([`OnScreen::worked_in`]).
+    /// - **Nothing an interpretation reads**: no page.
+    ///
+    /// ADR 11264 has the argument and the counts.
+    ///
+    /// **It is where [`Self::ink`] moves**, for the same reason it is where the display lists go: a
+    /// host holding pixels of a page cannot tell a re-interpretation of unchanged ink from an
+    /// interpretation of changed ink, and this is the only place in this crate that knows. The ink
+    /// is the document's and not a page's, so a page that keeps its reading is asked for again
+    /// under the new ink, from the very list the host has.
     ///
     /// **A page that is already shown as an older state had it keeps its reading**
     /// ([`OnScreen::behind`], ADR 10181): it is known not to be the document as it stands, its read is
     /// out or next, and taking its picture away at every key would leave ground where a slow page is
     /// for as long as somebody types.
     pub(crate) fn stale(&mut self) {
+        let Some(before) = self.read_under.take() else {
+            self.every_page_is_stale();
+            return;
+        };
+        let now = Box::new(ReadUnder::of(self));
+        let reach = before.moved_to(&now);
+        if reach.is_none_or(|reach| self.reached_pages_are_stale(&reach)) {
+            self.every_page_is_stale();
+        } else {
+            self.read_under = Some(now);
+        }
+    }
+
+    /// [`Self::stale`] where what changed may reach the content of every page.
+    fn every_page_is_stale(&mut self) {
         self.ink = self.ink.saturating_add(1);
         for on_screen in &mut self.on_screen {
             if on_screen.behind.is_none() {
@@ -44,6 +98,45 @@ impl Open {
         }
         self.readbacks.clear();
         self.kept.clear();
+        // Nothing is held, so whatever is read next says what it is read under.
+        self.read_under = None;
+    }
+
+    /// [`Self::stale`] where `reach` names the annotations that changed. Answers whether it reaches
+    /// further than that, and then has done nothing.
+    fn reached_pages_are_stale(&mut self, reach: &Reach) -> bool {
+        if reach.reaches_content() {
+            return true;
+        }
+        if reach.is_nothing() {
+            return false;
+        }
+        self.ink = self.ink.saturating_add(1);
+        for on_screen in &mut self.on_screen {
+            if on_screen.behind.is_some() {
+                continue;
+            }
+            if reach.reaches(&Listed::on(&self.document, &on_screen.object)) {
+                on_screen.interpreted = None;
+                on_screen.worked_in = true;
+            } else if on_screen.interpreted.is_some() {
+                self.revision = self.revision.saturating_add(1);
+                on_screen.revision = self.revision;
+            }
+        }
+        self.readbacks.forget_where(|listed| reach.reaches(listed));
+        self.kept.reached(self.ink, |page| {
+            reach.reaches(&Listed::on(&self.document, page))
+        });
+        false
+    }
+
+    /// Notes what the reading about to be kept was made under, where it is the first one kept: what
+    /// [`Self::stale`] compares with.
+    pub(crate) fn keeps_a_reading(&mut self) {
+        if self.read_under.is_none() {
+            self.read_under = Some(Box::new(ReadUnder::of(self)));
+        }
     }
 
     /// The display lists go and the ink stays: a re-interpretation the *view* asked for.

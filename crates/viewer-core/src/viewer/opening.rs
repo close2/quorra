@@ -647,6 +647,7 @@ impl Viewer {
                     notes: reports.clone(),
                 });
             }
+            open.keeps_a_reading();
             open.revision = open.revision.saturating_add(1);
             // The page a person is looking at was just interpreted, so a search that starts here
             // — which every find bar's does — need not interpret it again. `doc/todo/49`'s fourth
@@ -657,10 +658,11 @@ impl Viewer {
             // a search reads from must not hold: the search reads such a page whole (ADR 3285).
             if !interpretation.structure_deferred {
                 let order = open.order_of(&interpretation.text, &interpretation.text_layer);
+                let listed = pdf_model::view::Listed::on(&open.document, &object);
                 open.readbacks.put(
                     page,
-                    &Arc::from(interpretation.text.as_str()),
-                    &Arc::new(order),
+                    (&Arc::from(interpretation.text.as_str()), &Arc::new(order)),
+                    listed,
                 );
             }
             let revision = open.revision;

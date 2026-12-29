@@ -82,7 +82,7 @@ flowchart TD
     KEY -->|"the whole value, then the commit"| LOG
     LOG -->|"before a widget takes it, and at the commit"| SCRIPT
     SCRIPT -->|"stands, rewritten, or refused"| LOG
-    LOG -->|"the page is stale"| DRAW
+    LOG -->|"the pages showing the field are stale"| DRAW
     DRAW -->|"a form XObject in the display list"| PAGE
     LOG -->|"Command::Save"| SAVE
 ```
@@ -132,7 +132,7 @@ field may have `/Kids` — more fields, or widget annotations — and the tree i
    `field_tree.rs::widgets_on_page_by_field_name` is what a page being shown asks
    (`CLAUDE.md` principle 2, nothing eager). Neither is walked again per question: `/Fields`' own
    walk and the every-page table are each made once and kept beside the document, in
-   `crates/pdf-syntax/src/document.rs::derived`, and a page's recovery starts from a copy of the first (ADR 4458). Each
+   `crates/pdf-syntax/src/document.rs::derived`, and a page's recovery goes on from the first without a copy of it (ADRs 4458, 11265). Each
    qualified name in the table is a link to its parent's, so a deep tree costs one link per field
    (ADR 4657).
 5. **A host is handed a description, not a picture.** `crates/pdf-model/src/form.rs::fields` turns
@@ -144,6 +144,7 @@ field may have `/Kids` — more fields, or widget annotations — and the tree i
    (`Query::FieldAt`, in `crates/viewer-core/src/viewer/answers.rs`), under the open view state;
    `fields.rs::field_at` is the same test under the state the document opens in, so a widget on a
    layer its default configuration turns off is no field under the pointer by either (ADR 9321).
+   The widgets there are looked up by `field_tree.rs::last_named`, which makes no table (ADR 11265).
 
 ```mermaid
 flowchart LR
@@ -166,7 +167,7 @@ flowchart LR
 `crates/pdf-model/src/view/fields.rs`, `crates/viewer-core/src/query.rs`,
 `crates/viewer-core/src/viewer/geometry.rs`, `crates/pdf-syntax/src/document.rs`,
 `crates/pdf-syntax/src/document/objects.rs`, `crates/pdf-model/src/view/field_name.rs`,
-`crates/viewer-core/src/viewer/answers.rs`, ADR 1653, ADR 2448, ADR 4458, ADR 4657, ADR 9321 and ADR 10083. Redraw it
+`crates/viewer-core/src/viewer/answers.rs`, ADR 1653, ADR 2448, ADR 4458, ADR 4657, ADR 9321, ADR 10083 and ADR 11265. Redraw it
 when the field table stops being kept once per document, when a host is handed something other than `FormField`, or when a field
 comes to be addressed by anything but its fully qualified name.
 
@@ -363,7 +364,7 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    (`crates/viewer-core/src/viewer/outcomes.rs`'s `import`, ADR 8357).
 2. **It resolves the edit and logs it.** `crates/viewer-core/src/open.rs::Done` is what was *done*,
    as opposed to what was asked; `Open::commit` (`crates/viewer-core/src/open/edits.rs`) applies the entry to the view state and pushes it, so
-   that an undo and a redo replay the log (ADR 1787), and marks the page stale. What the document did to
+   that an undo and a redo replay the log (ADR 1787), and drops what the pages showing the field were read as (`Open::stale`, ADR 11264). What the document did to
    its fields itself — its opening's scripts, a reset, an import, a timer — is no entry a person made
    and is kept beside the entry it followed, so the replay puts it back where it stood
    (`crates/pdf-model/src/view/beside_the_log.rs`, ADR 10051). What a person's answer lets a script do
@@ -436,7 +437,7 @@ sequenceDiagram
     E->>O: Done::SetField
     O->>V: apply: type takes it, read-only unless lifted, keystroke script, fits
     V-->>O: widgets that took it
-    O-->>H: Event::Dirty, the page stale
+    O-->>H: Event::Dirty, the pages showing the field stale
     H->>E: Command::CommitField (or Tab: Command::Focused)
     E->>V: commit_field via Open::commit_field
     V-->>H: Accepted, or Event::Reported with the refusal
@@ -573,8 +574,12 @@ fields and the document-level scripts, or when the default level changes.
 **Question answered:** what does the field look like now that it says something its stored stream
 does not?
 
-The edit made the page stale, so the next frame interprets it again, and the page walk's stage 3
-draws the page's annotations after its content
+The edit made stale every page that shows one of the field's widgets, and no other: what a page's
+content reads of the view state did not move, and each annotation reads only what is said of itself
+(`crates/pdf-model/src/view/drawn.rs`, ADR 11264). The first edit on a page interprets it again whole
+and keeps its content half; every later one runs only the annotations again over that half
+(`crates/pdf-model/src/content.rs::replace`). Either way the page walk's stage 3 draws the page's
+annotations after its content
 (`crates/pdf-model/src/content/annotations.rs::draw_annotations`, §12.5.5). For object 6,
 `draw_annotations` asks the view state about the widget (`ViewState::annotation_on`, which gathers
 `ViewState::annotation`'s `AnnotationView`, whose `value` is now `FieldValue::Edited`) and hands it
@@ -627,7 +632,7 @@ committed (ADR 1604).
 
 ```mermaid
 flowchart TD
-    STALE["the page is stale<br/>viewer-core/src/open/interpretation.rs::stale"]
+    STALE["the pages showing the field are stale<br/>viewer-core/src/open/interpretation.rs::stale"]
     ANN["draw_annotations<br/>pdf-model/src/content/annotations.rs<br/>clause 12.5.5"]
     DEC["annotation::decide is handed the view state's answer<br/>pdf-model/src/annotation.rs, pdf-model/src/view/annotations.rs<br/>FieldValue::Edited"]
     REGEN["the stored stream is stale: splice /Tx BMC to EMC<br/>appearance.rs::regenerates, regenerate<br/>clause 12.7.2, 12.7.4.3"]
@@ -652,9 +657,9 @@ flowchart TD
 `crates/pdf-model/src/annotation.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-model/src/variable_text.rs`,
 `crates/pdf-model/src/content/font.rs`, `crates/viewer-core/src/open/interpretation.rs`,
-`crates/pdf-model/src/view.rs`, `crates/pdf-model/src/content.rs`,
+`crates/pdf-model/src/view.rs`, `crates/pdf-model/src/view/drawn.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-font/src/loading/findings.rs`, ADR 0112, ADR 1579, ADR 1604, ADR 1956, ADR 1974,
-ADR 6093, ADR 6261 and ADR 8757. Redraw it when an edited value stops making the stored stream stale,
+ADR 6093, ADR 6261, ADR 8757 and ADR 11264. Redraw it when an edited value stops making the stored stream stale,
 when the splice gives way to a whole reconstruction, when the layout's font cache moves, or when a
 toolkit host starts drawing the widget's appearance under its control.
 

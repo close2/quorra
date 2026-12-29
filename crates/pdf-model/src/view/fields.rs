@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
-use super::field_tree::{Omitted, field_table, widgets_by_field_name};
+use super::field_tree::{last_named, widgets_by_field_name};
 use super::form_import::{FormImport, Standing, Stated, Taken};
 use super::pages::NamedPageAppearances;
 use super::{
@@ -1676,25 +1676,11 @@ pub fn field_at_in_view(
     x: f32,
     y: f32,
 ) -> Option<FieldName> {
-    named(document, page, &widgets_at(document, page, view, x, y))
-}
-
-/// The field the last of `widgets` belongs to that §12.7.4.2's tree names.
-fn named(document: &Document, page: &crate::Page, widgets: &[ObjectId]) -> Option<FieldName> {
-    let mut names: BTreeMap<ObjectId, QualifiedName> = BTreeMap::new();
-    // The pointer is over this page, so this page's omitted roots are the ones it can reach.
-    for (name, widgets) in field_table(document, Omitted::OnPage(&page.dict)) {
-        for widget in widgets {
-            names.insert(widget, name.clone());
-        }
-    }
-    let mut found = None;
-    for id in widgets {
-        found = names.get(id).map(|qualified| (qualified, *id)).or(found);
-    }
-    found.map(|(qualified, id)| FieldName {
-        qualified: qualified.clone(),
-        alternative: alternative_name(document, id),
+    let widgets = widgets_at(document, page, view, x, y);
+    let (qualified, widget) = last_named(document, &page.dict, &widgets)?;
+    Some(FieldName {
+        qualified,
+        alternative: alternative_name(document, widget),
     })
 }
 

@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use pdf_model::view::Listed;
+
 use super::layout::damage;
 use super::{DocumentId, Viewer};
 use crate::command::{Command, Find, FindDirection, PageTarget};
@@ -114,12 +116,13 @@ impl Viewer {
             // reading left §14.9's structure for later — which is that reading's second half, not
             // a search's (ADR 3285).
             if !open.readbacks.holds(page)
-                && let Some((text, order)) = open.readback(page).map(|readback| {
-                    let order = open.order_of(&readback.text, &readback.placed);
-                    (Arc::<str>::from(readback.text.as_str()), Arc::new(order))
-                })
+                && let Some(on_screen) = open.on(page)
+                && let Some(readback) = on_screen.readback(open)
             {
-                open.readbacks.put(page, &text, &order);
+                let order = Arc::new(open.order_of(&readback.text, &readback.placed));
+                let text = Arc::<str>::from(readback.text.as_str());
+                let listed = Listed::on(&open.document, &on_screen.object);
+                open.readbacks.put(page, (&text, &order), listed);
             }
             if let Some(held) = open.readbacks.get(page) {
                 return Some(held);
@@ -131,7 +134,10 @@ impl Viewer {
             Arc::new(open.order_of(&read.interpretation.text, &read.interpretation.text_layer));
         let text: Arc<str> = Arc::from(read.interpretation.text);
         if let Some(open) = self.documents.get_mut(&id) {
-            open.readbacks.put_where_it_fits(page, &text, &order);
+            open.keeps_a_reading();
+            let listed = Listed::on(&open.document, &read.object);
+            open.readbacks
+                .put_where_it_fits(page, (&text, &order), listed);
         }
         Some((text, order))
     }

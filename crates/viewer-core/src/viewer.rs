@@ -1404,6 +1404,9 @@ fn players_of(plays_here: bool, shows_video_here: bool) -> pdf_model::media::Pla
 }
 
 #[cfg(test)]
+mod kept_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{Command, DocumentId, Viewer};
 

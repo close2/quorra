@@ -791,12 +791,12 @@ pub fn interpret_ledgered(document: &Document, page: &Page) -> (Interpretation, 
 /// reading a byte of its content stream again. `None` is a page the clause has nothing to say
 /// about, and a caller that gets one re-interprets or does nothing at all.
 ///
-/// **The replacement is against this `state`**, and that is a precondition rather than a
-/// courtesy: everything but the magnification — §8.11's optional content, §12.7.5's field values,
-/// §12.5.5's appearance under the pointer, §6.3.2.2's delegated widgets — was resolved while the
-/// content half ran and is baked into what this carries. A caller that changes any of those
-/// throws the replacement away and interprets again; `viewer_core::Open::stale` is that one
-/// place, and `viewer_core::Open::reinterpret` is the one that keeps it.
+/// **The replacement is against what the content half reads of this `state`**, and that is a
+/// precondition rather than a courtesy: §8.11's optional content, the output's purpose and what
+/// else [`Reach::reaches_content`](crate::view::Reach::reaches_content) speaks for are baked into
+/// what this carries. A caller that changes any of those throws the replacement away and
+/// interprets again (`viewer_core::Open::stale`); the magnification and everything that is said of
+/// an annotation — a field's value, §12.5.5's appearance under the pointer — may move under it.
 ///
 /// [`interpret_with_fonts`] is this function with the replacement dropped, so the two cannot
 /// diverge.
@@ -819,18 +819,45 @@ pub fn interpret_replaceable(
     )
 }
 
+/// [`interpret_replaceable`] for a page a person is working in: the content half is kept whether or
+/// not the magnification moves an annotation, so that a letter typed into a field is one more run
+/// of the annotation pass and no reading of the page (ADR 11264).
+///
+/// `None` for a page whose seam cannot be kept: one §11.4.7 draws in planes, which is several
+/// interpretations put together, and one §8.7.3.1's tiling makes a function of the magnification.
+///
+/// It costs a second copy of the page's list for as long as the replacement is held, which is why
+/// it is asked for only once somebody has changed something on the page.
+#[must_use]
+pub fn interpret_keeping_content(
+    document: &Document,
+    page: &Page,
+    state: &crate::view::ViewState,
+    fonts: &FontCache,
+    references: &Supply,
+) -> (Interpretation, Option<Replacement>) {
+    interpreted(
+        document,
+        page,
+        state,
+        fonts,
+        references,
+        Keep::Content,
+        None,
+    )
+}
+
 /// Runs §12.5.3's annotation pass again, over the content half a [`Replacement`] kept.
 ///
 /// The page's content stream is not read: `draw_annotations` runs last, so everything it
 /// contributes is a tail on every one of the interpreter's accumulators, and this restores the
-/// state at that seam and runs the tail against `state`'s magnification. The result is the
+/// state at that seam and runs the tail against `state`. The result is the
 /// [`Interpretation`] a whole re-interpretation would have produced —
 /// `a_replaced_page_is_the_page_it_would_have_been_interpreted_as` checks that field by field
 /// over every corpus page the clause is about.
 ///
-/// `state` must be the one the replacement was made against but for
-/// [`ViewState::set_magnification`](crate::view::ViewState::set_magnification); see
-/// [`interpret_replaceable`].
+/// `state` must be one whose content half reads as that of the one the replacement was made
+/// against; see [`interpret_replaceable`].
 #[must_use]
 pub fn replace(
     document: &Document,
@@ -884,6 +911,29 @@ enum Keep {
     Nothing,
     /// The content half, where §12.5.3 makes this page's placement depend on the magnification.
     Replacement,
+    /// The content half of any page: a person is changing what its annotations draw.
+    Content,
+}
+
+impl Keep {
+    /// Whether the content half is kept before the annotations are drawn, on a page `any_no_zoom`
+    /// says has one the magnification moves.
+    fn asks_for_the_seam(self, any_no_zoom: impl FnOnce() -> bool) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Replacement => any_no_zoom(),
+            Self::Content => true,
+        }
+    }
+
+    /// Whether what was kept beside `interpretation` has a use, now that the annotations are drawn.
+    const fn is_worth_it(self, interpretation: &Interpretation) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Replacement => interpretation.view_dependent,
+            Self::Content => true,
+        }
+    }
 }
 
 /// What [`replace`] needs to put §12.5.3's annotations somewhere else on an already-interpreted
@@ -1032,7 +1082,7 @@ fn interpreted_unwatched(
                 draw_separated(&mut grey, separated);
             }
             let replacement = checkpoint
-                .filter(|_| grey.view_dependent)
+                .filter(|_| keep.is_worth_it(&grey))
                 .map(|checkpoint| Replacement {
                     checkpoint,
                     presses,
@@ -1080,13 +1130,14 @@ fn interpreted_unwatched(
         );
         draw_separated(&mut interpretation, separated);
     }
-    // A checkpoint the pass then found nothing to use is dropped rather than kept: the seam's
-    // condition is Table 167's bit read off the file, and `draw_annotations` may decline to draw
-    // the annotation that set it (§12.5.3's Hidden, §8.11.3.3's `/OC`, §12.6.4.11's action,
-    // §6.3.2.2's delegation), in which case the page is not view-dependent after all and a
-    // replacement of it would be a second copy of a list nothing will ask for.
+    // A checkpoint kept for the magnification alone, which the pass then found nothing to use, is
+    // dropped rather than kept: the seam's condition is Table 167's bit read off the file, and
+    // `draw_annotations` may decline to draw the annotation that set it (§12.5.3's Hidden,
+    // §8.11.3.3's `/OC`, §12.6.4.11's action, §6.3.2.2's delegation), in which case the page is not
+    // view-dependent after all and a replacement of it would be a second copy of a list nothing
+    // will ask for.
     let replacement = checkpoint
-        .filter(|_| interpretation.view_dependent)
+        .filter(|_| keep.is_worth_it(&interpretation))
         .map(|checkpoint| Replacement {
             checkpoint,
             presses,
@@ -2641,8 +2692,9 @@ fn interpret_into(
     // re-place, so it keeps no checkpoint: §8.7.3.1's lattice is laid while the content stream
     // runs, and `replace` would put a new magnification's annotations over the old one's tiles
     // (ADR 1080).
-    let checkpoint = (keep == Keep::Replacement
-        && interpreter.any_no_zoom(page)
+    // Where a person is working in the page's annotations, every annotation of it is one to draw
+    // again, and the seam is kept whatever the flags say (ADR 11264).
+    let checkpoint = (keep.asks_for_the_seam(|| interpreter.any_no_zoom(page))
         && !interpreter.magnified_tiling)
         .then(|| interpreter.checkpoint());
     let (interpretation, drawable) = complete(document, page, base, interpreter);

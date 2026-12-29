@@ -14,15 +14,19 @@ use viewer_core::{Answer, Command, DocumentId, Event, Query, ScriptRunners, Scri
 
 const DOCUMENT: DocumentId = DocumentId(1);
 
-/// Three pages and an open action whose script the runner below answers.
+/// Three pages, a text field on the first, and an open action whose script the runner below answers.
 fn three_pages() -> Vec<u8> {
     let bodies = [
-        "<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (go\\(\\);) >> >>"
+        "<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (go\\(\\);) >> \
+         /AcroForm << /Fields [6 0 R] /DA (/F1 12 Tf 0 g) /DR << /Font << /F1 7 0 R >> >> >> >>"
             .to_owned(),
         "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [6 0 R] >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /F 4 /FT /Tx /T (clock) /Rect [20 20 120 40] >>"
+            .to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
     ];
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
@@ -177,7 +181,7 @@ fn a_scripts_sound_is_an_event_after_the_command_that_asked() {
 }
 
 /// A runner whose open action sets one timeout, and whose timeout's run either only asks for a
-/// sound or asks for `/CO` to be walked, which can write what a page draws.
+/// sound or writes the value the first page's field shows.
 #[derive(Debug)]
 struct Ticking {
     draws: bool,
@@ -192,7 +196,10 @@ impl ScriptRunner for Ticking {
                 period: 500,
                 repeat: false,
             }],
-            ScriptSite::Timer if self.draws => vec![ScriptEdit::Calculate],
+            ScriptSite::Timer if self.draws => vec![ScriptEdit::Value {
+                field: "clock".to_owned(),
+                value: "12:00".to_owned(),
+            }],
             ScriptSite::Timer => vec![ScriptEdit::Beep {
                 sound: Sound::Default,
             }],
@@ -229,8 +236,8 @@ fn inks(events: &[Event]) -> Vec<u64> {
 }
 
 /// A timer whose script changes nothing a page draws leaves the page as it was interpreted: the
-/// tick it runs at asks for no render, where the same tick under a script that asks for `/CO`'s
-/// walk asks for one of new ink (ADRs 1762, 1771).
+/// tick it runs at asks for no render, where the same tick under a script that writes the value the
+/// page shows asks for one of new ink (ADRs 1762, 11264).
 #[test]
 fn a_timer_that_changes_nothing_drawn_does_not_interpret_the_page_again() {
     for draws in [false, true] {

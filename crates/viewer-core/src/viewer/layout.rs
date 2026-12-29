@@ -419,6 +419,7 @@ impl Viewer {
                 raster: placed.raster,
                 interpreted: None,
                 replaceable: None,
+                worked_in: false,
                 behind: None,
                 revision: 0,
                 shown: None,
