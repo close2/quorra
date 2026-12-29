@@ -221,6 +221,18 @@ impl Interpreter<'_> {
         self.cmyk_group = cmyk_group;
     }
 
+    /// Tells the ledger that a mask's group has begun. The selections are kept without its object: a
+    /// soft mask's group is the construct the survey does not walk, so nothing under it is
+    /// compared. Where the run is asked for its pictures, the group is one of the streams read.
+    fn enter_mask_ledger_frame(&self, group: Option<pdf_syntax::ObjectId>) {
+        self.enter_ledger_frame(crate::content::ledger::Route::SoftMask, None);
+        if let Some(ledger) = self.ledger
+            && let Some(pictures) = ledger.borrow_mut().pictures()
+        {
+            pictures.begun(group);
+        }
+    }
+
     /// Makes the mask group `id` the content site a repair inside it is logged at, and returns the
     /// site it replaced, for the caller to put back. §11.6.5.1's `/G` is a form `XObject`, so a
     /// repair made inside it is logged at the group's own object, as `draw_xobject` logs one
@@ -440,10 +452,7 @@ impl Interpreter<'_> {
         // `draw_xobject` has made this replacement since the clause was first read; this is
         // the second door into the same room.
         let saved_base = std::mem::replace(&mut self.base, inner.transform);
-        // The group's own object is not to hand here — `SoftMaskRequest` carries the stream
-        // resolved — and the ledger needs the route more than the object: a soft mask's group
-        // is the construct the survey does not walk, so nothing under it is compared.
-        self.enter_ledger_frame(crate::content::ledger::Route::SoftMask, None);
+        self.enter_mask_ledger_frame(request.group_id);
         let outer_stream = self.enter_mask_group_site(request.group_id);
         let admitted = self.one_colour.admitted;
         // Nothing the group shows is text of the page (§11.6.5.1, `ReadingMark`), so what its

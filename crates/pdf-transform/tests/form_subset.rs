@@ -709,13 +709,13 @@ fn a_merge_of_some_pages_carries_the_default_fonts_they_name() {
 }
 
 /// Where the names are not to be had from a default appearance string, they are had from the
-/// other places §12.7.4.3 and §12.7.4.4 look, and where those cannot be followed all of `/DR`
+/// other places §12.7.4.3 looks, and where those cannot be followed all of `/DR`
 /// crosses.
 #[test]
 fn a_font_asked_for_by_another_way_crosses() {
     let whole = || Some(vec!["Fa".to_owned(), "Fb".to_owned(), "Fc".to_owned()]);
     for (page, widget, note, fonts) in [
-        // §12.7.4.4: a rich text string names a face by its family.
+        // Table 228 `/RV`: a rich text string names a face by its family.
         ("2", "/DA (/Fb 1 Tf) /RV (<p>x</p>)", "", whole()),
         ("3", "", "/DA (/Fb 1 Tf) /RC (<p>x</p>)", whole()),
         // A script that chooses the field's font, and one that does not.

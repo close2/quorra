@@ -1,6 +1,6 @@
 # 10813 — A picture is made smaller from the bar that says how large it is
 
-Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3459. Clauses: ISO 32000-2 §7.4.8, §8.9.5, §8.9.6. Follows ADRs 2138 and 2139; owes what `doc/todo/57` calls `downsample=`.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3459. Clauses: ISO 32000-2 §7.4.8, §8.9.5, §8.9.6. Follows ADRs 2138 and 2139. Point 5 and the walk are built, by ADR 11142.
 
 ## Context
 

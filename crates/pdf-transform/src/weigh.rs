@@ -19,6 +19,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::serialize::{Edits, Streams};
 
 use crate::json::Value;
+use crate::smaller::dots::{Album, Made, PictureDone, PicturePlan, STEPS, stays};
 use crate::smaller::{HeavyPage, size};
 use crate::{Budget, Listed, Report};
 
@@ -104,9 +105,83 @@ pub struct Weighing {
     pub heavy: Vec<HeavyPage>,
     /// The dots an inch that was asked of.
     pub dots: u16,
+    /// What each setting of `--images` would make of the pictures, the least loss first; none
+    /// where the file holds no picture.
+    pub pictures: Vec<PicturesWeighed>,
+}
+
+/// What one setting would make of a file's pictures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PicturesWeighed {
+    /// The setting.
+    pub plan: PicturePlan,
+    /// Every picture, and what would become of it.
+    pub done: Vec<PictureDone>,
+}
+
+impl PicturesWeighed {
+    /// How many pictures would be written smaller, and what all of them take before and after.
+    #[must_use]
+    pub fn totals(&self) -> (usize, usize, usize) {
+        let changed = self
+            .done
+            .iter()
+            .filter(|one| matches!(one.made, Made::Smaller { .. }))
+            .count();
+        let sum = |of: &dyn Fn(&PictureDone) -> usize| {
+            self.done.iter().map(of).fold(0, usize::saturating_add)
+        };
+        (changed, sum(&|one| one.bytes), sum(&PictureDone::after))
+    }
+
+    /// The line a person reads.
+    fn line(&self) -> String {
+        let (changed, before, after) = self.totals();
+        format!(
+            "  {}\t{changed} of {} pictures\t{} becomes {}",
+            self.plan.setting(),
+            self.done.len(),
+            size(before),
+            size(after)
+        )
+    }
+
+    /// The same for the JSON report.
+    fn to_json(&self) -> Value {
+        let (changed, before, after) = self.totals();
+        Value::Object(vec![
+            ("images".to_owned(), Value::text(self.plan.setting())),
+            ("changed".to_owned(), Value::count(changed)),
+            ("count".to_owned(), Value::count(self.done.len())),
+            ("bytes_before".to_owned(), Value::count(before)),
+            ("bytes_after".to_owned(), Value::count(after)),
+        ])
+    }
 }
 
 impl Weighing {
+    /// Says beside each of the largest pictures how many dots an inch it has where it stands.
+    fn say_the_dots(&mut self, pictures: &[PicturesWeighed]) {
+        let Some(known) = pictures.first() else {
+            return;
+        };
+        for part in &mut self.parts {
+            if part.share != Share::Pictures {
+                continue;
+            }
+            for one in &mut part.largest {
+                let dots = known
+                    .done
+                    .iter()
+                    .find(|done| done.object == one.object)
+                    .and_then(|done| done.dots);
+                if let Some(dots) = dots {
+                    one.what = format!("{}, {dots} an inch", one.what);
+                }
+            }
+        }
+    }
+
     /// The lines a person reads.
     #[must_use]
     pub fn lines(&self) -> Vec<String> {
@@ -137,6 +212,17 @@ impl Weighing {
             size(self.rest),
             percent(self.rest)
         ));
+        if !self.pictures.is_empty() {
+            lines.push("the pictures, if they lost something (--images)".to_owned());
+        }
+        lines.extend(self.pictures.iter().map(PicturesWeighed::line));
+        if let Some(gentlest) = self.pictures.first() {
+            lines.extend(
+                stays(&gentlest.done)
+                    .into_iter()
+                    .map(|line| format!("  {line}")),
+            );
+        }
         if !self.heavy.is_empty() {
             lines.push("heavy pages, if they were drawn (--draw-heavy)".to_owned());
         }
@@ -189,6 +275,10 @@ impl Weighing {
             "heavy_pages".to_owned(),
             Value::Array(self.heavy.iter().map(HeavyPage::to_json).collect()),
         ));
+        fields.push((
+            "pictures_by_setting".to_owned(),
+            Value::Array(self.pictures.iter().map(PicturesWeighed::to_json).collect()),
+        ));
         Value::Object(fields)
     }
 }
@@ -200,14 +290,31 @@ pub struct WeighPlan {
     pub source: usize,
     /// The dots an inch at which the heavy pages would be drawn.
     pub dots: u16,
+    /// The one setting asked about for the pictures; [`STEPS`] where none is.
+    pub pictures: Option<PicturePlan>,
 }
 
 /// Runs the plan: everything into the report, nothing into a sink.
 pub(crate) fn run(plan: WeighPlan, document: &Document, budget: &Budget, report: &mut Report) {
     let heavy = crate::smaller::draw(document, plan.dots, Streams::DEFAULT, budget, &Edits::new());
-    report
-        .listed
-        .push(Listed::Weighing(weigh(document, heavy.pages, plan.dots)));
+    let album = Album::of(document, Streams::DEFAULT);
+    let pictures = if album.is_empty() {
+        Vec::new()
+    } else {
+        let plans = plan
+            .pictures
+            .map_or_else(|| STEPS.to_vec(), |one| vec![one]);
+        let weighed = album.weigh(&plans);
+        plans
+            .into_iter()
+            .zip(weighed)
+            .map(|(plan, done)| PicturesWeighed { plan, done })
+            .collect()
+    };
+    let mut weighing = weigh(document, heavy.pages, plan.dots);
+    weighing.say_the_dots(&pictures);
+    weighing.pictures = pictures;
+    report.listed.push(Listed::Weighing(weighing));
 }
 
 /// Weighs a document. `heavy` is what drawing its heavy pages at `dots` an inch would give.
@@ -260,6 +367,7 @@ fn weigh(document: &Document, heavy: Vec<HeavyPage>, dots: u16) -> Weighing {
         rest,
         heavy,
         dots,
+        pictures: Vec::new(),
     }
 }
 

@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use pdf_syntax::{Object, ObjectId};
 
+use super::placed_pictures::PlacedPictures;
 use super::survey::Survey;
 
 /// How many distinct selections one ledger keeps before it stops and says so.
@@ -178,6 +179,9 @@ pub struct Ledger {
     /// What the marks and the shown strings came to, where the caller asked for it
     /// ([`Ledger::surveying`]).
     survey: Option<Survey>,
+    /// How large the page places each picture, where the caller asked for that and for no picture
+    /// to be drawn ([`Ledger::placing`]).
+    pictures: Option<PlacedPictures>,
     /// The entries of [`super::Interpretation::text_layer`] whose text the file does not state, with
     /// the font each is shown in.
     assumed_text: BTreeMap<usize, Arc<ShownFont>>,
@@ -213,6 +217,25 @@ impl Ledger {
             survey: Some(Survey::default()),
             ..Self::default()
         }
+    }
+
+    /// An empty ledger that keeps how large each picture stands, for a run that draws none
+    /// ([`super::place_pictures`]).
+    pub(super) fn placing() -> Self {
+        Self {
+            pictures: Some(PlacedPictures::default()),
+            ..Self::default()
+        }
+    }
+
+    /// What [`Self::placing`] kept, and the ledger spent.
+    pub(super) fn into_pictures(self) -> Option<PlacedPictures> {
+        self.pictures
+    }
+
+    /// The pictures' places, where this ledger keeps them.
+    pub(super) const fn pictures(&mut self) -> Option<&mut PlacedPictures> {
+        self.pictures.as_mut()
     }
 
     /// The survey, where this ledger was made by [`Ledger::surveying`].
@@ -411,6 +434,9 @@ impl Ledger {
             && let Some(survey) = self.survey.as_mut()
         {
             survey.form_entered(&self.frames, stream);
+        }
+        if let Some(pictures) = self.pictures.as_mut() {
+            pictures.begun(stream);
         }
         self.frames.push(Frame { route, stream });
         self.ordinals.push(0);

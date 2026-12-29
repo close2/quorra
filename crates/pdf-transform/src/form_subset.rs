@@ -291,8 +291,8 @@ impl Asked {
 
     /// Adds the names in one dictionary's `/DA`.
     ///
-    /// Rich text names a face by its family (§12.7.4.4), and a script may set a field in any font
-    /// of the form, so a dictionary that states either asks for the whole of `/DR`.
+    /// Rich text (§12.7.4.3 Table 228 `/RV`) names a face by its family, and a script may set a
+    /// field in any font of the form, so a dictionary that states either asks for the whole of `/DR`.
     fn default_appearance(&mut self, document: &Document, dict: &Dictionary) {
         let rich = ["RV", "RC", "DS"].iter().any(|key| dict.get(key).is_some());
         let scripted = ["A", "AA"]

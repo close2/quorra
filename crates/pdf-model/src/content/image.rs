@@ -72,7 +72,9 @@ impl Interpreter<'_> {
         // the content, so that such a page pays one lookup and starts nothing — and asked
         // *first*, because the pool's own size is not a free question: the first asking starts
         // rayon's threads, which a page of text must not pay for.
-        if resources.get("XObject").is_none() && resources.get("Pattern").is_none() {
+        if (resources.get("XObject").is_none() && resources.get("Pattern").is_none())
+            || self.places_pictures()
+        {
             return None;
         }
         // And a page whose dictionaries reach fewer than two images a decode ahead could take has
@@ -112,6 +114,49 @@ impl Interpreter<'_> {
                 black: initial.use_black_pt_comp,
             },
         })
+    }
+
+    /// Whether an image is done with before it is made a raster: a stencil painted with a pattern,
+    /// which is the pattern's to draw, or any image of a run that is only asked where its pictures
+    /// stand, which `draw_xobject` noted.
+    fn needs_no_raster(
+        &mut self,
+        stream: &Arc<pdf_syntax::Stream>,
+        stencil: bool,
+        (name, resources): (&str, &Dictionary),
+        state: &GraphicsState,
+    ) -> bool {
+        if stencil && state.fill_pattern.is_some() {
+            self.stencil_through_a_pattern(stream, name, resources, state);
+            return true;
+        }
+        self.places_pictures()
+    }
+
+    /// Whether this run is asked where its pictures stand and draws none
+    /// ([`super::place_pictures`]).
+    fn places_pictures(&self) -> bool {
+        self.ledger
+            .is_some_and(|ledger| ledger.borrow_mut().pictures().is_some())
+    }
+
+    /// Notes how large a `Do` places a picture, shown or hidden, where the run was asked.
+    pub(super) fn note_picture_placed(
+        &self,
+        named: Option<pdf_syntax::ObjectId>,
+        dict: &Dictionary,
+        state: &GraphicsState,
+    ) {
+        if let Some(ledger) = self.ledger
+            && let Some(pictures) = ledger.borrow_mut().pictures()
+            && self
+                .document
+                .get_key(dict, "Subtype")
+                .as_name()
+                .is_some_and(|name| name.as_bytes() == b"Image")
+        {
+            pictures.placed(named, state.transform);
+        }
     }
 
     /// What is said of an image before it is drawn, whatever its raster, in this order and each
@@ -399,8 +444,7 @@ impl Interpreter<'_> {
             self.document.get_key(&stream.dict, "ImageMask"),
             Object::Boolean(true)
         );
-        if stencil && state.fill_pattern.is_some() {
-            self.stencil_through_a_pattern(stream, name, resources, state);
+        if self.needs_no_raster(stream, stencil, (name, resources), state) {
             return;
         }
 

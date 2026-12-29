@@ -22,16 +22,20 @@
 //! What it costs is said beside each page: its lines no longer stay sharp when enlarged, and they
 //! cannot be taken out or edited.
 
+pub mod at_most;
+pub mod dots;
 mod page;
 mod painting;
 mod picture;
 mod programs;
+mod samples;
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use pdf_model::Pages;
 use pdf_syntax::Document;
-use pdf_syntax::object::{Object, ObjectId};
+use pdf_syntax::object::{Name, Object, ObjectId};
 use pdf_syntax::serialize::{Edits, Streams};
 
 use crate::Budget;
@@ -157,6 +161,28 @@ impl HeavyPage {
     }
 }
 
+/// What was lost and what was tried, for the JSON report.
+pub(crate) fn to_json(
+    heavy: &[HeavyPage],
+    pictures: &[dots::PictureDone],
+    tried: &[at_most::Tried],
+) -> [(String, Value); 3] {
+    [
+        (
+            "heavy_pages".to_owned(),
+            Value::Array(heavy.iter().map(HeavyPage::to_json).collect()),
+        ),
+        (
+            "pictures".to_owned(),
+            Value::Array(pictures.iter().map(dots::PictureDone::to_json).collect()),
+        ),
+        (
+            "tried".to_owned(),
+            Value::Array(tried.iter().map(at_most::Tried::to_json).collect()),
+        ),
+    ]
+}
+
 /// A number of bytes as a person reads it.
 #[must_use]
 pub fn size(bytes: usize) -> String {
@@ -177,8 +203,67 @@ pub fn size(bytes: usize) -> String {
     }
 }
 
+/// What may be lost of the pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PictureLoss {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// What a person stated.
+    Stated(dots::PicturePlan),
+    /// As much as it takes for the file to be at most so many bytes, and no more ([`at_most`]).
+    ToFit(u64),
+}
+
+/// What a person allows a rewrite to lose, and what has been worked out about the document for it:
+/// kept, so that a second rewrite of the same document pays for none of it again.
+pub(crate) struct Losses<'a> {
+    /// The dots an inch the heavy pages are drawn at, where they are.
+    pub(crate) draw_heavy: Option<u16>,
+    /// What is lost of the pictures, where anything is.
+    pub(crate) pictures: Option<dots::PicturePlan>,
+    /// The ceilings the pages are drawn under.
+    pub(crate) budget: &'a Budget,
+    /// The heavy pages, once drawn.
+    drawn: OnceCell<Heavy>,
+    /// The pictures, once every page has been read for where they stand.
+    album: OnceCell<dots::Album<'a>>,
+}
+
+impl<'a> Losses<'a> {
+    /// Nothing worked out yet.
+    pub(crate) const fn new(
+        draw_heavy: Option<u16>,
+        pictures: Option<dots::PicturePlan>,
+        budget: &'a Budget,
+    ) -> Self {
+        Self {
+            draw_heavy,
+            pictures,
+            budget,
+            drawn: OnceCell::new(),
+            album: OnceCell::new(),
+        }
+    }
+
+    /// The heavy pages, drawn over what `edits` already change; none where they are not to be.
+    pub(crate) fn heavy(&self, document: &Document, streams: Streams, edits: &Edits) -> Heavy {
+        self.draw_heavy.map_or_else(Heavy::default, |dots| {
+            self.drawn
+                .get_or_init(|| draw(document, dots, streams, self.budget, edits))
+                .clone()
+        })
+    }
+
+    /// The document's pictures.
+    pub(crate) fn album(&self, document: &'a Document, streams: Streams) -> &dots::Album<'a> {
+        self.album
+            .get_or_init(|| dots::Album::of(document, streams))
+    }
+}
+
 /// What drawing a document's heavy pages comes to.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Heavy {
     /// The pages drawn, each the page's object and its new ones, in the source's numbering.
     pub(crate) edits: Edits,
@@ -234,4 +319,31 @@ pub(crate) fn draw(
         });
     }
     heavy
+}
+
+/// Why nothing of a document becomes a picture of a screen's colours: it is made for a printing
+/// condition whose colours are not red, green and blue (§14.11.5).
+pub(crate) fn press(document: &Document) -> Option<String> {
+    let root = document.resolve(document.trailer().get("Root")?);
+    let intents = document.get_key(root.as_dict()?, "OutputIntents");
+    for intent in intents.as_array().unwrap_or_default() {
+        let intent = document.resolve(intent);
+        let Some(intent) = intent.as_dict() else {
+            continue;
+        };
+        let profile = document.get_key(intent, "DestOutputProfile");
+        let components = profile
+            .as_stream()
+            .and_then(|profile| document.integer_key(&profile.dict, "N"));
+        let kind = document.get_key(intent, "S");
+        let is_print = kind.as_name().map(Name::as_bytes) == Some(b"GTS_PDFX");
+        if components.map_or(is_print, |components| components != 3) {
+            return Some(
+                "the file states the press its colours are for (OutputIntents), and a picture's \
+                 are a screen's"
+                    .to_owned(),
+            );
+        }
+    }
+    None
 }

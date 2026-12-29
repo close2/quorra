@@ -361,7 +361,11 @@ fn components_of(document: &Document, space: &Object) -> Option<DctComponents> {
 
 /// The stream's data through every filter of its chain, or `None` where a stage is a codec, a
 /// `/Crypt`, a decode that refused or stopped short, or an entry that names another object.
-fn lossless_chain(document: &Document, dict: &Dictionary, data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn lossless_chain(
+    document: &Document,
+    dict: &Dictionary,
+    data: &[u8],
+) -> Option<Vec<u8>> {
     let filters: Vec<Name> = match dict.get("Filter") {
         None => Vec::new(),
         Some(Object::Name(name)) => vec![name.clone()],

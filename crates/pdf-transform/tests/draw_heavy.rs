@@ -17,7 +17,7 @@ use pdf_syntax::object::Object;
 use pdf_syntax::serialize::{ObjectStreams, Streams};
 use pdf_syntax::{Document, Limits};
 use pdf_transform::optimize::{OptimizePlan, SmallerPlan};
-use pdf_transform::smaller::{Drawn, HeavyPage, MOST_DIFFERENCE};
+use pdf_transform::smaller::{Drawn, HeavyPage, MOST_DIFFERENCE, PictureLoss};
 use pdf_transform::weigh::{Share, WeighPlan, Weighing};
 use pdf_transform::{Budget, Listed, MemorySinks, Origin, Plan, Policy, Source, apply};
 
@@ -117,6 +117,7 @@ fn drawn(bytes: &[u8]) -> (Vec<HeavyPage>, Vec<u8>) {
         &Plan::Smaller(Box::new(SmallerPlan {
             rewrite: rewrite(),
             draw_heavy: Some(DOTS),
+            pictures: PictureLoss::Nothing,
         })),
     )
 }
@@ -395,6 +396,7 @@ fn weighed(bytes: &[u8]) -> Weighing {
         &Plan::Weigh(WeighPlan {
             source: 0,
             dots: DOTS,
+            pictures: None,
         }),
         &[Source::new(bytes.to_vec())],
         &sinks,

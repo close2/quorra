@@ -2291,6 +2291,130 @@ fn a_heavy_page() -> Vec<u8> {
     ])
 }
 
+/// A page of 72 units a side with a grey picture of 400 samples a side on all of it, under a noise
+/// that does not pack: 400 dots an inch.
+fn a_page_with_a_picture() -> Vec<u8> {
+    let mut state = 7u32;
+    let samples: Vec<u8> = (0..400 * 400)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            u8::try_from((state >> 27).saturating_add(100)).expect("under 256")
+        })
+        .collect();
+    let content = "q 72 0 0 72 0 0 cm /P Do Q";
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    let picture = format!(
+        "<</Type/XObject/Subtype/Image/Width 400/Height 400/ColorSpace/DeviceGray\
+         /BitsPerComponent 8/Length {}>>\nstream\n",
+        samples.len()
+    );
+    let bodies = [
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Count 1/Kids[3 0 R]>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 72 72]/Contents 4 0 R\
+          /Resources<</XObject<</P 5 0 R>>>>>>"
+            .to_vec(),
+        format!(
+            "<</Length {}>>\nstream\n{content}\nendstream",
+            content.len()
+        )
+        .into_bytes(),
+        [picture.as_bytes(), &samples, b"\nendstream"].concat(),
+    ];
+    for (body, number) in bodies.iter().zip(1..) {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{number} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let table = out.len();
+    out.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n{table}\n%%EOF\n").as_bytes(),
+    );
+    out
+}
+
+/// `optimize --images` says what the pictures lost, `--at-most` what it tried, and where nothing
+/// fits it writes nothing and ends with 10 (ADR 11142, ADR 11143).
+#[test]
+fn pictures_have_fewer_dots_and_a_file_is_made_to_fit_only_when_asked() {
+    let dir = scratch();
+    std::fs::write(dir.join("in.pdf"), a_page_with_a_picture()).expect("written");
+    let length = |name: &str| std::fs::metadata(dir.join(name)).expect("written").len();
+
+    let (code, _, said) = run(
+        &dir,
+        &[
+            "optimize",
+            "in.pdf",
+            "--images",
+            "downsample=100,above=150,quality=70",
+            "-o",
+            "fewer.pdf",
+        ],
+    );
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("pictures: 1 of 1 written smaller") && said.contains("100 an inch"),
+        "{said}"
+    );
+    let (code, out, _) = run(
+        &dir,
+        &["optimize", "in.pdf", "--what", "--images", "downsample=100"],
+    );
+    assert_eq!(code, 0);
+    let listing = String::from_utf8(out).expect("text");
+    assert!(
+        listing.contains("downsample=100,above=150\t1 of 1 pictures"),
+        "{listing}"
+    );
+
+    let (code, _, said) = run(
+        &dir,
+        &[
+            "optimize",
+            "in.pdf",
+            "--at-most",
+            "0.03MB",
+            "-o",
+            "fits.pdf",
+        ],
+    );
+    assert_eq!(code, 0, "{said}");
+    assert!(length("fits.pdf") <= 30_000, "{said}");
+    assert!(
+        said.contains("at most: nothing lost:") && said.contains("which fits and was written"),
+        "{said}"
+    );
+    let (code, _, said) = run(
+        &dir,
+        &["optimize", "in.pdf", "--at-most", "900b", "-o", "no.pdf"],
+    );
+    assert_eq!(code, 10, "{said}");
+    assert!(said.contains("the nearest is with"), "{said}");
+
+    for refused in [
+        &["--images", "downsample=100,above=99"][..],
+        &["--images", "above=200"],
+        &["--images", "downsample=20"],
+        &["--images", "quality=0"],
+        &["--images", "sharper"],
+        &["--at-most", "ten"],
+        &["--at-most", "0"],
+        &["--at-most", "1.5b"],
+        &["--at-most", "1MB", "--images", "grey"],
+    ] {
+        let words = [&["optimize", "in.pdf", "-o", "no.pdf"][..], refused].concat();
+        assert_eq!(run(&dir, &words).0, 1, "{refused:?}");
+    }
+    assert!(!dir.join("no.pdf").exists());
+}
+
 /// `optimize --what` lists and writes nothing, `--draw-heavy` names each page it drew on standard
 /// error, and without the flag no page is drawn (ADR 11056, ADR 11141).
 #[test]

@@ -96,15 +96,10 @@ paragraph "And a program can ask it for a *file* derived from a document".
   containing `:`"). The colon form is read only by `merge` (ADR 4132), so every other verb opens a
   name such as `scan:5` whole; a `merge` input whose own name ends in a colon and a range is still
   read as a path and a range, and the long form is what would name it. Not built.
-- **Downsampling, `optimize --images downsample=…`** (RFC §6.5's other knob). The DCT encoder the
-  owner chose is built (`mozjpeg-rs` in `pdf-sandbox`'s confined worker, ADR 2138), and over it
-  `optimize --images quality=<n>`, `render --format jpeg` and `images --format jpeg`, each only where
-  asked for (ADR 2139). What remains is resampling "at their placed size": an image's placed size is
-  every `Do` that draws it under each one's CTM, a walk of every content stream this verb otherwise
-  never interprets, so `downsample=` is refused by name until that walk is built. The foreign
-  readback (`tests/foreign_corpus.rs`) asserts bit-identical pages, which a lossy output cannot
-  meet; the lossy pass's readback is qpdf's verdict and both readers drawing the page, which is
-  not yet a lane of that walk.
+- **A foreign reading of a lossy output.** `optimize --images` (ADRs 2138, 2139, 11142) and `--at-most`
+  (ADR 11143) are built; the foreign readback (`tests/foreign_corpus.rs`) asserts bit-identical pages,
+  which a lossy output cannot meet. Its readback is qpdf's verdict and both readers drawing the page,
+  which is not yet a lane of that walk.
 
 ## 2. The RFC 0003 hand-off — taken
 
