@@ -828,7 +828,9 @@ impl InProcess {
                         .into_iter()
                         .filter_map(|listed| match listed {
                             pdf_transform::Listed::Attachment(entry) => Some(entry),
-                            pdf_transform::Listed::Image(_) => None,
+                            // This plan lists attachments and nothing else.
+                            pdf_transform::Listed::Image(_)
+                            | pdf_transform::Listed::Weighing(_) => None,
                         })
                         .collect(),
                 ))

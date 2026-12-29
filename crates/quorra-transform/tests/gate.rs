@@ -235,7 +235,9 @@ fn inventories(bytes: &[u8]) {
             Listed::Attachment(entry) => entry
                 .page
                 .map(|page| (page, entry.file_name.clone().expect("a file name"))),
-            Listed::Image(_) => panic!("an image in an attachment listing"),
+            Listed::Image(_) | Listed::Weighing(_) => {
+                panic!("not an attachment in an attachment listing")
+            }
         })
         .collect();
     assert_eq!(

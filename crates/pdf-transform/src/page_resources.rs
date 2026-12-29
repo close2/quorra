@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_model::Pages;
+use pdf_model::{Page, Pages};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::{Document, Lexer, Token};
 
@@ -150,6 +150,16 @@ pub(crate) fn used(
         return None;
     }
     let names = names_stated(&content)?;
+    naming(document, &page, &names)
+}
+
+/// The page's resources less the entries none of `names` is the key of, or `None` where all are
+/// named or something the page draws could look up one that is not.
+pub(crate) fn naming(
+    document: &Document,
+    page: &Page,
+    names: &BTreeSet<Vec<u8>>,
+) -> Option<Dictionary> {
     let mut out = Dictionary::new();
     let mut left_out = false;
     for (category, entries) in page.resources.iter() {

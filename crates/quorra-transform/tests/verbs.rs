@@ -570,7 +570,9 @@ fn images_are_listed_and_extracted() {
         .iter()
         .map(|listed| match listed {
             Listed::Image(entry) => entry,
-            Listed::Attachment(_) => panic!("an attachment in an image listing"),
+            Listed::Attachment(_) | Listed::Weighing(_) => {
+                panic!("not an image in an image listing")
+            }
         })
         .collect();
     assert!(!entries.is_empty(), "the guide embeds images");
@@ -660,7 +662,9 @@ fn attachments_are_listed_and_saved() {
         .iter()
         .map(|listed| match listed {
             Listed::Attachment(entry) => entry,
-            Listed::Image(_) => panic!("an image in an attachment listing"),
+            Listed::Image(_) | Listed::Weighing(_) => {
+                panic!("not an attachment in an attachment listing")
+            }
         })
         .collect();
     assert!(
@@ -892,7 +896,9 @@ fn native_writes_the_codec_stream_where_it_is_a_file_and_says_so_where_it_is_not
         .iter()
         .map(|listed| match listed {
             Listed::Image(entry) => entry,
-            Listed::Attachment(_) => panic!("an attachment in an image listing"),
+            Listed::Attachment(_) | Listed::Weighing(_) => {
+                panic!("not an image in an image listing")
+            }
         })
         .collect();
     let jpegs = entries
@@ -1028,7 +1034,9 @@ fn file_attachment_annotations_are_listed_with_their_page_and_saved() {
         .iter()
         .map(|listed| match listed {
             Listed::Attachment(entry) => entry,
-            Listed::Image(_) => panic!("an image in an attachment listing"),
+            Listed::Image(_) | Listed::Weighing(_) => {
+                panic!("not an attachment in an attachment listing")
+            }
         })
         .collect();
     let listed: Vec<(usize, String)> = entries
@@ -2256,4 +2264,66 @@ fn a_file_cut_short_is_said_to_be_mended() {
         .map(|line| line.chars().filter(|c| !c.is_ascii_digit()).collect())
         .collect();
     assert_eq!(lines.len(), kinds.len(), "one line a kind: {stderr}");
+}
+
+/// One page of two inches with 24 000 short lines, whose places are a linear congruential
+/// generator's, so that they do not pack.
+fn a_heavy_page() -> Vec<u8> {
+    let mut state = 7_u32;
+    let mut next = || {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        f64::from((state >> 8) % 100_000) / 1000.0 + 20.0
+    };
+    let mut content = String::new();
+    for _ in 0..24_000 {
+        let (x, y) = (next(), next());
+        let (dx, dy) = (next() / 100.0, next() / 100.0);
+        writeln!(content, "{x:.3} {y:.3} m {:.3} {:.3} l S", x + dx, y + dy).expect("a string");
+    }
+    written(&[
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        "<</Type/Pages/Count 1/Kids[3 0 R]>>".to_owned(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 144 144]/Contents 4 0 R/Resources<<>>>>".to_owned(),
+        format!(
+            "<</Length {}>>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ])
+}
+
+/// `optimize --what` lists and writes nothing, `--draw-heavy` names each page it drew on standard
+/// error, and without the flag no page is drawn (ADR 11056, ADR 11141).
+#[test]
+fn a_file_is_weighed_and_its_heavy_page_is_drawn_only_when_asked() {
+    let dir = scratch();
+    std::fs::write(dir.join("in.pdf"), a_heavy_page()).expect("written");
+    let (code, out, _) = run(&dir, &["optimize", "in.pdf", "--what"]);
+    assert_eq!(code, 0);
+    let listing = String::from_utf8(out).expect("text");
+    assert!(listing.contains("painting"), "{listing}");
+    let (code, out, _) = run(&dir, &["optimize", "in.pdf", "--what", "--report=json"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with(b"{"), "a JSON object");
+
+    let (code, _, said) = run(&dir, &["optimize", "in.pdf", "-o", "plain.pdf"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("heavy:"), "{said}");
+    let (code, _, said) = run(
+        &dir,
+        &["optimize", "in.pdf", "--draw-heavy=72", "-o", "drawn.pdf"],
+    );
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("heavy: page 1"), "{said}");
+    let length = |name: &str| std::fs::metadata(dir.join(name)).expect("written").len();
+    assert!(length("drawn.pdf") * 2 < length("plain.pdf"));
+
+    // 72 and 600 are the bounds `--draw-heavy` states, and a weighing has no file to name.
+    for refused in [
+        &["optimize", "in.pdf", "--draw-heavy=71", "-o", "no.pdf"][..],
+        &["optimize", "in.pdf", "--draw-heavy=601", "-o", "no.pdf"],
+        &["optimize", "in.pdf", "--what", "-o", "no.pdf"],
+    ] {
+        assert_eq!(run(&dir, refused).0, 1, "{refused:?}");
+    }
+    assert!(!dir.join("no.pdf").exists());
 }

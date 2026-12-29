@@ -493,6 +493,9 @@ pdf-transform optimize in.pdf --profile email|screen|print -o out.pdf
 pdf-transform optimize in.pdf --linearize -o out.pdf           # phase two, see below
 ```
 
+Two flags came later with ADR 11056: `--what` lists what takes the room and writes nothing, and
+`--draw-heavy[=<dots>]` draws the paths of a page they make large (ADR 11141).
+
 The **structure-preserving school is the proposal** and re-distilling is rejected outright: gs's
 approach discards tagging, form structure, and every object it does not understand — this
 project's whole premise is fidelity to what the producer wrote, and a "compressor" that rewrites

@@ -1374,6 +1374,9 @@ hold becomes §7.3.10's null and is counted. It encrypts where a caller asks —
 `AESV3`, the one configuration Table 20 and §7.6.4.1 leave undeprecated, every unpredictable byte
 supplied from outside so that a plaintext write stays byte-deterministic — and never inherits an
 encryption, because revision 6 stores each password as a one-way hash (ADRs 1161, 1162).
+`optimize --what` says what takes the room in a file and writes nothing, and `optimize --draw-heavy`
+draws the paths of a page whose painting makes the file large, where the picture takes less than
+half and looks the same (ADR 11141).
 `optimize --linearize` writes Annex F's linearised file, every offset computed to a fixed point
 before a byte is written, and `pdf_syntax::linearize::state` says of any file whether it is still
 linearised (ADRs 1293, 1309, 1337). `split` cuts by page, by group or at §12.3.3's outline, each

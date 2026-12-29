@@ -1,6 +1,7 @@
 # 11056 — A document is made smaller after showing what takes the room
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462; the heavy page, the size to aim at and the measurements by session 3468.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462; the heavy page, the size to aim at and the measurements by session 3468. Built on the command line: `--what` and `--draw-heavy` of point 7, by ADR 11141.
+Not built: the window (points 1 to 3), point 5, and `--images downsample`, `--paths shorten`, `--at-most` of point 7.
 Clauses: ISO 32000-2 §8.9.5.1, §7.4.9, §8.3.3, §9.3.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
