@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Quorra.Interop;
@@ -767,7 +768,6 @@ internal sealed class PageControls
     private sealed class CombBox : Grid
     {
         private readonly uint count;
-        private readonly Brush? rule;
         private readonly Grid layout = new() { IsHitTestVisible = false };
         private readonly Border outline;
         private TextBlock[] cells = [];
@@ -776,10 +776,8 @@ internal sealed class PageControls
         {
             Box = box;
             this.count = count;
-            rule = Application.Current.Resources.TryGetValue("TextControlForeground", out object? found)
-                ? found as Brush
-                : null;
-            outline = new Border { BorderBrush = rule, BorderThickness = new Thickness(1), IsHitTestVisible = false };
+            outline = new Border { BorderThickness = new Thickness(1), IsHitTestVisible = false };
+            Ruled(outline);
             Children.Add(box);
             Children.Add(layout);
             Children.Add(outline);
@@ -812,15 +810,19 @@ internal sealed class PageControls
                 // Equally spaced positions, a rule between each and the next.
                 var cell = new Border
                 {
-                    BorderBrush = rule,
                     BorderThickness = new Thickness(at == 0 ? 0 : 1, 0, 0, 0),
                     Child = cells[at],
                 };
+                Ruled(cell);
                 Grid.SetColumn(cell, at);
                 layout.Children.Add(cell);
             }
             ShowCells();
         }
+
+        // A rule in the ink of the box, which is the page's look and not the window's.
+        private void Ruled(Border border) => border.SetBinding(
+            Border.BorderBrushProperty, new Binding { Source = Box, Path = new PropertyPath("Foreground") });
 
         /// <summary>The text box a person types into.</summary>
         internal TextBox Box { get; }

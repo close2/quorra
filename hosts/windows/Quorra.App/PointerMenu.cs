@@ -152,6 +152,24 @@ internal sealed class PointerMenu
         return new Rect(from, to);
     }
 
+    /// <summary>Where a menu asked for with the pointer <paramref name="at"/> marked words stands: along the
+    /// line of the <paramref name="marked"/> quadrilaterals that is nearest, so that its words stay in sight.
+    /// The point itself where that line is turned, whose foot can be far away.</summary>
+    internal Rect AtTheLine(IReadOnlyList<float[]> marked, Point at, double scale)
+    {
+        static double Off(double from, double low, double high) => Math.Max(0, Math.Max(low - from, from - high));
+        float[]? line = marked
+            .OrderBy(quad => Off(at.Y, Beside(quad, scale).Top, Beside(quad, scale).Bottom))
+            .ThenBy(quad => Off(at.X, Beside(quad, scale).Left, Beside(quad, scale).Right))
+            .FirstOrDefault();
+        if (line is null || Math.Abs(line[3] - line[1]) > Math.Abs(line[2] - line[0]))
+        {
+            return new Rect(at.X, at.Y, 0, 0);
+        }
+        Rect stands = Beside(line, scale);
+        return new Rect(at.X, stands.Y, 1, stands.Height);
+    }
+
     private MenuFlyout Plain(OfferedMenu offered)
     {
         var flyout = new MenuFlyout();
@@ -171,7 +189,9 @@ internal sealed class PointerMenu
     // At marked words: the small pictures side by side, and the other lines beneath them.
     private CommandBarFlyout WithPictures(OfferedMenu offered)
     {
-        var flyout = new CommandBarFlyout();
+        // Both of its parts stand from the start, so there is nothing for WinUI's button "…" to do.
+        var flyout = new CommandBarFlyout { AlwaysExpanded = true };
+        bool worded = offered.Groups.Take(offered.Pictured).SelectMany(group => group).All(row => Fits(commands()[row].Label));
         for (int group = 0; group < offered.Groups.Count; group++)
         {
             IList<ICommandBarElement> into =
@@ -182,12 +202,27 @@ internal sealed class PointerMenu
             }
             foreach (int row in offered.Groups[group])
             {
-                into.Add(Button(commands()[row], group < offered.Pictured, flyout));
+                AppBarButton line = Button(commands()[row], group < offered.Pictured, flyout);
+                if (group < offered.Pictured && !worded)
+                {
+                    // The tip and the name a screen reader says still have the words.
+                    line.Label = string.Empty;
+                }
+                into.Add(line);
             }
         }
         flyout.Opened += (_, _) => Name<CommandBar>((DependencyObject)flyout.PrimaryCommands[0], offered.Name);
         return flyout;
     }
+
+    // Whether each word of `label` fits beneath a small picture at the size of text chosen in Windows. WinUI
+    // gives it a room of 60 that does not grow, in letters of 12, and breaks a longer word anywhere.
+    private static bool Fits(string label) => label.Split(' ').All(word =>
+    {
+        var written = new TextBlock { Text = word, FontSize = 12 };
+        written.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return written.DesiredSize.Width <= 60;
+    });
 
     // A line of a CommandBarFlyout, as a picture or as words with their keys.
     private AppBarButton Button(Command command, bool pictured, CommandBarFlyout flyout)

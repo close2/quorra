@@ -554,6 +554,10 @@ try {
     $first = (Get-Line $menu 'Copy').Element.Current.BoundingRectangle
     $last = (Get-Line $menu 'Strike Out').Element.Current.BoundingRectangle
     Verdict ($first.Top -eq $last.Top -and $first.Width -lt 90) 'the first of them a row of small pictures' "Copy at $first, Strike Out at $last"
+    $foot = (Get-Spot $id 120 240).Y
+    Verdict ($menu.Room.Top -ge $foot) 'it stands beneath the words it is about' "the menu from $($menu.Room.Top), the words to $foot"
+    $idle = @($menu.Lines | Where-Object Name -like '*app bar*')
+    Verdict ($idle.Count -eq 0) 'and has no button that does nothing' (($idle | ForEach-Object Name) -join ', ')
     Shoot 'menu-words'
     Type-Keys '{ESC}'
     Push $id 120 248 -Right
@@ -676,8 +680,12 @@ try {
     $after = & $read
     Verdict ($after -like '50*%*') 'and Enter shows the page at the size typed' "'$after'"
     (Get-Pattern (Wait-For $id { $_.Name -eq 'Sizes' -and $_.Kind -in 'Button', 'SplitButton' }) $expand).Expand()
-    $list = @(Read-Elements $id | Where-Object { $_.Kind -in 'MenuItem', 'RadioButton' -and $_.Name -like '*%' } | ForEach-Object Name)
-    Verdict ($list.Count -gt 3) 'the button beside it lists the sizes' ($list -join ', ')
+    # The list opens a moment after it is asked to. A line of it is whatever kind WinUI gives a line of which
+    # one is chosen, so it is known by its name; the size's own field shows 50%.
+    $null = Wait-For $id { $_.Name -eq '125%' -and $_.Kind -ne 'Edit' }
+    $list = @(Read-Elements $id | Where-Object { $_.Name -match '^\d+%$' -and $_.Kind -ne 'Edit' })
+    Verdict (@($list | ForEach-Object Name | Sort-Object -Unique).Count -gt 3) 'the button beside it lists the sizes' `
+      (($list | ForEach-Object { "$($_.Kind) $($_.Name)" }) -join ', ')
     Shoot 'sizes'
     Type-Keys '{ESC}'
   }
@@ -737,6 +745,11 @@ function Show-Look([string]$look) {
       Type-Keys '{ESC}'
       Type-Keys '^a'
       Push $id 120 248 -Right
+      # One line of words beneath a picture, or none, is lower than two lines of large ones.
+      $high = @((Read-Under $id 'For the marked words').Lines | Where-Object Name -in 'Copy', 'Highlight', 'Underline' |
+          ForEach-Object { $_.Element.Current.BoundingRectangle.Height })
+      Verdict ($high.Count -eq 3 -and -not ($high | Where-Object { $_ -gt 60 })) `
+        "no word beneath a small picture is broken in $look" "the buttons are $($high -join ', ') high"
       Shoot "$look-menu-words"
       Type-Keys '{ESC}'
     }

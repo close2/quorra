@@ -102,6 +102,11 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "quorra";
+        // The bar follows the look chosen in Windows, as the rest of the window does; left alone it stays light.
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
+        }
         dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Say);
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, () => window, Guard, Commit);
         permissions = new WindowPermissions(
@@ -1196,6 +1201,10 @@ public sealed partial class MainWindow : Window
                 ? open.OpenMenu(Native.QUORRA_ASKED_WITH_THE_KEYBOARD)
                 : open.OpenMenu(Native.QUORRA_ASKED_AT_POINT, (float)(at.X * scale), (float)(at.Y * scale));
             Settle();
+            if (pointed && offered is { Pictured: > 0 })
+            {
+                place = pointerMenu.AtTheLine(open.Marks().Selection, at, scale);
+            }
             if (offered is not null)
             {
                 pointerMenu.Show(offered, place ?? pointerMenu.Beside(offered.Beside, scale), above: rested);

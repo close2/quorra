@@ -68,6 +68,9 @@ public sealed partial class PageArea : ContentControl
         canvas.Children.Add(marks);
         canvas.Children.Add(controls);
         canvas.Children.Add(notes);
+        // The page keeps its white in every look, and what lies on it as a field is a part of the page. High
+        // contrast has its own colours whatever is asked for here.
+        controls.RequestedTheme = ElementTheme.Light;
         Content = canvas;
         // The Canvas carries the area's background, because an element with none is transparent to
         // the pointer and a press between two pages would reach nothing.

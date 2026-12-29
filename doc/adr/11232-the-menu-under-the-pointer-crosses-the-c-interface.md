@@ -19,7 +19,10 @@ behind the C interface, on [11173](11173-the-row-of-tools-crosses-the-c-interfac
 4. **WinUI's one event for all of it.** `ContextRequested` comes for the right button, a long press, the menu key and Shift+F10. A finger's or a pen's press waits as 11212 point 11 says;
    `RestingPress` decides it without XAML, so `Quorra.Chrome.Tests` holds it.
 5. **Small pictures at marked words**, in a `CommandBarFlyout`, which is what Windows' own programs show there; a plain `MenuFlyout` elsewhere. Keys stand beside the lines, and in a picture's tip.
+   The flyout stands whole from the start, without WinUI's button "…". WinUI gives the words beneath a picture a room that does not grow and breaks a longer word anywhere, so with
+   large text the pictures stand without words, which their tips and names still have.
 6. **Asked with the keyboard, the menu stands beside the thing**, whose corners the library gives, and in the upper middle of the page where there is none. Under a finger it stands above.
+   At marked words it stands along the marked line that was pointed at and not over it, from the pointer too: they are what the person is about to change. A line that is turned has it at the pointer.
 7. ***Find…* at marked words** opens the find bar with those words in it; `quorra_window_find_needle` gives them.
 8. ***Find a Command…* is left out**, since this window has a field and a menu for it.
 9. **Nothing is made before a person asks**, and a flyout goes when it closes.
