@@ -276,6 +276,9 @@ pub(crate) struct Open {
     /// [`Self::stale`] says the ink is no longer what it was, which is the one place that decides
     /// it. Two interpretations under the same value of this are the same picture of the same page.
     pub(crate) ink: u64,
+    /// What the readings held now were made under, and `None` where none is held. Boxed, because it
+    /// is large and opening a document makes room for several of these before a page is read.
+    pub(crate) read_under: Option<Box<interpretation::ReadUnder>>,
     /// How many times the view alone made every page read before it a wrong picture at any size it is
     /// drawn at: a change of magnification that switched a layer, by §8.11.4.4's `/Zoom` usage (ADR
     /// 10181), or a turn of the view, which such a page lies the other way for (ADR 11248).
@@ -526,7 +529,7 @@ pub(crate) struct Open {
     /// threw each one away as soon as the needle had been compared against it. This keeps them —
     /// the readback alone, never the display list — so that a second search over the same ground
     /// is a string comparison rather than a thousand interpretations. `crate::readback::BUDGET`
-    /// is the ceiling and [`Self::stale`] is the one place that empties it.
+    /// is the ceiling and [`Self::stale`] is the one place that takes a page out for what changed.
     pub(crate) readbacks: crate::readback::Readbacks,
     /// §9.6's fonts this document's pages have already loaded, under a byte budget.
     ///
@@ -759,10 +762,19 @@ pub(crate) struct OnScreen {
     /// zoom throws the display list away and keeps this, which is what turns a wheel notch from an
     /// interpretation of the page into a re-run of its annotations (ADR 0777).
     ///
-    /// **It is dropped by [`Open::stale`] and only there.** The content half was interpreted
-    /// against `Open::view` as it then was, so everything but the magnification is baked into it —
-    /// and `stale` is this crate's one funnel for the view state's ink having moved.
+    /// **And for a page a person is working in** ([`Self::worked_in`]), whose annotations a value
+    /// typed or the pointer over a button has drawn again from here (ADR 11264).
+    ///
+    /// **It is dropped by [`Open::stale`] and only there**, where what changed is something the
+    /// content half was read under: a layer, what the output is for. What is said of an annotation
+    /// is no part of it.
     pub(crate) replaceable: Option<Replaceable>,
+    /// Whether an annotation of the page has changed since it came onto the screen, so that a
+    /// reading of the page keeps its content half: the next letter is likely to follow.
+    ///
+    /// Not before the first change, because what is kept is a second copy of the page's list, and a
+    /// page nobody works in — every page a document opens at — has no use for one.
+    pub(crate) worked_in: bool,
     /// The [`Open::ink`] [`Self::interpreted`] was read under, where the page was read under another
     /// state of the document, or another magnification it depends on, than the one it stands at —
     /// `None` where the reading is of the page as it stands, and where there is none.
@@ -1549,9 +1561,9 @@ impl OnScreen {
     /// This page's readback, where it has been interpreted: the reading's own, or — where that
     /// reading left §14.9's structure unread — the page read again with the structure asked, once.
     ///
-    /// The second reading is under the view the first was made under: every change to the view
-    /// but the magnification discards the interpretation ([`Open::stale`]), and the readback of a
-    /// page whose marks do not depend on the magnification does not either. It keeps no
+    /// The second reading reads what the first would have: every change to the view that this page
+    /// reads discards the interpretation ([`Open::stale`]), but for the magnification, on which the
+    /// readback of a page whose marks do not depend on it does not either. It keeps no
     /// replacement and no list; only its readback is wanted (ADR 3285).
     ///
     /// `None` too for a page that is [`Self::behind`] where that second reading would be needed: the
@@ -1678,7 +1690,7 @@ impl Open {
         let allowance = crate::viewer::allowance::Allowance::of(&document);
         let pages = Pages::new(&document);
         let page_count = pages.len();
-        let (page_index, open_view) = where_it_opens(&document, &pages);
+        let (page_index, open_view) = opened_at(&document, &pages);
         drop(pages);
         // Read here, unlike the outline, because the opening announcement names the opening page
         // by its §12.4.2 label — the caption beside it needs it — and by one descent of the
@@ -1729,6 +1741,7 @@ impl Open {
             saved_groups: None,
             revision: 0,
             ink: 0,
+            read_under: None,
             view_superseded: 0,
             turned: crate::ViewTurn::None,
             pointer: None,
@@ -1780,14 +1793,16 @@ impl Open {
     }
 }
 
-/// The page a document opens on, and how that page is to be shown where its open action says.
-fn where_it_opens(
+/// The page a document opens on, and the view of it its catalog states, if any.
+///
+/// §12.3.2.1: "the optional `OpenAction` entry in a document's catalog dictionary may specify a
+/// destination that shall be displayed when the document is opened." Table 29 states the other
+/// half — an absent or unresolvable entry means the top of the first page — which is why nothing
+/// is reported here.
+fn opened_at(
     document: &Document,
-    pages: &Pages,
+    pages: &Pages<'_>,
 ) -> (usize, Option<pdf_model::destination::View>) {
-    // §12.3.2.1: "the optional OpenAction entry in a document's catalog dictionary may specify a
-    // destination that shall be displayed when the document is opened." Table 29 states the other
-    // half: an absent or unresolvable entry means the top of the first page.
     pdf_model::destination::Destination::open_action(document)
         .and_then(|destination| {
             let index = destination.page_index(document, pages)?;
@@ -1839,7 +1854,7 @@ pub(crate) enum Look {
 #[derive(Debug, Clone)]
 pub(crate) struct Replaceable {
     /// What `pdf_model::content::replace` re-places §12.5.3's annotations from.
-    pub(crate) replacement: pdf_model::content::Replacement,
+    pub(crate) replacement: Arc<pdf_model::content::Replacement>,
     /// Whether the reading that made it left §14.9's structure unread
     /// (`Interpretation::structure_deferred`): only a reading made for its marks may use it then.
     pub(crate) deferred: bool,
@@ -1852,7 +1867,7 @@ impl Replaceable {
         replacement: Option<pdf_model::content::Replacement>,
     ) -> Option<Self> {
         replacement.map(|replacement| Self {
-            replacement,
+            replacement: Arc::new(replacement),
             deferred: interpretation.structure_deferred,
         })
     }
@@ -1987,13 +2002,13 @@ fn read(open: &Open, index: usize, view: &ViewState, turned: Turned) -> Option<R
             Turned::AsTheView => open.page(index)?,
             Turned::AsTheFile => open.page_to_print(index)?,
         };
-        let (interpretation, replacement) = pdf_model::content::interpret_replaceable(
-            &open.document,
-            &page,
-            view,
-            &open.fonts,
-            &open.references,
-        );
+        let reading = if open.on(index).is_some_and(|on_screen| on_screen.worked_in) {
+            pdf_model::content::interpret_keeping_content
+        } else {
+            pdf_model::content::interpret_replaceable
+        };
+        let (interpretation, replacement) =
+            reading(&open.document, &page, view, &open.fonts, &open.references);
         let replaceable = Replaceable::kept(&interpretation, replacement);
         (page, interpretation, replaceable)
     };

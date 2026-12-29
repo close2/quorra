@@ -84,8 +84,14 @@ impl Viewer {
         // get no anchor at all, and the whole drag from it selected nothing. Found by
         // `viewer-core/tests/selection_census.rs` on its first run, on 44 corpus documents; ADR
         // 0424. Asked once here for both arms below, which is also what a drag over a widget
-        // costs least.
-        let position = on_page.and_then(|(page, point)| self.focused()?.position_at(page, point));
+        // costs least; and for those two alone, since the answer is a pass over every glyph of the
+        // page and nobody reads it of a move or a release (ADR 11266).
+        let position = match action {
+            PointerAction::Pressed | PointerAction::Dragged => {
+                on_page.and_then(|(page, point)| self.focused()?.position_at(page, point))
+            }
+            PointerAction::Moved | PointerAction::Released => None,
+        };
         let withheld = match action {
             PointerAction::Pressed => self.read_only_press(id, point),
             PointerAction::Moved | PointerAction::Dragged | PointerAction::Released => None,
@@ -127,7 +133,13 @@ impl Viewer {
         }
         // What a *click* activates is the link one, and only that: §12.5.6.5's activation region
         // is a link's, and `open.pressed` below decides whether a release follows one.
-        let under = point.and_then(|(page, (x, y))| interact::link_at(open, page, x, y));
+        // A press and a release read it; a move does not.
+        let under = match action {
+            PointerAction::Pressed | PointerAction::Released => {
+                point.and_then(|(page, (x, y))| interact::link_at(open, page, x, y))
+            }
+            PointerAction::Moved | PointerAction::Dragged => None,
+        };
         // §12.6.3's events belong to *any* annotation, and so does §12.5.5's appearance (ADR
         // 0177). Asked once per pointer message, which is
         // what a `/Rect` test over a page's annotation array costs: the same shape
@@ -308,14 +320,19 @@ impl Viewer {
                     && let (Some(chosen), Some(position), Some((page, _))) =
                         (open.selection, position, on_page)
                 {
-                    open.selection = Some(Chosen {
+                    let dragged = Chosen {
                         from: chosen.from,
                         to: crate::open::Spot {
                             page,
                             offset: position,
                         },
-                    });
-                    events.push(damage(viewport));
+                    };
+                    // A drag within one character's half is no other selection, and a window drawn
+                    // again for it would be the same picture (ADR 11266).
+                    if dragged != chosen {
+                        open.selection = Some(dragged);
+                        events.push(damage(viewport));
+                    }
                 }
             }
             PointerAction::Released => {

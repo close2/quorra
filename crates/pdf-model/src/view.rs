@@ -34,6 +34,7 @@ mod annotations;
 mod attachments;
 mod beside_the_log;
 mod comments;
+mod drawn;
 mod field_name;
 mod field_tree;
 mod fields;
@@ -60,6 +61,7 @@ pub use annotations::{
 };
 pub use beside_the_log::MovedFields;
 pub use comments::{CommentState, Placement, RearrangeRefusal, ReplyRefusal};
+pub use drawn::{Drawn, Listed, Reach};
 pub use field_name::{
     FieldAddress, FieldTable, FieldTableIter, NameLinks, NameLinksReader, QualifiedName,
     UnwrittenLink,

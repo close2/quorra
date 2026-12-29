@@ -16,7 +16,7 @@
 //! function of the magnification. A kept page carries the ink and the magnification it was read
 //! under and is used only where neither has moved for it, or where only its annotations are to be
 //! placed again and it holds what they are placed from ([`KeptPage::is_placed_again`], ADR 10405);
-//! `stale` empties this outright.
+//! `stale` takes out the pages the change reaches ([`Kept::reached`], ADR 11264).
 //!
 //! **What they may hold is the memo's budget, and the pages left come first.** All are charged
 //! what their interpretation charged its list and readback (`Interpretation::list_bytes`) against
@@ -147,6 +147,14 @@ impl KeptPage {
         match &self.held {
             Held::Ahead(read) => read.replaceable.is_some(),
             Held::Left { replaceable, .. } => replaceable.is_some(),
+        }
+    }
+
+    /// The page object.
+    const fn object(&self) -> &Page {
+        match &self.held {
+            Held::Ahead(read) => &read.object,
+            Held::Left { object, .. } => object,
         }
     }
 
@@ -333,6 +341,32 @@ impl Kept {
             gone = gone.saturating_add(1);
         }
         self.earlier.drain(..gone);
+    }
+
+    /// Lets go of each page that `reached` answers for, and has the others be of `ink`: nothing they
+    /// draw has changed.
+    pub(crate) fn reached(&mut self, ink: u64, reached: impl Fn(&Page) -> bool) {
+        self.no_room_for = None;
+        for kept in [&mut self.earlier, &mut self.behind, &mut self.ahead] {
+            kept.retain_mut(|kept| {
+                kept.ink = ink;
+                !reached(kept.object())
+            });
+        }
+    }
+
+    /// The list of every page kept, with the page's index.
+    #[cfg(test)]
+    pub(crate) fn readings(
+        &self,
+    ) -> impl Iterator<Item = (usize, &pdf_render::display_list::DisplayList)> {
+        [&self.earlier, &self.behind, &self.ahead]
+            .into_iter()
+            .flatten()
+            .map(|kept| match &kept.held {
+                Held::Ahead(read) => (kept.page, &read.interpretation.display_list),
+                Held::Left { interpreted, .. } => (kept.page, &*interpreted.list),
+            })
     }
 
     /// What every page kept is charged, together.

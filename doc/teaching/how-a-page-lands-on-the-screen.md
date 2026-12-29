@@ -682,8 +682,9 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    zoom or a resize goes on moving the pages already read, and reads nothing itself
    (`crates/viewer-host/src/loading.rs`'s `waits`, ADR 10139). `first_read` always reaches
    `pdf_model::content::interpret_replaceable`, stage 3, and `interpret_to_draw` does wherever the
-   page has no replacement to start from; where it has one, `pdf_model::content::replace` starts
-   from it.
+   page has no replacement to start from, or `interpret_keeping_content` where somebody has changed
+   something on the page; where it has one, `pdf_model::content::replace` starts from it and only the
+   annotations are run (ADR 11264).
 3. The host owes a `Command::RenderReady { token, rendered }`. `viewer_core::Rendered` states how:
    `Raster` (pixels the viewer keeps), `Presented` (the host drew on its own surface),
    `Listed` (the host took the list and holds the page itself, per page) or `Failed`, which is
@@ -784,7 +785,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248 and ADR 11283. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264 and ADR 11283. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 
