@@ -637,7 +637,7 @@ pub fn refuse_a_document_only_recovery_reads(
 ///
 /// [`Refusal::Assembly`] where the output cannot number an object or an edit's slot is not the
 /// one the walk reserved.
-fn copy_document(
+pub(crate) fn copy_document(
     assembly: &mut Assembly<'_>,
     document: &Document,
     root: ObjectId,

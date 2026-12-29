@@ -570,7 +570,7 @@ fn images_are_listed_and_extracted() {
         .iter()
         .map(|listed| match listed {
             Listed::Image(entry) => entry,
-            Listed::Attachment(_) | Listed::Weighing(_) => {
+            Listed::Attachment(_) | Listed::Weighing(_) | Listed::Repair(_) => {
                 panic!("not an image in an image listing")
             }
         })
@@ -662,7 +662,7 @@ fn attachments_are_listed_and_saved() {
         .iter()
         .map(|listed| match listed {
             Listed::Attachment(entry) => entry,
-            Listed::Image(_) | Listed::Weighing(_) => {
+            Listed::Image(_) | Listed::Weighing(_) | Listed::Repair(_) => {
                 panic!("not an attachment in an attachment listing")
             }
         })
@@ -896,7 +896,7 @@ fn native_writes_the_codec_stream_where_it_is_a_file_and_says_so_where_it_is_not
         .iter()
         .map(|listed| match listed {
             Listed::Image(entry) => entry,
-            Listed::Attachment(_) | Listed::Weighing(_) => {
+            Listed::Attachment(_) | Listed::Weighing(_) | Listed::Repair(_) => {
                 panic!("not an image in an image listing")
             }
         })
@@ -1034,7 +1034,7 @@ fn file_attachment_annotations_are_listed_with_their_page_and_saved() {
         .iter()
         .map(|listed| match listed {
             Listed::Attachment(entry) => entry,
-            Listed::Image(_) | Listed::Weighing(_) => {
+            Listed::Image(_) | Listed::Weighing(_) | Listed::Repair(_) => {
                 panic!("not an attachment in an attachment listing")
             }
         })
@@ -2450,4 +2450,74 @@ fn a_file_is_weighed_and_its_heavy_page_is_drawn_only_when_asked() {
         assert_eq!(run(&dir, refused).0, 1, "{refused:?}");
     }
     assert!(!dir.join("no.pdf").exists());
+}
+
+/// Each file a repair can do nothing for has an answer of its own, in words, with its status.
+#[test]
+fn a_repair_answers_each_kind_of_file_it_cannot_mend_by_itself() {
+    let dir = scratch();
+    std::fs::write(dir.join("empty.pdf"), b"").expect("written");
+    std::fs::write(dir.join("letter.pdf"), b"Dear all, this is a letter.").expect("written");
+    std::fs::write(dir.join("start.pdf"), b"%PDF-1.7\n").expect("written");
+    for (name, status, words) in [
+        ("empty.pdf", 2, "the file is empty"),
+        ("letter.pdf", 2, "this is not a PDF"),
+        ("start.pdf", 2, "only the start of a PDF is left"),
+        ("absent.pdf", 7, "cannot be read"),
+    ] {
+        for more in [&["--check"][..], &["-o", "out.pdf"][..]] {
+            let (code, _, err) = run(&dir, &[&["repair", name], more].concat());
+            assert_eq!(code, status, "{name}: {err}");
+            assert!(err.contains(words), "{name}: {err}");
+        }
+    }
+    assert!(!dir.join("out.pdf").exists());
+}
+
+/// A check says all a repair says and writes nothing; the copy a repair writes is one a second
+/// repair finds nothing to do in; and the account reaches a person when the copy goes to standard
+/// output.
+#[test]
+fn a_repair_and_its_check_say_the_same() {
+    let dir = scratch();
+    let mut bytes = std::fs::read(committed("PDF20_AN001-BPC.pdf")).expect("a committed document");
+    let end = bytes
+        .windows(9)
+        .rposition(|window| window == b"startxref")
+        .expect("the end of a file");
+    bytes.truncate(end);
+    std::fs::write(dir.join("cut.pdf"), &bytes).expect("written");
+
+    let (code, said, _) = run(&dir, &["repair", "cut.pdf", "--check"]);
+    assert_eq!(code, 3);
+    let said = String::from_utf8(said).expect("text");
+    assert!(said.contains("Nothing was written, because only a check was asked for."));
+    assert!(said.contains("nothing in it has to be mended"), "{said}");
+
+    let (code, wrote, _) = run(&dir, &["repair", "cut.pdf", "-o", "out.pdf"]);
+    assert_eq!(code, 3);
+    let wrote = String::from_utf8(wrote).expect("text");
+    assert_eq!(said.lines().next(), wrote.lines().next());
+    assert!(wrote.contains("Written: out.pdf"), "{wrote}");
+
+    let (code, again, _) = run(&dir, &["repair", "out.pdf", "--check"]);
+    assert_eq!(
+        (code, again),
+        (0, b"No damage was found in this file.\n".to_vec())
+    );
+
+    let (_, copy, err) = run(&dir, &["repair", "cut.pdf", "-o", "-"]);
+    assert_eq!(copy, std::fs::read(dir.join("out.pdf")).expect("the copy"));
+    assert!(err.contains("Mended:"), "{err}");
+}
+
+/// A check has no file to name, so naming one is a mistake to be told of.
+#[test]
+fn a_check_takes_no_output() {
+    let dir = scratch();
+    for more in [&["-o", "out.pdf"][..], &["--anyway"][..]] {
+        let (code, _, err) = run(&dir, &[&["repair", "x.pdf", "--check"], more].concat());
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("--check says what a repair would do"), "{err}");
+    }
 }

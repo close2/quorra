@@ -559,6 +559,17 @@ one range language. Listed as adjacent work, not as a transform.
 **`info` is likewise not proposed** (`pdfinfo`'s job): `pdf-retrieve document` already answers
 it as JSON.
 
+### 6.7 `repair` — a damaged file saved whole
+
+```
+pdf-transform repair in.pdf -o out.pdf [--anyway]
+pdf-transform repair in.pdf --check
+```
+
+Everything that can still be reached is written as a new file, opened again and compared with the damaged one page by
+page. The account says what was mended, what is lost and which pages are incomplete or empty. It is the one verb that writes a
+page order the file no longer states, and says that it is a guess (ADRs 11065, 11220, 11221).
+
 ## 7. Where the write path lives
 
 One rule, extending the one that already holds: **`pdf-syntax` emits every PDF byte this project

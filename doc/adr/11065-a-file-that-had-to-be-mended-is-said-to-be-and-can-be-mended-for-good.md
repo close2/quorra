@@ -1,6 +1,6 @@
 # 11065 — A file that had to be mended is said to be, and can be mended for good
 
-Status: accepted (`doc/questions/A2948`). Points 1 and 2 are built; the verb, the window and point 5 are not. Sessions 3462, 3469.
+Status: accepted (`doc/questions/A2948`). Points 1, 2, 3 and 5 are built (ADR 11220); the window is not. Sessions 3462, 3469, 3483.
 Clauses: ISO 32000-2 §7.5.4, §7.5.5, Annex C.4. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
@@ -38,7 +38,7 @@ asked for it. One status, 2, stood for no such file, no PDF, and a password.
 
 **Size.** 1 round for points 1 and 2, 2 for the verb, 1 for the windows.
 
-**Left to the owner.** Whether writing a guessed page tree is wanted under that name. Proposed: yes, since the person asked for a repair and is told.
+**Left to the owner.** Whether writing a guessed page tree is wanted under that name. Proposed: yes, since the person asked for a repair and is told. Accepted with the plan (`doc/questions/A2948`).
 
 **In charge.** This ADR for damaged files, and for the one table of statuses. Unsaved work is ADR 10983.
 

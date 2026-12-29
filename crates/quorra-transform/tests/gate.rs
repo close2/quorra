@@ -235,7 +235,7 @@ fn inventories(bytes: &[u8]) {
             Listed::Attachment(entry) => entry
                 .page
                 .map(|page| (page, entry.file_name.clone().expect("a file name"))),
-            Listed::Image(_) | Listed::Weighing(_) => {
+            Listed::Image(_) | Listed::Weighing(_) | Listed::Repair(_) => {
                 panic!("not an attachment in an attachment listing")
             }
         })

@@ -29,6 +29,8 @@
 //! quorra-transform optimize    in.pdf --at-most 10MB -o out.pdf
 //! quorra-transform optimize    in.pdf --what
 //! quorra-transform optimize    in.pdf --draw-heavy=200 -o out.pdf
+//! quorra-transform repair      in.pdf -o out.pdf
+//! quorra-transform repair      in.pdf --check
 //! quorra-transform archive     in.pdf --to 4 -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --authorise image-smoothing -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --or-else-to 4 -o out.pdf
@@ -77,6 +79,7 @@ use pdf_transform::pattern::Pattern;
 use pdf_transform::range::Selection;
 use pdf_transform::redact::{OnRefusal, RedactPlan};
 use pdf_transform::render::{ImageFormat, RenderPlan, Sizing, parse_boundary};
+use pdf_transform::repair::{COMPARE_FOR, RepairPlan};
 use pdf_transform::smaller::dots::{FewerDots, PicturePlan};
 use pdf_transform::smaller::{self, PictureLoss, dots};
 use pdf_transform::split::{Pieces, SplitPlan};
@@ -325,6 +328,8 @@ const KNOWN: &[&str] = &[
     "--min-pixels",
     "--list",
     "--what",
+    "--check",
+    "--anyway",
     "--draw-heavy",
     "--native",
     "--no-mask",
@@ -479,6 +484,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
             "--what",
         ],
         "redact" => &["--image-samples", "--partial-output"],
+        "repair" => &["--check", "--anyway"],
         "archive" => &[
             "--to",
             "--authorise",
@@ -770,9 +776,19 @@ fn said(failure: &Failure, arguments: Option<&Arguments>) -> String {
         }),
         _ => None,
     };
+    let plainly = match failure {
+        Failure::Refused(refusal) if arguments.is_some_and(|given| given.verb == "repair") => {
+            pdf_transform::repair::why_not(refusal)
+        }
+        _ => None,
+    };
+    let failure = match plainly {
+        Some(plainly) => format!("{plainly} ({failure})"),
+        None => failure.to_string(),
+    };
     match file {
         Some(file) => format!("{}: {failure}", file.display()),
-        None => failure.to_string(),
+        None => failure,
     }
 }
 
@@ -881,6 +897,8 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
         out!(io, "{}", done.to_json().render());
     } else if !to_stdout {
         print_listing(io, report);
+    } else {
+        say_the_repair(io, report);
     }
     Ok(report.exit(
         arguments.switch("--strict"),
@@ -1465,6 +1483,7 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
         })),
         "optimize" => optimize_job(arguments, output, || names("optimize")),
         "redact" => redact_plan(arguments, names("redact")?).map(Plan::Redact),
+        "repair" => repair_plan(arguments, output, || names("repair")).map(Plan::Repair),
         "archive" => {
             let target = archive_target(arguments)?;
             return archive_plan(io, arguments, names("archive")?, target, true)
@@ -2513,6 +2532,28 @@ fn redact_plan(arguments: &Arguments, names: Pattern) -> Result<RedactPlan, Fail
     })
 }
 
+/// `repair`: a copy under `-o`, or the account alone under `--check`.
+fn repair_plan(
+    arguments: &Arguments,
+    output: Option<&str>,
+    names: impl Fn() -> Result<Pattern, Failure>,
+) -> Result<RepairPlan, Failure> {
+    let check = arguments.switch("--check");
+    if check && (output.is_some() || arguments.switch("--anyway")) {
+        return Err(Failure::Usage(
+            "--check says what a repair would do and writes nothing, so it takes neither -o nor \
+             --anyway"
+                .to_owned(),
+        ));
+    }
+    Ok(RepairPlan {
+        source: 0,
+        names: if check { None } else { Some(names()?) },
+        whole_too: arguments.switch("--anyway"),
+        compare_for: COMPARE_FOR,
+    })
+}
+
 /// `optimize`: the knobs RFC 0002 section 6.5 names.
 ///
 /// The lossless default is every pass on, `--linearize` included when it is asked for: Annex F's
@@ -3296,11 +3337,12 @@ fn protection(
                 | Plan::Optimize(_)
                 | Plan::Smaller(_)
                 | Plan::Redact(_)
+                | Plan::Repair(_)
         )
     ) {
         return Err(Failure::Usage(
-            "--encrypt-owner-fd and --encrypt-user-fd apply to split, merge, pages, optimize and \
-             redact, which are the verbs that write a whole file"
+            "--encrypt-owner-fd and --encrypt-user-fd apply to split, merge, pages, optimize, \
+             redact and repair, which are the verbs that write a whole file"
                 .to_owned(),
         ));
     }
@@ -3344,12 +3386,29 @@ fn password_list_from(io: &mut dyn World, named: PathBuf) -> Result<PasswordList
     })
 }
 
+/// A repair's account on stderr, where stdout carries the copy: what a file lost is for a person
+/// whichever way the copy goes.
+fn say_the_repair(io: &mut dyn World, report: &Report) {
+    for listed in &report.listed {
+        if let Listed::Repair(account) = listed {
+            for line in account.lines() {
+                errln!(io, "{line}");
+            }
+        }
+    }
+}
+
 /// A listing on stdout, one line per entry, for a person; `--report=json` is for a program.
 fn print_listing(io: &mut dyn World, report: &Report) {
     for listed in &report.listed {
         match listed {
             Listed::Weighing(weighing) => {
                 for line in weighing.lines() {
+                    outln!(io, "{line}");
+                }
+            }
+            Listed::Repair(account) => {
+                for line in account.lines() {
                     outln!(io, "{line}");
                 }
             }
@@ -3432,6 +3491,7 @@ verbs:
                                      out.NOT-FULLY-REDACTED.pdf: the refused pages keep
                                      their content under unapplied /Redact covers. Without
                                      it a refused page writes no file at all
+  repair       a damaged document saved whole, and what was lost said   -o out.pdf | --check
   archive      one document converted to ISO 19005 (PDF/A)   --to <target> -o out.pdf
   attachments  embedded files (ISO 32000-2 §7.11.4), from the name tree, the catalog's
                /AF and every page's file attachment annotations
@@ -3607,6 +3667,20 @@ optimize:
                              said on stderr. Where none fits nothing is written, and the exit
                              status is 10
   Optimising an encrypted document produces an unencrypted one, and says so.
+
+repair:
+  everything of a damaged file that can still be reached, written as a new file. The new file is
+  opened again and each of its pages drawn beside the damaged file's. What was put right, what
+  is lost, and which pages are incomplete or empty is said on stdout. Nothing is made up: what
+  cannot be read is left out and said. A file with no damage is said to be whole, and nothing
+  is written.
+  --check                    say all of it and write nothing; takes no -o
+  --anyway                   write the copy even of a file with no damage
+  Where the list of the pages is lost, the pages are written in the order they stand in the
+  file, and the account says that this order is a guess. The other verbs refuse such a file.
+  A repaired copy has no password; --encrypt-owner-fd and --encrypt-user-fd give it one. A
+  signature no longer holds in the copy, and this is said. The exit status is 3 for a damaged
+  file, under --check as well, and 4 where not one page is left.
 
 archive:
   --to <target>            2b, 2u, 2a (ISO 19005-2), 4, 4f, 4e (ISO 19005-4). Required: which
@@ -3836,7 +3910,7 @@ options for every verb:
                         there is no --password, because argv is public
   --encrypt-owner-fd <n>  encrypt the output (ISO 32000-2 §7.6.4, /V 5 /R 6) with the
   --encrypt-user-fd <n>   owner and user passwords read from those descriptors;
-                        split, merge, pages, optimize and redact only
+                        split, merge, pages, optimize, redact and repair only
   --in-process          parse the document in this process, unconfined, rather than in the
                         confined worker quorra-transform-worker (the default; ADR 2140)
   --replace-input       let -o name an input (the same file by any path or link), which is
@@ -3848,7 +3922,8 @@ options for every verb:
                         one level for every operation, or operation:level pairs, a later one
                         replacing an earlier (copy:on,assemble:off). The verbs here ask copy
                         (images, attachments saved), modify (attachments added or removed,
-                        redact), assemble (split, merge, pages, optimize, archive) and print
+                        redact), assemble (split, merge, pages, optimize, repair, archive)
+                        and print
                         (render); a wrong word is named with the list. The levels are
                         off, on, ask and warn (default off: the program is the reader's); `on`
                         refuses with exit 4, `warn` reports; `ask` puts

@@ -158,77 +158,42 @@ impl Headers {
 }
 
 /// Whether §7.5.5's marker is among the file's last bytes.
-fn ends_with_a_marker(document: &Document) -> bool {
+pub(crate) fn ends_with_a_marker(document: &Document) -> bool {
     let bytes = document.bytes();
     let tail = bytes.read(bytes.len().saturating_sub(TAIL)..bytes.len());
     tail.windows(5).any(|window| window == b"%%EOF")
 }
 
-/// What the pages name that is incomplete or not in the file.
+/// Whether an object stands after the last of §7.5.5's markers, among the file's last bytes: what
+/// §7.5.6 appends ends in a marker of its own, so it was cut before that.
+pub(crate) fn goes_on_after_its_end(document: &Document) -> bool {
+    let bytes = document.bytes();
+    let tail = bytes.read(bytes.len().saturating_sub(TAIL)..bytes.len());
+    tail.windows(5)
+        .rposition(|window| window == b"%%EOF")
+        .and_then(|at| tail.get(at..))
+        .is_some_and(|after| after.windows(4).any(|window| window == b" obj"))
+}
+
+/// What the pages name that is incomplete or not in the file, a sentence each.
 ///
 /// §7.3.10 has a reference to an undefined object read as null, which a conforming file may
 /// state on purpose; in a file whose table had to be rebuilt it is what a cut leaves behind.
 fn losses(document: &Document) -> Vec<String> {
-    // The one object a cut goes through is a stream whose data runs to the end of the file, so it
-    // is the one that starts last; read here, because the verb may have had no use for it.
-    let headers = Headers::of(document);
-    if let Some((_, last)) = headers.0.last() {
-        let _ = document.get(document.defined_id(*last));
-    }
-    let incomplete: BTreeSet<u32> = document
-        .repairs()
-        .iter()
-        .filter(|made| made.class.name == repair::ENDSTREAM_MISSING.name)
-        .filter_map(|made| match made.at {
-            Site::Offset(offset) => headers.before(offset),
-            Site::Object(id) | Site::Within(id, _) | Site::Content(Some(id)) => Some(id.number),
-            Site::WholeFile | Site::Content(None) => None,
-        })
-        .collect();
-    let pages = Pages::new(document);
-    let mut walk = Walk {
-        document,
-        incomplete: &incomplete,
-        visits: 0,
-        seen: BTreeSet::new(),
-        found: BTreeMap::new(),
+    let broken = Broken {
+        incomplete: without_an_end(document),
+        unreadable: BTreeSet::new(),
+        doubtful: BTreeSet::new(),
+        gone: Gone::WhateverIsNamed,
     };
-    for index in 0..pages.len() {
-        let Some(page) = pages.get(index) else {
-            continue;
-        };
-        walk.seen.clear();
-        if let Some(id) = page.id {
-            walk.seen.insert(id);
-        }
-        let at = index.saturating_add(1);
-        walk.value(&Object::Dictionary(page.dict.clone()), at, "", 0);
-        // §7.7.3.4: they may be an ancestor's.
-        walk.value(
-            &Object::Dictionary(page.resources.as_ref().clone()),
-            at,
-            "Resources",
-            0,
-        );
-    }
-    let stopped = walk.visits >= MOST_VISITS;
-    let mut out: Vec<String> = walk
-        .found
-        .into_iter()
-        .map(|((kind, how), (objects, pages))| {
-            format!(
-                "{} {} {how} (page{} {})",
-                objects.len(),
-                match (kind, objects.len()) {
-                    (_, 1) => format!("{kind} is"),
-                    ("part of a page's content", _) => "parts of pages' content are".to_owned(),
-                    _ => format!("{kind}s are"),
-                },
-                if pages.len() == 1 { "" } else { "s" },
-                listed(pages.iter().map(usize::to_string).collect(), 0)
-            )
-        })
-        .collect();
+    let pages = Pages::new(document);
+    let sheets = (0..pages.len()).filter_map(|index| {
+        let page = pages.get(index)?;
+        let resources = Dictionary::clone(&page.resources);
+        Some((index.saturating_add(1), page.id, page.dict, resources))
+    });
+    let (losses, stopped) = lost_from(document, sheets, &broken);
+    let mut out: Vec<String> = losses.iter().map(Loss::sentence).collect();
     if stopped {
         out.push(format!(
             "what is missing was looked for in the first {MOST_VISITS} objects the pages name, \
@@ -238,15 +203,145 @@ fn losses(document: &Document) -> Vec<String> {
     out
 }
 
-/// The objects something is wrong with, and the pages that name them.
-type Found = (BTreeSet<ObjectId>, BTreeSet<usize>);
+/// The streams whose data ran on to the next thing in the file, or to its end, without §7.3.8.1's
+/// `endstream`, by object number.
+pub(crate) fn without_an_end(document: &Document) -> BTreeSet<u32> {
+    // The one object a cut goes through is a stream whose data runs to the end of the file, so it
+    // is the one that starts last; read here, because the verb may have had no use for it.
+    let headers = Headers::of(document);
+    if let Some((_, last)) = headers.0.last() {
+        let _ = document.get(document.defined_id(*last));
+    }
+    document
+        .repairs()
+        .iter()
+        .filter(|made| made.class.name == repair::ENDSTREAM_MISSING.name)
+        .filter_map(|made| match made.at {
+            Site::Offset(offset) => headers.before(offset),
+            Site::Object(id) | Site::Within(id, _) | Site::Content(Some(id)) => Some(id.number),
+            Site::WholeFile | Site::Content(None) => None,
+        })
+        .collect()
+}
+
+/// What is known to be wrong with a file's objects before its pages are walked.
+pub(crate) struct Broken {
+    /// The streams that hold less than their producer wrote, by object number.
+    pub(crate) incomplete: BTreeSet<u32>,
+    /// The streams nothing can be read out of, by object number.
+    pub(crate) unreadable: BTreeSet<u32>,
+    /// The streams whose data fails its own check, by object number.
+    pub(crate) doubtful: BTreeSet<u32>,
+    /// Which objects that read as null are lost ones.
+    pub(crate) gone: Gone,
+}
+
+/// Which references that lead to nothing lead to something lost.
+pub(crate) enum Gone {
+    /// Every one: the file's table was rebuilt, so nobody can say what it named.
+    WhateverIsNamed,
+    /// These, by object number: the table places them and they cannot be read.
+    These(BTreeSet<u32>),
+}
+
+/// One kind of thing pages name, and what is wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loss {
+    /// What a person calls it: a font, a picture.
+    pub kind: &'static str,
+    /// What is wrong: *incomplete*, *damaged past reading*, *perhaps altered*, or *not in the
+    /// file*.
+    pub how: &'static str,
+    /// Which objects.
+    pub objects: BTreeSet<u32>,
+    /// The pages that name them, counted from 1; none where no page does.
+    pub pages: BTreeSet<usize>,
+}
+
+/// [`Loss::how`] of a stream that holds less than its producer wrote.
+pub(crate) const INCOMPLETE: &str = "incomplete";
+
+/// [`Loss::how`] of a stream nothing can be read out of.
+pub(crate) const UNREADABLE: &str = "damaged past reading";
+
+/// [`Loss::how`] of a stream that is there to its end and fails its own check.
+pub(crate) const DOUBTFUL: &str = "perhaps altered";
+
+/// [`Loss::how`] of an object that is not there to read.
+pub(crate) const NOT_IN_THE_FILE: &str = "not in the file";
+
+/// [`Loss::kind`] of what a page is painted with.
+pub(crate) const CONTENT: &str = "part of a page's content";
+
+impl Loss {
+    /// The loss without the pages it is on: *2 fonts are incomplete*.
+    #[must_use]
+    pub fn what(&self) -> String {
+        let count = self.objects.len();
+        let (kind, how) = (self.kind, self.how);
+        match (kind, count) {
+            (_, 1) => format!("1 {kind} is {how}"),
+            (CONTENT, _) => format!("{count} parts of pages' content are {how}"),
+            _ => format!("{count} {kind}s are {how}"),
+        }
+    }
+
+    /// The loss, and the pages it is on.
+    fn sentence(&self) -> String {
+        format!(
+            "{} (page{} {})",
+            self.what(),
+            if self.pages.len() == 1 { "" } else { "s" },
+            listed(self.pages.iter().map(usize::to_string).collect(), 0)
+        )
+    }
+}
+
+/// What the pages name that is `broken`, and whether the walk stopped before their end.
+///
+/// A page is its number, its object, its dictionary and the resources in force on it, which
+/// §7.7.3.4 lets an ancestor state.
+pub(crate) fn lost_from(
+    document: &Document,
+    pages: impl Iterator<Item = (usize, Option<ObjectId>, Dictionary, Dictionary)>,
+    broken: &Broken,
+) -> (Vec<Loss>, bool) {
+    let mut walk = Walk {
+        document,
+        broken,
+        visits: 0,
+        seen: BTreeSet::new(),
+        found: BTreeMap::new(),
+    };
+    for (at, id, dict, resources) in pages {
+        walk.seen.clear();
+        walk.seen.extend(id);
+        walk.value(&Object::Dictionary(dict), at, "", 0);
+        walk.value(&Object::Dictionary(resources), at, "Resources", 0);
+    }
+    let stopped = walk.visits >= MOST_VISITS;
+    let losses = walk
+        .found
+        .into_iter()
+        .map(|((kind, how), (objects, pages))| Loss {
+            kind,
+            how,
+            objects,
+            pages,
+        })
+        .collect();
+    (losses, stopped)
+}
+
+/// The objects something is wrong with, by number, and the pages that name them.
+type Found = (BTreeSet<u32>, BTreeSet<usize>);
 
 /// The walk over what each page reaches.
 struct Walk<'a> {
     /// The source.
     document: &'a Document,
-    /// The streams whose data the file ends in.
-    incomplete: &'a BTreeSet<u32>,
+    /// What is wrong with its objects.
+    broken: &'a Broken,
     /// How many objects were read, over every page.
     visits: usize,
     /// The objects this page has reached already.
@@ -298,10 +393,19 @@ impl Walk<'_> {
         }
         self.visits = self.visits.saturating_add(1);
         let value = self.document.get(id);
-        let how = if value.is_null() {
-            "not in the file"
-        } else if self.incomplete.contains(&id.number) {
-            "incomplete"
+        let is_gone = value.is_null()
+            && match &self.broken.gone {
+                Gone::WhateverIsNamed => true,
+                Gone::These(lost) => lost.contains(&id.number),
+            };
+        let how = if is_gone {
+            NOT_IN_THE_FILE
+        } else if self.broken.unreadable.contains(&id.number) {
+            UNREADABLE
+        } else if self.broken.incomplete.contains(&id.number) {
+            INCOMPLETE
+        } else if self.broken.doubtful.contains(&id.number) {
+            DOUBTFUL
         } else {
             let kind = value
                 .as_dict()
@@ -316,12 +420,12 @@ impl Walk<'_> {
             "Font" | "FontDescriptor" | "DescendantFonts" | "FontFile" | "FontFile2"
             | "FontFile3" => "font",
             "XObject" | "SMask" | "Mask" => "picture",
-            "Contents" => "part of a page's content",
+            "Contents" => CONTENT,
             "Annots" => "annotation",
             _ => "object",
         };
         let (objects, pages) = self.found.entry((kind, how)).or_default();
-        objects.insert(id);
+        objects.insert(id.number);
         pages.insert(page);
     }
 }

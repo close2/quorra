@@ -69,6 +69,7 @@ pub mod pattern;
 pub mod range;
 pub mod redact;
 pub mod render;
+pub mod repair;
 pub(crate) mod signatures;
 pub mod smaller;
 pub mod split;
@@ -675,6 +676,8 @@ pub enum Plan {
     Weigh(weigh::WeighPlan),
     /// One document's `/Redact` annotations applied — ISO 32000-2 §12.5.6.23, `doc/questions/A64`.
     Redact(redact::RedactPlan),
+    /// One damaged document saved whole, and what was lost of it said (ADR 11220).
+    Repair(repair::RepairPlan),
     /// One document edited **in place**, by §7.5.6's incremental update: a page taken out, a
     /// document's pages carried in, or §14.3.3's entries set.
     ///
@@ -703,6 +706,7 @@ impl Plan {
             Self::Smaller(plan) => plan.rewrite.source,
             Self::Weigh(plan) => plan.source,
             Self::Redact(plan) => plan.source,
+            Self::Repair(plan) => plan.source,
             Self::Update(plan) => plan.source,
             Self::Merge(plan) => plan.inputs.first().map_or(0, |input| input.source),
         }
@@ -751,6 +755,9 @@ impl Plan {
         match self {
             Self::Render(_) => Some(Operation::Print),
             Self::Images(plan) if plan.list_only => None,
+            // A check writes nothing and says what the file holds; the copy is a rewrite, as
+            // `optimize`'s is.
+            Self::Repair(plan) => plan.names.as_ref().map(|_| Operation::Assemble),
             // Sizes and names, as a listing gives them.
             Self::Weigh(_) => None,
             Self::Images(_) => Some(Operation::Extract),
@@ -1602,6 +1609,16 @@ pub enum Origin {
         /// the region removed from the content stream rather than covered.
         paths: usize,
     },
+    /// One damaged document saved whole — `repair`'s output. What was mended and lost is
+    /// [`Listed::Repair`]'s, which exists for a file only checked too.
+    Repaired {
+        /// Which source.
+        source: usize,
+        /// How many pages it holds.
+        pages: usize,
+        /// How many indirect objects it was written with.
+        objects: u32,
+    },
     /// One document converted to a part and level of ISO 19005 — `archive`'s output.
     ///
     /// What was *done* to it is `pdf_archive_convert::Converted::conversion`, which is a report rather than
@@ -1635,6 +1652,8 @@ pub enum Listed {
     Attachment(attachments::AttachmentEntry),
     /// What takes the room in the document.
     Weighing(weigh::Weighing),
+    /// What is wrong with the document, and what became of each page.
+    Repair(Box<repair::Account>),
 }
 
 /// Something met on the way that did not stop the output.
@@ -2010,6 +2029,16 @@ impl Origin {
                 ("source".to_owned(), Value::count(*source)),
                 ("name".to_owned(), Value::text(name.clone())),
             ],
+            Self::Repaired {
+                source,
+                pages,
+                objects,
+            } => vec![
+                ("kind".to_owned(), Value::text("repaired")),
+                ("source".to_owned(), Value::count(*source)),
+                ("pages".to_owned(), Value::count(*pages)),
+                ("objects".to_owned(), Value::Integer(i64::from(*objects))),
+            ],
             Self::Archived {
                 source,
                 target,
@@ -2071,6 +2100,7 @@ impl Listed {
             Self::Image(entry) => entry.to_json(),
             Self::Attachment(entry) => entry.to_json(),
             Self::Weighing(weighing) => weighing.to_json(),
+            Self::Repair(account) => account.to_json(),
         }
     }
 }
@@ -2114,7 +2144,7 @@ pub fn apply(
 /// [`Source`], which is where §7.6.4.1's other password already lives.
 ///
 /// **The protection applies to the verbs that write a whole file through the serializer** —
-/// split, merge, pages, optimize and redact. Any other verb given one is refused rather than run
+/// split, merge, pages, optimize, redact and repair. Any other verb given one is refused rather than run
 /// without it, because a caller that asked for an encrypted output and received a plain one has
 /// been told nothing: `archive` writes a PDF/A file, whose trailer ISO 19005's
 /// `file-structure/no-encryption` forbids to state `/Encrypt`, and the rest write images,
@@ -2141,10 +2171,11 @@ pub fn apply_protected(
                 | Plan::Optimize(_)
                 | Plan::Smaller(_)
                 | Plan::Redact(_)
+                | Plan::Repair(_)
         )
     {
         return Err(Refusal::Assembly(
-            "§7.6.4's protection applies to split, merge, pages, optimize and redact, the verbs \
+            "§7.6.4's protection applies to split, merge, pages, optimize, redact and repair, the verbs \
              that write a whole file; this verb writes no file an encryption dictionary belongs \
              in (an archive's PDF/A output may state no /Encrypt)"
                 .to_owned(),
@@ -2223,6 +2254,11 @@ fn run_plan(
             protect,
             &mut report,
         )?,
+        Plan::Repair(plan) => {
+            // It says itself what was mended, in words of its own.
+            repair::run(plan, first, sinks, protect, budget, &mut report)?;
+            return Ok(report);
+        }
         Plan::Update(plan) => update::run(plan, &wanted, &opened, sinks, &mut report)?,
     }
     // Asked last: a repair is known when the object it is in has been read (ADR 11065).

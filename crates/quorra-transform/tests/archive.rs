@@ -296,7 +296,7 @@ fn an_archive_given_output_protection_is_refused_rather_than_written_plain() {
     let said = String::from_utf8_lossy(&refused.stderr).into_owned();
     assert_eq!(refused.status.code(), Some(1), "{said}");
     assert!(
-        said.contains("apply to split, merge, pages, optimize and redact"),
+        said.contains("apply to split, merge, pages, optimize, redact and repair"),
         "{said}"
     );
     assert!(!out.exists(), "nothing is written");

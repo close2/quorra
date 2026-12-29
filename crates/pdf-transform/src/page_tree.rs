@@ -42,9 +42,12 @@
 //! a closure copy with no object rewritten.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use pdf_model::Pages;
+use pdf_model::page_tree_edit::{MAX_PAGE_DEPTH, supplies};
 use pdf_syntax::Document;
-use pdf_syntax::object::{Object, ObjectId};
+use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use crate::Refusal;
 
@@ -126,7 +129,7 @@ pub fn refuse_a_page_tree_node_with_no_children(
 pub fn refuse_a_page_tree_reaching_none_of_the_pages_drawn(
     document: &Document,
 ) -> Result<(), Refusal> {
-    match pdf_model::Pages::new(document).found_by_scanning() {
+    match Pages::new(document).found_by_scanning() {
         Some(found) => Err(Refusal::Reconstructed(format!(
             "§7.7.3.1 makes the page tree what \"defines the ordering of pages in the document\", \
              and this one reaches none of the {found} page object(s) this reader found by their \
@@ -342,7 +345,7 @@ fn restatable<'a>(document: &Document, mut kids: impl Iterator<Item = &'a Object
             return true;
         };
         let declared = document.get_key(dict, "Type");
-        let declared = declared.as_name().map(pdf_syntax::Name::as_bytes);
+        let declared = declared.as_name().map(Name::as_bytes);
         matches!(declared, Some(b"Page" | b"Pages")) || dict.get("Kids").is_some()
     })
 }
@@ -728,6 +731,140 @@ impl Tally<'_> {
                 .get_or_insert(NotRestated::TheFence(MORE_THAN_ONE_NUMBER));
         }
     }
+}
+
+/// The node each object of the source's page tree is held by, as the reader comes down through
+/// `/Kids`.
+///
+/// ISO 32000-2 Table 30 has every node but the root name its parent, and the reader does not need
+/// it to: it takes the entries §7.7.3.4 makes inheritable from the nodes it came down through. A
+/// page naming no `/Parent`, or another node, is drawn with those, so a rebuild of the tree reads them there
+/// and falls back to `/Parent` only above a node no `/Kids` holds.
+#[derive(Debug, Default)]
+pub struct Descent {
+    /// Each child object's node, the first the reader comes down through where two hold it.
+    held_by: BTreeMap<ObjectId, ObjectId>,
+}
+
+/// How many `/Kids` items the walk for a [`Descent`] reads: past the pages of any tree this
+/// program has been given, and a bound on arrays that many nodes name.
+const MAX_KIDS_READ: usize = 1 << 22;
+
+impl Descent {
+    /// The page tree of `document`, each node entered once; empty for a file whose pages `tree`
+    /// found by scanning, which the reader reached through no `/Kids` and so by their `/Parent`.
+    #[must_use]
+    pub fn of(document: &Document, tree: &Pages<'_>) -> Self {
+        let mut out = Self::default();
+        if tree.found_by_scanning().is_some() {
+            return out;
+        }
+        let catalog = document.catalog().unwrap_or_default();
+        // Each object with the node it is reached from. It is recorded when it is taken off the
+        // stack and not when it is put there: a node's children are put there together, and one
+        // of them may be reached first below another.
+        let mut pending: Vec<(ObjectId, Option<ObjectId>)> = catalog
+            .get("Pages")
+            .and_then(Object::as_reference)
+            .map(|root| (root, None))
+            .into_iter()
+            .collect();
+        let mut entered = BTreeSet::new();
+        let mut read = 0_usize;
+        while let Some((node, holder)) = pending.pop() {
+            if !entered.insert(node) {
+                continue;
+            }
+            if let Some(holder) = holder {
+                out.held_by.insert(node, holder);
+            }
+            let Object::Dictionary(dict) = document.get(node) else {
+                continue;
+            };
+            let kids = document.get_key(&dict, "Kids");
+            let Some(kids) = kids.as_array() else {
+                continue;
+            };
+            read = read.saturating_add(kids.len());
+            if read > MAX_KIDS_READ {
+                break;
+            }
+            // Last first, so that the first child's subtree is the next one entered.
+            let children = kids.iter().rev().filter_map(Object::as_reference);
+            pending.extend(children.map(|child| (child, Some(node))));
+        }
+        out
+    }
+
+    /// The node `id` is held by, where a `/Kids` holds it.
+    #[must_use]
+    pub fn above(&self, id: ObjectId) -> Option<ObjectId> {
+        self.held_by.get(&id).copied()
+    }
+
+    /// What `node` hands down for `key`: its own value, or the nearest above it that states one
+    /// the reader takes ([`supplies`]), as it is written there.
+    #[must_use]
+    pub fn inherited(&self, document: &Document, node: ObjectId, key: &str) -> Option<Object> {
+        let mut at = node;
+        for _ in 0..MAX_PAGE_DEPTH {
+            let object = document.get(at);
+            let dict = object.as_dict()?;
+            if supplies(document, dict, key) {
+                return dict.get(key).cloned();
+            }
+            at = self
+                .above(at)
+                .or_else(|| dict.get("Parent").and_then(Object::as_reference))?;
+        }
+        None
+    }
+}
+
+/// A direct page that names no `/Parent`, with the inheritable entries the reader resolved for it
+/// stated on the page.
+///
+/// ISO 32000-2 §7.7.3.4 makes `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` inheritable. The
+/// walk that found the page applied them from the `/Kids` arrays it descended through, so the
+/// [`pdf_model::Page`] carries the values in effect; an entry the file states nowhere is not
+/// invented (a media box the reader guessed, a crop box it defaulted, a rotation of 0), except
+/// `/Resources`, whose empty dictionary Table 31 itself names for a page needing none.
+///
+/// Whether the page states an entry is the reader's own question ([`supplies`]): a reference to an
+/// undefined object, or a crop box enclosing no area, is passed over for the node's value, and that
+/// value is written over it. The `/Resources` come beside the dictionary, shared: every page under
+/// one node resolves to one dictionary, which a writer states once however many pages it serves.
+#[must_use]
+pub fn resolved_entries(
+    document: &Document,
+    page: pdf_model::Page,
+) -> (Dictionary, Option<Arc<Dictionary>>) {
+    let mut dict = page.dict;
+    let omits = |key| !supplies(document, &dict, key);
+    let (no_resources, no_media_box) = (omits("Resources"), omits("MediaBox"));
+    let (no_crop_box, no_rotation) = (omits("CropBox"), omits("Rotate"));
+    let rectangle = |sides: [f32; 4]| {
+        Object::Array(
+            sides
+                .iter()
+                .map(|side| Object::Real(f64::from(*side)))
+                .collect(),
+        )
+    };
+    let resources = (no_resources && !page.resources.is_empty()).then_some(page.resources);
+    if no_media_box && page.substituted_media_box.is_none() {
+        dict.insert(Name::new(&b"MediaBox"[..]), rectangle(page.media_box));
+    }
+    if no_crop_box && page.crop_box_defined {
+        dict.insert(Name::new(&b"CropBox"[..]), rectangle(page.crop_box));
+    }
+    if no_rotation && page.rotate != 0 {
+        dict.insert(
+            Name::new(&b"Rotate"[..]),
+            Object::Integer(i64::from(page.rotate)),
+        );
+    }
+    (dict, resources)
 }
 
 #[cfg(test)]

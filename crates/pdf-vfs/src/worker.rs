@@ -830,7 +830,8 @@ impl InProcess {
                             pdf_transform::Listed::Attachment(entry) => Some(entry),
                             // This plan lists attachments and nothing else.
                             pdf_transform::Listed::Image(_)
-                            | pdf_transform::Listed::Weighing(_) => None,
+                            | pdf_transform::Listed::Weighing(_)
+                            | pdf_transform::Listed::Repair(_) => None,
                         })
                         .collect(),
                 ))

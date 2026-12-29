@@ -1413,7 +1413,9 @@ logical structure, the parent tree rebuilt under the output's own keys and Table
 namespaces answered by three clauses (ADRs 0834, 0835), and every verb takes one page-range grammar,
 with §12.4.2's labels addressable as `@iv`. Every verb says what of its source had to be mended and
 ends with 3, and a file that cannot be read and a password that is needed have statuses of their own
-(ADR 11065). The suite has its own gate, with
+(ADR 11065). `repair` writes a damaged file as a new one that needs no mending, compares each page with the
+damaged file's, and says in plain words what was mended and what is lost; `--check` says it and writes
+nothing (ADRs 11220, 11221). The suite has its own gate, with
 RFC 0002 §12's perf floor and its inventories held to the document's own structure, and a corpus
 walk per writer beside it, each holding every surviving page to its source page, which `doc/todo/02`
 §2's `pdf-transform` row names (ADRs 0800, 0801, 0802, 0804, 0816, 0817, 0818, 0821, 0830).

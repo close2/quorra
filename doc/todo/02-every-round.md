@@ -197,6 +197,7 @@ cargo test  --profile gates -p pdf-transform  --test split_corpus   -- --ignored
 cargo test  --profile gates -p pdf-transform  --test merge_corpus   -- --ignored --nocapture   # RFC 0002 section 9: merge over the corpus, layers 2 and 3
 cargo test  --profile gates -p pdf-transform  --test pages_corpus   -- --ignored --nocapture   # RFC 0002 section 9: pages over the corpus, layers 2 and 3
 cargo test  --profile gates -p pdf-transform  --test optimize_corpus -- --ignored --nocapture   # RFC 0002 section 9: optimize over the corpus, layers 2 and 3 and its idempotence gate
+cargo test  --profile gates -p pdf-transform  --test repair_corpus   -- --ignored --nocapture   # ADR 11220: damaged files repaired, each page of the copy drawn as the damaged file draws it
 cargo test  --profile gates -p pdf-transform  --test foreign_corpus -- --ignored --nocapture   # RFC 0002 section 9: the five writers' output read by poppler, mupdf and qpdf
 cargo test  --profile gates -p pdf-transform  --test pdf_ua_claim  -- --ignored --nocapture   # doc/todo/81: every operation over the PDF/UA samples keeps the claim (our check and veraPDF) or names the loss (ADR 4581)
 cargo test  --profile gates -p pdf-archive-convert  --test pdf_ua_claim  -- --ignored --nocapture   # doc/todo/81: the same walk through the archive conversion to each target (ADR 5901)
