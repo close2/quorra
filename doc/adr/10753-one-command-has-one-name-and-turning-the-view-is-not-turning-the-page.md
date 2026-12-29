@@ -32,7 +32,8 @@ inside. There is no turning of the view; turning pages exists only in `quorra-tr
    capital.
 
 **Systems.** Apple and KDE ask for capitals in menu entries. For GNOME and Windows the pages read here were not searched for it. One spelling is kept
-for all; translations follow their own language.
+for all; translations follow their own language. A command that can do nothing now is dimmed with its reason as the tip; a GTK menu has no tips, so there
+it stays usable and says the reason when it is chosen (ADR 11148).
 
 **Beneath.** Turning the view: one number in the view state of `viewer-core`, added to `/Rotate` at the page's transform. **Size:** 1 round for the
 view's turning and the names.

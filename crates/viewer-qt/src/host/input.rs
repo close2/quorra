@@ -2,7 +2,7 @@
 //! wheel, the toolbar, a selection and its copy, and §12.9's measuring (filed here by ADR 1908).
 
 use pdf_model::viewer_preferences::PageLayout;
-use viewer_core::{Answer, Command, PageTarget, PointerAction, Query, Zoom};
+use viewer_core::{Answer, Command, PointerAction, Query, Zoom};
 use viewer_host::arrangement::next_layout;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::trace::Topic;
@@ -56,9 +56,10 @@ impl Host {
             if self.state.sounds.stop() || pictures {
                 return;
             }
-            // Holding an annotation takes Escape next: it lets go, and the selection stays.
-            if self.state.showing.annotating.let_go() {
-                self.say("the page's annotations are let go");
+            // The tool in the hand takes Escape next, and the task's bar after it, one step a press
+            // (ADR 10752); the selection stays.
+            if let Some(said) = viewer_host::tools::step_back(&mut self.state) {
+                self.say(said);
                 self.update.chrome = true;
                 return;
             }
@@ -164,34 +165,7 @@ impl Host {
         };
         wanted
             .entries()
-            .map(|(index, entry)| {
-                let (key, held) = entry
-                    .chord(keys::SYSTEM)
-                    .map_or((0, viewer_host::Modifiers::NONE), |(key, held)| {
-                        (keys::code(key), held)
-                    });
-                let checked = entry.checked(keys::SYSTEM, &self.state);
-                let dimmed = entry.dimmed(&self.state);
-                crate::bridge::ffi::QtCommandEntry {
-                    index,
-                    within: entry
-                        .within
-                        .map_or_else(String::new, |submenu| submenu.label.to_owned()),
-                    within_tip: entry
-                        .within
-                        .map_or_else(String::new, |submenu| submenu.tip.to_owned()),
-                    line: entry.line,
-                    label: entry.label.to_owned(),
-                    tip: dimmed.unwrap_or(entry.tip).to_owned(),
-                    enabled: dimmed.is_none(),
-                    key,
-                    shift: held.shift,
-                    ctrl: held.ctrl,
-                    alt: held.alt,
-                    checkable: checked.is_some(),
-                    checked: checked.unwrap_or(false),
-                }
-            })
+            .map(|(index, entry)| self.entry_shown(index, entry))
             .collect()
     }
 
@@ -553,31 +527,6 @@ impl Host {
                 format_args!("the pointer is over {under:?}"),
             );
         }
-    }
-
-    /// A toolbar button.
-    pub(crate) fn command(&mut self, what: u8) {
-        let command = match what {
-            0 => Command::GoTo(PageTarget::Previous),
-            1 => Command::GoTo(PageTarget::Next),
-            2 => Command::Zoom {
-                zoom: Zoom::Out,
-                at: None,
-            },
-            3 => Command::Zoom {
-                zoom: Zoom::In,
-                at: None,
-            },
-            4 => Command::Zoom {
-                zoom: Zoom::FitPage,
-                at: None,
-            },
-            other => {
-                self.say(&format!("the window sent command {other}, which is none"));
-                return;
-            }
-        };
-        self.dispatch(command);
     }
 
     /// The magnification the page is drawn at now, in the units [`Zoom::Scale`] takes.

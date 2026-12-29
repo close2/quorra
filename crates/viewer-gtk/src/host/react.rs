@@ -299,8 +299,9 @@ impl Host {
         // of page one (ADR 0623, and ADR 0214 for the rule).
         if self.state.presented {
             self.attend();
-            // The key table's menus, built once page one is up (ADR 8632).
+            // The key table's menus and the tools, built once page one is up (ADRs 8632, 11164).
             self.furnish_the_command_menus();
+            self.furnish_the_tools();
         }
     }
 }

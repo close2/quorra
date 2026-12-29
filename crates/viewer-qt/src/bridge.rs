@@ -568,6 +568,9 @@ pub mod ffi {
         /// module's own documentation gives: Rust never calls a Qt object, and
         /// `QWidget::setCursor` is one.
         cursor: bool,
+        /// The row of buttons, the bar beneath it or one of the two fields shows something else:
+        /// `tools_look` is what.
+        tools: bool,
         /// The title bar's text changed.
         title: bool,
         /// There is a new sentence for the status bar.
@@ -871,6 +874,42 @@ pub mod ffi {
         checked: bool,
     }
 
+    /// One place in the row of buttons or in a task's bar: `viewer_host::tools::Place`.
+    #[derive(Debug, Clone)]
+    struct QtToolPlace {
+        /// What stands there: `Kind` in `cpp/tools.h`.
+        kind: u8,
+        /// Whether its button has its words beside its picture.
+        words: bool,
+        /// Its name.
+        label: String,
+        /// What it is for, in one sentence.
+        tip: String,
+        /// The command, for a place that is one, and what a menu's button opens.
+        entries: Vec<QtCommandEntry>,
+    }
+
+    /// What the buttons and the two fields show at one moment: `viewer_host::tools::Look`.
+    #[derive(Debug, Clone)]
+    struct QtTools {
+        /// The task chosen, as its place in `tasks`.
+        task: usize,
+        /// Every command with a button in sight, `checked` where it is on or its tool in the hand.
+        lit: Vec<QtCommandEntry>,
+        /// The tool in the hand where no button in sight is its own: one entry, or none.
+        apart: Vec<QtCommandEntry>,
+        /// What the pointer over the page says of it: 0 nothing, 1 a cross, 2 an open hand.
+        aim: u8,
+        /// What the page's field shows.
+        page: String,
+        /// What stands beside that field.
+        of: String,
+        /// What the size's field shows.
+        size: String,
+        /// Which of `sizes` is on, or -1.
+        chosen: i32,
+    }
+
     /// Which pieces of this window's chrome may be shown — `viewer_host::Chrome`, and the window
     /// itself.
     ///
@@ -1092,8 +1131,32 @@ pub mod ffi {
         fn command_menu(self: &Host, heading: usize) -> Vec<QtCommandEntry>;
         /// A person chose the entry at `entry` in `viewer_host::menu::ENTRIES`.
         fn choose_command(self: &mut Host, entry: usize);
-        /// A toolbar button: 0 previous page, 1 next page, 2 zoom out, 3 zoom in, 4 fit page.
-        fn command(self: &mut Host, what: u8);
+        /// What stands in the row of buttons, from left to right.
+        fn tool_row(self: &Host) -> Vec<QtToolPlace>;
+        /// What stands in the bar of the task chosen, or `behind` its *more*.
+        fn tool_bar(self: &Host, behind: bool) -> Vec<QtToolPlace>;
+        /// Which places of the row, or of the bar, stay in sight in `room` pixels, where each is
+        /// as wide as `widths` says and the button *more* is `more` wide.
+        fn tools_fit(self: &Host, row: bool, widths: &[i32], room: i32, more: i32) -> Vec<bool>;
+        /// What the buttons and the two fields show now.
+        fn tools_look(self: &Host) -> QtTools;
+        /// The tasks to choose from, each followed by what choosing it does.
+        fn tasks(self: &Host) -> Vec<String>;
+        /// A person chose a task, by its place in `tasks`.
+        fn choose_task(self: &mut Host, task: usize);
+        /// The sizes the size's field offers.
+        fn sizes(self: &Host) -> Vec<String>;
+        /// A person typed a page: empty where it was turned to, or why there is none.
+        fn type_page(self: &mut Host, typed: &str) -> String;
+        /// A person typed or chose a size, answered as `type_page` is.
+        fn type_size(self: &mut Host, typed: &str) -> String;
+        /// A double click on a tool's button: it stays in the hand after each use.
+        fn keep_the_tool(self: &mut Host, entry: usize);
+        /// The tool in the hand is put down.
+        fn put_the_tool_down(self: &mut Host);
+        /// The picture of the command called `label`, as steps and coordinates in a square of
+        /// twenty; empty where it stands with its words.
+        fn tool_picture(self: &Host, label: &str, right_to_left: bool) -> Vec<f32>;
         /// Every control the window has just placed, with the minimum its style gives it.
         ///
         /// Sent once per placement rather than once per control: the answer is the *worst* ratio

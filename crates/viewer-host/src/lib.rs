@@ -218,6 +218,7 @@ pub mod stand_in;
 pub mod status;
 pub mod submit;
 pub mod terminal;
+pub mod tools;
 pub mod trace;
 pub mod trusted_list_fetch;
 pub mod typing;

@@ -117,6 +117,7 @@ mod tabs;
 mod test_application;
 #[cfg(test)]
 mod tests;
+mod tools;
 #[cfg(test)]
 mod trusted_lists_shift_t;
 mod typing;
@@ -415,12 +416,9 @@ struct Ui {
     /// to the file navigation view" — the same way full screen takes the notebook out, and for
     /// the same reason: a `GtkPaned` keeps a position that was set (ADR 1252).
     page_area: gtk4::Overlay,
-    /// The header bar's own buttons, which are this host's tool bar: §12.2's `/HideToolbar`.
-    ///
-    /// The *buttons* rather than the bar, because GTK4 puts them in the same widget as the window
-    /// controls and a document asking for no tool bar has not asked for no close button. Full
-    /// screen takes the whole titlebar, which is Table 29's separate sentence.
-    tool_buttons: Vec<gtk4::Button>,
+    /// The tools beside the page, which are what §12.2's `/HideToolbar` hides here with the find
+    /// bar.
+    tools: tools::ToolWidgets,
     /// The key table's command menus, which are what §12.2's `/HideMenubar` hides here.
     ///
     /// Apart from [`Ui::menu`] because the flag reaches one and not the other: the commands are
@@ -430,8 +428,7 @@ struct Ui {
     /// The restrictions menu, which no document hides: §12.2's `/HideMenubar` takes
     /// [`Ui::commands`] and leaves this (ADR 6189).
     ///
-    /// Separate from [`Ui::tool_buttons`] because a `GtkMenuButton` is not a `GtkButton` and
-    /// because the two flags are different sentences: a document asking for no tool bar has not
+    /// Separate from [`Ui::tools`] because the two flags are different sentences: a document asking for no tool bar has not
     /// asked for the reader's own policy to be unreachable. Its contents are built when it is
     /// opened and never before — `CLAUDE.md` section 2's rule, and the levels it ticks are a
     /// function of a policy that can change between one opening and the next.
@@ -984,7 +981,11 @@ pub(crate) fn with(me: &Weak<RefCell<Host>>, what: impl FnOnce(&mut Host)) {
         return;
     };
     match host.try_borrow_mut() {
-        Ok(mut host) => what(&mut host),
+        Ok(mut host) => {
+            what(&mut host);
+            // Every way a person or the document acts on the window ends here.
+            host.show_the_tools();
+        }
         Err(_) => viewer_host::say!("note: the host was busy and an action was dropped"),
     }
 }

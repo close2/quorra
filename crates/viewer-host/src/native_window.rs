@@ -530,6 +530,8 @@ pub struct WindowState {
     /// The annotation author and the document memo's budget, as the command line started them
     /// and the preferences dialogue last set them (ADR 4191).
     pub preferences: crate::Preferences,
+    /// The form of the tools, the task chosen and the tool last seen in the hand ([`crate::tools`]).
+    pub tools: crate::tools::Tools,
 }
 
 impl WindowState {
@@ -749,6 +751,7 @@ impl WindowState {
             guidelines: false,
             null_font_substitute: false,
             preferences: crate::Preferences::default(),
+            tools: crate::tools::Tools::default(),
         }
     }
 

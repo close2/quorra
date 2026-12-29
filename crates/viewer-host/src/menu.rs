@@ -294,6 +294,8 @@ pub enum Does {
     Panel(Tab),
     /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
     WavyUnderline,
+    /// The row of buttons and the bar beneath it shown, or hidden, which no key states (ADR 10757).
+    ToolBar,
     /// A738's reader setting: text under a null `/Font` entry drawn in the substitute, or not. No
     /// key states it: a setting a reader turns on once does not need one (ADR 4141).
     NullFontSubstitute,
@@ -396,11 +398,19 @@ impl Entry {
         meaning(system, key, held, Mode::Reading, waiting)
     }
 
+    /// What the entry asks of the window itself on `system`, where it is a chord that does.
+    pub(crate) fn acts(&self, system: System) -> Option<WindowAct> {
+        match self.means(system)? {
+            Meaning::Window(act) => Some(act),
+            Meaning::Send(_) => None,
+        }
+    }
+
     /// Whether the entry is one that is on or off, which a menu shows with a tick.
     #[must_use]
     pub fn is_switch(&self, system: System) -> bool {
         match self.does {
-            Does::Layout(_) | Does::NullFontSubstitute => true,
+            Does::Layout(_) | Does::ToolBar | Does::NullFontSubstitute => true,
             Does::Files(_) | Does::Panel(_) | Does::WavyUnderline => false,
             Does::Chord { .. } => matches!(
                 self.means(system),
@@ -419,6 +429,7 @@ impl Entry {
     pub fn checked(&self, system: System, window: &WindowState) -> Option<bool> {
         match self.does {
             Does::Layout(layout) => Some(window.showing.layout == layout),
+            Does::ToolBar => Some(!window.tools.hidden),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::Files(_) | Does::Panel(_) | Does::WavyUnderline => None,
             Does::Chord { .. } => match self.means(system)? {
@@ -524,6 +535,10 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         Does::WavyUnderline => {
             crate::answering::mark_up(&window.viewer, crate::keys::markup(Markup::Squiggly)).into()
         }
+        Does::ToolBar => Chosen {
+            said: crate::tools::show_or_hide(window).map(str::to_owned),
+            ..Decided::Nothing.into()
+        },
         Does::NullFontSubstitute => {
             window.null_font_substitute = !window.null_font_substitute;
             Chosen {

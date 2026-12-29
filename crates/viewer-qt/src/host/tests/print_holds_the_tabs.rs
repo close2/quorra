@@ -129,7 +129,7 @@ fn the_print_dialogue_holds_the_window_before_its_first_question() {
         "one guard, held from the first question to the last word"
     );
     assert!(
-        window.contains("~Busy() { flag_ = was_; }"),
+        include_str!("../../../cpp/parts.h").contains("~Busy() { flag_ = was_; }"),
         "a guard taken inside the dialogue's would let the dialogue's go"
     );
 }

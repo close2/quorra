@@ -36,7 +36,7 @@ pub(super) const MENU_ACTIONS: &str = "command";
 const AT_THE_HEAD: [&str; 3] = ["Save", "Print…", "Details…"];
 
 /// An entry's action name inside [`MENU_ACTIONS`]: its index in [`viewer_host::menu::ENTRIES`].
-fn action_name(index: usize) -> String {
+pub(super) fn action_name(index: usize) -> String {
     format!("entry-{index}")
 }
 

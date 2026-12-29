@@ -100,7 +100,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Fit Width |  | Ctrl+2 | missing in every window; beneath it is there |  |  |
 | Fit Fields |  |  | there elsewhere: by its key only | W, *Fit the form's fields* |  |
 | · | | | | | |
-| Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages Continuous; Cover Page Alone; Right to Left |  | there elsewhere: by its key only | L, *Next page layout*, one after the other |  |
+| Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left |  | there elsewhere: by its key only | L, *Next page layout*, one after the other |  |
 | Rotate View ▸ | Left; Right; as in the File | Ctrl+Shift++, Ctrl+Shift+− | missing beneath |  | ADR 10753 |
 | Page Colours ▸ | as Written; Dark; Sepia; as the System |  | missing beneath |  | ADR 10979 |
 | As Text |  |  | missing beneath |  | ADR 10980 |

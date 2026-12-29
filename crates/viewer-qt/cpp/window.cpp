@@ -2,6 +2,8 @@
 //
 // Read this beside `crates/viewer-gtk/src/host.rs`: the two files do the same job for the same
 // answers, and what differs between them is ADR 0246's subject.
+#include "parts.h"
+#include "tools.h"
 #include "window.h"
 
 #include <algorithm>
@@ -189,29 +191,6 @@ const ZoomDrive* zoomDrive()
     return drive ? &*drive : nullptr;
 }
 
-/// A `rust::String` as Qt spells one. Both are UTF-8, so this is a length and a pointer.
-QString text(const rust::String& from)
-{
-    return QString::fromUtf8(from.data(), static_cast<qsizetype>(from.size()));
-}
-
-/// A label that shows `said` as the characters it is, never as markup.
-///
-/// A `QLabel` left at its default, `Qt::AutoText`, is read as HTML whenever `Qt::mightBeRichText`
-/// guesses it is, and the guess looks only at the text. Much of what this window says quotes the
-/// document — a field's `/T` or `/TU`, a script's `app.alert`, a name in a refusal — so a document
-/// would decide how a sentence about it is drawn: a `<!--` hides the rest of a refusal, an `<img>`
-/// has the unconfined process read a local file. Every label this window fills is made here; the
-/// one rich label, a popup's reply thread escaped by `viewer_host::popup::thread_html`, says so
-/// where it is made (review 2392-Q02, ADR 4044).
-QLabel* plainLabel(const QString& said, QWidget* parent)
-{
-    auto* label = new QLabel(parent);
-    label->setTextFormat(Qt::PlainText);
-    label->setText(said);
-    return label;
-}
-
 /// `said`, a document's words in a question, as tall as they are up to a height that leaves what stands
 /// under them on any screen, and scrolled past it: what an answer does and the buttons are this program's,
 /// and no document may push them out of sight (ADR 10555). A word of any length is broken, since an address
@@ -244,15 +223,6 @@ QTextEdit* scrolledWords(const QString& said, QWidget* parent)
     words->setMinimumHeight(std::min(tall, kTallest));
     words->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     return words;
-}
-
-/// `said` as a tooltip, which shows it as the characters it is.
-///
-/// A tooltip has no format setting and is always read as `Qt::AutoText`, so plain text reaches it
-/// as the rich text that draws exactly those characters (ADR 4044).
-QString plainTip(const QString& said)
-{
-    return said.isEmpty() ? said : Qt::convertFromPlainText(said, Qt::WhiteSpaceNormal);
 }
 
 /// ISO 32000-2 12.7.5.3, Table 232's MaxLen on a one-line entry, counted as the model counts it.
@@ -559,24 +529,6 @@ public:
         }
         return false;
     }
-};
-
-/// Refuses a call into the host that arrives while another one is running.
-///
-/// Two `&mut Host` at once is undefined behaviour and nothing here would say so, and Qt delivers
-/// events from nested event loops. See `MainWindow::busy_`. A guard gives back the value it found,
-/// so one taken inside another (the print dialogue's `applyUpdates` reaching `syncDocuments`)
-/// leaves the outer one held (ADR 4379).
-struct Busy
-{
-    explicit Busy(bool& flag) : flag_(flag), was_(flag) { flag_ = true; }
-    ~Busy() { flag_ = was_; }
-    Busy(const Busy&) = delete;
-    Busy& operator=(const Busy&) = delete;
-
-private:
-    bool& flag_;
-    bool was_;
 };
 
 /// How long a question waits before it is put again where the host is in use: short enough not to be
@@ -2144,60 +2096,8 @@ MainWindow::MainWindow(rust::Box<Host> host)
     loading_->setVisible(false);
     statusBar()->addPermanentWidget(loading_);
 
-    // CLAUDE.md's four restriction levels, in a bar of their own. Only the headings are asked
-    // for here: what is under them is a function of a policy that changes while the window is up,
-    // so `buildRestrictionsMenu` fills them in when one is opened (CLAUDE.md section 2's rule, and
-    // ADR 1145's).
-    menus_ = menuBar();
-    // The key table's commands, ahead of the levels: a command a person can only reach by a key
-    // they must already know is a command most people never find, and a keyboard whose layout
-    // writes another script reaches none (review 2392-Q10, ADR 4140). Titles only here, for the
-    // reason the levels below give.
-    {
-        const rust::Vec<rust::String> headings = host_->command_headings();
-        for (std::size_t index = 0; index < headings.size(); ++index) {
-            QMenu* menu = menus_->addMenu(text(headings[index]));
-            connect(menu, &QMenu::aboutToShow, this, [this, index] { buildCommandMenu(index); });
-            commands_.push_back(menu);
-        }
-    }
-    for (const rust::String& heading : host_->restriction_scopes()) {
-        QMenu* menu = menus_->addMenu(text(heading));
-        connect(menu, &QMenu::aboutToShow, this, [this] { buildRestrictionsMenu(); });
-        scopes_.push_back(menu);
-    }
-
-    auto* bar = addToolBar(QStringLiteral("Navigate"));
-    bar->setMovable(false);
-    navigate_ = bar;
-    // Each glyph is a picture of its command, and an assistive technology reads a picture's
-    // characters: AT-SPI would announce "single left-pointing angle quotation mark" for the
-    // previous page. So each button also carries the words, as its tooltip and as its accessible
-    // name (review 2392-Q11, ADR 4046).
-    static const struct
-    {
-        const char* label;
-        const char* name;
-        unsigned char command;
-    } kButtons[] = {{"‹", "Previous Page", 0}, {"›", "Next Page", 1}, {"−", "Zoom Out", 2},
-                    {"+", "Zoom In", 3}, {"Fit", "Fit Page", 4}};
-    for (const auto& button : kButtons) {
-        QAction* action = bar->addAction(QString::fromUtf8(button.label));
-        const QString name = QString::fromUtf8(button.name);
-        action->setToolTip(plainTip(name));
-        if (QWidget* shown = bar->widgetForAction(action)) {
-            shown->setAccessibleName(name);
-        }
-        const unsigned char what = button.command;
-        connect(action, &QAction::triggered, this, [this, what] {
-            if (busy_) {
-                return;
-            }
-            Busy guard(busy_);
-            host_->command(what);
-            applyUpdates();
-        });
-    }
+    buildMenus();
+    buildTools();
 
     // Said out loud rather than assumed, because it is the one place `doc/ui-boundary.md`'s
     // argument for chrome crossing as geometry can be *checked*: the two colours below are the
@@ -2387,102 +2287,6 @@ QListView* MainWindow::buildPages()
         applyUpdates();
     });
     return view;
-}
-
-// The find bar, and every widget in it is Qt's: a `QLineEdit` with a clear button, two actions
-// with the platform's own shortcuts, and a `QToolBar` that hides. Nothing here is drawn by this
-// program — `doc/ui-boundary.md`'s rule applied to a find bar, which is that the geometry of the
-// matches crosses and the *bar* belongs to the desktop.
-void MainWindow::buildFindBar()
-{
-    find_ = addToolBar(QStringLiteral("Find"));
-    find_->setMovable(false);
-    find_->hide();
-
-    needle_ = new QLineEdit(find_);
-    needle_->setClearButtonEnabled(true);
-    needle_->setPlaceholderText(QStringLiteral("Find in document"));
-    needle_->setMaximumWidth(360);
-    find_->addWidget(needle_);
-
-    auto step = [this](bool backward) {
-        if (busy_) {
-            return;
-        }
-        Busy guard(busy_);
-        host_->find(backward);
-        applyUpdates();
-    };
-    QAction* previous = find_->addAction(QStringLiteral("Previous"));
-    previous->setShortcut(QKeySequence::FindPrevious);
-    connect(previous, &QAction::triggered, this, [step] { step(true); });
-    QAction* next = find_->addAction(QStringLiteral("Next"));
-    next->setShortcut(QKeySequence::FindNext);
-    connect(next, &QAction::triggered, this, [step] { step(false); });
-
-    // Typing highlights this page and searches nothing, which is the split `Query::Find` and
-    // `Command::Find` make: one is free and one interprets pages.
-    connect(needle_, &QLineEdit::textEdited, this, [this](const QString& typed) {
-        if (busy_) {
-            return;
-        }
-        Busy guard(busy_);
-        const QByteArray utf8 = typed.toUtf8();
-        host_->retype(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
-        applyUpdates();
-    });
-    // Shift with Enter is the previous occurrence, as it is in the other two windows' find bars
-    // (ADR 1453); QLineEdit signals both presses alike, so the modifier is read as it is signalled.
-    connect(needle_, &QLineEdit::returnPressed, this, [step] {
-        step(QGuiApplication::keyboardModifiers().testFlag(Qt::ShiftModifier));
-    });
-
-    auto* open = new QAction(this);
-    open->setShortcuts({QKeySequence::Find, QKeySequence(Qt::Key_Slash)});
-    connect(open, &QAction::triggered, this, [this] {
-        // A shortcut of an action asks nobody whether the window presents, and the key table gives
-        // these keys no meaning in full screen: Table 29's FullScreen is a page and nothing else.
-        if (host_->chrome().full_screen) {
-            return;
-        }
-        find_->show();
-        needle_->setFocus();
-        needle_->selectAll();
-    });
-    addAction(open);
-
-    // **Escape means several things and the order is the Rust side's.** A `QAction` shortcut
-    // consumes the key before `keyPressEvent` ever sees it, so this is the only place Escape
-    // arrives in this window. Forwarding the key rather than deciding here is what keeps the three
-    // hosts agreeing about what it means.
-    //
-    // **It used to be forwarded only in full screen and swallowed otherwise**, so every other row
-    // of `viewer_host::keys`' Escape — clearing the text selection since ADR 0526, and stopping a
-    // draw the window has warned about — never reached the table in this host at all. Found by
-    // pressing the key at a window that was showing the warning and watching nothing happen.
-    // What this window legitimately owns is the *ordering* of the chrome over the page (keys.rs,
-    // "What a host still owns"), which is the one case kept below.
-    auto* close = new QAction(this);
-    close->setShortcut(QKeySequence(Qt::Key_Escape));
-    connect(close, &QAction::triggered, this, [this] {
-        if (busy_) {
-            return;
-        }
-        // The find bar takes the key before the page does — but only where Table 29 allows a find
-        // bar at all, which is why full screen is asked about first.
-        if (!host_->chrome().full_screen && find_->isVisible()) {
-            find_->hide();
-            needle_->clear();
-            Busy guard(busy_);
-            host_->find_stop();
-            applyUpdates();
-            return;
-        }
-        Busy guard(busy_);
-        host_->key(static_cast<unsigned int>(Qt::Key_Escape), false, false, false);
-        applyUpdates();
-    });
-    addAction(close);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
@@ -3631,13 +3435,20 @@ void MainWindow::applyUpdates()
     if (update.popups) {
         rebuildPopups();
     }
+    if (update.tools) {
+        showTools();
+    }
     if (update.cursor) {
         // ISO 32000-2 12.5.6.5's activation region, then the page's text. The standard states no
         // cursor at all, so this is a convention rather than a requirement — and it is the
         // convention all three hosts keep (ADR 2856).
-        page_->setCursor(host_->over_link()   ? Qt::PointingHandCursor
-                         : host_->over_text() ? Qt::IBeamCursor
-                                              : Qt::ArrowCursor);
+        // Over both stands the tool in the hand, whose press the page gets (ADR 10752).
+        const unsigned char aim = host_->tools_look().aim;
+        page_->setCursor(aim == 1               ? Qt::CrossCursor
+                         : aim == 2             ? Qt::OpenHandCursor
+                         : host_->over_link()   ? Qt::PointingHandCursor
+                         : host_->over_text()   ? Qt::IBeamCursor
+                                                : Qt::ArrowCursor);
     }
     if (update.title) {
         setWindowTitle(text(host_->title()));
@@ -4065,6 +3876,7 @@ void MainWindow::arrive()
         QTimer::singleShot(50, this, [this] { arrive(); });
         return;
     }
+    fillTools();
     Busy guard(busy_);
     host_->arrive();
     applyUpdates();
@@ -4109,9 +3921,8 @@ void MainWindow::applyChrome()
     const QtChrome chrome = host_->chrome();
     // §12.2: "whether to hide the interactive PDF processor's tool bars when the document is
     // active" — both of them, and the find bar goes with its own string.
-    if (navigate_ != nullptr) {
-        navigate_->setVisible(chrome.tool_bar);
-    }
+    navigate_->setVisible(chrome.tool_bar);
+    showTools();
     if (!chrome.tool_bar && find_->isVisible()) {
         find_->hide();
         needle_->clear();
@@ -5312,139 +5123,6 @@ void MainWindow::askForAScript()
     applyUpdates();
 }
 
-void MainWindow::buildCommandMenu(std::size_t heading)
-{
-    if (busy_ || heading >= commands_.size()) {
-        return;
-    }
-    QMenu* menu = commands_[heading];
-    // An inner menu is a child of its heading's, which `QMenu::clear` leaves alive.
-    for (QMenu* inner : menu->findChildren<QMenu*>(Qt::FindDirectChildrenOnly)) {
-        inner->deleteLater();
-    }
-    menu->clear();
-    menu->setToolTipsVisible(true);
-    QMenu* inner = nullptr;
-    QString within;
-    for (const QtCommandEntry& entry : host_->command_menu(heading)) {
-        // The entries of an inner menu follow one another in the table, so a changed name is a
-        // changed menu; the line above an inner menu's first entry is above the menu itself.
-        const QString wanted = text(entry.within);
-        const bool opens = wanted != within;
-        if (opens) {
-            within = wanted;
-            inner = nullptr;
-        }
-        if (opens && !wanted.isEmpty()) {
-            if (entry.line) {
-                menu->addSeparator();
-            }
-            inner = menu->addMenu(wanted);
-            inner->setToolTipsVisible(true);
-            inner->menuAction()->setToolTip(plainTip(text(entry.within_tip)));
-        } else if (entry.line) {
-            (inner != nullptr ? inner : menu)->addSeparator();
-        }
-        // The chord is shown after a tab, which `QMenu` lays out as the shortcut column, and is
-        // never installed with `setShortcut`: the key already reaches the table through
-        // `keyPressEvent`, and a shortcut would take it from a placed field that has the keyboard
-        // (ADR 4140).
-        QString label = text(entry.label);
-        if (entry.key != 0) {
-            Qt::KeyboardModifiers held;
-            if (entry.shift) {
-                held |= Qt::ShiftModifier;
-            }
-            if (entry.ctrl) {
-                held |= Qt::ControlModifier;
-            }
-            if (entry.alt) {
-                held |= Qt::AltModifier;
-            }
-            const QKeySequence chord(QKeyCombination(held, static_cast<Qt::Key>(entry.key)));
-            label += QLatin1Char('\t') + chord.toString(QKeySequence::NativeText);
-        }
-        QAction* action = (inner != nullptr ? inner : menu)->addAction(label);
-        action->setToolTip(plainTip(text(entry.tip)));
-        action->setEnabled(entry.enabled);
-        if (entry.checkable) {
-            action->setCheckable(true);
-            action->setChecked(entry.checked);
-        }
-        const std::size_t index = entry.index;
-        connect(action, &QAction::triggered, this, [this, index] {
-            if (busy_) {
-                return;
-            }
-            Busy guard(busy_);
-            host_->choose_command(index);
-            applyUpdates();
-        });
-    }
-}
-
-void MainWindow::buildRestrictionsMenu()
-{
-    if (busy_ || scopes_.empty()) {
-        return;
-    }
-    for (QMenu* menu : scopes_) {
-        menu->clear();
-    }
-    // The list is flat and its depth says where each entry belongs: 0 opens a scope's menu, 1
-    // opens an operation's submenu inside it, 2 is a level. The nesting is this toolkit's question
-    // and the entries are the policy's, which is why the Rust side hands over one list and each
-    // window nests it its own way (ADR 1145).
-    QMenu* scope = nullptr;
-    QMenu* operation = nullptr;
-    QActionGroup* group = nullptr;
-    std::size_t opened = 0;
-    const rust::Vec<QtMenuEntry> entries = host_->restriction_menu();
-    for (std::size_t index = 0; index < entries.size(); ++index) {
-        const QtMenuEntry& entry = entries[index];
-        const QString label = entry.note.empty()
-            ? text(entry.label)
-            : QStringLiteral("%1 (%2)").arg(text(entry.label), text(entry.note));
-        switch (entry.depth) {
-        case 0:
-            scope = opened < scopes_.size() ? scopes_[opened] : nullptr;
-            ++opened;
-            operation = nullptr;
-            // The bar carries the group's label alone, so its note — what the scope means — is
-            // the first line inside the menu rather than a sentence-long title
-            // (`viewer_host::Restrictions::headings`).
-            if (scope != nullptr && !entry.note.empty()) {
-                scope->addAction(text(entry.note))->setEnabled(false);
-                scope->addSeparator();
-            }
-            break;
-        case 1:
-            operation = scope == nullptr ? nullptr : scope->addMenu(label);
-            group = operation == nullptr ? nullptr : new QActionGroup(operation);
-            break;
-        default:
-            if (operation == nullptr) {
-                break;
-            }
-            QAction* action = operation->addAction(label);
-            action->setCheckable(true);
-            action->setChecked(entry.chosen);
-            if (group != nullptr) {
-                group->addAction(action);
-            }
-            connect(action, &QAction::triggered, this, [this, index] {
-                if (busy_) {
-                    return;
-                }
-                Busy guard(busy_);
-                host_->chose_restriction(index);
-                applyUpdates();
-            });
-            break;
-        }
-    }
-}
-
 void MainWindow::askForAPassword()
 {
     if (busy_) {
@@ -5602,25 +5280,71 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         fail(QStringLiteral("a right or middle button sent %1 presses and releases to the page").arg(pressed));
     }
 
-    // 2392-Q11: each toolbar button is named for what it does.
-    const QStringList names = {QStringLiteral("Previous Page"), QStringLiteral("Next Page"),
-                               QStringLiteral("Zoom Out"), QStringLiteral("Zoom In"),
-                               QStringLiteral("Fit Page")};
-    const QList<QAction*> actions = window.navigate_->actions();
-    for (qsizetype at = 0; at < names.size(); ++at) {
-        if (at >= actions.size()) {
-            fail(QStringLiteral("the toolbar has no button for %1").arg(names[at]));
+    // 2392-Q11: each button of the row is named for what it does, and its tooltip begins with that
+    // name; none is there before the first page is on the screen (ADR 11164).
+    if (!window.row_->items().empty()) {
+        fail(QStringLiteral("the row was filled before a page was shown"));
+    }
+    window.fillTools();
+    int buttons = 0;
+    for (const ToolStrip::Item& item : window.row_->items()) {
+        auto* button = dynamic_cast<ToolButton*>(item.widget);
+        if (button == nullptr || item.kind == Kind::Hand) {
             continue;
         }
-        QWidget* button = window.navigate_->widgetForAction(actions[at]);
-        QAccessibleInterface* access = button ? QAccessible::queryAccessibleInterface(button) : nullptr;
-        const QString name = access ? access->text(QAccessible::Name) : QString();
-        if (name != names[at]) {
-            fail(QStringLiteral("the toolbar button for %1 is named \"%2\"").arg(names[at], name));
+        ++buttons;
+        QAccessibleInterface* access = QAccessible::queryAccessibleInterface(button);
+        const QString name = access != nullptr ? access->text(QAccessible::Name) : QString();
+        if (name.size() < 3) {
+            fail(QStringLiteral("a button of the row is named \"%1\"").arg(name));
         }
-        if (read(actions[at]->toolTip(), false) != names[at]) {
-            fail(QStringLiteral("the toolbar button for %1 has the tooltip \"%2\"")
-                     .arg(names[at], actions[at]->toolTip()));
+        if (!read(button->toolTip(), false).startsWith(name)) {
+            fail(QStringLiteral("the button %1 has the tooltip \"%2\"").arg(name, button->toolTip()));
+        }
+        if (button->toolButtonStyle() == Qt::ToolButtonIconOnly && button->icon().isNull()) {
+            fail(QStringLiteral("the button %1 shows nothing").arg(name));
+        }
+    }
+    if (buttons < 12) {
+        fail(QStringLiteral("the row has %1 buttons").arg(buttons));
+    }
+
+    // ADR 10757: a page that is not there is refused beside what was typed, which stays; and one
+    // that is there leaves the field with nothing to say.
+    {
+        QLineEdit* entry = window.pageEntry_;
+        const auto type = [entry](const QString& typed) {
+            entry->setText(typed);
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QCoreApplication::sendEvent(entry, &enter);
+        };
+        const auto marked = [entry] {
+            return entry->findChild<QAction*>(QStringLiteral("quorraWrong")) != nullptr;
+        };
+        type(QStringLiteral("99999"));
+        if (entry->text() != QStringLiteral("99999") || !marked()) {
+            fail(QStringLiteral("a page that is not there left the field at \"%1\"").arg(entry->text()));
+        }
+        type(QStringLiteral("1"));
+        if (marked()) {
+            fail(QStringLiteral("the page's field still refuses what it took"));
+        }
+        // What the row has no room for is behind *more*, and the page's number is the last to go.
+        window.row_->resize(320, window.row_->height());
+        if (!entry->parentWidget()->isVisibleTo(window.row_) || !window.row_->more()->isVisibleTo(window.row_)) {
+            fail(QStringLiteral("a narrow row lost the page's number or its More Tools"));
+        }
+    }
+
+    // A task brings its bar and takes it away again (ADR 10752).
+    for (const std::size_t task : {std::size_t{1}, std::size_t{0}}) {
+        {
+            Busy guard(window.busy_);
+            window.host_->choose_task(task);
+            window.applyUpdates();
+        }
+        if (window.taskBar_->isVisibleTo(&window) != (task != 0)) {
+            fail(QStringLiteral("the bar of task %1 is wrong").arg(task));
         }
     }
 

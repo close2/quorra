@@ -58,6 +58,7 @@ mod stand_in;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod window;
 
 use std::collections::VecDeque;
@@ -223,6 +224,9 @@ pub struct Host {
     /// that holds the typing is handed over even where it is what was shown before, since the
     /// editor shows the typing, which may have been undone or refused (ADR 10546).
     note_typed: Option<pdf_syntax::ObjectId>,
+    /// What the row of buttons, the bar beneath it and the two fields last showed, or nothing
+    /// before the window has asked.
+    look: Option<viewer_host::tools::Look>,
     /// What the pointer was last over: §12.5.6.5's activation region, the page's text, or neither.
     ///
     /// Kept so that the cursor is changed when the answer changes rather than on every motion
@@ -346,6 +350,7 @@ fn nothing_changed() -> QtUpdate {
         chrome: false,
         popups: false,
         cursor: false,
+        tools: false,
         title: false,
         status: false,
         password: false,
@@ -481,6 +486,7 @@ impl Host {
             popups_shown: Vec::new(),
             popups_in: None,
             note_typed: None,
+            look: None,
             under: viewer_host::Under::Nothing,
             pointer_at: None,
             on_a_box: false,

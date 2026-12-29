@@ -178,7 +178,7 @@ const NOT_HISTORY: [(&str, &str); 23] = [
 ];
 
 /// The files whose sites are their owners' to rewrite, with the count of comment lines each holds.
-const HELD: [(&str, usize); 147] = [
+const HELD: [(&str, usize); 146] = [
     ("crates/inherited-descriptors/src/lib.rs", 1),
     ("crates/pdf-archive-convert/src/to_unicode.rs", 1),
     (
@@ -295,7 +295,6 @@ const HELD: [(&str, usize); 147] = [
     ("crates/viewer-host/src/panel.rs", 1),
     ("crates/viewer-host/src/policy.rs", 1),
     ("crates/viewer-host/src/report.rs", 1),
-    ("crates/viewer-qt/cpp/window.cpp", 1),
     ("crates/viewer-qt/src/host/forms.rs", 1),
     ("crates/viewer-qt/src/page.rs", 1),
     ("crates/viewer-ui/src/bin/quorra-confined/screen.rs", 1),

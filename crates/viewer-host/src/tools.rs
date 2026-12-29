@@ -1,0 +1,731 @@
+//! The tools beside the page: which form they have, which task is chosen, which tool is in the
+//! hand, and what stands in the row and in the bar beneath it now (ADRs 10752, 10757, 11127,
+//! 11164).
+//!
+//! A window asks three things of this module and decides none of them itself:
+//!
+//! - [`layout`] says what stands where on a system, and [`bar`] what a task's bar holds, both as
+//!   [`Place`]s over the one table of commands ([`crate::menu::ENTRIES`]). Neither changes while
+//!   the window is up, so a window builds its buttons from them once.
+//! - [`look`] says what those buttons and the two fields show at this moment. It is one value that
+//!   compares, so a window that keeps the last one touches a widget only when something changed.
+//! - [`page_typed`] and [`size_typed`] say what a person typed into a field means, or why it means
+//!   nothing.
+//!
+//! **What is not here**: a width in pixels, which is a toolkit's to measure. [`fit`] takes the
+//! widths a window measured and says which places go behind *more*.
+
+mod picture;
+#[cfg(test)]
+mod tests;
+
+pub use picture::{EXTENT as PICTURE_EXTENT, picture};
+
+use viewer_core::{Answer, Command, PageTarget, Query, Zoom};
+
+use crate::answering::Answering;
+use crate::keys::{ACTUAL_SIZE, System, WindowAct};
+use crate::menu::{ENTRIES, Entry, Submenu, Task, Weight};
+use crate::native_window::WindowState;
+
+/// Which of the two forms the tools have (ADR 11127). Both hold the same commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Form {
+    /// Small pictures in one row, and the bar of the task beneath it.
+    #[default]
+    Small,
+    /// Large pictures with their words, one tab for each task: the ribbon, which has no bar since
+    /// the open tab is one.
+    Large,
+}
+
+/// What a window remembers of its tools: the choices a person made, never what follows from them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tools {
+    /// The form the person chose.
+    pub form: Form,
+    /// The task whose bar stands beneath the row, or whose tab is open.
+    pub task: Task,
+    /// Whether the person hid the row and the bar.
+    pub hidden: bool,
+    /// The tool that was in the hand when [`look`] last looked, so that one taken up since is known
+    /// from one held all along.
+    hand: Option<Tool>,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self {
+            form: Form::Small,
+            task: Task::Read,
+            hidden: false,
+            hand: None,
+        }
+    }
+}
+
+/// The tasks a person can choose now.
+///
+/// *Edit*, *Pages*, *Form* and *Sign* come with the first tool that is theirs alone (ADR 10752):
+/// a bar that repeats two entries of a menu would be a promise of the rest.
+pub const TASKS: [Task; 3] = [Task::Read, Task::Comment, Task::Document];
+
+/// A tool that stays in the hand: while it does, a press on the page is the tool's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    TextBox,
+    AttachedFile,
+    HeldThing,
+    Measure,
+}
+
+impl Tool {
+    /// The entry of the table that takes the tool up.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::TextBox => "Text Box",
+            Self::AttachedFile => "Attach a File to a Page…",
+            Self::HeldThing => "Hold a Thing",
+            Self::Measure => "Measure",
+        }
+    }
+}
+
+/// One thing in the row, in the foot or in a bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// A button for the entry of [`ENTRIES`] at this index.
+    Command(usize),
+    /// A button that opens this menu.
+    Menu(&'static Submenu),
+    /// The field with the page's number.
+    Page,
+    /// The field with the size.
+    Size,
+    /// The choice of the task.
+    Task,
+    /// The tool in the hand, where no button in sight is its own ([`Look::apart`]).
+    Hand,
+    /// A line between groups.
+    Line,
+    /// Room that pushes what follows to the far end.
+    Space,
+}
+
+/// What stands where in the small form on one system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    /// The row above the page. On GNOME it is the header bar, whose title stands at the
+    /// [`Place::Space`].
+    pub row: Vec<Place>,
+    /// The row at the foot of the page, which only GNOME has: its header bar holds few things.
+    pub foot: Vec<Place>,
+}
+
+/// A place as the lists below write it, a command by its name in the table.
+enum Slot {
+    Named(&'static str),
+    Is(Place),
+}
+
+use Slot::{Is, Named};
+
+/// The row where one row holds everything (ADR 10757 point 1).
+const ONE_ROW: &[Slot] = &[
+    Named("Side Panel"),
+    Is(Place::Line),
+    Named("Back"),
+    Named("Forward"),
+    Is(Place::Line),
+    Is(Place::Page),
+    Named("Previous Page"),
+    Named("Next Page"),
+    Is(Place::Line),
+    Named("Zoom Out"),
+    Is(Place::Size),
+    Named("Zoom In"),
+    Is(Place::Line),
+    Named("Highlight"),
+    Named("Text Box"),
+    Is(Place::Hand),
+    Is(Place::Space),
+    Named("Find…"),
+    Is(Place::Task),
+    Is(Place::Line),
+    Named("Save"),
+    Named("Print…"),
+];
+
+/// GNOME's header bar, whose guide wants few controls in it.
+const HEADER: &[Slot] = &[
+    Named("Side Panel"),
+    Named("Open…"),
+    Is(Place::Hand),
+    Is(Place::Space),
+    Named("Find…"),
+    Is(Place::Task),
+];
+
+/// GNOME's small row at the foot of the page.
+const FOOT: &[Slot] = &[
+    Is(Place::Page),
+    Named("Previous Page"),
+    Named("Next Page"),
+    Is(Place::Space),
+    Named("Zoom Out"),
+    Is(Place::Size),
+    Named("Zoom In"),
+];
+
+/// Where the entry called `label` is in the table.
+fn named(label: &str) -> Option<usize> {
+    ENTRIES.iter().position(|entry| entry.label == label)
+}
+
+/// The places `slots` name. `tests::every_name_in_a_row_is_in_the_table` holds that none is lost.
+fn places(slots: &[Slot]) -> Vec<Place> {
+    slots
+        .iter()
+        .filter_map(|slot| match slot {
+            Named(label) => named(label).map(Place::Command),
+            Is(place) => Some(*place),
+        })
+        .collect()
+}
+
+/// What stands in the row, and at the foot, on `system`.
+#[must_use]
+pub fn layout(system: System) -> Layout {
+    match system {
+        System::Gnome => Layout {
+            row: places(HEADER),
+            foot: places(FOOT),
+        },
+        System::Windows | System::Kde | System::Plain => Layout {
+            row: places(ONE_ROW),
+            foot: Vec::new(),
+        },
+    }
+}
+
+/// The bar of a task.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bar {
+    /// The large commands of the task and then the small ones, with a line between groups.
+    pub shown: Vec<Place>,
+    /// What the ribbon has behind a group's arrow, which stands under the bar's *more*.
+    pub behind: Vec<Place>,
+}
+
+/// What the bar of `task` holds on `system`: nothing for [`Task::Read`], whose commands are the
+/// row's, and otherwise the task's commands but for those the row shows already.
+#[must_use]
+pub fn bar(system: System, task: Task) -> Bar {
+    let mut bar = Bar::default();
+    if task == Task::Read {
+        return bar;
+    }
+    let above = layout(system);
+    let above: Vec<Place> = above.row.into_iter().chain(above.foot).collect();
+    for weight in [Weight::Large, Weight::Small, Weight::Behind] {
+        let into = if weight == Weight::Behind {
+            &mut bar.behind
+        } else {
+            &mut bar.shown
+        };
+        let mut group = None;
+        for (index, entry) in ENTRIES.iter().enumerate() {
+            if entry.task != task || entry.weight != weight {
+                continue;
+            }
+            let place = entry.within.map_or(Place::Command(index), Place::Menu);
+            if above.contains(&place) || into.contains(&place) {
+                continue;
+            }
+            if group != Some(entry.group) && !into.is_empty() {
+                into.push(Place::Line);
+            }
+            group = Some(entry.group);
+            into.push(place);
+        }
+    }
+    bar
+}
+
+/// Whether the entry's picture is understood without its words, so that a button in a row or a bar
+/// has none: the few pictures most people know (ADR 11128 point 6).
+#[must_use]
+pub fn stands_without_words(entry: &Entry) -> bool {
+    matches!(
+        entry.label,
+        "Side Panel"
+            | "Back"
+            | "Forward"
+            | "Previous Page"
+            | "Next Page"
+            | "Zoom Out"
+            | "Zoom In"
+            | "Find…"
+            | "Save"
+            | "Print…"
+            | "Undo"
+            | "Redo"
+            | "Highlight"
+            | "Text Box"
+    )
+}
+
+/// Which of `places` stay in sight in a row `room` wide, where the place at an index is
+/// `widths[index]` wide and the button *more* takes `more`.
+///
+/// The last thing goes behind *more* first; the size and then the page's number go last of all, since
+/// they say where one is (ADR 10757 point 6).
+/// Lines and the room between are given up for free, a line that would stand at an end or beside
+/// another among them, so a caller gives a [`Place::Space`] the width 0.
+#[must_use]
+pub fn fit(places: &[Place], widths: &[i32], room: i32, more: i32) -> Vec<bool> {
+    let left = |shown: &[bool]| {
+        let mut left = shown.to_vec();
+        tidy(places, &mut left);
+        left
+    };
+    let taken = |shown: &[bool]| -> i32 {
+        let left = left(shown);
+        let widths = left.iter().zip(widths).filter(|(stays, _)| **stays);
+        widths.map(|(_, width)| *width).sum()
+    };
+    let mut shown = vec![true; places.len()];
+    if taken(&shown) > room {
+        let last = |place: Place| match place {
+            Place::Page => 2,
+            Place::Size => 1,
+            _ => 0,
+        };
+        let mut order: Vec<usize> = (0..places.len())
+            .rev()
+            .filter(|at| !matches!(places[*at], Place::Line | Place::Space))
+            .collect();
+        order.sort_by_key(|at| last(places[*at]));
+        for at in order {
+            if taken(&shown).saturating_add(more) <= room {
+                break;
+            }
+            shown[at] = false;
+        }
+    }
+    left(&shown)
+}
+
+/// Takes away each line with nothing on one side of it, or another line before it.
+fn tidy(places: &[Place], stays: &mut [bool]) {
+    let mut pending: Option<usize> = None;
+    let mut begun = false;
+    for at in 0..places.len() {
+        if !stays[at] {
+            continue;
+        }
+        match places[at] {
+            Place::Line => {
+                stays[at] = false;
+                if begun {
+                    pending = pending.or(Some(at));
+                }
+            }
+            Place::Space => {
+                pending = None;
+                begun = false;
+            }
+            _ => {
+                if let Some(line) = pending.take() {
+                    stays[line] = true;
+                }
+                begun = true;
+            }
+        }
+    }
+}
+
+/// What the field with the page's number shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageField {
+    /// What stands in the field: the name the document gives the page, else its place; empty
+    /// where no document is shown.
+    pub shown: String,
+    /// What stands beside it: *of 212*, or *(4 of 212)* where the field has a name.
+    pub beside: String,
+}
+
+/// What the field with the size shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SizeField {
+    /// The size in hundredths of the page's actual size, and which way of fitting is on; empty
+    /// where no page is shown.
+    pub shown: String,
+    /// Which of [`SIZES`] is on.
+    pub chosen: Option<usize>,
+}
+
+/// What a button shows beyond its picture and its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lit {
+    /// The entry's index in [`ENTRIES`].
+    pub entry: usize,
+    /// Why the command can do nothing now, or nothing where it can.
+    pub dimmed: Option<&'static str>,
+    /// Whether what it switches is on, or its tool is in the hand.
+    pub on: bool,
+}
+
+/// What the pointer over the page says of the tool in the hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Aim {
+    /// No tool is in the hand: the pointer says what is under it.
+    #[default]
+    Nothing,
+    /// A press begins something at that very point: a cross.
+    Point,
+    /// A press takes hold of what is there: an open hand.
+    Thing,
+}
+
+/// Everything the tools show at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Look {
+    /// The task chosen, whose [`bar`] stands beneath the row.
+    pub task: Task,
+    /// Every command that has a button in the row, at the foot or in the bar.
+    pub lit: Vec<Lit>,
+    /// The entry of the tool in the hand where no button in sight is its own: it gets one, at
+    /// [`Place::Hand`], because one has to see what is in the hand and how to put it down.
+    pub apart: Option<usize>,
+    /// What the pointer over the page shows.
+    pub aim: Aim,
+    /// Whether the person hid the row and the bar.
+    pub hidden: bool,
+    /// The page's field.
+    pub page: PageField,
+    /// The size's field.
+    pub size: SizeField,
+}
+
+/// What the tools show now. `display` is the display's device pixels for each logical one, and
+/// `panel` whether the side panel is shown, which is the window's to know.
+///
+/// **A tool taken up since the last look brings its bar with it and is the only one in the hand**
+/// (ADR 10752 points 3 and 5). It is done here, where every way ends — the menu, a letter, a
+/// button — rather than at each of them.
+pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool) -> Look {
+    let hand = one_in_the_hand(window);
+    let task = window.tools.task;
+    let layout = layout(system);
+    let mut lit: Vec<Lit> = Vec::new();
+    for place in layout
+        .row
+        .into_iter()
+        .chain(layout.foot)
+        .chain(bar(system, task).shown)
+    {
+        if let Place::Command(index) = place {
+            let entry = &ENTRIES[index];
+            let on = hand.is_some_and(|tool| tool.label() == entry.label)
+                || entry.checked(system, window) == Some(true)
+                || (panel && entry.acts(system) == Some(WindowAct::Panel));
+            lit.push(Lit {
+                entry: index,
+                dimmed: entry.dimmed(window),
+                on,
+            });
+        }
+    }
+    let apart = hand
+        .and_then(|tool| named(tool.label()))
+        .filter(|index| lit.iter().all(|lit| lit.entry != *index));
+    Look {
+        task,
+        lit,
+        apart,
+        aim: match hand {
+            None => Aim::Nothing,
+            Some(Tool::HeldThing) => Aim::Thing,
+            Some(Tool::TextBox | Tool::AttachedFile | Tool::Measure) => Aim::Point,
+        },
+        hidden: window.tools.hidden,
+        page: page_field(&window.viewer),
+        size: size_field(&window.viewer, display),
+    }
+}
+
+/// The tool in the hand, the older of two put down and the newer one's bar brought.
+fn one_in_the_hand(window: &mut WindowState) -> Option<Tool> {
+    let before = window.tools.hand;
+    let measuring = window.showing.measuring.is_on();
+    let on_the_page = on_the_page(window);
+    if measuring && on_the_page.is_some() {
+        if before == Some(Tool::Measure) {
+            window.showing.measuring = crate::Measuring::default();
+        } else {
+            window.showing.annotating.put_down();
+        }
+    }
+    let hand = on_the_page_or_measuring(window);
+    window.tools.hand = hand;
+    if hand != before
+        && let Some(tool) = hand
+        && let Some(entry) = named(tool.label()).map(|index| &ENTRIES[index])
+        && TASKS.contains(&entry.task)
+    {
+        window.tools.task = entry.task;
+    }
+    hand
+}
+
+/// The tool that writes on the page or holds what is on it, if one is in the hand.
+fn on_the_page(window: &WindowState) -> Option<Tool> {
+    let annotating = &window.showing.annotating;
+    if annotating.is_arranging() {
+        Some(Tool::HeldThing)
+    } else if annotating.is_carrying() {
+        Some(Tool::AttachedFile)
+    } else {
+        annotating.is_armed().then_some(Tool::TextBox)
+    }
+}
+
+/// Whichever tool is in the hand.
+fn on_the_page_or_measuring(window: &WindowState) -> Option<Tool> {
+    on_the_page(window).or(window.showing.measuring.is_on().then_some(Tool::Measure))
+}
+
+/// The tool in the hand stays after it is used, until it is put down: a double click on its button
+/// (ADR 10752 point 3). Of the tools there are, only the text box puts itself down.
+pub fn keep_in_the_hand(window: &mut WindowState) {
+    window.showing.annotating.keep();
+}
+
+/// Whatever is in the hand is put down at once, which is what its button at [`Place::Hand`] does.
+/// Answers what the window says, or nothing where nothing was in it.
+pub fn put_down(window: &mut WindowState) -> Option<&'static str> {
+    on_the_page_or_measuring(window)?;
+    window.showing.annotating.put_down();
+    window.showing.measuring = crate::Measuring::default();
+    Some("The tool is put down.")
+}
+
+/// The row and the bar are hidden, or shown again. Answers how to get them back, since a person
+/// who hid them by mistake has no button left to look at.
+pub(crate) fn show_or_hide(window: &mut WindowState) -> Option<&'static str> {
+    window.tools.hidden = !window.tools.hidden;
+    window
+        .tools
+        .hidden
+        .then_some("The tool bar is hidden. Tool Bar in the View menu brings it back.")
+}
+
+/// Escape's step back among the tools, one at each press: the thing being made, the tool, and,
+/// where nothing is marked, the bar (ADR 10752 point 4). Answers what the window says, or nothing
+/// where there was no step to take and Escape keeps its other meanings.
+pub fn step_back(window: &mut WindowState) -> Option<&'static str> {
+    if window.presenting.full_screen() || window.warned.is_some() {
+        return None;
+    }
+    if window.showing.measuring.is_on() {
+        if window.showing.measuring.points().is_empty() {
+            window.showing.measuring = crate::Measuring::default();
+            return Some("The measuring tool is put down.");
+        }
+        window.showing.measuring.restart();
+        return Some("The measuring starts again. Escape once more puts the tool down.");
+    }
+    if on_the_page(window).is_some() {
+        return Some(if window.showing.annotating.step_back() {
+            "The box is given up. Escape once more puts the tool down."
+        } else {
+            "The tool is put down."
+        });
+    }
+    let marked = matches!(
+        window.viewer.query(Query::Selection),
+        Answer::Selected(selected) if !selected.quads.is_empty()
+    );
+    if window.tools.task != Task::Read && !marked {
+        window.tools.task = Task::Read;
+        return Some("The bar is closed.");
+    }
+    None
+}
+
+/// The page's field as `viewer` stands.
+fn page_field(viewer: &dyn Answering) -> PageField {
+    let Answer::Page {
+        index, label, of, ..
+    } = viewer.query(Query::CurrentPage)
+    else {
+        return PageField::default();
+    };
+    let place = index.saturating_add(1);
+    let name = label.map_or_default(|label| as_shown(&label));
+    // A name that is the place says it once.
+    if name.is_empty() || name == place.to_string() {
+        PageField {
+            shown: place.to_string(),
+            beside: format!("of {of}"),
+        }
+    } else {
+        PageField {
+            shown: name,
+            beside: format!("({place} of {of})"),
+        }
+    }
+}
+
+/// A page's name as a field shows it: one line, with nothing in it that directs the text.
+fn as_shown(label: &str) -> String {
+    crate::untrusted::said(
+        &crate::documents::one_line(label),
+        crate::untrusted::SENTENCE_BYTES,
+    )
+}
+
+/// What the page's field tells a person who rests on it.
+pub const PAGE_TIP: &str = "The page shown. Type a number, or the name this document gives a page, and press \
+     Enter. Where both fit, the name wins.";
+
+/// What the size's field tells a person who rests on it.
+pub const SIZE_TIP: &str = "How large the page is shown. Type a number, or choose from the list. 100% is its \
+     size on paper.";
+
+/// What the choice of the task tells a person who rests on it.
+pub const TASK_TIP: &str =
+    "What you want to do. It brings the tools for it, and changes nothing else.";
+
+/// What a task's own entry in that choice tells.
+#[must_use]
+pub const fn task_tip(task: Task) -> &'static str {
+    match task {
+        Task::Comment => "Shows the tools for writing on the page.",
+        Task::Document => "Shows the tools for the document as a whole.",
+        _ => "Shows no tools but the row, and leaves the room to the page.",
+    }
+}
+
+/// The page a person typed into the field means: the page of that name, or else the page at that
+/// place (§12.4.2: "Page labels and page indices need not coincide").
+///
+/// # Errors
+///
+/// The sentence a person reads where the document has no such page. The page does not move.
+pub fn page_typed(viewer: &dyn Answering, typed: &str) -> Result<Command, String> {
+    let wanted = typed.trim();
+    let Answer::Count(of) = viewer.query(Query::PageCount) else {
+        return Err("No document is open.".to_owned());
+    };
+    let to = |index| Ok(Command::GoTo(PageTarget::Index(index)));
+    if wanted.is_empty() {
+        return Err(format!("Type a page from 1 to {of}."));
+    }
+    let mut in_other_letters = None;
+    for index in 0..of {
+        if let Answer::Label(label) = viewer.query(Query::PageLabel(index)) {
+            let name = as_shown(&label);
+            if name == wanted {
+                return to(index);
+            }
+            if in_other_letters.is_none() && name.to_lowercase() == wanted.to_lowercase() {
+                in_other_letters = Some(index);
+            }
+        }
+    }
+    if let Some(index) = in_other_letters {
+        return to(index);
+    }
+    match wanted.parse::<usize>() {
+        Ok(place) if (1..=of).contains(&place) => to(place.saturating_sub(1)),
+        _ if of == 1 => Err(format!(
+            "There is no page “{wanted}”: this document has one page."
+        )),
+        _ => Err(format!(
+            "There is no page “{wanted}”: this document has {of} pages."
+        )),
+    }
+}
+
+/// The sizes the field's list offers, by name.
+pub const SIZES: [(&str, Zoom); 10] = [
+    ("Fit Page", Zoom::FitPage),
+    ("Fit Width", Zoom::FitWidth),
+    ("Actual Size", Zoom::Scale(ACTUAL_SIZE)),
+    ("50%", Zoom::Scale(ACTUAL_SIZE * 0.5)),
+    ("75%", Zoom::Scale(ACTUAL_SIZE * 0.75)),
+    ("125%", Zoom::Scale(ACTUAL_SIZE * 1.25)),
+    ("150%", Zoom::Scale(ACTUAL_SIZE * 1.5)),
+    ("200%", Zoom::Scale(ACTUAL_SIZE * 2.0)),
+    ("300%", Zoom::Scale(ACTUAL_SIZE * 3.0)),
+    ("400%", Zoom::Scale(ACTUAL_SIZE * 4.0)),
+];
+
+/// The least and the greatest size that can be typed, in hundredths of the actual size.
+///
+/// **A choice**: a page at one hundredth is a dot, and at 6400 a comma fills the window. The page
+/// is drawn at any size between, whole or as the window shows it.
+const TYPED: std::ops::RangeInclusive<f32> = 1.0..=6400.0;
+
+/// The size's field as `viewer` stands, on a display of `display` device pixels for each logical
+/// one.
+fn size_field(viewer: &dyn Answering, display: f32) -> SizeField {
+    let Answer::View(view) = viewer.query(Query::View) else {
+        return SizeField::default();
+    };
+    let Answer::Geometry(geometry) = viewer.query(Query::PageGeometry(view.page)) else {
+        return SizeField::default();
+    };
+    let hundredths = (geometry.scale / display / ACTUAL_SIZE * 100.0).round();
+    if !hundredths.is_finite() {
+        return SizeField::default();
+    }
+    let fits = match view.zoom {
+        Zoom::FitPage => " · Fit Page",
+        Zoom::FitWidth => " · Fit Width",
+        Zoom::FitHeight => " · Fit Height",
+        Zoom::Scale(_) | Zoom::In | Zoom::Out => "",
+    };
+    let chosen = SIZES.iter().position(|(_, size)| match (size, view.zoom) {
+        (Zoom::Scale(size), Zoom::Scale(now)) => (size - now).abs() < 0.001,
+        (size, now) => *size == now,
+    });
+    SizeField {
+        shown: format!("{hundredths:.0}%{fits}"),
+        chosen,
+    }
+}
+
+/// The size a person typed into the field means: a name of [`SIZES`], or a number with or without
+/// its sign for hundredths.
+///
+/// # Errors
+///
+/// The sentence a person reads where it is neither. The size does not change.
+pub fn size_typed(typed: &str) -> Result<Command, String> {
+    let wanted = typed.trim();
+    let zoomed = |zoom| Ok(Command::Zoom { zoom, at: None });
+    // The field's own words, untouched, are the way of fitting they end in.
+    let name = wanted
+        .rsplit_once('·')
+        .map_or(wanted, |(_, name)| name.trim());
+    if let Some((_, zoom)) = SIZES
+        .iter()
+        .find(|(label, _)| label.eq_ignore_ascii_case(name))
+    {
+        return zoomed(*zoom);
+    }
+    let number = wanted.trim_end_matches('%').trim_end().replace(',', ".");
+    match number.parse::<f32>() {
+        Ok(hundredths) if TYPED.contains(&hundredths) => {
+            zoomed(Zoom::Scale(hundredths / 100.0 * ACTUAL_SIZE))
+        }
+        _ => Err(format!(
+            "“{wanted}” is no size: type a number from {} to {}, like 125.",
+            TYPED.start(),
+            TYPED.end()
+        )),
+    }
+}

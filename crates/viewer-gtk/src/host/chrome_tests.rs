@@ -14,36 +14,82 @@ use pdf_model::view::WidgetAppearances;
 use viewer_host::{ReaderWords, Scripts, Settings, trace::Trace};
 
 use super::commands::{CommandMenus, accelerator, command_actions, document_menu, program_menu};
-use super::window::header;
 use super::{Host, Opening};
 
 /// The XKB keycode of the key a United States board writes `o` on: `KEY_O`, 24, plus eight.
 const XKB_O: u32 = 32;
 
-/// **Each tool button carries its words** as its accessible label and its tooltip, and still
-/// shows its glyph (review 2392-Q11, ADR 4142). GTK hands a test no reader of an accessible
-/// property's value, so the label is checked present with GTK's own test function and the words
-/// are read from the tooltip they are set beside.
+/// **Each button of the tools says its name and is not there before page one** (review 2392-Q11,
+/// ADRs 4142, 11164). GTK hands a test no reader of an accessible property's value, so the label is
+/// checked present with GTK's own test function and the words are read from the tooltip they are
+/// set beside.
 #[gtk4::test]
-fn the_tool_buttons_are_named_in_words() {
-    let (_bar, buttons) = header(&Weak::new(), &CommandMenus::new());
-    let names: Vec<String> = buttons
-        .iter()
-        .map(|button| button.tooltip_text().map_or_default(String::from))
-        .collect();
-    assert_eq!(names, ["Previous Page", "Next Page", "Zoom Out", "Zoom In"]);
-    for button in &buttons {
+fn the_tools_are_named_in_words_and_come_after_page_one() {
+    let host = a_window();
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    let buttons = host.borrow().ui.tools.buttons();
+    let names: Vec<&str> = buttons.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        [
+            "Side Panel",
+            "Open…",
+            "Find…",
+            "Previous Page",
+            "Next Page",
+            "Zoom Out",
+            "Zoom In"
+        ]
+    );
+    for (name, button) in &buttons {
         assert!(
             gtk4::test_accessible_has_property(button, gtk4::AccessibleProperty::Label),
-            "{:?} has no accessible label",
-            button.label()
+            "{name} has no accessible label"
         );
+        let tip = button.tooltip_text().map_or_default(String::from);
+        assert!(tip.starts_with(name), "{name} has the tooltip {tip}");
     }
-    let glyphs: Vec<String> = buttons
+    assert!(!super::tools::ToolWidgets::new().is_filled(), "built empty");
+}
+
+/// **A page that is not there is refused beside what was typed**, which stays, and one that is there
+/// is turned to; a task brings its bar and Escape takes it away (ADRs 10752, 10757).
+#[gtk4::test]
+fn a_page_is_typed_and_a_task_brings_its_bar() {
+    let host = a_window();
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    let mut host = host.borrow_mut();
+    let entry = host.ui.tools.page_entry().expect("the page's entry");
+    assert_eq!(
+        entry.text(),
+        "Cover",
+        "the name the document gives page one"
+    );
+    entry.set_text("999");
+    host.take_typed(true, "999");
+    assert_eq!(entry.text(), "999");
+    assert!(entry.has_css_class("error"));
+    assert!(host.ui.status.text().contains("no page “999”"));
+    host.take_typed(true, "2");
+    host.show_the_tools();
+    assert_ne!(entry.text(), "999");
+    assert!(!entry.has_css_class("error"));
+
+    assert!(!host.ui.tools.bar.is_visible());
+    host.state.tools.task = viewer_host::menu::Task::Comment;
+    host.show_the_tools();
+    assert!(host.ui.tools.bar.is_visible());
+    let names: Vec<&str> = host
+        .ui
+        .tools
+        .buttons()
         .iter()
-        .map(|button| button.label().map_or_default(String::from))
+        .map(|(name, _)| *name)
         .collect();
-    assert_eq!(glyphs, ["‹", "›", "−", "+"]);
+    assert!(names.contains(&"Highlight"), "{names:?}");
+    host.key(gtk4::gdk::Key::Escape, viewer_host::Modifiers::NONE);
+    host.show_the_tools();
+    assert!(!host.ui.tools.bar.is_visible());
 }
 
 /// **The free text editor's text view and the remove-a-file list are named by their prompts**
@@ -793,8 +839,9 @@ fn a_print_job_holds_a_drop_a_press_and_a_tool_button_until_it_ends() {
     assert!(said.contains("print"), "the press is said as held: {said}");
 
     host.borrow_mut().say("");
-    let buttons = host.borrow().ui.tool_buttons.clone();
-    for button in &buttons {
+    let buttons = host.borrow().ui.tools.buttons();
+    assert_ne!(buttons.len(), 0, "the tools are there");
+    for (_, button) in &buttons {
         button.emit_clicked();
     }
     let said = host.borrow().ui.status.text();

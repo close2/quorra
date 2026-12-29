@@ -6,8 +6,6 @@ use std::rc::{Rc, Weak};
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use viewer_core::{Command, PageTarget, Zoom};
-
 use viewer_host::native_window::NativeWindow;
 use viewer_host::panel::Tab;
 
@@ -16,6 +14,7 @@ use super::find::find_bar;
 use super::input::listen;
 use super::panels::notebook_page;
 use super::restrictions::menu_button;
+use super::tools::ToolWidgets;
 use super::{Chrome, Host, PANEL_WIDTH, Ui, with};
 
 impl Host {
@@ -113,7 +112,7 @@ impl Host {
     /// Puts the window in the state [`viewer_host::Presenting`] says the document asked for.
     ///
     /// Five sentences, five widgets. §12.2's `/HideMenubar` is the two command menus;
-    /// `/HideToolbar` is the header bar's own buttons and the find bar; `/HideWindowUI` — "scroll
+    /// `/HideToolbar` is the tools and the find bar; `/HideWindowUI` — "scroll
     /// bars and navigation controls" — is the status line; Table 29's "any other window visible"
     /// is the notebook of three trees; and full screen is the window itself, with the titlebar
     /// gone because that sentence names the window controls too. **The restrictions menu is not
@@ -126,9 +125,9 @@ impl Host {
         // Every command stays on its key while the menus are hidden: the key table is the window's
         // controller, and the menus only show it (ADR 4140).
         self.ui.commands.set_visible(chrome.menu_bar);
-        for button in &self.ui.tool_buttons {
-            button.set_visible(chrome.tool_bar);
-        }
+        self.ui
+            .tools
+            .set_visible(chrome.tool_bar && !self.state.tools.hidden);
         if !chrome.tool_bar {
             self.ui.find.set_search_mode(false);
         }
@@ -438,13 +437,8 @@ pub(super) fn build_window(
     split.set_position(PANEL_WIDTH);
     split.set_resize_start_child(false);
 
-    let status = gtk4::Label::new(None);
-    status.set_xalign(0.0);
-    status.set_ellipsize(pango::EllipsizeMode::End);
-    status.set_margin_start(6);
-    status.set_margin_end(6);
-    status.set_margin_top(3);
-    status.set_margin_bottom(3);
+    let status = super::tools::sentence();
+    let tools = ToolWidgets::new();
 
     let (find, find_entry) = find_bar();
 
@@ -453,7 +447,11 @@ pub(super) fn build_window(
     // be obeying half of it.
     let status_bar = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     status_bar.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-    status_bar.append(&status);
+    let foot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    foot.append(&tools.foot_start);
+    foot.append(&status);
+    foot.append(&tools.foot_end);
+    status_bar.append(&foot);
     let loading = gtk4::ProgressBar::new();
     loading.set_margin_start(6);
     loading.set_margin_end(6);
@@ -472,6 +470,7 @@ pub(super) fn build_window(
 
     let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     column.append(&find);
+    column.append(&tools.bar);
     column.append(&documents);
     column.append(&status_bar);
     documents.set_vexpand(true);
@@ -483,15 +482,14 @@ pub(super) fn build_window(
     // Without their menus until page one is on the screen (ADR 8632); a pointer that reaches the
     // header first furnishes them then.
     let commands = CommandMenus::new();
-    let (bar, tool_buttons) = header(me, &commands);
+    let menu = menu_button(me);
+    let bar = header(&tools, &menu, &commands);
     let reached = gtk4::EventControllerMotion::new();
     let listener = me.clone();
     reached.connect_enter(move |_, _, _| {
         with(&listener, Host::furnish_the_command_menus);
     });
     bar.add_controller(reached);
-    let menu = menu_button(me);
-    bar.pack_end(&menu);
     window.set_titlebar(Some(&bar));
 
     // Three signals, and each is a different question a find bar answers. Typing changes what is
@@ -578,7 +576,7 @@ pub(super) fn build_window(
         documents,
         split,
         page_area: overlay,
-        tool_buttons,
+        tools,
         commands,
         menu,
         status_bar,
@@ -647,62 +645,25 @@ fn page_area(
     (fixed, popups, chrome, overlay)
 }
 
-/// The title bar's own buttons, and the buttons apart from it.
+/// The title bar, with the room of the tools at its two ends.
 ///
-/// The pair rather than the bar alone, because §12.2's `/HideToolbar` and Table 29's "window
-/// controls" name different things and GTK4 puts both in one widget: the buttons are this host's
-/// tool bar and the bar itself carries the close button, so a document asking for no tool bar
-/// loses the four buttons and keeps its way out of the window.
+/// §12.2's `/HideToolbar` and Table 29's "window controls" name different things and GTK4 puts both
+/// in one widget: a document asking for no tool bar loses the tools and keeps its way out of the
+/// window.
 ///
-/// `commands` stand at its end, the program's menu outermost.
-pub(super) fn header(
-    me: &Weak<RefCell<Host>>,
+/// `commands` stand at its end, the program's menu outermost, and the reader's `levels` before them.
+fn header(
+    tools: &ToolWidgets,
+    levels: &gtk4::MenuButton,
     commands: &CommandMenus,
-) -> (gtk4::HeaderBar, Vec<gtk4::Button>) {
+) -> gtk4::HeaderBar {
     let bar = gtk4::HeaderBar::new();
+    bar.pack_start(&tools.start);
     bar.pack_end(&commands.program);
     bar.pack_end(&commands.document);
-    let mut buttons = Vec::new();
-    for (label, name, target) in [
-        ("‹", "Previous Page", PageTarget::Previous),
-        ("›", "Next Page", PageTarget::Next),
-    ] {
-        let button = tool_button(label, name);
-        let listener = me.clone();
-        button.connect_clicked(move |_| {
-            with(&listener, |host| host.press_a_tool(Command::GoTo(target)));
-        });
-        bar.pack_start(&button);
-        buttons.push(button);
-    }
-    for (label, name, zoom) in [("−", "Zoom Out", Zoom::Out), ("+", "Zoom In", Zoom::In)] {
-        let button = tool_button(label, name);
-        let listener = me.clone();
-        button.connect_clicked(move |_| {
-            with(&listener, |host| {
-                host.press_a_tool(Command::Zoom { zoom, at: None });
-            });
-        });
-        bar.pack_end(&button);
-        buttons.push(button);
-    }
-    (bar, buttons)
-}
-
-/// A tool button showing `glyph`, named in words.
-///
-/// **A glyph is a picture, and an assistive technology reads a picture's characters**: GTK hands
-/// a button's label to AT-SPI as its name, so the previous page was announced as "single
-/// left-pointing angle quotation mark" (review 2392-Q11). The words go on as the accessible label,
-/// which a screen reader announces, and as the tooltip, which a sighted person reads (ADR 4142).
-///
-/// The words are the Qt window's (ADR 4046), so that a person moving between the two hears one
-/// name for one command.
-fn tool_button(glyph: &str, name: &str) -> gtk4::Button {
-    let button = gtk4::Button::with_label(glyph);
-    button.set_tooltip_text(Some(name));
-    button.update_property(&[gtk4::accessible::Property::Label(name)]);
-    button
+    bar.pack_end(levels);
+    bar.pack_end(&tools.end);
+    bar
 }
 
 /// The layer the chrome is drawn in, over the page, drawn from `state` — this window's and the

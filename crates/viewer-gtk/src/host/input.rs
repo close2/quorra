@@ -86,9 +86,10 @@ impl Host {
             if self.state.sounds.stop() || pictures {
                 return true;
             }
-            // Holding an annotation takes Escape next: it lets go, and the selection stays.
-            if self.state.showing.annotating.let_go() {
-                self.say("the page's annotations are let go");
+            // The tool in the hand takes Escape next, and the task's bar after it, one step a press
+            // (ADR 10752); the selection stays.
+            if let Some(said) = viewer_host::tools::step_back(&mut self.state) {
+                self.say(said);
                 self.refresh_chrome();
                 return true;
             }
@@ -698,11 +699,7 @@ impl Host {
         // widget the pointer is *picked* on, so setting it on the window would override the text
         // cursor a `GtkEntry` over a §12.7 widget sets for itself, and setting it on the chrome
         // layer would set it on a widget `set_can_target(false)` means is never picked.
-        self.ui.fixed.set_cursor_from_name(match under {
-            viewer_host::Under::Link => Some("pointer"),
-            viewer_host::Under::Text => Some("text"),
-            viewer_host::Under::Nothing => None,
-        });
+        self.shape_the_pointer();
     }
 }
 

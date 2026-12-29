@@ -26,7 +26,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::WavyUnderline => {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
-        Does::NullFontSubstitute => return None,
+        Does::ToolBar | Does::NullFontSubstitute => return None,
     };
     Some(format!("{meant:?}"))
 }
@@ -89,7 +89,7 @@ fn every_command_the_key_table_states_has_an_entry() {
 fn every_entry_is_one_meaning_of_its_own() {
     let mut seen: Vec<(String, &str)> = Vec::new();
     for entry in ENTRIES {
-        if entry.does == Does::NullFontSubstitute {
+        if matches!(entry.does, Does::ToolBar | Does::NullFontSubstitute) {
             continue;
         }
         let text = offered(System::Plain, entry)
