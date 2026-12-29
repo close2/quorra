@@ -3,7 +3,8 @@
 namespace Quorra.App;
 
 internal readonly record struct WindowChrome(bool MenuBar, bool ToolBar, bool WindowUI, bool OtherWindows);
-internal readonly record struct ChromeLayout(bool Menu, bool Navigation, bool Status, bool Panels, bool PaneOpen);
+internal readonly record struct ChromeLayout(
+    bool Menu, bool Permissions, bool Tools, bool Navigation, bool Status, bool Panels, bool PaneOpen);
 
 internal sealed class ChromeState
 {
@@ -16,9 +17,10 @@ internal sealed class ChromeState
         if (!panelsAllowed && chrome.OtherWindows) paneOpen = openBeforeHiding;
         panelsAllowed = chrome.OtherWindows;
         if (chrome.OtherWindows && panel is int requested) paneOpen = requested >= 0;
-        // The reader's Permissions menu stays available despite HideMenubar (ADR 1145),
-        // as in the other hosts; presentation hides it. This host has no toolbar.
-        return new(chrome.OtherWindows, chrome.WindowUI && chrome.OtherWindows,
+        // HideMenubar takes the menus, and the reader's restriction levels then have a button of their
+        // own (ADR 1145), as in the other hosts; presentation hides them all.
+        return new(chrome.MenuBar && chrome.OtherWindows, !chrome.MenuBar && chrome.OtherWindows,
+            chrome.ToolBar && chrome.OtherWindows, chrome.WindowUI && chrome.OtherWindows,
             chrome.WindowUI, chrome.OtherWindows, chrome.OtherWindows && paneOpen);
     }
 }

@@ -91,6 +91,27 @@ impl Tool {
     }
 }
 
+/// Whether choosing the entry takes up a tool, which a double click on its button keeps in the hand
+/// ([`keep_in_the_hand`]).
+#[must_use]
+pub fn is_a_tool(entry: &Entry) -> bool {
+    [
+        Tool::TextBox,
+        Tool::AttachedFile,
+        Tool::HeldThing,
+        Tool::Measure,
+    ]
+    .iter()
+    .any(|tool| tool.label() == entry.label)
+}
+
+/// Whether a button for the entry can stand as on ([`Lit::on`]): what it does is a switch, a tool or
+/// the side panel. A window makes such a button of the kind that says so to a screen reader.
+#[must_use]
+pub fn can_stand_as_on(entry: &Entry, system: System) -> bool {
+    entry.is_switch(system) || is_a_tool(entry) || entry.acts(system) == Some(WindowAct::Panel)
+}
+
 /// One thing in the row, in the foot or in a bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {

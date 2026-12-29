@@ -53,6 +53,7 @@ mod chrome;
 mod chrome_tests;
 #[cfg(test)]
 mod closing_tests;
+mod commands;
 #[cfg(test)]
 mod document_acts_tests;
 #[cfg(test)]
@@ -176,7 +177,7 @@ struct UncountedPrint {
 #[derive(Debug)]
 pub struct Window {
     /// The half every native window shares (ADR 1920).
-    state: WindowState,
+    pub(crate) state: WindowState,
     /// What this window owes its host since the host last took it.
     owing: Owing,
     /// Device pixels per logical pixel, from the last resize.
@@ -225,6 +226,11 @@ pub struct Window {
     /// The keys the core was last told the window holds, so that a pointer moving with none
     /// changed tells it nothing (ADR 2732).
     keys_told: pdf_model::view::Keys,
+    /// What the caller's tools last showed (ADR 11173).
+    pub(crate) look: Option<viewer_host::tools::Look>,
+    /// Why what was typed last into the page's or the size's field meant nothing; empty where it
+    /// did.
+    typed_wrong: String,
     /// While set, the window takes in nothing its threads have finished, so a turn's read stays out
     /// however soon it ends: a test holds the read open here, at something it owns, rather than
     /// racing it (ADR 2437).
@@ -301,6 +307,8 @@ impl Window {
             script: None,
             zoom_wheel: viewer_host::ZoomWheel::default(),
             refused,
+            look: None,
+            typed_wrong: String::new(),
             #[cfg(test)]
             holding: false,
         })
@@ -505,10 +513,14 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
-        // Holding an annotation takes Escape next: it lets go, and the selection stays.
-        if matches!(key, viewer_host::Key::Escape) && self.let_go() {
+        // The tool in the hand takes Escape next, and the task's bar after it, one step a press; the
+        // selection stays.
+        if matches!(key, viewer_host::Key::Escape) && self.step_back() {
             self.settle();
             return (ActKind::Nothing, 0.0);
+        }
+        if Self::is_the_copy_s_chord(key, held) {
+            return (ActKind::SaveCopy, 0.0);
         }
         // The page has the keyboard: a control the caller placed over it that has it keeps its own
         // keys, and does not pass them here.
@@ -544,19 +556,33 @@ impl Window {
             waiting,
             page,
         ) {
-            viewer_host::Decided::Activate { annotation, .. } => {
-                self.dispatch(Command::Activate(annotation));
+            viewer_host::Decided::NotYet => {
+                self.keep_the_undecided(key, held);
                 (ActKind::Nothing, 0.0)
             }
+            decided => self.act_on(decided),
+        }
+    }
+
+    /// What a press or a menu's row was decided to be, done, or handed back where it is the
+    /// caller's.
+    fn act_on(&mut self, decided: viewer_host::Decided) -> (ActKind, f32) {
+        match decided {
+            viewer_host::Decided::Activate { annotation, .. } => {
+                self.dispatch(Command::Activate(annotation));
+            }
             viewer_host::Decided::Send(command) => {
+                // A save asked for now is beside the document, whatever became of a copy asked for
+                // before it.
+                if matches!(command, Command::Save) {
+                    self.state.copy_to = None;
+                }
                 self.dispatch(command);
-                (ActKind::Nothing, 0.0)
             }
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
                     self.dispatch(command);
                 }
-                (ActKind::Nothing, 0.0)
             }
             // A drop-down's grant is owed to the caller, which displays the list
             // (`QUORRA_OWED_LIST_OPENS`, ADR 2791); a list box's options are on the page already.
@@ -566,19 +592,13 @@ impl Window {
                         field: name.qualified,
                     });
                 }
-                (ActKind::Nothing, 0.0)
             }
-            viewer_host::Decided::Say(sentence) => {
-                self.say(&sentence);
-                (ActKind::Nothing, 0.0)
-            }
-            viewer_host::Decided::NotYet => {
-                self.keep_the_undecided(key, held);
-                (ActKind::Nothing, 0.0)
-            }
-            viewer_host::Decided::Nothing => (ActKind::Nothing, 0.0),
-            viewer_host::Decided::Window(act) => self.window_act(act),
+            viewer_host::Decided::Say(sentence) => self.say(&sentence),
+            viewer_host::Decided::NotYet => self.say(viewer_host::answering::NOT_ANSWERED_YET),
+            viewer_host::Decided::Nothing => {}
+            viewer_host::Decided::Window(act) => return self.window_act(act),
         }
+        (ActKind::Nothing, 0.0)
     }
 
     /// The wheel or a scroll bar moved the view, in device pixels.

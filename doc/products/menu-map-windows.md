@@ -17,7 +17,7 @@ Two forms (ADR 11127). First the ribbon: title bar with tabs · line of tabs · 
 How the state is said: **there**; **there elsewhere** (in another menu, or by a key only); **missing in this window only** (another window of ours has it);
 **missing, though beneath it is there** (the program can do it, no window offers it); **missing beneath** (nothing in the program does it). A dot is a line between groups.
 
-Today this window has no menu at all: three buttons, a list of panels, and keys (`hosts/windows/Quorra.App/MainWindow.xaml:16`).
+The window shows the shared table's menus, the plain row of tools, a find bar, *Open…* and *Save a Copy…* (`hosts/windows/Quorra.App/Menus.cs`, `Tools.cs`, `Find.cs`; ADRs [11172](../adr/11172-the-windows-window-shows-the-one-table-of-commands.md) and [11173](../adr/11173-the-row-of-tools-crosses-the-c-interface-as-places.md)). The columns *ours today* and *key today* below, and the count, are the reading before that, when it had three buttons, a list of panels, and keys.
 
 ## How much of it is there
 

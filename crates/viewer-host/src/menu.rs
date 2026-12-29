@@ -49,6 +49,7 @@
 //! **The restriction levels themselves**, which are built from a policy rather than from this table
 //! ([`crate::Restrictions`]); the entry *What This Document May Do* opens them.
 
+mod beyond;
 mod table;
 
 use pdf_model::view::Markup;
@@ -60,6 +61,7 @@ use crate::attaching::Files;
 use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 use crate::native_window::WindowState;
 
+pub use beyond::{NO_DOCUMENT, SAVE_A_COPY, row_of, with_a_copy};
 pub use table::ENTRIES;
 
 /// A heading of the menus, in the order they are shown.

@@ -731,7 +731,8 @@ would leave out something the person did is refused whole and nothing is written
    it, through one writer, `crates/viewer-host/src/saving.rs::appended` — `quorra` from
    `crates/viewer-ui/src/bin/quorra/files.rs::write_appended`, the toolkits from
    `crates/viewer-host/src/native_window.rs` (ADR 4031) — which syncs the file and its directory
-   before it answers. The copy is refused where another program has written to the file since it was opened, or
+   before it answers. A window with a dialogue for *Save a Copy…* writes the same bytes at the place the person
+   chose instead, never over a document open in it (`saving.rs::copied_with_an_update`, ADR 11172). The copy is refused where another program has written to the file since it was opened, or
    where its bytes are not the ones the digest was taken of (`write.rs::Prefix::copy`). A document held in memory has
    no file to copy: its save is `Event::Saved`, the file whole, and `saving.rs::saved` writes it. A
    confined window's worker is not believed: its bytes are written only in the
@@ -745,7 +746,7 @@ would leave out something the person did is refused whole and nothing is written
    an identifier it does not state would open for nobody after an update, and one whose page tree
    leads to no page has no place for a page an import added (ADR 10364). `write.rs` refuses the first two and `crates/pdf-model/src/view/writing.rs` the third, `crates/pdf-model/src/view.rs::offers_fresh_copy`
    knows them, and the window asks whether to write the document whole, with the edits, as a new file beside the
-   original (`crates/viewer-host/src/saving.rs::fresh_copy_question`, ADRs 4219, 10241). On a yes the bytes are
+   original (`crates/viewer-host/src/saving.rs::fresh_copy_question`, ADRs 4219, 10241), or at the place chosen for a copy. On a yes the bytes are
    `crates/pdf-syntax/src/write.rs::fresh_copy`'s, encrypted afresh where the document is encrypted and
    not at all where it is not (ADR 10241); on a no the edits stay in the log, unsaved. A copy holds
    every page shown and every edit, or none is written (`SaveError::Lacking`, ADR 10327), and where the
@@ -791,7 +792,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374 and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172 and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

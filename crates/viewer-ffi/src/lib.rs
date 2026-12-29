@@ -135,6 +135,7 @@ mod events;
 pub mod form;
 mod keyboard;
 mod kinds;
+mod menu;
 mod panels;
 mod printing;
 mod reads;
@@ -142,6 +143,7 @@ mod session;
 mod settings;
 mod shapes;
 mod status;
+mod tools;
 mod window;
 
 pub use answers::{
@@ -161,6 +163,7 @@ pub use kinds::{
     RestrictKind, RestrictedKind, RowKind, ScopeKind, ScriptAnswerKind, ScriptQuestionKind,
     ScriptTextKind, ScriptsKind, SelectKind, ShortfallKind, TextKind, ZoomKind,
 };
+pub use menu::{MenuFlags, MenuTextKind};
 pub use panels::{Outline, OutlineStyle, Panel};
 pub use printing::{PrintFindingKind, PrintLosses};
 pub use reads::Reads;
@@ -171,6 +174,7 @@ pub use session::{
 pub use settings::Stated;
 pub use shapes::Quads;
 pub use status::Status;
+pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
     OwedKind, Owing, PictureInfo, Repainted, WheelKind, Window, WindowChrome, WindowExtents,
     WindowPlacement,

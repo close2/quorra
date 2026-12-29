@@ -602,18 +602,19 @@ jobs:
   # viewer_ffi.dll first, which no other job builds for Windows, so the window's project copies the
   # library it loads beside the executable and the step after it checks that it did.
   #
-  # The ceiling is thirty-eight minutes, restated from runs as ADR 2024's are: the four green runs of
+  # The ceiling is forty-eight minutes, restated from runs as ADR 2024's are: the four green runs of
   # 2026-10-20 to 22 took 311 to 610 s, twice the longer is about twenty minutes, and the publish,
   # its check and the start on a document added after them are priced at up to seven more, the
   # start's own five-minute ceiling among them (ADR 2374), and Table 147's run after it at up to
-  # ten, its own ceiling, for three windows of up to two minutes each (ADRs 2436, 3099).
+  # ten, its own ceiling, for three windows of up to two minutes each (ADRs 2436, 3099). Ten more are
+  # for the window read and pressed through UI Automation, that step's own ceiling (ADR 11172).
   #
   # The window is released (ADR 2374): on a push to main the published folder is handed to
   # `snapshot-window` below, which puts the decoder's worker beside it for the snapshot.
   window:
     runs-on: windows-latest
     name: window (WinUI 3)
-    timeout-minutes: 38  # see `check` above, and the comment above this job
+    timeout-minutes: 48  # see `check` above, and the comment above this job
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -836,6 +837,26 @@ jobs:
             "the last controls line: $(if ($said.Count) { $said[-1] } else { 'none' })"
 
           if ($failed.Count -gt 0) { throw "$($failed.Count) of Table 147's sentences were not held: $($failed -join ' | ')" }
+
+      # The menus, the row of tools and the find bar as a screen reader meets them: found, read and
+      # pressed through UI Automation in the published window, once on a document and once without
+      # one (ADRs 11172, 11173). It needs the desktop this runner has. The photographs are kept
+      # whatever it said, because nobody here can look at the window otherwise.
+      - name: Read and press the window's commands through UI Automation
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          tools/check-winui-window.ps1 -Window window-publish/Quorra.App.exe -Document doc/corpora-own/type4_pi.pdf -Shots window-shots
+          if ($LASTEXITCODE -ne 0) { throw 'the window did not show or do what the lines above say' }
+
+      - name: Keep the photographs of the window
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: window-shots
+          path: window-shots/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Hand the published window to the snapshot
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

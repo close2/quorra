@@ -1159,7 +1159,10 @@ the compositor's first configure, so page one is asked for at the scale the wind
   library), each owed record copied into managed memory before the library frees it and answered on
   a card — a password, a question, an archive target and profile, a script's dialogue, a print
   preview — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
-  only its realised thumbnails, and the shared restriction menu as its Permissions menu (ADR 2185);
+  only its realised thumbnails, and the shared restriction menu, by its command or, where a document
+  hides the menu bar, by a button (ADR 2185); the menus, the row of tools, the bar of a task and the
+  find bar, each built from the library's one table over the C ABI, with the system's own dialogues for
+  *Open…* and *Save a Copy…*, and a window that opens without a document (ADRs 11172, 11173);
   the chrome the library says is in effect, read through the native window rather than from the
   document's preferences (ADR 2200), Table 29's `HideWindowUI` hiding the navigation toggle and the
   status line and never the document or its outline (ADR 2201); Table 29's full screen as the

@@ -493,7 +493,58 @@ extern "C" {
 #define QUORRA_ACT_FIND_PREVIOUS      35u
 #define QUORRA_ACT_SHOW_PANEL         36u /* `by` is the QUORRA_TAB_* */
 #define QUORRA_ACT_LAYOUT             37u        /* `by` is Table 29's arrangement, counted in its order */
-#define QUORRA_ACT_COUNT 38u
+#define QUORRA_ACT_SAVE_COPY          38u /* the caller's save dialogue, then quorra_window_save_copy */
+#define QUORRA_ACT_COUNT 39u
+
+/* What quorra_menu_text reads of a row of the menus (ADR 11172). */
+#define QUORRA_MENU_HEADING     0u
+#define QUORRA_MENU_LABEL       1u
+#define QUORRA_MENU_TIP         2u
+#define QUORRA_MENU_SUBMENU     3u
+#define QUORRA_MENU_SUBMENU_TIP 4u
+#define QUORRA_MENU_CHORD       5u
+#define QUORRA_MENU_PICTURE     6u
+/* The bits of a row's shape: a line above it, a tick it can wear, a button that shows its words, a
+ * tool it takes up, which a double click keeps in the hand, and a button that can stand as on. */
+#define QUORRA_MENU_LINE   1u
+#define QUORRA_MENU_SWITCH 2u
+#define QUORRA_MENU_WORDS  4u
+#define QUORRA_MENU_TOOL   8u
+#define QUORRA_MENU_HOLDS  16u
+/* The bits of its state: it can do nothing now, it wears its tick, a button for it is shown as on. */
+#define QUORRA_MENU_DIMMED 1u
+#define QUORRA_MENU_TICKED 2u
+#define QUORRA_MENU_LIT    4u
+
+/* The lists of buttons (ADR 11173): the row above the page, the bar of a task beneath it, what
+ * stands behind that bar's *more*, and the window's foot. */
+#define QUORRA_TOOLS_ROW    0u
+#define QUORRA_TOOLS_BAR    1u
+#define QUORRA_TOOLS_BEHIND 2u
+#define QUORRA_TOOLS_FOOT   3u
+/* What a place in a list holds: a command's button, a button that opens a submenu, the page's field,
+ * the size's, the choice of the task, the tool in the hand, a line, and room. */
+#define QUORRA_PLACE_COMMAND 0u
+#define QUORRA_PLACE_MENU    1u
+#define QUORRA_PLACE_PAGE    2u
+#define QUORRA_PLACE_SIZE    3u
+#define QUORRA_PLACE_TASK    4u
+#define QUORRA_PLACE_HAND    5u
+#define QUORRA_PLACE_LINE    6u
+#define QUORRA_PLACE_SPACE   7u
+/* What quorra_tools_text reads. */
+#define QUORRA_TOOLS_TEXT_PAGE_TIP   0u
+#define QUORRA_TOOLS_TEXT_SIZE_TIP   1u
+#define QUORRA_TOOLS_TEXT_TASK_TIP   2u
+#define QUORRA_TOOLS_TEXT_TASK_NAME  3u
+#define QUORRA_TOOLS_TEXT_TASK_MEANS 4u
+#define QUORRA_TOOLS_TEXT_SIZE_NAME  5u
+/* What quorra_window_tools_text reads: the page, what stands beside it, the size, and why what was
+ * typed last into either field meant nothing. */
+#define QUORRA_FIELD_PAGE    0u
+#define QUORRA_FIELD_OF      1u
+#define QUORRA_FIELD_SIZE    2u
+#define QUORRA_FIELD_REFUSED 3u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per
@@ -2400,7 +2451,8 @@ int32_t quorra_collection_folder_of(const char *key, uint32_t *id, char *out, si
  *   quorra_window_open(path, NULL, &window), or quorra_window_open_under with the levels the
  *   host states;
  *   on every resize:   quorra_window_resize(window, width, height, scale);
- *   on every key:      quorra_window_press(window, QUORRA_KEY_*, shift, command, &act, &by);
+ *   on every key:      quorra_window_press(window, QUORRA_KEY_*, shift, command, &act, &by), or
+ *                      quorra_window_press_held where the system tells of Alt,
  *                      and do `act` where it is not QUORRA_ACT_NOTHING;
  *   on the pointer:    quorra_window_keys(window, shift, command, false), then
  *                      quorra_window_pointer(window, x, y, QUORRA_POINTER_*, &over_link);
@@ -2936,7 +2988,8 @@ int32_t quorra_window_fields_read(const quorra_window *window, quorra_fields **f
 int32_t quorra_window_popups_read(const quorra_window *window, quorra_popups **popups);
 int32_t quorra_window_selection_quads(const quorra_window *window, quorra_quads **quads);
 int32_t quorra_window_highlight_quads(const quorra_window *window, quorra_quads **quads);
-/* The find bar's occurrences on the page shown, for the needle quorra_window_find last gave. */
+/* The find bar's occurrences on the page shown, for the needle quorra_window_find or quorra_window_find_words
+ * last gave. */
 int32_t quorra_window_find_matches(const quorra_window *window, quorra_matches **matches);
 /* quorra_focused_annotation's answer for the document in front: `quad` takes eight floats, as
  * quorra_quads_get's, and each of the three may be NULL. */
@@ -3183,6 +3236,102 @@ int32_t quorra_print_losses_page(const quorra_print_loss_batch *losses, size_t i
 int32_t quorra_print_losses_sentence(const quorra_print_loss_batch *losses, size_t index,
                                      char *out, size_t cap, size_t *needed);
 
+/* ------------------------------------------------------------------------------------------------
+ * The menus of a quorra_window's caller, its find bar and the place of a copy (ADR 11172).
+ *
+ * The rows are the library's one table, the same the Qt and the GTK window show, in the order of the
+ * menus: heading by heading. A row is known by its index, which stands while the library is loaded.
+ * A caller builds its menus from the words once, and afterwards reads only the states.
+ */
+size_t  quorra_menu_count(void);
+/* The words of a row, `part` a QUORRA_MENU_HEADING to _PICTURE, by the two-call idiom; empty where
+ * the row has none: no submenu, no chord, no picture. The chord is as a person reads it,
+ * "Ctrl+Shift+S"; what presses it is still quorra_window_press_held. The picture is path data as SVG
+ * and XAML both read it, in a square of 20, filled by the nonzero rule, for the button's ink. */
+int32_t quorra_menu_text(size_t index, uint32_t part, char *out, size_t cap, size_t *needed);
+/* The letter that opens the row's heading with Alt, a character of ASCII, and the row's shape. */
+int32_t quorra_menu_entry(size_t index, uint32_t *letter, uint32_t *flags);
+/* The state of every row, a byte for each, by the two-call idiom with no terminator. `window` may be
+ * NULL, for a window that shows no document yet: then only what opens one can be used. A caller
+ * reads them where it shows them: as a menu opens, and after a call for the buttons in sight. */
+int32_t quorra_window_menu_states(const quorra_window *window, uint8_t *states, size_t cap,
+                                  size_t *needed);
+/* Why the row can do nothing now, as a sentence a person can act on; QUORRA_NO_ANSWER where it can.
+ * `window` may be NULL as above. */
+int32_t quorra_window_menu_reason(const quorra_window *window, size_t index, char *out, size_t cap,
+                                  size_t *needed);
+/* A person chose the row, or pressed its button. `*act` and `*by` are quorra_window_press's: what
+ * only the caller's window can do. A dimmed row chosen says why it can do nothing. `window` may be
+ * NULL as above, and QUORRA_NO_ANSWER is then a row that needs a document. */
+int32_t quorra_window_menu_choose(quorra_window *window, size_t index, uint32_t *act, float *by);
+/* quorra_window_press with Alt. The window takes a press with Alt only where it is a chord of the
+ * table's: `*taken` false leaves it to the caller's system, whose menus and window it moves. With
+ * `window` NULL it takes only the chord of a row that can be used without a document. */
+int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift, bool command,
+                                 bool alt, uint32_t *act, float *by, bool *taken);
+/* QUORRA_ACT_SAVE_COPY's answer: the document with its edits written as another file at `path`, the
+ * place the person chose. The file it was opened from stays as it is, and its own path is refused.
+ * `shown` is quorra_window_document_shown's as the dialogue opened; where another document is in
+ * front by now nothing is written. Every refusal is owed as a sentence. quorra_window_copy_name is
+ * the file name the dialogue starts with. */
+int32_t quorra_window_save_copy(quorra_window *window, uint64_t shown, const char *path);
+int32_t quorra_window_copy_name(const quorra_window *window, char *out, size_t cap,
+                                size_t *needed);
+/* The notices this program is distributed under, for QUORRA_ACT_NOTICES. */
+int32_t quorra_notices(char *out, size_t cap, size_t *needed);
+/* The find bar's words as they are typed: the places on the page shown that hold them are marked,
+ * and no search begins; quorra_window_find looks through the document. */
+int32_t quorra_window_find_words(quorra_window *window, const char *needle);
+/* What a find bar says beside its words: how many places on the page shown hold them, which of those
+ * is marked, that there is none on this page, or that the document has none. Empty for no words. It
+ * may be another sentence after every call that changes the page or takes a step of the search. */
+int32_t quorra_window_find_standing(const quorra_window *window, char *out, size_t cap,
+                                    size_t *needed);
+
+/* ------------------------------------------------------------------------------------------------
+ * The row of buttons, the bar of the task beneath it, and the fields of the page and the size (ADR
+ * 11173). What stands where is the library's, as the menus are, and is fixed while it is loaded.
+ *
+ * `list` is a QUORRA_TOOLS_* and `task` a task's place in the choice, which the row and the foot do
+ * not read. QUORRA_OUT_OF_RANGE for a task or a place there is none of.
+ */
+int32_t quorra_tools_count(uint32_t list, uint32_t task, size_t *count);
+/* What stands at a place: a QUORRA_PLACE_*, and the row of the menus it is about: a command's own,
+ * and for a menu the first row of the submenu it opens. */
+int32_t quorra_tools_place(uint32_t list, uint32_t task, size_t index, uint32_t *kind, size_t *row);
+/* Which places stay in sight in `room`, one byte each, 1 for one that stays, where the place at an
+ * index is `widths[index]` wide and a button *more* takes `more`. `count` is the list's own, and
+ * `widths` and `shown` hold as many. Room is given the width 0. */
+int32_t quorra_tools_fit(uint32_t list, uint32_t task, const int32_t *widths, size_t count,
+                         int32_t room, int32_t more, uint8_t *shown);
+/* The words no window changes, `part` a QUORRA_TOOLS_TEXT_*. The names and meanings of the tasks and
+ * the names of the sizes are lists: QUORRA_OUT_OF_RANGE ends one. */
+int32_t quorra_tools_text(uint32_t part, size_t index, char *out, size_t cap, size_t *needed);
+/* Whether the tools show another thing than when this was last asked: asked after every call, with
+ * whether the caller shows its side panel. A tool taken up since brings its bar with it. The two
+ * calls below answer as this one last looked, and the states of the menus' rows with them. */
+int32_t quorra_window_tools_moved(quorra_window *window, bool panel, bool *moved);
+typedef struct quorra_window_tools {
+    uint32_t task;   /* the task chosen, by its place in the choice */
+    uint32_t hidden; /* 1 where the person hid the row and the bar */
+    int32_t hand;    /* the row of the menus whose tool is in the hand with no button in sight, or -1 */
+    uint32_t aim;    /* the pointer over the page: 0 what is under it, 1 a cross, 2 an open hand */
+    int32_t size;    /* the size's place in its list, or -1 */
+} quorra_window_tools;
+int32_t quorra_window_tools_shown(const quorra_window *window, quorra_window_tools *shown);
+/* What the fields show, `field` a QUORRA_FIELD_*. */
+int32_t quorra_window_tools_text(const quorra_window *window, uint32_t field, char *out, size_t cap,
+                                 size_t *needed);
+/* A person chose a task, typed a page (a number, or the document's own name for it), or typed a size
+ * or took one from the list. QUORRA_NO_ANSWER where what was typed means nothing: the reason is owed
+ * as a sentence and read as QUORRA_FIELD_REFUSED. */
+int32_t quorra_window_choose_task(quorra_window *window, uint32_t task);
+int32_t quorra_window_type_page(quorra_window *window, const char *typed);
+int32_t quorra_window_type_size(quorra_window *window, const char *typed);
+/* The tool of a row of the menus stays in the hand after each use, for a double click on its button;
+ * and whatever is in the hand put down, for a press on the button that shows it. */
+int32_t quorra_window_keep_tool(quorra_window *window, size_t index);
+int32_t quorra_window_put_tool_down(quorra_window *window);
 
 #ifdef __cplusplus
 }

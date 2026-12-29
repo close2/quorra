@@ -40,6 +40,8 @@ pub struct Search {
     needle: String,
     /// How many pages are still to be read, zero when there are none.
     pages_left: usize,
+    /// Whether every page was read and none holds the words.
+    nowhere: bool,
 }
 
 impl Search {
@@ -49,12 +51,18 @@ impl Search {
         Self {
             needle: needle.to_owned(),
             pages_left: 0,
+            nowhere: false,
         }
     }
 
     /// A step has answered, with this many pages left to read.
     pub const fn heard(&mut self, remaining: usize) {
         self.pages_left = remaining;
+    }
+
+    /// The last page was read and the words are in none.
+    pub const fn found_nowhere(&mut self) {
+        self.nowhere = true;
     }
 
     /// Whether pages are left to read, which is when a window asks for the next step.
@@ -195,11 +203,69 @@ pub fn searched(needle: &str, found: Option<&Found>, remaining: usize, wrapped: 
     }
 }
 
+/// What a find bar says beside the words `needle` typed into it: how many places on the page shown
+/// hold them and which of those is marked, that the page or the document has none, or how far the
+/// search has come. Empty for a bar with nothing in it.
+///
+/// `on_the_page` counts the occurrences on the page and `standing` is the marked one's place among
+/// them, from 0. `page` is the page's place, from 0. `search` is the document's, whose words are
+/// the ones last looked for.
+///
+/// **The count is the page's and not the document's**: the pages after it are read only until one
+/// holds the words, and counting them all would read every page of the document at each word.
+#[must_use]
+pub fn beside_the_words(
+    needle: &str,
+    page: usize,
+    (on_the_page, standing): (usize, Option<usize>),
+    search: &Search,
+) -> String {
+    if needle.is_empty() {
+        return String::new();
+    }
+    let page = page.saturating_add(1);
+    let searched = search.needle() == needle;
+    if searched && search.runs() {
+        return format!("Looking, {} page(s) left", search.pages_left);
+    }
+    match (on_the_page, standing) {
+        (0, _) if searched && search.nowhere => "Not in this document".to_owned(),
+        (0, _) => format!("Not on page {page}. Enter looks further"),
+        (of, Some(at)) => format!("{} of {of} on page {page}", at.saturating_add(1)),
+        (of, None) => format!("{of} on page {page}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use viewer_core::{Command, Find, FindDirection, Found};
 
-    use super::{Search, Steps, searched, start};
+    use super::{Search, Steps, beside_the_words, searched, start};
+
+    /// The bar's sentence says a count only of what was counted, and says nothing found plainly.
+    #[test]
+    fn a_bar_says_how_many_and_which_and_that_there_is_none() {
+        let mut search = Search::of("word");
+        let said = |search: &Search, counted| beside_the_words("word", 11, counted, search);
+        assert_eq!(said(&search, (7, Some(2))), "3 of 7 on page 12");
+        assert_eq!(said(&search, (7, None)), "7 on page 12");
+        assert_eq!(
+            said(&search, (0, None)),
+            "Not on page 12. Enter looks further",
+            "found elsewhere, and the person turned to a page without it"
+        );
+        search.heard(40);
+        assert_eq!(said(&search, (0, None)), "Looking, 40 page(s) left");
+        search.heard(0);
+        search.found_nowhere();
+        assert_eq!(said(&search, (0, None)), "Not in this document");
+        let other = Search::of("another");
+        assert_eq!(
+            said(&other, (0, None)),
+            "Not on page 12. Enter looks further"
+        );
+        assert_eq!(beside_the_words("", 0, (0, None), &other), "");
+    }
 
     /// The command that begins a search for `needle`.
     fn begin(needle: &str) -> Command {

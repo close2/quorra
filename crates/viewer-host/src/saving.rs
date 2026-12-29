@@ -17,6 +17,10 @@
 //! - **A name another system would read otherwise is made ordinary, and the change is said**:
 //!   a Windows device name, a stream colon, trailing dots and spaces, controls, a leading dot.
 //!
+//! **A copy the person names is the exception to the first**: [`copied`] writes where a dialogue of
+//! the system's put it, which has asked already where a file stands there. It never takes the place
+//! of an open document ([`is_the_file`]).
+//!
 //! ISO 32000-2 §12.5.6.15 is why a store is a person's act at all — "activating the annotation
 //! extracts the embedded file and gives the user an opportunity to view it or store it in the file
 //! system" — and §7.11.3's Table 43 why the name is untrusted: `/F` and `/UF` are strings a
@@ -448,13 +452,28 @@ pub fn appended(
     original: &pdf_syntax::file::FileBytes,
     update: &viewer_core::Appended,
 ) -> Result<String, String> {
+    let (length, put) = joined(original, update)?;
+    beside(document, length, put)
+}
+
+/// `update` after the file it was written over, as what writes both and how long they are.
+fn joined(
+    original: &pdf_syntax::file::FileBytes,
+    update: &viewer_core::Appended,
+) -> Result<
+    (
+        usize,
+        impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    ),
+    String,
+> {
     use pdf_syntax::write::CopyError;
     update
         .prefix
         .stands_in(original)
         .map_err(|refusal| format!("{refusal}; nothing was written"))?;
     let length = update.prefix.length.saturating_add(update.section.len());
-    beside(document, length, |file| {
+    Ok((length, |file: &mut std::fs::File| {
         update
             .prefix
             .copy(original, file)
@@ -463,7 +482,62 @@ pub fn appended(
                 refusal => std::io::Error::other(refusal),
             })?;
         file.write_all(&update.section)
-    })
+    }))
+}
+
+/// [`saved`], to the file at `place`, which the person chose in a dialogue that asked before it
+/// named one that is there (ADR 10842 point 2).
+///
+/// # Errors
+///
+/// The sentence to say, where nothing was written and what stood at `place` stands there still.
+pub fn copied(place: &Path, bytes: &[u8]) -> Result<String, String> {
+    put_at(place, bytes.len(), |file| file.write_all(bytes))
+}
+
+/// [`copied`], for an update of a file on disk: [`appended`]'s bytes and its refusals.
+///
+/// # Errors
+///
+/// As [`copied`]'s, and where `original` is no longer the file the update was written over.
+pub fn copied_with_an_update(
+    place: &Path,
+    original: &pdf_syntax::file::FileBytes,
+    update: &viewer_core::Appended,
+) -> Result<String, String> {
+    let (length, put) = joined(original, update)?;
+    put_at(place, length, put)
+}
+
+/// `length` bytes written by `put` to `place`, over whatever file stands there: into a new file
+/// beside it first, which takes the name once the disk holds it whole, so that a write that fails
+/// leaves the file that was there.
+fn put_at(
+    place: &Path,
+    length: usize,
+    put: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<String, String> {
+    let (Some(directory), Some(name)) = (place.parent(), place.file_name()) else {
+        return Err(format!("{} names no file", place.display()));
+    };
+    let written = create_new(directory, (&name.to_string_lossy(), ".part"), None, put)?;
+    if let Err(error) = std::fs::rename(&written, place) {
+        let left = match std::fs::remove_file(&written) {
+            Ok(()) => String::new(),
+            Err(also) => format!("; {} is left there ({also})", written.display()),
+        };
+        return Err(format!("cannot write {}: {error}{left}", place.display()));
+    }
+    Ok(format!("saved {length} bytes to {}", place.display()))
+}
+
+/// Whether `place` is the file at `document`, under whatever name.
+#[must_use]
+pub fn is_the_file(document: &Path, place: &Path) -> bool {
+    match (document.canonicalize(), place.canonicalize()) {
+        (Ok(document), Ok(place)) => document == place,
+        _ => document == place,
+    }
 }
 
 /// An update of `length` bytes, written by `put` beside `document` under [`saved`]'s name for it.
@@ -495,7 +569,18 @@ pub struct FreshCopyQuestion {
     pub revision6: String,
 }
 
+/// Where such a copy goes unless the person said a place, as the question says it.
+const BESIDE_THE_DOCUMENT: &str = "beside the document as <name>.fresh-copy.pdf";
+
 impl FreshCopyQuestion {
+    /// The same for a copy whose `place` the person chose already.
+    #[must_use]
+    pub fn at_the_place_chosen(mut self, place: &Path) -> Self {
+        let chosen = format!("as {}", place.display());
+        self.words = self.words.replace(BESIDE_THE_DOCUMENT, &chosen);
+        self
+    }
+
     /// The same on a window's question card, which has two answers and no field to type a password
     /// in: the default copy, or none.
     #[must_use]
@@ -541,7 +626,7 @@ pub fn fresh_copy_question(
     FreshCopyQuestion {
         words: format!(
             "{refusal}.\n\nA copy of the document with your changes can be written whole \
-             instead, beside the document as <name>.fresh-copy.pdf, with a new file identifier. \
+             instead, {BESIDE_THE_DOCUMENT}, with a new file identifier. \
              It can {kept}, or be encrypted afresh with AES-256 under a user password and an \
              owner password you type for it. A digital signature of the document does not cross \
              to a copy. The original file is left as it is."
@@ -660,7 +745,33 @@ mod tests {
 
     use viewer_core::Extraction;
 
-    use super::{extracted, extraction_target, file_name, fresh_copy, saved, saved_update};
+    use super::{
+        copied, extracted, extraction_target, file_name, fresh_copy, is_the_file, saved,
+        saved_update,
+    };
+
+    /// A copy takes the name the person gave, over a file that stood there, and leaves no other
+    /// file behind; a place that cannot be written keeps what it held.
+    #[test]
+    fn a_copy_takes_the_name_it_was_given() {
+        let directory = scratch("copied");
+        let place = directory.join("copy.pdf");
+        std::fs::write(&place, b"older").expect("a file");
+        let said = copied(&place, b"%PDF-1.7 newer").expect("written");
+        assert!(said.contains("copy.pdf"), "{said}");
+        assert_eq!(read(&place), b"%PDF-1.7 newer");
+        let taken = directory.join("taken");
+        std::fs::create_dir(&taken).expect("a directory of that name");
+        assert!(copied(&taken, b"bytes").is_err());
+        let mut names: Vec<_> = std::fs::read_dir(&directory)
+            .expect("the directory")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["copy.pdf", "taken"], "no part is left behind");
+        assert!(is_the_file(&place, &directory.join(".").join("copy.pdf")));
+        assert!(!is_the_file(&place, &taken));
+    }
 
     /// A directory of its own under the system's temporary one, empty.
     fn scratch(test: &str) -> PathBuf {

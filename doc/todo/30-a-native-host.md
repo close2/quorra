@@ -281,7 +281,8 @@ Ranked by ADR 0509's criterion; `tools/state.sh windows` prints the window rows 
   `window` job and declining by name each record it has no dialogue for yet (ADRs 2136, 2137,
   2153). A repaint says what changed and the window copies only the pictures it calls fresh; Table
   231 bit 25's combs, the measured fit `w` sends, §12.5.6.14's popups and §12.9's traced path are
-  drawn (ADRs 2168, 2169). Its controls still lack bit 21's chooser (N4) and a popup's retyping; the
+  drawn (ADRs 2168, 2169). Its menus, tools and find bar are the
+  library's one table (ADRs 11172, 11173). Its controls still lack bit 21's chooser (N4) and a popup's retyping; the
   panels and the cards are written (ADR 2185), compiled by the portable C# check; Windows layout
   and interaction validation, and N4's printer selection and spooling, remain owed — the dialogue
   with them owes §12.2's tray box and each page's own paper, read through `quorra_print_size`

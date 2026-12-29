@@ -1,6 +1,7 @@
 // Menu wording, hierarchy and checked state come from the same rows as the other hosts.
 using System;
 using System.Collections.Generic;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Quorra.Interop;
 
@@ -40,15 +41,17 @@ internal sealed unsafe partial class QuorraWindow
 
 internal sealed class WindowPermissions
 {
-    private readonly Button button;
+    private readonly Func<FrameworkElement> anchor;
     private readonly Func<QuorraWindow?> window;
     private readonly Action<string, Action> guard;
     private readonly Action<string, Action<QuorraWindow>> commit;
 
-    internal WindowPermissions(Button button, Func<QuorraWindow?> window,
+    /// <summary>The levels, opened at <paramref name="anchor"/>: the menu bar, or the button that
+    /// stands while a document has the menu bar hidden.</summary>
+    internal WindowPermissions(Func<FrameworkElement> anchor, Button button, Func<QuorraWindow?> window,
         Action<string, Action> guard, Action<string, Action<QuorraWindow>> commit)
     {
-        this.button = button;
+        this.anchor = anchor;
         this.window = window;
         this.guard = guard;
         this.commit = commit;
@@ -76,6 +79,6 @@ internal sealed class WindowPermissions
                 operation?.Items.Add(item);
             }
         }
-        menu.ShowAt(button);
+        menu.ShowAt(anchor());
     });
 }
