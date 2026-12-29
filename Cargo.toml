@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*", "tools/*", "raster/crates/*"]
+# `tools/icons/` is a program run by hand in Python and no crate.
+exclude = ["tools/icons"]
 resolver = "3"
 
 [workspace.package]
