@@ -75,7 +75,8 @@ only when a host has said whom to believe (stage 3, the certification path and t
 revocation material). The fourth reads what the signer committed to beyond the bytes (stage 4, the
 signature policy). The fifth joins the answers into a verdict and words every answer for a person
 (stage 5). In a window all five run on a thread beside the document, and until they are done the
-window says that the signatures are not checked yet (ADR 10232).
+window says that the signatures are not checked yet (ADR 10232). Then one line above the page says the
+worst of them in a sentence for anybody, and *Notices* holds every sentence of stage 5 (ADR 11213).
 
 The first three are §12.8.1's own division. The standard writes them as one paragraph: the
 signer's certificate is to be determined and verified, and "[t]he digest shall be recomputed and
@@ -93,7 +94,7 @@ flowchart TD
     PATH["stage 3: the path, revocation, the instant<br/>pdf-signature/src/trust.rs, pdf-signature/src/revocation.rs, pdf-signature/src/timestamp.rs<br/>ADR 1039, ADR 1067, ADR 1071"]
     POLICY["stage 4: the signer's policy<br/>pdf-signature/src/policy.rs, pdf-signature/src/policy_rules.rs<br/>ADR 1219, ADR 2560"]
     VERDICT["stage 5: the verdict and the sentences<br/>pdf-signature/src/verdict.rs, viewer-core/src/notes.rs<br/>ADR 1076"]
-    SAID["Event::Reported with no page<br/>the window prints each as a note line"]
+    SAID["Event::Reported with no page<br/>each sentence goes to Notices and the terminal, and the worst signature to the line above the page, ADR 11213"]
 
     ASK --> BESIDE --> ONCE
     ONCE -->|"notes::about, then signatures"| FIND
@@ -742,9 +743,14 @@ or when a broken constraint stops withholding the verdict of stage 5.
    `crates/viewer-core/src/open/deferred.rs::about` — a `OnceLock`, so a second asking is free,
    which `forget_about` drops when `Command::Trust` changes whom the reader believes or a fetched
    policy copy arrives, or revocation material that reads as its kind (ADR 8366); a report that was being made under what has been dropped is dropped with it and made
-   again. The `quorra` window prints each sentence as a `note:` line
-   (`crates/viewer-ui/src/bin/quorra/dispatch.rs`); the native windows show the same list
-   (`crates/viewer-host/src/native_window.rs`).
+   again. Every window prints each sentence as a `note:` line and keeps it in *Notices*
+   (`crates/viewer-ui/src/bin/quorra/dispatch.rs`, `crates/viewer-host/src/native_window.rs`).
+5. **One line above the page says it to anybody.** The same walk over the signatures leaves a value beside
+   the sentences: for each signature of a person, who signed and how it stands, `Stands`
+   (`notes.rs::signed_by`, `crates/viewer-core/src/facts.rs`). A usage rights signature and a time stamp
+   are no person's word and leave none. `Stands::Confirmed` is made only of a `Valid`, so the line
+   cannot say more than the verdict does. A window shows the worst of them in one plain sentence
+   (`crates/viewer-host/src/message_line/about.rs`, ADR 11213).
 
 The example's four lines are all `about_one`'s and `signatures`' wording: the signer, the
 verification (which settles the digest, so `changed` is not said), the signature's own timestamp,
@@ -766,7 +772,7 @@ flowchart TD
     WORDS["notes.rs::about_one and verdicts: changed, verifies, the verdict and its instant"]
     CLOSE["signatures: store, timestamps, anchors, the three questions"]
     EVENT["report_the_document: Event::Reported, page None"]
-    WINDOW["the window: one note line per sentence"]
+    WINDOW["the window: every sentence in Notices, and one line for the worst signature<br/>ADR 11213"]
 
     I --> OF
     BINDING --> REACHED
@@ -798,7 +804,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112 and ADR 11113, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113 and ADR 11213, `crates/viewer-core/src/facts.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

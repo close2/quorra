@@ -45,7 +45,7 @@ impl App {
     /// person is on reads as the one the selection colour is over.
     pub(crate) fn matches_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
@@ -59,9 +59,7 @@ impl App {
         // Device pixels of the *page's* viewport, which begins where the panel ends — the same
         // one addition `selection_list` makes.
         for quad in &mut quads {
-            for x in quad.iter_mut().step_by(2) {
-                *x += edge;
-            }
+            crate::app::place_in_the_window(quad, edge);
         }
         crate::overlays::highlight_list(&quads, MATCH, width, height)
     }

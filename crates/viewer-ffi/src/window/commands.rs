@@ -59,6 +59,9 @@ impl Window {
         if let Some(said) = chosen.said {
             self.say(&said);
         }
+        if chosen.notices {
+            self.say(viewer_host::menu::NO_LIST_HERE);
+        }
         match chosen.files {
             Some(files) => ActKind::of(viewer_host::WindowAct::Files(files)),
             None => answer,

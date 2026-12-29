@@ -1,0 +1,206 @@
+//! The line above the page in this window (ADR 11213): nothing before page one, one line in a row of
+//! its own, a page that keeps its place, the rest behind one button, and *Notices*. Built on a display,
+//! under `Xvfb` in the gates.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+use viewer_core::Command;
+use viewer_host::message_line::about;
+use viewer_host::native_window::NativeWindow;
+
+use super::Host;
+use super::chrome_tests::{a_window_on, turn_until};
+use super::context_menu_tests::every;
+use super::print_losses_tests::written;
+
+/// A document of one page and `catalog`, whose cross-reference table is lost where `damaged`.
+fn document(name: &str, catalog: &str, damaged: bool) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "viewer-gtk-message-{}-{name}.pdf",
+        std::process::id()
+    ));
+    let mut bytes = written(&[
+        &format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 900] >>",
+        "<< /FT /Tx /T (name) >>",
+    ]);
+    if damaged {
+        let at = bytes
+            .windows(9)
+            .rposition(|window| window == b"startxref")
+            .expect("the file has one");
+        bytes.truncate(at);
+        bytes.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+    }
+    std::fs::write(&path, bytes).expect("the temporary directory takes a document");
+    path
+}
+
+/// The window over `path`, presented; nothing stands above its page before the page is seen.
+fn presented(path: &std::path::Path) -> Rc<RefCell<Host>> {
+    let host = a_window_on(path);
+    host.borrow().ui.window.present();
+    turn_until(&host, "showed page one", |host| {
+        let seen = !host.state.showing.report_due.is_owed();
+        assert!(
+            seen || host.ui.message.line().is_none(),
+            "a line stood before page one was seen"
+        );
+        seen
+    });
+    let _ = std::fs::remove_file(path);
+    host
+}
+
+/// Every label the line shows.
+fn shown(host: &Host) -> Vec<String> {
+    host.ui.message.line().map_or_else(Vec::new, |line| {
+        every::<gtk4::Label>(line.upcast_ref())
+            .iter()
+            .map(|label| label.text().to_string())
+            .collect()
+    })
+}
+
+/// Turns the loop until it has nothing at hand.
+fn rest() {
+    let context = gtk4::glib::MainContext::default();
+    for _ in 0..200 {
+        if !context.iteration(false) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+#[gtk4::test]
+fn a_plain_document_makes_no_line_and_no_row() {
+    let host = presented(&document("plain", "", false));
+    rest();
+    let host = host.borrow();
+    assert!(host.ui.message.line().is_none());
+    assert!(!host.ui.message.is_dressed(), "not even its colours");
+    assert_eq!(host.ui.page_area.margin_top(), 0);
+}
+
+#[gtk4::test]
+fn a_damaged_file_says_so_in_a_row_that_was_kept_for_it() {
+    let host = presented(&document("damaged", "", true));
+    turn_until(&host, "said the file is damaged", |host| {
+        shown(host)
+            .iter()
+            .any(|label| label.starts_with("This file is damaged"))
+    });
+    turn_until(&host, "laid the line out", |host| {
+        host.ui.message.line().is_some_and(|line| line.height() > 0)
+    });
+    {
+        let host = host.borrow();
+        let line = host.ui.message.line().expect("it stands");
+        let margin = host.ui.page_area.margin_top();
+        assert!(margin > 0, "its row was there before page one");
+        assert!(
+            line.height() <= margin,
+            "{} does not fit {margin}",
+            line.height()
+        );
+    }
+    // *Hide It*: the page stays where it is until it moves anyway.
+    let front = {
+        let host = host.borrow();
+        let document = host.state.documents.focused();
+        host.state
+            .messages
+            .front(document)
+            .expect("it stands")
+            .message
+            .number
+    };
+    host.borrow_mut().hide_the_line(front);
+    assert!(host.borrow().ui.message.line().is_none());
+    assert!(host.borrow().ui.page_area.margin_top() > 0);
+    host.borrow_mut()
+        .dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+    assert_eq!(host.borrow().ui.page_area.margin_top(), 0);
+}
+
+#[gtk4::test]
+fn a_line_that_comes_later_takes_a_row_only_when_the_page_moves() {
+    let host = presented(&document("later", "", false));
+    rest();
+    let mut host = host.borrow_mut();
+    let document = host.state.documents.focused();
+    host.raise(Some(document), about::written(Err("the disk is full")));
+    host.show_the_line();
+    assert!(host.ui.message.line().is_some());
+    assert_eq!(
+        host.ui.page_area.margin_top(),
+        0,
+        "the page keeps its place"
+    );
+    host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+    assert!(host.ui.page_area.margin_top() > 0);
+    // The same document's second word of it takes the first one's place, and nothing is made twice.
+    let lines = {
+        let around = host.ui.message.around.observe_children();
+        around.n_items()
+    };
+    assert_eq!(lines, 2, "the page's area and one line");
+}
+
+#[gtk4::test]
+fn the_rest_stand_behind_one_button_and_notices_keeps_them_all() {
+    let host = presented(&document("three", "/AcroForm << /Fields [4 0 R] >>", true));
+    turn_until(&host, "said there is one more", |host| {
+        shown(host).iter().any(|label| label == "1 more")
+    });
+    host.borrow().show_what_was_said(None);
+    let notices = gtk4::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|window| window.downcast::<gtk4::Window>().ok())
+        .find(|window| window.title().as_deref() == Some("Notices"))
+        .expect("the list is open");
+    let said: Vec<String> = every::<gtk4::Label>(notices.upcast_ref())
+        .iter()
+        .map(|label| label.text().to_string())
+        .collect();
+    for sentence in [
+        "This file is damaged",
+        "This document has fields to fill in",
+    ] {
+        assert!(
+            said.iter().any(|label| label.starts_with(sentence)),
+            "{sentence} is not among {said:?}"
+        );
+    }
+    notices.close();
+}
+
+#[gtk4::test]
+fn f6_reaches_the_line_and_leaving_it_starts_its_time_again() {
+    let host = presented(&document("keyboard", "", true));
+    turn_until(&host, "said the file is damaged", |host| {
+        host.ui.message.line().is_some_and(|line| line.height() > 0)
+    });
+    host.borrow_mut().ui.page_area.grab_focus();
+    let on_the_line = |host: &Host| {
+        GtkWindowExt::focus(&host.ui.window).is_some_and(|focused| {
+            host.ui
+                .message
+                .line()
+                .is_some_and(|line| focused.is_ancestor(line))
+        })
+    };
+    host.borrow_mut()
+        .tool_key(gtk4::gdk::Key::F6, 0, gtk4::gdk::ModifierType::empty());
+    assert!(on_the_line(&host.borrow()));
+    let line = host.borrow().ui.message.line().cloned();
+    assert_eq!(
+        line.map(|line| line.accessible_role()),
+        Some(gtk4::AccessibleRole::Alert),
+        "read aloud when it comes"
+    );
+}

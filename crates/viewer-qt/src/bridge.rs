@@ -664,6 +664,8 @@ pub mod ffi {
         /// other two hosts, because a notice that differs between two binaries of one program is
         /// two claims about one obligation.
         notices: bool,
+        /// *Notices* was chosen: the list of what the program said should be put up, `said_so_far`.
+        said: bool,
         /// *Find a Command…* should be put on the screen, for `notices`' reason (ADR 11166).
         find_command: bool,
         /// Table 147's `/FitWindow` or `/CenterWindow` is owed now that the first frame is up:
@@ -890,6 +892,38 @@ pub mod ffi {
         key: String,
         /// Whether it can do anything now; one that cannot is shown dimmed.
         enabled: bool,
+    }
+
+    /// One of the lines above the page: `viewer_host::message_line::Message` (ADR 11213).
+    #[derive(Debug, Clone)]
+    struct QtMessage {
+        /// Which it is, for `message_hide` and `message_act`.
+        number: u64,
+        /// What kind of thing it says: 0 to decide, 1 may be wrong, 2 can be done, 3 done.
+        kind: u8,
+        /// The name of its picture, for `tool_picture`.
+        picture: String,
+        /// The sentence.
+        sentence: String,
+        /// What is read aloud when it comes.
+        aloud: String,
+        /// The names of its buttons.
+        acts: Vec<String>,
+    }
+
+    /// One thing the program said: `viewer_host::message_line::kept::Notice`.
+    #[derive(Debug, Clone)]
+    struct QtNotice {
+        /// When it was said last, in seconds since 1970.
+        at: i64,
+        /// How many times on end it was said.
+        times: usize,
+        /// The document it is about, or empty.
+        document: String,
+        /// The sentence that stood above the page, or empty.
+        sentence: String,
+        /// The longer words.
+        words: String,
     }
 
     /// One place in the row of buttons or in a task's bar: `viewer_host::tools::Place`.
@@ -1450,6 +1484,27 @@ pub mod ffi {
         /// A function rather than a constant in the header because the text is
         /// `viewer_host::NOTICE` and only Rust has it; asked once, when the flag says so.
         fn notices(self: &Host) -> String;
+        /// Everything the program said, the newest first (ADR 11213).
+        fn said_so_far(self: &Host) -> Vec<QtNotice>;
+        /// The sentence whose words were asked for by a line's button, once; empty for the list alone.
+        fn said_about(self: &mut Host) -> String;
+        /// Whether other lines stand above the page than when this was last asked.
+        fn messages_moved(self: &mut Host) -> bool;
+        /// The lines that stand above the page now, the first of them on the line.
+        fn messages(self: &Host) -> Vec<QtMessage>;
+        /// How many milliseconds from now the line is to be looked at again, or -1 for never; one whose
+        /// time is over goes.
+        fn message_again(self: &mut Host) -> i32;
+        /// The pointer or the keyboard is on the line, or has left it.
+        fn message_hold(self: &mut Host, held: bool);
+        /// *Hide It* on the line `number`.
+        fn message_hide(self: &mut Host, number: u64);
+        /// The button `act` of the line `number`.
+        fn message_act(self: &mut Host, number: u64, act: usize);
+        /// The line was laid out this many device pixels tall.
+        fn message_measured(self: &mut Host, height: u32);
+        /// How tall the row is that the line has of its own, in device pixels.
+        fn message_row(self: &Host) -> u32;
         /// Which of `viewer_host::Tab`'s panels to turn to, as a tab index, answered once for each
         /// time a document asks: §7.7.2 when it opens and §12.2's `/NonFullScreenPageMode` when
         /// full screen ends. `-1` where nothing asks, and the reader's own choice stands.
@@ -1792,5 +1847,10 @@ pub mod ffi {
         /// The window built around `host` on Qt's offscreen platform and §12.7's controls checked
         /// in it, on the form the tests write: one sentence per failed check (`cpp/host.h`).
         fn form_checks(host: Box<Host>) -> Vec<String>;
+
+        /// The window built around `host` on Qt's offscreen platform and the line above the page
+        /// checked in it, on the damaged form the tests write: one sentence per failed check
+        /// (`cpp/host.h`).
+        fn message_checks(host: Box<Host>) -> Vec<String>;
     }
 }

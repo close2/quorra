@@ -26,7 +26,7 @@ fn the_report_is_made_beside_the_window_and_the_wait_is_said() {
         if lines.last() != Some(&line) {
             lines.push(line);
         }
-        if lines.iter().any(|line| line.contains("verifies under")) {
+        if landed() {
             break;
         }
         assert!(
@@ -44,4 +44,12 @@ fn the_report_is_made_beside_the_window_and_the_wait_is_said() {
         "{lines:?}"
     );
     assert_eq!(signed_octets_read_here(), before, "digested on this thread");
+}
+
+/// Whether the report's sentence about the signature is among the notices, where the words of the
+/// standard stand (ADR 11213).
+fn landed() -> bool {
+    viewer_host::message_line::kept::so_far()
+        .newest_first()
+        .any(|notice| notice.words.contains("verifies under"))
 }

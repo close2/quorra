@@ -129,7 +129,10 @@ impl App {
         let Some(card) = self.card_up() else {
             return match &self.context_menu {
                 Some(open) => Some(open.card.aloud()),
-                None => self.commands.aloud(&self.command_lines()),
+                None => self
+                    .commands
+                    .aloud(&self.command_lines())
+                    .or_else(|| self.line_aloud()),
             };
         };
         match card {
@@ -249,7 +252,7 @@ impl App {
         )]
         let viewport = (
             width.saturating_sub(self.inset()).max(1) as f32,
-            height.max(1) as f32,
+            height.saturating_sub(self.room.row()).max(1) as f32,
         );
         let dx = delta(at[0], at[2], viewport.0);
         let dy = delta(at[1], at[3], viewport.1);
@@ -371,6 +374,7 @@ impl App {
             ),
         );
         if let Some(bridge) = self.accessibility.as_mut() {
+            bridge.stands(self.line.said_aloud.as_deref());
             bridge.speak(&reading);
         }
     }

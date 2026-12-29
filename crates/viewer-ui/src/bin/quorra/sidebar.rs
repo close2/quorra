@@ -40,7 +40,10 @@ impl App {
             return None;
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        Some(self.about.draw(chrome, crate::NOTICE, width, height, scale))
+        Some(
+            self.about
+                .draw(chrome, self.on_the_card(), width, height, scale),
+        )
     }
 
     /// §7.6.4.1's card, where the document has asked for a password.
@@ -444,7 +447,8 @@ impl App {
             let Some((_, height, _)) = window else {
                 return;
             };
-            self.about.scroll(by, crate::NOTICE, height, scale);
+            let words = self.notices.as_deref().unwrap_or(crate::NOTICE);
+            self.about.scroll(by, words, height, scale);
             self.redraw();
             return;
         }

@@ -239,7 +239,7 @@ const fn wanted(thing: Thing) -> (&'static [&'static [&'static str]], usize) {
             ],
             2,
         ),
-        Thing::Comment(_) => (&[&["Hold a Thing"], &["Delete"]], 0),
+        Thing::Comment(_) => (&[&["Move or Resize"], &["Delete"]], 0),
         Thing::Link(_) => (&[&["Follow the Link"], &["Delete"]], 0),
         Thing::Field => (&[&["Fit Fields"]], 0),
         Thing::Tab(_) => (&[&["Close Tab"]], 0),
@@ -299,7 +299,7 @@ fn allowed(viewer: &dyn Answering, thing: Thing, entry: &Entry) -> bool {
         "Highlight" | "Underline" | "Strike Out" | "Text Box" => {
             !viewer.refuses(Operation::Annotate, None)
         }
-        "Hold a Thing" | "Delete" => annotation
+        "Move or Resize" | "Delete" => annotation
             .is_some_and(|annotation| !viewer.refuses(Operation::Annotate, Some(annotation))),
         _ => true,
     }
@@ -334,7 +334,7 @@ pub fn carry_out(viewer: &dyn Answering, thing: Thing, entry: usize) -> Option<C
             }),
             "Delete",
         ) => CarriedOut::Send(vec![Command::Edit(Edit::Delete { annotation })]),
-        (Thing::Comment(annotation), "Hold a Thing") => CarriedOut::Hold(annotation),
+        (Thing::Comment(annotation), "Move or Resize") => CarriedOut::Hold(annotation),
         // A click where the person pointed, and not the annotation activated: §12.6.4.8's `/IsMap`
         // sends the point along.
         (Thing::Link(Link { at: Some(at), .. }), "Follow the Link") => {

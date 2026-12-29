@@ -10,6 +10,7 @@ use std::path::Path;
 
 use viewer_core::{Answer, Command, Event, Purpose, Query};
 use viewer_host::in_order::Behind;
+use viewer_host::message_line::room;
 
 use crate::app::App;
 use crate::trace::{Topic, describe_command, describe_event};
@@ -373,7 +374,16 @@ impl App {
 
     /// Runs commands until nothing is left, reacting to what each produces.
     pub(crate) fn pump(&mut self, queue: VecDeque<Command>) {
+        let mut moves = queue
+            .iter()
+            .filter(|command| room::moves_the_page(command))
+            .peekable();
+        let page_moved = moves.peek().is_some();
+        let scrolled = page_moved && moves.all(room::scrolls);
         self.pump_what_waited(queue, VecDeque::new());
+        if page_moved {
+            self.settle_the_room(scrolled);
+        }
     }
 
     /// [`Self::pump`], with the commands that waited behind a read just taken in, `arrived`.
@@ -1088,6 +1098,7 @@ answers in two places"
                     self.arrival_due = true;
                     return;
                 }
+                self.expect_a_line(document, queue);
                 self.asking.opened();
                 // A document opens at the window's levels, so the menu's ticks go back to them
                 // too — the core's `Open` forgets the departures (ADR 1145).
@@ -1145,7 +1156,8 @@ answers in two places"
             Event::Closed(document) if self.arrivals.is(document) => self.given_up(document),
             // Nor for an undo that passed no edit: this window's viewer holds its own log, so no edit
             // is kept beside it (ADR 10167).
-            Event::Closed(_) | Event::PassedNoEdit { .. } => {}
+            Event::Closed(document) => self.messages.forget(document),
+            Event::PassedNoEdit { .. } => {}
             Event::PageChanged {
                 document,
                 index,
@@ -1346,18 +1358,23 @@ answers in two places"
                     viewer_host::tell!("note: this document has unsaved changes");
                 }
             }
-            Event::Reported { notes, .. } => {
+            Event::Reported { page, notes, .. } => {
                 for note in &notes {
                     viewer_host::tell!("note: {}", crate::said(note));
                 }
+                self.say_what_was_reported(page, &notes);
                 self.retitle();
             }
-            Event::Refused { notes, .. } => Self::say_refused(&notes),
+            Event::Refused { notes, .. } => {
+                Self::say_refused(&notes);
+                self.raise(viewer_host::message_line::about::not_allowed(&notes));
+            }
             // The other two of `CLAUDE.md`'s four levels (ADR 0814). *Warn* is a sentence after an
             // edit that went ahead. *Ask* is the question this window puts, on a card of its own
             // (ADR 1145).
             Event::Warned { notes, .. } => {
                 viewer_host::tell!("note: {}", viewer_host::warned(&notes));
+                self.raise(viewer_host::message_line::about::done_anyway(&notes));
             }
             Event::ListOpens {
                 document, field, ..

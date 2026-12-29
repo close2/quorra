@@ -23,19 +23,31 @@ pub fn line(line: Arguments<'_>) -> String {
     said(&text, SENTENCE_BYTES)
 }
 
-/// Prints one line on standard error, as [`terminal::line`](crate::terminal::line) gives it.
+/// Prints one line on standard error, as [`terminal::line`](crate::terminal::line) gives it, and keeps
+/// it for *Notices* ([`message_line::kept`](crate::message_line::kept)).
 #[macro_export]
 macro_rules! say {
     ($($line:tt)*) => {
-        ::std::eprintln!("{}", $crate::terminal::line(::std::format_args!($($line)*)))
+        ::std::eprintln!(
+            "{}",
+            $crate::message_line::kept::printed(
+                $crate::terminal::line(::std::format_args!($($line)*))
+            )
+        )
     };
 }
 
-/// Prints one line on standard output, as [`terminal::line`](crate::terminal::line) gives it.
+/// Prints one line on standard output, as [`terminal::line`](crate::terminal::line) gives it, and keeps
+/// it for *Notices* ([`message_line::kept`](crate::message_line::kept)).
 #[macro_export]
 macro_rules! tell {
     ($($line:tt)*) => {
-        ::std::println!("{}", $crate::terminal::line(::std::format_args!($($line)*)))
+        ::std::println!(
+            "{}",
+            $crate::message_line::kept::printed(
+                $crate::terminal::line(::std::format_args!($($line)*))
+            )
+        )
     };
 }
 

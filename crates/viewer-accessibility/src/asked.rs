@@ -21,7 +21,7 @@
 //! **The focus is where the keys go**: the entry where there is one, the row the arrow keys are on, or the
 //! card itself, whose keys the last line names. No button is published, because the card has none.
 
-use accesskit::{Node, NodeId, Role, Tree, TreeId, TreeUpdate};
+use accesskit::{Live, Node, NodeId, Role, Tree, TreeId, TreeUpdate};
 
 /// The window, the root [`crate::tree`] gives a page's tree too.
 const ROOT: NodeId = NodeId(0);
@@ -113,6 +113,20 @@ impl Cards {
     }
 }
 
+/// Adds a line that says `words` to a window's tree, for a reader of the screen to say when it comes.
+///
+/// Its identifier is the one beneath every card's, which no page of a document reaches.
+pub(crate) fn add_a_line(update: &mut TreeUpdate, words: &str) {
+    let id = NodeId(CARDS.saturating_sub(1));
+    let mut line = Node::new(Role::Status);
+    line.set_label(carried(words));
+    line.set_live(Live::Polite);
+    if let Some((_, root)) = update.nodes.iter_mut().find(|(at, _)| *at == ROOT) {
+        root.push_child(id);
+        update.nodes.push((id, line));
+    }
+}
+
 /// The tree of the `number`th card.
 #[must_use]
 pub fn build(window: &str, asked: &Asked, number: u64) -> TreeUpdate {
@@ -196,6 +210,26 @@ mod tests {
     use accesskit::{Node, NodeId, Role, TreeUpdate};
 
     use super::{Asked, Cards, Part};
+
+    /// A line above the page stands beside the document's node, and is said when it comes.
+    #[test]
+    fn a_line_is_a_live_child_of_the_window() {
+        let mut tree = super::build(
+            "window",
+            &Asked {
+                title: "in place of a page".to_owned(),
+                parts: Vec::new(),
+            },
+            0,
+        );
+        super::add_a_line(&mut tree, "This file is damaged.");
+        let root = tree.tree.as_ref().expect("a whole tree").root;
+        let children = node(&tree, root).children();
+        assert_eq!(children.len(), 2);
+        let line = node(&tree, children[1]);
+        assert_eq!(line.label(), Some("This file is damaged."));
+        assert_eq!(line.live(), Some(accesskit::Live::Polite));
+    }
 
     /// The node of `id`.
     fn node(tree: &TreeUpdate, id: NodeId) -> &Node {

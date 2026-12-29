@@ -392,7 +392,7 @@ impl App {
     /// the arrangement, and the panel's edge is the host's own.
     pub(super) fn arrangement(
         &mut self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Vec<crate::stale::Placed> {

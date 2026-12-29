@@ -95,6 +95,10 @@ impl App {
             );
             return;
         }
+        if matches!(entry.does, Does::Notices) {
+            self.show_what_was_said(None);
+            return;
+        }
         let mode = Mode::of(&self.presenting);
         self.do_what_was_decided(viewer_host::menu::decided(
             SYSTEM,

@@ -173,15 +173,9 @@ impl App {
         let first = choosing.first.unwrap_or(first);
         // Device pixels of the *page's* viewport, which begins where the panel ends — the same one
         // addition every other overlay makes.
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a panel width in pixels, which is hundreds"
-        )]
-        let edge = self.inset() as f32;
+        let edge = self.corner();
         let mut quad = widget.quad;
-        for x in quad.iter_mut().step_by(2) {
-            *x += edge;
-        }
+        crate::app::place_in_the_window(&mut quad, edge);
         let list =
             viewer_ui::chrome::ChoiceList::of(chrome, quad, &options, &selected, first, window)?
                 .with_cursor(choosing.cursor);
@@ -206,11 +200,8 @@ impl App {
         let Some((list, kind)) = self.choices() else {
             return false;
         };
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a panel width in pixels, which is hundreds"
-        )]
-        let point = (at.0 + self.inset() as f32, at.1);
+        let corner = self.corner();
+        let point = (at.0 + corner.0, at.1 + corner.1);
         let Some(option) = list.option_at(point) else {
             self.close_choices();
             return true;

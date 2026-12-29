@@ -27,6 +27,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
         Does::FollowLink
+        | Does::Notices
         | Does::ToolBar
         | Does::Tools(_)
         | Does::FoldTools
@@ -96,6 +97,7 @@ fn every_entry_is_one_meaning_of_its_own() {
         if matches!(
             entry.does,
             Does::FollowLink
+                | Does::Notices
                 | Does::ToolBar
                 | Does::Tools(_)
                 | Does::FoldTools
@@ -198,7 +200,7 @@ fn each_label_names_what_it_does() {
         ("Find…", "Window(Find)"),
         ("Find Next", "Window(FindAgain { backward: false })"),
         ("Find Previous", "Window(FindAgain { backward: true })"),
-        ("Hold a Thing", "Window(Arrange)"),
+        ("Move or Resize", "Window(Arrange)"),
         ("Zoom In", "zoom: In"),
         ("Zoom Out", "zoom: Out"),
         ("Actual Size", "zoom: Scale(1.3333334)"),
@@ -290,7 +292,7 @@ fn the_inner_words_are_gone() {
 /// one character.
 #[test]
 fn a_name_is_short_and_written_as_a_name() {
-    let small = ["a", "an", "the", "to", "for", "of", "in", "with"];
+    let small = ["a", "an", "the", "to", "for", "of", "or", "in", "with"];
     let labels = ENTRIES
         .iter()
         .map(|entry| entry.label)
@@ -469,13 +471,16 @@ fn the_table_goes_heading_by_heading() {
 
 /// What GNOME's second menu holds: the program's own commands.
 #[test]
-fn two_entries_are_about_the_program() {
+fn three_entries_are_about_the_program() {
     let of_the_program: Vec<_> = ENTRIES
         .iter()
         .filter(|entry| entry.is_of_the_program())
         .map(|entry| entry.label)
         .collect();
-    assert_eq!(of_the_program, ["Preferences…", "Third-Party Notices"]);
+    assert_eq!(
+        of_the_program,
+        ["Preferences…", "Notices", "Third-Party Notices"]
+    );
 }
 
 /// The panel's entries are the panel's tabs, all of them, under the names the tabs have, and the

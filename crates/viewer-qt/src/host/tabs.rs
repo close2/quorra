@@ -207,6 +207,7 @@ impl Host {
             && self.state.showing.report_due.after_a_frame()
         {
             self.pump(viewer_host::report::owed().into());
+            self.first_page_seen();
         }
         if std::mem::take(&mut self.next_due) {
             self.open_the_next();

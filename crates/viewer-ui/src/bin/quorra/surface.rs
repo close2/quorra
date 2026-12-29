@@ -250,6 +250,7 @@ impl App {
             self.dispatch(Command::Report);
             // And its open sequence, after the first present and never in front of it (ADR 1602).
             self.dispatch(Command::Presented);
+            self.first_page_seen();
         }
         // Table 147's `/FitWindow` and `/CenterWindow` are about the first displayed page's size,
         // which is known now and not before (ADR 1429).
@@ -260,14 +261,14 @@ impl App {
 }
 
 /// A page's target as the core asks for it, placed in this window: the window's extent, with the
-/// page's placement — the core's origin and the panel's edge — composed into its transform.
+/// page's placement — the core's origin, the panel's edge and the row of the line above it — composed into its transform.
 ///
 /// One function for the frame's arrangement and for page one drawn while it is read (ADR 1855), so
 /// that the target the page is drawn ahead at and the one its frame is asked at are one arithmetic.
 pub(crate) fn in_the_window(
     page: TargetSpec,
     origin: (f32, f32),
-    edge: f32,
+    edge: (f32, f32),
     (width, height): (u32, u32),
 ) -> TargetSpec {
     TargetSpec {
@@ -275,7 +276,7 @@ pub(crate) fn in_the_window(
         height,
         transform: page
             .transform
-            .then(Transform::translate(origin.0 + edge, origin.1)),
+            .then(Transform::translate(origin.0 + edge.0, origin.1 + edge.1)),
     }
 }
 

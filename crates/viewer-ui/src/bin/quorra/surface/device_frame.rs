@@ -414,11 +414,7 @@ impl App {
             let state = self.state.as_ref()?;
             state.size
         };
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a panel width in pixels, which is hundreds"
-        )]
-        let edge = self.inset() as f32;
+        let edge = self.corner();
         self.place_the_picture();
         let pages = self.arrangement(edge, width, height);
         let Some(first) = pages.first() else {

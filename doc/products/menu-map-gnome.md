@@ -30,7 +30,7 @@ Save · Save a Copy… · Print… · Details… — File ▸ · Edit ▸ · Vie
 | Preferences | Ctrl+, | there elsewhere: in *Document* | Ctrl+Shift+P | ADR 10754 |
 | Keyboard Shortcuts (elsewhere *Keys*) | Ctrl+? | missing beneath | | ADR 10756 |
 | Help | F1 | missing beneath | | ADR 10751 |
-| Notices | | missing beneath: what the window has said | | ADR 10759 |
+| Notices | | there | | ADR 10759, 11213 |
 | Third-Party Notices | | there | ? | |
 | About Quorra | | missing beneath | | ADR 10989 |
 
@@ -101,7 +101,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Edit Page Text |  | Ctrl+E | missing beneath |  | ADR 10800 |
 | Add Text to the Page |  |  | missing beneath |  | ADR 10805 |
 | Add a Picture… |  |  | missing beneath |  | ADR 10811 |
-| Hold a Thing |  | E | there elsewhere: *Hold an annotation* | E, *Hold an annotation* | ADR 10810 |
+| Move or Resize |  | E | there elsewhere: *Hold an annotation* | E, *Hold an annotation* | ADR 10810 |
 | Link… |  | Ctrl+K | missing beneath |  | ADR 10818 |
 | Crop |  |  | missing beneath |  | ADR 10824 |
 | Redact… |  |  | missing; beneath only partly: the remover is in `quorra-transform` |  | ADR 10954, 10955 |
@@ -270,7 +270,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|
 | Read | no bar | |
 | Comment | Highlight, Underline, Strike Out, Suggest Changes, Note, Text Box, Draw ▸, Stamp ▸, Measure ▸, My Tools; look of the tool in the hand | ADR 10828 to 10831 |
-| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Hold a Thing, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
+| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Move or Resize, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
 | Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
 | Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
@@ -280,7 +280,7 @@ The bars of *Comment* and *Document* are there with the commands that exist (ADR
 
 ## Context menus
 
-Right click, or Shift+F10 opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width*), marked words (*Copy · Highlight · Underline · Strike Out* as small pictures, then *Find…*), a comment (*Hold a Thing · Delete*), a link (*Follow the Link · Delete*), a field (GTK's own lines, then *Fit Fields*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels; GTK's confined window has only three entries about attached files (`confined/annotating.rs:285`). Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or Shift+F10 opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width*), marked words (*Copy · Highlight · Underline · Strike Out* as small pictures, then *Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field (GTK's own lines, then *Fit Fields*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels; GTK's confined window has only three entries about attached files (`confined/annotating.rs:285`). Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|

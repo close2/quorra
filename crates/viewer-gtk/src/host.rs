@@ -97,6 +97,9 @@ mod fresh_copy;
 pub(crate) use fresh_copy::fresh_copy_chooser;
 mod input;
 pub(crate) mod media_window;
+mod message_line;
+#[cfg(test)]
+mod message_line_tests;
 mod notes;
 mod opening;
 mod panels;
@@ -423,6 +426,8 @@ struct Ui {
     /// to the file navigation view" — the same way full screen takes the notebook out, and for
     /// the same reason: a `GtkPaned` keeps a position that was set (ADR 1252).
     page_area: gtk4::Overlay,
+    /// The line above the page and its place (ADR 11213).
+    message: message_line::Place,
     /// The tools beside the page, which are what §12.2's `/HideToolbar` hides here with the find
     /// bar.
     tools: tools::ToolWidgets,
@@ -746,6 +751,20 @@ impl NativeWindow for Host {
 
     fn say(&mut self, what: &str) {
         Self::say(self, what);
+    }
+
+    fn note(&mut self, what: &str) {
+        if !what.is_empty() {
+            viewer_host::tell!("note: {what}");
+        }
+    }
+
+    fn message_row(&self) -> u32 {
+        self.row_of_the_line()
+    }
+
+    fn change_the_room(&mut self, change: viewer_host::message_line::room::Change, scrolled: bool) {
+        self.change_the_row(change, scrolled);
     }
 
     fn decide_the_press(&mut self, press: viewer_host::Press) {

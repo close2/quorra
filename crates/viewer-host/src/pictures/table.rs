@@ -3,7 +3,7 @@
 use super::{Outline, Picture};
 
 /// Every command with a picture, sorted by its name.
-pub(super) static TABLE: [Picture; 133] = [
+pub(super) static TABLE: [Picture; 138] = [
     Picture { command: "Actual Size", mirrored: false, menu: &RATIO_ONE_TO_ONE_20, row: &RATIO_ONE_TO_ONE_20, ribbon: None },
     Picture { command: "Add Comments from Files…", mirrored: false, menu: &COMMENT_ADD_16, row: &COMMENT_ADD_20, ribbon: None },
     Picture { command: "Add Text to the Page", mirrored: false, menu: &TEXT_ADD_T_20, row: &TEXT_ADD_T_20, ribbon: Some(&TEXT_ADD_T_32) },
@@ -50,9 +50,9 @@ pub(super) static TABLE: [Picture; 133] = [
     Picture { command: "Forward", mirrored: true, menu: &ARROW_RIGHT_16, row: &ARROW_RIGHT_20, ribbon: None },
     Picture { command: "Full Screen", mirrored: false, menu: &FULL_SCREEN_MAXIMIZE_16, row: &FULL_SCREEN_MAXIMIZE_20, ribbon: None },
     Picture { command: "Help", mirrored: false, menu: &QUESTION_CIRCLE_16, row: &QUESTION_CIRCLE_20, ribbon: None },
+    Picture { command: "Hide It", mirrored: false, menu: &DISMISS_16, row: &DISMISS_20, ribbon: None },
     Picture { command: "Highlight", mirrored: false, menu: &HIGHLIGHT_16, row: &HIGHLIGHT_20, ribbon: Some(&HIGHLIGHT_24) },
     Picture { command: "Highlight Fields", mirrored: false, menu: &FORM_20, row: &FORM_20, ribbon: Some(&FORM_32) },
-    Picture { command: "Hold a Thing", mirrored: false, menu: &CURSOR_16, row: &CURSOR_20, ribbon: Some(&CURSOR_32) },
     Picture { command: "Import Answers…", mirrored: false, menu: &ARROW_ENTER_16, row: &ARROW_ENTER_20, ribbon: None },
     Picture { command: "Insert", mirrored: false, menu: &DOCUMENT_ADD_16, row: &DOCUMENT_ADD_20, ribbon: Some(&DOCUMENT_ADD_24) },
     Picture { command: "Is This Signed?", mirrored: false, menu: &SHIELD_QUESTION_16, row: &SHIELD_QUESTION_20, ribbon: Some(&SHIELD_QUESTION_32) },
@@ -65,6 +65,7 @@ pub(super) static TABLE: [Picture; 133] = [
     Picture { command: "Make an Archive Copy…", mirrored: false, menu: &ARCHIVE_16, row: &ARCHIVE_20, ribbon: Some(&ARCHIVE_32) },
     Picture { command: "Mark Every Page…", mirrored: false, menu: &OWN_MARK_EVERY_PAGE_20, row: &OWN_MARK_EVERY_PAGE_20, ribbon: None },
     Picture { command: "Measure", mirrored: false, menu: &RULER_16, row: &RULER_20, ribbon: None },
+    Picture { command: "Move or Resize", mirrored: false, menu: &CURSOR_16, row: &CURSOR_20, ribbon: Some(&CURSOR_32) },
     Picture { command: "Move…", mirrored: false, menu: &ARROW_MOVE_20, row: &ARROW_MOVE_20, ribbon: None },
     Picture { command: "My Tasks", mirrored: false, menu: &FLASH_16, row: &FLASH_20, ribbon: None },
     Picture { command: "My Tools", mirrored: false, menu: &TOOLBOX_16, row: &TOOLBOX_20, ribbon: None },
@@ -136,6 +137,10 @@ pub(super) static TABLE: [Picture; 133] = [
     Picture { command: "What This Document May Do", mirrored: false, menu: &SHIELD_16, row: &SHIELD_20, ribbon: None },
     Picture { command: "Zoom In", mirrored: false, menu: &ZOOM_IN_16, row: &ZOOM_IN_20, ribbon: None },
     Picture { command: "Zoom Out", mirrored: false, menu: &ZOOM_OUT_16, row: &ZOOM_OUT_20, ribbon: None },
+    Picture { command: "a hint", mirrored: false, menu: &INFO_16, row: &INFO_20, ribbon: None },
+    Picture { command: "a question", mirrored: false, menu: &QUESTION_CIRCLE_16, row: &QUESTION_CIRCLE_20, ribbon: None },
+    Picture { command: "a thing done", mirrored: false, menu: &CHECKMARK_CIRCLE_16, row: &CHECKMARK_CIRCLE_20, ribbon: None },
+    Picture { command: "a warning", mirrored: false, menu: &WARNING_16, row: &WARNING_20, ribbon: None },
     Picture { command: "more", mirrored: false, menu: &MORE_HORIZONTAL_16, row: &MORE_HORIZONTAL_20, ribbon: None },
 ];
 
@@ -1648,6 +1653,18 @@ static TOOLBOX_16: Outline = Outline {
 static TOOLBOX_20: Outline = Outline {
     grid: 20,
     ink: &[0, 1536, 1152, 1, 1536, 1536, 1, 1024, 1536, 2, 741, 1536, 512, 1765, 512, 2048, 1, 512, 3840, 2, 512, 4123, 741, 4352, 1024, 4352, 1, 4097, 4352, 2, 4379, 4352, 4609, 4123, 4609, 3840, 1, 4609, 2048, 2, 4609, 1765, 4379, 1536, 4097, 1536, 1, 3584, 1536, 1, 3584, 1152, 2, 3584, 940, 3412, 768, 3200, 768, 1, 1920, 768, 2, 1708, 768, 1536, 940, 1536, 1152, 3, 0, 1920, 1024, 1, 3200, 1024, 2, 3271, 1024, 3328, 1081, 3328, 1152, 1, 3328, 1536, 1, 1792, 1536, 1, 1792, 1152, 2, 1792, 1081, 1849, 1024, 1920, 1024, 3, 0, 1024, 1792, 1, 4097, 1792, 2, 4238, 1792, 4353, 1907, 4353, 2048, 1, 4353, 2560, 1, 3584, 2560, 1, 3584, 2432, 2, 3584, 2361, 3527, 2304, 3456, 2304, 2, 3385, 2304, 3328, 2361, 3328, 2432, 1, 3328, 2560, 1, 1792, 2560, 1, 1792, 2432, 2, 1792, 2361, 1735, 2304, 1664, 2304, 2, 1593, 2304, 1536, 2361, 1536, 2432, 1, 1536, 2560, 1, 768, 2560, 1, 768, 2048, 2, 768, 1907, 883, 1792, 1024, 1792, 3, 0, 3328, 2816, 1, 3328, 2944, 2, 3328, 3015, 3385, 3072, 3456, 3072, 2, 3527, 3072, 3584, 3015, 3584, 2944, 1, 3584, 2816, 1, 4353, 2816, 1, 4353, 3840, 2, 4353, 3981, 4238, 4096, 4097, 4096, 1, 1024, 4096, 2, 883, 4096, 768, 3981, 768, 3840, 1, 768, 2816, 1, 1536, 2816, 1, 1536, 2944, 2, 1536, 3015, 1593, 3072, 1664, 3072, 2, 1735, 3072, 1792, 3015, 1792, 2944, 1, 1792, 2816, 1, 3328, 2816, 3],
+    destructive: &[],
+};
+
+static WARNING_16: Outline = Outline {
+    grid: 16,
+    ink: &[0, 1490, 582, 2, 1735, 147, 2361, 147, 2606, 582, 1, 3757, 2632, 2, 3997, 3058, 3688, 3585, 3199, 3585, 1, 897, 3585, 2, 407, 3585, 99, 3058, 339, 2632, 1, 1490, 582, 3, 0, 2383, 708, 2, 2236, 447, 1860, 447, 1713, 708, 1, 562, 2757, 2, 418, 3013, 603, 3329, 897, 3329, 1, 3199, 3329, 2, 3493, 3329, 3678, 3013, 3534, 2757, 1, 2383, 708, 3, 0, 2048, 2432, 2, 2154, 2432, 2240, 2518, 2240, 2624, 2, 2240, 2730, 2154, 2816, 2048, 2816, 2, 1942, 2816, 1856, 2730, 1856, 2624, 2, 1856, 2518, 1942, 2432, 2048, 2432, 3, 0, 2048, 1280, 2, 2119, 1280, 2176, 1337, 2176, 1408, 1, 2176, 2048, 2, 2176, 2119, 2119, 2176, 2048, 2176, 2, 1977, 2176, 1920, 2119, 1920, 2048, 1, 1920, 1408, 2, 1920, 1337, 1977, 1280, 2048, 1280, 3],
+    destructive: &[],
+};
+
+static WARNING_20: Outline = Outline {
+    grid: 20,
+    ink: &[0, 1887, 910, 2, 2178, 379, 2941, 379, 3233, 910, 1, 4640, 3471, 2, 4921, 3983, 4551, 4609, 3967, 4609, 1, 1153, 4609, 2, 569, 4609, 199, 3983, 480, 3471, 1, 1887, 910, 3, 0, 3009, 1034, 2, 2814, 680, 2306, 680, 2111, 1034, 1, 704, 3595, 2, 517, 3936, 764, 4353, 1153, 4353, 1, 3967, 4353, 2, 4356, 4353, 4603, 3936, 4416, 3595, 1, 3009, 1034, 3, 0, 2560, 3264, 2, 2666, 3264, 2752, 3350, 2752, 3456, 2, 2752, 3562, 2666, 3648, 2560, 3648, 2, 2454, 3648, 2368, 3562, 2368, 3456, 2, 2368, 3350, 2454, 3264, 2560, 3264, 3, 0, 2560, 1664, 2, 2631, 1664, 2688, 1721, 2688, 1792, 1, 2688, 2816, 2, 2688, 2887, 2631, 2944, 2560, 2944, 2, 2489, 2944, 2432, 2887, 2432, 2816, 1, 2432, 1792, 2, 2432, 1721, 2489, 1664, 2560, 1664, 3],
     destructive: &[],
 };
 

@@ -997,8 +997,9 @@ void MainWindow::goRound(bool backwards)
 {
     QWidget* tools = ribbonShown_ ? static_cast<QWidget*>(ribbonBar_) : navigate_;
     std::vector<QWidget*> all;
-    for (QWidget* stop : {tools, static_cast<QWidget*>(tabs_), static_cast<QWidget*>(page_)}) {
-        if (stop->isVisible()) {
+    for (QWidget* stop : {tools, static_cast<QWidget*>(tabs_), static_cast<QWidget*>(page_),
+                          room_->line()}) {
+        if (stop != nullptr && stop->isVisible()) {
             all.push_back(stop);
         }
     }
@@ -1017,6 +1018,10 @@ void MainWindow::goRound(bool backwards)
         focusTheOpenTab();
     } else if (next == tools) {
         enter(row_);
+    } else if (next == room_->line()) {
+        if (auto* first = next->findChild<QAbstractButton*>()) {
+            first->setFocus(Qt::TabFocusReason);
+        }
     } else {
         next->setFocus(Qt::TabFocusReason);
     }

@@ -184,6 +184,7 @@ pub mod loading;
 pub mod machine_faces;
 pub mod measuring;
 pub mod menu;
+pub mod message_line;
 pub mod modification;
 pub mod native_window;
 pub mod open_file;

@@ -677,6 +677,14 @@ pub(crate) struct App {
     pub(crate) commands: viewer_ui::chrome::CommandCard,
     /// The menu of a right click, while one is open (ADR 11212).
     pub(crate) context_menu: Option<crate::context_menu::OpenMenu>,
+    /// What the program has to say, one line above the page (ADR 11213).
+    pub(crate) messages: viewer_host::message_line::Messages,
+    /// Whether that line has a row of its own.
+    pub(crate) room: viewer_host::message_line::room::Room,
+    /// What this window keeps of the line between two frames.
+    pub(crate) line: crate::message_line::LineState,
+    /// The words of *Notices*, while they and not the licences are on the card of [`Self::about`].
+    pub(crate) notices: Option<String>,
     /// Whether text under a null `/Font` entry is drawn in the substitute, held for `guidelines`'
     /// reason.
     pub(crate) null_font_substitute: bool,
@@ -1072,6 +1080,14 @@ pub(crate) struct Launching {
     pub(crate) launch: Launch,
 }
 
+/// Moves the corners of `quad` from the page's viewport to the window, whose corner of it is `edge`.
+pub(crate) fn place_in_the_window(quad: &mut [f32; 8], edge: (f32, f32)) {
+    for corner in quad.as_chunks_mut::<2>().0 {
+        corner[0] += edge.0;
+        corner[1] += edge.1;
+    }
+}
+
 impl App {
     /// The window's state before the window exists, from what the launch path gathered.
     #[expect(
@@ -1193,6 +1209,10 @@ impl App {
             menu: viewer_ui::chrome::RestrictionsCard::default(),
             commands: viewer_ui::chrome::CommandCard::default(),
             context_menu: None,
+            messages: viewer_host::message_line::Messages::default(),
+            room: viewer_host::message_line::room::Room::default(),
+            line: crate::message_line::LineState::default(),
+            notices: None,
             null_font_substitute: false,
             restrictions: standing,
             submitter: viewer_host::submit::Submitter::new(),
@@ -1298,14 +1318,26 @@ impl App {
             .map_or(0, |(_, _, scale)| self.panel.inset(scale))
     }
 
-    /// Tells the core how much of the window is the page's, after the panel appeared or went.
+    /// Where the page's viewport begins in the window, in device pixels: right of the panel and beneath
+    /// the row of the line above the page (ADR 11213).
+    pub(crate) fn corner(&self) -> (f32, f32) {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a panel's width and a line's height in pixels, which are hundreds"
+        )]
+        let corner = (self.inset() as f32, self.room.row() as f32);
+        corner
+    }
+
+    /// Tells the core how much of the window is the page's, after the panel or the line above the page
+    /// appeared or went.
     pub(crate) fn resize_page(&mut self) {
         let Some((width, height, scale)) = self.window() else {
             return;
         };
         self.dispatch(Command::Resize {
             width: width.saturating_sub(self.inset()).max(1),
-            height,
+            height: height.saturating_sub(self.room.row()).max(1),
             scale,
         });
         self.redraw();
@@ -1313,23 +1345,16 @@ impl App {
 
     /// Whether the pointer is over the panel rather than over the page.
     pub(crate) fn over_panel(&self) -> bool {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a panel width in pixels, which is hundreds"
-        )]
-        let edge = self.inset() as f32;
+        let edge = self.corner().0;
         edge > 0.0 && at(self.cursor).0 < edge
     }
 
-    /// A window point in the page's own viewport, which begins where the panel ends.
+    /// A window point in the page's own viewport, which begins where the panel ends and beneath the
+    /// line.
     pub(crate) fn on_page(&self, cursor: (f64, f64)) -> (f32, f32) {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a panel width in pixels, which is hundreds"
-        )]
-        let edge = self.inset() as f32;
+        let corner = self.corner();
         let (x, y) = at(cursor);
-        (x - edge, y)
+        (x - corner.0, y - corner.1)
     }
 
     /// Asks the window to draw again, where there is one.
@@ -1991,6 +2016,7 @@ impl App {
             viewer_host::drew_after_all(None)
         };
         viewer_host::tell!("note: {said}");
+        self.say_it_is_slow(overlong);
         self.still_drawing = overlong.then_some(said);
         self.retitle();
     }
@@ -2058,6 +2084,7 @@ impl App {
                 .device_window()
                 .is_some_and(crate::renderer::Window::abandon);
         self.still_drawing = None;
+        self.say_it_is_slow(false);
         if stopped {
             viewer_host::tell!("note: {}", viewer_host::stopped_drawing(None));
         }

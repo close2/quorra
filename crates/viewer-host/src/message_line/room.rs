@@ -1,0 +1,71 @@
+//! Where the line stands without moving the page (ADR 11213).
+//!
+//! The line stands at the top of the page's area. Giving it a row of its own there makes the area
+//! shorter, which moves the page or draws it at another size, and a page that jumps while one reads is
+//! what ADR 10759 forbids. So **the row is given and taken back only when the page moves anyway**: at a
+//! turned page, a scroll, a zoom, another size of the window or another document. Until then
+//!
+//! - a line that comes lies over what is at the top of the area, as the page scrolled by that much
+//!   would, and the first scroll brings the page out from under it;
+//! - a line that goes leaves its row empty.
+//!
+//! A document that will have something to say is known by what opening it read
+//! ([`viewer_core::Viewer::may_have_something_to_say`]), so its row is there before page one is drawn,
+//! and its line comes to a place kept for it: nothing moves and nothing is covered.
+
+use viewer_core::Command;
+
+/// The row the line has of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Room {
+    /// By how many device pixels the page's area is shorter.
+    row: u32,
+}
+
+/// The page's area takes another height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub struct Change {
+    /// How tall the row is now, in device pixels.
+    pub row: u32,
+    /// By how much it grew. A page being scrolled at this moment is scrolled on by as much, so that it
+    /// stays under the hand that scrolls it.
+    pub by: i32,
+}
+
+impl Room {
+    /// By how many device pixels the page's area is shorter by the line.
+    #[must_use]
+    pub const fn row(self) -> u32 {
+        self.row
+    }
+
+    /// The page moves, or no page of the document in front was seen yet: the row is as tall as
+    /// `wanted`. What that changes, if anything.
+    pub fn settle(&mut self, wanted: u32) -> Option<Change> {
+        if self.row == wanted {
+            return None;
+        }
+        let was = std::mem::replace(&mut self.row, wanted);
+        Some(Change {
+            row: wanted,
+            by: wanted.cast_signed().saturating_sub(was.cast_signed()),
+        })
+    }
+}
+
+/// Whether `command` moves the page under a person's eyes.
+#[must_use]
+pub const fn moves_the_page(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::GoTo(_) | Command::Scroll { .. } | Command::Zoom { .. } | Command::History(_)
+    )
+}
+
+/// Whether `command` moves the page by a distance, so that [`Change::by`] is owed; a page that
+/// is turned to or drawn at another size begins where it begins.
+#[must_use]
+pub const fn scrolls(command: &Command) -> bool {
+    matches!(command, Command::Scroll { .. })
+}

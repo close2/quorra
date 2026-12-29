@@ -20,6 +20,8 @@ use pdf_signature::signature::{
 use pdf_signature::verdict::{BestSignatureTime, Proof};
 use pdf_syntax::Document;
 
+use crate::facts::{SignedBy, SignedName, Stands};
+
 /// What [`about`] answers: the sentences, and the policy documents the signatures say a copy of
 /// can be fetched from.
 ///
@@ -41,10 +43,13 @@ pub(crate) struct About {
     /// and what a host fetched — does not answer as good, with the locations it names, merged
     /// across signatures: what [`crate::Query::RevocationLocations`] answers (ADR 4201).
     pub(crate) revocation: Vec<pdf_signature::revocation::wanted::Wanted>,
+    /// How each signature somebody made stands, in signature order: what [`crate::Viewer::facts`]
+    /// answers (ADR 11213).
+    pub(crate) signed: Vec<SignedBy>,
 }
 
 /// What a document's signatures name that only a host may fetch, gathered as its report is
-/// worded: [`About`]'s two lists.
+/// worded: [`About`]'s lists.
 #[derive(Debug, Default)]
 struct Fetchable {
     /// As [`About::published`].
@@ -57,9 +62,10 @@ struct Fetchable {
 
 impl Fetchable {
     /// The report: `notes`, and these lists beside them.
-    fn beside(self, notes: Vec<String>) -> About {
+    fn beside(self, notes: Vec<String>, signed: Vec<SignedBy>) -> About {
         About {
             notes,
+            signed,
             published: self.published,
             references: self.references,
             revocation: self.revocation,
@@ -398,7 +404,7 @@ pub(crate) fn about(
     external_associated_files(document, &mut notes);
     xfa_form(document, &mut notes);
     tagged_structure(document, &mut notes);
-    signatures(
+    let signed = signatures(
         document,
         earlier,
         trust,
@@ -407,7 +413,7 @@ pub(crate) fn about(
         &mut notes,
         &mut fetchable,
     );
-    fetchable.beside(notes)
+    fetchable.beside(notes, signed)
 }
 
 /// §14.13.2's *other* form, and the reason it is said here rather than listed with [`about`]'s
@@ -695,6 +701,19 @@ pub(crate) fn losses(open: &mut crate::open::Open) -> Vec<String> {
     notes
 }
 
+/// How a sentence of [`repairs`] goes on after the clause.
+const REPAIRED: &str = "and is shown as this reader repaired it";
+
+/// Whether `note`, a sentence of [`crate::Event::Reported`], tells of a small departure of the file that
+/// was read past, rather than of something the page shows differently from what the file describes.
+///
+/// A window keeps such a sentence for whoever looks closely: most files have one, and a page that lost
+/// nothing is nothing to warn a person of (ADR 11213).
+#[must_use]
+pub fn is_a_repair(note: &str) -> bool {
+    note.contains(REPAIRED)
+}
+
 /// One sentence for each class of repair the reader has made in this file that has not been
 /// said yet (ADR 3477, ADR 3541).
 ///
@@ -708,7 +727,7 @@ pub(crate) fn repairs(open: &mut crate::open::Open) -> Vec<String> {
     for class in open.document.repair_classes() {
         if open.repairs_said.insert(class.name) {
             notes.push(format!(
-                "this file departs from {} and is shown as this reader repaired it: {} ({})",
+                "this file departs from {} {REPAIRED}: {} ({})",
                 class.clause, class.read_instead, class.name
             ));
         }
@@ -1016,7 +1035,7 @@ fn signatures(
     fetched: &[FetchedRevocation],
     notes: &mut Vec<String>,
     fetchable: &mut Fetchable,
-) {
+) -> Vec<SignedBy> {
     // Read once and lent on: §12.8.6's dictionary says which signature carries §12.8.2.2's
     // `/DocMDP` and which carries §12.8.2.3's `/UR3`, which is what decides whether a comparison of
     // two revisions has a transform to be ranked against — and which two of the signatures below
@@ -1031,8 +1050,9 @@ fn signatures(
     let named = signatures.len().saturating_sub(earlier.signatures.len());
     notes.extend(earlier.cut.then(|| EARLIER_REVISIONS_NOT_WALKED.to_owned()));
     if signatures.is_empty() {
-        return;
+        return Vec::new();
     }
+    let mut signed = Vec::new();
     let reading = trust.anchors.read();
     // ETSI TS 119 615 clause 4.1's "has passed" is asked at the host's instant, the one the
     // anchors carry.
@@ -1113,7 +1133,8 @@ fn signatures(
         // What the signer wrote lies in the bytes signed; an update may write the dictionary
         // again with another name, reason or time, and that copy nobody signed (ADR 9701).
         let stated = compared.stated.as_ref().unwrap_or(signature);
-        about_one(stated, document, length, &asked, notes, fetchable);
+        let stands = about_one(stated, document, length, &asked, notes, fetchable);
+        signed.extend(signed_by(signature, stated, &usage_rights, stands));
         done_to_the_signature(stated != signature, index >= named, notes);
         modifications(&compared, notes);
         merge_wanted(
@@ -1139,6 +1160,29 @@ fn signatures(
         reading.anchors.is_empty() && lists.is_empty(),
     ));
     except_fetched(fetched, notes);
+    signed
+}
+
+/// Who signed with `signature`, which stands as `stands` says, or `None` where it is no person's:
+/// §12.8.2.3's usage rights signature is the word of whoever sold the right, and a time stamp an
+/// authority's word about a moment. `stated` is the copy of the dictionary its signer wrote.
+fn signed_by(
+    signature: &pdf_signature::signature::Signature,
+    stated: &pdf_signature::signature::Signature,
+    usage_rights: &[pdf_signature::signature::Signature],
+    stands: Stands,
+) -> Option<SignedBy> {
+    use pdf_signature::signature::SignerName;
+    let grants_rights = usage_rights
+        .iter()
+        .any(|rights| rights.is_the_same_signature_as(signature));
+    (!grants_rights && !stated.is_a_time_stamp()).then(|| SignedBy {
+        name: stated.signer_name().map(|name| match name {
+            SignerName::Certificate(name) => SignedName::Certificate(name),
+            SignerName::Dictionary(name) => SignedName::File(name),
+        }),
+        stands,
+    })
 }
 
 /// The three questions, named, in the order §12.8.1 states them. This paragraph is what stops
@@ -1959,12 +2003,12 @@ fn about_one(
     asked: &Asked<'_>,
     notes: &mut Vec<String>,
     fetchable: &mut Fetchable,
-) {
+) -> Stands {
     signer_note(signature, notes);
     coverage_note(signature, document, length, notes);
     range_notes(signature, document, notes);
     indirect_values_note(signature, notes);
-    verdicts(signature, document, asked, notes);
+    let stands = verdicts(signature, document, asked, notes);
     reference_dictionary_notes(signature, notes);
     // §12.8.3.4's rules on a PAdES signature that need no certificate to check. Silent for
     // every other `/SubFilter`, which is §12.8.3.4.1's own scope.
@@ -1977,6 +2021,7 @@ fn about_one(
         signature_policy(signature, &cms, asked, notes, fetchable);
         signing_certificate_notes(&cms, notes);
     }
+    stands
 }
 
 /// Who signed, why and when, and whether it is a certification signature.
@@ -3881,30 +3926,11 @@ fn verdicts(
     document: &Document,
     asked: &Asked<'_>,
     notes: &mut Vec<String>,
-) {
-    use pdf_signature::signature::{Authenticity, Integrity, Signed};
+) -> Stands {
+    use pdf_signature::signature::Integrity;
     let integrity = signature.integrity(document.bytes());
     let authenticity = signature.authenticity(document.bytes());
-    // **Question 1's answer can come from question 2**, and this is the one place it does. A
-    // `SignerInfo` with no signed attributes signs the content itself, which for a detached
-    // signature is the byte range — so nothing records the digest in the open
-    // (`UnderTheSignersKey`) and the signature verifying *is* the answer. `bug854315.pdf` is the
-    // corpus's witness, and saying both sentences there would be this program reporting a
-    // question it had just answered as unanswerable.
-    let settled_by_the_key = matches!(
-        (&integrity, &authenticity),
-        (
-            Integrity::UnderTheSignersKey,
-            Authenticity::Verified {
-                over: Signed::TheDocumentsBytes,
-                ..
-            } | Authenticity::NotUnderThatKey {
-                over: Signed::TheDocumentsBytes,
-                ..
-            }
-        )
-    );
-    if !settled_by_the_key {
+    if !settled_by_the_key(integrity, &authenticity) {
         notes.push(changed(integrity));
         // The reader's own sentence about *why* the range could not be read, where it has one:
         // `RangeNotReadable` is the refusal by name and this is the name (ADR 0812).
@@ -3924,13 +3950,14 @@ fn verdicts(
     // Nor is it asked here of a time stamp: whether its authority is one to believe is
     // [`document_timestamps`]' question, asked for the purpose a time-stamping certificate has
     // (RFC 3161 section 2.3) and not for the one a signer's has.
-    if (asked.anchors.is_empty() && asked.lists.is_empty()) || signature.is_a_time_stamp() {
-        return;
-    }
     // What the signature binds beside its digest: its range, measured against this file, and what
     // the comparison with its revision came to (ADR 3937).
     let binding = pdf_signature::verdict::Binding::of_range(signature, document.bytes())
         .with_later(asked.later);
+    let stands = stands(integrity, &binding, &authenticity, asked.since);
+    if (asked.anchors.is_empty() && asked.lists.is_empty()) || signature.is_a_time_stamp() {
+        return stands;
+    }
     let verdict = listed_or_local(signature, integrity, &binding, &authenticity, asked);
     let verdict = verdict.under_policy(&policy_findings(
         signature,
@@ -4010,6 +4037,66 @@ fn verdicts(
             pdf_signature::verdict::applicability::Cryptography::of(&authenticity)
     {
         notes.push(unsupported_suite_sentence(&suite));
+    }
+    if verdict.valid().is_some() && stands == Stands::SignerNotConfirmed {
+        Stands::Confirmed
+    } else {
+        stands
+    }
+}
+
+/// Whether the key answered what the digest could not.
+///
+/// **Question 1's answer can come from question 2**, and this is the one place it does. A
+/// `SignerInfo` with no signed attributes signs the content itself, which for a detached signature
+/// is the byte range — so nothing records the digest in the open (`UnderTheSignersKey`) and the
+/// signature verifying *is* the answer. `bug854315.pdf` is the corpus's witness, and saying both
+/// sentences there would be this program reporting a question it had just answered as
+/// unanswerable.
+fn settled_by_the_key(
+    integrity: pdf_signature::signature::Integrity,
+    authenticity: &pdf_signature::signature::Authenticity,
+) -> bool {
+    use pdf_signature::signature::{Authenticity, Integrity, Signed};
+    matches!(
+        (integrity, authenticity),
+        (
+            Integrity::UnderTheSignersKey,
+            Authenticity::Verified {
+                over: Signed::TheDocumentsBytes,
+                ..
+            } | Authenticity::NotUnderThatKey {
+                over: Signed::TheDocumentsBytes,
+                ..
+            }
+        )
+    )
+}
+
+/// What a person may make of a signature before anybody is asked who signed: §12.8.1's first two
+/// questions, what the range leaves out, and what was appended after it.
+fn stands(
+    integrity: pdf_signature::signature::Integrity,
+    binding: &pdf_signature::verdict::Binding,
+    authenticity: &pdf_signature::signature::Authenticity,
+    since: Since,
+) -> Stands {
+    use pdf_signature::signature::{Authenticity, Integrity};
+    match (integrity, authenticity) {
+        (Integrity::Changed { .. }, _) | (_, Authenticity::NotUnderThatKey { .. }) => {
+            Stands::Broken
+        }
+        _ if binding.range().is_some() => Stands::Broken,
+        (
+            Integrity::Unchanged { .. } | Integrity::UnderTheSignersKey,
+            Authenticity::Verified { .. },
+        ) => match since {
+            Since::NothingAppended | Since::NoObjectChanged | Since::NothingThatCounts => {
+                Stands::SignerNotConfirmed
+            }
+            Since::Changed { .. } | Since::NotCompared => Stands::ChangedSince,
+        },
+        _ => Stands::Undecided,
     }
 }
 

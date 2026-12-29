@@ -56,6 +56,7 @@ mod archive;
 mod commands;
 mod context_menu;
 mod listing;
+mod message_line;
 mod print;
 mod rich;
 mod spoken;
@@ -63,6 +64,9 @@ mod spoken;
 pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
 pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
+pub use message_line::{
+    LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
+};
 pub use print::{a_page, print_card};
 pub use spoken::panel_aloud;
 
@@ -2474,6 +2478,22 @@ const NOTICE_LEADING: f32 = 1.35;
 /// How far the card sits inside the window, in logical pixels.
 const NOTICE_MARGIN: f32 = 24.0;
 
+/// How many letters a line of the notices' card has room for in a window `width` device pixels wide:
+/// Courier's letters are 600 thousandths of their size.
+#[must_use]
+pub fn notice_columns(width: u32, scale: f32) -> usize {
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a window's width in pixels, which is thousands, and at least twenty letters"
+    )]
+    let columns = ((width as f32 / scale.max(0.01) - 2.0 * (NOTICE_MARGIN + 16.0))
+        / (NOTICE_SIZE * 0.6))
+        .max(20.0) as usize;
+    columns.min(98)
+}
+
 /// The `/NOTICE` this binary carries, shown over the page.
 ///
 /// **This is a licence obligation with a surface.** Both licences covering the compiled-in standard
@@ -2498,6 +2518,17 @@ impl About {
     pub fn toggle(&mut self) {
         self.shown = !self.shown;
         self.scroll = 0.0;
+    }
+
+    /// Shows the card with the line of the text at `line` first.
+    pub fn show_at(&mut self, line: usize) {
+        self.shown = true;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a line of a text a person reads, which is thousands at most"
+        )]
+        let line = line as f32;
+        self.scroll = line * NOTICE_SIZE * NOTICE_LEADING;
     }
 
     /// Scrolls the notice by a number of **logical** pixels, clamped to its own ends.
@@ -2806,7 +2837,23 @@ pub struct DocumentStrip {
     pub focused: usize,
 }
 
+/// How tall the find bar is, in device pixels.
+#[must_use]
+pub fn find_height(scale: f32) -> f32 {
+    FIND_HEIGHT * scale
+}
+
 impl DocumentStrip {
+    /// How tall the strip is, in device pixels: nothing for a single document, which has none.
+    #[must_use]
+    pub fn height(&self, scale: f32) -> f32 {
+        if self.labels.len() < 2 {
+            0.0
+        } else {
+            DOCUMENTS_HEIGHT * scale
+        }
+    }
+
     /// How wide one tab is, in device pixels, for a window of this width.
     fn tab_width(&self, width: u32, scale: f32) -> f32 {
         #[expect(

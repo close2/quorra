@@ -296,6 +296,9 @@ pub struct Window {
     pub height: u32,
     /// How much of its width the core is not told about — a panel's — in device pixels.
     pub inset: u32,
+    /// How much of its height, at the top, the core is not told about — the line's that says something
+    /// above the page — in device pixels.
+    pub row: u32,
     /// Its scale factor.
     pub scale: f32,
 }
@@ -306,7 +309,7 @@ impl Window {
     pub fn viewport(self) -> (u32, u32) {
         (
             self.width.saturating_sub(self.inset).max(1),
-            self.height.max(1),
+            self.height.saturating_sub(self.row).max(1),
         )
     }
 }
@@ -1300,6 +1303,7 @@ mod tests {
             width: 600,
             height: 800,
             inset: 0,
+            row: 0,
             scale: 1.0,
         });
         let mut after = opened();

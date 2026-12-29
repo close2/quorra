@@ -83,7 +83,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Edit Page Text |  | Ctrl+E | missing beneath | missing |  | ADR 10800 |
 | Add Text to the Page |  |  | missing beneath | missing |  | ADR 10805 |
 | Add a Picture… |  |  | missing beneath | missing |  | ADR 10811 |
-| Hold a Thing |  | E | there elsewhere: by its key | not in this window | E, *Hold an annotation* | ADR 10810 |
+| Move or Resize |  | E | there elsewhere: by its key | not in this window | E, *Hold an annotation* | ADR 10810 |
 | Link… |  | Ctrl+K | missing beneath | missing |  | ADR 10818 |
 | Crop |  |  | missing beneath | missing |  | ADR 10824 |
 | Redact… |  |  | missing; beneath only partly: the remover is in `quorra-transform` | missing |  | ADR 10954, 10955 |
@@ -236,7 +236,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Find a Command… |  | Alt+Q | there; the menu of a right click on the page leads to it | there | Alt+Q | ADR 10751, 11166 |
 | Keys |  | Shift+F1 | missing beneath: a list of keys | missing |  | ADR 10756 |
 | Quorra Help |  | F1 | missing beneath | missing |  | ADR 10751 |
-| Notices |  |  | missing beneath: what the window has said | missing |  | ADR 10759 |
+| Notices |  |  | there, in the list | missing |  | ADR 10759, 11213 |
 | Third-Party Notices |  |  | there, in the list | not in this window | ? |  |
 | About Quorra |  |  | missing beneath | missing |  | ADR 10989 |
 
@@ -261,7 +261,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|
 | Read | no bar | |
 | Comment | Highlight, Underline, Strike Out, Suggest Changes, Note, Text Box, Draw ▸, Stamp ▸, Measure ▸, My Tools; look of the tool in the hand | ADR 10828 to 10831 |
-| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Hold a Thing, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
+| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Move or Resize, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
 | Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
 | Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
@@ -271,7 +271,7 @@ All bars are missing today; the tools that exist are reached as the tables above
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width · Find a Command…*), marked words (*Copy · Highlight · Underline · Strike Out · Find…*), a comment (*Hold a Thing · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width · Find a Command…*), marked words (*Copy · Highlight · Underline · Strike Out · Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|

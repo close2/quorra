@@ -107,7 +107,7 @@ impl Tool {
         match self {
             Self::TextBox => "Text Box",
             Self::AttachedFile => "Attach a File to a Page…",
-            Self::HeldThing => "Hold a Thing",
+            Self::HeldThing => "Move or Resize",
             Self::Measure => "Measure",
         }
     }

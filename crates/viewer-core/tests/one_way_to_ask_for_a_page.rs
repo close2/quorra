@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 const ASKED: [&str; 3] = ["viewer-core/src", "viewer-host/src", "pdf-model/src/view"];
 
 /// The files that ask the page tree of a file, how often, and why the file is meant.
-const OF_THE_FILE: [(&str, usize, &str); 10] = [
+const OF_THE_FILE: [(&str, usize, &str); 11] = [
     (
         "viewer-core/src/open.rs",
         2,
@@ -34,6 +34,11 @@ const OF_THE_FILE: [(&str, usize, &str); 10] = [
         "viewer-core/src/interact.rs",
         4,
         "files that are not the one open: one that replaces it, one inside it, one that arrived",
+    ),
+    (
+        "viewer-core/src/facts.rs",
+        1,
+        "what is said of the file: whether the order of its own pages was a guess",
     ),
     (
         "viewer-core/src/notes.rs",

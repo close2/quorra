@@ -109,6 +109,8 @@ mod filing;
 mod find;
 #[path = "quorra/media_window.rs"]
 mod media_window;
+#[path = "quorra/message_line.rs"]
+mod message_line;
 #[path = "quorra/overlays.rs"]
 mod overlays;
 #[path = "quorra/pictures.rs"]
@@ -308,9 +310,9 @@ pub(crate) fn drawing_ahead() -> viewer_host::Ahead {
             |foreseen: viewer_core::Foreseen, window: viewer_host::loading::Window| {
                 #[expect(
                     clippy::cast_precision_loss,
-                    reason = "a panel width in pixels, which is hundreds"
+                    reason = "a panel's width and a line's height in pixels, which are hundreds"
                 )]
-                let edge = window.inset as f32;
+                let edge = (window.inset as f32, window.row as f32);
                 surface::in_the_window(
                     foreseen.target,
                     foreseen.origin,

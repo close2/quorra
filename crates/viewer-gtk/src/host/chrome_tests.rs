@@ -161,7 +161,7 @@ fn every_command_entry_is_an_action_with_its_chord() {
     let document = labels(document_menu().upcast_ref());
     let program = labels(program_menu().upcast_ref());
     assert_eq!(document[..3], ["Save", "Print…", "Details…"]);
-    assert_eq!(program, ["Preferences…", "Third-Party Notices"]);
+    assert_eq!(program, ["Preferences…", "Notices", "Third-Party Notices"]);
     assert_eq!(document.last().map(String::as_str), Some("Find a Command…"));
     for entry in viewer_host::menu::ENTRIES {
         let label = entry.label.to_owned();

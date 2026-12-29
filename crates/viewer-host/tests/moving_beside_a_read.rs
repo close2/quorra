@@ -37,6 +37,7 @@ const WINDOW: Window = Window {
     width: 600,
     height: 800,
     inset: 0,
+    row: 0,
     scale: 1.0,
 };
 

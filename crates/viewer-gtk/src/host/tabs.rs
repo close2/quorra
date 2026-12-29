@@ -295,6 +295,8 @@ impl Host {
                     && host.state.showing.report_due.after_a_frame()
                 {
                     host.pump(viewer_host::report::owed().into());
+                    host.first_page_seen();
+                    host.show_the_line();
                 }
             });
         });
