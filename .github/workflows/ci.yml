@@ -675,7 +675,7 @@ jobs:
         shell: pwsh
         run: |
           $document = (Resolve-Path 'doc/corpora-own/type4_pi.pdf').Path
-          $window = Start-Process -FilePath (Resolve-Path 'window-publish/Quorra.App.exe').Path -ArgumentList "`"$document`"" -PassThru
+          $window = Start-Process -FilePath (Resolve-Path 'window-publish/Quorra.App.exe').Path -ArgumentList "--as-delivered `"$document`"" -PassThru
           # Taken now, because a process object that never read its handle reports no exit code.
           $null = $window.Handle
           $deadline = (Get-Date).AddSeconds(120)
@@ -733,7 +733,7 @@ jobs:
           function Read-Probe([string]$document, [object]$until, [string[]]$words = @()) {
             $log = Join-Path $env:RUNNER_TEMP "$([IO.Path]::GetFileNameWithoutExtension($document)).log"
             $window = Start-Process -FilePath (Resolve-Path 'window-publish/Quorra.App.exe').Path `
-              -ArgumentList "--probe $($words -join ' ') `"$document`"" -PassThru `
+              -ArgumentList "--as-delivered --probe $($words -join ' ') `"$document`"" -PassThru `
               -RedirectStandardError $log -RedirectStandardOutput "$log.out"
             $null = $window.Handle
             $deadline = (Get-Date).AddSeconds(120)
@@ -840,10 +840,11 @@ jobs:
 
       # The menus, that under the pointer too, the tools in both forms, the list of commands and the find bar as a screen reader
       # meets them: found, read and pressed through UI Automation in the published window, on a
-      # document, without one, and in dark, large text and high contrast (ADRs 11173, 11204, 11205, 11232). It needs the desktop this runner has. The photographs are kept
+      # document, without one, and in dark, large text and high contrast (ADRs 11173, 11204, 11205, 11232), and with
+      # them the line above the page, the turned view, the side panel and the settings a window keeps (ADRs 11272 to 11275). It needs the desktop this runner has. The photographs are kept
       # whatever it said, because nobody here can look at the window otherwise.
       - name: Read and press the window's commands through UI Automation
-        timeout-minutes: 18
+        timeout-minutes: 24
         shell: pwsh
         run: |
           tools/check-winui-window.ps1 -Window window-publish/Quorra.App.exe -Document doc/corpora-own/type4_pi.pdf -Shots window-shots

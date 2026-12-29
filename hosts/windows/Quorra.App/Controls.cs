@@ -46,6 +46,9 @@ internal sealed record Commits(
 /// <summary>The controls placed over the page, rebuilt when the set changes and moved with the page.</summary>
 internal sealed class PageControls
 {
+    // The side of the box or the dot WinUI draws in its CheckBox and RadioButton, in logical pixels.
+    private const double GlyphSide = 20;
+
     private readonly Canvas layer;
     private readonly Commits commits;
     private readonly Action toPage;
@@ -231,8 +234,10 @@ internal sealed class PageControls
             {
                 continue;
             }
-            double width = element.Width;
-            double height = element.Height;
+            // The widget's own room, which a box made smaller was laid out beyond.
+            double shown = (element.RenderTransform as ScaleTransform)?.ScaleX ?? 1;
+            double width = element.Width * shown;
+            double height = element.Height * shown;
             (double leastWidth, double leastHeight) = Least(element, width);
             sizes.Add((int)Math.Round(width));
             sizes.Add((int)Math.Round(height));
@@ -311,10 +316,25 @@ internal sealed class PageControls
             && (HoldsTheKeyboard(control) || element is ComboBox { IsDropDownOpen: true });
         element.Opacity = turned && !used ? 0 : 1;
         Canvas.SetZIndex(element, used ? 1 : 0);
+        if (element is CheckBox or RadioButton)
+        {
+            StandWhole(element, (right - left) / placedScale, (bottom - top) / placedScale);
+            return;
+        }
         double width = used ? Math.Max(right - left, bottom - top) : right - left;
         element.Width = width / placedScale;
         element.Height = (used ? Math.Min(right - left, bottom - top) : bottom - top) / placedScale;
         (element as CombBox)?.Divide(width);
+    }
+
+    // A box to tick or a dot is drawn at one size, and in less room WinUI cuts it at the edges. Laid out with
+    // the room it needs and then made smaller, it is whole on a page shown small.
+    private static void StandWhole(FrameworkElement element, double width, double height)
+    {
+        double shown = Math.Min(1, Math.Min(width, height) / GlyphSide);
+        element.RenderTransform = shown < 1 ? new ScaleTransform { ScaleX = shown, ScaleY = shown } : null;
+        element.Width = width / shown;
+        element.Height = height / shown;
     }
 
     // The keyboard came to a control or left it: one over turned words is seen or unseen by that.

@@ -26,20 +26,27 @@ internal sealed unsafe partial class QuorraWindow
         return labels;
     }
 
+    /// <summary>Why the list of <paramref name="tab"/> is empty, or null where it is not, or is not known
+    /// to be yet.</summary>
+    internal string? PanelEmpty(uint tab) => Library.ReadTextOrNone("quorra_window_panel_empty",
+        (into, cap, needed) => Native.quorra_window_panel_empty(handle, tab, into, cap, needed));
+
     internal int PageCount
     {
         get
         {
             nuint count = 0;
-            Library.Check("quorra_window_page_count", Native.quorra_window_page_count(handle, &count));
+            Library.CheckStillThere("quorra_window_page_count", Native.quorra_window_page_count(handle, &count));
             return checked((int)count);
         }
     }
 
-    internal string PageLabel(int page) => Library.ReadText("quorra_window_page_label",
-        (into, cap, needed) => Native.quorra_window_page_label(handle, checked((nuint)page), into, cap, needed));
+    /// <summary>§12.4.2's label of a page, or its number where the document states none, as most do.</summary>
+    internal string PageLabel(int page) => Library.ReadTextOrNone("quorra_window_page_label",
+        (into, cap, needed) => Native.quorra_window_page_label(handle, checked((nuint)page), into, cap, needed))
+        ?? (page + 1).ToString(System.Globalization.CultureInfo.CurrentCulture);
 
-    internal void GoToPage(int page) => Library.Check("quorra_window_go_to_page",
+    internal void GoToPage(int page) => Library.CheckStillThere("quorra_window_go_to_page",
         Native.quorra_window_go_to_page(handle, checked((nuint)page)));
 
     internal void SetGroup(PanelRow row, bool on) => Library.Check("quorra_window_set_group",

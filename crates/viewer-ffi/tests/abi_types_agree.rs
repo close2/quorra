@@ -62,6 +62,7 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_window_tools", "WindowTools"),
     ("quorra_ribbon", "RibbonState"),
     ("quorra_commands", "FoundCommands"),
+    ("quorra_notice_list", "Notices"),
 ];
 
 /// The text of `src/abi.rs` and of every module under `src/abi/`, where the entry points are.
@@ -165,7 +166,7 @@ fn placement_layouts() -> Vec<abi_agreement::Layout> {
         layout!(
             "quorra_viewing",
             PdfvViewing,
-            [page, zoom, scale, scroll_x, scroll_y]
+            [page, zoom, scale, scroll_x, scroll_y, turned]
         ),
         layout!(
             "quorra_window_chrome_state",

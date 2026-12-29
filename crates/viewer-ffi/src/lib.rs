@@ -180,6 +180,6 @@ pub use shapes::Quads;
 pub use status::Status;
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
-    AskedKind, OwedKind, Owing, PictureInfo, Repainted, WheelKind, Window, WindowChrome,
-    WindowExtents, WindowPlacement,
+    AskedKind, MessageKind, MessageTextKind, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo,
+    Repainted, Said, WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement,
 };

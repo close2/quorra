@@ -21,18 +21,18 @@ internal sealed class WindowDialogs
 
     private readonly Func<XamlRoot?> root;
     private readonly Action<string, Action<QuorraWindow>> commit;
-    private readonly Action<string> say;
+    private readonly Action<string> broke;
     private readonly Queue<Pending> queue = new();
     private Pending? showing;
     private ContentDialog? dialog;
     private bool running;
     private bool closed;
 
-    internal WindowDialogs(Func<XamlRoot?> root, Action<string, Action<QuorraWindow>> commit, Action<string> say)
+    internal WindowDialogs(Func<XamlRoot?> root, Action<string, Action<QuorraWindow>> commit, Action<string> broke)
     {
         this.root = root;
         this.commit = commit;
-        this.say = say;
+        this.broke = broke;
     }
 
     internal void Enqueue(Owed record)
@@ -92,7 +92,7 @@ internal sealed class WindowDialogs
                 }
                 catch (Exception error)
                 {
-                    say($"the dialogue could not be shown: {error.Message}");
+                    broke($"a dialogue shown: {MainWindow.Inner(error)}");
                     if (!closed && !pending.Withdrawn)
                         commit("a dialogue declined after a window error", open => Decline(open, pending.Record));
                 }

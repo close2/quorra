@@ -12,8 +12,9 @@ namespace Quorra.App;
 /// <summary>An entry point refused: its name, and the library's sentence for the status.</summary>
 /// <remarks>
 /// Every status the library returns is checked, and a refusal becomes this exception. It is caught
-/// in one place, MainWindow's <c>Guard</c>, which says it on the status line, so no status is
-/// dropped and no exception leaves an event handler.
+/// in one place, MainWindow's <c>Guard</c>, which says on the status line that something went wrong and
+/// keeps these words for the list of notices, so no status is dropped and no exception leaves an event
+/// handler.
 /// </remarks>
 internal sealed class QuorraException : Exception
 {
@@ -42,6 +43,32 @@ internal static unsafe class Library
         if (status != Native.QUORRA_OK)
         {
             throw new QuorraException(entryPoint, status);
+        }
+    }
+
+    /// <summary><see cref="Check"/> of something a person did to what may have gone meanwhile: a question
+    /// withdrawn, a document closed. The library then has nothing to answer with, which is no failure and
+    /// leaves nothing to do.</summary>
+    internal static void CheckStillThere(string entryPoint, int status)
+    {
+        if (status != Native.QUORRA_NO_ANSWER)
+        {
+            Check(entryPoint, status);
+        }
+    }
+
+    /// <summary>Keeps <paramref name="words"/>, which are for whoever looks into it and not for the person at
+    /// the window, in the list of notices and in the log.</summary>
+    internal static void Keep(string words)
+    {
+        Console.Error.WriteLine(words);
+        try
+        {
+            _ = Native.quorra_notices_keep(words);
+        }
+        catch (Exception missing) when (missing is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            // It is the library that is missing or does not fit, and the log has the words.
         }
     }
 

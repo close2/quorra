@@ -22,14 +22,14 @@ public partial class App : Application
         // 2396, I03).
         UnhandledException += (_, unhandled) =>
         {
-            string said = MainWindow.Failed("the window", unhandled.Exception);
+            string inner = $"the window: {MainWindow.Inner(unhandled.Exception)}";
             if (window is MainWindow open)
             {
-                open.SayFailure(said);
+                open.Broke(inner);
             }
             else
             {
-                Console.Error.WriteLine(said);
+                Console.Error.WriteLine(inner);
             }
             unhandled.Handled = true;
         };
@@ -43,7 +43,13 @@ public partial class App : Application
     /// </remarks>
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        window = new MainWindow(Environment.GetCommandLineArgs().Skip(1).ToList());
+        var arguments = Environment.GetCommandLineArgs().Skip(1).ToList();
+        if (arguments.Contains(Stated.ListWord))
+        {
+            // Ended here rather than by Exit, which first runs the queue of a window that is never made.
+            Environment.Exit(Stated.PrintTheList(arguments));
+        }
+        window = new MainWindow(arguments);
         window.Activate();
     }
 }

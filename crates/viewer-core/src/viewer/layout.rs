@@ -78,7 +78,7 @@ impl Viewer {
         events.push(damage(viewport));
     }
 
-    /// [`Command::RotateView`]: the focused document's view turned, with what stood in the middle of
+    /// [`crate::Command::RotateView`]: the focused document's view turned, with what stood in the middle of
     /// the window left there (ADR 11248).
     ///
     /// The middle rather than the corner, because a corner of the window is another corner of the page
