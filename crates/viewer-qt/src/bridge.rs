@@ -1098,9 +1098,10 @@ pub mod ffi {
         fn answer_script_question(self: &mut Host, button: i32, typed: &str);
         /// How long the script's dialogue waits before asking `poll_script_question`, in ms.
         fn script_question_wait(self: &Host) -> u32;
-        /// Sends a tick of no time and answers whether the script's question is still
-        /// outstanding: `false` is a question withdrawn, its dialogue to close (ADR 1643).
-        fn poll_script_question(self: &mut Host) -> bool;
+        /// Sends a tick of no time and answers how long until the next look at the script's
+        /// question, in milliseconds; nought is a question withdrawn, its dialogue to close
+        /// (ADRs 1643, 11124).
+        fn poll_script_question(self: &mut Host) -> u32;
         /// The headings the restrictions menu bar carries, one per group of `restriction_menu`'s
         /// entries at depth 0 — `viewer_host::Restrictions::headings`.
         ///

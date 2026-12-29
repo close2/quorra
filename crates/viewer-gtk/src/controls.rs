@@ -175,6 +175,8 @@ pub(crate) struct Placed {
     held: Rc<Held>,
     /// What it was made from, which decides whether the next frame may keep it (ADR 9750).
     built: Built,
+    /// Whether [`named_aloud`] has been over this control.
+    named: Cell<bool>,
 }
 
 impl Placed {
@@ -216,12 +218,11 @@ impl std::fmt::Debug for Placed {
 /// The suppression flag is what keeps a value read back after a keystroke from looking like a
 /// second keystroke: `viewer-core` answers with what the field *took* (§12.7.5.3's truncation,
 /// ADR 0197), so a host writes that back into its entry, and an entry whose text changes emits
-/// the same signal a person's typing does. `described` is whether an assistive technology is
-/// listening, which decides whether the control's name is set as its description ([`names_itself`]).
+/// the same signal a person's typing does. An assistive technology is told the control's name by
+/// [`named_aloud`], once one is listening.
 pub(crate) fn build(
     field: &FormField,
     widget: &FormWidget,
-    described: bool,
     suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> Option<Placed> {
@@ -282,13 +283,14 @@ pub(crate) fn build(
         ControlKind::Push | ControlKind::Signature | ControlKind::Unstated => return None,
     };
     states_its_flags(&control, field);
-    names_itself(&control, field, described);
+    names_itself(&control, field);
     Some(Placed {
         key: (field.name.qualified.clone(), widget.annotation),
         widget: control,
         kind,
         held,
         built: Built::of(field, widget)?,
+        named: Cell::new(false),
     })
 }
 
@@ -350,26 +352,11 @@ fn states_its_flags(control: &gtk4::Widget, field: &FormField) {
 /// so text made for every control as it is placed held `d²/2` partial names for a chain `d` deep —
 /// about 512 GiB on review 2496's B01 chain — where the closure holds one link a control.
 ///
-/// GTK also hands a tooltip set as text to an assistive technology as the control's description,
-/// which a tooltip asked for on demand is not. So the description is set as text where one is
-/// listening (`described`, the accessibility bridge's own [`viewer_accessibility::Bridge::attended`]),
-/// and the host places its controls again when one arrives. It is set for every control at once,
-/// so it is the name bounded ([`viewer_accessibility::control_name()`], ADR 4926).
-fn names_itself(control: &gtk4::Widget, field: &FormField, described: bool) {
-    let FieldName {
-        qualified,
-        alternative,
-    } = &field.name;
-    if alternative
-        .as_deref()
-        .map_or_else(|| qualified.is_empty(), str::is_empty)
-    {
+/// GTK hands an assistive technology nothing of a tooltip asked for on demand, so its half of the
+/// name is [`named_aloud`]'s.
+fn names_itself(control: &gtk4::Widget, field: &FormField) {
+    if is_nameless(&field.name) {
         return;
-    }
-    if described {
-        control.update_property(&[gtk4::accessible::Property::Description(&c_text::shown(
-            &viewer_accessibility::control_name(&field.name, field.required),
-        ))]);
     }
     let name = field.name.clone();
     let required = field.required;
@@ -378,6 +365,65 @@ fn names_itself(control: &gtk4::Widget, field: &FormField, described: bool) {
         shown.set_text(Some(&c_text::shown(&tooltip(&name, required))));
         true
     });
+}
+
+/// Whether §14.9.3 leaves nothing to call the field by.
+fn is_nameless(name: &FieldName) -> bool {
+    name.alternative
+        .as_deref()
+        .map_or_else(|| name.qualified.is_empty(), str::is_empty)
+}
+
+/// Tells an assistive technology which field each control is (§14.9.3), for a window one is
+/// listening to; a control told already is passed over.
+///
+/// The name is GTK's accessible *label*, the property a control's name on the bus is read from: a
+/// description is a second sentence about a control that has a name, and a placed control has no
+/// caption to take one from, so a check box was announced as a check box and nothing else (ADR
+/// 11121). It is set on the controls as they stand, since one made again takes the keyboard from
+/// whoever is typing in it. It is set for every control at once, so it is the name bounded
+/// ([`viewer_accessibility::control_name()`], ADR 4926).
+pub(crate) fn named_aloud(placed: &[Placed], fields: &[FormField]) {
+    for control in placed.iter().filter(|control| !control.named.get()) {
+        let Some(field) = fields
+            .iter()
+            .find(|field| field.name.qualified == control.key.0)
+        else {
+            continue;
+        };
+        control.named.set(true);
+        if is_nameless(&field.name) {
+            continue;
+        }
+        let name = viewer_accessibility::control_name(&field.name, field.required);
+        let name = c_text::shown(&name);
+        control
+            .widget
+            .update_property(&[gtk4::accessible::Property::Label(&name)]);
+        // A drop-down is labelled by the choice it shows, by GTK's own relation, and that stands over
+        // the property: which field it is goes beside it.
+        if control.widget.is::<gtk4::DropDown>() {
+            control
+                .widget
+                .update_property(&[gtk4::accessible::Property::Description(&name)]);
+        }
+        if let Some(inner) = takes_the_keyboard_for(&control.widget) {
+            inner.update_property(&[gtk4::accessible::Property::Label(&name)]);
+        }
+    }
+}
+
+/// The widget inside a control that has the keyboard when the control does, where that is another
+/// one: an entry's `GtkText`, and what a scroller scrolls.
+fn takes_the_keyboard_for(control: &gtk4::Widget) -> Option<gtk4::Widget> {
+    if let Some(editable) = control.dynamic_cast_ref::<gtk4::Editable>() {
+        return editable
+            .delegate()
+            .and_then(|delegate| delegate.dynamic_cast::<gtk4::Widget>().ok());
+    }
+    control
+        .downcast_ref::<gtk4::ScrolledWindow>()
+        .and_then(gtk4::ScrolledWindow::child)
 }
 
 /// The words of a control's tooltip: §14.9.3's name, and Table 227 bit 2 beside it.
@@ -1555,7 +1601,6 @@ pub(crate) fn stale(placed: &[Placed], fields: &[FormField]) -> Remake {
 pub(crate) fn build_at(
     fields: &[FormField],
     place: usize,
-    described: bool,
     suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> Option<Placed> {
@@ -1564,7 +1609,7 @@ pub(crate) fn build_at(
         .filter(|field| control_kind(&field.control).is_placed())
         .flat_map(|field| field.widgets.iter().map(move |widget| (field, widget)))
         .nth(place)?;
-    build(field, widget, described, suppress, change)
+    build(field, widget, suppress, change)
 }
 
 /// Gives the control made in place of another what the person had in that one: the characters and
@@ -1630,7 +1675,6 @@ fn lines_of(control: &gtk4::Widget) -> Option<gtk4::TextBuffer> {
 /// control.
 pub(crate) fn build_all(
     fields: &[FormField],
-    described: bool,
     suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> Vec<Placed> {
@@ -1640,7 +1684,7 @@ pub(crate) fn build_all(
             field
                 .widgets
                 .iter()
-                .filter_map(move |widget| build(field, widget, described, suppress, change))
+                .filter_map(move |widget| build(field, widget, suppress, change))
         })
         .collect()
 }

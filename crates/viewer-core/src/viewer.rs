@@ -1241,6 +1241,38 @@ impl Viewer {
         pdf_model::popup::note_says(&open.document, &open.view, note)
     }
 
+    /// How many things the pages on the screen are drawn without, and on how many of those pages:
+    /// what a window may count as missing from the picture.
+    ///
+    /// **Not the length of [`crate::Query::Reports`]' lists**, which also carry the repairs: a page whose
+    /// ancestry states no `/Resources` (§7.7.3.4) is said to have been read with an empty one, and
+    /// every mark it asks for is on it. A window that counted the sentence called a whole page
+    /// incomplete (ADR 11118).
+    #[must_use]
+    pub fn undrawn(&self) -> (usize, usize) {
+        let Some(open) = self.focused() else {
+            return (0, 0);
+        };
+        open.on_screen
+            .iter()
+            .filter_map(|on_screen| on_screen.interpreted.as_ref())
+            .map(|interpreted| {
+                // not a repair: two counts of this reader's own sentences, the second a part of the
+                // first.
+                interpreted
+                    .reports
+                    .len()
+                    .saturating_sub(interpreted.repairs)
+            })
+            .filter(|&items| items > 0)
+            .fold((0, 0), |(items, pages), more| {
+                (
+                    usize::saturating_add(items, more),
+                    usize::saturating_add(pages, 1),
+                )
+            })
+    }
+
     /// The document in front, and the file it is of, where one is open: what a host holds beside a
     /// command that waits, to know when it is carried out whether it still reaches the document it was
     /// given for ([`InFront`]).

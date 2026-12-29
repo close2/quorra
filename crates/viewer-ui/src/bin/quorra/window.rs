@@ -596,7 +596,12 @@ impl App {
             .script_wait
             .is_some_and(|wake| std::time::Instant::now() >= wake)
         {
-            self.script_wait = None;
+            // Looked for again while the question stands: the runner may be late (ADR 11124).
+            self.script_wait = matches!(self.asked, Some(crate::app::Pending::Script { .. }))
+                .then(|| {
+                    std::time::Instant::now().checked_add(viewer_host::script_asks::LOOK_AGAIN)
+                })
+                .flatten();
             self.dispatch(Command::Tick { millis: 0 });
         }
         // A document's script timers, while no presentation's clock is telling the core the time:

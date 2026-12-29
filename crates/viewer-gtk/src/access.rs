@@ -117,6 +117,7 @@ impl Host {
             return;
         }
         self.spoken = Some((showing, origin));
+        self.name_the_controls(&viewer_host::form::fields(&self.state.viewer));
         self.speak(origin);
         self.pump_accessibility();
     }

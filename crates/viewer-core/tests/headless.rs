@@ -718,6 +718,35 @@ fn a_repair_the_reader_made_is_said_once() {
     assert!(all.iter().any(|page| page.notes.iter().any(restore)));
 }
 
+/// What a window counts as missing from the picture is what was left out of it (ADR 11118): the
+/// clause's unmatched `Q` (§8.4.2) and a page tree stating no `/Resources` (§7.7.3.4) are both
+/// said, and every mark of both pages is drawn; an operator nothing implements is counted.
+#[test]
+fn a_repair_is_said_and_is_not_counted_as_undrawn() {
+    let undrawn = |content: &str| {
+        let mut viewer = Viewer::new(800, 1000, 1.0);
+        let _ = viewer
+            .handle(Command::Open {
+                id: DOCUMENT,
+                bytes: page_with_content(content).into(),
+                password: None,
+                fragment: None,
+            })
+            .count();
+        let Answer::Reports(all) = viewer.query(Query::Reports) else {
+            panic!("the reports are answered");
+        };
+        let said: usize = all.iter().map(|page| page.notes.len()).sum();
+        (said, viewer.undrawn())
+    };
+    let (said, missing) = undrawn("Q 0 0 m 10 10 l S");
+    assert!(said > 0, "control: the repair is said");
+    assert_eq!(missing, (0, 0), "and nothing is missing for it");
+    let (said, missing) = undrawn("Q 0 0 m 10 10 l S /Nothing sh");
+    assert!(said > 1, "control: the repair and the shading are said");
+    assert_eq!(missing, (1, 1), "the shading alone is not on the page");
+}
+
 /// A page whose codes ISO 32000-2 §9.10.2 cannot name says how many, without reporting one.
 ///
 /// **The counterpart of the test above, and the distinction between them is the whole decision.**

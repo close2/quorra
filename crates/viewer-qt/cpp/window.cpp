@@ -3465,7 +3465,13 @@ void MainWindow::applyUpdates()
     // the moment the document is taken in, whatever update that happened inside.
     const int permille = host_->loading_permille();
     loading_->setVisible(permille >= 0);
-    if (permille >= 0 && loading_->value() != permille) {
+    // Nothing of the page has been read yet, and how long that lasts is not known: an empty bar that
+    // stands still looks like a window that has stopped, and Qt's bar without a range moves.
+    const int range = permille == 0 ? 0 : 1000;
+    if (loading_->maximum() != range) {
+        loading_->setRange(0, range);
+    }
+    if (permille > 0 && loading_->value() != permille) {
         loading_->setValue(permille);
     }
     pumpSearch();
@@ -4608,7 +4614,13 @@ void MainWindow::nameControls()
     for (QWidget* control : controls_) {
         const QVariant named = control->property("quorraNamed");
         if (named.isValid()) {
-            control->setAccessibleName(text(host_->control_spoken(named.toULongLong())));
+            const QString spoken = text(host_->control_spoken(named.toULongLong()));
+            control->setAccessibleName(spoken);
+            // On this platform Qt answers a combo box's choice where its name is asked for, so
+            // which field it is goes beside it.
+            if (qobject_cast<QComboBox*>(control) != nullptr) {
+                control->setAccessibleDescription(spoken);
+            }
         }
     }
 }
@@ -5102,14 +5114,17 @@ void MainWindow::askForAScript()
     // the answer sent after `exec` then reaches nothing (ADR 1643).
     QTimer wake;
     wake.setSingleShot(true);
-    connect(&wake, &QTimer::timeout, &dialog, [this, &dialog] {
-        bool outstanding = true;
+    connect(&wake, &QTimer::timeout, &dialog, [this, &dialog, &wake] {
+        std::uint32_t again = 0;
         {
             Busy guard(busy_);
-            outstanding = host_->poll_script_question();
+            again = host_->poll_script_question();
         }
-        if (!outstanding) {
+        if (again == 0) {
             dialog.reject();
+        } else {
+            // The runner may be late to withdraw it, so it is looked for again (ADR 11124).
+            wake.start(static_cast<int>(again));
         }
     });
     wake.start(static_cast<int>(host_->script_question_wait()));

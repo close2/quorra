@@ -1389,6 +1389,10 @@ pub(crate) struct Interpreted {
     /// kept off the screen says
     /// again when it comes back, as a page read again would (ADR 4228).
     pub(crate) own_reports: usize,
+    /// How many of [`Self::reports`] say how a departure of the file's was read past, with nothing
+    /// left out of the picture for it: what [`crate::Viewer::undrawn`] leaves out of its count
+    /// (ADR 11118).
+    pub(crate) repairs: usize,
     /// What the interpretation charged its list and readback (`Interpretation::list_bytes`): what
     /// keeping the page off the screen costs against [`kept::Kept`]'s budget.
     pub(crate) bytes: usize,
@@ -1472,6 +1476,7 @@ impl Interpreted {
             view_dependent: interpretation.view_dependent,
             declined: Vec::new(),
             own_reports: reports_len,
+            repairs: interpretation.repaired.len(),
             bytes: interpretation.list_bytes,
             rasters: interpretation.resident.rasters,
             list: Arc::new(interpretation.display_list),

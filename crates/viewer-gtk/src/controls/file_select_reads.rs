@@ -58,7 +58,6 @@ fn a_typed_path_is_read_once_when_the_field_is_committed() {
     let placed = build(
         &field,
         &field.widgets[0],
-        false,
         &Rc::new(Cell::new(false)),
         &change,
     )

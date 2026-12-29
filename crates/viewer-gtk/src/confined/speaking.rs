@@ -122,6 +122,8 @@ impl ConfinedWindow {
             // arrives finds the page unspoken and speaks it.
             if attended && self.speaking.spoken != Some((showing, origin)) {
                 self.speaking.spoken = Some((showing, origin));
+                // The controls that stood before a client arrived.
+                crate::controls::named_aloud(&self.placed, &viewer_host::form::fields(&self.heard));
                 self.speaking.wanted = true;
                 self.reask = true;
             }

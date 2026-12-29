@@ -80,7 +80,7 @@ impl Window {
         let target = Rc::clone(&sent);
         let change: Rc<dyn Fn(FieldChange)> = Rc::new(move |event| target.borrow_mut().push(event));
         let suppress = Rc::new(Cell::new(false));
-        let placed = build_all(std::slice::from_ref(field), false, &suppress, &change);
+        let placed = build_all(std::slice::from_ref(field), &suppress, &change);
         assert_eq!(
             placed.len(),
             field.widgets.len(),

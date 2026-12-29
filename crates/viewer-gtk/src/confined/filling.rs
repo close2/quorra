@@ -182,8 +182,7 @@ impl ConfinedWindow {
             }
             self.positions.borrow_mut().clear();
             let change = self.field_sink();
-            // No accessibility bridge is up in this window, so no control is described to one.
-            self.placed = controls::build_all(&fields, false, &self.suppress, &change);
+            self.placed = controls::build_all(&fields, &self.suppress, &change);
             for placed in &self.placed {
                 self.overlay.add_overlay(&placed.widget);
                 // Under §12.5.6.14's windows and the chrome layer, as in the in-process window.
@@ -199,6 +198,9 @@ impl ConfinedWindow {
                     self.placed.len()
                 ),
             );
+        }
+        if self.listened_to() {
+            controls::named_aloud(&self.placed, &fields);
         }
         let mut positions = Vec::with_capacity(self.placed.len().saturating_add(1));
         if !self.placed.is_empty() {
@@ -242,8 +244,7 @@ impl ConfinedWindow {
         let change = self.field_sink();
         let focused = GtkWindowExt::focus(&self.window);
         for place in places {
-            // No accessibility bridge is up in this window, so no control is described to one.
-            let made = controls::build_at(fields, *place, false, &self.suppress, &change);
+            let made = controls::build_at(fields, *place, &self.suppress, &change);
             let (Some(standing), Some(made)) = (self.placed.get_mut(*place), made) else {
                 continue;
             };

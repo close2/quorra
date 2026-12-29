@@ -92,13 +92,19 @@ fn a_scripts_question_waits_until_the_dialogue_of_one_withdrawn_has_closed() {
     }
     assert!(host.take_update().script_question);
     assert_eq!(host.script_question_text(), "first");
+    assert_eq!(
+        u128::from(host.poll_script_question()),
+        viewer_host::script_asks::LOOK_AGAIN.as_millis(),
+        "a question still standing is looked for again (ADR 11124)"
+    );
 
     host.react(
         viewer_core::Event::ScriptQuestionWithdrawn { document: first },
         &mut std::collections::VecDeque::new(),
     );
-    assert!(
-        !host.poll_script_question(),
+    assert_eq!(
+        host.poll_script_question(),
+        0,
         "the first dialogue is told to close, not handed the second's question"
     );
     assert!(!host.take_update().script_question);
