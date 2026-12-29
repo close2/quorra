@@ -128,7 +128,7 @@ impl App {
             viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return false;
         };
-        Self::said_of_a_save(viewer_host::saving::saved(&path, bytes))
+        self.said_of_a_save(viewer_host::saving::saved(&path, bytes))
     }
 
     /// [`Self::write_saved`], for a document on disk: its file is copied from the handle the viewer
@@ -143,11 +143,14 @@ impl App {
             viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return false;
         };
-        Self::said_of_a_save(viewer_host::saving::appended(&path, &original, update))
+        self.said_of_a_save(viewer_host::saving::appended(&path, &original, update))
     }
 
     /// Says what a save came to, and answers whether the bytes are on disk.
-    fn said_of_a_save(said: Result<String, String>) -> bool {
+    fn said_of_a_save(&mut self, said: Result<String, String>) -> bool {
+        self.raise(viewer_host::message_line::about::written(
+            said.as_deref().map_err(String::as_str),
+        ));
         match said {
             Ok(said) => {
                 viewer_host::tell!("{said}");

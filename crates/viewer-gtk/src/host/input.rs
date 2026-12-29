@@ -221,6 +221,9 @@ impl Host {
         if let Some(files) = chosen.files {
             self.ask_for_files(files);
         }
+        if chosen.notices {
+            self.show_what_was_said(None);
+        }
     }
 
     /// Table 29's arrangement of the pages changed to `layout`, and said.

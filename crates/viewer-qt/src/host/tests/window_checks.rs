@@ -149,6 +149,33 @@ fn checked_over(name: &str, document: &[u8]) -> Vec<String> {
     failed
 }
 
+/// The line above the page (ADR 11213) over a damaged file with a field to fill in: nothing before page
+/// one, a row kept for it, F6, the other line behind one button, a page that keeps its place when the
+/// line goes, and both in *Notices*.
+#[test]
+fn a_damaged_form_is_told_of_in_one_line_that_keeps_the_page_where_it_is() {
+    let mut document = written(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 2000] >>",
+        "<< /FT /Tx /T (name) >>",
+    ]);
+    let at = document
+        .windows(9)
+        .rposition(|window| window == b"startxref")
+        .expect("the file has one");
+    document.truncate(at);
+    document.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+    let path = std::env::temp_dir().join(format!("quorra-qt-message-{}.pdf", std::process::id()));
+    std::fs::write(&path, document).expect("the document is written");
+    let opening = path.clone();
+    let failed = on_the_window_thread(move || {
+        crate::bridge::ffi::message_checks(Box::new(opened(&opening)))
+    });
+    std::fs::remove_file(&path).expect("the document is removed");
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// Table 147's `/HideMenubar` hides the key table's command menus and leaves the reader's levels:
 /// "\[a] flag specifying whether to hide the interactive PDF processor's menu bar when the
 /// document is active" is obeyed over the commands, every one still on its key, and the menus

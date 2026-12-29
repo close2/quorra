@@ -114,7 +114,7 @@ impl App {
     /// says so.
     pub(crate) fn selection_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
@@ -125,9 +125,7 @@ impl App {
         // The quads are device pixels of the *page's* viewport, which begins where the panel
         // ends. One addition here rather than a second coordinate space in the core.
         for quad in &mut quads {
-            for x in quad.iter_mut().step_by(2) {
-                *x += edge;
-            }
+            crate::app::place_in_the_window(quad, edge);
         }
         // The number every part of `doc/todo/13` turned on: the frame the compositor refused was 63
         // quads, and a present cost 1.9 ms a quad before it. Kept in the tree so that a selection's
@@ -153,7 +151,7 @@ impl App {
     /// them, and for a page other than the one the rectangle was measured on.
     pub(crate) fn annex_o_highlight_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
@@ -163,9 +161,7 @@ impl App {
         // Device pixels of the *page's* viewport, which begins where the panel ends — the same one
         // addition `selection_list` and `matches_list` make.
         for quad in &mut quads {
-            for x in quad.iter_mut().step_by(2) {
-                *x += edge;
-            }
+            crate::app::place_in_the_window(quad, edge);
         }
         highlight_list(&quads, ANNEX_O_HIGHLIGHT, width, height)
     }
@@ -179,7 +175,7 @@ impl App {
     /// program.
     pub(crate) fn popup_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
@@ -190,9 +186,7 @@ impl App {
         // Device pixels of the *page's* viewport, which begins where the panel ends — the same
         // one addition `selection_list` makes, and for the same reason.
         for window in &mut windows {
-            for x in window.quad.iter_mut().step_by(2) {
-                *x += edge;
-            }
+            crate::app::place_in_the_window(&mut window.quad, edge);
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
         viewer_ui::chrome::popup_windows(chrome, &windows, width, height, scale)
@@ -219,7 +213,7 @@ impl App {
     /// own pixels, for the same reason `Query::Selection` does.
     pub(crate) fn focus_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
@@ -244,9 +238,7 @@ impl App {
             quad
         };
         let mut quad = quad;
-        for x in quad.iter_mut().step_by(2) {
-            *x += edge;
-        }
+        crate::app::place_in_the_window(&mut quad, edge);
         #[expect(
             clippy::cast_precision_loss,
             reason = "window dimensions are far below f32's exact integer range"
@@ -283,7 +275,7 @@ impl App {
     /// as `viewer_host::Annotating::outline` answers; nothing while nothing is held.
     pub(crate) fn held_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
@@ -292,9 +284,7 @@ impl App {
             return None;
         }
         let mut quad = self.arranging.outline(&self.viewer)?;
-        for x in quad.iter_mut().step_by(2) {
-            *x += edge;
-        }
+        crate::app::place_in_the_window(&mut quad, edge);
         #[expect(
             clippy::cast_precision_loss,
             reason = "window dimensions are far below f32's exact integer range"
@@ -359,7 +349,7 @@ impl App {
     /// equal and the core answers with no shapes at all.
     pub(crate) fn field_selection_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
@@ -378,9 +368,7 @@ impl App {
         // Device pixels of the *page's* viewport, which begins where the panel ends — the same one
         // addition `selection_list`, `focus_list` and `caret_list` make.
         for quad in &mut quads {
-            for x in quad.iter_mut().step_by(2) {
-                *x += edge;
-            }
+            crate::app::place_in_the_window(quad, edge);
         }
         highlight_list(&quads, SELECTION, width, height)
     }
@@ -399,7 +387,7 @@ impl App {
     /// under them with the page's: the window it stands in is one of them (ADR 1739).
     pub(crate) fn caret_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
         in_a_window: bool,
@@ -435,8 +423,14 @@ impl App {
         let mut path = Path::new();
         // Device pixels of the *page's* viewport, which begins where the panel ends — the same
         // one addition `selection_list` and `focus_list` make.
-        path.push(PathCommand::MoveTo(Point::new(from.0 + edge, from.1)));
-        path.push(PathCommand::LineTo(Point::new(to.0 + edge, to.1)));
+        path.push(PathCommand::MoveTo(Point::new(
+            from.0 + edge.0,
+            from.1 + edge.1,
+        )));
+        path.push(PathCommand::LineTo(Point::new(
+            to.0 + edge.0,
+            to.1 + edge.1,
+        )));
         list.push(DrawCommand::Stroke {
             path: Arc::new(path),
             transform: Transform::IDENTITY,
@@ -538,7 +532,7 @@ impl App {
     /// ends — the same one addition [`App::selection_list`] makes.
     pub(crate) fn measuring_list(
         &self,
-        edge: f32,
+        edge: (f32, f32),
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
@@ -554,7 +548,7 @@ impl App {
         if points.len() > 1 {
             let mut path = Path::new();
             for (index, point) in points.iter().enumerate() {
-                let at = Point::new(point[0] + edge, point[1]);
+                let at = Point::new(point[0] + edge.0, point[1] + edge.1);
                 path.push(if index == 0 {
                     PathCommand::MoveTo(at)
                 } else {
@@ -578,7 +572,7 @@ impl App {
         // put down on top of a second would otherwise show nothing at all.
         let mut marks = Path::new();
         for point in points {
-            let (x, y) = (point[0] + edge, point[1]);
+            let (x, y) = (point[0] + edge.0, point[1] + edge.1);
             marks.push(PathCommand::MoveTo(Point::new(x - MEASURED_POINT, y)));
             marks.push(PathCommand::LineTo(Point::new(x, y - MEASURED_POINT)));
             marks.push(PathCommand::LineTo(Point::new(x + MEASURED_POINT, y)));
@@ -656,6 +650,8 @@ pub(crate) struct Overlays {
     choices: Option<pdf_render::DisplayList>,
     /// The sidebar, where it is shown.
     panel: Option<pdf_render::DisplayList>,
+    /// The line above the page and the list behind it (ADR 11213).
+    line: Option<pdf_render::DisplayList>,
     /// The find bar, over the sidebar and under the modal card.
     find: Option<pdf_render::DisplayList>,
     /// The strip of open documents, beside the find bar and for its reason: both are bands of
@@ -691,7 +687,7 @@ pub(crate) struct Overlays {
 
 impl Overlays {
     /// Builds every one of them for this frame.
-    pub(crate) fn of(app: &App, edge: f32, width: u32, height: u32) -> Self {
+    pub(crate) fn of(app: &App, edge: (f32, f32), width: u32, height: u32) -> Self {
         Self {
             annex_o_highlight: app.annex_o_highlight_list(edge, width, height),
             matches: app.matches_list(edge, width, height),
@@ -708,6 +704,7 @@ impl Overlays {
             note_caret: app.caret_list(edge, width, height, true),
             choices: app.choices_list(width, height),
             panel: app.panel_list(height),
+            line: app.line_list(width, height),
             find: app.find_list(width),
             documents: app.documents_list(width),
             about: app.about_list(width, height),
@@ -743,6 +740,7 @@ impl Overlays {
             self.note_caret.as_ref(),
             self.choices.as_ref(),
             self.panel.as_ref(),
+            self.line.as_ref(),
             // The strip under the bar rather than over it: both are a band across the top, and a
             // bar a person is typing into that the strip covered would take keys it did not show
             // (ADR 1275).

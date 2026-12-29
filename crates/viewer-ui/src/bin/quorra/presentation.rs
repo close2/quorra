@@ -371,7 +371,7 @@ impl App {
         let Some((width, height, _)) = self.window() else {
             return;
         };
-        let inset = self.inset();
+        let (inset, row) = (self.inset(), self.room.row());
         let drawn = match self.viewer.query(Query::PageGeometry(page)) {
             Answer::Geometry(geometry) => Some((geometry.width, geometry.height)),
             _ => None,
@@ -386,7 +386,10 @@ impl App {
         {
             let wanted = viewer_host::fitted(
                 inner,
-                (f64::from(width.saturating_sub(inset)), f64::from(height)),
+                (
+                    f64::from(width.saturating_sub(inset)),
+                    f64::from(height.saturating_sub(row)),
+                ),
                 (f64::from(page_wide), f64::from(page_tall)),
                 monitor.as_ref().map(|monitor| {
                     let size = monitor.size();
@@ -587,17 +590,16 @@ impl App {
             Answer::Geometry(geometry) => geometry.origin,
             _ => (0.0, 0.0),
         };
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a panel width in pixels, which is hundreds"
-        )]
-        let edge = self.inset() as f32;
+        let edge = self.corner();
         // The same composition `present` makes, because the page arriving has to be drawn where
         // it is about to be presented — otherwise the last frame of the transition would move.
         // `viewer_host::face_target` is that composition, shared with the two native hosts so
         // that three windows cannot disagree about where a transition leaves the page.
-        let arriving =
-            viewer_host::face_target(request.target, (origin.0 + edge, origin.1), (width, height));
+        let arriving = viewer_host::face_target(
+            request.target,
+            (origin.0 + edge.0, origin.1 + edge.1),
+            (width, height),
+        );
         let (Some(outgoing), Some(incoming)) = (
             viewer_host::face(&list, target),
             viewer_host::face(&request.list, arriving),

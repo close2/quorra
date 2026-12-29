@@ -968,7 +968,7 @@ impl Host {
         }
     }
 
-    /// F6: the keyboard goes from the tools to the side panel, to the page and round again, and
+    /// F6: the keyboard goes from the tools to the side panel, to the page, to the line above it and round again, and
     /// backwards with Shift.
     fn go_round(&mut self, backwards: bool) {
         let tools = &self.ui.tools;
@@ -984,6 +984,7 @@ impl Host {
             self.ui.page_area.clone().upcast(),
         ]
         .into_iter()
+        .chain(self.ui.message.line().map(|line| line.clone().upcast()))
         .filter(gtk4::Widget::is_mapped)
         .collect();
         let focused = GtkWindowExt::focus(&self.ui.window);

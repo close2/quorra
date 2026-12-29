@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use viewer_core::{Answer, Command, DocumentId, Query};
 use viewer_host::PresentationPump as _;
 use viewer_host::form::{Remake, control_kind, remake};
+use viewer_host::message_line::room;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::trace::Topic;
 
@@ -62,7 +63,11 @@ impl Host {
                 if let Some(language) = language {
                     self.run(language, &mut queue);
                 }
+                let moved = room::moves_the_page(&command).then(|| room::scrolls(&command));
                 self.run(command, &mut queue);
+                if let Some(scrolled) = moved {
+                    self.settle_the_room(scrolled);
+                }
             }
             self.ask_for_windows();
             self.take_the_thread_back();
@@ -156,7 +161,7 @@ impl Host {
         let behind = self.opened_beside(document);
         // Trap 5, and the same sentence the other two hosts say — see `viewer-gtk`.
         if pages == 0 {
-            self.say(&viewer_host::no_pages(&named(&self.state.showing.path)));
+            self.say_no_pages(document);
         }
         self.state.showing.asking.opened();
         // A document opens at the window's levels, so the menu's ticks go back to them

@@ -202,6 +202,9 @@ impl Host {
         if let Some(files) = chosen.files {
             self.ask_for_files(files);
         }
+        if chosen.notices {
+            self.update.said = true;
+        }
     }
 
     /// What *Find a Command…* lists for what was typed, the likeliest first (ADR 11166).

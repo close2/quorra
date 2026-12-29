@@ -28,6 +28,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
         Does::FollowLink
+        | Does::Notices
         | Does::ToolBar
         | Does::Tools(_)
         | Does::FoldTools
@@ -97,6 +98,7 @@ fn every_entry_is_one_meaning_of_its_own() {
         if matches!(
             entry.does,
             Does::FollowLink
+                | Does::Notices
                 | Does::ToolBar
                 | Does::Tools(_)
                 | Does::FoldTools
@@ -473,13 +475,16 @@ fn the_table_goes_heading_by_heading() {
 
 /// What GNOME's second menu holds: the program's own commands.
 #[test]
-fn two_entries_are_about_the_program() {
+fn three_entries_are_about_the_program() {
     let of_the_program: Vec<_> = ENTRIES
         .iter()
         .filter(|entry| entry.is_of_the_program())
         .map(|entry| entry.label)
         .collect();
-    assert_eq!(of_the_program, ["Preferences…", "Third-Party Notices"]);
+    assert_eq!(
+        of_the_program,
+        ["Preferences…", "Notices", "Third-Party Notices"]
+    );
 }
 
 /// The panel's entries are the panel's tabs, all of them, under the names the tabs have, and the

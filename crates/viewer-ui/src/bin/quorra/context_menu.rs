@@ -94,17 +94,13 @@ impl App {
             reason = "a window's extent in pixels, which is thousands"
         )]
         let (wide, tall) = (width as f32, height as f32);
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a panel width in pixels, which is hundreds"
-        )]
-        let edge = self.inset() as f32;
+        let edge = self.corner();
         // Beneath the thing, where it can be seen, or in the upper middle where it is the page.
-        let at = quad.map_or((f32::midpoint(edge, wide), tall / 3.0), |quad| {
+        let at = quad.map_or((f32::midpoint(edge.0, wide), tall / 3.0), |quad| {
             let (left, top, _, down) = viewer_host::bounds(quad);
             (
-                (left + edge).clamp(0.0, wide),
-                (top + down).clamp(0.0, tall),
+                (left + edge.0).clamp(0.0, wide),
+                (top + down + edge.1).clamp(0.0, tall),
             )
         });
         self.open_the_menu(thing, at, true);

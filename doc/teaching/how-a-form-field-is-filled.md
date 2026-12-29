@@ -206,8 +206,9 @@ There are two shapes of window, and the difference is who draws the field.
   `pressed_at` offers every key to the card it was pressed at — a question, a script's among them, or
   the print panel (ADR 8998) — then, where no card was up, to the menu of a right click while it is open or
   where the key opens it (`crates/viewer-ui/src/bin/quorra/context_menu.rs`, ADR 11212), then to *Find a Command*'s list while it is up or where
-  the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the field being typed
-  into, and, past the window's own surfaces — the side panel's
+  the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the line above the page
+  while the keyboard is in it, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/message_line.rs`, ADR 11213),
+  then to the field being typed into, and, past the window's own surfaces — the side panel's
   list among them, while the keyboard is in it (ADR 11250) — to
   `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
   check box or radio set moved, a choice walked or its list opened (ADR 10053) — and then the key table
@@ -321,7 +322,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188 and ADR 11212, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212 and ADR 11213, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -750,7 +751,8 @@ would leave out something the person did is refused whole and nothing is written
    answer to a save the person asked for, once (`crates/viewer-confined/src/asked.rs`, ADR 10442), and only
    after the file it was handed (`saved_update` for a whole file). Only then does the window send `Command::Written`, and only that takes the
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
-   reader's work marked unsaved (ADR 8415). The word goes to the file the bytes were made of, and not to
+   reader's work marked unsaved (ADR 8415). Either way the line above the page says which it was
+   (`crates/viewer-host/src/message_line/about.rs::written`, ADR 11213). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes
@@ -803,7 +805,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172 and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

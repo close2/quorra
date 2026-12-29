@@ -2082,7 +2082,20 @@ MainWindow::MainWindow(rust::Box<Host> host)
 
     split_ = new QSplitter(Qt::Horizontal);
     split_->addWidget(tabs_);
-    split_->addWidget(page_);
+    room_ = new PageRoom(page_);
+    room_->resized = [this] {
+        const bool wide = room_->width() >= 620;
+        if (room_->line() != nullptr && wide != lineIsWide_) {
+            // From the loop: the line is not thrown away inside its own resize.
+            QTimer::singleShot(0, this, [this] { showTheMessage(); });
+        }
+    };
+    connect(qApp, &QApplication::focusChanged, this, [this] {
+        if (room_->line() != nullptr) {
+            holdTheLine(room_->line()->underMouse());
+        }
+    });
+    split_->addWidget(room_);
     split_->setStretchFactor(1, 1);
     split_->setSizes({380, 620});
 
@@ -3572,6 +3585,10 @@ void MainWindow::applyUpdates()
     if (permille > 0 && loading_->value() != permille) {
         loading_->setValue(permille);
     }
+    if (host_->messages_moved()) {
+        showTheMessage();
+    }
+    placeTheLine();
     pumpSearch();
     pumpPresentation();
     pumpAccessibility();
@@ -3618,6 +3635,9 @@ void MainWindow::applyUpdates()
     }
     if (update.notices) {
         showNotices();
+    }
+    if (update.said) {
+        showWhatWasSaid();
     }
     if (update.print_dialogue) {
         // Queued for `update.password`'s reason below: `QPrintDialog::exec` runs a nested event
@@ -4280,7 +4300,7 @@ void MainWindow::shareTheWindow(bool panelShown)
     // files are on the screen: put away with `o` or by full screen, they leave the page, because a
     // window of neither shows nothing at all. Decided here for both callers. ADR 9772.
     if (page_ != nullptr) {
-        page_->setVisible(!(panelShown && host_->collection_takes_the_window()));
+        room_->setVisible(!(panelShown && host_->collection_takes_the_window()));
     }
 }
 

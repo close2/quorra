@@ -89,6 +89,7 @@ mod accessibility;
 mod awaited;
 mod command;
 mod event;
+mod facts;
 mod history;
 mod interact;
 mod intervals;
@@ -129,8 +130,10 @@ pub use event::{
     Associated, Event, Extraction, Found, Media, MediaOperation, Recording, RenderRequest, Screen,
     SoundData,
 };
+pub use facts::{Damage, Facts, SignedBy, SignedName, Stands};
 pub use interact::states_a_pdf_header;
 pub use located::Located;
+pub use notes::is_a_repair;
 pub use open::{Preparation, PreparationStop, Prepared, ZOOM_STEP};
 pub use page_pixels::{PagePixels, PixelSerial};
 /// What [`Edit::SetField`] puts into a field: §12.7.5.3's characters, §12.7.5.4's chosen options,

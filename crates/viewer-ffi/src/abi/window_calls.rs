@@ -2331,7 +2331,7 @@ pub unsafe extern "C" fn quorra_window_attach_chosen_for(
     }
 }
 
-/// "Remove an attached file…" (ADRs 4147, 8494): the names a removal is chosen from, as
+/// "Remove an Attached File…" (ADRs 4147, 8494): the names a removal is chosen from, as
 /// `viewer_host::attaching::detachable` lists them for every window, kept by the window and their
 /// count written to `count`. None is said, as the toolkit windows say it, and a count of zero.
 ///

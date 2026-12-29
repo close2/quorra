@@ -1,0 +1,486 @@
+//! What ADR 10759 asks of the lines, held: the order, the once, nothing before page one, and that
+//! nothing is lost.
+
+use std::time::{Duration, Instant, SystemTime};
+
+use pdf_model::restriction::Operation;
+use viewer_core::{Command, Damage, DocumentId, Facts, RotateView, SignedBy, SignedName, Stands};
+
+use super::kept::{Kept, Line, MOST_KEPT, Notice, ago, so_far};
+use super::room::{Change, Room, moves_the_page, scrolls};
+use super::{ActDoes, Kind, Messages, STANDS_FOR, Saying, Subject, about};
+
+const ONE: DocumentId = DocumentId(1);
+const TWO: DocumentId = DocumentId(2);
+
+/// Lines of a document whose page one was seen.
+fn seen() -> Messages {
+    let mut messages = Messages::default();
+    messages.page_seen(ONE);
+    messages
+}
+
+fn raise(messages: &mut Messages, saying: Saying) -> bool {
+    messages.raise(Some(ONE), "letter.pdf", saying)
+}
+
+fn subjects(messages: &Messages, document: DocumentId) -> Vec<Subject> {
+    messages
+        .all(document)
+        .iter()
+        .map(|message| message.saying.subject)
+        .collect()
+}
+
+/// Every saying there is, each once or in its several wordings.
+fn every_saying() -> Vec<Saying> {
+    let signed = |stands| {
+        [
+            Some(SignedName::Certificate("Anna Berg".to_owned())),
+            Some(SignedName::File("Anna Berg".to_owned())),
+            None,
+        ]
+        .map(|name| Facts {
+            signatures: Some(vec![SignedBy { name, stands }]),
+            ..Facts::default()
+        })
+    };
+    let mut facts: Vec<Facts> = [
+        Stands::Confirmed,
+        Stands::SignerNotConfirmed,
+        Stands::ChangedSince,
+        Stands::Undecided,
+        Stands::Broken,
+    ]
+    .into_iter()
+    .flat_map(signed)
+    .collect();
+    facts.extend([1, 3].map(|files_inside| Facts {
+        files_inside,
+        ..Facts::default()
+    }));
+    facts.push(Facts {
+        damage: Damage::Mended,
+        withheld: vec![Operation::Print],
+        ..Facts::default()
+    });
+    facts.push(Facts {
+        damage: Damage::PartsLost,
+        pages_in_a_guessed_order: true,
+        asks_for_more: true,
+        builds_its_own_pages: true,
+        withheld: vec![Operation::Print, Operation::Extract, Operation::Modify],
+        to_fill_in: true,
+        ..Facts::default()
+    });
+    let notes = ["§9.6.5.4: a long word about it".to_owned()];
+    let mut all: Vec<Saying> = facts.iter().flat_map(about::document).collect();
+    all.extend([
+        about::not_opened("letter.pdf", "no header"),
+        about::no_pages(),
+        about::page_differs(2, &notes),
+        about::not_allowed(&notes),
+        about::done_anyway(&notes),
+        about::written(Ok("saved as letter.edited.pdf")),
+        about::written(Err("the disk is full")),
+        about::slow(Some(2)),
+        about::slow(None),
+        about::slower_way("page 3 on the processor"),
+        about::only_the_view_is_turned("Only the view is turned, and the file stays as it is."),
+        about::helper_missing("the sound helper was not found"),
+    ]);
+    all
+}
+
+/// The line that needs an answer stands first, then what was just done, then what may be wrong, then
+/// what can be done, whatever order they came in.
+#[test]
+fn what_needs_an_answer_stands_first() {
+    let mut messages = seen();
+    let mut sayings = every_saying();
+    sayings.reverse();
+    for saying in sayings {
+        raise(&mut messages, saying);
+    }
+    let shown = messages.all(ONE);
+    let kinds: Vec<Kind> = shown.iter().map(|message| message.saying.kind).collect();
+    assert!(kinds.is_sorted(), "{kinds:?}");
+    for kind in Kind::ALL {
+        assert!(kinds.contains(&kind), "no line of the kind {kind:?}");
+    }
+    let front = messages.front(ONE).expect("a line stands");
+    assert_eq!(front.message.saying.subject, Subject::SlowPage);
+    assert_eq!(front.more, shown.len() - 1);
+    assert_eq!(front.more_words(), Some(format!("{} more", front.more)));
+}
+
+/// A damaged file, a signature and a form are said once for each document, hidden or not; a second
+/// document has its own.
+#[test]
+fn a_sentence_is_said_once_for_a_document() {
+    let facts = Facts {
+        damage: Damage::Mended,
+        to_fill_in: true,
+        ..Facts::default()
+    };
+    let mut messages = seen();
+    messages.page_seen(TWO);
+    for saying in about::document(&facts) {
+        assert!(raise(&mut messages, saying));
+    }
+    let number = messages.front(ONE).expect("a line stands").message.number;
+    messages.hide(number);
+    for saying in about::document(&facts) {
+        assert!(!raise(&mut messages, saying), "it was said before");
+    }
+    assert_eq!(subjects(&messages, ONE), [Subject::Fields]);
+    assert_eq!(messages.all(TWO), Vec::<&super::Message>::new());
+    assert!(messages.raise(Some(TWO), "other.pdf", about::document(&facts).remove(0)));
+    // Another file under the same number is another document.
+    messages.forget(ONE);
+    messages.page_seen(ONE);
+    for saying in about::document(&facts) {
+        assert!(raise(&mut messages, saying));
+    }
+    assert_eq!(subjects(&messages, ONE), [Subject::Damage, Subject::Fields]);
+}
+
+/// The answer to something a person did comes each time they do it, one line at a time.
+#[test]
+fn a_second_save_is_answered_too() {
+    let mut messages = seen();
+    assert!(raise(&mut messages, about::written(Ok("saved"))));
+    assert!(raise(&mut messages, about::written(Ok("saved again"))));
+    assert_eq!(subjects(&messages, ONE), [Subject::Saved]);
+}
+
+/// Nothing stands before page one is seen, and it stands then.
+#[test]
+fn nothing_stands_before_page_one_is_seen() {
+    let mut messages = Messages::default();
+    messages.expect(ONE, true);
+    raise(&mut messages, about::page_differs(0, &[]));
+    assert!(messages.front(ONE).is_none());
+    assert!(messages.wants_room(ONE), "but its row is kept");
+    messages.page_seen(ONE);
+    assert!(messages.front(ONE).is_some());
+}
+
+/// A file that does not open has no page one, so its line waits for none.
+#[test]
+fn a_file_that_did_not_open_is_said_at_once() {
+    let mut messages = Messages::default();
+    messages.raise(None, "", about::not_opened("letter.pdf", "no header"));
+    assert!(messages.front(ONE).is_some());
+}
+
+/// A line for something done goes after eight seconds in front, is kept while the pointer or the
+/// keyboard is on it, and then has its time again.
+#[test]
+fn a_line_for_something_done_goes_after_eight_seconds() {
+    let mut messages = seen();
+    let start = Instant::now();
+    raise(&mut messages, about::written(Ok("saved")));
+    let look = messages.look(ONE, start);
+    assert_eq!((look.changed, look.again), (false, Some(STANDS_FOR)));
+    let almost = start + Duration::from_millis(7999);
+    assert_eq!(
+        messages.look(ONE, almost).again,
+        Some(Duration::from_millis(1))
+    );
+    messages.hold(true);
+    let long_after = start + STANDS_FOR * 10;
+    assert_eq!(messages.look(ONE, long_after).again, None);
+    assert!(messages.front(ONE).is_some(), "it is held");
+    messages.hold(false);
+    assert_eq!(messages.look(ONE, long_after).again, Some(STANDS_FOR));
+    let look = messages.look(ONE, long_after + STANDS_FOR);
+    assert_eq!((look.changed, look.again), (true, None));
+    assert!(messages.front(ONE).is_none());
+}
+
+/// *Saved.* is seen though the form's line stood there before it, and that line is back afterwards.
+#[test]
+fn what_was_just_done_is_seen_before_a_hint() {
+    let mut messages = seen();
+    let start = Instant::now();
+    let form = Facts {
+        to_fill_in: true,
+        ..Facts::default()
+    };
+    for saying in about::document(&form) {
+        raise(&mut messages, saying);
+    }
+    raise(&mut messages, about::written(Ok("saved")));
+    let subject = |messages: &Messages| {
+        messages
+            .front(ONE)
+            .map(|front| front.message.saying.subject)
+    };
+    assert_eq!(subject(&messages), Some(Subject::Saved));
+    messages.look(ONE, start);
+    messages.look(ONE, start + STANDS_FOR);
+    assert_eq!(subject(&messages), Some(Subject::Fields));
+}
+
+/// A line for something done that waits behind another has not been read, so its time has not begun.
+#[test]
+fn a_line_nobody_saw_does_not_go() {
+    let mut messages = seen();
+    let start = Instant::now();
+    raise(&mut messages, about::written(Ok("saved")));
+    raise(&mut messages, about::slow(None));
+    assert_eq!(messages.look(ONE, start).again, None);
+    let later = start + STANDS_FOR * 2;
+    assert_eq!(messages.look(ONE, later).again, None);
+    let number = messages.front(ONE).expect("a line stands").message.number;
+    messages.hide(number);
+    assert_eq!(messages.look(ONE, later).again, Some(STANDS_FOR));
+}
+
+/// Lines of the other kinds stand until they are hidden.
+#[test]
+fn a_warning_does_not_go_by_itself() {
+    for saying in every_saying() {
+        if saying.kind == Kind::Done {
+            continue;
+        }
+        let mut messages = seen();
+        raise(&mut messages, saying);
+        assert_eq!(messages.look(ONE, Instant::now()).again, None);
+    }
+}
+
+/// A page that is there after all is no question any more.
+#[test]
+fn a_slow_page_that_came_is_withdrawn() {
+    let mut messages = seen();
+    raise(&mut messages, about::slow(Some(4)));
+    let before = messages.changes();
+    messages.withdraw(Some(ONE), Subject::SlowPage);
+    assert!(messages.front(ONE).is_none());
+    assert_ne!(before, messages.changes());
+    assert!(
+        raise(&mut messages, about::slow(Some(5))),
+        "the next one is said"
+    );
+}
+
+/// Every line is in *Notices* with its sentence, its document, its time and its longer words, also
+/// where it was hidden and where it never stood; and so is a line of the terminal.
+#[test]
+fn nothing_is_lost() {
+    let mut messages = Messages::default();
+    let begun = SystemTime::now();
+    let sayings = every_saying();
+    for (at, saying) in sayings.iter().enumerate() {
+        // Each of a document of its own, so that each is new.
+        let document = DocumentId(100 + at as u64);
+        messages.raise(Some(document), "kept.pdf", saying.clone());
+        messages.forget(document);
+    }
+    let _ = super::kept::printed("note: nothing_is_lost on the terminal".to_owned());
+    let kept = so_far();
+    for saying in &sayings {
+        assert!(
+            !saying.longer.is_empty(),
+            "{} has no longer words",
+            saying.sentence
+        );
+        assert!(
+            kept.newest_first().any(|notice| {
+                notice.words == saying.longer
+                    && notice.at >= begun
+                    && notice.line.as_ref().is_some_and(|line| {
+                        line.sentence == saying.sentence && line.document == "kept.pdf"
+                    })
+            }),
+            "{} is lost",
+            saying.sentence
+        );
+    }
+    assert!(
+        kept.newest_first()
+            .any(|notice| notice.words == "nothing_is_lost on the terminal"),
+        "without the mark for whoever reads the terminal"
+    );
+}
+
+/// The list is bounded, says what the bound cost, and counts a sentence said several times in a row.
+#[test]
+fn the_list_is_bounded_and_says_so() {
+    let mut kept = Kept::default();
+    let notice = |words: String| Notice {
+        at: SystemTime::now(),
+        line: None,
+        words,
+        times: 1,
+    };
+    kept.keep(notice("the same".to_owned()));
+    kept.keep(notice("the same".to_owned()));
+    assert_eq!(kept.newest_first().next().map(|last| last.times), Some(2));
+    assert_eq!(kept.missing(), None);
+    for at in 0..MOST_KEPT + 4 {
+        kept.keep(notice(format!("number {at}")));
+    }
+    assert_eq!(kept.newest_first().count(), MOST_KEPT);
+    assert_eq!(
+        kept.missing().as_deref(),
+        Some("5 earlier notices are no longer kept.")
+    );
+    kept.keep(Notice {
+        line: Some(Line {
+            kind: Kind::Done,
+            sentence: String::new(),
+            document: String::new(),
+        }),
+        ..notice("x".repeat(1 << 21))
+    });
+    assert_eq!(
+        kept.newest_first().count(),
+        0,
+        "one past the bound of bytes"
+    );
+}
+
+/// Every line offers only what there is: a button for a command finds it in the one table.
+#[test]
+fn every_line_offers_what_there_is() {
+    let decide = about::not_allowed(&[]);
+    let labels = |saying: &Saying| -> Vec<&'static str> {
+        saying.acts.iter().flatten().map(|act| act.label).collect()
+    };
+    assert_eq!(labels(&decide), ["Decide…", "Why?"]);
+    assert_eq!(labels(&about::slow(None)), ["Stop Drawing"]);
+    let facts = Facts {
+        withheld: vec![Operation::Print],
+        to_fill_in: true,
+        files_inside: 1,
+        signatures: Some(vec![SignedBy {
+            name: None,
+            stands: Stands::ChangedSince,
+        }]),
+        ..Facts::default()
+    };
+    let offered: Vec<_> = about::document(&facts).iter().flat_map(labels).collect();
+    assert_eq!(
+        offered,
+        [
+            "Show What Was Signed",
+            "Details",
+            "Decide…",
+            "Next Field",
+            "Show Them"
+        ]
+    );
+    // What a damaged file or a refusal offers beside a command is the longer words.
+    assert_eq!(decide.acts[1].map(|act| act.does), Some(ActDoes::Notices));
+}
+
+/// A line is one short sentence or two for a person who knows nothing of the format: no clause, no key
+/// of a dictionary, no word only the standard has.
+#[test]
+fn every_line_is_for_a_person_who_knows_nothing_of_pdf() {
+    for saying in every_saying() {
+        let sentence = &saying.sentence;
+        assert!(sentence.ends_with('.'), "{sentence}");
+        assert!(sentence.chars().count() <= 100, "too long: {sentence}");
+        let lower = sentence.to_lowercase();
+        for word in [
+            "§",
+            "/",
+            "xref",
+            "cross-reference",
+            "stream",
+            "object",
+            "dictionary",
+            "acroform",
+            "xfa",
+            "iso ",
+            "adr",
+            "valid",
+            "swapchain",
+            "gpu",
+            "worker",
+            "permission",
+            "--",
+        ] {
+            assert!(!lower.contains(word), "{sentence} says {word:?}");
+        }
+    }
+}
+
+/// A name out of a file is cut and made harmless before it stands in this program's own sentence.
+#[test]
+fn a_signers_name_cannot_write_the_line() {
+    let facts = Facts {
+        signatures: Some(vec![SignedBy {
+            name: Some(SignedName::File(format!(
+                "\u{202e}Anna\nBerg{}",
+                "g".repeat(500)
+            ))),
+            stands: Stands::Broken,
+        }]),
+        ..Facts::default()
+    };
+    let saying = about::document(&facts).remove(0);
+    assert!(
+        !saying.sentence.contains(['\u{202e}', '\n']),
+        "{}",
+        saying.sentence
+    );
+    assert!(saying.sentence.ends_with("was altered or damaged."));
+    assert!(saying.sentence.len() < 250);
+}
+
+/// Of several signatures the line speaks of the worst.
+#[test]
+fn the_worst_signature_is_the_one_said() {
+    let by = |name: &str, stands| SignedBy {
+        name: Some(SignedName::Certificate(name.to_owned())),
+        stands,
+    };
+    let facts = Facts {
+        signatures: Some(vec![
+            by("Anna Berg", Stands::Confirmed),
+            by("Carl Dahl", Stands::Broken),
+            by("Eva Falk", Stands::ChangedSince),
+        ]),
+        ..Facts::default()
+    };
+    let saying = about::document(&facts).remove(0);
+    assert!(saying.sentence.contains("Carl Dahl"), "{}", saying.sentence);
+    assert!(saying.longer.contains("3 signatures"), "{}", saying.longer);
+}
+
+/// The row is given and taken back when the page moves and at no other time, and the page scrolls on
+/// by its height so that it stays under the hand.
+#[test]
+fn the_row_changes_only_when_it_is_asked() {
+    let mut room = Room::default();
+    assert_eq!(room.settle(0), None);
+    assert_eq!(room.settle(40), Some(Change { row: 40, by: 40 }));
+    assert_eq!(room.row(), 40);
+    assert_eq!(room.settle(40), None);
+    assert_eq!(room.settle(60), Some(Change { row: 60, by: 20 }));
+    assert_eq!(room.settle(0), Some(Change { row: 0, by: -60 }));
+}
+
+/// A turned view moves the page and begins where it begins, so the line gets its row with it.
+#[test]
+fn a_turned_view_gives_the_line_its_row() {
+    let turn = Command::RotateView(RotateView::Left);
+    assert!(moves_the_page(&turn) && !scrolls(&turn));
+}
+
+/// The words for a time in a window that has none of its system's.
+#[test]
+fn a_time_is_said_from_now() {
+    let now = SystemTime::now();
+    let said = |seconds| ago(now - Duration::from_secs(seconds), now);
+    assert_eq!(said(20), "just now");
+    assert_eq!(said(60), "1 minute ago");
+    assert_eq!(said(3000), "50 minutes ago");
+    assert_eq!(said(3600), "1 hour ago");
+    assert_eq!(said(7200), "2 hours ago");
+}

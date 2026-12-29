@@ -273,7 +273,7 @@ All bars are missing today; the tools that exist are reached as the tables above
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Text Box · Fit Page · Fit Width*), marked words (*Copy · Highlight · Underline · Strike Out* as small pictures, then *Find…*), a comment (*Hold a Thing · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Strike Out* as small pictures, then *Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|

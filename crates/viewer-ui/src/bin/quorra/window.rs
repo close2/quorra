@@ -313,6 +313,15 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // A line for something done goes in its time (ADR 11213).
+        if let Some(due) = self.look_at_the_line() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         if let Some(due) = next_picture {
             let flow = match event_loop.control_flow() {
                 ControlFlow::Poll => ControlFlow::Poll,
@@ -433,7 +442,7 @@ impl ApplicationHandler for App {
 
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x, position.y);
-                if !self.pointed_at_the_context_menu() {
+                if !self.pointed_at_the_context_menu() && !self.pointed_at_the_line() {
                     self.pointer_moved();
                 }
             }
@@ -464,10 +473,12 @@ impl ApplicationHandler for App {
                         window.resize(extent.0, extent.1);
                     }
                 }
+                // Another size moves the page anyway.
+                self.give_the_line_its_row();
                 self.tell_the_opening();
                 self.dispatch(Command::Resize {
                     width: size.width.saturating_sub(self.panel.inset(scale)).max(1),
-                    height: size.height.max(1),
+                    height: size.height.saturating_sub(self.room.row()).max(1),
                     scale,
                 });
                 // A resize moves the *inner* rectangle inside the outer one, so AT-SPI's screen
@@ -739,6 +750,9 @@ impl App {
             }
             return;
         }
+        if !self.menu.shown && self.pressed_the_line(at, element) {
+            return;
+        }
         if self.menu.shown {
             if element == ElementState::Pressed {
                 self.pressed_the_menu(at);
@@ -845,7 +859,9 @@ impl App {
             }
             _ => {}
         }
-        if card.is_none() && (self.context_menu_key(key) || self.commands_key(key)) {
+        if card.is_none()
+            && (self.context_menu_key(key) || self.commands_key(key) || self.line_key(key))
+        {
             return;
         }
         // **A field being typed into takes every key, Escape included** (ADR 0201), so it is
@@ -866,6 +882,7 @@ impl App {
             || self.menu.shown
             || self.commands.search.shown
             || self.context_menu.is_some()
+            || self.line.has_the_keyboard()
             || self.find.shown
             || self.about.shown
             || self.typed_line_is_up()
@@ -972,6 +989,19 @@ impl App {
                 Some(viewer_host::Key::Question | viewer_host::Key::Escape)
             ) {
                 self.about.toggle();
+                self.redraw();
+            }
+            // A list longer than the window is read with the keyboard too.
+            let by = match key {
+                Key::Named(NamedKey::ArrowDown) => 40.0,
+                Key::Named(NamedKey::ArrowUp) => -40.0,
+                Key::Named(NamedKey::PageDown | NamedKey::Space) => 400.0,
+                Key::Named(NamedKey::PageUp) => -400.0,
+                _ => return,
+            };
+            if let Some((_, height, scale)) = self.window() {
+                let words = self.notices.as_deref().unwrap_or(crate::NOTICE);
+                self.about.scroll(by, words, height, scale);
                 self.redraw();
             }
             return;
@@ -1154,6 +1184,7 @@ impl App {
                 self.resize_page();
             }
             viewer_host::WindowAct::Notices => {
+                self.notices = None;
                 self.about.toggle();
                 self.redraw();
             }
@@ -1392,9 +1423,10 @@ impl App {
         // it is what makes page one render. **Less the sidebar**, which Table 29's `/PageMode`
         // may already have opened: the document was opened before this window existed, so the
         // first `Resize` is the first chance to say how much of it the page has.
+        self.give_the_line_its_row();
         self.dispatch(Command::Resize {
             width: size.width.saturating_sub(self.panel.inset(scale)).max(1),
-            height: size.height.max(1),
+            height: size.height.saturating_sub(self.room.row()).max(1),
             scale,
         });
     }
@@ -1482,6 +1514,7 @@ impl App {
             width: size.width.max(1),
             height: size.height.max(1),
             inset: self.panel.inset(scale),
+            row: self.room.row(),
             scale,
         })
     }

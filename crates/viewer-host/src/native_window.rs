@@ -543,6 +543,12 @@ pub struct WindowState {
     pub preferences: crate::Preferences,
     /// The form of the tools, the task chosen and the tool last seen in the hand ([`crate::tools`]).
     pub tools: crate::tools::Tools,
+    /// What the program has to say, one line above the page (ADR 11213).
+    pub messages: crate::message_line::Messages,
+    /// Whether the document's signatures are being checked, which the status line says meanwhile.
+    pub checking: bool,
+    /// Whether that line has a row of its own.
+    pub room: crate::message_line::room::Room,
 }
 
 impl WindowState {
@@ -767,6 +773,9 @@ impl WindowState {
             recent_commands: crate::command_search::Recent::default(),
             preferences: crate::Preferences::default(),
             tools: crate::tools::Tools::default(),
+            messages: crate::message_line::Messages::default(),
+            checking: false,
+            room: crate::message_line::room::Room::default(),
         }
     }
 
@@ -1065,6 +1074,86 @@ pub trait NativeWindow {
             self.apply_the_chrome();
         }
         self.say(what);
+    }
+
+    /// What a file departs in, in the words of the standard: for the terminal and *Notices*, where a
+    /// person is told of it by a line above the page (ADR 11213). A window without that line says it as
+    /// anything else.
+    fn note(&mut self, what: &str) {
+        self.tell(what);
+    }
+
+    /// Raises `saying` as a line above the page, about `document` or about none (ADR 11213).
+    fn raise(&mut self, document: Option<DocumentId>, saying: crate::message_line::Saying) {
+        let state = self.state_mut();
+        let name = document.map_or_else(String::new, |document| state.documents.label_of(document));
+        state.messages.raise(document, &name, saying);
+    }
+
+    /// Page one of the document in front is on the screen: what is to be said of the document may stand
+    /// now, and what is known of it is said.
+    fn first_page_seen(&mut self) {
+        let document = self.state().documents.focused();
+        self.state_mut().messages.page_seen(document);
+        self.say_what_stands();
+    }
+
+    /// The lines a document's own state makes, each once: after its first page, and again once its
+    /// signatures were checked.
+    fn say_what_stands(&mut self) {
+        let document = self.state().documents.focused();
+        let Some(facts) = self.state().viewer.facts(document) else {
+            return;
+        };
+        let known = facts.signatures.is_some();
+        for saying in crate::message_line::about::document(&facts) {
+            self.raise(Some(document), saying);
+        }
+        if known {
+            self.state_mut().messages.expect(document, false);
+        }
+    }
+
+    /// A file opened as `document`: nothing was said of it yet, and whether something will be is known
+    /// from what opening it read.
+    fn expect_a_line(&mut self, document: DocumentId) {
+        let state = self.state_mut();
+        let expected = state.viewer.may_have_something_to_say(document);
+        state.messages.forget(document);
+        state.messages.expect(document, expected);
+    }
+
+    /// How tall the row of the line above the page is, in device pixels; none in a window that shows
+    /// no such line.
+    fn message_row(&self) -> u32 {
+        0
+    }
+
+    /// Makes the page's area shorter by a row for the line, or as tall as it was. The size the area has
+    /// then is told as any other, and the page is scrolled on by
+    /// [`crate::message_line::room::Change::by`] where it is `scrolled` at this moment.
+    fn change_the_room(&mut self, change: crate::message_line::room::Change, scrolled: bool) {
+        let _ = (change, scrolled);
+    }
+
+    /// The page moves anyway, so the row of the line is what the lines of the document in front want.
+    fn settle_the_room(&mut self, scrolled: bool) {
+        let state = self.state();
+        let shown =
+            !state.presenting.full_screen() && state.messages.wants_room(state.documents.focused());
+        let wanted = if shown { self.message_row() } else { 0 };
+        if let Some(change) = self.state_mut().room.settle(wanted) {
+            self.change_the_room(change, scrolled);
+        }
+    }
+
+    /// `document` opened and has no pages: said, since there is no page one to wait for.
+    fn say_no_pages(&mut self, document: DocumentId) {
+        self.say(&crate::no_pages(&crate::documents::label(
+            &self.state().showing.path,
+        )));
+        self.state_mut().messages.page_seen(document);
+        self.raise(Some(document), crate::message_line::about::no_pages());
     }
 
     /// Tells a reader's `warn` level's sentence, as [`Self::tell`] tells a refusal: a warning
@@ -1471,6 +1560,7 @@ pub trait NativeWindow {
                 if let Some(search) = self.state_mut().search_of(document) {
                     *search = crate::finding::Search::default();
                 }
+                self.expect_a_line(document);
                 self.opened(document, pages, queue);
             }
             Event::OpenFailed { document, reason } => self.open_failed(document, &reason),
@@ -1494,7 +1584,8 @@ pub trait NativeWindow {
             // repaints from `Query::Frame`, and the repaint at the end of every pump has already
             // been scheduled by the time this arrives; and an undo that passed no edit is for a
             // window that keeps its edits beside its viewer, which this one does not (ADR 10167).
-            Event::Closed(_) | Event::Damage(_) | Event::PassedNoEdit { .. } => {}
+            Event::Closed(document) => self.state_mut().messages.forget(document),
+            Event::Damage(_) | Event::PassedNoEdit { .. } => {}
             Event::PageChanged {
                 document,
                 index,
@@ -1754,7 +1845,12 @@ pub trait NativeWindow {
         let Answer::Reports(pages) = self.state().viewer.query(Query::Reports) else {
             return;
         };
-        self.say(&crate::status::on_screen(&pages));
+        let said = crate::status::on_screen(&pages);
+        if self.message_row() > 0 {
+            self.note(&said);
+        } else {
+            self.say(&said);
+        }
     }
 
     /// A page the core asks to have drawn, **handed to the drawing thread rather than drawn on the
@@ -1817,8 +1913,17 @@ pub trait NativeWindow {
         for said in &handed.said {
             self.say(said);
         }
-        if self.state().lane.as_ref().and_then(|lane| lane.title()) != title.as_deref() {
+        let now = self
+            .state()
+            .lane
+            .as_ref()
+            .and_then(|lane| lane.title().map(str::to_owned));
+        if now != title {
             self.retitle();
+            if let Some(now) = now {
+                let document = self.state().documents.focused();
+                self.raise(Some(document), crate::message_line::about::slower_way(&now));
+            }
         }
         for request in handed.back {
             let seen = self.seen_of(&request);
@@ -1902,6 +2007,11 @@ pub trait NativeWindow {
     /// because it names the word the argument parser takes (ADR 0604).
     fn refused(&mut self, notes: &[String]) {
         self.tell(&crate::refused(notes));
+        let document = self.state().documents.focused();
+        self.raise(
+            Some(document),
+            crate::message_line::about::not_allowed(notes),
+        );
     }
 
     /// The *warn* level of `CLAUDE.md`'s four (ADR 0814): a sentence after an edit that went
@@ -1909,6 +2019,11 @@ pub trait NativeWindow {
     /// already had (ADR 1145).
     fn warned(&mut self, notes: &[String]) {
         self.tell(&crate::warned(notes));
+        let document = self.state().documents.focused();
+        self.raise(
+            Some(document),
+            crate::message_line::about::done_anyway(notes),
+        );
     }
 
     /// What a copy produced, on the clipboard, and how much of it in which order.
@@ -1975,6 +2090,12 @@ pub trait NativeWindow {
         if missing.is_some() && matches!(decided, crate::Handing::Hand { .. }) {
             self.state_mut().sounds.handed_on();
             self.retitle();
+        }
+        if let Some(missing) = &missing {
+            self.raise(
+                Some(document),
+                crate::message_line::about::helper_missing(missing),
+            );
         }
         match decided {
             crate::Handing::Hand {
@@ -2324,6 +2445,7 @@ pub trait NativeWindow {
             && self.state_mut().showing.report_due.after_a_frame()
         {
             queue.extend(crate::report::owed());
+            self.first_page_seen();
         }
         // Table 147's `/FitWindow` and `/CenterWindow` are about the first displayed page's
         // size, which is known now and not before (ADR 1429).
@@ -2571,6 +2693,35 @@ pub trait NativeWindow {
         launch::sized(self, width, height, scale, sizing)
     }
 
+    /// `resize` less the row of the line above the page, where the document that has opened will have
+    /// something to say: page one is drawn beneath the line from the beginning, and the line comes to a
+    /// place kept for it (ADR 11213).
+    fn less_a_line(&mut self, resize: Command) -> Command {
+        let document = self.state().documents.focused();
+        let row = self.message_row();
+        match resize {
+            Command::Resize {
+                width,
+                height,
+                scale,
+            } if row > 0
+                && self.state().room.row() == 0
+                && !self.state().presenting.full_screen()
+                && self.state().viewer.may_have_something_to_say(document) =>
+            {
+                if let Some(change) = self.state_mut().room.settle(row) {
+                    self.change_the_room(change, false);
+                }
+                Command::Resize {
+                    width,
+                    height: height.saturating_sub(row).max(1),
+                    scale,
+                }
+            }
+            resize => resize,
+        }
+    }
+
     /// Takes in the document the opening thread opened, and tells it its viewport.
     fn take_the_opening(&mut self, resize: Command) {
         // Page one as it was drawn while it was read goes to the drawing, whose first frame of it
@@ -2593,6 +2744,7 @@ pub trait NativeWindow {
             return;
         };
         self.state_mut().viewer = viewer;
+        let resize = self.less_a_line(resize);
         self.state().trace.say(
             Topic::Launch,
             format_args!("document joined, {} event(s)", opened.len()),
@@ -2720,11 +2872,39 @@ pub trait NativeWindow {
     /// carried which page it is about, and a host that dropped it was attributing one page's
     /// refusals to whichever page a person happened to be looking at. `None` is what the
     /// *document* says about itself before any page is drawn, and belongs to no page.
-    fn reported(&mut self, page: Option<usize>, notes: &[String]) {
-        let notes = notes.join("; ");
+    fn reported(&mut self, page: Option<usize>, said: &[String]) {
+        let notes = said.join("; ");
         match page {
-            Some(page) => self.tell(&format!("page {}: {notes}", page.saturating_add(1))),
-            None => self.tell(&notes),
+            Some(page) => self.note(&format!("page {}: {notes}", page.saturating_add(1))),
+            None => self.note(&notes),
+        }
+        // The one of these sentences a person waits by stands in the status line until it is over.
+        if self.message_row() > 0 {
+            let checked = std::mem::take(&mut self.state_mut().checking);
+            let checking = crate::status::still_checking(checked, page, said);
+            self.state_mut().checking = checking;
+            if checking && !checked {
+                self.tell(viewer_core::SIGNATURES_BEING_CHECKED);
+            } else if checked && !checking {
+                self.tell("The signatures were checked.");
+            }
+        }
+        match page {
+            Some(page) => {
+                let differs: Vec<String> = said
+                    .iter()
+                    .filter(|note| !viewer_core::is_a_repair(note))
+                    .cloned()
+                    .collect();
+                if !differs.is_empty() {
+                    let document = self.state().documents.focused();
+                    self.raise(
+                        Some(document),
+                        crate::message_line::about::page_differs(page, &differs),
+                    );
+                }
+            }
+            None => self.say_what_stands(),
         }
     }
 
@@ -2826,6 +3006,10 @@ pub trait NativeWindow {
         if said.is_ok() {
             self.dispatch(Command::Written { document, save });
         }
+        self.raise(
+            Some(document),
+            crate::message_line::about::written(said.as_deref().map_err(String::as_str)),
+        );
         self.say(&said.unwrap_or_else(|refusal| refusal));
     }
 
@@ -2969,6 +3153,12 @@ pub trait NativeWindow {
         }
         let was = self.state_mut().warned.take();
         self.state_mut().warned = overlong;
+        let document = self.state().documents.focused();
+        let slow = crate::message_line::Subject::SlowPage;
+        self.state_mut().messages.withdraw(Some(document), slow);
+        if let Some(page) = overlong {
+            self.raise(Some(document), crate::message_line::about::slow(Some(page)));
+        }
         match (was, overlong) {
             (_, Some(page)) => self.say(&crate::still_drawing(Some(page))),
             // A page that finished on its own: the sentence offered a key it no longer has a job
@@ -2999,6 +3189,9 @@ pub trait NativeWindow {
     fn stop_the_long_draw(&mut self) {
         let stopped = self.state_mut().drawing.abandon();
         self.state_mut().warned = None;
+        let document = self.state().documents.focused();
+        let slow = crate::message_line::Subject::SlowPage;
+        self.state_mut().messages.withdraw(Some(document), slow);
         if let Some(page) = stopped {
             self.say(&crate::stopped_drawing(Some(page)));
         }
@@ -3092,7 +3285,15 @@ pub trait NativeWindow {
         };
         self.prepare_what_waits();
         if let Some(note) = note {
-            self.say(note);
+            if self.message_row() > 0 {
+                let document = self.state().documents.focused();
+                self.raise(
+                    Some(document),
+                    crate::message_line::about::only_the_view_is_turned(note),
+                );
+            } else {
+                self.say(note);
+            }
         }
         Some(events)
     }
@@ -3763,17 +3964,12 @@ pub trait NativeWindow {
     /// A document that could not be opened, said by the name it arrived under — a tab on its way
     /// in, or the one in front — and the next one waiting started.
     fn open_failed(&mut self, document: DocumentId, reason: &str) {
-        if let Some(arriving) = self.state_mut().arrivals.settle(document) {
-            self.say(&crate::cannot_open(
-                &crate::documents::label(&arriving.named.path),
-                reason,
-            ));
-        } else {
-            self.say(&crate::cannot_open(
-                &crate::documents::label(&self.state().showing.path),
-                reason,
-            ));
-        }
+        let name = match self.state_mut().arrivals.settle(document) {
+            Some(arriving) => crate::documents::label(&arriving.named.path),
+            None => crate::documents::label(&self.state().showing.path),
+        };
+        self.say(&crate::cannot_open(&name, reason));
+        self.raise(None, crate::message_line::about::not_opened(&name, reason));
         self.later_open_the_next();
     }
 

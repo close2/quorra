@@ -30,7 +30,7 @@ Save · Save a Copy… · Print… · Details… — File ▸ · Edit ▸ · Vie
 | Preferences (elsewhere *Preferences…*) | Ctrl+, | there elsewhere: in *Document* | Ctrl+Shift+P | ADR 10754 |
 | Keyboard Shortcuts (elsewhere *Keys*) | Ctrl+? | missing beneath | | ADR 10756 |
 | Help | F1 | missing beneath | | ADR 10751 |
-| Notices | | missing beneath: what the window has said | | ADR 10759 |
+| Notices | | there | | ADR 10759, 11213 |
 | Third-Party Notices | | there | ? | |
 | About Quorra | | missing beneath | | ADR 10989 |
 

@@ -3075,7 +3075,7 @@ int32_t quorra_window_attach_chosen(quorra_window *window, const char *path, boo
 int32_t quorra_window_document_shown(const quorra_window *window, uint64_t *shown);
 int32_t quorra_window_attach_chosen_for(quorra_window *window, uint64_t shown, const char *path,
                                         bool to_page);
-/* "Remove an attached file…": the names a removal is chosen from, kept by the window, and their
+/* "Remove an Attached File…": the names a removal is chosen from, kept by the window, and their
  * count; none is said as a sentence and counted zero. Each name by the two-call idiom
  * (QUORRA_OUT_OF_RANGE past them); quorra_window_detach removes the one at `index` and closes the
  * offer, QUORRA_NO_ANSWER where nothing is offered (ADR 8494). */
@@ -3477,7 +3477,8 @@ int32_t quorra_window_command_used(quorra_window *window, size_t row);
 int32_t quorra_window_context_menu(quorra_window *window, uint32_t asked, float x, float y,
                                    size_t tab, size_t *groups, size_t *pictured);
 /* The lines of a group, and the row of the menus a line is, whose words, chord and picture are read
- * as a menu's. What could not be done here is left out, so none is shown dimmed, and none has a tick:
+ * as a menu's. A row that stands in a menu inside a menu says that one's name first here: "Rotate View
+ * Left". What could not be done here is left out, so none is shown dimmed, and none has a tick:
  * each is something to do to the thing. QUORRA_NO_ANSWER
  * where no menu is open. */
 int32_t quorra_window_context_menu_count(const quorra_window *window, size_t group, size_t *count);

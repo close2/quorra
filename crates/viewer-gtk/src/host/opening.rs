@@ -44,6 +44,7 @@ impl Host {
         if self.sized(width, height, scale, SIZING) == Joining::StillOpening {
             self.look_at_the_opening();
         }
+        self.scroll_on_with_the_line();
     }
 
     /// A look at the document still opening on every [`viewer_host::loading::TICK`], until

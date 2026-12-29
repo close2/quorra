@@ -446,7 +446,10 @@ fn what_is_held_in_a_tab_that_waits_is_neither_outlined_nor_let_go() {
     press(&mut app, 70.0, 70.0);
     let held = app.arranging.held();
     assert!(held.is_some(), "the control: it is held");
-    assert!(app.held_list(0.0, 800, 1000).is_some(), "and outlined");
+    assert!(
+        app.held_list((0.0, 0.0), 800, 1000).is_some(),
+        "and outlined"
+    );
     app.show_document(crate::DOCUMENT);
     app.dispatch(Command::GoTo(PageTarget::First));
     app.dispatch(Command::GoTo(PageTarget::Next));
@@ -460,12 +463,12 @@ fn what_is_held_in_a_tab_that_waits_is_neither_outlined_nor_let_go() {
     app.turning = Some(crate::drawing_ahead().read_out(read, || ()));
     a_click_waits(&mut app);
     app.show_document(second);
-    assert!(app.held_list(0.0, 800, 1000).is_none());
+    assert!(app.held_list((0.0, 0.0), 800, 1000).is_none());
     app.pressed(&Key::Named(NamedKey::Delete));
     assert_eq!(app.arranging.held(), held);
     rest(&mut app);
     assert_eq!(app.arranging.held(), held);
-    assert!(app.held_list(0.0, 800, 1000).is_some());
+    assert!(app.held_list((0.0, 0.0), 800, 1000).is_some());
 }
 
 /// The document whose tab is in front, and the one the viewer answers about.

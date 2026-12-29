@@ -278,6 +278,7 @@ pub(super) fn sized<W: NativeWindow + ?Sized>(
         width,
         height,
         inset: 0,
+        row: 0,
         scale,
     };
     let state = window.state_mut();

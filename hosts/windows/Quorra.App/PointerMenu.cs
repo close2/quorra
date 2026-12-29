@@ -191,7 +191,7 @@ internal sealed class PointerMenu
     {
         // Both of its parts stand from the start, so there is nothing for WinUI's button "…" to do.
         var flyout = new CommandBarFlyout { AlwaysExpanded = true };
-        bool worded = offered.Groups.Take(offered.Pictured).SelectMany(group => group).All(row => Fits(commands()[row].Label));
+        bool worded = offered.Groups.Take(offered.Pictured).SelectMany(group => group).All(row => Fits(AsSaidHere(row).Label));
         for (int group = 0; group < offered.Groups.Count; group++)
         {
             IList<ICommandBarElement> into =
@@ -202,7 +202,7 @@ internal sealed class PointerMenu
             }
             foreach (int row in offered.Groups[group])
             {
-                AppBarButton line = Button(commands()[row], group < offered.Pictured, flyout);
+                AppBarButton line = Button(AsSaidHere(row), group < offered.Pictured, flyout);
                 if (group < offered.Pictured && !worded)
                 {
                     // The tip and the name a screen reader says still have the words.
@@ -250,9 +250,19 @@ internal sealed class PointerMenu
     // on or off.
     private Command ALine(int row)
     {
-        Command command = commands()[row];
+        Command command = AsSaidHere(row);
         const uint Elsewhere = Native.QUORRA_MENU_LINE | Native.QUORRA_MENU_SWITCH;
-        return command with { Submenu = string.Empty, Shape = command.Shape & ~Elsewhere };
+        return command with { Shape = command.Shape & ~Elsewhere };
+    }
+
+    // The command with the words it has under the pointer, where no menu holds another: one from a menu
+    // inside a menu says that menu's name first, *Rotate View Left*.
+    private Command AsSaidHere(int row)
+    {
+        Command command = commands()[row];
+        return command.Submenu.Length == 0
+            ? command
+            : command with { Label = $"{command.Submenu} {command.Label}", Submenu = string.Empty };
     }
 
     // The name of the menu that `line` is in, which only the element WinUI made for it can carry.
@@ -296,7 +306,7 @@ internal sealed class PointerMenu
                 }
                 foreach (int row in group)
                 {
-                    own.SecondaryCommands.Add(Button(commands()[row], false, own));
+                    own.SecondaryCommands.Add(Button(AsSaidHere(row), false, own));
                 }
             }
         });

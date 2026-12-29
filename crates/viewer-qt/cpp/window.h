@@ -33,6 +33,7 @@
 #include <QVector>
 #include <QWidget>
 
+#include "message_line.h"
 #include "ribbon.h"
 #include "viewer-qt/src/bridge.cxx.h"
 
@@ -47,6 +48,7 @@ class QSplitter;
 class QStackedWidget;
 class QTabWidget;
 class QTimer;
+class QBoxLayout;
 class QToolBar;
 class QTreeView;
 
@@ -583,6 +585,7 @@ public:
     friend rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen);
     friend rust::Vec<rust::String> menu_bar_shown(rust::Box<Host> host);
     friend rust::Vec<rust::String> form_checks(rust::Box<Host> host);
+    friend rust::Vec<rust::String> message_checks(rust::Box<Host> host);
     /// Watches the window's `QWindow` for exposure once it exists, which is after `show`: §12.4.4's
     /// presentation parks while the window is not exposed (ADR 2300).
     void watchExposure();
@@ -702,6 +705,22 @@ private:
     /// ADR 0526; the text is `viewer_host::NOTICE`, so that two binaries of one program do not
     /// make two claims about one obligation.
     void showNotices();
+    /// *Notices*: everything the program said (`QtUpdate::said`, ADR 11213).
+    void showWhatWasSaid();
+    /// Makes the line above the page anew, or takes it away.
+    void showTheMessage();
+    /// `message` in `line`: its picture, its sentence, its buttons where they are shown, and *Hide It*.
+    void fillALine(QWidget* line, const QtMessage& message, bool buttons);
+    /// The buttons of `message`, added to a layout of `parent`.
+    void addTheActs(QBoxLayout* to, QWidget* parent, const QtMessage& message);
+    /// The lines the one above the page has no room for, in a list under `beneath`.
+    void showTheRest(QWidget* beneath, bool withoutTheFirst);
+    /// The pointer or the keyboard came to the line, or left it.
+    void holdTheLine(bool held);
+    /// Sets the clock by which a line for something done goes.
+    void lookAtTheLineAgain();
+    /// Gives the line the row the host says.
+    void placeTheLine();
     /// *Find a Command…* (`QtUpdate::find_command`): a list in which a person types what they want
     /// (ADR 11166).
     void findACommand();
@@ -775,7 +794,7 @@ private:
     bool toolEvent(QObject* watched, QEvent* event);
     /// The keys inside the tabs and the groups. Answers whether it is taken.
     bool keyInTheRibbon(QWidget* at, const QKeyEvent* event);
-    /// F6: the keyboard goes to the next of the tools, the side panel and the page.
+    /// F6: the keyboard goes to the next of the tools, the side panel, the page and the line above it.
     void goRound(bool backwards);
     /// The first thing of the open tab, or the open tab itself, gets the keyboard.
     void focusTheOpenTab();
@@ -930,6 +949,16 @@ private:
     QSplitter* split_ = nullptr;
     PageModel* pageModel_ = nullptr;
     PageArea* page_;
+    /// The page's area with the line above it.
+    PageRoom* room_ = nullptr;
+    /// By which a line for something done goes; none before there was one.
+    QTimer* lineClock_ = nullptr;
+    /// The number of the line that was read aloud.
+    quint64 saidAloud_ = 0;
+    /// Whether the line was made for a wide page's area.
+    bool lineIsWide_ = true;
+    /// Whether the pointer or the keyboard is on the line.
+    bool lineIsHeld_ = false;
     /// The images the page area shows, by the serial of the pixels each was copied from: what the
     /// last `showFrame` used and no more, so an image goes with the frame that stops showing it.
     QHash<quint64, QImage> keptImages_;

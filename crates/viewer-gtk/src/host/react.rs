@@ -8,11 +8,11 @@ use viewer_core::{Command, DocumentId};
 use super::pictures::ShowsPictures;
 
 use viewer_host::PresentationPump as _;
+use viewer_host::message_line::room;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::trace::Topic;
 
 use super::stand_in::{Pictures, place};
-use super::window::named;
 use super::{DOCUMENT, Host};
 
 impl Host {
@@ -46,7 +46,11 @@ impl Host {
                 if let Some(language) = language {
                     self.run(language, &mut queue);
                 }
+                let moved = room::moves_the_page(&command).then(|| room::scrolls(&command));
                 self.run(command, &mut queue);
+                if let Some(scrolled) = moved {
+                    self.settle_the_room(scrolled);
+                }
             }
             self.ask_for_windows();
             self.take_the_thread_back();
@@ -145,7 +149,7 @@ impl Host {
         // and a blank window is what a broken file looks like too. Said in all three hosts
         // (ADR 0564).
         if pages == 0 {
-            self.say(&viewer_host::no_pages(&named(&self.state.showing.path)));
+            self.say_no_pages(document);
         }
         self.state.showing.asking.opened();
         // A document opens at the window's levels, so the menu's ticks go back to them
@@ -200,6 +204,7 @@ impl Host {
     /// Idempotent and called after every pump, which is what keeps the window a function of the
     /// viewer's state rather than of the order events arrived in.
     pub(super) fn refresh(&mut self) {
+        self.show_the_line();
         let began = std::time::Instant::now();
         let generation = self.ui.probe.begin_refresh();
         let Pictures {

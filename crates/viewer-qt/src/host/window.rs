@@ -24,6 +24,7 @@ impl Host {
         self.scale = scale;
         // Qt's drawing pump looks at a document still opening, so nothing is armed for it here.
         let _ = self.sized(width, height, scale, SIZING);
+        self.scroll_on_with_the_line();
     }
 
     /// Which pieces of chrome this window may show, and whether it is full screen.

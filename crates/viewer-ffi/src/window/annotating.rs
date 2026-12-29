@@ -111,7 +111,7 @@ impl Window {
         }
     }
 
-    /// "Remove an attached file…": the names the removal is chosen from, kept for
+    /// "Remove an Attached File…": the names the removal is chosen from, kept for
     /// [`Self::detach_offered`] and their count answered. None is the in-process windows'
     /// sentence, said, and a count of zero (ADR 8494); so is a list the viewer has not given yet, with
     /// the sentence that says so.

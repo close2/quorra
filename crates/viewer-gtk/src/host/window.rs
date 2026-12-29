@@ -160,7 +160,7 @@ impl Host {
                 self.ui.split.set_end_child(None::<&gtk4::Widget>);
             }
         } else if self.ui.split.end_child().is_none() {
-            let page_area = self.ui.page_area.clone();
+            let page_area = self.ui.message.around.clone();
             self.ui.split.set_end_child(Some(&page_area));
             self.ui.split.set_position(PANEL_WIDTH);
         }
@@ -433,7 +433,8 @@ pub(super) fn build_window(
 
     let split = gtk4::Paned::new(gtk4::Orientation::Horizontal);
     // No start child yet: the panel goes in once the document names one to open on (ADR 5333).
-    split.set_end_child(Some(&overlay.clone()));
+    let message = super::message_line::Place::new(&overlay);
+    split.set_end_child(Some(&message.around));
     split.set_position(PANEL_WIDTH);
     split.set_resize_start_child(false);
 
@@ -572,6 +573,7 @@ pub(super) fn build_window(
         documents,
         split,
         page_area: overlay,
+        message,
         tools,
         commands,
         menu,

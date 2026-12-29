@@ -730,7 +730,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // "Remove an attached file…", the in-process windows' Edit menu entry (ADR 4147): the library
+    // "Remove an Attached File…", the in-process windows' Edit menu entry (ADR 4147): the library
     // offers the names, as every window lists them (ADR 8494), this host's dialogue shows them, and
     // the one chosen is answered by its position. An empty offer was said by the library.
     private async Task RemoveAttached()
@@ -749,7 +749,7 @@ public sealed partial class MainWindow : Window
             var card = new Microsoft.UI.Xaml.Controls.ContentDialog
             {
                 XamlRoot = Area.XamlRoot,
-                Title = "Remove an attached file",
+                Title = "Remove an Attached File",
                 Content = list,
                 PrimaryButtonText = "Remove",
                 CloseButtonText = "Cancel",

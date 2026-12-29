@@ -83,13 +83,6 @@ impl TurnNote {
         self.said |= turns;
         owed.then_some(ONLY_THE_VIEW)
     }
-
-    /// Says what is [`owed`](Self::owed), for a window whose words go where its notes go.
-    pub fn say(&mut self, command: &Command) {
-        if let Some(note) = self.owed(command) {
-            crate::tell!("{note}");
-        }
-    }
 }
 
 /// What [`TurnNote`] says.

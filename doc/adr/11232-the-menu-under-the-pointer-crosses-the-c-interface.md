@@ -11,7 +11,8 @@ behind the C interface, on [11173](11173-the-row-of-tools-crosses-the-c-interfac
 ## Decision
 
 1. **A menu is opened, read as places, and answered.** `quorra_window_context_menu` opens it and says how many groups there are and how many of them are small pictures; the lines are places in the
-   library's table of commands, as in the row and the ribbon. Nothing of it is written down in C#.
+   library's table of commands, as in the row and the ribbon. Nothing of it is written down in C#. A command that stands in a menu inside a menu says that one's name first, *Rotate View Left*:
+   the caller puts the two words of the row together.
 2. **The window behind the interface keeps the open menu, and with it the thing.** A caller names a line only. A line that is not in the open menu does nothing, and neither does one whose document is
    no longer in front. One menu is open at a time, and choosing ends it.
 3. **Four ways to ask**: at a point, with the keyboard, at a tab, and in a field whose control has a menu of its own. The last is for WinUI's text boxes, which know that they are asked but not where on

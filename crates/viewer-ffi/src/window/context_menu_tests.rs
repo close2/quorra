@@ -110,14 +110,14 @@ fn each_thing_has_its_own_lines() {
             (350.0, 50.0),
             vec![
                 vec!["Select All", "Text Box"],
-                vec!["Fit Page", "Fit Width"],
+                vec!["Fit Page", "Fit Width", "Left", "Right"],
             ],
         ),
         (
             (100.0, 210.0),
             vec![vec!["Follow the Link"], vec!["Delete"]],
         ),
-        ((250.0, 210.0), vec![vec!["Hold a Thing"], vec!["Delete"]]),
+        ((250.0, 210.0), vec![vec!["Move or Resize"], vec!["Delete"]]),
         ((100.0, 110.0), vec![vec!["Fit Fields"]]),
     ] {
         let asked = at(&window, place);
@@ -175,7 +175,7 @@ fn a_line_is_about_the_thing_under_the_pointer() {
     };
     lines(&mut window, comment);
     window
-        .choose_in_the_menu(row("Hold a Thing"))
+        .choose_in_the_menu(row("Move or Resize"))
         .expect("a line");
     assert_eq!(window.state.showing.annotating.held(), Some(COMMENT));
     window.state.showing.annotating = viewer_host::Annotating::default();
@@ -225,7 +225,7 @@ fn the_key_opens_it_at_what_has_the_focus() {
     assert_eq!(window.menu_open().expect("open").beside, None);
     let _ = window.state.showing.annotating.hold(COMMENT);
     let (names, _) = lines(&mut window, Asked::WithTheKeyboard);
-    assert_eq!(names, [vec!["Hold a Thing"], vec!["Delete"]]);
+    assert_eq!(names, [vec!["Move or Resize"], vec!["Delete"]]);
     assert!(window.menu_open().expect("open").beside.is_some());
 }
 

@@ -317,6 +317,9 @@ pub enum Does {
     WavyUnderline,
     /// §12.5.6.5's link the keyboard is on followed, which no key states.
     FollowLink,
+    /// Everything the program has said, with its time ([`crate::message_line::kept`]), which no key
+    /// states.
+    Notices,
     /// The row of buttons and the bar beneath it shown, or hidden, which no key states (ADR 10757).
     ToolBar,
     /// The tools in this form (ADR 11127), which no key states.
@@ -453,7 +456,8 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WavyUnderline
-            | Does::FollowLink => false,
+            | Does::FollowLink
+            | Does::Notices => false,
             Does::Chord { .. } => matches!(
                 self.means(system),
                 Some(Meaning::Window(
@@ -479,7 +483,8 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WavyUnderline
-            | Does::FollowLink => None,
+            | Does::FollowLink
+            | Does::Notices => None,
             Does::Chord { .. } => match self.means(system)? {
                 Meaning::Window(WindowAct::Separations) => Some(window.separations),
                 Meaning::Window(WindowAct::Guidelines) => Some(window.guidelines),
@@ -537,6 +542,8 @@ pub struct Chosen {
     pub said: Option<String>,
     /// The file dialogue the window puts up, for a [`Does::Files`] entry.
     pub files: Option<Files>,
+    /// Whether the window puts up the list of what was said, for [`Does::Notices`].
+    pub notices: bool,
 }
 
 impl From<Decided> for Chosen {
@@ -545,6 +552,7 @@ impl From<Decided> for Chosen {
             decided,
             said: None,
             files: None,
+            notices: false,
         }
     }
 }
@@ -567,6 +575,10 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
     match entry.does {
         Does::Files(files) => Chosen {
             files: Some(files),
+            ..Decided::Nothing.into()
+        },
+        Does::Notices => Chosen {
+            notices: true,
             ..Decided::Nothing.into()
         },
         Does::Chord { .. }
@@ -644,11 +656,16 @@ pub fn decided(
             crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
         }
         Does::FollowLink => follow_the_link(viewer),
+        Does::Notices => Decided::Say(NO_LIST_HERE.to_owned()),
         Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute => {
             Decided::Nothing
         }
     }
 }
+
+/// The sentence of a window that has no list of what was said yet.
+pub const NO_LIST_HERE: &str =
+    "This window has no list of its notices yet. They are on the terminal.";
 
 /// What the window says when the reader turns A738's setting on or off.
 #[must_use]

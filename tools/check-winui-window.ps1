@@ -538,7 +538,7 @@ try {
     Push $id 600 40
     Push $id 600 40 -Right
     $menu = Read-Under $id 'For the page'
-    Verdict (Test-Lines $menu 'Select All', 'Text Box', 'Fit Page', 'Fit Width') 'a right click on the empty page offers what fits it' $menu.Found
+    Verdict (Test-Lines $menu 'Select All', 'Text Box', 'Fit Page', 'Fit Width', 'Rotate View Left', 'Rotate View Right') 'a right click on the empty page offers what fits it' $menu.Found
     Verdict ((Get-Line $menu 'Select All').Keys -eq 'Ctrl+A') 'with its keys beside a line' "$((Get-Line $menu 'Select All').Keys)"
     Shoot 'menu-page'
     Type-Keys '{ESC}'

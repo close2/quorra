@@ -31,7 +31,8 @@ const RETIRED: [&str; 7] = [
 const NO_COMMAND: [&str; 1] = ["Actual size"];
 
 /// Where the windows are written, and what is shared between them.
-const WINDOWS: [&str; 4] = [
+const WINDOWS: [&str; 5] = [
+    "hosts/windows/Quorra.App",
     "crates/viewer-gtk/src",
     "crates/viewer-qt/src",
     "crates/viewer-qt/cpp",
@@ -115,10 +116,12 @@ fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
         let path = file.expect("a directory can be read").path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if path.is_dir() {
-            if name != "tests" && name != "headless" {
+            if !["tests", "headless", "bin", "obj"].contains(&&*name) {
                 sources(&path, into);
             }
-        } else if (name.ends_with(".rs") || name.ends_with(".cpp") || name.ends_with(".h"))
+        } else if [".rs", ".cpp", ".h", ".cs", ".xaml"]
+            .iter()
+            .any(|kind| name.ends_with(kind))
             && !name.ends_with("tests.rs")
             // The table itself, whose other words for a command are for who looks for the old name.
             && !path.ends_with("menu/table.rs")

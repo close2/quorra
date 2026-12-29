@@ -1264,6 +1264,24 @@ impl Viewer {
             .map(|open| open.document.bytes().clone())
     }
 
+    /// What a window may have to tell a person about `document`, in values and not in sentences
+    /// (ADR 11213). Its signatures are among them once [`Command::Report`] was answered.
+    ///
+    /// Walks the document's form and lists its files, so a window asks after page one is seen.
+    #[must_use]
+    pub fn facts(&self, document: DocumentId) -> Option<crate::Facts> {
+        self.documents.get(&document).map(crate::facts::facts)
+    }
+
+    /// Whether [`Self::facts`] will hold anything, asked before page one is drawn: of what opening the
+    /// file read and of its catalog's form, so that a window can keep room for a line.
+    #[must_use]
+    pub fn may_have_something_to_say(&self, document: DocumentId) -> bool {
+        self.documents
+            .get(&document)
+            .is_some_and(crate::facts::foreseen)
+    }
+
     /// What the field of that name holds in the document in front, on whichever page its widgets are:
     /// [`crate::Query::Fields`] answers for the pages shown, and [`crate::Edit::SetField`] sets a field
     /// of any.

@@ -143,6 +143,7 @@ fn main() {
         width,
         height,
         inset: 0,
+        row: 0,
         scale: 1.0,
     };
     let seconds = |at: Duration| at.as_secs_f64();

@@ -253,14 +253,8 @@ impl App {
         let Answer::Screen(mut quad) = self.viewer.query(Query::Screen(screen)) else {
             return None;
         };
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a panel width in pixels, which is hundreds"
-        )]
-        let edge = self.inset() as f32;
-        for x in quad.iter_mut().step_by(2) {
-            *x += edge;
-        }
+        let edge = self.corner();
+        crate::app::place_in_the_window(&mut quad, edge);
         Some(quad)
     }
 

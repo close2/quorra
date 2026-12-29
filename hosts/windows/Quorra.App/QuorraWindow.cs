@@ -386,7 +386,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void AttachChosen(ulong shown, string path, bool toPage) =>
         Library.Check("quorra_window_attach_chosen_for", Native.quorra_window_attach_chosen_for(handle, shown, path, toPage));
 
-    /// <summary>"Remove an attached file…": the names the library offers a removal from, kept by it, read in its order; none is said by the library and is an empty list (ADR 8494).</summary>
+    /// <summary>"Remove an Attached File…": the names the library offers a removal from, kept by it, read in its order; none is said by the library and is an empty list (ADR 8494).</summary>
     internal IReadOnlyList<string> OfferDetach()
     {
         nuint count = 0;

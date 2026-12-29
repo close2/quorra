@@ -46,6 +46,7 @@ mod faces;
 mod find;
 mod forms;
 mod input;
+mod message_line;
 mod notes;
 mod opening;
 mod panels;
@@ -151,6 +152,8 @@ pub struct Host {
     owes_its_report: Option<DocumentId>,
     /// Whether the strip of documents has changed since C++ last asked.
     documents_moved: bool,
+    /// The line above the page (ADR 11213).
+    line: message_line::Line,
     /// Whether the last document was closed, so the window should go with it.
     closing: bool,
     /// Device pixels per logical pixel, from the screen Qt put the window on.
@@ -367,6 +370,7 @@ fn nothing_changed() -> QtUpdate {
         clipboard: false,
         find_bar: false,
         notices: false,
+        said: false,
         find_command: false,
         print_dialogue: false,
         archive_dialogue: false,
@@ -467,6 +471,7 @@ impl Host {
             next_due: false,
             owes_its_report: None,
             documents_moved: false,
+            line: message_line::Line::default(),
             closing: false,
             scale: 1.0,
             // The panel is what this window opens with, and `o` is what takes it away.
@@ -542,6 +547,20 @@ impl NativeWindow for Host {
 
     fn say(&mut self, what: &str) {
         Self::say(self, what);
+    }
+
+    fn note(&mut self, what: &str) {
+        if !what.is_empty() {
+            viewer_host::tell!("note: {what}");
+        }
+    }
+
+    fn message_row(&self) -> u32 {
+        self.line.height(self.scale)
+    }
+
+    fn change_the_room(&mut self, change: viewer_host::message_line::room::Change, scrolled: bool) {
+        self.line.scrolls = scrolled.then_some(change.by);
     }
 
     fn decide_the_press(&mut self, press: viewer_host::Press) {

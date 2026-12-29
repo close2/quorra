@@ -122,6 +122,8 @@ pub struct Bridge {
     clicks: Vec<(NodeId, [f32; 4])>,
     /// The card a window drew for itself, where it put one up ([`Self::ask`]).
     cards: crate::asked::Cards,
+    /// What a line above the page says, while one stands ([`Self::stands`]).
+    line: Option<String>,
     /// What clients have asked for and the host has not yet drained.
     asked: mpsc::Receiver<Asked>,
     /// Whether an assistive technology has ever asked this program for its tree.
@@ -273,6 +275,7 @@ impl Bridge {
             Self {
                 current,
                 clicks: Vec::new(),
+                line: None,
                 cards: crate::asked::Cards::default(),
                 asked,
                 attended,
@@ -296,6 +299,7 @@ impl Bridge {
             Self {
                 current,
                 clicks: Vec::new(),
+                line: None,
                 cards: crate::asked::Cards::default(),
                 asked,
                 attended,
@@ -447,7 +451,17 @@ impl Bridge {
         }
         self.cards.gone();
         self.clicks = crate::tree::click_places(view);
-        self.put_out(crate::tree::build_noted(view, notes));
+        let mut update = crate::tree::build_noted(view, notes);
+        if let Some(words) = &self.line {
+            crate::asked::add_a_line(&mut update, words);
+        }
+        self.put_out(update);
+    }
+
+    /// What the line above the page says, with the pages from the next [`Self::speak`] on: read aloud when it
+    /// comes, without the keyboard leaving the page (ADR 11213).
+    pub fn stands(&mut self, words: Option<&str>) {
+        self.line = words.map(str::to_owned);
     }
 
     /// Publishes a card the window drew for itself, in place of the page it is over, until the next page is

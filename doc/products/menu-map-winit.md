@@ -237,7 +237,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Find a Command… |  | Alt+Q | there; the menu of a right click on the page leads to it | there | Alt+Q | ADR 10751, 11166 |
 | Keys |  | Shift+F1 | missing beneath: a list of keys | missing |  | ADR 10756 |
 | Quorra Help |  | F1 | missing beneath | missing |  | ADR 10751 |
-| Notices |  |  | missing beneath: what the window has said | missing |  | ADR 10759 |
+| Notices |  |  | there, in the list | missing |  | ADR 10759, 11213 |
 | Third-Party Notices |  |  | there, in the list | not in this window | ? |  |
 | About Quorra |  |  | missing beneath | missing |  | ADR 10989 |
 
