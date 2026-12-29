@@ -111,7 +111,7 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
         }
-        dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Say);
+        dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Broke);
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty, () => window, Guard, Commit, ToThePage);
         permissions = new WindowPermissions(
             () => Array.Find(new FrameworkElement[] { Menu, PermissionsButton, RibbonBar, Tools },
@@ -214,7 +214,8 @@ public sealed partial class MainWindow : Window
         string? refusal = Library.Refusal();
         if (refusal is not null)
         {
-            Say(refusal);
+            Broke(refusal, "Quorra cannot show a document: viewer_ffi.dll beside it is missing or of another version. "
+                + "Unpack or install Quorra again.");
             return;
         }
         string? differences = Library.Differences();
@@ -319,7 +320,7 @@ public sealed partial class MainWindow : Window
             }
             // First, so that the page's area has the room the line leaves it before a picture is shown there.
             messages.Refresh();
-            List<Owed> owed = window.TakeOwed();
+            List<Owed> owed = window.TakeOwed(Broke);
             if (owed.Count == 0)
             {
                 // Nothing is owed: the loop rests, which is when the next page is read ahead, and
@@ -343,7 +344,7 @@ public sealed partial class MainWindow : Window
                 Guard("a record the window owed", () => Act(record));
             }
         }
-        Say($"the window was still owing records after {SettleBound} batches, so this window stopped taking them");
+        Broke($"the window was still owing records after {SettleBound} batches, so this window stopped taking them");
     }
 
     private void ApplyChrome(WindowChrome state, int? panel)
@@ -736,11 +737,11 @@ public sealed partial class MainWindow : Window
         }
         catch (QuorraException refused)
         {
-            Say($"{what}: {refused.Message}");
+            Broke($"{what}: {refused.Message}");
         }
         catch (Exception failed)
         {
-            Say(Failed(what, failed));
+            Broke($"{what}: {Inner(failed)}");
         }
     }
 
@@ -1164,7 +1165,7 @@ public sealed partial class MainWindow : Window
                 // The window owes a PREFERENCES record, which Settle routes to the dialogues.
                 break;
             default:
-                Say($"{Library.ActName(act)}: not in this window yet (RFC 0010 step N3a)");
+                Broke($"no arm for the act {Library.ActName(act)}", "This window cannot do that yet.");
                 return;
         }
         Settle();
@@ -1377,14 +1378,14 @@ public sealed partial class MainWindow : Window
         // here, and it is said rather than ended on.
         catch (COMException busy)
         {
-            Say($"the clipboard refused the copy: {busy.Message}");
+            Broke($"the clipboard refused the copy: {busy.Message}", "This was not copied: another program is using the clipboard. Try it again.");
         }
     }
 
     // The one place a refusal from the library is handled: said, and the window carries on. Any
     // other exception an event handler meets — a COMException from WinUI, an overflow from a
     // checked cast, a viewer_ffi.dll of the wrong architecture (BadImageFormatException) — is said
-    // the same way with its type, where it used to end the process without a word (review 2396,
+    // the same way, its type in the inner words, where it used to end the process without a word (review 2396,
     // I03). App.UnhandledException says what escapes every Guard.
     private void Guard(string what, Action action)
     {
@@ -1394,20 +1395,30 @@ public sealed partial class MainWindow : Window
         }
         catch (QuorraException refused)
         {
-            Say($"{what}: {refused.Message}");
+            Broke($"{what}: {refused.Message}");
         }
         catch (Exception failed)
         {
-            Say(Failed(what, failed));
+            Broke($"{what}: {Inner(failed)}");
         }
     }
 
-    /// <summary>The sentence for an exception the library did not raise, with its type.</summary>
-    internal static string Failed(string what, Exception failed) =>
-        $"{what} failed: {failed.GetType().Name}: {failed.Message}";
+    /// <summary>The inner words of an exception: its message, and before it the type of one the library did
+    /// not raise.</summary>
+    internal static string Inner(Exception failed) =>
+        failed is QuorraException ? failed.Message : $"{failed.GetType().Name}: {failed.Message}";
 
-    /// <summary>Says what went wrong outside the window's own handlers, as Guard says it.</summary>
-    internal void SayFailure(string sentence) => Say(sentence);
+    /// <summary>Something went wrong inside this window. The person reads that it did, and the
+    /// <paramref name="inner"/> words, which name functions, stand in the list of notices and the log
+    /// (ADR 11276).</summary>
+    internal void Broke(string inner) => Broke(inner, "Something in this window did not work. Notices has the details.");
+
+    // The same where it is known what a person can no longer do, or can do about it.
+    private void Broke(string inner, string sentence)
+    {
+        Library.Keep(inner);
+        StatusLine.Text = sentence;
+    }
 
     // Windows.System.Launcher on what an OPEN_FILE or OPEN_URI record named. Its answer comes after
     // this batch, so a file or a URL it did not open is handed back through
@@ -1422,11 +1433,12 @@ public sealed partial class MainWindow : Window
             bool launched = kind == Native.QUORRA_OWED_OPEN_FILE
                 ? await Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(handed))
                 : await Launcher.LaunchUriAsync(new Uri(handed));
-            why = launched ? null : "Windows.System.Launcher answered that nothing was launched";
+            why = launched ? null : "Windows has no program for it";
         }
         catch (Exception error)
         {
-            why = error.Message;
+            Library.Keep($"a file or a link handed to Windows: {Inner(error)}");
+            why = "Windows could not open it";
         }
         if (why is string refused)
         {

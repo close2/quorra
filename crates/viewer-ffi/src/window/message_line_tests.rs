@@ -226,3 +226,26 @@ fn an_empty_panel_says_why() {
         Err(Status::OutOfRange)
     );
 }
+
+/// The row of a line that was put away stays empty when the area takes the size the row left it, and goes
+/// when the window or a panel beside it gives the area another room, which moves the page anyway.
+#[test]
+fn a_row_left_empty_goes_with_another_size() {
+    let mut window = opened("sized", true, ROW);
+    let (number, ..) = window.message(0).expect("a line");
+    window.message_hide(number);
+    window
+        .resize(400, 400 - ROW, 1.0)
+        .expect("the area beneath the row");
+    assert_eq!(
+        window.message_row(),
+        ROW,
+        "the row's own doing moves nothing"
+    );
+    window
+        .resize(300, 400 - ROW, 1.0)
+        .expect("a panel opened beside the page");
+    assert_eq!(window.message_row(), 0);
+    window.resize(300, 400, 1.0).expect("the area whole again");
+    assert_eq!(window.message_row(), 0);
+}

@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::copy_out;
+use super::shared::{copy_out, owned_text};
 use crate::status::Status;
 use crate::window::{MessageTextKind, NoticeTextKind, Notices, Window};
 use core::ffi::{c_char, c_int};
@@ -180,6 +180,23 @@ pub unsafe extern "C" fn quorra_notices_read(notices: *mut *mut Notices) -> c_in
     };
     *notices = Box::into_raw(Box::new(Notices::so_far()));
     Status::Ok.code()
+}
+
+/// Keeps words of the caller's own for the list, what went wrong inside its window among them.
+///
+/// # Safety
+///
+/// See the module documentation. `words` is a string of UTF-8 ending in a NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_notices_keep(words: *const c_char) -> c_int {
+    match owned_text(words) {
+        Ok(Some(words)) => {
+            Notices::keep(&words);
+            Status::Ok.code()
+        }
+        Ok(None) => Status::NullArgument.code(),
+        Err(()) => Status::NotUtf8.code(),
+    }
 }
 
 /// Releases the list. A null pointer is ignored.

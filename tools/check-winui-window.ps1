@@ -747,6 +747,13 @@ try {
     $inside = Test-Inside $id
     Verdict $inside.Whole 'the line ends inside a narrow window' $inside.Found
     Shoot 'line-narrow'
+    $more = Wait-For $id { $_.Name -in '1 more', 'What to Do' -and $_.Kind -eq 'Button' }
+    Press $more
+    $does = & $button 'Next Field'
+    $also = & $button 'Show Them'
+    Verdict ($null -ne $does -and $null -ne $also) 'and what can be done about either thing is behind its button' "'$($more.Name)' shows '$($does.Name)' and '$($also.Name)'"
+    Shoot 'line-narrow-more'
+    Type-Keys '{ESC}'
     Set-Size $id $wide 760
   }
   Step 'the line put away' {
@@ -789,6 +796,9 @@ try {
     $menu = Read-Under $id 'For this comment'
     Verdict $menu.There 'the menu of a comment is where the comment is now' "$($menu.Found), asked for at $($spot.X), $($spot.Y)"
     Shoot 'turned'
+    $box = (Wait-For $id { $_.Name -eq 'agree' -and $_.Kind -eq 'CheckBox' }).Element.Current.BoundingRectangle
+    Verdict ([Math]::Abs($box.Width - 25 * $size) -lt 3 -and [Math]::Abs($box.Height - 25 * $size) -lt 3) `
+      'the box to tick fills its own room there' "$($box.Width) by $($box.Height), of $(25 * $size)"
     Type-Keys '{ESC}'
     $spot = & $turned 600 40
     [Quorra.Hand]::Click($spot.X, $spot.Y, $true)
@@ -799,9 +809,19 @@ try {
   }
 
   Step 'the side panel' {
+    # What the turn said stands for some seconds, or goes when it is told to; the page does not move by that.
+    $hide = & $button 'Hide It' 1
+    if ($hide) { Press $hide }
     Push $id 600 40
     Type-Keys '{F4}'
     $choice = Wait-For $id { $_.Name -eq 'Panel' -and $_.Kind -eq 'ComboBox' }
+    Start-Sleep -Seconds 1
+    # Every line was put away before, and the page has another size: the room above it is the page's again.
+    $over = $choice.Element.Current.BoundingRectangle.Top
+    $field = (Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' }).Element.Current.BoundingRectangle
+    $top = $field.Top - 190 * $field.Width / 200
+    $row = $null -ne (& $line 1) -or $null -ne (& $button 'Hide It' 1)
+    Verdict (-not $row -and $top -lt $over) 'the row of a line put away goes when the panel gives the page another size' "a line: $row; the page begins at $top, the panel's first row at $over"
     (Get-Pattern $choice $expand).Expand()
     $contents = Wait-For $id { $_.Name -eq 'Contents' -and $_.Kind -eq 'ListItem' }
     $has = Wait-For $id { $_.Name -eq 'Files' -and $_.Kind -eq 'ListItem' }
@@ -829,6 +849,8 @@ try {
     $page = (Read-Page $id).Words
     Verdict ($page -eq '1' -and $focus -notlike 'ListItem*') 'Enter goes there and gives the page the keyboard' "page '$page', the keyboard at $focus"
     Shoot 'panel-pages'
+    $inner = @(Read-Elements $id | Where-Object Name -match 'quorra_[a-z]|Exception' | ForEach-Object Name)
+    Verdict ($inner.Count -eq 0) 'and the window shows nobody the name of an inner function' ($inner -join ', ')
   }
 } finally {
   if (-not $told.HasExited) { Stop-Process -Id $id -Force }

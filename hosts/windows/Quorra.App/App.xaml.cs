@@ -22,14 +22,14 @@ public partial class App : Application
         // 2396, I03).
         UnhandledException += (_, unhandled) =>
         {
-            string said = MainWindow.Failed("the window", unhandled.Exception);
+            string inner = $"the window: {MainWindow.Inner(unhandled.Exception)}";
             if (window is MainWindow open)
             {
-                open.SayFailure(said);
+                open.Broke(inner);
             }
             else
             {
-                Console.Error.WriteLine(said);
+                Console.Error.WriteLine(inner);
             }
             unhandled.Handled = true;
         };

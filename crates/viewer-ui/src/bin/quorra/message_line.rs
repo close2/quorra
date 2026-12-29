@@ -124,6 +124,11 @@ impl App {
 
     /// The page moves anyway, so the row of the line is what the lines of the document in front want.
     pub(crate) fn settle_the_room(&mut self, scrolled: bool) {
+        let document = self.documents.focused();
+        // A report with nothing to say is told by no event, and after it no line is to come.
+        if self.messages.expects(document) && self.viewer.report_is_made(document) {
+            self.messages.expect(document, false);
+        }
         let wanted = self.row_wanted();
         let Some(change) = self.room.settle(wanted) else {
             return;

@@ -3566,6 +3566,9 @@ int32_t quorra_window_message_act(quorra_window *window, uint64_t number, size_t
 #define QUORRA_NOTICE_SENTENCE 1u /* the line it stood as, or empty for what never stood there */
 #define QUORRA_NOTICE_WORDS    2u /* the longer words */
 int32_t quorra_notices_read(quorra_notice_list **notices);
+/* Keeps words of the caller's own there: the inner words of something that went wrong in its window, whose
+ * person is shown a plain sentence instead. */
+int32_t quorra_notices_keep(const char *words);
 void    quorra_notices_free(quorra_notice_list *notices);
 int32_t quorra_notices_count(const quorra_notice_list *notices, size_t *count);
 int32_t quorra_notices_when(const quorra_notice_list *notices, size_t index, int64_t *at,

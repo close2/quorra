@@ -394,16 +394,16 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
 
     /// <summary>The answer to a PASSWORD record: null for a prompt closed without one.</summary>
     internal void Password(ulong document, string? password) =>
-        Library.Check("quorra_window_password", Native.quorra_window_password(handle, document, password));
+        Library.CheckStillThere("quorra_window_password", Native.quorra_window_password(handle, document, password));
 
     /// <summary>The answer to the QUESTION record numbered <paramref name="question"/>.</summary>
     internal void Answer(ulong question, bool proceed) =>
-        Library.Check("quorra_window_answer_question",
+        Library.CheckStillThere("quorra_window_answer_question",
             Native.quorra_window_answer_question(handle, question, proceed));
 
     /// <summary>The answer to an ARCHIVE record: a negative index is a chooser closed with nothing chosen.</summary>
     internal void Archive(int target, int profile) =>
-        Library.Check("quorra_window_archive", Native.quorra_window_archive(handle, target, profile));
+        Library.CheckStillThere("quorra_window_archive", Native.quorra_window_archive(handle, target, profile));
 
     /// <summary>The answer to a PREFERENCES record: the author's name (empty for none) and the memo budget in whole MiB as text ("0" for none).</summary>
     internal void Preferences(string author, string memo) =>
@@ -419,7 +419,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
 
     /// <summary>The answer to a FREE_TEXT record: what the free text annotation says next, or null where the editor was closed and nothing is sent (ADR 8430).</summary>
     internal void SetFreeText(string? text) =>
-        Library.Check("quorra_window_set_free_text", Native.quorra_window_set_free_text(handle, text));
+        Library.CheckStillThere("quorra_window_set_free_text", Native.quorra_window_set_free_text(handle, text));
 
     /// <summary>Which file the document in front is, held while this host's picker is up for <see cref="AttachChosen"/> (ADR 10011).</summary>
     internal ulong DocumentShown()
@@ -450,7 +450,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
 
     /// <summary>The offered file at <paramref name="index"/> taken out of the document, and the offer closed (ADR 8494).</summary>
     internal void Detach(int index) =>
-        Library.Check("quorra_window_detach", Native.quorra_window_detach(handle, checked((nuint)index)));
+        Library.CheckStillThere("quorra_window_detach", Native.quorra_window_detach(handle, checked((nuint)index)));
 
     /// <summary>The default answer to a FRESH_COPY record: the copy under the document's own handler is written beside the document (ADR 4219).</summary>
     internal void FreshCopy() =>
@@ -462,16 +462,17 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
 
     /// <summary>The answer to a SCRIPT record, as a QUORRA_SCRIPT_ANSWER_*.</summary>
     internal void AnswerScript(ulong document, uint how) =>
-        Library.Check(
+        Library.CheckStillThere(
             "quorra_window_answer_script",
             Native.quorra_window_answer_script(handle, document, how, 0, null));
 
     /// <summary>The print a PRINT record let through is over.</summary>
     internal void PrintFinished() =>
-        Library.Check("quorra_window_print_finish", Native.quorra_window_print_finish(handle));
+        Library.CheckStillThere("quorra_window_print_finish", Native.quorra_window_print_finish(handle));
 
-    /// <summary>Everything owed since the last call, copied out and the batch freed.</summary>
-    internal List<Owed> TakeOwed()
+    /// <summary>Everything owed since the last call, copied out and the batch freed; <paramref name="unread"/>
+    /// is told of a record that could not be read.</summary>
+    internal List<Owed> TakeOwed(Action<string> unread)
     {
         nint taken = 0;
         Library.Check("quorra_window_take_owed", Native.quorra_window_take_owed(handle, &taken));
@@ -483,8 +484,8 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             nuint count = Native.quorra_owed_count(owed);
             for (nuint index = 0; index < count; index++)
             {
-                // Each record is read on its own: one the library refuses to give up is said in
-                // its place and the rest of the batch is still read, since a record dropped with
+                // Each record is read on its own: one the library refuses to give up is told of
+                // and the rest of the batch is still read, since a record dropped with
                 // the ones after it can leave a question's single slot waiting for an answer this
                 // window was never asked for (review 2396, I02).
                 try
@@ -493,9 +494,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
                 }
                 catch (QuorraException refused)
                 {
-                    records.Add(new Owed(Native.QUORRA_OWED_SAID,
-                        $"record {index} of what the window owed could not be read: {refused.Message}",
-                        0, 0, Array.Empty<bool>(), null, null, null));
+                    unread($"record {index} of what the window owed: {refused.Message}");
                 }
             }
             return records;

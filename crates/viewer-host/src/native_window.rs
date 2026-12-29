@@ -1178,6 +1178,11 @@ pub trait NativeWindow {
 
     /// The page moves anyway, so the row of the line is what the lines of the document in front want.
     fn settle_the_room(&mut self, scrolled: bool) {
+        let document = self.state().documents.focused();
+        // A report with nothing to say is told by no event, and after it no line is to come.
+        if self.state().messages.expects(document) && self.state().viewer.report_is_made(document) {
+            self.state_mut().messages.expect(document, false);
+        }
         let state = self.state();
         let shown =
             !state.presenting.full_screen() && state.messages.wants_room(state.documents.focused());

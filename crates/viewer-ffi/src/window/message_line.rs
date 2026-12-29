@@ -78,6 +78,9 @@ pub(super) struct Line {
     pub(super) height: u32,
     /// How far the page is scrolled on once its area has its new height, in device pixels.
     pub(super) scrolls: Option<i32>,
+    /// The room the page's area and the row above it have together, width, height and scale, when the
+    /// caller last told a size: another one moves the page, and the row's coming and going does not.
+    pub(super) room: Option<(u32, u32, f32)>,
     /// When the line is to be looked at again, because one that says what was done goes by itself.
     pub(super) again: Option<Instant>,
     /// What stood when the caller last asked: how often the lines had changed, of which document and in
@@ -212,6 +215,13 @@ impl Window {
         }
     }
 
+    /// Whether an area of `width` by `height` device pixels stands in another room than the last did, asked
+    /// once for each size before it is taken in. The first is none.
+    pub(super) fn another_room(&mut self, width: u32, height: u32, scale: f32) -> bool {
+        let now = (width, height.saturating_add(self.message_row()), scale);
+        self.line.room.replace(now).is_some_and(|last| last != now)
+    }
+
     /// Takes away what has had its time, and keeps when to look again.
     pub(super) fn look_at_the_line(&mut self, now: Instant) {
         let document = self.state.documents.focused();
@@ -285,6 +295,12 @@ impl NoticeTextKind {
 }
 
 impl Notices {
+    /// Keeps words of the caller's own for the list: what went wrong inside its window, where a person is
+    /// shown a plain sentence.
+    pub fn keep(words: &str) {
+        super::keep_for_the_notices(words);
+    }
+
     /// The process's list as it stands, ending with how much of it the bound took where it took any.
     #[must_use]
     pub fn so_far() -> Self {
