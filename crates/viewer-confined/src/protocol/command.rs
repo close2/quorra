@@ -227,6 +227,10 @@ pub(super) mod command_kind {
     // the viewer that lays the pages out, and only the host reads the reader's settings (ADR
     // 11241).
     pub(in crate::protocol) const LAYOUT_WHERE_UNSTATED: u8 = 76;
+    /// `Command::BackTo`.
+    pub(in crate::protocol) const BACK_TO: u8 = 77;
+    /// `Command::TakeOut`.
+    pub(in crate::protocol) const TAKE_OUT: u8 = 78;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -653,6 +657,12 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         }
         Command::Redo => {
             writer.u8(k::REDO);
+        }
+        Command::BackTo(at) => {
+            writer.u8(k::BACK_TO).u32(at.edits).u32(at.acts);
+        }
+        Command::TakeOut(at) => {
+            writer.u8(k::TAKE_OUT).u32(at.edits).u32(at.acts);
         }
         Command::Extract { name } => {
             writer.u8(k::EXTRACT).str(name);
@@ -1352,6 +1362,8 @@ pub(crate) fn decode_command_holding(
         k::EDIT => Command::Edit(decode_edit(&mut reader)?),
         k::UNDO => Command::Undo,
         k::REDO => Command::Redo,
+        k::BACK_TO => Command::BackTo(super::moment(&mut reader)?),
+        k::TAKE_OUT => Command::TakeOut(super::moment(&mut reader)?),
         k::EXTRACT => Command::Extract {
             name: reader.string("an attachment's name")?,
         },

@@ -28,6 +28,10 @@ pub(super) struct Unwritten {
     undone: Vec<u64>,
     /// The field whose typing the last step is: more of it is the same step to an undo (ADR 7933).
     typing: Option<QualifiedName>,
+    /// Whether the document went over several steps at once. A moment is counted in edits and not
+    /// in these steps, so which of them it stands at is not known, and an undo or a redo from there
+    /// leads to a state no number here names.
+    leapt: bool,
     /// The last number given.
     last: u64,
     /// The state each save wrote whose bytes are not known to be on the disk, oldest first.
@@ -81,14 +85,26 @@ impl Unwritten {
 
     /// The last step was taken back.
     pub(super) fn undo(&mut self) {
+        if self.leapt {
+            return self.changed();
+        }
         self.typing = None;
         self.undone.extend(self.done.pop());
     }
 
     /// The last step taken back was given back.
     pub(super) fn redo(&mut self) {
+        if self.leapt {
+            return self.changed();
+        }
         self.typing = None;
         self.done.extend(self.undone.pop());
+    }
+
+    /// The document went back to one of its moments, or on to one: a state no file is known to hold.
+    pub(super) fn went_back(&mut self) {
+        self.leapt = true;
+        self.changed();
     }
 
     /// The document as it stands went into the bytes of `save`. A number that has a state keeps it,

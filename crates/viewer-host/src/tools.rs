@@ -502,6 +502,8 @@ pub struct Look {
     pub page: PageField,
     /// The size's field.
     pub size: SizeField,
+    /// What *Undo* and *Redo* say they would do ([`Entry::tip_with`]).
+    pub steps: crate::past::Steps,
 }
 
 /// What the tools show now. `display` is the display's device pixels for each logical one, and
@@ -544,6 +546,7 @@ pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool)
             Some(Tool::TextBox | Tool::AttachedFile | Tool::Measure) => Aim::Point,
         },
         hidden: window.tools.hidden,
+        steps: crate::past::Steps::of(&window.viewer, window.documents.focused()),
         page: page_field(&window.viewer),
         size: size_field(&window.viewer, display),
     }

@@ -30,6 +30,7 @@ mod interpretation;
 pub(crate) mod kept;
 mod magnification;
 mod pages;
+mod past;
 
 pub(crate) use edits::Doing;
 pub(crate) use magnification::raster_extent;
@@ -1022,6 +1023,17 @@ pub(crate) enum Done {
     ///
     /// A step to undo, whose whole effect is what [`Open::beside`] holds after it (ADR 10051).
     Acted,
+    /// An earlier line of the list taken out by itself, with what came after it left standing.
+    ///
+    /// **An entry of its own rather than a hole in the log**, so that an undo puts the line back:
+    /// no change is without its undo (ADR 10840, point 5). A replay passes over the entries between
+    /// the two moments, and gives out the numbers they gave (ADR 11257).
+    TakeOut {
+        /// The moment before the line.
+        from: crate::Moment,
+        /// The moment after it, which is its name in the list.
+        at: crate::Moment,
+    },
 }
 
 impl Done {
@@ -1077,7 +1089,8 @@ impl Done {
             | Self::Move { .. }
             | Self::Resize { .. }
             | Self::Import { .. }
-            | Self::Acted => None,
+            | Self::Acted
+            | Self::TakeOut { .. } => None,
         }
     }
 
@@ -1100,7 +1113,8 @@ impl Done {
             | Self::Move { .. }
             | Self::Resize { .. }
             | Self::Import { .. }
-            | Self::Acted => None,
+            | Self::Acted
+            | Self::TakeOut { .. } => None,
         }
     }
 }

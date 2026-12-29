@@ -110,9 +110,17 @@ impl App {
 
     /// The lines of the list now.
     pub(crate) fn command_lines(&self) -> Vec<Line> {
-        self.commands
+        let mut lines = self
+            .commands
             .search
-            .lines(SYSTEM, &|entry| self.command_dimmed(entry))
+            .lines(SYSTEM, &|entry| self.command_dimmed(entry));
+        self.steps().beneath(&mut lines);
+        lines
+    }
+
+    /// What *Undo* and *Redo* would do to the document in front.
+    fn steps(&self) -> viewer_host::past::Steps {
+        viewer_host::past::Steps::of(&self.viewer, self.documents.focused())
     }
 
     /// Why `entry` can do nothing in this window now.
@@ -133,6 +141,8 @@ impl App {
             Needs::AnotherDocument => self.documents.len() > 1,
             Needs::LongDraw => self.still_drawing.is_some(),
             Needs::Conversion => self.converter.is_running(),
+            Needs::ToUndo => self.steps().undo.is_some(),
+            Needs::ToRedo => self.steps().redo.is_some(),
             // This window has none, and said so above.
             Needs::LargeTools => false,
         })

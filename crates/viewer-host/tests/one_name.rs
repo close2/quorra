@@ -125,6 +125,8 @@ fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
             && !name.ends_with("tests.rs")
             // The table itself, whose other words for a command are for who looks for the old name.
             && !path.ends_with("menu/table.rs")
+            // The sentences of what was done, which begin with a thing on the page and no command.
+            && !path.ends_with("viewer-host/src/past.rs")
         {
             into.push(path);
         }

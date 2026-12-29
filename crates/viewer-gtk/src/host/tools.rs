@@ -822,7 +822,7 @@ impl Host {
         let of_the_ribbon = self.ui.tools.ribbon.lamps();
         for lamp in filled.lamps.iter().chain(&lamps).chain(&of_the_ribbon) {
             if let Some(lit) = look.lit.iter().find(|lit| lit.entry == lamp.index) {
-                light(&lamp.button, *lit);
+                light(&lamp.button, *lit, &look.steps);
             }
         }
         for lamp in &filled.lamps {
@@ -965,7 +965,7 @@ impl Host {
 }
 
 /// `button` as `lit` says it stands.
-fn light(button: &gtk4::Button, lit: tools::Lit) {
+fn light(button: &gtk4::Button, lit: tools::Lit, steps: &viewer_host::past::Steps) {
     let entry = &ENTRIES[lit.entry];
     if lit.on {
         button.set_state_flags(gtk4::StateFlags::CHECKED, false);
@@ -977,9 +977,11 @@ fn light(button: &gtk4::Button, lit: tools::Lit) {
     } else {
         button.remove_css_class("quorra-faint");
     }
-    let about = lit.dimmed.unwrap_or(entry.tip);
-    button.set_tooltip_text(Some(&tip(entry, about)));
-    button.update_property(&[gtk4::accessible::Property::Description(about)]);
+    let about = lit
+        .dimmed
+        .map_or_else(|| entry.tip_with(steps), std::borrow::Cow::Borrowed);
+    button.set_tooltip_text(Some(&tip(entry, &about)));
+    button.update_property(&[gtk4::accessible::Property::Description(&about)]);
     button.update_state(&[
         gtk4::accessible::State::Disabled(lit.dimmed.is_some()),
         gtk4::accessible::State::Pressed(if lit.on {

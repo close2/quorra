@@ -192,8 +192,8 @@ pub enum Event {
         /// Whether anything is unsaved.
         dirty: bool,
     },
-    /// An [`Undo`](crate::Command::Undo) or a [`Redo`](crate::Command::Redo) that crossed no edit of
-    /// a person's: it took back or gave back what the document did to its own fields, or there was
+    /// An [`Undo`](crate::Command::Undo), a [`Redo`](crate::Command::Redo) or a
+    /// [`BackTo`](crate::Command::BackTo) that crossed no edit of a person's: it took back or gave back what the document did to its own fields, or there was
     /// nothing to undo.
     ///
     /// For a host that keeps its person's edits to make them again elsewhere: an undo of a button's
@@ -201,6 +201,13 @@ pub enum Event {
     PassedNoEdit {
         /// Which document.
         document: DocumentId,
+    },
+    /// A [`TakeOut`](crate::Command::TakeOut) that took nothing out, and why.
+    HeldInPlace {
+        /// Which document.
+        document: DocumentId,
+        /// Why the entry cannot be taken out by itself.
+        by: crate::HeldBy,
     },
     /// The document, with §7.5.6's update appended. Write it somewhere.
     ///

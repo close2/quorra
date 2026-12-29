@@ -99,6 +99,7 @@ mod notes;
 mod open;
 mod page_index;
 mod page_pixels;
+mod past;
 mod presentation;
 mod query;
 mod questions;
@@ -136,6 +137,7 @@ pub use located::Located;
 pub use notes::is_a_repair;
 pub use open::{Preparation, PreparationStop, Prepared, ZOOM_STEP};
 pub use page_pixels::{PagePixels, PixelSerial};
+pub use past::{Deed, HeldBy, Moment, PageName, PastEntry, Step, Thing};
 /// What [`Edit::SetField`] puts into a field: §12.7.5.3's characters, §12.7.5.4's chosen options,
 /// or nothing.
 ///

@@ -440,6 +440,8 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::Edit(..)
         | Command::Undo
         | Command::Redo
+        | Command::BackTo(..)
+        | Command::TakeOut(..)
         | Command::Activate(..)
         | Command::Focused(..)
         | Command::CommitField { .. }

@@ -1084,6 +1084,8 @@ impl Viewer {
             Command::Edit(edit) => self.edit(edit, events),
             Command::Undo => self.move_cursor(-1, events),
             Command::Redo => self.move_cursor(1, events),
+            Command::BackTo(at) => self.back_to(at, events),
+            Command::TakeOut(at) => self.take_out(at, events),
             Command::Save => {
                 if let Some(id) = self.focused {
                     self.save(id, events, None, editing::Store::AsMarked);
@@ -1277,6 +1279,24 @@ impl Viewer {
     #[must_use]
     pub fn facts(&self, document: DocumentId) -> Option<crate::Facts> {
         self.documents.get(&document).map(crate::facts::facts)
+    }
+
+    /// Everything done to `document`, the newest first: what an undo would take back, what a redo
+    /// would do again, and where it was saved. Empty for a document not open and for one nothing was
+    /// done to.
+    #[must_use]
+    pub fn past(&self, document: DocumentId) -> Vec<crate::PastEntry> {
+        self.documents.get(&document).map_or_default(Open::past)
+    }
+
+    /// What [`Command::Undo`] would take back in `document` now, and what [`Command::Redo`] would do
+    /// again: the two sentences a window's menu wants without the list ([`Self::past`]).
+    #[must_use]
+    pub fn undo_and_redo(
+        &self,
+        document: DocumentId,
+    ) -> (Option<crate::Step>, Option<crate::Step>) {
+        self.documents.get(&document).map_or_default(Open::steps)
     }
 
     /// Whether [`Self::facts`] will hold anything, asked before page one is drawn: of what opening the

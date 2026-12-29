@@ -175,7 +175,7 @@ impl Host {
         };
         wanted
             .entries()
-            .map(|(index, entry)| self.entry_shown(index, entry))
+            .map(|(index, entry)| self.entry_in_a_menu(index, entry))
             .collect()
     }
 
@@ -210,18 +210,21 @@ impl Host {
     /// What *Find a Command…* lists for what was typed, the likeliest first (ADR 11166).
     pub(crate) fn command_lines(&self, typed: &str) -> Vec<crate::bridge::ffi::QtCommandLine> {
         let recent = &self.state.recent_commands;
-        viewer_host::command_search::found(keys::SYSTEM, typed, recent, &|entry| {
+        let mut lines = viewer_host::command_search::found(keys::SYSTEM, typed, recent, &|entry| {
             entry.dimmed(&self.state)
-        })
-        .into_iter()
-        .map(|line| crate::bridge::ffi::QtCommandLine {
-            index: line.entry,
-            beneath: line.beneath(),
-            name: line.name.to_owned(),
-            key: line.key.unwrap_or_default(),
-            enabled: line.dimmed.is_none(),
-        })
-        .collect()
+        });
+        viewer_host::past::Steps::of(&self.state.viewer, self.state.documents.focused())
+            .beneath(&mut lines);
+        lines
+            .into_iter()
+            .map(|line| crate::bridge::ffi::QtCommandLine {
+                index: line.entry,
+                beneath: line.beneath(),
+                name: line.name.to_owned(),
+                key: line.key.unwrap_or_default(),
+                enabled: line.dimmed.is_none(),
+            })
+            .collect()
     }
 
     /// The command at `index` was chosen from that list: it is done, and remembered at its head.

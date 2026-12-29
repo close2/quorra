@@ -237,7 +237,7 @@ pub const ENTRIES: &[Entry] = &[
         row: None,
         picture: Picture::Family("Arrow Undo"),
         also: &["revert", "step back", "take back"],
-        needs: Needs::Nothing,
+        needs: Needs::ToUndo,
     },
     Entry {
         heading: Heading::Edit,
@@ -257,7 +257,7 @@ pub const ENTRIES: &[Entry] = &[
         row: None,
         picture: Picture::Family("Arrow Redo"),
         also: &["repeat", "again"],
-        needs: Needs::Nothing,
+        needs: Needs::ToRedo,
     },
     Entry {
         heading: Heading::Edit,

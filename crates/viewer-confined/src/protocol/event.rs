@@ -89,6 +89,8 @@ mod event_kind {
     pub(in crate::protocol) const APPENDED: u8 = 37;
     /// An undo or a redo that crossed no edit of a person's (ADR 10167).
     pub(in crate::protocol) const PASSED_NO_EDIT: u8 = 38;
+    /// `Event::HeldInPlace`.
+    pub(in crate::protocol) const HELD_IN_PLACE: u8 = 39;
 }
 
 /// Encodes one event.
@@ -386,6 +388,16 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
         }
         Event::PassedNoEdit { document } => {
             writer.u8(k::PASSED_NO_EDIT).document(*document);
+        }
+        Event::HeldInPlace { document, by } => {
+            writer.u8(k::HELD_IN_PLACE).document(*document);
+            match by {
+                viewer_core::HeldBy::Later(at) => writer.u8(0).u32(at.edits).u32(at.acts),
+                viewer_core::HeldBy::AScript => writer.u8(1),
+                viewer_core::HeldBy::ItsReach => writer.u8(2),
+                viewer_core::HeldBy::NoChange => writer.u8(3),
+                viewer_core::HeldBy::Gone => writer.u8(4),
+            };
         }
         Event::LayersChanged { document } => {
             writer.u8(k::LAYERS_CHANGED).document(*document);
@@ -788,6 +800,22 @@ fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
         },
         k::PASSED_NO_EDIT => Event::PassedNoEdit {
             document: reader.document(what)?,
+        },
+        k::HELD_IN_PLACE => Event::HeldInPlace {
+            document: reader.document(what)?,
+            by: match reader.u8("what holds an entry")? {
+                0 => viewer_core::HeldBy::Later(super::moment(reader)?),
+                1 => viewer_core::HeldBy::AScript,
+                2 => viewer_core::HeldBy::ItsReach,
+                3 => viewer_core::HeldBy::NoChange,
+                4 => viewer_core::HeldBy::Gone,
+                tag => {
+                    return Err(ProtocolError::Unrecognised {
+                        what: "what holds an entry",
+                        value: u32::from(tag),
+                    });
+                }
+            },
         },
         k::LAYERS_CHANGED => Event::LayersChanged {
             document: reader.document(what)?,

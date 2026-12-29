@@ -349,6 +349,10 @@ pub enum Needs {
     Conversion,
     /// The tools in the form with words, in sight.
     LargeTools,
+    /// Something changed, and not taken back.
+    ToUndo,
+    /// Something taken back, with nothing new done since.
+    ToRedo,
 }
 
 impl Needs {
@@ -363,6 +367,8 @@ impl Needs {
             Self::LongDraw => Some("No page is taking long to draw."),
             Self::Conversion => Some("No archive copy is being made."),
             Self::LargeTools => Some("Only the large tools with words can be folded away."),
+            Self::ToUndo => Some("There is no change to take back."),
+            Self::ToRedo => Some("There is nothing taken back that could be done again."),
         }
     }
 
@@ -379,6 +385,19 @@ impl Needs {
             Self::LongDraw => window.warned.is_some(),
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
+            Self::ToUndo | Self::ToRedo => {
+                let document = window.documents.focused();
+                let (undo, redo) = window.viewer.undo_and_redo(document);
+                let there = if self == Self::ToUndo { undo } else { redo };
+                // A change the viewer has not been given yet is one to take back, or takes away
+                // what could be done again; which of them is known once it is carried out.
+                there.is_some()
+                    || crate::loading::documents_with_an_edit(
+                        &window.behind_the_turn,
+                        &window.viewer,
+                    )
+                    .contains(&document)
+            }
         }
     }
 }

@@ -1165,6 +1165,12 @@ answers in two places"
             // is kept beside it (ADR 10167).
             Event::Closed(document) => self.messages.forget(document),
             Event::PassedNoEdit { .. } => {}
+            Event::HeldInPlace { document, by } => {
+                let said = viewer_host::past::held(by, &self.viewer.past(document));
+                viewer_host::say!("{said}");
+                self.refused.say(said);
+                self.redraw();
+            }
             Event::PageChanged {
                 document,
                 index,

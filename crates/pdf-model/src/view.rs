@@ -1452,6 +1452,27 @@ impl ViewState {
         }
     }
 
+    /// How many object numbers past the file's own this state has given out: the count that
+    /// [`Self::numbers_at_least`] takes.
+    #[must_use]
+    pub fn numbers_given(&self) -> u32 {
+        self.allocated
+    }
+
+    /// The object number the next thing added will have.
+    #[must_use]
+    pub fn number_to_come(&self, document: &Document) -> u32 {
+        self.next_number(document)
+    }
+
+    /// Counts at least `given` object numbers as given out.
+    ///
+    /// For a replay that leaves out something once added: what was added after it was named by its
+    /// number, and has to get that number again (ADR 11257).
+    pub fn numbers_at_least(&mut self, given: u32) {
+        self.allocated = self.allocated.max(given);
+    }
+
     /// Starts the numbering again once nothing allocated is held any more.
     ///
     /// A replay clears every addition and every attachment before it re-applies the log, and the

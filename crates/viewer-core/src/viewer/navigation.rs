@@ -29,10 +29,7 @@ impl Viewer {
     /// A step is an entry, except that a field's typing and the commit or abandonment that ended
     /// it are one step ([`crate::open::Open::steps_at`], ADR 7933).
     pub(super) fn move_cursor(&mut self, by: isize, events: &mut Vec<Event>) {
-        let Some(id) = self.focused else { return };
-        let Some(open) = self.focused_mut() else {
-            return;
-        };
+        let Some(open) = self.focused() else { return };
         let mut cursor = open.cursor;
         for _ in 0..by.unsigned_abs() {
             let next = if by < 0 {
@@ -43,18 +40,75 @@ impl Viewer {
             let Some(next) = next else { break };
             cursor = next;
         }
+        self.stand_at(cursor, events);
+    }
+
+    /// [`Command::BackTo`]: the log's cursor put where `at` names, or at the end of the typing that
+    /// moment is inside.
+    pub(super) fn back_to(&mut self, at: crate::Moment, events: &mut Vec<Event>) {
+        let Some(open) = self.focused() else { return };
+        let place = open.place_of(at);
+        let end = open.log.len();
+        let cursor = (place..=end).find(|at| open.steps_at(*at));
+        // not a repair: past the last edit nothing is typed, so a step stops at the log's end.
+        self.stand_at(cursor.unwrap_or(end), events);
+    }
+
+    /// [`Command::TakeOut`]: one entry of the list taken out by itself. What is being typed is
+    /// committed first, as before a save, so that the list the person chose from is the one asked.
+    pub(super) fn take_out(&mut self, at: crate::Moment, events: &mut Vec<Event>) {
+        let Some(id) = self.focused else { return };
+        if let Some(refused) = self.read_only(id, pdf_model::restriction::Operation::Annotate) {
+            events.push(refused);
+            return;
+        }
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
+        super::editing::commit_every_typing(id, open, events);
+        super::scripts::another_act(open);
+        match open.taking_out(at) {
+            Ok((done, entries)) => {
+                self.rebuilt(entries, events, |open| open.take_out(done));
+            }
+            Err(by) => events.push(Event::HeldInPlace { document: id, by }),
+        }
+    }
+
+    /// Puts the log's cursor at `cursor` and rebuilds the state there.
+    fn stand_at(&mut self, cursor: usize, events: &mut Vec<Event>) {
+        let (Some(id), Some(open)) = (self.focused, self.focused()) else {
+            return;
+        };
         let crossed = open.cursor.min(cursor)..open.cursor.max(cursor);
-        let a_persons = |entry: &crate::open::Done| !matches!(entry, crate::open::Done::Acted);
         if !open
             .log
             .get(crossed.clone())
-            .is_some_and(|entries| entries.iter().any(a_persons))
+            .is_some_and(|entries| entries.iter().any(crate::open::Done::is_a_persons))
         {
             events.push(Event::PassedNoEdit { document: id });
         }
         if crossed.is_empty() {
             return;
         }
+        self.rebuilt(crossed, events, |open| {
+            open.cursor = cursor;
+            open.replay();
+        });
+    }
+
+    /// Rebuilds the focused document's state by `rebuild`, which crosses the entries `crossed` of
+    /// its log, and says what that moved.
+    fn rebuilt(
+        &mut self,
+        crossed: std::ops::Range<usize>,
+        events: &mut Vec<Event>,
+        rebuild: impl FnOnce(&mut crate::open::Open),
+    ) {
+        let Some(id) = self.focused else { return };
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
         // Asked on both sides of the step: a deleted annotation carries its file only on the side
         // where it is still on the page.
         let files_among = |open: &crate::open::Open| {
@@ -66,8 +120,7 @@ impl Viewer {
         };
         let before = files_among(open);
         let (left, count) = (open.page_index, open.page_count);
-        open.cursor = cursor;
-        open.replay();
+        rebuild(open);
         if open
             .focus
             .is_some_and(|annotation| !super::editing::on_an_open_page(open, annotation))

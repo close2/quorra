@@ -1632,6 +1632,10 @@ pub trait NativeWindow {
             // window that keeps its edits beside its viewer, which this one does not (ADR 10167).
             Event::Closed(document) => self.state_mut().messages.forget(document),
             Event::Damage(_) | Event::PassedNoEdit { .. } => {}
+            Event::HeldInPlace { document, by } => {
+                let said = crate::past::held(by, &self.state().viewer.past(document));
+                self.tell(&said);
+            }
             Event::PageChanged {
                 document,
                 index,

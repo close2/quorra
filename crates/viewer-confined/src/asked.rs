@@ -129,6 +129,7 @@ impl Claim {
             | Event::Transition { .. }
             | Event::Dirty { .. }
             | Event::PassedNoEdit { .. }
+            | Event::HeldInPlace { .. }
             | Event::Poster { .. }
             | Event::Refused { .. }
             | Event::Warned { .. }

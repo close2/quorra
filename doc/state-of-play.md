@@ -321,8 +321,8 @@ and every place ISO 32000-2 overrides the text, or the text says too little, ref
 in a form field** — where the host keeps the *point* it
 clicked and never the text, so §12.7.5.3's truncation is read back rather than predicted (ADR
 0201), with a caret that says where the next character goes so that correcting the middle of a
-value is not deleting back to it (ADR 0211) — undo it and redo it; **a field's one-call script
-runs** — RFC 0008's Tier 0: a keystroke, format, validate or calculate script that is textually one
+value is not deleting back to it (ADR 0211) — undo it and redo it, the menus saying
+what in a sentence (ADR 11256); **a field's one-call script runs** — RFC 0008's Tier 0: a keystroke, format, validate or calculate script that is textually one
 call of Adobe's `AF*` form library with literal arguments runs as `pdf_model::aform`'s Rust
 re-implementation of all twenty-one functions, every rule of which ADR 1578 names as a choice, a
 keystroke the script refuses is not taken, a total follows its lines because Table 224's `/CO` is

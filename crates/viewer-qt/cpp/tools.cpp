@@ -889,7 +889,8 @@ QAction* MainWindow::commandLine(QMenu* menu, const QtCommandEntry& entry)
     // `keyPressEvent`, and a shortcut would take it from a placed field that has the keyboard
     // (ADR 4140).
     const QString chord = chordOf(entry);
-    const QString label = text(entry.label);
+    // What was undone may have an ampersand in it, which is no letter to press.
+    const QString label = text(entry.label).replace(QLatin1Char('&'), QLatin1String("&&"));
     QAction* action = menu->addAction(chord.isEmpty() ? label : label + QLatin1Char('\t') + chord);
     action->setToolTip(plainTip(text(entry.tip)));
     action->setEnabled(entry.enabled);

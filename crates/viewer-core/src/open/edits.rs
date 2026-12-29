@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use pdf_render::Point;
 use pdf_syntax::ObjectId;
 
+use super::past::{Before, Noted};
 use super::{Done, Open};
 
 /// What the document did to its own fields beside the log of what a person did (ADR 10051), and
@@ -19,9 +20,14 @@ use super::{Done, Open};
 #[derive(Debug)]
 pub(crate) struct Beside {
     /// What moved, by how many entries of the log stood before it.
-    moved: BTreeMap<usize, pdf_model::view::MovedFields>,
+    pub(super) moved: BTreeMap<usize, pdf_model::view::MovedFields>,
     /// The act that made each entry, in the log's order.
     acts: Vec<u64>,
+    /// What each entry was, in the log's order, as the list of what was done says it.
+    pub(super) noted: Vec<Noted>,
+    /// The saves of this document, each at its place in the log, for the list of what was done
+    /// (ADR 11258).
+    pub(super) saves: Vec<super::past::SavePoint>,
     /// The act being carried out.
     act: u64,
     /// The last number given to an act.
@@ -33,6 +39,8 @@ impl Default for Beside {
         Self {
             moved: BTreeMap::new(),
             acts: Vec::new(),
+            noted: Vec::new(),
+            saves: Vec::new(),
             act: FIRST_ACT,
             latest: FIRST_ACT,
         }
@@ -282,12 +290,22 @@ impl Open {
         self.view.clear_added_pages();
         self.restand();
         self.move_beside(0);
+        let out = self.taken_out(&log);
         for (at, edit) in log.iter().take(self.cursor).enumerate() {
+            if out.get(at) == Some(&true) {
+                // Nothing the document did rests on it ([`Self::taking_out`]), and what was added
+                // after it is named by the numbers it had.
+                self.view.numbers_at_least(self.numbers_after(at));
+                continue;
+            }
             // An import adds its pages before the annotations that may be on them.
             if matches!(edit, Done::Import { .. }) {
                 self.move_beside(at.saturating_add(1));
             }
             self.apply(edit);
+            if !out.is_empty() {
+                self.view.numbers_at_least(self.numbers_after(at));
+            }
             self.move_beside(at.saturating_add(1));
         }
         self.log = log;
@@ -380,7 +398,8 @@ impl Open {
 
     /// `moved` as an entry of its own, a new edit as any is: what was undone goes.
     fn step_of(&mut self, moved: pdf_model::view::MovedFields) {
-        self.log_applied(Done::Acted);
+        let before = self.before(&Done::Acted);
+        self.log_applied(Done::Acted, before);
         self.beside.moved.insert(self.cursor, moved);
     }
 
@@ -395,6 +414,10 @@ impl Open {
         let behind = self.beside.moved.split_off(&undone);
         self.log.insert(self.cursor, Done::Acted);
         self.beside.acts.insert(self.cursor, act);
+        let before = self.before(&Done::Acted);
+        let noted = self.noted(&Done::Acted, before);
+        self.beside.noted.insert(self.cursor, noted);
+        self.saves_past_go_on(self.cursor);
         self.cursor = undone;
         self.beside.moved.insert(self.cursor, moved);
         self.beside.moved.extend(
@@ -614,8 +637,10 @@ impl Open {
             Done::Import { data } => {
                 let _ = self.view.place_imported(&self.document, data);
             }
-            // The whole of it is beside the entry (`Self::move_beside`).
-            Done::Acted => {}
+            // The whole of the first is beside the entry (`Self::move_beside`); what the second takes
+            // out is passed over by the replay that follows it (`Self::take_out`) and by every later
+            // one.
+            Done::Acted | Done::TakeOut { .. } => {}
         }
         true
     }
@@ -662,7 +687,9 @@ impl Open {
     /// Keeps the work of the bytes just made for the host to write, under the number answered. The
     /// unsaved mark stays until the host says they are on disk ([`Self::written`]).
     pub(crate) fn handing(&mut self) -> crate::SaveNumber {
-        self.mark.waiting.hand_over(self.view.work())
+        let save = self.mark.waiting.hand_over(self.view.work());
+        self.save_point(Some(save));
+        save
     }
 
     /// The host's word that the bytes of `save` are on disk, so the file holds the work they were
@@ -671,6 +698,7 @@ impl Open {
     pub(crate) fn written(&mut self, save: crate::SaveNumber) {
         if let Some(work) = self.mark.waiting.written(save) {
             self.view.mark_written(work);
+            self.save_reached(save);
         }
     }
 
@@ -679,6 +707,7 @@ impl Open {
     pub(crate) fn on_disk(&mut self) {
         self.mark.waiting.forget();
         self.view.mark_saved();
+        self.save_point(None);
     }
 
     /// Adds one resolved edit to the log and applies it.
@@ -689,19 +718,33 @@ impl Open {
         // it and every commit since applied its own entry — so the new entry is applied to it
         // alone (ADR 1787).
         self.keep_beside();
+        let before = self.before(&done);
         let took = self.apply(&done);
-        self.log_applied(done);
+        self.log_applied(done, before);
         // The page's ink depends on the values, so the display list and every readback are stale.
         self.stale();
         took
+    }
+
+    /// Takes a line of the list out by itself with `done`, which [`Self::taking_out`] answered, as
+    /// an entry an undo takes back (ADR 11257).
+    pub(crate) fn take_out(&mut self, done: Done) {
+        self.keep_beside();
+        let before = self.before(&done);
+        self.log_applied(done, before);
+        self.replay();
     }
 
     /// Logs an edit the state already holds, as the last step an undo takes back.
     ///
     /// A new edit after an undo discards what was undone: the log is one sequence with a cursor,
     /// which is what makes a replay of its prefix the whole of the state.
-    fn log_applied(&mut self, done: Done) {
+    fn log_applied(&mut self, done: Done, before: Before) {
+        let noted = self.noted(&done, before);
         self.log.truncate(self.cursor);
+        self.beside.noted.truncate(self.cursor);
+        self.beside.noted.push(noted);
+        self.forget_saves_past(self.cursor);
         self.beside.acts.truncate(self.cursor);
         self.beside.moved.split_off(&self.cursor.saturating_add(1));
         self.log.push(done);
@@ -722,13 +765,15 @@ impl Open {
         field: &pdf_model::view::QualifiedName,
     ) -> Option<pdf_model::view::Committed> {
         self.keep_beside();
+        let done = Done::CommitField {
+            field: field.to_owned(),
+        };
+        let before = self.before(&done);
         let committed = self.view.commit_field(&self.document, field);
         if committed == pdf_model::view::Committed::Nothing {
             return None;
         }
-        self.log_applied(Done::CommitField {
-            field: field.to_owned(),
-        });
+        self.log_applied(done, before);
         // The formatted value, a value put back and a recalculated total are all ink.
         self.stale();
         Some(committed)
@@ -740,7 +785,9 @@ impl Open {
     /// applies, so they are kept beside it.
     pub(crate) fn log_import(&mut self, data: std::sync::Arc<pdf_model::forms_data::FormsData>) {
         let moved = self.view.take_moved_fields();
-        self.log_applied(Done::Import { data });
+        let done = Done::Import { data };
+        let before = self.before(&done);
+        self.log_applied(done, before);
         if let Some(moved) = moved {
             self.beside.moved.insert(self.cursor, moved);
         }
@@ -750,12 +797,14 @@ impl Open {
     /// anything to abandon, answering whether there was (ADR 2756).
     pub(crate) fn abandon_field(&mut self, field: &pdf_model::view::QualifiedName) -> bool {
         self.keep_beside();
+        let done = Done::AbandonField {
+            field: field.to_owned(),
+        };
+        let before = self.before(&done);
         if !self.view.abandon_typing(&self.document, field) {
             return false;
         }
-        self.log_applied(Done::AbandonField {
-            field: field.to_owned(),
-        });
+        self.log_applied(done, before);
         // The value put back is ink.
         self.stale();
         true
