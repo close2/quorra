@@ -54,6 +54,9 @@ mod chrome_tests;
 #[cfg(test)]
 mod closing_tests;
 mod commands;
+mod context_menu;
+#[cfg(test)]
+mod context_menu_tests;
 #[cfg(test)]
 mod document_acts_tests;
 #[cfg(test)]
@@ -122,6 +125,7 @@ use viewer_host::native_window::{
 use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
+pub use context_menu::AskedKind;
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
 pub use placement::{WindowExtents, WindowPlacement};
@@ -228,6 +232,8 @@ pub struct Window {
     keys_told: pdf_model::view::Keys,
     /// What the caller's tools last showed (ADR 11173).
     pub(crate) look: Option<viewer_host::tools::Look>,
+    /// The menu under the pointer that is open, or was closed with nothing chosen (ADR 11232).
+    context_menu: Option<viewer_host::context_menu::Opened>,
     /// Why what was typed last into the page's or the size's field meant nothing; empty where it
     /// did.
     typed_wrong: String,
@@ -311,6 +317,7 @@ impl Window {
             refused,
             look: None,
             typed_wrong: String::new(),
+            context_menu: None,
             #[cfg(test)]
             holding: false,
         })

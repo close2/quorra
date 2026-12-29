@@ -483,7 +483,7 @@ attaching a file is in reach there, and the menu of a right click leads to it in
 
 **A right click offers what fits the thing under it**, in `quorra-qt`, `quorra-gtk` and `quorra`: the page, marked words, a comment, a link, a field or a tab. The menu key and Shift+F10 open the same
 menu at what the keyboard is on, and in the two toolkits' windows a long press of a finger or a pen does. The marking stays, a refused command is left out, and the document adds nothing. What is
-offered and what a line does is `viewer_host::context_menu`'s, off the one table (ADR 11212).
+offered and what a line does is `viewer_host::context_menu`'s, off the one table (ADR 11212). The Windows window has all of it over the C interface but the tab's, since it has no strip of tabs (ADR 11232).
 
 ### A document's restrictions, in every window's menu
 

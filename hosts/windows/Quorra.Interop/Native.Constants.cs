@@ -361,6 +361,10 @@ internal static partial class Native
     internal const uint QUORRA_COMMANDS_NOTHING = 1;
     internal const uint QUORRA_COMMANDS_PROMPT = 2;
     internal const uint QUORRA_COMMANDS_KEYS = 3;
+    internal const uint QUORRA_ASKED_AT_POINT = 0;
+    internal const uint QUORRA_ASKED_WITH_THE_KEYBOARD = 1;
+    internal const uint QUORRA_ASKED_AT_TAB = 2;
+    internal const uint QUORRA_ASKED_IN_A_FIELD = 3;
 
     internal const uint QUORRA_CONTROL_ENTRY = 0;
     internal const uint QUORRA_CONTROL_CHECK = 1;

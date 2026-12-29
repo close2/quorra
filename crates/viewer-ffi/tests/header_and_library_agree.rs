@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        528,
+        535,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -895,7 +895,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
 /// 11172, 11173).
 fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::{
-        CommandsTextKind, FieldTextKind, MenuFlags, MenuTextKind, PlaceKind, ToolsKind,
+        AskedKind, CommandsTextKind, FieldTextKind, MenuFlags, MenuTextKind, PlaceKind, ToolsKind,
         ToolsTextKind,
     };
     for (name, value) in [
@@ -951,6 +951,10 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("COMMANDS_NOTHING", CommandsTextKind::Nothing as i64),
         ("COMMANDS_PROMPT", CommandsTextKind::Prompt as i64),
         ("COMMANDS_KEYS", CommandsTextKind::Keys as i64),
+        ("ASKED_AT_POINT", AskedKind::AtPoint as i64),
+        ("ASKED_WITH_THE_KEYBOARD", AskedKind::WithTheKeyboard as i64),
+        ("ASKED_AT_TAB", AskedKind::AtTab as i64),
+        ("ASKED_IN_A_FIELD", AskedKind::InAField as i64),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }

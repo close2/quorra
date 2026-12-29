@@ -138,6 +138,56 @@ internal sealed class ToolLine
     }
 }
 
+/// <summary>A field of the tools a person types into, which keeps what is half typed.</summary>
+internal sealed class TypedField
+{
+    private readonly FieldWords words = new();
+
+    internal TypedField(string prompt)
+    {
+        Box = new TextBox { PlaceholderText = prompt };
+        Box.GotFocus += (_, _) =>
+        {
+            // Words half typed are gone on with where the caret was.
+            if (!HalfTyped)
+            {
+                Box.SelectAll();
+            }
+        };
+    }
+
+    /// <summary>The field itself.</summary>
+    internal TextBox Box { get; }
+
+    /// <summary>Whether it has the keyboard.</summary>
+    internal bool HasKeyboard => Box.FocusState != FocusState.Unfocused;
+
+    /// <summary>Whether its words are a person's, neither given nor given up yet.</summary>
+    internal bool HalfTyped => words.HalfTyped(Box.Text);
+
+    /// <summary>Its words are done with.</summary>
+    internal void Settle() => words.Settled(Box.Text);
+
+    /// <summary>Writes <paramref name="said"/>, but not over words half typed.</summary>
+    internal void Show(string said)
+    {
+        if (!words.MayWrite(Box.Text, said))
+        {
+            return;
+        }
+        if (Box.Text != said)
+        {
+            Box.Text = said;
+            if (HasKeyboard)
+            {
+                // Ready to be typed over, as when the keyboard came.
+                Box.SelectAll();
+            }
+        }
+        Settle();
+    }
+}
+
 /// <summary>The tools in the form the person chose, and the fields both forms have.</summary>
 /// <remarks>Nothing of them is made before <see cref="Stand"/> is called, which is once the first page is
 /// on the screen. The two forms have the same fields and not two pairs, so that a change of form takes
@@ -165,8 +215,7 @@ internal sealed class WindowTools
     private bool showing;
     // Which form stands: true for the ribbon, null for none yet.
     private bool? large;
-    // What is half typed in the page's field, and the document it was typed for.
-    private readonly PageWords words = new();
+    // The document in front, for which what is half typed in the fields is meant.
     private (nuint, nuint) front;
     private (int Row, long At) pressed = (-1, 0);
 
@@ -188,24 +237,33 @@ internal sealed class WindowTools
         ribbon.Uses(this);
     }
 
-    // The fields and what stands beside the page's.
+    // The button of the sizes' list, which is in the field's own width.
+    private const double SizesWidth = 30;
+
+    // The fields, what stands beside the page's and the list of the size's.
     private sealed class Fields
     {
-        internal readonly TextBox Page = new() { PlaceholderText = "Page" };
+        internal readonly TypedField Page = new("Page");
         internal readonly TextBlock PageOf = new() { VerticalAlignment = VerticalAlignment.Center };
         internal readonly StackPanel PageField = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
-        internal readonly ComboBox Size = new()
+        internal readonly TypedField Size = new("Size");
+        internal readonly DropDownButton Sizes = new()
         {
-            IsEditable = true,
-            PlaceholderText = "Size",
+            Width = SizesWidth,
+            Padding = new Thickness(0, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Stretch,
+            AllowFocusOnInteraction = false,
         };
+        internal readonly StackPanel SizeField = new() { Orientation = Orientation.Horizontal };
         internal readonly ComboBox Task = new();
         internal readonly ToggleButton Hand = new() { AllowFocusOnInteraction = false };
 
         internal Fields()
         {
-            PageField.Children.Add(Page);
+            PageField.Children.Add(Page.Box);
             PageField.Children.Add(PageOf);
+            SizeField.Children.Add(Size.Box);
+            SizeField.Children.Add(Sizes);
         }
     }
 
@@ -230,15 +288,16 @@ internal sealed class WindowTools
         fields ??= MakeFields();
         Fields made = fields;
         bool first = large is null;
-        bool typing = made.Page.FocusState != FocusState.Unfocused || words.HalfTyped(made.Page.Text);
-        (int from, int count) = (made.Page.SelectionStart, made.Page.SelectionLength);
-        DependencyObject? at = made.Page.XamlRoot is XamlRoot root
+        TypedField[] typedInto = { made.Page, made.Size };
+        TypedField? typing = Array.Find(typedInto, one => one.HasKeyboard) ?? Array.Find(typedInto, one => one.HalfTyped);
+        (int from, int count) = typing is null ? (0, 0) : (typing.Box.SelectionStart, typing.Box.SelectionLength);
+        DependencyObject? at = made.PageField.XamlRoot is XamlRoot root
             ? FocusManager.GetFocusedElement(root) as DependencyObject
             : null;
         bool ours = Faces.IsWithin(at, rowLine, barLine) || ribbon.Holds(at);
         FieldWidths widths = FieldWidths.For(new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
-        made.Page.Width = widths.Page;
-        made.Size.Width = widths.Size;
+        made.Page.Box.Width = widths.Page;
+        made.Size.Box.Width = widths.Size - SizesWidth;
         list.Grow(widths);
         large = asRibbon;
         buttons.Clear();
@@ -247,7 +306,7 @@ internal sealed class WindowTools
         bar.Clear();
         ribbon.Clear();
         foreach (FrameworkElement field in new FrameworkElement[]
-            { made.PageField, made.Size, made.Task, made.Hand, list.Field })
+            { made.PageField, made.SizeField, made.Task, made.Hand, list.Field })
         {
             (field.Parent as Panel)?.Children.Remove(field);
         }
@@ -276,12 +335,12 @@ internal sealed class WindowTools
         }
         Fit();
         // Once the field stands in its new place, which is when it can have the keyboard.
-        made.Page.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        made.PageField.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
-            if (typing)
+            if (typing is not null)
             {
-                made.Page.UpdateLayout();
-                GoOnTyping(made.Page, from, count);
+                typing.Box.UpdateLayout();
+                GoOnTyping(typing.Box, from, count);
             }
             else if (ours)
             {
@@ -293,38 +352,41 @@ internal sealed class WindowTools
 
     // The keyboard and the caret in the field that has just been moved. An element that WinUI has not
     // loaded in its new place yet takes no keyboard, and is asked again as soon as it is.
-    private static void GoOnTyping(TextBox page, int from, int count)
+    private static void GoOnTyping(TextBox field, int from, int count)
     {
         void Again(object sender, RoutedEventArgs e)
         {
-            page.Loaded -= Again;
-            page.Focus(FocusState.Programmatic);
-            page.Select(from, count);
+            field.Loaded -= Again;
+            field.Focus(FocusState.Programmatic);
+            field.Select(from, count);
         }
-        if (!page.Focus(FocusState.Programmatic))
+        if (!field.Focus(FocusState.Programmatic))
         {
-            page.Loaded += Again;
+            field.Loaded += Again;
         }
-        page.Select(from, count);
+        field.Select(from, count);
     }
 
-    /// <summary>The words half typed in the page's field given up, and the page shown there again.</summary>
+    /// <summary>The words half typed in the fields given up, and the page and the size shown there
+    /// again.</summary>
     internal void GiveUpWords()
     {
         if (fields is Fields made)
         {
-            words.Settled(made.Page.Text);
+            made.Page.Settle();
+            made.Size.Settle();
             ShowPage();
+            ShowSize();
         }
     }
 
     private Fields MakeFields()
     {
         var made = new Fields();
-        Name(made.Page, "Page", Native.QUORRA_TOOLS_TEXT_PAGE_TIP);
-        Name(made.Size, "Size", Native.QUORRA_TOOLS_TEXT_SIZE_TIP);
+        Name(made.Page.Box, "Page", Native.QUORRA_TOOLS_TEXT_PAGE_TIP);
+        Name(made.Size.Box, "Size", Native.QUORRA_TOOLS_TEXT_SIZE_TIP);
+        Name(made.Sizes, "Sizes", Native.QUORRA_TOOLS_TEXT_SIZE_TIP);
         Name(made.Task, "Task", Native.QUORRA_TOOLS_TEXT_TASK_TIP);
-        made.Size.ItemsSource = CommandTable.Words(Native.QUORRA_TOOLS_TEXT_SIZE_NAME);
         IReadOnlyList<string> means = CommandTable.Words(Native.QUORRA_TOOLS_TEXT_TASK_MEANS);
         foreach (string name in CommandTable.Words(Native.QUORRA_TOOLS_TEXT_TASK_NAME))
         {
@@ -333,28 +395,22 @@ internal sealed class WindowTools
             AutomationProperties.SetHelpText(task, means[made.Task.Items.Count]);
             made.Task.Items.Add(task);
         }
-        made.Page.KeyDown += (_, e) => PageKey(e);
-        made.Page.GotFocus += (_, _) =>
+        made.Page.Box.KeyDown += (_, e) => FieldKey(e, made.Page, () => TypePage(made.Page));
+        made.Page.Box.LostFocus += (_, _) => ShowPage();
+        made.Size.Box.KeyDown += (_, e) =>
         {
-            // Words half typed are gone on with where the caret was.
-            if (!words.HalfTyped(made.Page.Text))
+            FieldKey(e, made.Size, () => TypeSize(made.Size, made.Size.Box.Text));
+            // The key that opens the list of a box on Windows.
+            if (e.Key == VirtualKey.Down && MainWindow.Held(VirtualKey.Menu))
             {
-                made.Page.SelectAll();
+                e.Handled = true;
+                made.Sizes.Flyout.ShowAt(made.Sizes);
             }
         };
-        made.Page.LostFocus += (_, _) => ShowPage();
-        made.Size.TextSubmitted += (_, typed) =>
-        {
-            typed.Handled = true;
-            TypeSize(typed.Text);
-        };
-        made.Size.SelectionChanged += (_, _) =>
-        {
-            if (!showing && made.Size.SelectedItem is string chosen && made.Size.SelectedIndex != shown?.SizeChosen)
-            {
-                TypeSize(chosen);
-            }
-        };
+        made.Size.Box.LostFocus += (_, _) => ShowSize();
+        var sizes = new MenuFlyout();
+        sizes.Opening += (_, _) => FillSizes(sizes, made.Size);
+        made.Sizes.Flyout = sizes;
         made.Task.SelectionChanged += (_, _) =>
         {
             if (!showing && made.Task.SelectedIndex >= 0 && made.Task.SelectedIndex != shown?.Task)
@@ -508,7 +564,7 @@ internal sealed class WindowTools
             case Native.QUORRA_PLACE_PAGE:
                 return fields.PageField;
             case Native.QUORRA_PLACE_SIZE:
-                return fields.Size;
+                return fields.SizeField;
             case Native.QUORRA_PLACE_TASK:
                 return fields.Task;
             case Native.QUORRA_PLACE_HAND:
@@ -658,39 +714,54 @@ internal sealed class WindowTools
         ToolTipService.SetToolTip(field, said);
     }
 
-    private void PageKey(KeyRoutedEventArgs e)
+    // Escape gives the words up, and Enter means them.
+    private void FieldKey(KeyRoutedEventArgs e, TypedField typed, Action given)
     {
         if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
-            GiveUpWords();
+            typed.Settle();
+            ShowPage();
+            ShowSize();
             leave();
-            return;
         }
-        if (e.Key != VirtualKey.Enter)
+        else if (e.Key == VirtualKey.Enter)
         {
-            return;
-        }
-        e.Handled = true;
-        if (fields?.Page is TextBox page)
-        {
-            Typed(page, Native.QUORRA_TOOLS_TEXT_PAGE_TIP, open => open.TypePage(page.Text));
+            e.Handled = true;
+            given();
         }
     }
 
-    private void TypeSize(string typed)
+    private void TypePage(TypedField page) =>
+        Typed(page, Native.QUORRA_TOOLS_TEXT_PAGE_TIP, open => open.TypePage(page.Box.Text));
+
+    private void TypeSize(TypedField size, string typed) =>
+        Typed(size, Native.QUORRA_TOOLS_TEXT_SIZE_TIP, open => open.TypeSize(typed));
+
+    // The library's sizes, made as the list opens, the one that is shown marked.
+    private void FillSizes(MenuFlyout sizes, TypedField field)
     {
-        if (fields?.Size is ComboBox size)
+        sizes.Items.Clear();
+        foreach (string name in CommandTable.Words(Native.QUORRA_TOOLS_TEXT_SIZE_NAME))
         {
-            Typed(size, Native.QUORRA_TOOLS_TEXT_SIZE_TIP, open => open.TypeSize(typed));
-            ShowSize();
+            var size = new RadioMenuFlyoutItem
+            {
+                Text = name,
+                GroupName = "Size",
+                IsChecked = sizes.Items.Count == shown?.SizeChosen,
+            };
+            // Once the list has closed and given the keyboard back.
+            size.Click += (_, _) => field.Box.DispatcherQueue.TryEnqueue(
+                DispatcherQueuePriority.Low, () => TypeSize(field, name));
+            sizes.Items.Add(size);
         }
     }
 
     // What was typed carried to the window. Refused, the field keeps the words and the keyboard, and
     // its help says why, as the status line does; taken, the page has the keyboard again.
-    private void Typed(FrameworkElement field, uint tip, Func<QuorraWindow, bool> take)
+    private void Typed(TypedField typed, uint tip, Func<QuorraWindow, bool> take)
     {
+        TextBox field = typed.Box;
         bool taken = false;
         string why = string.Empty;
         commit("a field of the tools", open =>
@@ -703,46 +774,27 @@ internal sealed class WindowTools
         ToolTipService.SetToolTip(field, said);
         if (taken)
         {
-            if (field == fields?.Page)
-            {
-                words.Settled(fields.Page.Text);
-            }
+            typed.Settle();
+            ShowPage();
+            ShowSize();
             leave();
         }
     }
 
-    // The page is written into its field, but not over words half typed there.
     private void ShowPage()
     {
         if (shown is ToolsShown now && fields is Fields made)
         {
             made.PageOf.Text = now.Of;
-            if (!words.MayWrite(made.Page.Text, now.Page))
-            {
-                return;
-            }
-            if (made.Page.Text != now.Page)
-            {
-                made.Page.Text = now.Page;
-                if (made.Page.FocusState != FocusState.Unfocused)
-                {
-                    // Ready to be typed over, as when the keyboard came.
-                    made.Page.SelectAll();
-                }
-            }
-            words.Settled(made.Page.Text);
+            made.Page.Show(now.Page);
         }
     }
 
     private void ShowSize()
     {
-        if (shown is not ToolsShown now || fields is not Fields made)
+        if (shown is ToolsShown now && fields is Fields made)
         {
-            return;
+            made.Size.Show(now.Size);
         }
-        showing = true;
-        made.Size.SelectedIndex = now.SizeChosen;
-        made.Size.Text = now.Size;
-        showing = false;
     }
 }

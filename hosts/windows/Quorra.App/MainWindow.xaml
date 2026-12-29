@@ -81,7 +81,28 @@
             PointerPressed="OnPagePointerPressed"
             PointerMoved="OnPagePointerMoved"
             PointerReleased="OnPagePointerReleased"
-            PointerWheelChanged="OnPageWheel" />
+            PointerCaptureLost="OnPagePointerLost"
+            ContextRequested="OnMenuAsked"
+            PointerWheelChanged="OnPageWheel">
+            <!-- A field on a white page needs an edge all round to be known as one, where WinUI gives it a line
+                 at its foot. This is the edge WinUI gives a box to tick, written out, since the name of its
+                 brush would be read in the look of the window and not in that of the page. -->
+            <local:PageArea.Resources>
+                <ResourceDictionary>
+                    <ResourceDictionary.ThemeDictionaries>
+                        <ResourceDictionary x:Key="Light">
+                            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#72000000" />
+                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#72000000" />
+                            <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#72000000" />
+                            <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#72000000" />
+                            <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#72000000" />
+                            <SolidColorBrush x:Key="ListBoxBorder" Color="#72000000" />
+                            <Thickness x:Key="ListBoxBorderThemeThickness">1</Thickness>
+                        </ResourceDictionary>
+                    </ResourceDictionary.ThemeDictionaries>
+                </ResourceDictionary>
+            </local:PageArea.Resources>
+        </local:PageArea>
         </NavigationView>
         <!-- The groups of a tab that was opened while they are folded away: over the page, which stays
              where it is. -->

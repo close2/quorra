@@ -22,6 +22,8 @@ using Windows.UI.Core;
 // Two names from Windows.System, whose DispatcherQueueTimer would otherwise collide with the
 // Windows App SDK's in Microsoft.UI.Dispatching, and one from Windows.Storage beside them.
 using Launcher = Windows.System.Launcher;
+using Point = Windows.Foundation.Point;
+using Rect = Windows.Foundation.Rect;
 using StorageFile = Windows.Storage.StorageFile;
 using VirtualKey = Windows.System.VirtualKey;
 
@@ -88,7 +90,8 @@ public sealed partial class MainWindow : Window
     // again, and each answer spends one of the frames the library gives a placement (ADRs 2446,
     // 2478).
     private bool resizing;
-    private bool pressed;
+    private readonly RestingPress press = new();
+    private readonly PointerMenu pointerMenu;
     private bool presentOwed;
     // Where the pictures were when the controls were last placed: a control moves with the page,
     // and reading the field tree again on a repaint that moved nothing is a walk for nothing.
@@ -99,6 +102,11 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "quorra";
+        // The bar follows the look chosen in Windows, as the rest of the window does; left alone it stays light.
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
+        }
         dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Say);
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, () => window, Guard, Commit);
         permissions = new WindowPermissions(
@@ -118,6 +126,7 @@ public sealed partial class MainWindow : Window
             tools.MakeAgain();
             ShowCommands();
         }));
+        pointerMenu = new PointerMenu(Area, () => window, () => commands, Guard, FromThePointersMenu);
         find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
             () => window, Commit, ToThePage);
         Navigation.PaneOpened += (_, _) => ShowCommands();
@@ -1112,33 +1121,127 @@ public sealed partial class MainWindow : Window
         // The capture keeps a drag that leaves the area reporting to it; a capture refused, as
         // another element holding the pointer can refuse it, only shortens what the drag reports.
         Area.CapturePointer(e.Pointer);
-        pressed = true;
-        Pointer(e, Native.QUORRA_POINTER_PRESSED);
+        Point at = e.GetCurrentPoint(Area).Position;
+        // The resting press of a finger or a pen is left unhandled, so that WinUI can make a long one of it.
+        if (press.Begins(e.Pointer.PointerDeviceType is PointerDeviceType.Touch or PointerDeviceType.Pen, at.X, at.Y))
+        {
+            e.Handled = true;
+            Pointer(at, Native.QUORRA_POINTER_PRESSED);
+        }
     }
 
-    private void OnPagePointerMoved(object sender, PointerRoutedEventArgs e) =>
-        Pointer(e, pressed ? Native.QUORRA_POINTER_DRAGGED : Native.QUORRA_POINTER_MOVED);
+    private void OnPagePointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        Point at = e.GetCurrentPoint(Area).Position;
+        if (press.IsDown)
+        {
+            GoesOn(e, at, Native.QUORRA_POINTER_DRAGGED);
+            return;
+        }
+        e.Handled = true;
+        Pointer(at, Native.QUORRA_POINTER_MOVED);
+    }
 
     private void OnPagePointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (!pressed)
+        if (press.IsDown)
+        {
+            GoesOn(e, e.GetCurrentPoint(Area).Position, Native.QUORRA_POINTER_RELEASED);
+            // Last, since the capture given back says that the press is lost.
+            Area.ReleasePointerCapture(e.Pointer);
+        }
+    }
+
+    // A press given back, or taken by another window or a menu: it is over, and the page is told no more of it.
+    private void OnPagePointerLost(object sender, PointerRoutedEventArgs e) => press.Lost();
+
+    private void GoesOn(PointerRoutedEventArgs e, Point at, uint action)
+    {
+        Tells tells = press.GoesOn(at.X, at.Y, action == Native.QUORRA_POINTER_RELEASED);
+        if (tells == Tells.Nothing)
         {
             return;
         }
-        pressed = false;
-        Area.ReleasePointerCapture(e.Pointer);
-        Pointer(e, Native.QUORRA_POINTER_RELEASED);
+        e.Handled = true;
+        if (tells == Tells.PressedFirst)
+        {
+            Pointer(new Point(press.Began.X, press.Began.Y), Native.QUORRA_POINTER_PRESSED);
+        }
+        Pointer(at, action);
     }
 
-    // The pointer in device pixels of the viewport, as quorra_window_pointer takes it.
-    private void Pointer(PointerRoutedEventArgs e, uint action)
+    // A right click, a long press of a finger or a pen, the menu key or Shift+F10: WinUI has one event for
+    // them all, and says no point where it was a key. A field that is typed into has answered with its own
+    // menu before it comes here.
+    private void OnMenuAsked(UIElement sender, ContextRequestedEventArgs e)
     {
         if (window is not QuorraWindow open || scale <= 0)
         {
             return;
         }
-        Windows.Foundation.Point at = e.GetCurrentPoint(Area).Position;
         e.Handled = true;
+        bool pointed = e.TryGetPosition(Area, out Point at);
+        bool rested = press.IsDown;
+        if (pointed && !press.GivesWayToAMenu())
+        {
+            return;
+        }
+        Guard("the menu under the pointer", () =>
+        {
+            Faces.PutTipsAway(Area);
+            Rect? place = pointed ? new Rect(at.X, at.Y, 0, 0) : null;
+            // The keyboard in a control over the page: what lies there is asked for, and the menu stands beside it.
+            if (!pointed && !Area.IsPage(e.OriginalSource) && e.OriginalSource is FrameworkElement control)
+            {
+                Rect room = control.TransformToVisual(Area).TransformBounds(new Rect(0, 0, control.ActualWidth, control.ActualHeight));
+                at = new Point(room.X + room.Width / 2, room.Y + room.Height / 2);
+                place = room;
+            }
+            OfferedMenu? offered = place is null
+                ? open.OpenMenu(Native.QUORRA_ASKED_WITH_THE_KEYBOARD)
+                : open.OpenMenu(Native.QUORRA_ASKED_AT_POINT, (float)(at.X * scale), (float)(at.Y * scale));
+            Settle();
+            if (pointed && offered is { Pictured: > 0 })
+            {
+                place = pointerMenu.AtTheLine(open.Marks().Selection, at, scale);
+            }
+            if (offered is not null)
+            {
+                pointerMenu.Show(offered, place ?? pointerMenu.Beside(offered.Beside, scale), above: rested);
+            }
+        });
+    }
+
+    // A line of that menu, once it has closed and the keyboard is the page's.
+    private void FromThePointersMenu(int row) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+    {
+        ToThePage();
+        Guard("a command", () =>
+        {
+            if (window is QuorraWindow open && open.ChooseInMenu(row, out float by) is uint act)
+            {
+                string? words = act == Native.QUORRA_ACT_FIND ? open.Needle() : null;
+                Settle();
+                if (words is not null)
+                {
+                    find.Open(words);
+                }
+                else
+                {
+                    WindowAct(act, by);
+                }
+            }
+            ShowCommands();
+        });
+    });
+
+    // The pointer in the area's logical pixels, told in device pixels as quorra_window_pointer takes it.
+    private void Pointer(Point at, uint action)
+    {
+        if (window is not QuorraWindow open || scale <= 0)
+        {
+            return;
+        }
         Guard("the pointer", () =>
         {
             // A script reads the keys held at the pointer's event (ADRs 1762, 2732).

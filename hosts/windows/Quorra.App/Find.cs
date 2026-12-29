@@ -46,9 +46,13 @@ internal sealed class FindBar
 
     private bool Shown => bar.Visibility == Visibility.Visible;
 
-    /// <summary>The bar shown with its words ready to be typed over.</summary>
-    internal void Open()
+    /// <summary>The bar shown with its words ready to be typed over, or with <paramref name="these"/>.</summary>
+    internal void Open(string? these = null)
     {
+        if (these is not null)
+        {
+            words.Text = these;
+        }
         if (!Shown)
         {
             bar.Visibility = Visibility.Visible;

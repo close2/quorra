@@ -1,7 +1,8 @@
 # The published WinUI window's menus, tools in both forms, list of commands and find bar, read and
 # pressed the way a screen reader reads and presses them: through UI Automation, with no pointer (ADRs
 # 11172, 11173, 11204, 11205). Keys are typed only where a key is what is asked about: the letters of Alt,
-# Alt+Q and Enter in the list.
+# Alt+Q and Enter in the list. The menu under the pointer (ADR 11232) is asked for with the pointer, with
+# its keys and with a finger, on a small document this script writes.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -200,6 +201,133 @@ function Read-Menu($title, [scriptblock]$then) {
   try { & $then } finally { $menu.Collapse() }
 }
 
+# The hand: the pointer, the menu key, which SendKeys has no name for, and one finger.
+Add-Type -Namespace Quorra -Name Hand -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+[DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
+[DllImport("user32.dll", SetLastError = true)] static extern bool InitializeTouchInjection(uint most, uint shows);
+[DllImport("user32.dll", SetLastError = true)] static extern bool InjectTouchInput(uint count, ref Touch touch);
+[StructLayout(LayoutKind.Sequential)] public struct Spot { public int X, Y; }
+[StructLayout(LayoutKind.Sequential)] public struct Room { public int Left, Top, Right, Bottom; }
+[StructLayout(LayoutKind.Sequential)] public struct Touch {
+  public uint Kind, Id, Frame, Flags;
+  public IntPtr Device, Target;
+  public Spot At, AtFine, AtRaw, AtRawFine;
+  public uint Time, History; public int Data; public uint Keys; public ulong Counter; public uint Change;
+  public uint TouchFlags, TouchMask; public Room Contact, ContactRaw; public uint Orientation, Pressure;
+}
+public static void Click(int x, int y, bool right) {
+  SetCursorPos(x, y);
+  System.Threading.Thread.Sleep(150);
+  mouse_event(right ? 0x8u : 0x2u, 0, 0, 0, UIntPtr.Zero);
+  System.Threading.Thread.Sleep(80);
+  mouse_event(right ? 0x10u : 0x4u, 0, 0, 0, UIntPtr.Zero);
+}
+public static void MenuKey() {
+  keybd_event(0x5D, 0, 1, UIntPtr.Zero);
+  keybd_event(0x5D, 0, 3, UIntPtr.Zero);
+}
+// A finger down at a point for `rests` milliseconds, or the number of Windows' refusal.
+public static int Rest(int x, int y, int rests) {
+  if (!InitializeTouchInjection(1, 3)) return Marshal.GetLastWin32Error();
+  var touch = new Touch();
+  touch.Kind = 2;
+  touch.At.X = x; touch.At.Y = y;
+  touch.TouchMask = 1;
+  touch.Contact.Left = x - 2; touch.Contact.Right = x + 2; touch.Contact.Top = y - 2; touch.Contact.Bottom = y + 2;
+  touch.Flags = 0x10006;
+  if (!InjectTouchInput(1, ref touch)) return Marshal.GetLastWin32Error();
+  touch.Flags = 0x20006;
+  for (int gone = 0; gone < rests; gone += 50) {
+    System.Threading.Thread.Sleep(50);
+    if (!InjectTouchInput(1, ref touch)) return Marshal.GetLastWin32Error();
+  }
+  touch.Flags = 0x40000;
+  return InjectTouchInput(1, ref touch) ? 0 : Marshal.GetLastWin32Error();
+}
+'@
+
+# Two pages of 700 by 300 points. On the first a line of words, a link to the second, a square somebody
+# drew, a field for text and a box to tick; the rest of it is empty. The things without words of their own
+# have none, so that marking every word marks the line alone.
+function New-Document([string]$path) {
+  $words = 'BT /F0 24 Tf 60 240 Td (harbour lights over the water) Tj ET'
+  $tick = '<< /Type /XObject /Subtype /Form /BBox [0 0 25 25] /Length 0 >>' + "`nstream`n`nendstream"
+  $objects = @(
+    '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R 10 0 R] /DA (/F0 12 Tf 0 g) /DR << /Font << /F0 6 0 R >> >> >> >>'
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 5 0 R /Resources << /Font << /F0 6 0 R >> >> /Annots [7 0 R 8 0 R 9 0 R 10 0 R] >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> >>'
+    "<< /Length $($words.Length) >>`nstream`n$words`nendstream"
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+    '<< /Type /Annot /Subtype /Link /Rect [60 160 260 190] /C [0 0 1] /Dest [4 0 R /Fit] >>'
+    '<< /Type /Annot /Subtype /Square /Rect [320 160 420 190] /C [1 0 0] /IC [1 0.8 0.8] /F 4 >>'
+    '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /Rect [60 80 260 110] /P 3 0 R >>'
+    '<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /F 4 /Rect [320 80 345 105] /P 3 0 R /AS /Off /AP << /N << /Yes 11 0 R /Off 11 0 R >> >> >>'
+    $tick)
+  $file = "%PDF-1.7`n"
+  $table = "xref`n0 $($objects.Count + 1)`n0000000000 65535 f `n"
+  for ($at = 0; $at -lt $objects.Count; $at++) {
+    $table += '{0:d10} 00000 n ' -f $file.Length + "`n"
+    $file += "$($at + 1) 0 obj`n$($objects[$at])`nendobj`n"
+  }
+  $file += "${table}trailer`n<< /Size $($objects.Count + 1) /Root 1 0 R >>`nstartxref`n$($file.Length)`n%%EOF`n"
+  [IO.File]::WriteAllText($path, $file, [Text.Encoding]::ASCII)
+}
+$things = Join-Path ([IO.Path]::GetTempPath()) 'quorra-under-the-pointer.pdf'
+New-Document $things
+
+# Where a point of that page is on the screen, from the field's own corners: a control stands exactly over
+# its rectangle.
+function Get-Spot([int]$process, [double]$x, [double]$y) {
+  $field = Wait-For $process { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60
+  if ($null -eq $field) { throw 'the page has no field to measure from' }
+  $at = $field.Element.Current.BoundingRectangle
+  $size = $at.Width / 200
+  @{ X = [int]($at.Left + ($x - 60) * $size); Y = [int]($at.Top + (110 - $y) * $size) }
+}
+
+# A press of the mouse at a point of that page: the left button, or the right one.
+function Push([int]$process, [double]$x, [double]$y, [switch]$Right) {
+  $spot = Get-Spot $process $x $y
+  [Quorra.Hand]::Click($spot.X, $spot.Y, [bool]$Right)
+  Start-Sleep -Milliseconds 600
+}
+
+# Keys to whatever has the keyboard in the window in front, which a press on the page has just decided.
+function Type-Keys([string]$keys) {
+  [System.Windows.Forms.SendKeys]::SendWait($keys)
+  Start-Sleep -Milliseconds 600
+}
+
+# The menu that is open under a name: its lines, and where it is.
+function Read-Under([int]$process, [string]$name, [int]$seconds = 6) {
+  $menu = Wait-For $process { $_.Name -eq $name } $seconds
+  if ($null -eq $menu) {
+    $open = Read-Elements $process | Where-Object { $_.Name -like 'For *' -or $_.Kind -eq 'Menu' } | ForEach-Object { "$($_.Kind) '$($_.Name)'" }
+    return @{ There = $false; Lines = @(); Found = "no menu '$name'; there are: $($open -join ', ')" }
+  }
+  $within = $menu.Element.FindAll('Subtree', [System.Windows.Automation.Condition]::TrueCondition)
+  $lines = @(foreach ($one in $within) {
+      try {
+        $kind = $one.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+        if ($kind -in 'MenuItem', 'Button' -and $one.Current.Name) {
+          [pscustomobject]@{ Name = $one.Current.Name; Kind = $kind; Keys = $one.Current.AcceleratorKey; Element = $one }
+        }
+      } catch [System.Windows.Automation.ElementNotAvailableException] { }
+    })
+  @{ There = $true; Lines = $lines; Room = $menu.Element.Current.BoundingRectangle
+     Found = "$($menu.Kind) '$name': $(($lines | ForEach-Object { "$($_.Name) $($_.Keys)".Trim() }) -join ', ')" }
+}
+
+function Test-Lines($menu, [string[]]$wanted) {
+  $has = @($menu.Lines | ForEach-Object Name)
+  $menu.There -and -not ($wanted | Where-Object { $_ -notin $has })
+}
+
+function Get-Line($menu, [string]$name) { $menu.Lines | Where-Object Name -eq $name | Select-Object -First 1 }
+
 $shown = Start-Window "`"$((Resolve-Path $Document).Path)`""
 $id = $shown.Id
 try {
@@ -396,6 +524,176 @@ try {
   else { Verdict $false 'the window is still there at the end' "it exited with $($shown.ExitCode)" }
 }
 
+# The menu under the pointer, and the size's field, on the document with a thing of each kind.
+$under = Start-Window "`"$things`""
+$id = $under.Id
+try {
+  Step 'the document for the menus' {
+    $null = Wait-For $id { $_.Name -eq 'Read' -and $_.Kind -eq 'TabItem' } 120
+    Set-Size $id $wide 760
+    $spot = Get-Spot $id 600 40
+    Verdict $true 'the page has a thing of each kind' "its empty corner is at $($spot.X), $($spot.Y)"
+  }
+  Step 'the menu of the empty page' {
+    Push $id 600 40
+    Push $id 600 40 -Right
+    $menu = Read-Under $id 'For the page'
+    Verdict (Test-Lines $menu 'Select All', 'Text Box', 'Fit Page', 'Fit Width') 'a right click on the empty page offers what fits it' $menu.Found
+    Verdict ((Get-Line $menu 'Select All').Keys -eq 'Ctrl+A') 'with its keys beside a line' "$((Get-Line $menu 'Select All').Keys)"
+    Shoot 'menu-page'
+    Type-Keys '{ESC}'
+    $gone = Read-Under $id 'For the page' 1
+    Verdict (-not $gone.There) 'Escape closes it' $gone.Found
+  }
+  Step 'the menu of marked words' {
+    Push $id 600 40
+    Type-Keys '^a'
+    Push $id 120 248 -Right
+    $menu = Read-Under $id 'For the marked words'
+    Verdict (Test-Lines $menu 'Copy', 'Highlight', 'Underline', 'Strike Out', "Find$dots") 'at marked words it offers what one does with words' $menu.Found
+    $first = (Get-Line $menu 'Copy').Element.Current.BoundingRectangle
+    $last = (Get-Line $menu 'Strike Out').Element.Current.BoundingRectangle
+    Verdict ($first.Top -eq $last.Top -and $first.Width -lt 90) 'the first of them a row of small pictures' "Copy at $first, Strike Out at $last"
+    $foot = (Get-Spot $id 120 240).Y
+    Verdict ($menu.Room.Top -ge $foot) 'it stands beneath the words it is about' "the menu from $($menu.Room.Top), the words to $foot"
+    $idle = @($menu.Lines | Where-Object Name -like '*app bar*')
+    Verdict ($idle.Count -eq 0) 'and has no button that does nothing' (($idle | ForEach-Object Name) -join ', ')
+    Shoot 'menu-words'
+    Type-Keys '{ESC}'
+    Push $id 120 248 -Right
+    $menu = Read-Under $id 'For the marked words'
+    Verdict $menu.There 'and the words are still marked after it' $menu.Found
+    Press (Get-Line $menu "Find$dots")
+    $words = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
+    $typed = (Get-Pattern $words $value).Current.Value
+    Verdict ($typed -eq 'harbour lights over the water') 'Find in it opens the find bar with the marked words' "'$typed'"
+    Shoot 'menu-words-find'
+    $words.Element.SetFocus()
+    Type-Keys '{ESC}'
+  }
+  Step 'the menu of a comment' {
+    Push $id 600 40
+    Push $id 370 175 -Right
+    $menu = Read-Under $id 'For this comment'
+    Verdict (Test-Lines $menu 'Delete') 'a comment has its own menu' $menu.Found
+    Shoot 'menu-comment'
+    Type-Keys '{ESC}'
+  }
+  Step 'the menu of a field that is typed into' {
+    $field = Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' }
+    (Get-Pattern $field $value).SetValue('ab')
+    Push $id 160 95
+    Push $id 160 95 -Right
+    $spot = Get-Spot $id 160 95
+    # Windows' own menu, which has no name of ours: what lies at the pointer and to the right of it.
+    $near = @(Read-Elements $id | Where-Object { $_.Kind -in 'MenuItem', 'Button' -and $_.Name } | Where-Object {
+        $at = $_.Element.Current.BoundingRectangle
+        -not $at.IsEmpty -and $at.Left -ge $spot.X - 80 -and $at.Left -le $spot.X + 400 -and [Math]::Abs($at.Top - $spot.Y) -le 400 -and $at.Top -gt 200 } | ForEach-Object Name)
+    Verdict ('Fit Fields' -in $near) "a field keeps Windows' own menu and has our line in it" ($near -join ', ')
+    Shoot 'menu-field'
+    Type-Keys '{ESC}'
+  }
+  Step 'the menu by its keys' {
+    Push $id 600 40
+    Type-Keys '+{F10}'
+    $menu = Read-Under $id 'For the page'
+    Verdict $menu.There 'Shift+F10 opens the menu of the page' $menu.Found
+    Type-Keys '{ESC}'
+    [Quorra.Hand]::MenuKey()
+    $menu = Read-Under $id 'For the page'
+    Verdict $menu.There 'and so does the menu key' $menu.Found
+    Shoot 'menu-key'
+    Type-Keys '{ESC}{TAB}'
+    [Quorra.Hand]::MenuKey()
+    $menu = Read-Under $id 'For this link'
+    Verdict $menu.There 'at the link the keyboard is on it is the link''s' "$($menu.Found); the keyboard is at $(Get-Focus)"
+    Shoot 'menu-key-link'
+    Type-Keys '{ESC}'
+    (Wait-For $id { $_.Name -eq 'agree' -and $_.Kind -eq 'CheckBox' }).Element.SetFocus()
+    [Quorra.Hand]::MenuKey()
+    $menu = Read-Under $id 'For this field'
+    Verdict (Test-Lines $menu 'Fit Fields') 'and in a box to tick it is the field''s' $menu.Found
+    Type-Keys '{ESC}'
+  }
+  Step 'the menu of a finger' {
+    Push $id 600 40
+    Type-Keys '^a'
+    $spot = Get-Spot $id 120 248
+    $refused = [Quorra.Hand]::Rest($spot.X, $spot.Y, 1500)
+    if ($refused -ne 0) { Write-Host "this desktop takes no finger: Windows' error $refused" }
+    else {
+      $menu = Read-Under $id 'For the marked words'
+      Verdict $menu.There 'a finger that rests on marked words opens their menu, and they stay marked' $menu.Found
+      Shoot 'menu-finger'
+      Type-Keys '{ESC}'
+    }
+  }
+  Step 'the menu at the edge' {
+    $room = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    Set-Size $id $room.Width $room.Height
+    [Quorra.Hand]::Click($room.Right - 40, $room.Bottom - 80, $true)
+    $menu = Read-Under $id 'For the page'
+    Verdict ($menu.There -and $menu.Room.Right -le $room.Right -and $menu.Room.Bottom -le $room.Bottom) `
+      'at the edge of the screen the menu stands inside it' "the menu at $($menu.Room), the screen to $($room.Right), $($room.Bottom); $($menu.Found)"
+    Shoot 'menu-edge'
+    Type-Keys '{ESC}'
+    Set-Size $id $wide 760
+  }
+  # Last of the menus, since it leaves the page.
+  Step 'the menu of a link' {
+    Push $id 600 40
+    Push $id 160 175 -Right
+    $menu = Read-Under $id 'For this link'
+    Verdict (Test-Lines $menu 'Follow the Link', 'Delete') 'a link has its own menu' $menu.Found
+    Shoot 'menu-link'
+    Press (Get-Line $menu 'Follow the Link')
+    Start-Sleep -Seconds 1
+    $page = Read-Page $id
+    Verdict ($page.Words -eq '2') 'and Follow the Link goes where it leads' "page '$($page.Words)'"
+  }
+  Step 'the field of the size' {
+    $size = { Wait-For $id { $_.Name -eq 'Size' -and $_.Kind -eq 'Edit' } }
+    $read = { (Get-Pattern (& $size) $value).Current.Value }
+    $was = & $read
+    $field = & $size
+    $field.Element.SetFocus()
+    (Get-Pattern $field $value).SetValue('15')
+    Start-Sleep -Milliseconds 300
+    Press (Wait-For $id { $_.Name -eq 'Small in One Row' -and $_.Kind -eq 'Button' })
+    $null = Wait-For $id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' }
+    Start-Sleep -Seconds 1
+    $after = & $read
+    $at = Get-Focus
+    Verdict ($after -eq '15') 'a size half typed is still there after the change of the tools' "'$was', then '15', then '$after'"
+    Verdict ($at -eq "Edit 'Size'") 'and the keyboard is in it' $at
+    Read-Menu (Wait-For $id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' }) { Start-Sleep -Milliseconds 500 }
+    Start-Sleep -Milliseconds 500
+    $after = & $read
+    Verdict ($after -eq '15') 'a menu opened and closed leaves it' "'$after'"
+    (& $size).Element.SetFocus()
+    Type-Keys '{ESC}'
+    $after = & $read
+    Verdict ($after -eq $was) 'Escape gives it up' "'$after'"
+    (& $size).Element.SetFocus()
+    (Get-Pattern (& $size) $value).SetValue('50')
+    Type-Keys '{ENTER}'
+    $after = & $read
+    Verdict ($after -like '50*%*') 'and Enter shows the page at the size typed' "'$after'"
+    (Get-Pattern (Wait-For $id { $_.Name -eq 'Sizes' -and $_.Kind -in 'Button', 'SplitButton' }) $expand).Expand()
+    # The list opens a moment after it is asked to. A line of it is whatever kind WinUI gives a line of which
+    # one is chosen, so it is known by its name; the size's own field shows 50%.
+    $null = Wait-For $id { $_.Name -eq '125%' -and $_.Kind -ne 'Edit' }
+    $list = @(Read-Elements $id | Where-Object { $_.Name -match '^\d+%$' -and $_.Kind -ne 'Edit' })
+    Verdict (@($list | ForEach-Object Name | Sort-Object -Unique).Count -gt 3) 'the button beside it lists the sizes' `
+      (($list | ForEach-Object { "$($_.Kind) $($_.Name)" }) -join ', ')
+    Shoot 'sizes'
+    Type-Keys '{ESC}'
+  }
+} finally {
+  if (-not $under.HasExited) { Stop-Process -Id $id -Force }
+  else { Verdict $false 'the window with the menus is still there at the end' "it exited with $($under.ExitCode)" }
+}
+
 $empty = Start-Window @()
 $id = $empty.Id
 try {
@@ -416,10 +714,10 @@ try {
   if (-not $empty.HasExited) { Stop-Process -Id $id -Force }
 }
 
-# The looks a person can choose in Windows: photographs of the ribbon, its letters, the list and the row
-# in each, and one line, since a look is judged by looking.
+# The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
+# under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
-  $window = Start-Window "`"$((Resolve-Path $Document).Path)`""
+  $window = Start-Window "`"$things`""
   $id = $window.Id
   try {
     Step "the ribbon in $look" {
@@ -440,6 +738,21 @@ function Show-Look([string]$look) {
     }
     Step "the list in $look" { Send-Keys $id '%q' }
     Shoot "$look-commands"
+    Step "the menus in $look" {
+      Push $id 600 40
+      Push $id 600 40 -Right
+      Shoot "$look-menu-page"
+      Type-Keys '{ESC}'
+      Type-Keys '^a'
+      Push $id 120 248 -Right
+      # One line of words beneath a picture, or none, is lower than two lines of large ones.
+      $high = @((Read-Under $id 'For the marked words').Lines | Where-Object Name -in 'Copy', 'Highlight', 'Underline' |
+          ForEach-Object { $_.Element.Current.BoundingRectangle.Height })
+      Verdict ($high.Count -eq 3 -and -not ($high | Where-Object { $_ -gt 60 })) `
+        "no word beneath a small picture is broken in $look" "the buttons are $($high -join ', ') high"
+      Shoot "$look-menu-words"
+      Type-Keys '{ESC}'
+    }
     Step "the row in $look" {
       Press (Wait-For $id { $_.Name -eq 'Small in One Row' -and $_.Kind -eq 'Button' })
       $null = Wait-For $id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' }

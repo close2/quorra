@@ -189,11 +189,11 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // among them. ADR 10656 adds one for every mark a window's waiting print would leave out. ADR
     // 11172 adds twelve for the menus, the find bar and the place of a copy, and ADR 11173 twelve
     // for the row of buttons, the bar of the task and its fields. ADR 11204 adds eight for the ribbon
-    // and ADR 11205 six for the list of commands.
-    assert_eq!(no_mangle, 528, "one `#[unsafe(no_mangle)]` per entry point");
+    // and ADR 11205 six for the list of commands. ADR 11232 adds seven for the menu under the pointer.
+    assert_eq!(no_mangle, 535, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 513,
-        "505 `unsafe` entry points and eight helpers"
+        signatures, 520,
+        "512 `unsafe` entry points and eight helpers"
     );
 }
 

@@ -420,9 +420,9 @@ with `quorra_pointer`, and a host of a whole window, as the Windows host of
 GTK's confined window (`crates/viewer-gtk/src/confined.rs`) sends the drag as
 its other window does; `quorra-confined`'s
 (`crates/viewer-ui/src/bin/quorra-confined/input.rs::click`) sends a press and a release and no
-drag, and for a check box or a radio button the edit that turns it (ADR 10319). In GTK and Qt a finger's or
-a pen's press is sent once it moves or lifts, since one that rests asks for a menu, and the press that asks,
-a second button's included, is never sent, so the marked words stay marked (ADR 11212). No host computes a character. Two gestures take the press before the selection does, both
+drag, and for a check box or a radio button the edit that turns it (ADR 10319). In GTK, Qt and the
+Windows window a finger's or a pen's press is sent once it moves or lifts, since one that rests asks for a menu, and the press that asks,
+a second button's included, is never sent, so the marked words stay marked (ADRs 11212, 11232). No host computes a character. Two gestures take the press before the selection does, both
 kept by `viewer_host::Annotating`. With `e`'s arranging mode on, a press and its drag are an
 annotation held, moved or resized (`Query::Annotation`, ADR 8389). With `t`'s rectangle armed or a
 chosen file carried, the press and its drag are §12.5.6.6's free text drawn or §12.5.6.15's icon
@@ -547,7 +547,7 @@ flowchart TD
 `crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
 ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373 and ADR 11212. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212 and ADR 11232. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

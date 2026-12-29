@@ -51,4 +51,4 @@ press on a tab does nothing.
   File Manager*, *Copy the Path*, *Split*. No line has a submenu yet.
 - With their panels: small pages, contents, layers, attached files, comments in the panel, the rows' own menus.
 - With what `viewer-core` does not say about a point yet: a picture or a thing on the page (10810), a signature apart from another field.
-- The Windows window over the C interface, which is next, and the two confined windows.
+- The two confined windows. The Windows window has it over the C interface: [11232](11232-the-menu-under-the-pointer-crosses-the-c-interface.md).
