@@ -1,0 +1,4 @@
+# A PDF counts its own bytes (ISO 32000-2 §7.5.4, §12.8.1): one whose line ends a checkout on Windows changed has a
+# broken cross-reference table and signatures that rightly do not hold. Git takes a PDF without a zero byte near its
+# start for text, so it is told.
+*.pdf -text
