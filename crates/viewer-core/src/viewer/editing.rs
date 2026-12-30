@@ -1582,10 +1582,6 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
 
 /// The sentence for an edit that would change nothing, said before the log is touched: an entry
 /// that did nothing would be an undo step over nothing.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm for each kind of edit, and each a sentence of its own"
-)]
 fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
     let note = match edit {
         crate::command::Edit::Attach { name, .. }

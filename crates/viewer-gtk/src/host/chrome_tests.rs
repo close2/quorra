@@ -477,12 +477,17 @@ fn a_text_box_is_made_and_typed_into_by_key_and_escape_keeps_its_words() {
     let typed = typing_into(&host);
     typed.insert(&mut typed.end_iter(), "kept");
     assert_eq!(says().as_deref(), Some("kept"));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a colour's part is from nought to one"
+    )]
     let red = viewer_host::annotating::FREE_TEXT_INK.map(|part| (part * 255.0).round() as u8);
     assert_eq!(
         host.borrow()
             .text_box_editor
             .as_ref()
-            .and_then(|editor| editor.colours())
+            .and_then(super::text_box::TextBoxEditor::colours)
             .map(|colours| (colours.paper, colours.ink, colours.mark)),
         Some(([255; 3], red, red)),
         "the editor is the page's paper and the box's ink"

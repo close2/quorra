@@ -39,7 +39,7 @@ pub(super) fn asks_where(window: &mut (impl NativeWindow + ?Sized), command: &Co
 pub(super) fn read_the_rest(window: &mut (impl NativeWindow + ?Sized)) {
     let state = window.state_mut();
     for said in state.keeper.the_rest(&mut state.look) {
-        window.note(&said);
+        window.tell(&said);
     }
 }
 

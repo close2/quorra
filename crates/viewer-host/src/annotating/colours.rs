@@ -74,7 +74,7 @@ fn paper_under(viewer: &dyn Answering, place: (f32, f32, f32, f32)) -> [u8; 3] {
                 continue;
             };
             match counted.iter_mut().find(|(known, _)| *known == colour) {
-                Some((_, times)) => *times += 1,
+                Some((_, times)) => *times = times.saturating_add(1),
                 None => counted.push((colour, 1)),
             }
         }
@@ -123,13 +123,13 @@ fn pixel(page: &viewer_core::FrameView<'_>, at: (f32, f32)) -> Option<[u8; 3]> {
 }
 
 /// The ink of the text box `annotation`, where `under` answers for it.
-pub(super) fn ink_of(under: Answer<'_>, annotation: ObjectId) -> Option<[f32; 3]> {
+pub(super) fn ink_of(under: &Answer<'_>, annotation: ObjectId) -> Option<[f32; 3]> {
     match under {
         Answer::FreeText {
             annotation: found,
             ink,
             ..
-        } if found == annotation => Some(ink),
+        } if *found == annotation => Some(*ink),
         _ => None,
     }
 }
