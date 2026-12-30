@@ -2602,9 +2602,10 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_PLACE      9u  /* Table 147's /FitWindow or /CenterWindow: quorra_window_place */
 #define QUORRA_OWED_CONTROLS  10u  /* controls over the page are rebuilt, not moved: those
                                     * quorra_owed_control_remade names, or all of them. It names
-                                    * none where a change that waited is made or given up
-                                    * (QUORRA_FIELD_CHANGE_WAITS): the fields are read again and
-                                    * their values shown */
+                                    * none where a field holds another value, an undo's or a
+                                    * script's among them, or where a change that waited is made
+                                    * or given up (QUORRA_FIELD_CHANGE_WAITS): the fields are read
+                                    * again and their values shown */
 #define QUORRA_OWED_POPUPS    11u  /* §12.5.6.14's open popup windows changed, or one moved */
 #define QUORRA_OWED_STRIP     12u  /* the strip of open documents: one added, closed, or brought
                                     * to the front */
