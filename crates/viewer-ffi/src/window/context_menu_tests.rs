@@ -117,7 +117,7 @@ fn each_thing_has_its_own_lines() {
             (100.0, 210.0),
             vec![vec!["Follow the Link"], vec!["Delete"]],
         ),
-        ((250.0, 210.0), vec![vec!["Move or Resize"], vec!["Delete"]]),
+        ((250.0, 210.0), vec![vec!["Move or Resize", "Delete"]]),
         ((100.0, 110.0), vec![vec!["Fit Fields"]]),
     ] {
         let asked = at(&window, place);
@@ -145,7 +145,7 @@ fn marked_words_go_into_the_find_bar() {
         names,
         [
             vec!["Copy"],
-            vec!["Highlight", "Underline", "Strike Out"],
+            vec!["Highlight", "Underline", "Wavy Underline", "Strike Out"],
             vec!["Find…"]
         ]
     );
@@ -225,7 +225,7 @@ fn the_key_opens_it_at_what_has_the_focus() {
     assert_eq!(window.menu_open().expect("open").beside, None);
     let _ = window.state.showing.annotating.hold(COMMENT);
     let (names, _) = lines(&mut window, Asked::WithTheKeyboard);
-    assert_eq!(names, [vec!["Move or Resize"], vec!["Delete"]]);
+    assert_eq!(names, [vec!["Move or Resize", "Delete"]]);
     assert!(window.menu_open().expect("open").beside.is_some());
 }
 

@@ -634,7 +634,8 @@ impl Window {
     /// caller's.
     fn act_on(&mut self, decided: viewer_host::Decided) -> (ActKind, f32) {
         match decided {
-            viewer_host::Decided::Activate { annotation, .. } => {
+            viewer_host::Decided::Activate { annotation, .. }
+            | viewer_host::Decided::Comment(annotation) => {
                 self.dispatch(Command::Activate(annotation));
             }
             viewer_host::Decided::Send(command) => {
@@ -1327,6 +1328,9 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
+            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => {
+                self.say(crate::menu::NO_BOX);
+            }
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {

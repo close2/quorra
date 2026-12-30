@@ -1385,7 +1385,10 @@ impl ConfinedWindow {
             | WindowAct::TrustedLists
             | WindowAct::FetchRevocation
             | WindowAct::SaveRevocation
-            | WindowAct::SignedRevision => self.say(NOT_IN_THIS_WINDOW),
+            | WindowAct::SignedRevision
+            | WindowAct::Note
+            | WindowAct::InTheBox(_)
+            | WindowAct::Decide(_) => self.say(NOT_IN_THIS_WINDOW),
         }
         true
     }

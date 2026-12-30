@@ -142,6 +142,7 @@ impl App {
                     .menu
                     .aloud()
                     .or_else(|| self.commands.aloud(&self.command_lines()))
+                    .or_else(|| self.note_aloud())
                     .or_else(|| self.tools_aloud())
                     .or_else(|| self.line_aloud())
                     .or_else(|| self.panel_aloud()),

@@ -158,10 +158,12 @@ impl KeyKind {
     /// each window is held to [`Key::ALL`].
     pub const COUNT: u32 = 50;
 
-    /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
+    /// The number `viewer-host`'s key has here, or nothing for `j`, which the header does not number:
+    /// its command is chosen from the menu. Exhaustive with no catch-all arm.
     #[must_use]
-    pub const fn of(key: Key) -> Self {
-        match key {
+    pub const fn of(key: Key) -> Option<Self> {
+        Some(match key {
+            Key::J => return None,
             Key::A => Self::A,
             Key::C => Self::C,
             Key::F => Self::F,
@@ -212,7 +214,7 @@ impl KeyKind {
             Key::F9 => Self::F9,
             Key::Q => Self::Q,
             Key::N => Self::N,
-        }
+        })
     }
 
     /// The kind for a number, or `None` for one this build does not define.
@@ -496,6 +498,8 @@ impl ActKind {
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
+            // The box of a note is nothing the header has an act for, and the window says so itself.
+            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
             }
@@ -634,10 +638,13 @@ mod tests {
     /// Every key `viewer-host` binds has exactly one number here, and the number goes back to it.
     #[test]
     fn every_key_the_table_binds_has_one_number_and_it_goes_back() {
-        assert_eq!(Key::ALL.len(), KeyKind::COUNT as usize);
+        assert_eq!(Key::ALL.len() - 1, KeyKind::COUNT as usize);
+        assert_eq!(KeyKind::of(Key::J), None);
         let mut seen = std::collections::BTreeSet::new();
         for key in Key::ALL {
-            let kind = KeyKind::of(*key);
+            let Some(kind) = KeyKind::of(*key) else {
+                continue;
+            };
             assert!(seen.insert(kind), "{key:?} shares a number");
             assert_eq!(KeyKind::from_code(kind as u32), Some(kind));
             assert_eq!(kind.key(), *key);

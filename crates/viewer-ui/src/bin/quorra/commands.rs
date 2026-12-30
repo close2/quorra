@@ -142,6 +142,7 @@ impl App {
             Needs::Nothing => true,
             Needs::MarkedWords => self.words_are_marked(),
             Needs::HeldThing => self.arranging.held().is_some(),
+            Needs::OpenBox => self.noting.is_on_a_comment(),
             Needs::AnotherDocument => self.documents.len() > 1,
             Needs::LongDraw => self.still_drawing.is_some(),
             Needs::Conversion => self.converter.is_running(),

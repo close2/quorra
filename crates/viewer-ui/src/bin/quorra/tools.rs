@@ -227,7 +227,7 @@ impl App {
         match self.tool_state.hand {
             None => Aim::Nothing,
             Some(Tool::HeldThing) => Aim::Thing,
-            Some(Tool::TextBox | Tool::AttachedFile | Tool::Measure) => Aim::Point,
+            Some(Tool::TextBox | Tool::Note | Tool::AttachedFile | Tool::Measure) => Aim::Point,
         }
     }
 
@@ -241,6 +241,7 @@ impl App {
         let on: Vec<Tool> = [
             (self.arranging.is_arranging(), Tool::HeldThing),
             (self.arranging.is_carrying(), Tool::AttachedFile),
+            (self.arranging.places_a_note(), Tool::Note),
             (self.drawing.is_some(), Tool::TextBox),
             (self.measuring.is_on(), Tool::Measure),
         ]
@@ -255,7 +256,10 @@ impl App {
             if hand != Some(Tool::TextBox) {
                 self.drawing = None;
             }
-            if !matches!(hand, Some(Tool::HeldThing | Tool::AttachedFile)) {
+            if !matches!(
+                hand,
+                Some(Tool::HeldThing | Tool::AttachedFile | Tool::Note)
+            ) {
                 self.arranging.put_down();
             }
             if hand != Some(Tool::Measure) {
@@ -305,7 +309,10 @@ impl App {
                     *drawing = None;
                     Some(false)
                 }
-                None if arranging.is_arranging() || arranging.is_carrying() => {
+                None if arranging.is_arranging()
+                    || arranging.is_carrying()
+                    || arranging.places_a_note() =>
+                {
                     Some(arranging.step_back())
                 }
                 None => None,

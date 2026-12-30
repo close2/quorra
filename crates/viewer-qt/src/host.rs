@@ -49,6 +49,7 @@ mod input;
 mod lists;
 mod message_line;
 mod notes;
+mod noting;
 mod opening;
 mod panels;
 mod pictures;
@@ -232,10 +233,12 @@ pub struct Host {
     popups_shown: Vec<viewer_core::PopupWindow>,
     /// The file those are of: a copy's are equal to them, and are other notes (ADR 10348).
     popups_in: Option<viewer_host::native_window::Sitting>,
-    /// The note something was typed into since its window was last handed over: the next answer
-    /// that holds the typing is handed over even where it is what was shown before, since the
-    /// editor shows the typing, which may have been undone or refused (ADR 10546).
-    note_typed: Option<pdf_syntax::ObjectId>,
+    /// The box of a note as Qt has it (ADR 11354).
+    note_box: Option<viewer_host::noting::Shown>,
+    /// How the words were marked whose bar's place is still to be asked for (ADR 11355).
+    marked_by: Option<viewer_host::marked_bar::By>,
+    /// A press on the page marks words, and its release brings the bar.
+    marks_words: bool,
     /// What the row of buttons, the bar beneath it and the two fields last showed, or nothing
     /// before the window has asked.
     look: Option<viewer_host::tools::Look>,
@@ -331,9 +334,6 @@ pub struct Host {
     /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
     /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).
     free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
-    /// §12.5.6.4's note whose window is being typed into, held over the file it is an object of: a
-    /// letter typed after another file took the front goes into no note there (ADR 10348).
-    note_open: Option<viewer_host::OpenedOver<pdf_syntax::ObjectId>>,
 }
 
 impl std::fmt::Debug for Host {
@@ -370,6 +370,8 @@ fn nothing_changed() -> QtUpdate {
         controls: false,
         chrome: false,
         popups: false,
+        note_box: false,
+        marked: noting::NOTHING,
         cursor: false,
         tools: false,
         title: false,
@@ -539,7 +541,8 @@ impl Host {
             placed_in: None,
             popups_shown: Vec::new(),
             popups_in: None,
-            note_typed: None,
+            note_box: None,
+            marked_by: None,
             look: None,
             under: viewer_host::Under::Nothing,
             pointer_at: None,
@@ -568,7 +571,7 @@ impl Host {
             copy_of: None,
             list: None,
             free_text: None,
-            note_open: None,
+            marks_words: false,
         })
     }
 }

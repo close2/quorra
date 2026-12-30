@@ -131,12 +131,12 @@ const fn marked(markup: Markup) -> &'static str {
 /// What a comment was set to.
 const fn state(state: CommentState) -> &'static str {
     match state {
-        CommentState::Marked => "Comment marked as done",
-        CommentState::Unmarked => "Comment marked as not done",
+        CommentState::Marked => "Comment ticked",
+        CommentState::Unmarked => "Tick taken off a comment",
         CommentState::Accepted => "Comment accepted",
         CommentState::Rejected => "Comment rejected",
         CommentState::Cancelled => "Comment cancelled",
-        CommentState::Completed => "Comment completed",
+        CommentState::Completed => "Comment marked as done",
         CommentState::NothingIndicated => "Decision on a comment taken away",
     }
 }

@@ -487,6 +487,10 @@ attaching a file is in reach there, and the menu of a right click leads to it in
 menu at what the keyboard is on, and in the two toolkits' windows a long press of a finger or a pen does. The marking stays, a refused command is left out, and the document adds nothing. What is
 offered and what a line does is `viewer_host::context_menu`'s, off the one table (ADR 11212). The Windows window has all of it over the C interface but the tab's, since it has no strip of tabs (ADR 11232).
 
+**Words are marked, noted and answered where one reads**, in `quorra-qt`, `quorra-gtk` and `quorra`. Beside marked words stands a small bar with the four markings, a note and *Copy*, and it goes with the
+pointer (ADR 11355). A note is read, written, answered and decided in one box beside it, whole in the window, and each thing kept there is one step to undo (ADR 11354). The states have a reader's names
+(ADR 11356). What the bar and the box say and do is `viewer_host::marked_bar`'s and `viewer_host::noting`'s. The confined windows and the Windows window say that they have no box yet.
+
 ### A save into the file, and what was not saved
 
 **Ctrl+S writes into the open file or beside it, as the person says once** (ADR 11288): §7.5.6's update behind the producer's

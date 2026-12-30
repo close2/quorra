@@ -15,11 +15,7 @@ impl App {
     /// truncating a value is a thing the host *reads* rather than a thing it has to predict
     /// (ADR 0197). It costs a query per keystroke, which is a walk of one page's annotations.
     pub(crate) fn typed(&mut self, key: &Key<&str>) -> bool {
-        match self.typing.map(|typing| (typing, typing.note())) {
-            Some((typing, Some(note))) => self.typed_into_note(typing, note, key),
-            Some((_, None)) => self.typed_into_value(key),
-            None => false,
-        }
+        self.typed_into_value(key)
     }
 
     /// What `letter` does with Control in the field being typed into: *Cut*, *Copy* or *Paste* chosen

@@ -99,6 +99,25 @@ private:
 
 } // namespace
 
+QString chordOf(const QtCommandEntry& entry)
+{
+    if (entry.key == 0) {
+        return {};
+    }
+    Qt::KeyboardModifiers held;
+    if (entry.shift) {
+        held |= Qt::ShiftModifier;
+    }
+    if (entry.ctrl) {
+        held |= Qt::ControlModifier;
+    }
+    if (entry.alt) {
+        held |= Qt::AltModifier;
+    }
+    return QKeySequence(QKeyCombination(held, static_cast<Qt::Key>(entry.key)))
+        .toString(QKeySequence::NativeText);
+}
+
 QIcon pictureOf(const rust::Vec<float>& steps, int side)
 {
     if (steps.empty()) {
@@ -187,26 +206,6 @@ private:
     std::function<void()> leave_;
     std::function<void()> left_;
 };
-
-/// The chord of `entry` in the platform's own words, or nothing for one no key states.
-QString chordOf(const QtCommandEntry& entry)
-{
-    if (entry.key == 0) {
-        return {};
-    }
-    Qt::KeyboardModifiers held;
-    if (entry.shift) {
-        held |= Qt::ShiftModifier;
-    }
-    if (entry.ctrl) {
-        held |= Qt::ControlModifier;
-    }
-    if (entry.alt) {
-        held |= Qt::AltModifier;
-    }
-    return QKeySequence(QKeyCombination(held, static_cast<Qt::Key>(entry.key)))
-        .toString(QKeySequence::NativeText);
-}
 
 /// What a button's tooltip says: its name and its key, and beneath them what it does, or why it
 /// can do nothing now.

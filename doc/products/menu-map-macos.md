@@ -156,19 +156,20 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: by its key only | by its key | H; in Edit |  |
 | Underline |  | U | missing in every window; beneath it is there | missing |  | ADR 10829 |
-| Wavy Underline |  |  | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Wavy Underline |  | J | there, in the list and by the right button | not in this window | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: by its key only | by its key | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath | missing |  | ADR 10829 |
 | · | | | | | | |
-| Note |  | N | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Note |  | N | there, in the list and by the right button | not in this window | N; in Comment | ADR 10829, 11354 |
 | Text Box |  | T | there elsewhere: by its key only | not in this window | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath | missing |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath | missing |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there elsewhere: by its key only | not in this window | ⇧⌘D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: by its key only | by its key | M; in View | ADR 10976 |
 | · | | | | | | |
-| Reply |  |  | missing in every window; beneath it is there | missing |  | ADR 10832, 10957 |
-| Done |  |  | missing in every window; beneath it is there | missing |  | ADR 10832 |
+| Reply |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11354 |
+| Done |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11356 |
+| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there, in the list and by the right button | not in this window | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath | missing |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath | missing |  | ADR 10959 |
 | Add Comments from Files… |  |  | missing beneath | missing |  | ADR 10959 |

@@ -183,9 +183,10 @@ impl App {
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
         let chrome = self.chrome.as_ref()?;
-        let Answer::Popups(mut windows) = self.viewer.query(Query::Popups) else {
+        let Answer::Popups(windows) = self.viewer.query(Query::Popups) else {
             return None;
         };
+        let mut windows = self.popups_beside(windows);
         // Device pixels of the *page's* viewport, which begins where the panel ends — the same
         // one addition `selection_list` makes, and for the same reason.
         for window in &mut windows {
@@ -220,27 +221,9 @@ impl App {
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
-        // A note's window that has the keyboard is ringed in place of §12.5.1's focus: it is where
-        // the next key goes (ADR 1726).
-        let typed_note = self
-            .typing
-            .and_then(crate::typing::Typing::note)
-            .and_then(|note| match self.viewer.query(Query::Popups) {
-                Answer::Popups(windows) => windows
-                    .into_iter()
-                    .find(|window| window.note == Some(note))
-                    .map(|window| window.quad),
-                _ => None,
-            });
-        let quad = if let Some(quad) = typed_note {
-            quad
-        } else {
-            let Answer::Focus { quad, .. } = self.viewer.query(Query::Focus) else {
-                return None;
-            };
-            quad
+        let Answer::Focus { mut quad, .. } = self.viewer.query(Query::Focus) else {
+            return None;
         };
-        let mut quad = quad;
         crate::app::place_in_the_window(&mut quad, edge);
         #[expect(
             clippy::cast_precision_loss,
@@ -385,38 +368,18 @@ impl App {
     /// timer. What is *not* this host's is where it goes — `Query::Caret` answers that from
     /// §12.7.4.3's own layout, because a host laying the value out again to find the place would
     /// be a second opinion about the field's font, its auto-sizing and its wrapping. ADR 0211.
-    ///
-    /// `in_a_window` asks for a note's caret, which is drawn over the popup windows rather than
-    /// under them with the page's: the window it stands in is one of them (ADR 1739).
     pub(crate) fn caret_list(
         &self,
         edge: (f32, f32),
         width: u32,
         height: u32,
-        in_a_window: bool,
     ) -> Option<pdf_render::DisplayList> {
-        let typing = self
-            .typing
-            .filter(|typing| typing.note().is_some() == in_a_window)?;
-        // A note's caret is in its window, which this host lays out, so the place is the window's
-        // own layout's (ADR 1739), a rich window's glyphs included (ADR 1770); `Query::Caret`
-        // answers for what is on the page under it.
-        let (from, to) = if let Some(note) = typing.note() {
-            let chrome = self.chrome.as_ref()?;
-            let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-            let Answer::Popups(windows) = self.viewer.query(Query::Popups) else {
-                return None;
-            };
-            let window = windows.iter().find(|window| window.note == Some(note))?;
-            viewer_ui::chrome::popup_caret(chrome, window, typing.caret, scale)?
-        } else {
-            let Answer::Caret { from, to } = self.viewer.query(Query::Caret {
-                at: self.typing_at(typing)?,
-                offset: typing.caret,
-            }) else {
-                return None;
-            };
-            (from, to)
+        let typing = self.typing?;
+        let Answer::Caret { from, to } = self.viewer.query(Query::Caret {
+            at: self.typing_at(typing)?,
+            offset: typing.caret,
+        }) else {
+            return None;
         };
         #[expect(
             clippy::cast_precision_loss,
@@ -646,8 +609,10 @@ pub(crate) struct Overlays {
     measuring: Option<pdf_render::DisplayList>,
     /// §12.5.6.14's popup windows, which belong to the document and so are under the sidebar.
     popups: Option<pdf_render::DisplayList>,
-    /// A note's caret, in its window and so over the windows (ADR 1739).
-    note_caret: Option<pdf_render::DisplayList>,
+    /// The bar at the marked words, and the box of a note: things of the window's own over the page and
+    /// its popups (ADRs 11354, 11355).
+    marked_bar: Option<pdf_render::DisplayList>,
+    note: Option<pdf_render::DisplayList>,
     /// §12.7.5.4's options, where a choice field has been pressed. **Over the popups**: it is a
     /// control this host is showing rather than something the document states, and a control a
     /// person has just opened is the thing they are looking at.
@@ -710,10 +675,11 @@ impl Overlays {
             field_selection: app.field_selection_list(edge, width, height),
             focus: app.focus_list(edge, width, height),
             held: app.held_list(edge, width, height),
-            caret: app.caret_list(edge, width, height, false),
+            caret: app.caret_list(edge, width, height),
             measuring: app.measuring_list(edge, width, height),
             popups: app.popup_list(edge, width, height),
-            note_caret: app.caret_list(edge, width, height, true),
+            marked_bar: app.marked_bar_list(),
+            note: app.note_list(),
             choices: app.choices_list(width, height),
             panel: app.panel_list(),
             line: app.line_list(width, height),
@@ -753,8 +719,9 @@ impl Overlays {
             self.caret.as_ref(),
             self.measuring.as_ref(),
             self.popups.as_ref(),
-            self.note_caret.as_ref(),
             self.choices.as_ref(),
+            self.marked_bar.as_ref(),
+            self.note.as_ref(),
             self.panel.as_ref(),
             self.line.as_ref(),
             self.bar.as_ref(),

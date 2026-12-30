@@ -42,7 +42,11 @@ fn typing_in_the_first(name: &str) -> (Host, [PathBuf; 2]) {
     assert_eq!(host.documents().len(), 2, "control: two documents");
     host.choose_document(0);
     drawn(&mut host);
-    host.note_editing(4, 0, true, -1);
+    let popup = host.popups_shown[0].annotation;
+    host.open_note(popup.number, popup.generation);
+    host.at_the_note_box(|noting, viewer, preferences| {
+        noting.press(viewer, preferences, viewer_host::noting::Button::Change)
+    });
     (host, paths)
 }
 
@@ -57,40 +61,29 @@ fn says(host: &Host) -> Option<String> {
     }
 }
 
-/// A letter typed once the copy is in front goes into neither note, and is said.
+/// The box stays with its document: the copy in front has none, nothing is written into its note, and
+/// the words that were being typed are there when the first comes back.
 #[test]
-fn a_letter_typed_after_a_change_of_tab_reaches_no_other_note() {
-    let (mut host, paths) = typing_in_the_first("note-letter");
-    host.set_note(4, 0, "a note of the first");
-    assert_eq!(says(&host).as_deref(), Some("a note of the first"));
-    host.choose_document(1);
-    drawn(&mut host);
-    host.set_note(4, 0, "a note of the first, and more");
-    assert_eq!(says(&host).as_deref(), Some("a note"));
-    assert_eq!(host.status(), viewer_host::annotating::TYPED_FOR_ANOTHER);
-    host.choose_document(0);
-    drawn(&mut host);
-    assert_eq!(says(&host).as_deref(), Some("a note of the first"));
-    for path in paths {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-/// The editor is taken down with its document, and the popups are placed again although a copy's are
-/// equal to them.
-#[test]
-fn the_editor_goes_with_its_document() {
-    let (mut host, paths) = typing_in_the_first("note-editor");
-    assert!(host.note_stands(4, 0));
+fn a_note_s_box_stays_with_its_document() {
+    let (mut host, paths) = typing_in_the_first("note-box");
+    host.note_box_typed("a note of the first");
+    assert!(host.note_box().up);
     let _ = host.take_update();
     host.choose_document(1);
     drawn(&mut host);
-    assert!(host.take_update().popups, "the windows are placed again");
-    assert!(!host.note_stands(4, 0));
+    let update = host.take_update();
+    assert!(update.popups && update.note_box, "both are placed again");
+    assert!(!host.note_box().up);
+    assert_eq!(says(&host).as_deref(), Some("a note"));
     host.choose_document(0);
     drawn(&mut host);
-    host.note_editing(4, 0, false, -1);
-    assert!(!host.note_stands(4, 0), "and the editor was closed");
+    let shown = host.note_box();
+    assert_eq!(shown.field_text, "a note of the first");
+    host.at_the_note_box(|noting, viewer, preferences| noting.keep(viewer, preferences));
+    assert_eq!(says(&host).as_deref(), Some("a note of the first"));
+    host.choose_document(1);
+    drawn(&mut host);
+    assert_eq!(says(&host).as_deref(), Some("a note"));
     for path in paths {
         let _ = std::fs::remove_file(path);
     }

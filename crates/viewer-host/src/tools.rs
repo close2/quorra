@@ -104,6 +104,8 @@ pub const TASKS: [Task; 6] = [
 pub enum Tool {
     /// The next drag draws a box to write in.
     TextBox,
+    /// The next press is where a note goes.
+    Note,
     /// The next press puts the chosen file's pin on the page.
     AttachedFile,
     /// A press takes hold of what is there.
@@ -118,6 +120,7 @@ impl Tool {
     pub const fn label(self) -> &'static str {
         match self {
             Self::TextBox => "Text Box",
+            Self::Note => "Note",
             Self::AttachedFile => "Attach a File to a Page…",
             Self::HeldThing => "Move or Resize",
             Self::Measure => "Measure",
@@ -131,6 +134,7 @@ impl Tool {
 pub fn is_a_tool(entry: &Entry) -> bool {
     [
         Tool::TextBox,
+        Tool::Note,
         Tool::AttachedFile,
         Tool::HeldThing,
         Tool::Measure,
@@ -641,7 +645,7 @@ pub fn look_of(
         aim: match hand {
             None => Aim::Nothing,
             Some(Tool::HeldThing) => Aim::Thing,
-            Some(Tool::TextBox | Tool::AttachedFile | Tool::Measure) => Aim::Point,
+            Some(Tool::TextBox | Tool::Note | Tool::AttachedFile | Tool::Measure) => Aim::Point,
         },
         hidden: tools.hidden,
         steps: around.steps.clone(),
@@ -734,6 +738,8 @@ fn on_the_page(window: &WindowState) -> Option<Tool> {
     let annotating = &window.showing.annotating;
     if annotating.is_arranging() {
         Some(Tool::HeldThing)
+    } else if annotating.places_a_note() {
+        Some(Tool::Note)
     } else if annotating.is_carrying() {
         Some(Tool::AttachedFile)
     } else {
@@ -747,7 +753,7 @@ fn on_the_page_or_measuring(window: &WindowState) -> Option<Tool> {
 }
 
 /// The tool in the hand stays after it is used, until it is put down: a double click on its button
-/// (ADR 10752 point 3). Of the tools there are, only the text box puts itself down.
+/// (ADR 10752 point 3). Of the tools there are, only the text box and the note put themselves down.
 pub fn keep_in_the_hand(window: &mut WindowState) {
     window.showing.annotating.keep();
 }

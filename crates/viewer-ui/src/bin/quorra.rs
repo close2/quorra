@@ -113,6 +113,8 @@ mod lists;
 mod media_window;
 #[path = "quorra/message_line.rs"]
 mod message_line;
+#[path = "quorra/noting.rs"]
+mod noting;
 #[path = "quorra/overlays.rs"]
 mod overlays;
 #[path = "quorra/pictures.rs"]
@@ -396,6 +398,7 @@ fn main() {
     let trusting = reader.trusting();
     let typing_language = reader.typing_language.clone();
     let words = reader.clone();
+    let preferences = viewer_host::Preferences::stated(&reader);
     launch.mark("arguments");
 
     // **The document opens on a thread of its own, and this is the launch path's one lever that
@@ -488,6 +491,7 @@ fn main() {
         trusting,
         reader: words,
         typing_language,
+        preferences,
         separations,
         chrome,
         opening: Some(opening),

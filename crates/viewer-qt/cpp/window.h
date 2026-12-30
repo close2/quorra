@@ -57,6 +57,8 @@ class QTreeView;
 namespace quorra_qt {
 
 class NoteView;
+class NoteBox;
+class MarkedBar;
 class ToolButton;
 class ToolStrip;
 
@@ -337,21 +339,18 @@ class PopupWindow : public QFrame
 
 public:
     /// Builds one window from what the host answered. Placed by the caller with `setGeometry`.
-    /// `pressed` runs when a person presses a window whose text they may retype, and the window
-    /// takes no press otherwise (ADR 1726); it is handed the position in the rich note's document
-    /// the press was on, or -1 where the window is plain or the press was on no character
-    /// (ADR 1770).
-    PopupWindow(const QtPopup& window, QWidget* parent, std::function<void(int)> pressed);
+    /// `pressed` runs when a person presses the window (ADR 11354).
+    PopupWindow(const QtPopup& window, QWidget* parent, std::function<void()> pressed);
 
 protected:
     /// The paper is the palette's; the one-pixel edge is drawn here, over it (ADR 1466).
     void paintEvent(QPaintEvent* event) override;
-    /// A press on a window whose text is a note a person may retype.
+    /// A press puts the comment's box up.
     void mousePressEvent(QMouseEvent* event) override;
 
 private:
-    /// What a press does, where the window's text is retyped.
-    std::function<void(int)> pressed_;
+    /// What a press does.
+    std::function<void()> pressed_;
     /// The note's view, from Table 172's `/RC` or from `/Contents`, where the window's text is a
     /// note a person may retype or is drawn from runs.
     NoteView* note_ = nullptr;
@@ -372,13 +371,9 @@ class NoteView : public QWidget
 public:
     /// Builds the document from `paragraphs`, set in `font` where a run states nothing.
     NoteView(const rust::Vec<QtRichParagraph>& paragraphs, const QFont& font, QWidget* parent);
-    /// Builds the document from `plain`, set in `font`, as `setPlainText` makes one: the positions
-    /// are the note's editor's own.
+    /// Builds the document from `plain`, set in `font`.
     NoteView(const QString& plain, const QFont& font, QWidget* parent);
     ~NoteView() override;
-    /// The document position of the character at `point`, in this widget's coordinates, as the
-    /// document's own layout places it; -1 below the last line (ADR 1770).
-    int positionAt(QPoint point) const;
 
 protected:
     /// Lays the document out at the widget's width, inside its padding, and draws it.
@@ -442,39 +437,6 @@ private:
     std::vector<Leadered> leadered_;
     /// The width they were last handed for, or below zero before the first.
     qreal handedFor_ = -1.0;
-};
-
-/// The faces a rich note's runs are set in, over the characters of `/Contents` its editor holds
-/// (ADR 1782).
-///
-/// A highlighter rather than formats written into the editor's document, because what it sets is
-/// the layout's alone: no character changes, nothing goes on the editor's undo stack for a person
-/// to undo, and setting it again from nothing as a person types costs no edit. Each span is a run's
-/// format over the positions `viewer_host::popup::run_spans` found it at; none is a plain note.
-class NoteFaces : public QSyntaxHighlighter
-{
-public:
-    /// One run's characters and what they are set in.
-    struct Span {
-        /// The position of its first character in the editor's document.
-        int start;
-        /// The position after its last.
-        int end;
-        /// The run's format.
-        QTextCharFormat format;
-    };
-
-    explicit NoteFaces(QTextDocument* document);
-    /// Sets these spans and lays every block out again with them.
-    void setSpans(std::vector<Span> spans);
-
-protected:
-    /// Sets each span's format over the part of `text`, the block's, it covers.
-    void highlightBlock(const QString& text) override;
-
-private:
-    /// The runs, in the document's order.
-    std::vector<Span> spans_;
 };
 
 /// The page's pixels, the form's controls, and the chrome over both.
@@ -684,18 +646,14 @@ private:
     /// window holds neither — the clause gives it no actions of its own and
     /// `Qt::WA_TransparentForMouseEvents` means a press goes through it to the page.
     void rebuildPopups();
-    /// §12.5.6.14's popup "shall be used for editing the parent's text": an editor in the note's
-    /// window's place, holding its text, every change sent whole (ADR 1726). Escape, or the window
-    /// closing, gives the keyboard back to the page.
-    void editNote(const QtPopup& window, int position);
+    /// The box of a note as the host has it now: built again where it says something else, moved where it
+    /// stands, and taken away where there is none (ADR 11354).
+    void placeNoteBox();
+    /// The bar at the marked words comes (1), goes (2) or takes the keyboard (3) (ADR 11355).
+    void placeMarkedBar(unsigned char what);
     /// Tells the host the keyboard's Shift and Control before a pointer message (ADR 1771), and
     /// whether an arrow key is making a choice control's selection (ADR 1786).
     void keys(bool arrows = false);
-    /// Takes the note's editor away.
-    void endNote();
-    /// Sets the note's editor in the runs' faces `window` answers and says under it what it does
-    /// not draw — nothing where the window is plain (ADR 1782).
-    void styleNote(const QtPopup& window);
     /// §7.6.4.1's prompt, in a window of the platform's own.
     void askForAPassword();
     /// Ctrl + O's `QFileDialog`, whose answer opens beside the document in front (ADR 1275).
@@ -1060,21 +1018,12 @@ private:
     std::vector<QWidget*> controls_;
     /// ISO 32000-2 §12.5.6.14's open windows, in the order the host answered them.
     std::vector<QWidget*> popups_;
-    /// The editor standing in a note's window while a person types into it, and that note's
-    /// object (ADR 1726).
-    QPlainTextEdit* noteEditor_ = nullptr;
+    /// The box of a note, while one is up.
+    NoteBox* noteBox_ = nullptr;
+    /// The bar at the marked words, while it is up.
+    MarkedBar* markedBar_ = nullptr;
     /// The editor over the text box a person is typing into (ADR 11313).
     QPlainTextEdit* textBoxEditor_ = nullptr;
-    /// What holds the editor and the sentence under it, placed where the window is.
-    QWidget* noteFrame_ = nullptr;
-    /// What the editor does not draw of a rich note, under it.
-    QLabel* noteSaid_ = nullptr;
-    /// The runs' faces over the editor's text.
-    NoteFaces* noteFaces_ = nullptr;
-    /// The text last sent as the note's, so that a change that is a format's alone sends nothing.
-    QString noteSent_;
-    std::uint32_t noteNumber_ = 0;
-    std::uint16_t noteGeneration_ = 0;
     /// §12.4.4.1's clock, as one repeating timer that is stopped whenever nothing is presenting.
     ///
     /// One timer rather than a chain of `singleShot`s, because `applyUpdates` runs after every

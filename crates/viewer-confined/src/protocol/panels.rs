@@ -1667,6 +1667,8 @@ pub(super) fn encode_popups(writer: &mut Writer, popups: &[PopupWindow]) {
                 subject,
                 created,
                 rich,
+                answers,
+                state,
             } = reply;
             writer.object(*annotation).option_object(*parent);
             writer.usize(*depth);
@@ -1677,6 +1679,7 @@ pub(super) fn encode_popups(writer: &mut Writer, popups: &[PopupWindow]) {
                 .option_str(subject.as_deref())
                 .option_str(created.as_deref());
             encode_rich(writer, rich.as_ref());
+            writer.option_object(*answers).option_str(state.as_deref());
         }
     }
 }
@@ -2007,6 +2010,8 @@ pub(super) fn decode_popups(reader: &mut Reader<'_>) -> Result<Vec<PopupWindow>,
                     subject: reader.option_string("a reply's subject")?,
                     created: reader.option_string("a reply's creation date")?,
                     rich: decode_rich(reader)?,
+                    answers: reader.option_object("what a reply answers")?,
+                    state: reader.option_string("the state a reply sets")?,
                 })
             })?,
         })

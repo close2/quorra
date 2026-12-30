@@ -71,6 +71,15 @@ impl Host {
             if self.state.sounds.stop() || pictures {
                 return;
             }
+            if self.key_at_the_bar(stated, true) {
+                return;
+            }
+            // The bar at the marked words went first; the box of a note is next, then the tool: one
+            // step a press (ADRs 11354, 11355).
+            if self.state.showing.noting.is_open() {
+                self.note_box_leave();
+                return;
+            }
             // The tool in the hand takes Escape next, and the task's bar after it, one step a press
             // (ADR 10752); the selection stays.
             if let Some(said) = viewer_host::tools::step_back(&mut self.state) {
@@ -85,6 +94,15 @@ impl Host {
             && let Some(pointed) = viewer_host::annotating::box_by_key(self)
         {
             self.after_the_gesture(pointed);
+            return;
+        }
+        if matches!(stated, viewer_host::Key::Enter)
+            && !(shift || ctrl || alt)
+            && self.note_by_enter()
+        {
+            return;
+        }
+        if self.key_at_the_bar(stated, !(shift || ctrl || alt)) {
             return;
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
@@ -146,9 +164,18 @@ impl Host {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
+            viewer_host::Decided::Comment(comment) => {
+                self.at_the_note_box(|noting, viewer, _| noting.open_on(viewer, comment));
+            }
             viewer_host::Decided::Say(said) => self.say(&said),
             viewer_host::Decided::NotYet => self.say(viewer_host::answering::NOT_ANSWERED_YET),
-            viewer_host::Decided::Send(command) => self.dispatch(command),
+            viewer_host::Decided::Send(command) => {
+                let marked = matches!(command, Command::Select(viewer_core::Selection::All));
+                self.dispatch(command);
+                if marked {
+                    self.words_were_marked(viewer_host::marked_bar::By::TheKeyboard);
+                }
+            }
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
                     self.dispatch(command);
@@ -374,6 +401,9 @@ impl Host {
                 self.say(said);
                 self.update.chrome = true;
             }
+            viewer_host::WindowAct::Note
+            | viewer_host::WindowAct::InTheBox(_)
+            | viewer_host::WindowAct::Decide(_) => self.note_act(act),
             viewer_host::WindowAct::DeleteHeld => {
                 viewer_host::annotating::delete_the_held(self);
                 self.update.chrome = true;
@@ -431,6 +461,7 @@ impl Host {
         if self.state.held().is_some() {
             return;
         }
+        self.put_the_bar_away();
         let travel = if pixels {
             viewer_host::WheelTravel::Pixels { x: dx, y: dy }
         } else {
@@ -499,6 +530,7 @@ impl Host {
         }
         let commands = zoom.commands(&self.state.viewer, self.scale, Some((x, y)));
         let zoomed = !commands.is_empty();
+        self.put_the_bar_away();
         for command in commands {
             self.dispatch(command);
         }
@@ -573,9 +605,21 @@ impl Host {
             return;
         }
         match action {
+            PointerAction::Moved => self.the_pointer_leaves_the_bar((x, y)),
+            PointerAction::Released => viewer_host::noting::clicked(&mut self.state, (x, y)),
+            _ => {}
+        }
+        match action {
             PointerAction::Pressed if self.on_a_box => {}
             PointerAction::Released if self.on_a_box => self.clicked_at = Some((x, y)),
             _ => self.dispatch(Command::Pointer { at: (x, y), action }),
+        }
+        match action {
+            PointerAction::Pressed => self.marks_words = true,
+            PointerAction::Released if std::mem::take(&mut self.marks_words) => {
+                self.words_were_marked(viewer_host::marked_bar::By::ThePointer((x, y)));
+            }
+            _ => {}
         }
         // §12.5.6.5's activation region or the page's text, asked at pointer speed — which is
         // what makes `Query::LinkAt` and `Query::TextAt` queries rather than commands. The

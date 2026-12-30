@@ -362,34 +362,86 @@ pub mod ffi {
         paper: u32,
         /// `viewer_host::popup::EDGE`, the line round the window, as `0xRRGGBB`.
         edge: u32,
-        /// Whether a person may retype the window's text: `viewer_core::PopupWindow::note` is a
-        /// text note, whose object the next two carry for `set_note` (ADR 1726).
-        retypes: bool,
-        /// The note's object number, where `retypes` is true.
-        note_number: u32,
+        /// The popup's object number, which a press on the window hands back to `open_note`.
+        number: u32,
         /// Its generation.
-        note_generation: u16,
-        /// Where each of [`QtPopup::rich`]'s runs stands in the note's editor, which holds
-        /// [`QtPopup::text`]: the editor sets each run's format over its characters, and nothing
-        /// where this is empty, which is where the window is plain (ADR 1782).
-        spans: Vec<QtNoteSpan>,
-        /// What the editor does not draw of [`QtPopup::rich`], said under its text; empty where
-        /// nothing.
-        editor_not_drawn: String,
+        generation: u16,
     }
 
-    /// One rich run's characters in a note's editor, as `viewer_host::popup::run_spans` found them
-    /// in `/Contents`, in the positions Qt's plain text document counts (ADR 1782).
-    #[derive(Debug, Clone)]
-    struct QtNoteSpan {
-        /// The position of the run's first character.
-        start: i32,
-        /// The position after its last.
-        end: i32,
-        /// The paragraph of [`QtPopup::rich`] the run is in.
-        paragraph: u32,
-        /// The run, by its place in that paragraph's `runs`, a list tag counted.
-        run: u32,
+    /// The box of a note (`viewer_host::noting::Shown`), or one that is not up.
+    #[derive(Debug, Default)]
+    struct QtNoteBox {
+        /// Whether there is one.
+        up: bool,
+        /// Whether it is what the last answer was, so that the widget there is only moved.
+        stands: bool,
+        /// What a screen reader calls it.
+        name: String,
+        /// Who wrote the note, and when; empty for one being written.
+        who: String,
+        /// When.
+        when: String,
+        /// What it says.
+        words: String,
+        /// The states it has, each in a sentence.
+        states: Vec<String>,
+        /// The answers under it.
+        thread: Vec<QtAnswer>,
+        /// How many answers are not among them, in a sentence, or empty.
+        more: String,
+        /// Whether something is written in it.
+        has_field: bool,
+        /// Whether that is one line.
+        one_line: bool,
+        /// What the field is called.
+        field_label: String,
+        /// What it holds.
+        field_text: String,
+        /// The buttons, in their order.
+        buttons: Vec<QtBoxButton>,
+    }
+
+    /// One answer in the box of a note.
+    #[derive(Debug)]
+    struct QtAnswer {
+        /// How deep it stands beneath the note.
+        depth: u32,
+        /// Who wrote it.
+        who: String,
+        /// When.
+        when: String,
+        /// What it says.
+        words: String,
+        /// The states it has.
+        states: Vec<String>,
+    }
+
+    /// One button of the box of a note.
+    #[derive(Debug)]
+    struct QtBoxButton {
+        /// The number `note_box_press` takes.
+        which: u8,
+        /// What it says.
+        label: String,
+        /// What it does, or why it can do nothing now.
+        tip: String,
+        /// Whether it can be pressed.
+        enabled: bool,
+        /// Whether it is a tick, and
+        ticks: bool,
+        /// whether the tick is on.
+        on: bool,
+    }
+
+    /// Where a widget over the page stands, in device pixels, or that there is no place for it.
+    #[derive(Debug, Default)]
+    struct QtSpot {
+        /// Whether there is a place.
+        stands: bool,
+        /// Its left edge.
+        x: f32,
+        /// Its top edge.
+        y: f32,
     }
 
     /// One paragraph of a rich note, as the popup window's `QTextDocument` takes it (ADR 1666).
@@ -617,6 +669,11 @@ pub mod ffi {
         /// repaint: rebuilding a window on every pointer move during a drag would churn the widget
         /// tree at pointer speed for a list that changes when a page turns.
         popups: bool,
+        /// Whether the box of a note is to be asked for again.
+        note_box: bool,
+        /// What becomes of the bar at the marked words: 0 nothing, 1 it comes, 2 it goes, 3 the keyboard
+        /// goes into it.
+        marked: u8,
         /// The pointer crossed into or out of §12.5.6.5's activation region or the page's text.
         ///
         /// A flag beside `over_link` and `over_text` rather than the booleans themselves, which
@@ -1236,27 +1293,26 @@ pub mod ffi {
         fn show_page(self: &mut Host, index: usize);
         /// A control's value was typed into.
         fn set_control(self: &mut Host, index: usize, value: &str);
-        /// §12.5.6.4: a note's text was typed into in its popup window — the note a `QtPopup`
-        /// named, and the whole of what it says now (ADR 1726).
-        fn set_note(self: &mut Host, number: u32, generation: u16, text: &str);
-        /// Whether something typed into this note is not in its window's text yet.
-        fn note_waits(self: &Host, number: u32, generation: u16) -> bool;
-        /// Whether the note whose editor is up is still one of the file that is shown; where it is not,
-        /// the editor is taken down (ADR 10348).
-        fn note_stands(self: &Host, number: u32, generation: u16) -> bool;
-        /// The note's window took the keyboard, its editor's caret at `position` of its plain text
-        /// document, or gave it back to the page: said to the person.
-        fn note_editing(
-            self: &mut Host,
-            number: u32,
-            generation: u16,
-            editing: bool,
-            position: i32,
-        );
-        /// Where a press at `position` of a note's rich window's document puts the caret in its
-        /// `/Contents`, as a position of the editor's plain text document, or -1 for no place
-        /// (ADR 1770).
-        fn note_place(self: &Host, number: u32, generation: u16, position: i32) -> i32;
+        /// A comment's window was pressed: its box comes in its place (ADR 11354).
+        fn open_note(self: &mut Host, number: u32, generation: u16);
+        /// The box of a note as it is now. Asked when `QtUpdate::note_box` says so.
+        fn note_box(self: &mut Host) -> QtNoteBox;
+        /// Where a box of this size stands, in device pixels.
+        fn note_box_place(self: &Host, wide: f32, tall: f32) -> QtSpot;
+        /// The box's field says this now.
+        fn note_box_typed(self: &mut Host, text: &str);
+        /// The box's button of this number was pressed.
+        fn note_box_press(self: &mut Host, which: u8);
+        /// Escape in the box.
+        fn note_box_leave(self: &mut Host);
+        /// The commands of the bar at the marked words, by their index in the command table (ADR 11355).
+        fn marked_bar(self: &Host) -> Vec<usize>;
+        /// What a screen reader calls the bar.
+        fn marked_bar_name(self: &Host) -> String;
+        /// Where a bar of this size stands, in device pixels, or nowhere.
+        fn marked_bar_place(self: &mut Host, wide: f32, tall: f32) -> QtSpot;
+        /// The command at `index` as a menu shows it now.
+        fn command_at(self: &Host, index: usize) -> Vec<QtCommandEntry>;
         /// §12.7.4.3's commit: a person finished with a line edit — Enter, or the keyboard gone
         /// elsewhere — which is `QLineEdit::editingFinished` (ADR 1592). `enter` is whether
         /// `returnPressed` came first, so that Enter is the commit (ADR 2755).

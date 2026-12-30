@@ -46,6 +46,11 @@ impl App {
     pub(crate) fn arrange_now(&mut self, at: (f32, f32), action: PointerAction) {
         match self.arranging.pointer(&self.viewer, at, action) {
             viewer_host::Placed::Arranged(Some(command)) => self.dispatch(command),
+            viewer_host::Placed::NoteAt(at) => {
+                self.dragging = false;
+                self.note_at(at);
+                self.mind_the_tools();
+            }
             // The file's pin is on the page, and the tool that put it there is down.
             viewer_host::Placed::Attached(command) => {
                 self.dragging = false;
@@ -146,11 +151,16 @@ impl App {
 
     /// Whether a press on the page is the one that holds what is there or puts a file's pin down.
     fn places_on_the_page(&self) -> bool {
-        self.arranging.is_arranging() || self.arranging.is_carrying()
+        self.arranging.is_arranging()
+            || self.arranging.is_carrying()
+            || self.arranging.places_a_note()
     }
 
     /// [`Self::click`], for one whose turn has come.
     pub(crate) fn click_now(&mut self, at: (f32, f32), element: ElementState, whole: bool) {
+        if element == ElementState::Pressed {
+            self.pressed_beside_the_note(at);
+        }
         // `e`'s mode takes the press as §12.9's does: a person holding annotations has not said
         // "follow the link underneath" (ADR 8389). So does a file whose pin is still to be put down.
         if self.places_on_the_page() {
@@ -180,7 +190,8 @@ impl App {
             if self.press_on_choices(at) {
                 return;
             }
-            // §12.5.6.14's window is over the page too, and a note's takes the keyboard (ADR 1726).
+            // §12.5.6.14's window is over the page too, and a press on one puts its comment's box up
+            // (ADR 11354).
             if self.press_on_note(at) {
                 return;
             }
@@ -211,6 +222,9 @@ impl App {
             return;
         }
         self.dragging = element == ElementState::Pressed;
+        if element == ElementState::Released {
+            self.clicked_for_a_note(at);
+        }
         self.dispatch(Command::Pointer {
             at,
             action: match element {
@@ -218,6 +232,10 @@ impl App {
                 ElementState::Released => PointerAction::Released,
             },
         });
+        if element == ElementState::Released {
+            self.mind_the_note();
+            self.words_were_marked(viewer_host::marked_bar::By::ThePointer(at));
+        }
     }
 
     /// One more point of §12.9's measurement, and what the path comes to now.
@@ -469,7 +487,9 @@ impl ApplicationHandler for App {
                 // A drag the page began is the page's to its end, over the line too.
                 if !self.pointed_at_the_context_menu()
                     && (self.dragging
-                        || !(self.pointed_at_the_tools() || self.pointed_at_the_line()))
+                        || !(self.pointed_at_the_note(crate::app::at(self.cursor))
+                            || self.pointed_at_the_tools()
+                            || self.pointed_at_the_line()))
                 {
                     self.pointer_moved();
                 }
@@ -791,6 +811,9 @@ impl App {
             }
             return;
         }
+        if element == ElementState::Pressed && self.pressed_the_note(at) {
+            return;
+        }
         // The release of a press the page had is the page's, wherever it comes: kept from it, the button
         // would stay down there.
         if !self.menu.shown
@@ -915,7 +938,8 @@ impl App {
             _ => {}
         }
         if card.is_none()
-            && (self.context_menu_key(key)
+            && (self.note_key(key)
+                || self.context_menu_key(key)
                 || self.commands_key(key)
                 || self.about_key(key)
                 || self.tools_key(key)
@@ -947,6 +971,7 @@ impl App {
             || self.find.shown
             || self.about.shown
             || self.typed_line_is_up()
+            || self.note_takes_the_keys()
     }
 
     /// [`Self::pressed_at`], for a key that no question and no print panel takes and whose turn has come,
@@ -980,8 +1005,11 @@ impl App {
                 return;
             }
         }
-        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
-        if matches!(key, Key::Named(NamedKey::Enter)) && self.box_by_key() {
+        // Enter with the *Text Box* or the *Note* tool in the hand puts one in the middle of the page (ADR
+        // 11313).
+        if matches!(key, Key::Named(NamedKey::Enter))
+            && (self.box_by_key() || self.note_tool_by_key())
+        {
             return;
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
@@ -1153,6 +1181,7 @@ impl App {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
+            viewer_host::Decided::Comment(comment) => self.open_the_note(comment),
             viewer_host::Decided::Say(said) => tell!("note: {said}"),
             viewer_host::Decided::NotYet => {
                 tell!("note: {}", viewer_host::answering::NOT_ANSWERED_YET);
@@ -1182,7 +1211,11 @@ impl App {
             self.typing = None;
             self.obscured = None;
         }
+        let marked = Self::marks_all(&command);
         self.dispatch(command);
+        if marked {
+            self.words_were_marked(viewer_host::marked_bar::By::TheKeyboard);
+        }
         if walked {
             self.aim_at_focus();
         }
@@ -1328,6 +1361,10 @@ impl App {
             viewer_host::WindowAct::SignedRevision => self.show_signed_revision(),
             viewer_host::WindowAct::Arrange | viewer_host::WindowAct::DeleteHeld => {
                 self.arranging_act(act);
+            }
+            viewer_host::WindowAct::Note => self.note_act(),
+            viewer_host::WindowAct::InTheBox(_) | viewer_host::WindowAct::Decide(_) => {
+                self.note_named(act);
             }
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
             viewer_host::WindowAct::GoToPage => self.type_a_page(),

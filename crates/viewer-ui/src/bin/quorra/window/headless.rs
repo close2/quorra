@@ -36,6 +36,8 @@ mod keyed_on_no_id;
 )]
 mod pcm_stream;
 
+#[path = "headless/a_note_and_its_box.rs"]
+mod a_note_and_its_box;
 #[path = "headless/held_annotation.rs"]
 mod held_annotation;
 #[path = "headless/replaced_file.rs"]
@@ -182,6 +184,7 @@ fn launched(
         trusting,
         reader: viewer_host::ReaderWords::default(),
         typing_language: viewer_host::typing::Typing::default(),
+        preferences: viewer_host::Preferences::default(),
         separations: false,
         chrome: None,
         opening: Some(opening),

@@ -137,6 +137,8 @@ impl App {
     pub(crate) fn setting_holds(&mut self, value: &Value) {
         // The levels are held in `restrictions`; the rest of the words are the reader's.
         value.put(&mut viewer_host::Settings::default(), &mut self.reader);
+        // The box of a note asks these for the name. Their commands are among the value's own, below.
+        self.preferences.take(value);
         match value {
             Value::PageLayout(layout) => return self.lays_out_from_now_on(*layout),
             Value::Save(to) => self.look.save = *to,

@@ -180,6 +180,8 @@ pub enum Key {
     G,
     /// The letter `h` — §12.5.6.10's highlight.
     H,
+    /// The letter `j` — §12.5.6.10's wavy underline.
+    J,
     /// The letter `k` — §12.5.6.10's strike-out.
     K,
     /// The letter `l` — Table 29's next arrangement.
@@ -309,6 +311,7 @@ impl Key {
         Self::F,
         Self::G,
         Self::H,
+        Self::J,
         Self::K,
         Self::L,
         Self::M,
@@ -574,6 +577,14 @@ pub enum WindowAct {
     FitControls,
     /// Arm §12.5.6.6's free-text drag: the next drag on the page draws the annotation's rectangle.
     FreeText,
+    /// A note: beside the marked words, or where the next press is ([`crate::noting::note_by_key`],
+    /// ADR 11354).
+    Note,
+    /// This button of the open note's box pressed ([`crate::noting::named`]), which a menu names.
+    InTheBox(crate::noting::Button),
+    /// §12.5.6.3's state set on the comment whose box is open ([`crate::noting::named`]), which a menu
+    /// names.
+    Decide(pdf_model::view::CommentState),
     /// Start or stop taking hold of the page's annotations ([`crate::Annotating::toggle_arranging`]):
     /// while it is on, a press holds the annotation under it, a drag moves it and a corner's drag
     /// resizes it. A window act because the mode, the handles and the drag are chrome; what
@@ -825,17 +836,9 @@ pub fn meaning(
         // Enter presses a push-button §12.5.1's focus is on, which a host asks
         // `crate::pressed` about before this table; with none focused there is nothing on the
         // page for the key to press, and turning a page on it would be a second Space.
-        // `d`, `g`, `n`, the comma and three of the digits are bound with Control alone, and `q` with
+        // `d`, `g`, the comma and three of the digits are bound with Control alone, and `q` with
         // Alt.
-        Key::Enter
-        | Key::D
-        | Key::G
-        | Key::N
-        | Key::Q
-        | Key::One
-        | Key::Two
-        | Key::Nine
-        | Key::Comma => {
+        Key::Enter | Key::D | Key::G | Key::Q | Key::One | Key::Two | Key::Nine | Key::Comma => {
             return None;
         }
         Key::Left | Key::PageUp => Meaning::Send(Command::GoTo(PageTarget::Previous)),
@@ -882,6 +885,8 @@ pub fn meaning(
         Key::H => Meaning::Send(markup(Markup::Highlight)),
         Key::K => Meaning::Send(markup(Markup::StrikeOut)),
         Key::U => Meaning::Send(markup(Markup::Underline)),
+        Key::J => Meaning::Send(markup(Markup::Squiggly)),
+        Key::N => Meaning::Window(WindowAct::Note),
         Key::C => Meaning::Window(WindowAct::Copy),
         // **Shift and P rather than Control and P, and it is a choice this table had already
         // made.** The standard names no key for printing at all, and the module documentation
@@ -1136,6 +1141,9 @@ pub enum Decided {
         /// The widget annotation the focus is on, which the message activates.
         annotation: ObjectId,
     },
+    /// The comment §12.5.1's focus is on is opened with Enter: its box is put up with the keyboard in it
+    /// ([`crate::noting::Noting::open_on`]), or [`Command::Activate`] where a window has no box.
+    Comment(ObjectId),
     /// A message to [`viewer_core`], complete from the key alone.
     Send(Command),
     /// The field §12.5.1's focus is on is given a value: these messages, in this order.
@@ -1199,6 +1207,14 @@ pub fn decide(
         Ok(Some(pressed)) => return operated(pressed),
         Ok(None) => {}
         Err(NotYet) => return Decided::NotYet,
+    }
+    if matches!(
+        (key, keyboard, mode),
+        (Key::Enter, Keyboard::Page, Mode::Reading)
+    ) && held == Modifiers::NONE
+        && let Some(comment) = crate::context_menu::focused_comment(viewer)
+    {
+        return Decided::Comment(comment);
     }
     match meaning(system, key, held, mode, waiting) {
         None => Decided::Nothing,
@@ -1376,6 +1392,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             41 => Key::F,
             42 => Key::G,
             43 => Key::H,
+            44 => Key::J,
             45 => Key::K,
             46 => Key::L,
             58 => Key::M,
@@ -1402,6 +1419,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x46 => Key::F,
             0x47 => Key::G,
             0x48 => Key::H,
+            0x4a => Key::J,
             0x4b => Key::K,
             0x4c => Key::L,
             0x4d => Key::M,
@@ -1482,8 +1500,8 @@ mod tests {
             latin_letter(Position::WindowsVirtualKey(0x4f)),
             Some(Key::O)
         );
-        // The `j` key, which the table binds nothing to.
-        assert_eq!(latin_letter(Position::Xkb(44)), None);
+        // The `v` key, which the table binds nothing to.
+        assert_eq!(latin_letter(Position::Xkb(55)), None);
         let held = Modifiers::NONE;
         let panel = meaning(Key::O, held, Mode::Reading, Waiting::Nothing);
         assert!(matches!(panel, Some(Meaning::Window(WindowAct::Panel))));
@@ -1526,6 +1544,7 @@ mod tests {
                 | Key::F
                 | Key::G
                 | Key::H
+                | Key::J
                 | Key::K
                 | Key::L
                 | Key::M
@@ -1577,7 +1596,7 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            50,
+            51,
             "the list is the enumeration, and no shorter"
         );
     }

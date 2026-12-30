@@ -59,6 +59,7 @@ fn every_key_the_table_states_has_one_in_this_toolkit() {
             Stated::F7 => Gdk::F7,
             Stated::F9 => Gdk::F9,
             Stated::H => Gdk::h,
+            Stated::J => Gdk::j,
             Stated::K => Gdk::k,
             Stated::L => Gdk::l,
             Stated::M => Gdk::m,
@@ -192,7 +193,7 @@ fn a_keypad_key_is_its_main_keyboards_twin() {
 #[test]
 fn an_unbound_key_is_nothing_rather_than_something() {
     assert_eq!(key_pressed(Gdk::F1), None);
-    assert_eq!(key_pressed(Gdk::j), None);
+    assert_eq!(key_pressed(Gdk::semicolon), None);
 }
 
 /// A right-to-left paragraph's stops reach Pango from the line's start edge with each side
