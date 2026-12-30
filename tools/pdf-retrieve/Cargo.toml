@@ -30,6 +30,7 @@ path = "src/bin/quorra-retrieve-worker.rs"
 pdf-archive.workspace = true
 pdf-model.workspace = true
 pdf-syntax.workspace = true
+terminal-password.workspace = true
 thiserror.workspace = true
 # The worker's confinement and its wire (ADR 7597), the crates `pdf-vfs`'s and `quorra-transform`'s
 # workers stand on: the transport and its greeting, the lockdown, the close of what was inherited,

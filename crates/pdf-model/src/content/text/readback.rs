@@ -128,6 +128,19 @@ pub(super) fn glyph_quad(advance: f32, extent: (f32, f32), transform: Transform)
     [a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1]
 }
 
+/// `Placed::baseline` of a glyph in a font that reaches `extent` from the baseline: glyph space's
+/// height 0 as a share of the way from the descent to the ascent, which §9.4.4's matrix keeps.
+///
+/// A font that reaches no distance has a box of no height, and its foot is its baseline.
+pub(super) fn baseline_share((ascent, descent): (f32, f32)) -> f32 {
+    let height = ascent - descent;
+    if height.abs() > f32::EPSILON {
+        -descent / height
+    } else {
+        0.0
+    }
+}
+
 impl Interpreter<'_> {
     /// Whose text the show string about to be drawn is.
     pub(super) fn text_of_a_show(&self) -> TextOf {
@@ -160,7 +173,7 @@ impl Interpreter<'_> {
         &mut self,
         pieces: &[String],
         quads: Vec<[f32; 8]>,
-        vertical: bool,
+        (vertical, baseline): (bool, f32),
     ) {
         let presence = Presence::of(self.is_hidden());
         for (piece, quad) in pieces.iter().zip(quads).rev() {
@@ -171,6 +184,7 @@ impl Interpreter<'_> {
                 quad,
                 presence,
                 vertical,
+                baseline,
             });
         }
     }

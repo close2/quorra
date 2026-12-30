@@ -691,7 +691,7 @@ fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path,
     if lossy {
         named(line("refuse", "said"));
         named(line("ask", "reasons"));
-        assert!(line("ask", "choice").contains("What This Document May Do"));
+        assert!(line("ask", "choice").contains("What a Document May Do"));
         named(line("ask", "declined"));
         named(line("ask", "each"));
         named(line("warn", "said"));

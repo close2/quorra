@@ -92,13 +92,18 @@ fn panels_named(window: &mut Window) -> Vec<Tab> {
         return Vec::new();
     };
     assert_eq!(
-        owed.panel_remade(record, Tab::ALL.len()),
+        owed.panel_remade(record, crate::TABS.len()),
         Err(crate::Status::OutOfRange)
     );
-    Tab::ALL
+    crate::TABS
         .iter()
         .copied()
-        .filter(|tab| owed.panel_remade(record, tab.index()) == Ok(true))
+        .filter(|tab| {
+            owed.panel_remade(
+                record,
+                crate::tabs::number(*tab).expect("the header names it"),
+            ) == Ok(true)
+        })
         .collect()
 }
 
@@ -210,7 +215,7 @@ fn a_tab_chosen_while_a_page_is_read_owes_its_panels_once_the_core_has_it() {
     assert_eq!(window.state.showing.layout, PageLayout::TwoColumnLeft);
     window.choose_document(0).expect("the first tab");
     rest(&mut window);
-    assert_eq!(panels_named(&mut window), Tab::ALL, "another document's");
+    assert_eq!(panels_named(&mut window), crate::TABS, "another document's");
     let _ = std::fs::remove_dir_all(&directory);
 }
 

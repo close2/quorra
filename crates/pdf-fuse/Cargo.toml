@@ -32,6 +32,7 @@ path = "src/main.rs"
 [dependencies]
 fuser = "=0.18.0"
 pdf-vfs.workspace = true
+terminal-password.workspace = true
 
 # The tests hold a backing the face and the test both read, which is `pdf_vfs::generation`'s
 # trait over `pdf_syntax::FileBytes`.

@@ -1019,7 +1019,7 @@ impl App {
 
     /// Every server's answer that has arrived: imported, opened beside, or said (ADR 1291).
     pub(crate) fn take_the_answers(&mut self) {
-        self.look_for_the_clean_copy();
+        self.look_for_the_made_copy();
         // A conversion's thread wakes this loop the same way, and its report is said here
         // (ADR 1954).
         for arrived in self.converter.collect() {
@@ -1079,7 +1079,7 @@ impl App {
             for line in &refreshed.said {
                 viewer_host::tell!("{line}");
             }
-            self.dispatch(Command::Trust(refreshed.trust));
+            self.trust_was_read(refreshed);
         }
     }
 
@@ -2171,7 +2171,7 @@ impl App {
         held.is_some()
     }
 
-    /// A media clip under the level this window holds, which the restrictions menu changes
+    /// A media clip under the level this window holds, which a person changes in the settings
     /// (ADR 3201).
     fn media(
         &mut self,
@@ -2585,8 +2585,8 @@ impl App {
             return false;
         };
         let said = match self.copy_place(document) {
-            Some(copy) if copy.clean.is_some() => {
-                self.make_the_clean_copy(copy, Ok(bytes.into()));
+            Some(copy) if copy.copying.is_some() => {
+                self.make_the_copy(copy, Ok(bytes.into()));
                 return false;
             }
             Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
@@ -2631,46 +2631,6 @@ impl App {
         self.cards.put_up();
         self.question.ask(words);
         self.redraw();
-    }
-
-    /// `CLAUDE.md`'s four levels: a press on one of the menu's levels sets it.
-    ///
-    /// The card's own hit test, `viewer_ui::chrome::RestrictionsCard::press`, moves the keyboard to
-    /// the row pressed, and then the choice is Enter's, so a press and a key cannot mean two
-    /// things.
-    pub(crate) fn pressed_the_menu(&mut self, at: (f32, f32)) {
-        let Some((width, height, scale)) = self.window() else {
-            return;
-        };
-        if self.menu.press(at, width, height, scale) {
-            self.chose_restriction();
-        }
-    }
-
-    /// `CLAUDE.md`'s four levels: moving through the menu, choosing one, and closing it.
-    ///
-    /// The arrows and Enter, and a press on a level ([`App::pressed_the_menu`]).
-    pub(crate) fn menu_key(&mut self, key: &winit::keyboard::Key<&str>) {
-        use winit::keyboard::{Key, NamedKey};
-        match key {
-            Key::Named(NamedKey::Escape) => {
-                self.menu.hide();
-                self.redraw();
-            }
-            Key::Named(NamedKey::ArrowUp) => {
-                if self.menu.move_by(-1) {
-                    self.redraw();
-                }
-            }
-            Key::Named(NamedKey::ArrowDown) => {
-                if self.menu.move_by(1) {
-                    self.redraw();
-                }
-            }
-            Key::Named(NamedKey::Enter) => self.chose_restriction(),
-            // A key with no meaning here. Taken anyway, because the menu is modal.
-            _ => {}
-        }
     }
 
     /// ISO 19005's card: a press on a target or a profile chooses it (ADR 1966), answered on the
@@ -2722,39 +2682,6 @@ impl App {
         if moved {
             self.redraw();
         }
-    }
-
-    /// A level a person picked out of the menu, sent to the viewer and kept for the next opening.
-    ///
-    /// The menu stays up, which is what a person setting three levels at once needs, and its rows
-    /// are taken again so that the tick follows the choice.
-    pub(crate) fn chose_restriction(&mut self) {
-        // An act's row sets a level this host reads, and tells the viewer only of the act it does
-        // itself — a script runs in its view state (ADRs 1291, 1331, 1616).
-        if let Some(level) = self.menu.act_level() {
-            self.restrictions.set(level);
-            if let Some(command) = viewer_host::told(level) {
-                self.dispatch(command);
-            }
-            viewer_host::tell!("note: {}", viewer_host::act_chosen(level));
-            self.keep_setting(viewer_host::kept_settings::Value::Act(level));
-            let rows = self.restrictions.rows();
-            self.menu.refill(rows);
-            self.redraw();
-            return;
-        }
-        let Some(chose) = self.menu.chosen() else {
-            return;
-        };
-        let command = self.restrictions.chose(chose);
-        self.dispatch(command);
-        viewer_host::tell!("note: {}", viewer_host::chosen(chose));
-        if let Some(value) = viewer_host::kept_settings::Value::of_a_choice(chose) {
-            self.keep_setting(value);
-        }
-        let rows = self.restrictions.rows();
-        self.menu.refill(rows);
-        self.redraw();
     }
 
     /// The card was answered: open again with what was typed, or say why nothing opened.

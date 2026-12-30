@@ -30,7 +30,7 @@ marks what was seen rather than read. An empty field in a table means that the p
 | Laid over, stamped, numbered | **no, by scope** | overlay | yes | yes | | yes | yes |
 | Page labels set | **no** | yes | | shown | | | yes |
 | Title and author set | on merge only | | yes | yes | | yes | yes |
-| Password taken off, put on | by a flag | yes | yes | yes | yes | yes | yes |
+| Password taken off, put on | `protect` | yes | yes | yes | yes | yes | yes |
 | Attachments | yes | yes | yes | yes | | yes | yes |
 | Smaller without loss | yes | yes | yes | yes | yes | | yes |
 | Pictures made coarser | **no** | re-encoded | | re-encoded | yes | | yes |

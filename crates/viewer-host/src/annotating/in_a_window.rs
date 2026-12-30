@@ -25,6 +25,8 @@ pub enum Pointed {
     Taken,
     /// The gesture took it, and what is held or where it is changed: [`held_outline`] is drawn again.
     Arranged,
+    /// The gesture took it, and a note's box is up ([`crate::noting`]).
+    Noted,
     /// Put the free text editor up on this annotation, which says this now.
     Type(OpenedOver<ObjectId>, String),
 }
@@ -91,6 +93,12 @@ pub fn carry_out<W: NativeWindow + ?Sized>(
     match placed {
         Placed::Page => Pointed::Page,
         Placed::Taken => Pointed::Taken,
+        Placed::NoteAt(place) => {
+            let state = window.state_mut();
+            let came = state.showing.noting.begin(&state.viewer, place);
+            crate::noting::carry(window, came);
+            Pointed::Noted
+        }
         Placed::Attached(command) => {
             window.dispatch(command);
             Pointed::Taken

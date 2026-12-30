@@ -130,8 +130,8 @@ impl App {
             return false;
         };
         let said = match self.copy_place(document) {
-            Some(copy) if copy.clean.is_some() => {
-                self.make_the_clean_copy(copy, Ok(bytes.into()));
+            Some(copy) if copy.copying.is_some() => {
+                self.make_the_copy(copy, Ok(bytes.into()));
                 return false;
             }
             Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
@@ -162,9 +162,9 @@ impl App {
             return false;
         };
         if let Some(copy) = self.copy_place(document) {
-            if copy.clean.is_some() {
+            if copy.copying.is_some() {
                 let whole = viewer_host::saving::with_an_update(&original, update);
-                self.make_the_clean_copy(copy, whole);
+                self.make_the_copy(copy, whole);
                 return false;
             }
             let said = viewer_host::saving::copied_with_an_update(&copy.place, &original, update);
@@ -215,10 +215,14 @@ impl App {
         }
     }
 
-    /// Reads what the person keeps about saving, where nothing has yet: page one is up, or a save came
-    /// before it.
+    /// Reads the settings page one did not need, where nothing has yet: page one is up, or a save or their
+    /// own card came before it.
     pub(crate) fn read_the_rest_of_the_settings(&mut self) {
-        for said in self.keeper.the_rest(&mut self.look) {
+        let (news, said) = self.keeper.the_rest();
+        for value in &news {
+            self.setting_holds(value);
+        }
+        for said in said {
             viewer_host::say!("note: {said}");
         }
     }

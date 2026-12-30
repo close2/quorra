@@ -11,6 +11,7 @@
 
 use viewer_host::answering::{NOT_ANSWERED_YET, NotYet};
 use viewer_host::attaching::{self, Files};
+use viewer_host::clean::Copying;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::app::App;
@@ -26,22 +27,24 @@ pub(crate) struct Filing {
 }
 
 /// What the line asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Asks {
     /// One of the three file commands' name.
     Files(Files),
-    /// The place of *Save a Copy…*, or of a clean copy without what is ticked (ADR 11330).
-    Copy(Option<viewer_host::clean::Without>),
+    /// The place of *Save a Copy…*, or of one the worker makes (ADRs 11330, 11375).
+    Copy(Option<Copying>),
 }
 
 /// The word in front of the box for each command.
-const fn label(asks: Asks) -> &'static str {
+const fn label(asks: &Asks) -> &'static str {
     match asks {
         Asks::Files(Files::AttachToDocument) => "Attach to the document:",
         Asks::Files(Files::AttachToPage) => "Attach to a page:",
         Asks::Files(Files::Detach) => "Remove the attached file:",
         Asks::Copy(None) => "Save a copy as:",
-        Asks::Copy(Some(_)) => "Save a clean copy as:",
+        Asks::Copy(Some(Copying::Clean(_))) => "Save a clean copy as:",
+        Asks::Copy(Some(Copying::Locked(_))) => "Save a copy with a password as:",
+        Asks::Copy(Some(Copying::Unlocked)) => "Save a copy without a password as:",
     }
 }
 
@@ -101,13 +104,12 @@ impl App {
 
     /// *Save a Copy…*: the line for its place, which starts beside the document and not on the
     /// document itself.
-    pub(crate) fn ask_for_a_copy(&mut self, clean: Option<viewer_host::clean::Without>) {
-        self.open_the_line(Asks::Copy(clean));
-        let (directory, name) = if clean.is_some() {
-            viewer_host::clean::begins(&self.path)
-        } else {
-            viewer_host::native_window::saves::copy_begins(&self.path)
-        };
+    pub(crate) fn ask_for_a_copy(&mut self, copying: Option<Copying>) {
+        let (directory, name) = copying.as_ref().map_or_else(
+            || viewer_host::native_window::saves::copy_begins(&self.path),
+            |copying| copying.begins(&self.path),
+        );
+        self.open_the_line(Asks::Copy(copying));
         let beside =
             directory.map_or_else(|| name.clone().into(), |directory| directory.join(&name));
         self.filing.line.typed(&beside.to_string_lossy());
@@ -116,11 +118,7 @@ impl App {
 
     /// The document in front saved as another file at `place`. This window has no dialogue that asks
     /// before a file is written over, so it writes over none.
-    pub(crate) fn save_a_copy(
-        &mut self,
-        place: std::path::PathBuf,
-        clean: Option<viewer_host::clean::Without>,
-    ) {
+    pub(crate) fn save_a_copy(&mut self, place: std::path::PathBuf, copying: Option<Copying>) {
         if place.symlink_metadata().is_ok() {
             self.said_of_a_save(Err(format!(
                 "{} is there already; nothing was written",
@@ -131,7 +129,7 @@ impl App {
         self.copy_to = Some(viewer_host::clean::CopyTo {
             document: self.documents.focused(),
             place,
-            clean,
+            copying,
         });
         self.dispatch(viewer_core::Command::Save);
     }
@@ -160,14 +158,14 @@ impl App {
             Key::Named(NamedKey::Escape) => self.close_filing(),
             Key::Named(NamedKey::Enter) => {
                 let typed = std::mem::take(&mut self.filing.line.needle);
-                let files = self.filing.files;
+                let files = self.filing.files.clone();
                 self.close_filing();
                 if let Some(files) = files
                     && !typed.is_empty()
                 {
                     match files {
                         Asks::Files(files) => self.file(files, &typed),
-                        Asks::Copy(clean) => self.save_a_copy(typed.into(), clean),
+                        Asks::Copy(copying) => self.save_a_copy(typed.into(), copying),
                     }
                 }
             }
@@ -214,7 +212,7 @@ impl App {
 
     /// The line, where it is open, drawn where the find bar is drawn.
     pub(crate) fn filing_list(&self, width: u32) -> Option<pdf_render::DisplayList> {
-        let files = self.filing.files?;
+        let files = self.filing.files.as_ref()?;
         let chrome = self.chrome.as_ref()?;
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
         self.filing
@@ -225,19 +223,23 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asks, Files, label};
+    use super::{Asks, Copying, Files, label};
 
     /// Each line says which of the three commands it answers, and no two say the same.
     #[test]
     fn each_line_names_its_command() {
         let labels = [
-            label(Asks::Files(Files::AttachToDocument)),
-            label(Asks::Files(Files::AttachToPage)),
-            label(Asks::Files(Files::Detach)),
-            label(Asks::Copy(None)),
-            label(Asks::Copy(Some(viewer_host::clean::Without::default()))),
+            label(&Asks::Files(Files::AttachToDocument)),
+            label(&Asks::Files(Files::AttachToPage)),
+            label(&Asks::Files(Files::Detach)),
+            label(&Asks::Copy(None)),
+            label(&Asks::Copy(Some(Copying::Clean(
+                viewer_host::clean::Without::default(),
+            )))),
+            label(&Asks::Copy(Some(Copying::Unlocked))),
         ];
         assert_ne!(labels[3], labels[4]);
+        assert_ne!(labels[4], labels[5]);
         assert!(labels[0].contains("document") && labels[1].contains("page"));
         assert!(labels[2].starts_with("Remove"));
         assert_ne!(labels[0], labels[1]);

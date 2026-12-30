@@ -246,3 +246,49 @@ fn a_word_that_names_no_question_is_said_without_a_worker() {
         said(&output)
     );
 }
+
+/// A document that opens only with a password is asked its question with one from a file, on both
+/// routes, and without one the exit status is 8. The password is in nothing the program says.
+#[test]
+fn a_document_with_a_password_is_read_with_one() {
+    const SECRET: &str = "Zwetschkenknoedel mit Broesel";
+    let dir = std::env::temp_dir().join(format!("quorra-retrieve-locked-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../doc")
+        .join("PDF20_AN001-BPC.pdf");
+    let document = pdf_syntax::Document::open(std::fs::read(fixture).expect("a document"))
+        .expect("a document");
+    let copy = pdf_syntax::write::standing_copy(
+        &document,
+        &pdf_syntax::Dictionary::new(),
+        pdf_syntax::serialize::Options::new(pdf_syntax::serialize::Form::Table),
+        pdf_syntax::write::CopyEncryption::Revision6(pdf_syntax::Protection {
+            user_password: SECRET,
+            ..pdf_syntax::Protection::owner_only("")
+        }),
+        &mut pdf_syntax::SystemEntropy,
+    )
+    .expect("a copy");
+    let locked = dir.join("locked.pdf");
+    std::fs::write(&locked, copy.bytes).expect("written");
+    let (right, wrong) = (dir.join("right"), dir.join("wrong"));
+    std::fs::write(&right, format!("{SECRET}\r\n")).expect("written");
+    std::fs::write(&wrong, "wrong").expect("written");
+    let by = |file: &Path| format!("--password-file={}", file.display());
+    for route in [None, Some("--in-process")] {
+        for (password, status) in [(None, 8), (Some(by(&wrong)), 8), (Some(by(&right)), 0)] {
+            let mut rest: Vec<&str> = password.as_deref().into_iter().collect();
+            rest.extend(route);
+            let ran = asked("document", &locked, &rest, None);
+            let said = format!(
+                "{}{}",
+                String::from_utf8_lossy(&ran.stdout),
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            assert_eq!(ran.status.code(), Some(status), "{said}");
+            assert!(!said.contains(SECRET), "{said}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).expect("removed");
+}

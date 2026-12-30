@@ -592,6 +592,7 @@ impl ViewState {
         if !self.retyped.is_empty()
             || !self.moved.is_empty()
             || !self.regrouped.is_empty()
+            || !self.recoloured.is_empty()
             || self.scripts_modify_annotations()
         {
             operations.push(Operation::AnnotationModified);
@@ -1575,6 +1576,8 @@ impl ViewState {
     /// A subordinate whose group's primary an import replaced is written again with its `/IRT` at
     /// the annotation that arrived (ADR 10034).
     ///
+    /// A new colour is Table 166's `/C`, with the appearance made of it (ADR 11380).
+    ///
     /// A deletion is the page's `/Annots` written again without the entry — inline in the page or
     /// referenced, each where it is, for [`Self::write_additions`]' reason — and the annotation
     /// marked free, which is §7.5.6's sentence about what an update deletes:
@@ -1606,6 +1609,17 @@ impl ViewState {
             super::comments::answer(&mut dict, *primary);
             update.stamp(&mut dict);
             update.put(*subordinate, Object::Dictionary(dict));
+        }
+        for (annotation, colour) in &self.recoloured {
+            let Some(mut dict) = update.current(*annotation) else {
+                continue;
+            };
+            super::comments::coloured(&mut dict, *colour);
+            update.stamp(&mut dict);
+            // The appearance its producer wrote is in the old colour, so the one it is drawn by here
+            // stands in its place; where none can be written the entries alone say how it looks.
+            write_added_appearance(document, update, &mut dict);
+            update.put(*annotation, Object::Dictionary(dict));
         }
         let mut by_page: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
         for (annotation, page) in &self.removed {

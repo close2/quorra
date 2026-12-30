@@ -199,27 +199,27 @@ fn an_r_typed_behind_a_click_or_a_tab_opens_no_card() {
     click(&mut host, NAME);
     type_(&mut host, "rx");
     assert_eq!(state(&mut host).0.as_deref(), Some("Adarx"));
-    assert!(!host.permissions.shown);
+    assert!(!host.settings.shown);
 
     let mut host = opened_on(a_form());
     host.press(&Key::Named(NamedKey::Tab));
     type_(&mut host, "rr");
     assert_eq!(state(&mut host).0.as_deref(), Some("Adarr"));
-    assert!(!host.permissions.shown);
+    assert!(!host.settings.shown);
     host.dispatch(Command::GoTo(PageTarget::Next));
     type_(&mut host, "yr");
     turns(&mut host, |_| false);
-    assert!(host.astray && !host.permissions.shown);
+    assert!(host.astray && !host.settings.shown);
 
     // On the page it is the card's, at once, and behind a click that reached no field.
     let mut host = opened_on(a_form());
     type_(&mut host, "r");
-    assert!(host.permissions.shown);
+    assert!(host.settings.shown);
     type_(&mut host, "r");
     click(&mut host, BARE);
     type_(&mut host, "r");
     turns(&mut host, |_| false);
-    assert!(host.permissions.shown);
+    assert!(host.settings.shown);
 }
 
 /// **A letter from before a click does not refuse the letters after it** (review 3367's C02, ADR 10371).
@@ -350,7 +350,7 @@ fn a_click_on_a_box_turns_it_with_its_action() {
 }
 
 /// **The release of a press the page had reaches it though a card is up by then**: the worker's question,
-/// or the permissions card, put up between the two ends. Kept back, the box stayed as it was and the
+/// or the card of what it may do, put up between the two ends. Kept back, the box stayed as it was and the
 /// worker's viewer had a button that never came up. A press on the card is the card's.
 #[test]
 fn a_release_behind_a_card_is_the_page_s() {
@@ -561,11 +561,11 @@ fn the_list_of_commands_says_what_undo_would_take_back() {
     assert!(way.contains("Ada") && dimmed.is_none(), "{way} {dimmed:?}");
 }
 
-/// The restrictions menu has its faces though no card was up before it, or it took the keys unseen.
+/// The card of what this document may do has its faces though no card was up before it, or it took the keys unseen.
 #[test]
 fn the_menu_of_a_window_that_showed_no_card_can_be_drawn() {
     let mut host = opened_on(a_form());
     assert!(host.chrome.is_none());
     host.press(&Key::Character("r".into()));
-    assert!(host.permissions.shown && host.chrome.is_some());
+    assert!(host.settings.shown && host.chrome.is_some());
 }

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use viewer_core::{Command, Query};
+use viewer_host::clean::Copying;
 use viewer_host::message_line::{ActDoes, Reply, Subject};
 use viewer_host::saving::SaveTo;
 use winit::keyboard::{Key, NamedKey};
@@ -151,7 +152,7 @@ fn a_copy_goes_where_it_is_said_and_asks_nothing() {
     app.copy_to = Some(viewer_host::clean::CopyTo {
         document: app.documents.focused(),
         place: place.clone(),
-        clean: None,
+        copying: None,
     });
     app.dispatch(Command::Save);
     assert_eq!(std::fs::read(&document).expect("the document"), before);
@@ -203,7 +204,7 @@ fn landed(app: &mut App) {
     while app.cleaner.is_running() {
         assert!(begun.elapsed() < std::time::Duration::from_mins(1));
         std::thread::sleep(std::time::Duration::from_millis(5));
-        app.look_for_the_clean_copy();
+        app.look_for_the_made_copy();
     }
 }
 
@@ -224,7 +225,8 @@ fn a_clean_copy_holds_the_change_and_not_the_past() {
     assert!(!app.list_card.shown());
     let place = directory.join("form.clean.pdf");
     assert_eq!(app.filing.line.needle, place.to_string_lossy());
-    app.save_a_copy(place.clone(), Some(viewer_host::clean::Without::default()));
+    let clean = Copying::Clean(viewer_host::clean::Without::default());
+    app.save_a_copy(place.clone(), Some(clean));
     assert_eq!(
         line(&app),
         Some((Subject::CleanCopy, vec![Reply::StopCleanCopy]))
@@ -247,6 +249,53 @@ fn a_clean_copy_holds_the_change_and_not_the_past() {
         strings[0].ends_with(b"x") || strings[0] == b"x",
         "{strings:?}"
     );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// *Save a Copy with a Password…* as a person goes through it: the password twice, the place, the copy,
+/// which holds what they changed and opens with the password alone. Neither the files beside it nor
+/// anything the window said or keeps to say has the password.
+#[test]
+fn a_copy_with_a_password_opens_only_with_it() {
+    const SECRET: &str = "zither anchovy bulldozer";
+    let (directory, document) = desk("locked", "her old name");
+    let mut app = typed(&document, "x");
+    app.ask_for_a_lock(false);
+    for letters in [SECRET, SECRET] {
+        for letter in letters.chars() {
+            app.list_key(&Key::Character(letter.to_string().as_str()));
+        }
+        app.list_key(&Key::Named(NamedKey::Enter));
+    }
+    assert!(!app.list_card.shown(), "the second Enter takes it");
+    let place = directory.join("form.with-password.pdf");
+    assert_eq!(app.filing.line.needle, place.to_string_lossy());
+    let Some(crate::filing::Asks::Copy(Some(copying))) = app.filing.files.take() else {
+        unreachable!("the place of the copy is asked for")
+    };
+    app.save_a_copy(place.clone(), Some(copying));
+    landed(&mut app);
+    assert!(app.dirty, "nothing was written of the document itself");
+    let copy = std::fs::read(&place).expect("the copy");
+    assert!(pdf_syntax::Document::open(copy.clone()).is_err());
+    let limits = pdf_syntax::Limits::default();
+    let opened = pdf_syntax::Document::open_with_password(copy, limits, SECRET).expect("opens");
+    assert_eq!(opened.ends().len(), 1);
+
+    let said = format!("{:?}{:?}", app.messages, app.filing.line);
+    assert!(said.contains("opens only with it"), "{said}");
+    assert!(!said.contains(SECRET), "{said}");
+    for file in files(&directory) {
+        let bytes = std::fs::read(directory.join(&file)).expect("a file");
+        let holds = bytes
+            .windows(SECRET.len())
+            .any(|window| window == SECRET.as_bytes());
+        assert!(!holds, "{file}");
+    }
+
+    app.ask_for_a_lock(true);
+    app.list_key(&Key::Named(NamedKey::Escape));
+    assert!(app.list_asks.is_none());
     let _ = std::fs::remove_dir_all(&directory);
 }
 

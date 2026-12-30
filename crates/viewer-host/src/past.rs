@@ -18,7 +18,9 @@
 use std::borrow::Cow;
 
 use pdf_model::view::{CommentState, Markup};
-use viewer_core::{Deed, DocumentId, HeldBy, Moment, PageName, PastEntry, Step, Thing, Viewer};
+use viewer_core::{
+    Deed, DocumentId, HeldBy, ManyDone, Moment, PageName, PastEntry, Step, Thing, Viewer,
+};
 
 use crate::menu::Entry;
 use crate::panel::{PanelRow, RowAction};
@@ -102,7 +104,7 @@ fn pages_called(pages: &[PageName]) -> Option<String> {
 }
 
 /// A thing on a page, with a capital: it begins a sentence.
-const fn thing(what: Thing) -> &'static str {
+pub(crate) const fn thing(what: Thing) -> &'static str {
     match what {
         Thing::Note => "Note",
         Thing::TextBox => "Text box",
@@ -115,6 +117,27 @@ const fn thing(what: Thing) -> &'static str {
         Thing::File => "Attached file",
         Thing::Link => "Link",
         Thing::Other => "Comment",
+    }
+}
+
+/// What several comments were given at once.
+const fn given(state: CommentState) -> &'static str {
+    match state {
+        CommentState::Marked => "ticked",
+        CommentState::Unmarked => "no longer ticked",
+        CommentState::Accepted => "accepted",
+        CommentState::Rejected => "rejected",
+        CommentState::Cancelled => "cancelled",
+        CommentState::Completed => "marked as done",
+        CommentState::NothingIndicated => "no longer decided",
+    }
+}
+
+/// `count` comments, in words.
+fn comments(count: usize) -> String {
+    match count {
+        1 => "One comment".to_owned(),
+        count => format!("{count} comments"),
     }
 }
 
@@ -131,12 +154,12 @@ const fn marked(markup: Markup) -> &'static str {
 /// What a comment was set to.
 const fn state(state: CommentState) -> &'static str {
     match state {
-        CommentState::Marked => "Comment marked as done",
-        CommentState::Unmarked => "Comment marked as not done",
+        CommentState::Marked => "Comment ticked",
+        CommentState::Unmarked => "Tick taken off a comment",
         CommentState::Accepted => "Comment accepted",
         CommentState::Rejected => "Comment rejected",
         CommentState::Cancelled => "Comment cancelled",
-        CommentState::Completed => "Comment completed",
+        CommentState::Completed => "Comment marked as done",
         CommentState::NothingIndicated => "Decision on a comment taken away",
     }
 }
@@ -170,6 +193,10 @@ pub fn leaves_earlier_text(past: &[PastEntry]) -> bool {
             | Deed::MetadataTakenOut { .. }
             | Deed::NoteText { .. }
             | Deed::Deleted(_)
+            | Deed::Comments {
+                done: ManyDone::Deleted,
+                ..
+            }
             | Deed::Detached { .. } => true,
             Deed::Secret { .. }
             | Deed::Ticked { .. }
@@ -181,6 +208,7 @@ pub fn leaves_earlier_text(past: &[PastEntry]) -> bool {
             | Deed::Note { .. }
             | Deed::Reply { .. }
             | Deed::State(_)
+            | Deed::Comments { .. }
             | Deed::Moved(_)
             | Deed::Resized(_)
             | Deed::Attached { .. }
@@ -239,6 +267,11 @@ fn within(step: &Step, most: usize) -> String {
         Deed::Reply { text } => format!("Reply{}{on}", with(text, most)),
         Deed::State(to) => format!("{}{on}", state(*to)),
         Deed::Deleted(what) => format!("{}{on} deleted", thing(*what)),
+        Deed::Comments { count, done } => match done {
+            ManyDone::Coloured => format!("{} given another colour{on}", comments(*count)),
+            ManyDone::State(to) => format!("{} {}{on}", comments(*count), given(*to)),
+            ManyDone::Deleted => format!("{} deleted{on}", comments(*count)),
+        },
         Deed::Moved(what) => format!("{}{on} moved", thing(*what)),
         Deed::Resized(what) => format!("{}{on} made another size", thing(*what)),
         Deed::Attached { file } => format!("File{} attached{on}", with(file, most)),

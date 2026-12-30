@@ -87,6 +87,7 @@ impl App {
     /// Page one of the document in front is up: whether an earlier sitting left a list for it.
     pub(crate) fn ask_what_was_left(&mut self) {
         self.read_the_rest_of_the_settings();
+        self.listen_for_the_settings();
         let Some(lists) = self.shelf.clone() else {
             return;
         };

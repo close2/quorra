@@ -14,7 +14,7 @@
 //!
 //! The keys are the shared table's, `viewer_host::keys::meaning`, as in the other windows (review
 //! 2394, U08), and the wheel is the shared row's: it scrolls, and with Control it zooms. Three keys
-//! are this window's own: `q` quits, `r` opens the permissions menu for a document's restrictions
+//! are this window's own: `q` quits, `r` opens what this document may do, for a document's restrictions
 //! and what it asks of this machine, and **Escape is the abort**: it ends the worker with a kill it cannot decline
 //! (ADR 0241) and takes back this side's own drawing thread (ADR 0650) — the reader's answer to
 //! a document written to take for ever, and it does not block. The window title carries the page
@@ -109,8 +109,6 @@ mod frames;
 mod input;
 #[path = "quorra-confined/left_unsaved.rs"]
 mod left_unsaved;
-#[path = "quorra-confined/permissions.rs"]
-mod permissions;
 #[path = "quorra-confined/pricing.rs"]
 mod pricing;
 #[path = "quorra-confined/printing.rs"]
@@ -122,6 +120,8 @@ mod scratch_dir;
 mod screen;
 #[path = "quorra-confined/sending.rs"]
 mod sending;
+#[path = "quorra-confined/settings.rs"]
+mod settings;
 #[path = "quorra-confined/typing.rs"]
 mod typing;
 #[path = "quorra-confined/window.rs"]
@@ -140,7 +140,7 @@ use viewer_core::{Command, DocumentId, Event};
 use viewer_host::Asking;
 use viewer_host::drawing::Drawing;
 use viewer_host::trace::{Topic, Trace};
-use viewer_ui::chrome::{Chrome, CommandCard, PasswordCard, QuestionCard, RestrictionsCard};
+use viewer_ui::chrome::{Chrome, CommandCard, PasswordCard, QuestionCard, SettingsCard};
 use viewer_ui::software::SoftwareSurface;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
@@ -266,7 +266,7 @@ struct Host {
     /// off a launch. `viewer_host::report::Due` holds the rule for every host. ADR 1044.
     report_due: viewer_host::report::Due,
     /// §12.6.4.8's and §12.6.4.3's levels, read off the command line as the other three windows
-    /// read them (ADR 2040), and changed on the permissions card (ADR 6693).
+    /// read them (ADR 2040), and changed in the settings (ADR 6693).
     links: viewer_host::Links,
     remote_documents: viewer_host::RemoteDocuments,
     /// §12.7.6.2's level, read off the command line as the other three windows read it, and the
@@ -278,14 +278,17 @@ struct Host {
     converter: viewer_host::archiving::Converter,
     /// §12.6.4.6's level, read off the command line as the other three windows read it (ADR 2171).
     launched_documents: viewer_host::LaunchedDocuments,
-    /// Clause 13's level, read off the command line and changed by the permissions menu (ADR
+    /// Clause 13's level, read off the command line and changed in the settings (ADR
     /// 3201).
     media_files: viewer_host::MediaFiles,
     /// The *ask* level's card — the flagship's, reused whole — and what it is asking about.
     ///
     /// While it is shown it has the keyboard and the pointer, as the password card does.
     question: QuestionCard,
-    permissions: RestrictionsCard,
+    /// The settings, and what this document may do (ADR 11346).
+    settings: SettingsCard,
+    /// Whether another window's change waits to be taken in, once this one listens (ADR 11347).
+    settings_news: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// *Find a Command…*, which is this window's menu (ADR 11166).
     commands: CommandCard,
     /// What *Undo* and *Redo* would do, as the worker said it for the list that is up; nothing before
@@ -329,12 +332,12 @@ struct Host {
     /// differently after a crash (ADR 1580).
     reader: viewer_host::ReaderWords,
     /// The levels of a document's restrictions the reader set with `--restrictions=` or
-    /// `--ignore-restrictions`, `Off` for every operation where they set none, and changed on the
-    /// permissions card. Kept for [`Self::reader`]'s reason: every worker is told them before its
+    /// `--ignore-restrictions`, `Off` for every operation where they set none, and changed in the
+    /// settings. Kept for [`Self::reader`]'s reason: every worker is told them before its
     /// document (ADRs 3042, 7221).
     restrictions: viewer_core::RestrictionPolicy,
-    /// What the open document departs from [`Self::restrictions`] in, set on the permissions
-    /// card's document scope and gone when a document opens, as the core's `Open` forgets them
+    /// What the open document departs from [`Self::restrictions`] in, set on the card
+    /// of what this document may do and gone when a document opens, as the core's `Open` forgets them
     /// (ADRs 1145, 7221).
     departures: viewer_core::RestrictionOverride,
     /// The departures a crashed worker's document had, kept from the death to the reopened
@@ -490,7 +493,8 @@ impl Host {
             launched_documents: viewer_host::LaunchedDocuments::default(),
             media_files: viewer_host::MediaFiles::default(),
             question: QuestionCard::default(),
-            permissions: RestrictionsCard::default(),
+            settings: SettingsCard::default(),
+            settings_news: None,
             commands: CommandCard::default(),
             steps: None,
             asked: None,
@@ -619,11 +623,11 @@ impl ApplicationHandler<Woken> for Host {
                 button: winit::event::MouseButton::Left,
                 ..
             } => self.left_button(state),
-            // On the permissions card any other button is what the left one is.
+            // On the card of settings any other button is what the left one is.
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
-            } if self.permissions.shown => self.left_button(ElementState::Pressed),
+            } if self.settings.shown => self.left_button(ElementState::Pressed),
             // Where a person looks for a menu.
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -633,7 +637,9 @@ impl ApplicationHandler<Woken> for Host {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
             }
-            WindowEvent::MouseWheel { .. } if self.permissions.shown => {}
+            WindowEvent::MouseWheel { delta, .. } if self.settings.shown => {
+                self.wheel_the_settings(delta);
+            }
             WindowEvent::MouseWheel { delta, .. } if self.commands.search.shown => {
                 self.wheel_the_commands(delta);
             }
@@ -806,7 +812,7 @@ impl Host {
 
     /// What the person changed goes into their file of settings, or the terminal has why it does
     /// not (ADR 11240).
-    fn keep(&self, value: viewer_host::kept_settings::Value) {
+    fn keep(&mut self, value: viewer_host::kept_settings::Value) {
         if let Some(said) = self.keeper.keep_or_say(value) {
             viewer_host::say!("note: {said}");
         }

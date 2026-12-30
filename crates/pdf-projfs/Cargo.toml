@@ -16,6 +16,7 @@ path = "src/main.rs"
 # its types alone, so the provider is built and tested on every platform.
 [dependencies]
 pdf-vfs.workspace = true
+terminal-password.workspace = true
 windows-projection.workspace = true
 
 # `--install` asks whether this process holds an administrator's full token before it asks

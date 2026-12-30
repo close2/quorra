@@ -48,7 +48,8 @@ impl Window {
     pub(super) fn after_the_gesture(&mut self, pointed: Pointed) -> bool {
         match pointed {
             Pointed::Page => return false,
-            Pointed::Taken => {}
+            // Nothing takes the note's tool into the hand here (`menu::NO_BOX`).
+            Pointed::Taken | Pointed::Noted => {}
             Pointed::Arranged => self.repaint(),
             Pointed::Type(annotation, text) => {
                 self.shown.typing_into = Some(annotation.with(text.clone()));

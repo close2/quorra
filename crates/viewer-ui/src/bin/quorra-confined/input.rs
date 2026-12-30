@@ -7,6 +7,7 @@ use std::time::Instant;
 use viewer_confined::{Confined, ConfinedError, Reply};
 use viewer_core::{Command, Query, Zoom};
 use viewer_host::card_keys::{Card, Goes, Standing};
+use viewer_host::settings_dialogue::Which;
 use viewer_host::trace::Topic;
 use viewer_host::{Meaning, Mode, Supplied, Waiting, WheelTravel, WindowAct};
 use winit::event::{ElementState, KeyEvent, MouseScrollDelta};
@@ -108,9 +109,9 @@ impl Host {
             }
             return;
         }
-        if self.permissions.shown {
+        if self.settings.shown {
             if state == ElementState::Pressed && !asked {
-                self.permissions_pointer();
+                self.pressed_the_settings();
             }
         } else if self.measuring.is_on() {
             match state {
@@ -296,7 +297,7 @@ impl Host {
         }
         if !waited
             && !matches!(card, Some(Card::Password | Card::Question))
-            && self.permissions_key(key)
+            && self.settings_key(key)
         {
             return;
         }
@@ -332,7 +333,7 @@ impl Host {
             return;
         }
         // An `r` that waited to learn whether a field had the keyboard, and none had.
-        if self.menu_letter(key) {
+        if self.restrictions_letter(key) {
             return;
         }
         // An Escape pressed to end a wait the worker has ended meanwhile, by asking something.
@@ -419,11 +420,9 @@ impl Host {
                 let on = self.measuring.toggle();
                 viewer_host::say!("note: {}", viewer_host::measuring::switched(on));
             }
-            // `permissions_key` takes `r` before the table, for the menu's own keys; the row
-            // means the same menu.
-            WindowAct::Restrictions => {
-                self.show_the_permissions();
-            }
+            // `settings_key` takes both keys before the table; the rows mean the same cards.
+            WindowAct::Restrictions => self.put_up_the_settings(Which::ThisDocument, 0),
+            WindowAct::Preferences => self.put_up_the_settings(Which::Settings, 0),
             WindowAct::FindCommand => self.find_a_command(),
             WindowAct::AbortDrawing => self.abort(),
             WindowAct::Copy
@@ -435,7 +434,6 @@ impl Host {
             | WindowAct::Notices
             | WindowAct::GoToPage
             | WindowAct::Present
-            | WindowAct::Preferences
             | WindowAct::LeaveFullScreen
             | WindowAct::NextLayout
             | WindowAct::Layout(_)
@@ -443,6 +441,9 @@ impl Host {
             | WindowAct::FreeText
             | WindowAct::Arrange
             | WindowAct::DeleteHeld
+            | WindowAct::Note
+            | WindowAct::InTheBox(_)
+            | WindowAct::Decide(_)
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument
@@ -453,6 +454,8 @@ impl Host {
             | WindowAct::SaveRevocation
             | WindowAct::SaveCopy
             | WindowAct::CleanCopy
+            | WindowAct::LockedCopy
+            | WindowAct::UnlockedCopy
             | WindowAct::EarlierStates
             | WindowAct::SignedRevision
             | WindowAct::Files(_) => viewer_host::say!("note: {NOT_IN_THIS_WINDOW}"),

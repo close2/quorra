@@ -12,7 +12,7 @@ says whether it is in the smaller plan ([A2948](../questions/A2948-may-the-plan-
 | Pictures of commands | 11128 | 11127 | – |
 | Errands without a document | 11130 | 10760 | *Next…* after an errand; steps kept as tasks: 11050 |
 | Sign… | 10917 | – | heading *Sign*, not *Document* |
-| Copy with a password | 10974 window, 11063 command | each other | heading *File*, beside the other copies |
+| Copy with a password | 10974 window, 11063 command | each other; built by 11370 to 11375 | heading *File*, beside the other copies |
 | Title, author, keywords | 10837 window, 11062 command | 10990 | *File > Details…*, and the panel *About*; the second page there is *About this document* |
 | Print several files | 11068 | – | heading *File* |
 | Collect form answers | 10961 | – | heading *Form* |

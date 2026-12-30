@@ -157,7 +157,7 @@ fn saved_copy(app: &mut App, place: &Path) -> Vec<u8> {
     app.copy_to = Some(viewer_host::clean::CopyTo {
         document: app.documents.focused(),
         place: place.to_owned(),
-        clean: None,
+        copying: None,
     });
     app.dispatch(Command::Save);
     std::fs::read(place).expect("a copy")

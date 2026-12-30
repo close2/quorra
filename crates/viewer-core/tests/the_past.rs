@@ -623,6 +623,7 @@ fn kind(edit: &Edit) -> usize {
         Edit::Resize { .. } => 14,
         Edit::SetInformation { .. } => 15,
         Edit::TakeOutMetadata { .. } => 16,
+        Edit::Comments { .. } => 17,
     }
 }
 
@@ -711,6 +712,13 @@ fn every_kind() -> Vec<(Vec<Edit>, Edit)> {
         (vec![], Edit::Delete { annotation: THEIRS }),
         (
             vec![],
+            Edit::Comments {
+                annotations: vec![THEIRS],
+                deed: viewer_core::CommentDeed::Colour([0.0, 0.5, 1.0]),
+            },
+        ),
+        (
+            vec![],
             Edit::Move {
                 annotation: THEIRS,
                 from: (30.0, 370.0),
@@ -751,7 +759,7 @@ fn no_kind_of_edit_is_without_its_undo() {
     let all = every_kind();
     let mut kinds: Vec<usize> = all.iter().map(|(_, edit)| kind(edit)).collect();
     kinds.sort_unstable();
-    assert_eq!(kinds, (0..17).collect::<Vec<_>>(), "one of each kind");
+    assert_eq!(kinds, (0..18).collect::<Vec<_>>(), "one of each kind");
     for (before, wanted) in all {
         let mut viewer = opened();
         does(&mut viewer, Command::Select(Selection::All));
@@ -822,6 +830,8 @@ fn reach(command: &Command) -> Reach {
         | Command::CancelField { .. } => Reach::TheLog,
         Command::GoTo(_)
         | Command::ShowChange(_)
+        | Command::ShowComment { .. }
+        | Command::DrawPale(_)
         | Command::Tick { .. }
         | Command::Close(_)
         | Command::Answer { .. }

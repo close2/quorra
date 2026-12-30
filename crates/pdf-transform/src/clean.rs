@@ -171,7 +171,7 @@ impl Cleaned {
 pub(crate) type Changed = BTreeMap<ObjectId, Object>;
 
 /// `document` with `changed` in place of what it holds under those numbers.
-fn with(document: &Document, changed: Changed) -> Document {
+pub(crate) fn with(document: &Document, changed: Changed) -> Document {
     let earlier = document.supplement().map(Arc::as_ref);
     document.supplemented(Some(Arc::new(Supplement::over(earlier, changed))))
 }

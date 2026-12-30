@@ -65,7 +65,8 @@ impl Window {
                 // Table 147's mode for a window leaving full screen, which states a panel or none;
                 // the collection's own view is asked for where a document opens.
                 let panel = viewer_host::Tab::of_page_mode(mode)
-                    .and_then(|tab| i32::try_from(tab.index()).ok())
+                    .and_then(crate::tabs::number)
+                    .and_then(|tab| i32::try_from(tab).ok())
                     .unwrap_or(-1);
                 self.owing.owe(super::owed::Owed::Chrome(Some(panel)));
             } else {

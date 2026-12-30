@@ -1,6 +1,6 @@
 # 11063 — A password is asked for, and can be changed or taken off
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462. Built by ADRs 11370 and 11374, all but *Copy as a command* of point 4.
 Clauses: ISO 32000-2 §7.6.4. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context

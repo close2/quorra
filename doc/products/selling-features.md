@@ -81,7 +81,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Find words and redact them | p | p | y | – | – | p | y | missing | | 10955 |
 | Remove hidden information | p | y | y | y | y | y | – | missing | | 10956 |
 | Comment on a page | y | y | y | y | y | y | y | partly | highlight, strike out, free text: `menu.rs:239` to `:241`; note, reply and state in the core only, `crates/viewer-core/src/command.rs:1566` | 10957 |
-| List of all comments | y | y | y | y | y | y | y | missing | the panel's tabs, `crates/viewer-host/src/panel.rs:2162` | 10957 |
+| List of all comments | y | y | y | y | y | y | y | there | the panel *Comments*, `crates/viewer-host/src/comment_list.rs` | 10957, 11378 |
 | Summary of comments | y | y | y | – | y | – | y | missing | | 10958 |
 | Review with others | y | y | – | p | y | y | – | partly | comments of an FDF or XFDF file are read, `crates/pdf-model/src/xfdf.rs:133` | 10959 |
 | Fill forms, with calculations | y | y | y | y | y | y | y | there | `crates/pdf-model/src/aform/`, `crates/pdf-model/src/variable_text.rs` | |
@@ -101,7 +101,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Accessibility repair | p | p | y | y | – | p | – | missing | | 10972 |
 | Screen readers | y | y | – | – | – | y | y | there | `crates/viewer-accessibility/src/tree.rs:363` | |
 | Reading aloud | y | y | y | – | y | y | y | missing | | 10973 |
-| Set a password | y | y | y | y | y | y | y | partly | command line: `crates/quorra-transform/src/bin/quorra-transform.rs:263`; opening asks, `crates/viewer-host/src/password.rs:5` | 10974 |
+| Set a password | y | y | y | y | y | y | y | there | in every window but the confined and the Windows one, `crates/viewer-host/src/locked.rs`; command line: `protect` | 10974, 11375 |
 | Rights services | y | y | – | y | – | y | – | missing | | 10975 |
 | Measure | y | y | y | y | y | y | y | partly | `crates/viewer-host/src/measuring.rs:45`; one measurement, never listed | 10976 |
 | 3D models | y | y | y | – | – | y | – | missing | excluded, `doc/scope-ratifications.md` | 10977 |

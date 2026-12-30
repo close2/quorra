@@ -1,55 +1,14 @@
-//! The two annotations typed into or drawn here: §12.5.6.6's free text and §12.5.6.4's note.
+//! §12.5.6.6's free text, drawn and typed into on the page, and what a key types into §12.5.6.4's note.
 
-use pdf_syntax::ObjectId;
-use viewer_core::{Answer, Command, Edit, Query};
+use viewer_core::{Command, Edit};
 use viewer_host::in_order::Given;
 use winit::event::ElementState;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{Drawing, FREE_TEXT_INK, Target, Typing, after, before, caret_boundary, spliced};
+use super::{Drawing, FREE_TEXT_INK, after, before, spliced};
 use crate::app::App;
 
 impl App {
-    /// A press on an open popup window whose text is a note a person may retype: the keyboard goes
-    /// to the note, and the press goes no further, since the window is over the page and a press
-    /// on it is not a press on what is underneath (ADR 1726).
-    ///
-    /// §12.5.6.14's popup "shall be used for editing the parent's text", and
-    /// `viewer_core::PopupWindow::note` names the note where the window's text is one this program
-    /// retypes, and the window's focus ring says it has the keyboard. **The caret goes where the
-    /// press went**: this host lays a note's lines out itself, so the place is
-    /// `chrome::popup_offset` over the layout `chrome::popup_windows` draws — the same lines, so
-    /// the caret stands where the next character goes (ADR 1739). A window drawn from Table 172's
-    /// `/RC` places it the same way, at the glyphs its runs lay out, on the `/Contents` offsets
-    /// their characters are (ADR 1770). A window whose text is not retyped takes the press as
-    /// before.
-    pub(crate) fn press_on_note(&mut self, at: (f32, f32)) -> bool {
-        let Answer::Popups(windows) = self.viewer.query(Query::Popups) else {
-            return false;
-        };
-        // The last window drawn is the one on top.
-        let Some(window) = windows
-            .iter()
-            .rev()
-            .find(|window| viewer_host::covers(window.quad, at))
-        else {
-            return false;
-        };
-        let Some(note) = window.note else {
-            return false;
-        };
-        let end = window.text.as_deref().map_or(0, str::len);
-        let caret = self.note_offset(window, at).unwrap_or(end);
-        viewer_host::tell!(
-            "note: typing into the text note {} {} at {caret} of {end}",
-            note.number,
-            note.generation
-        );
-        self.typing = Some(Typing::at_offset(Target::Note(note), super::MIDDLE, caret));
-        self.redraw();
-        true
-    }
-
     /// One end of the drag that draws §12.5.6.6's rectangle.
     ///
     /// The press records a corner and the release sends `Edit::FreeText` with both, then aims the
@@ -133,99 +92,6 @@ impl App {
             viewer_host::tell!("note: {}", viewer_host::annotating::NO_FREE_TEXT);
         }
     }
-
-    /// Where a press at `at` puts the caret in a note's window — `chrome::popup_offset`, under the
-    /// scale the window is drawn at — or `None` where the window's text has no such place.
-    fn note_offset(&self, window: &viewer_core::PopupWindow, at: (f32, f32)) -> Option<usize> {
-        let chrome = self.chrome.as_ref()?;
-        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        viewer_ui::chrome::popup_offset(chrome, window, at, scale)
-    }
-
-    /// The offset a line up or down from `caret` stands at in a note's window, at the same place
-    /// across, or `None` where there is no line there or no layout to ask.
-    fn note_line(
-        &self,
-        window: &viewer_core::PopupWindow,
-        caret: usize,
-        down: bool,
-    ) -> Option<usize> {
-        let chrome = self.chrome.as_ref()?;
-        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        let ((x, top), (_, bottom)) = viewer_ui::chrome::popup_caret(chrome, window, caret, scale)?;
-        // One line's advance from the middle of this one: the caret is `1.25` of the text size
-        // tall, and `chrome::popup_windows` sets its lines `1.25` of the text size apart.
-        let step = bottom - top;
-        let middle = f32::midpoint(top, bottom);
-        let to = if down { middle + step } else { middle - step };
-        let moved = viewer_ui::chrome::popup_offset(chrome, window, (x, to), scale)?;
-        // The nearest line to a point past the first or the last is that line itself.
-        (moved != caret).then_some(moved)
-    }
-
-    /// One key press while a note's window has the keyboard, the caret where a press or a key put
-    /// it ([`App::press_on_note`] says how): a character, a space or a return goes in at the
-    /// caret, Backspace and Delete take out the character before or after it, the four arrows,
-    /// Home and End move it, and Escape gives the keyboard back to the page. Every other key is
-    /// consumed, so that a page does not turn under somebody typing.
-    pub(super) fn typed_into_note(
-        &mut self,
-        typing: Typing,
-        note: ObjectId,
-        key: &Key<&str>,
-    ) -> bool {
-        // The window's text as the core shows it — the note's retyping where there is one — while
-        // the window is still open on the screen; a window that closed takes the keyboard back.
-        let window = match self.viewer.query(Query::Popups) {
-            Answer::Popups(windows) => windows.into_iter().find(|window| window.note == Some(note)),
-            _ => None,
-        };
-        let Some(window) = window else {
-            self.typing = None;
-            return false;
-        };
-        let current = window.text.clone().unwrap_or_default();
-        let current = current.as_str();
-        // The note's text is the core's and a script may have retyped it since the last key, so
-        // the caret is clamped to the text this press starts from.
-        let caret = caret_boundary(current, typing.caret);
-        let (next, moved) = match *key {
-            Key::Named(NamedKey::Escape) => {
-                self.typing = None;
-                viewer_host::tell!("note: the keyboard is back on the page");
-                self.redraw();
-                return true;
-            }
-            Key::Character(_) if self.control => return true,
-            Key::Named(NamedKey::ArrowLeft) => (None, before(current, caret)),
-            Key::Named(NamedKey::ArrowRight) => (None, after(current, caret)),
-            Key::Named(NamedKey::ArrowUp) => {
-                (None, self.note_line(&window, caret, false).unwrap_or(caret))
-            }
-            Key::Named(NamedKey::ArrowDown) => {
-                (None, self.note_line(&window, caret, true).unwrap_or(caret))
-            }
-            Key::Named(NamedKey::Home) => (None, 0),
-            Key::Named(NamedKey::End) => (None, current.len()),
-            _ => match note_typed(current, caret, key) {
-                Some(typed) => typed,
-                None => return true,
-            },
-        };
-        if let Some(next) = next {
-            self.dispatch(Command::Edit(Edit::SetNoteText {
-                annotation: note,
-                text: next,
-            }));
-        }
-        self.typing = Some(Typing {
-            caret: moved,
-            anchor: moved,
-            ..typing
-        });
-        self.redraw();
-        true
-    }
 }
 
 /// A key that types into a note: the text the core is given, `None` where the key changed
@@ -237,7 +103,11 @@ impl App {
 /// own, and a line feed the note came with — and the caret is placed in that text: a line feed is
 /// one byte as its carriage return is, and a carriage return with its line feed is one byte fewer
 /// (ADR 5533).
-fn note_typed(current: &str, caret: usize, key: &Key<&str>) -> Option<(Option<String>, usize)> {
+pub(crate) fn note_typed(
+    current: &str,
+    caret: usize,
+    key: &Key<&str>,
+) -> Option<(Option<String>, usize)> {
     let inserted = |text: &str| {
         (
             spliced(current, caret, caret, text),

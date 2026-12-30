@@ -986,6 +986,8 @@ pub enum CopyEncryption<'a> {
     /// [`crate::serialize::serialize_encrypted`] writes it (ADR 1161): Algorithms 8, 9 and 10
     /// over these passwords, whichever handler the source had or none.
     Revision6(crate::Protection<'a>),
+    /// No encryption, whatever the source had: the copy opens for anybody (ADR 11370).
+    Removed,
 }
 
 impl std::fmt::Debug for CopyEncryption<'_> {
@@ -994,6 +996,7 @@ impl std::fmt::Debug for CopyEncryption<'_> {
         formatter.write_str(match self {
             Self::Carried => "Carried",
             Self::Revision6(_) => "Revision6",
+            Self::Removed => "Removed",
         })
     }
 }
@@ -1229,7 +1232,7 @@ fn copy_of(
                 &mut bytes,
             )?
         }
-        CopyEncryption::Carried => {
+        CopyEncryption::Carried | CopyEncryption::Removed => {
             crate::serialize::write_file(&assembly, version, options, None, &mut bytes)?
         }
     };

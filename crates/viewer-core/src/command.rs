@@ -791,6 +791,18 @@ pub enum Command {
     /// A page and a place on it, which a window cannot give with [`Self::GoTo`]: where a field or a
     /// comment stands is the document's. Nothing for an entry that stands on no page (ADR 11281).
     ShowChange(crate::Moment),
+    /// Show the comment `annotation` of page `page`, zero-based: its page, with the comment in the middle
+    /// of the window where it is not in sight already. What a list of the comments sends as a person
+    /// goes through it (ADR 11378).
+    ShowComment {
+        /// The comment.
+        annotation: ObjectId,
+        /// The page it is on.
+        page: usize,
+    },
+    /// Draw these annotations pale and all others as they are: those a search of the comments left out.
+    /// How the page looks for the moment, so nothing of it is saved, undone or printed (ADR 11379).
+    DrawPale(Vec<ObjectId>),
     /// §7.11.4: take an embedded file's bytes out of the document.
     ///
     /// Answered with [`crate::Event::Extracted`] carrying the decoded bytes, or with
@@ -1691,6 +1703,31 @@ pub enum Edit {
         /// The opposite corner, likewise.
         to: (f32, f32),
     },
+    /// Does one thing to several comments, as one step to undo (ADR 11380).
+    ///
+    /// What cannot be done to one of them is not done to it, and the others have it done. At most
+    /// [`MOST_COMMENTS_AT_ONCE`].
+    Comments {
+        /// The comments.
+        annotations: Vec<ObjectId>,
+        /// What is done to each.
+        deed: CommentDeed,
+    },
+}
+
+/// The most comments one [`Edit::Comments`] changes: each is looked for on the document's pages, once
+/// more at every undo.
+pub const MOST_COMMENTS_AT_ONCE: usize = 500;
+
+/// What is done to several comments at once ([`Edit::Comments`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CommentDeed {
+    /// Another colour: Table 166's `/C`, red, green and blue from 0 to 1.
+    Colour([f32; 3]),
+    /// A state of §12.5.6.3, set by the reader ([`Edit::State`]).
+    State(pdf_model::view::CommentState),
+    /// Taken away, as [`Edit::Delete`] does.
+    Delete,
 }
 
 /// Where [`Edit::Attach`] puts a file: one of §7.11.4.1's two homes.

@@ -29,9 +29,15 @@ impl App {
         }
         let (height, scale) = self.panel_extent()?;
         let layers = self.layers();
-        let panel = self
+        let mut panel = self
             .panel
             .draw(chrome, self.content(&layers), height, scale);
+        if self.comments_are_seen() {
+            self.draw_the_comments(&mut panel, height, scale);
+            // A tall row scrolled half away reaches over the strip.
+            self.panel
+                .draw_the_tabs(&mut panel, chrome, self.content(&layers), scale);
+        }
         Some(viewer_ui::chrome::moved_down(panel, self.tools_height()))
     }
 
@@ -69,11 +75,11 @@ impl App {
         self.question.draw(chrome, width, height, scale)
     }
 
-    /// `CLAUDE.md`'s four levels, where a person has opened the menu.
+    /// The settings, where a person has put their card up.
     pub(crate) fn menu_list(&self, width: u32, height: u32) -> Option<pdf_render::DisplayList> {
         let chrome = self.chrome.as_ref()?;
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        self.menu.draw(chrome, width, height, scale)
+        self.menu.draw(chrome, (width, height, scale))
     }
 
     /// ISO 19005's conversion being chosen, where the archive key put the card up (ADR 1966).
@@ -339,6 +345,9 @@ impl App {
 
     /// The panel's list in words, while the keyboard is in it and it is not the document's own.
     pub(crate) fn panel_aloud(&self) -> Option<viewer_accessibility::Asked> {
+        if self.comments_are_seen() && self.panel.has_the_keyboard() {
+            return Some(self.comments_pane.aloud(&self.comments, &self.viewer));
+        }
         self.panel.aloud(self.content(&[]))
     }
 
@@ -410,6 +419,9 @@ impl App {
         self.arranging_dragged();
         if self.about.shown {
             return;
+        }
+        if self.hover_the_comments() {
+            self.redraw();
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
         let layers = self.layers();
@@ -504,6 +516,9 @@ impl App {
 
     /// What a click inside the panel does.
     pub(crate) fn click_panel(&mut self) {
+        if self.press_the_comments() {
+            return;
+        }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
         // The outline and the attachments are fields rather than queries for exactly this:
         // `Sidebar::click` produces a command for the viewer, and an `Answer` borrowing it would
@@ -674,6 +689,10 @@ impl App {
         if self.context_menu.is_some() {
             return;
         }
+        if self.menu.shown {
+            self.wheel_the_menu(by > 0.0);
+            return;
+        }
         if self.commands.search.shown {
             self.wheel_the_commands(by);
             return;
@@ -685,6 +704,9 @@ impl App {
             let lines = self.on_the_card().lines().count();
             self.about.scroll(by, lines, height, scale);
             self.redraw();
+            return;
+        }
+        if !self.control && self.wheel_the_note(at(self.cursor), by) {
             return;
         }
         // The tools have nothing to scroll, and the page beneath them is not what was pointed at.
@@ -704,6 +726,9 @@ impl App {
             return;
         }
         if self.over_panel() {
+            if self.wheel_the_comments(by) {
+                return;
+            }
             let Some((height, _)) = self.panel_extent() else {
                 return;
             };

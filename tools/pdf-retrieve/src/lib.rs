@@ -38,7 +38,7 @@ use pdf_model::page_label::PageLabels;
 use pdf_model::retrieval::{Section, annotations, sections, spans_under, text_under};
 use pdf_model::structure::{Child, Tree};
 use pdf_model::{Interpretation, Page, Pages};
-use pdf_syntax::{Dictionary, Document, Object, ObjectId};
+use pdf_syntax::{Dictionary, Document, Object, ObjectId, Secret};
 
 /// What went wrong.
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +49,9 @@ pub enum Error {
     /// The bytes are not a PDF this tree opens.
     #[error("{0}: does not open as a PDF ({1})")]
     Unopenable(PathBuf, pdf_syntax::SyntaxError),
+    /// The document opens only with a password, and none was given or this one does not open it.
+    #[error("{0}: a password is needed to open it")]
+    PasswordRequired(PathBuf),
     /// A page index past the end of the document.
     #[error("page {0} is past the end: this document has {1}")]
     NoSuchPage(usize, usize),
@@ -63,11 +66,30 @@ pub enum Error {
 /// # Errors
 ///
 /// [`Error::Unreadable`] where the file cannot be read, [`Error::Unopenable`] where it is not a
-/// PDF this tree opens.
-pub fn read(path: &Path) -> Result<Document, Error> {
+/// PDF this tree opens, [`Error::PasswordRequired`] where `password` does not open it.
+pub fn read(path: &Path, password: Option<&Secret>) -> Result<Document, Error> {
     let bytes = pdf_syntax::FileBytes::on_disk(path)
         .map_err(|error| Error::Unreadable(path.to_owned(), error))?;
-    Document::open(bytes).map_err(|error| Error::Unopenable(path.to_owned(), error))
+    opened(bytes, path, password)
+}
+
+/// The document `bytes` are, opened with `password` where there is one (ISO 32000-2 §7.6.4.1).
+///
+/// # Errors
+///
+/// As [`read`]'s, for bytes that are read already.
+pub fn opened(
+    bytes: pdf_syntax::FileBytes,
+    path: &Path,
+    password: Option<&Secret>,
+) -> Result<Document, Error> {
+    let password = password.map_or("", Secret::reveal);
+    Document::open_with_password(bytes, pdf_syntax::Limits::default(), password).map_err(|error| {
+        match error {
+            pdf_syntax::SyntaxError::PasswordRequired => Error::PasswordRequired(path.to_owned()),
+            other => Error::Unopenable(path.to_owned(), other),
+        }
+    })
 }
 
 /// A document opened once, with the readers a retrieval needs beside it.
@@ -300,7 +322,7 @@ impl Retrieval {
     /// [`Error::Unreadable`] where the file cannot be read, [`Error::Unopenable`] where it is
     /// not a PDF this tree opens.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        Ok(Self::over(read(path)?))
+        Ok(Self::over(read(path, None)?))
     }
 
     /// Reads what addressing needs of a document already open: the confined worker's route, whose

@@ -131,6 +131,7 @@ mod panels;
 mod printing;
 mod saving;
 mod scripts;
+mod settings;
 mod speaking;
 mod tabs;
 #[cfg(test)]
@@ -1365,15 +1366,17 @@ impl ConfinedWindow {
             WindowAct::NextDocument | WindowAct::CloseDocument | WindowAct::OpenDocument => {
                 return false;
             }
+            WindowAct::Preferences => self.put_up_the_settings(),
             WindowAct::Restrictions
             | WindowAct::ShowChanges
             | WindowAct::CleanCopy
+            | WindowAct::LockedCopy
+            | WindowAct::UnlockedCopy
             | WindowAct::EarlierStates
             | WindowAct::Notices
             | WindowAct::FindCommand
             | WindowAct::GoToPage
             | WindowAct::Present
-            | WindowAct::Preferences
             | WindowAct::LeaveFullScreen
             | WindowAct::NextLayout
             | WindowAct::Layout(_)
@@ -1384,7 +1387,10 @@ impl ConfinedWindow {
             | WindowAct::TrustedLists
             | WindowAct::FetchRevocation
             | WindowAct::SaveRevocation
-            | WindowAct::SignedRevision => self.say(NOT_IN_THIS_WINDOW),
+            | WindowAct::SignedRevision
+            | WindowAct::Note
+            | WindowAct::InTheBox(_)
+            | WindowAct::Decide(_) => self.say(NOT_IN_THIS_WINDOW),
         }
         true
     }
@@ -2359,6 +2365,7 @@ impl ConfinedWindow {
             }
             self.read_the_rest_of_the_settings();
             self.left.first_page_is_up(&self.file);
+            self.strip.hears_the_settings();
             self.keep_looking_at_the_list();
         }
     }

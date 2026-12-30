@@ -67,6 +67,7 @@ fn the_page_s_menu_leads_to_every_command() {
         lines(&app),
         [
             "Select All",
+            "Note",
             "Text Box",
             "Fit Page",
             "Fit Width",
@@ -87,7 +88,15 @@ fn the_page_s_menu_leads_to_every_command() {
 fn the_marked_words_are_asked_about() {
     let mut app = window("context-words.pdf");
     app.dispatch(Command::Select(Selection::All));
-    let of_the_words = ["Copy", "Highlight", "Underline", "Strike Out", "Find…"];
+    let of_the_words = [
+        "Copy",
+        "Highlight",
+        "Underline",
+        "Wavy Underline",
+        "Strike Out",
+        "Note",
+        "Find…",
+    ];
     right_click(&mut app, 40.0, 368.0);
     assert_eq!(lines(&app), of_the_words);
     app.pressed(&Key::Named(NamedKey::Escape));

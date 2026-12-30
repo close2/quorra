@@ -292,8 +292,7 @@ impl Host {
         self.place_fields(&fields);
         // §12.5.6.14's windows, which have no appearance stream and are therefore nowhere in the
         // pixels above: they are furniture, and this host places real GTK widgets for them.
-        let popups = viewer_host::popup::open(&self.state.viewer);
-        self.place_popups(&popups);
+        self.mind_the_popups();
         self.place_the_text_box();
         self.refresh_chrome();
         // Last, and **only once a frame is actually on the screen**: §14.7's tree on AT-SPI. The

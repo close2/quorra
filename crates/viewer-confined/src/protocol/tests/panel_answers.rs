@@ -729,6 +729,8 @@ fn every_panel_answer_round_trips() {
                     subject: Some("a reply's subject".to_owned()),
                     created: Some("D:20240101120000Z".to_owned()),
                     rich: None,
+                    answers: Some(ObjectId::new(32, 0)),
+                    state: Some("Completed".to_owned()),
                 },
                 pdf_model::popup::Comment {
                     annotation: ObjectId::new(35, 0),
@@ -740,6 +742,8 @@ fn every_panel_answer_round_trips() {
                     subject: None,
                     created: None,
                     rich: None,
+                    answers: None,
+                    state: None,
                 },
             ],
         },

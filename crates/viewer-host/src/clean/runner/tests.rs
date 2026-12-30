@@ -6,7 +6,7 @@ use pdf_transform::clean::Without;
 use viewer_core::DocumentId;
 
 use super::{Cleaner, Finished, command_line};
-use crate::clean::CopyTo;
+use crate::clean::{CopyTo, Copying};
 
 const ONE_PAGE: &[u8] = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n\
     << /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R \
@@ -18,7 +18,7 @@ fn asked() -> CopyTo {
     CopyTo {
         document: DocumentId(7),
         place: "copy.pdf".into(),
-        clean: Some(Without::default()),
+        copying: Some(Copying::Clean(Without::default())),
     }
 }
 
@@ -87,7 +87,7 @@ fn the_ticks_are_flags() {
         picture_dots: true,
     };
     assert_eq!(
-        command_line(every, true),
+        command_line(&Copying::Clean(every), true),
         [
             "clean",
             "--without-notes",
@@ -97,11 +97,11 @@ fn the_ticks_are_flags() {
             "3",
             "document.pdf",
             "-o",
-            "clean.pdf"
+            "copy.pdf"
         ]
     );
     assert_eq!(
-        command_line(Without::default(), false),
-        ["clean", "document.pdf", "-o", "clean.pdf"]
+        command_line(&Copying::Clean(Without::default()), false),
+        ["clean", "document.pdf", "-o", "copy.pdf"]
     );
 }

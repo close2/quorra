@@ -39,7 +39,7 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 | Words | Highlight (Highlight) | Underline (Text Underline), Strike Out (Text Strikethrough), Suggest Changes (Text Grammar Wand) | Wavy Underline (own) |
 | On the page | Note (Note Add), Text Box (TextBox), Stamp (own), Draw (Ink Stroke) | Measure (Ruler) | Attach a File to a Page… (Attach) |
 | Look of the tool |  | My Tools (Toolbox) |  |
-| Answers |  | Reply (Arrow Reply), Done (Checkmark Circle), Next Comment (Comment Arrow Right) |  |
+| Answers |  | Reply (Arrow Reply), Done (Checkmark Circle), Next Comment (Comment Arrow Right) | Mark As (words) |
 | Pass on |  |  | Save My Comments… (Comment Multiple), Add Comments from Files… (Comment Add) |
 
 ### Edit, Alt E
@@ -84,15 +84,15 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 | Scan | Recognise Text… (Scan Text) |  |  |
 | Keep | Make an Archive Copy… (Archive) | Check… (Clipboard Task List LTR) | Stop the Conversion (Dismiss Circle) |
 | Inside |  | Attach a File… (Attach), What Else Is in This File… (Document Search), Earlier States… (Document Text Clock), Open as a Folder (Folder Open Vertical) | Remove an Attached File… (own) |
-| Rules |  | What This Document May Do (Shield), My Tasks (Flash) |  |
+| Rules |  | What This Document May Do… (Shield), My Tasks (Flash) |  |
 
 ### File, Alt F
 
-A menu and not a tab, with words and small pictures: New Window (Window New), Open… (Folder Open), Open Recent (Clock), Reopen Closed Tab (Tab Desktop Arrow Left), Save (Save), Save a Copy… (Save Copy), Save a Clean Copy… (Broom), Save a Copy with a Password… (Lock Closed), Export (Share), Print… (Print), Print Several… (Print Add), Details… (Info), Show in File Manager (Folder), Next Document (Tab Desktop), Close Tab (Dismiss), Preferences… (Settings), Keys (Keyboard), Help (Question Circle), Find a Command… (Lightbulb), Notices (Alert), Third-Party Notices (Scales), About Quorra (words).
+A menu and not a tab, with words and small pictures: New Window (Window New), Open… (Folder Open), Open Recent (Clock), Reopen Closed Tab (Tab Desktop Arrow Left), Save (Save), Save a Copy… (Save Copy), Save a Clean Copy… (Broom), Save a Copy with a Password… (Lock Closed), Save a Copy without a Password… (Lock Open), Export (Share), Print… (Print), Print Several… (Print Add), Details… (Info), Show in File Manager (Folder), Next Document (Tab Desktop), Close Tab (Dismiss), Settings… (Settings), Keys (Keyboard), Help (Question Circle), Find a Command… (Lightbulb), Notices (Alert), Third-Party Notices (Scales), About Quorra (words).
 
 On what is held (a drawing, a picture, marked words) one group more stands at the right end of the open tab: its colour, width, letter and place, as ADRs 10808 and 10831 have it. It never changes the tab.
 
 ## Counted
 
-Every entry of the maps has its place here; 122 have a picture in the family, 6 are drawn by us (Sign Several…, Wavy Underline, Stamp, Redact…, Mark Every Page…, Remove an Attached File…), 7 stand with words alone; Undo, Redo and *more* have the family's Arrow Undo, Arrow Redo and More Horizontal. *Crop* and *Crop Pages…*, the two *Attach* and the two
+Every entry of the maps has its place here; 124 have a picture in the family, 6 are drawn by us (Sign Several…, Wavy Underline, Stamp, Redact…, Mark Every Page…, Remove an Attached File…), 7 stand with words alone; Undo, Redo and *more* have the family's Arrow Undo, Arrow Redo and More Horizontal. *Crop* and *Crop Pages…*, the two *Attach* and the two
 *Stop* share a picture, because each is the same act on one thing and on many. The list is kept in the table once that is built, and this page then goes.

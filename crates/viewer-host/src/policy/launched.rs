@@ -203,7 +203,7 @@ pub fn launched(
         LaunchedDocuments::Refuse => Launched::Refuse(format!(
             "Launch: declined — {named} is a document that is not a PDF, and this reader is set \
              to hand no such document to this machine's own handler ({LAUNCHED_DOCUMENTS}{}). \
-             What This Document May Do, in the menus, changes that ({LAUNCHED_DOCUMENTS}{} asks \
+             The settings, under What a Document May Do, change that ({LAUNCHED_DOCUMENTS}{} asks \
              first)",
             LaunchedDocuments::Refuse.as_str(),
             LaunchedDocuments::Ask.as_str()
@@ -296,7 +296,7 @@ pub fn asked_to_hand_over(name: &str, path: &Path, opener: &str) -> crate::restr
         choice: format!(
             "You have set this reader to ask before handing over a document that is not a PDF \
              ({LAUNCHED_DOCUMENTS}{}). \"{}\" hands this one over and leaves the level where it \
-             is; \"{}\" keeps it here. What This Document May Do, in the menus, changes that \
+             is; \"{}\" keeps it here. The settings, under What a Document May Do, change that \
              ({LAUNCHED_DOCUMENTS}{} stops the question being asked, and {LAUNCHED_DOCUMENTS}{} \
              stops such a file being handed over at all).",
             LaunchedDocuments::Ask.as_str(),

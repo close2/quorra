@@ -18,6 +18,30 @@ use super::ext_gstate::{blend_mode, known_blend_mode};
 use super::report::{ContentStream, ObjectItem, ObjectSpan, Presence, Unsupported};
 use super::{GraphicsState, Interpreter};
 
+/// How much of a mark's ink is left where it is drawn pale.
+const PALE: f32 = 0.2;
+
+/// `command` with [`PALE`] of its ink: how a comment is drawn that a search left out (ADR 11379).
+///
+/// Each mark by itself and not all of them as one group, which not every backend draws; where two of
+/// them lie over one another the lower shows through, which is no matter in a mark meant to be passed
+/// over.
+fn paled(command: Command) -> Command {
+    let faded = |paint: &mut Paint| {
+        if let Paint::Solid(colour) = paint {
+            colour.a *= PALE;
+        }
+    };
+    let mut command = command;
+    match &mut command {
+        Command::Fill { paint, .. } | Command::Stroke { paint, .. } => faded(paint),
+        Command::Image { alpha, .. } | Command::Group { alpha, .. } => *alpha *= PALE,
+        // A shape drawn through another keeps its look: nothing states an alpha beside it.
+        _ => {}
+    }
+    command
+}
+
 impl Interpreter<'_> {
     /// Draws the page's annotations over its content, in `/Annots` order.
     ///
@@ -90,7 +114,15 @@ impl Interpreter<'_> {
         base: Transform,
     ) {
         self.annotation_drawing = id;
+        let mark = self.list.commands().len();
         self.draw_one_annotation(dict, id, page, base);
+        if id.is_some_and(|id| self.view.is_pale(id))
+            && self.view.purpose() == crate::optional_content::Purpose::View
+        {
+            for command in self.list.split_off_commands(mark) {
+                self.list.push(paled(command));
+            }
+        }
         self.annotation_drawing = None;
     }
 

@@ -26,6 +26,7 @@ pdf-font.workspace = true
 pdf-model.workspace = true
 pdf-sandbox.workspace = true
 pdf-syntax.workspace = true
+terminal-password.workspace = true
 pdf-transform.workspace = true
 rayon.workspace = true
 # `render`'s strip bound, which the program states as the oracle backend's own.
@@ -43,6 +44,10 @@ libc.workspace = true
 # the moved tests share with the library's rather than copy).
 png.workspace = true
 pdf-render.workspace = true
+
+# `tests/asked.rs` is the person at a terminal: it holds the other end of a pseudo-terminal.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["pty", "termios", "fs"] }
 
 [lints]
 workspace = true

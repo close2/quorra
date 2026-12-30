@@ -1,4 +1,4 @@
-//! The six panels: their rows, built when a panel is first shown, and what a press on a row does.
+//! The panels: their rows, built when a panel is first shown, and what a press on a row does.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -50,6 +50,7 @@ impl Host {
                 Answer::Count(count) => count,
                 _ => 0,
             }),
+            Tab::Comments => Panel::Comments,
             Tab::Files => Panel::Rows(self.file_rows()),
             // The one moment this window reads Table 349, so the tab's name is taken from the same
             // answer rather than from a second decode of §14.3.2's stream (ADR 1275).
@@ -121,6 +122,7 @@ impl Host {
     /// Builds the panels owed, where the core has the window's document in front
     /// (`WindowState::take_the_panels_owed`).
     pub(super) fn build_the_panels_owed(&mut self) {
+        self.look_at_the_comments_soon();
         if self.state.follow_the_title() {
             self.show_the_tab_s_name();
         }
@@ -204,7 +206,8 @@ impl Host {
             match &filled {
                 Panel::Rows(rows) => panel::why_empty(tab, rows),
                 Panel::Pages(0) => tab.nothing(),
-                Panel::Pages(_) => None,
+                // Not known before it is seen, since it is read then.
+                Panel::Pages(_) | Panel::Comments => None,
             },
         );
         let leave = self.leave_sink();
@@ -235,6 +238,7 @@ impl Host {
                     }
                 }
             }
+            Panel::Comments => self.put_up_the_comments(),
             Panel::Pages(count) => {
                 self.state.trace.say(
                     Topic::Panel,
@@ -498,10 +502,11 @@ pub(crate) const fn notebook_page(tab: Tab) -> u32 {
     match tab {
         Tab::Contents => 0,
         Tab::Pages => 1,
-        Tab::Layers => 2,
-        Tab::Files => 3,
-        Tab::Articles => 4,
-        Tab::Document => 5,
+        Tab::Comments => 2,
+        Tab::Layers => 3,
+        Tab::Files => 4,
+        Tab::Articles => 5,
+        Tab::Document => 6,
     }
 }
 

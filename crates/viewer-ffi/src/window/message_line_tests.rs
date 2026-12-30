@@ -321,15 +321,15 @@ fn the_menu_asks_for_the_list_too() {
 #[test]
 fn an_empty_panel_says_why() {
     let window = opened("empty", false, 0);
-    let index = viewer_host::Tab::Layers.index();
+    let index = crate::tabs::number(viewer_host::Tab::Layers).expect("the header names it");
     assert_eq!(window.why_empty(index), Ok("No layers in this document."));
     for tab in [viewer_host::Tab::Pages, viewer_host::Tab::Document] {
-        assert_eq!(window.why_empty(tab.index()), Err(Status::NoAnswer));
+        assert_eq!(
+            window.why_empty(crate::tabs::number(tab).expect("the header names it")),
+            Err(Status::NoAnswer)
+        );
     }
-    assert_eq!(
-        window.why_empty(viewer_host::Tab::ALL.len()),
-        Err(Status::OutOfRange)
-    );
+    assert_eq!(window.why_empty(crate::TABS.len()), Err(Status::OutOfRange));
 }
 
 /// The row of a line that was put away stays empty when the area takes the size the row left it, and goes

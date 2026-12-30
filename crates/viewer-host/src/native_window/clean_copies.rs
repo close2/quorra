@@ -1,18 +1,31 @@
-//! *Save a Clean Copy…* in the windows on [`NativeWindow`] (ADR 11330): the bytes a save handed over go
+//! *Save a Clean Copy…*, and the copies with a password and without one, in the windows on
+//! [`NativeWindow`] (ADRs 11330, 11375): the bytes a save handed over go
 //! to the worker, and the finished copy to the place the person chose.
 
 use pdf_syntax::FileBytes;
 
 use super::{NativeWindow, WindowState};
 use crate::clean::{Choosing, CopyTo};
+use crate::locked::Told;
 use crate::message_line::about;
 
 /// The dialogue for the document in front, which says beforehand what will not hold.
 pub(super) fn choosing(state: &WindowState) -> Choosing {
-    let front = state.documents.focused();
     Choosing::of(
         crate::clean::is_signed(&state.viewer),
-        state.kept.lend(front).is_some(),
+        state.kept.holds(state.documents.focused()),
+    )
+}
+
+/// What the dialogue of a copy with a password or without one says of the document in front, or the
+/// reasons why this reader's level does not let it be made (ADR 11373).
+pub(super) fn told(state: &WindowState) -> Result<Told, Vec<String>> {
+    Told::of(
+        crate::clean::is_signed(&state.viewer),
+        state.kept.holds(state.documents.focused()),
+        state
+            .viewer
+            .allowed(pdf_model::restriction::Operation::Modify),
     )
 }
 
@@ -24,6 +37,9 @@ pub(super) fn make(
 ) {
     let first = !window.state().looking();
     let document = copy.document;
+    let Some(copying) = copy.copying.clone() else {
+        return;
+    };
     let password = window.state().kept.lend(document);
     let started = bytes.and_then(|bytes| {
         window
@@ -32,8 +48,8 @@ pub(super) fn make(
             .start(copy, bytes, password, None)
     });
     let saying = match started {
-        Ok(()) => about::cleaning(),
-        Err(why) => about::no_clean_copy(&why),
+        Ok(()) => about::copy_begun(&copying),
+        Err(why) => about::no_copy(&copying, &why),
     };
     window.say(&saying.sentence);
     window.raise(Some(document), saying);

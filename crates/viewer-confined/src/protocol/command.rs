@@ -235,6 +235,10 @@ pub(super) mod command_kind {
     pub(in crate::protocol) const SHOW_CHANGE: u8 = 79;
     // An earlier state of an open document, by its place among them (ADR 11332).
     pub(in crate::protocol) const OPEN_EARLIER_STATE: u8 = 80;
+    /// `Command::ShowComment`.
+    pub(in crate::protocol) const SHOW_COMMENT: u8 = 81;
+    /// `Command::DrawPale`.
+    pub(in crate::protocol) const DRAW_PALE: u8 = 82;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -671,6 +675,13 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         }
         Command::ShowChange(at) => {
             writer.u8(k::SHOW_CHANGE).u32(at.edits).u32(at.acts);
+        }
+        Command::ShowComment { annotation, page } => {
+            writer.u8(k::SHOW_COMMENT).object(*annotation).usize(*page);
+        }
+        Command::DrawPale(annotations) => {
+            writer.u8(k::DRAW_PALE);
+            super::edit::encode_annotations(&mut writer, annotations);
         }
         Command::Extract { name } => {
             writer.u8(k::EXTRACT).str(name);
@@ -1381,6 +1392,11 @@ pub(crate) fn decode_command_holding(
         k::BACK_TO => Command::BackTo(super::moment(&mut reader)?),
         k::TAKE_OUT => Command::TakeOut(super::moment(&mut reader)?),
         k::SHOW_CHANGE => Command::ShowChange(super::moment(&mut reader)?),
+        k::SHOW_COMMENT => Command::ShowComment {
+            annotation: reader.object("the comment shown")?,
+            page: reader.usize("the page of the comment shown")?,
+        },
+        k::DRAW_PALE => Command::DrawPale(super::edit::decode_annotations(&mut reader)?),
         k::EXTRACT => Command::Extract {
             name: reader.string("an attachment's name")?,
         },

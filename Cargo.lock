@@ -4123,6 +4123,7 @@ dependencies = [
  "fuser",
  "pdf-syntax",
  "pdf-vfs",
+ "terminal-password",
 ]
 
 [[package]]
@@ -4209,6 +4210,7 @@ dependencies = [
  "pdf-syntax",
  "pdf-transform",
  "pdf-vfs",
+ "terminal-password",
  "windows-projection",
  "windows-sandbox",
 ]
@@ -4235,6 +4237,7 @@ dependencies = [
  "pdf-syntax",
  "rayon",
  "serde_json",
+ "terminal-password",
  "thiserror 2.0.21",
 ]
 
@@ -4869,6 +4872,8 @@ dependencies = [
  "png",
  "rayon",
  "render-cpu",
+ "rustix 1.1.6",
+ "terminal-password",
  "thiserror 2.0.21",
 ]
 
@@ -5992,6 +5997,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "terminal-password"
+version = "0.1.0"
+dependencies = [
+ "pdf-syntax",
+ "rustix 1.1.6",
+ "windows-sandbox",
 ]
 
 [[package]]
