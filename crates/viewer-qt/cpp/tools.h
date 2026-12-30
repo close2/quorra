@@ -46,6 +46,9 @@ enum class Face {
 /// none.
 QIcon pictureOf(const rust::Vec<float>& steps, int side = kPicture);
 
+/// The chord of a command in the platform's own words, or nothing for one no key states.
+QString chordOf(const QtCommandEntry& entry);
+
 /// `entry` in a button that has its picture, or its words, already.
 void light(ToolButton* button, const QtCommandEntry& entry);
 

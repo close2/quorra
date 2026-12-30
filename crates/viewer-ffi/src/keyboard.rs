@@ -158,10 +158,12 @@ impl KeyKind {
     /// each window is held to [`Key::ALL`].
     pub const COUNT: u32 = 50;
 
-    /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
+    /// The number `viewer-host`'s key has here, or nothing for `j`, which the header does not number:
+    /// its command is chosen from the menu. Exhaustive with no catch-all arm.
     #[must_use]
-    pub const fn of(key: Key) -> Self {
-        match key {
+    pub const fn of(key: Key) -> Option<Self> {
+        Some(match key {
+            Key::J => return None,
             Key::A => Self::A,
             Key::C => Self::C,
             Key::F => Self::F,
@@ -212,7 +214,7 @@ impl KeyKind {
             Key::F9 => Self::F9,
             Key::Q => Self::Q,
             Key::N => Self::N,
-        }
+        })
     }
 
     /// The kind for a number, or `None` for one this build does not define.
@@ -433,12 +435,16 @@ pub enum ActKind {
     GoToPage = 41,
     /// Show the panel that holds *What I Changed*, with the keyboard on the newest line (ADR 11322).
     ShowChanges = 42,
+    /// *Save a Clean Copy…*: the list of what to leave out put up, `quorra_window_list_read` (ADR 11330).
+    CleanCopy = 43,
+    /// *Earlier States…*: the list of them put up, `quorra_window_list_read` (ADR 11332).
+    EarlierStates = 44,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 43;
+    pub const COUNT: u32 = 45;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -447,9 +453,13 @@ impl ActKind {
     pub const fn of(act: WindowAct) -> (Self, f32) {
         let kind = match act {
             WindowAct::ScrollBy(by) => return (Self::ScrollBy, by),
-            WindowAct::ShowPanel(tab) => return (Self::ShowPanel, place(tab.index())),
+            WindowAct::ShowPanel(tab) => match crate::tabs::number(tab) {
+                Some(tab) => return (Self::ShowPanel, place(tab)),
+                // Its row is dimmed (`tabs::NO_LIST`), so nothing asks for it.
+                None => Self::Said,
+            },
             WindowAct::ShowChanges => {
-                return (Self::ShowChanges, place(viewer_host::Tab::Document.index()));
+                return (Self::ShowChanges, place(crate::tabs::DOCUMENT));
             }
             WindowAct::Layout(layout) => {
                 return (
@@ -486,17 +496,23 @@ impl ActKind {
             WindowAct::Preferences => Self::Preferences,
             WindowAct::FetchRevocation => Self::FetchRevocation,
             WindowAct::SaveRevocation => Self::SaveRevocation,
-            // The caller asks for a place for either, and the window knows which it is
-            // (`Window::save_copy`, ADR 11330).
-            WindowAct::SaveCopy | WindowAct::CleanCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
+            // The caller asks for a place, and the window knows that the copy is one without a password
+            // (`Window::save_copy`, ADR 11375).
+            WindowAct::SaveCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
             // Dimmed in a caller's window, or carried out by the window itself, so no caller is handed
-            // it (ADRs 11332, 11375, 11402).
-            WindowAct::EarlierStates | WindowAct::LockedCopy | WindowAct::Remembered(_) => {
-                Self::Nothing
-            }
+            // it (ADR 11402).
+            WindowAct::Remembered(_) => Self::Nothing,
+            WindowAct::CleanCopy => Self::CleanCopy,
+            WindowAct::EarlierStates => Self::EarlierStates,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
+            // The box of a note is nothing the header has an act for, and the window says so itself. A
+            // copy with a password is dimmed in a caller's window, so no caller is handed it (ADR 11375).
+            WindowAct::Note
+            | WindowAct::InTheBox(_)
+            | WindowAct::Decide(_)
+            | WindowAct::LockedCopy => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
             }
@@ -553,6 +569,8 @@ impl ActKind {
             40 => Self::Said,
             41 => Self::GoToPage,
             42 => Self::ShowChanges,
+            43 => Self::CleanCopy,
+            44 => Self::EarlierStates,
             _ => return None,
         })
     }
@@ -604,6 +622,8 @@ impl ActKind {
             Self::Said => "Said\0",
             Self::GoToPage => "GoToPage\0",
             Self::ShowChanges => "ShowChanges\0",
+            Self::CleanCopy => "CleanCopy\0",
+            Self::EarlierStates => "EarlierStates\0",
         }
     }
 
@@ -631,10 +651,13 @@ mod tests {
     /// Every key `viewer-host` binds has exactly one number here, and the number goes back to it.
     #[test]
     fn every_key_the_table_binds_has_one_number_and_it_goes_back() {
-        assert_eq!(Key::ALL.len(), KeyKind::COUNT as usize);
+        assert_eq!(Key::ALL.len() - 1, KeyKind::COUNT as usize);
+        assert_eq!(KeyKind::of(Key::J), None);
         let mut seen = std::collections::BTreeSet::new();
         for key in Key::ALL {
-            let kind = KeyKind::of(*key);
+            let Some(kind) = KeyKind::of(*key) else {
+                continue;
+            };
             assert!(seen.insert(kind), "{key:?} shares a number");
             assert_eq!(KeyKind::from_code(kind as u32), Some(kind));
             assert_eq!(kind.key(), *key);

@@ -187,7 +187,7 @@ pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::rest
         choice: format!(
             "You have set this reader to ask before anything is sent to a server ({submitting}: \
              {}). \"{}\" fetches them this once and leaves the level where it is; \"{}\" fetches \
-             nothing. Setting {submitting} to {} in the restrictions menu stops the question being \
+             nothing. Setting {submitting} to {} in the settings stops the question being \
              asked, and {} stops anything being fetched at all.",
             Submissions::Ask.as_str(),
             crate::restriction::GO_AHEAD,

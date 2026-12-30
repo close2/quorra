@@ -171,6 +171,10 @@ impl Host {
         // A press beside the box being typed into ends the typing, and is about what is under it.
         if action == viewer_core::PointerAction::Pressed {
             self.free_text = None;
+            self.put_the_bar_away();
+            if viewer_host::noting::pressed_beside(self, Some(at)) {
+                self.mind_the_popups();
+            }
         }
         let pointed = annotating::pointed(self, at, action);
         self.after_the_gesture(pointed)
@@ -181,6 +185,7 @@ impl Host {
         match pointed {
             Pointed::Page => return false,
             Pointed::Taken => {}
+            Pointed::Noted => self.mind_the_popups(),
             Pointed::Arranged => self.update.chrome = true,
             Pointed::Type(annotation, text) => self.edit_free_text(annotation, text),
         }
@@ -280,27 +285,6 @@ impl Host {
             }
             Err(refused) => self.say(&refused),
         }
-    }
-
-    /// The annotation author the preferences dialogue starts on (ADR 4191).
-    pub(crate) fn preference_author(&self) -> String {
-        self.state.preferences.author_text()
-    }
-
-    /// The memo budget the preferences dialogue starts on, in mebibytes (ADR 4191).
-    pub(crate) fn preference_memo(&self) -> String {
-        self.state.preferences.memo_text()
-    }
-
-    /// The language the preferences dialogue starts on, as a tag a save would state (ADR 4991).
-    pub(crate) fn preference_typing(&self) -> String {
-        self.state.preferences.typing_text()
-    }
-
-    /// The preferences dialogue's three entries as the reader accepted them (ADRs 4191, 4991).
-    pub(crate) fn preferences_set(&mut self, author: &str, memo: &str, typing: &str) {
-        use viewer_host::native_window::NativeWindow;
-        self.preferences_chosen_with_typing(author, memo, typing);
     }
 
     /// The language question's title, what it asks and its two answers' labels, a line each: the

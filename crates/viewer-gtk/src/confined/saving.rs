@@ -67,12 +67,12 @@ impl ConfinedWindow {
     /// Reads what the person keeps about saving, where no tab has yet: page one is up, or a save came
     /// before it.
     pub(super) fn read_the_rest_of_the_settings(&mut self) {
-        let mut look = viewer_host::kept_settings::Look {
-            save: self.strip.save.get(),
-            ..Default::default()
-        };
-        let said = self.strip.keeper.borrow_mut().the_rest(&mut look);
-        self.strip.save.set(look.save);
+        let (news, said) = self.strip.keeper.borrow_mut().the_rest();
+        for value in &news {
+            self.strip.setting_holds(value);
+            self.setting_holds(value);
+        }
+        self.strip.others_hold(&self.me, news);
         for said in said {
             self.say(&said);
         }
@@ -97,7 +97,11 @@ impl ConfinedWindow {
             later(&me, move |window| {
                 let to = keeping::answered(into);
                 window.strip.save.set(to);
-                let kept = window.strip.keeper.borrow().keep_or_say(Value::Save(to));
+                let kept = window
+                    .strip
+                    .keeper
+                    .borrow_mut()
+                    .keep_or_say(Value::Save(to));
                 if let Some(said) = kept {
                     window.say(&said);
                 }

@@ -46,6 +46,11 @@ impl App {
     pub(crate) fn arrange_now(&mut self, at: (f32, f32), action: PointerAction) {
         match self.arranging.pointer(&self.viewer, at, action) {
             viewer_host::Placed::Arranged(Some(command)) => self.dispatch(command),
+            viewer_host::Placed::NoteAt(at) => {
+                self.dragging = false;
+                self.note_at(at);
+                self.mind_the_tools();
+            }
             // The file's pin is on the page, and the tool that put it there is down.
             viewer_host::Placed::Attached(command) => {
                 self.dragging = false;
@@ -146,11 +151,16 @@ impl App {
 
     /// Whether a press on the page is the one that holds what is there or puts a file's pin down.
     fn places_on_the_page(&self) -> bool {
-        self.arranging.is_arranging() || self.arranging.is_carrying()
+        self.arranging.is_arranging()
+            || self.arranging.is_carrying()
+            || self.arranging.places_a_note()
     }
 
     /// [`Self::click`], for one whose turn has come.
     pub(crate) fn click_now(&mut self, at: (f32, f32), element: ElementState, whole: bool) {
+        if element == ElementState::Pressed {
+            self.pressed_beside_the_note(at);
+        }
         // `e`'s mode takes the press as §12.9's does: a person holding annotations has not said
         // "follow the link underneath" (ADR 8389). So does a file whose pin is still to be put down.
         if self.places_on_the_page() {
@@ -180,7 +190,8 @@ impl App {
             if self.press_on_choices(at) {
                 return;
             }
-            // §12.5.6.14's window is over the page too, and a note's takes the keyboard (ADR 1726).
+            // §12.5.6.14's window is over the page too, and a press on one puts its comment's box up
+            // (ADR 11354).
             if self.press_on_note(at) {
                 return;
             }
@@ -211,6 +222,9 @@ impl App {
             return;
         }
         self.dragging = element == ElementState::Pressed;
+        if element == ElementState::Released {
+            self.clicked_for_a_note(at);
+        }
         self.dispatch(Command::Pointer {
             at,
             action: match element {
@@ -218,6 +232,10 @@ impl App {
                 ElementState::Released => PointerAction::Released,
             },
         });
+        if element == ElementState::Released {
+            self.mind_the_note();
+            self.words_were_marked(viewer_host::marked_bar::By::ThePointer(at));
+        }
     }
 
     /// One more point of §12.9's measurement, and what the path comes to now.
@@ -261,6 +279,8 @@ impl ApplicationHandler for App {
         self.take_the_sounds();
         // §12.7.6.2's `submit-form` thread wakes the loop the same way (ADR 1291).
         self.take_the_answers();
+        // And so does the one that hears another window change a setting (ADR 11347).
+        self.hear_the_settings();
         // And so does the thread reading what page one did not need (ADR 1543).
         self.take_the_preparation();
         // And the print panel's threads, with a queue list or a queue's answer (ADR 8998).
@@ -328,6 +348,15 @@ impl ApplicationHandler for App {
         }
         // A line for something done goes in its time (ADR 11213).
         if let Some(due) = self.look_at_the_line() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
+        // The list of comments takes in what was read since.
+        if let Some(due) = self.look_at_the_comments() {
             let flow = match event_loop.control_flow() {
                 ControlFlow::Poll => ControlFlow::Poll,
                 ControlFlow::Wait => ControlFlow::WaitUntil(due),
@@ -467,7 +496,9 @@ impl ApplicationHandler for App {
                 // A drag the page began is the page's to its end, over the line too.
                 if !self.pointed_at_the_context_menu()
                     && (self.dragging
-                        || !(self.pointed_at_the_tools() || self.pointed_at_the_line()))
+                        || !(self.pointed_at_the_note(crate::app::at(self.cursor))
+                            || self.pointed_at_the_tools()
+                            || self.pointed_at_the_line()))
                 {
                     self.pointer_moved();
                 }
@@ -789,6 +820,9 @@ impl App {
             }
             return;
         }
+        if element == ElementState::Pressed && self.pressed_the_note(at) {
+            return;
+        }
         // The release of a press the page had is the page's, wherever it comes: kept from it, the button
         // would stay down there.
         if !self.menu.shown
@@ -913,9 +947,11 @@ impl App {
             _ => {}
         }
         if card.is_none()
-            && (self.context_menu_key(key)
+            && (self.note_key(key)
+                || self.context_menu_key(key)
                 || self.commands_key(key)
                 || self.about_key(key)
+                || self.comments_key(key)
                 || self.tools_key(key)
                 || self.line_key(key))
         {
@@ -945,6 +981,7 @@ impl App {
             || self.find.shown
             || self.about.shown
             || self.typed_line_is_up()
+            || self.note_takes_the_keys()
     }
 
     /// [`Self::pressed_at`], for a key that no question and no print panel takes and whose turn has come,
@@ -978,8 +1015,11 @@ impl App {
                 return;
             }
         }
-        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
-        if matches!(key, Key::Named(NamedKey::Enter)) && self.box_by_key() {
+        // Enter with the *Text Box* or the *Note* tool in the hand puts one in the middle of the page (ADR
+        // 11313).
+        if matches!(key, Key::Named(NamedKey::Enter))
+            && (self.box_by_key() || self.note_tool_by_key())
+        {
             return;
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
@@ -1151,6 +1191,7 @@ impl App {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
+            viewer_host::Decided::Comment(comment) => self.open_the_note(comment),
             viewer_host::Decided::Say(said) => tell!("note: {said}"),
             viewer_host::Decided::NotYet => {
                 tell!("note: {}", viewer_host::answering::NOT_ANSWERED_YET);
@@ -1180,7 +1221,11 @@ impl App {
             self.typing = None;
             self.obscured = None;
         }
+        let marked = Self::marks_all(&command);
         self.dispatch(command);
+        if marked {
+            self.words_were_marked(viewer_host::marked_bar::By::TheKeyboard);
+        }
         if walked {
             self.aim_at_focus();
         }
@@ -1208,6 +1253,16 @@ impl App {
             viewer_host::archiving::Pressed::Choose(choosing) => {
                 self.show_the_archive_card(choosing);
             }
+        }
+    }
+
+    /// The find bar comes up. This only ever *opens* it: while the bar is shown it has the keyboard, so
+    /// neither `f` nor `/` reaches the key table at all (see [`App::pressed_at`]), and Escape inside the
+    /// bar is what closes it and sends `Find::Stop`.
+    fn open_the_find_bar(&mut self) {
+        if !self.find.shown {
+            self.find.toggle();
+            self.redraw();
         }
     }
 
@@ -1242,15 +1297,7 @@ impl App {
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
             viewer_host::WindowAct::Remembered(wants) => self.wanted_of_the_files(wants),
-            // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
-            // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
-            // what closes it and sends `Find::Stop`.
-            viewer_host::WindowAct::Find => {
-                if !self.find.shown {
-                    self.find.toggle();
-                    self.redraw();
-                }
-            }
+            viewer_host::WindowAct::Find => self.open_the_find_bar(),
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             viewer_host::WindowAct::ShowPanel(tab) => {
                 self.panel.show(tab);
@@ -1276,12 +1323,8 @@ impl App {
                 tell!("note: {}", self.measured);
                 self.retitle();
             }
-            // The rows are taken as the menu goes up, because what it says is a function of two
-            // policies that change while the window is up (ADR 1145).
             viewer_host::WindowAct::Restrictions => {
-                let rows = self.restrictions.rows();
-                self.menu.toggle(rows);
-                self.redraw();
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::ThisDocument, 0);
             }
             viewer_host::WindowAct::Present => self.present_or_stop(),
             viewer_host::WindowAct::LeaveFullScreen => {
@@ -1308,10 +1351,8 @@ impl App {
             viewer_host::WindowAct::StopArchive => self.stop_archiving(),
             viewer_host::WindowAct::Archive => self.archive_or_choose(),
             viewer_host::WindowAct::ChooseArchive => self.choose_the_archive_again(),
-            // This window draws its own chrome and has no text entry to put a dialogue in, so the
-            // key says where the two preferences are set instead (ADR 4191).
             viewer_host::WindowAct::Preferences => {
-                tell!("note: {}", viewer_host::preferences::IN_WORDS_ONLY);
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::Settings, 0);
             }
             // §10.8.3: the state is this window's, because it is a preference a person toggles
             // and `viewer-core` holds none; what crosses is the answer (ADR 1228).
@@ -1335,6 +1376,10 @@ impl App {
             viewer_host::WindowAct::SignedRevision => self.show_signed_revision(),
             viewer_host::WindowAct::Arrange | viewer_host::WindowAct::DeleteHeld => {
                 self.arranging_act(act);
+            }
+            viewer_host::WindowAct::Note => self.note_act(),
+            viewer_host::WindowAct::InTheBox(_) | viewer_host::WindowAct::Decide(_) => {
+                self.note_named(act);
             }
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
             viewer_host::WindowAct::GoToPage => self.type_a_page(),

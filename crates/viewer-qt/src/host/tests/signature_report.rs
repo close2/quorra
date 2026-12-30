@@ -63,9 +63,10 @@ fn the_report_is_made_beside_the_window_and_the_wait_is_said() {
             .any(|line| line.contains(viewer_core::SIGNATURES_BEING_CHECKED)),
         "{lines:?}"
     );
+    // The list is the process's, and a neighbour of this test opens signed files too.
     let waits = viewer_host::message_line::kept::so_far()
         .newest_first()
-        .filter(|notice| notice.whole().contains("still being checked"))
+        .filter(|notice| is_about_it(notice) && notice.whole().contains("still being checked"))
         .map(|notice| notice.times)
         .collect::<Vec<u32>>();
     assert_eq!(waits, [1], "Notices says once that the check is running");
@@ -77,5 +78,13 @@ fn the_report_is_made_beside_the_window_and_the_wait_is_said() {
 fn landed() -> bool {
     viewer_host::message_line::kept::so_far()
         .newest_first()
-        .any(|notice| notice.whole().contains("verifies under"))
+        .any(|notice| is_about_it(notice) && notice.whole().contains("verifies under"))
+}
+
+/// Whether `notice` is about the document of this test.
+fn is_about_it(notice: &viewer_host::message_line::kept::Notice) -> bool {
+    notice
+        .line
+        .as_ref()
+        .is_some_and(|line| line.document == "current.pdf")
 }

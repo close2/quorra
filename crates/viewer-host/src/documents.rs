@@ -345,7 +345,7 @@ impl<T> Documents<T> {
 #[must_use]
 pub fn label(path: &std::path::Path) -> String {
     let name = path.file_name().map_or_else(
-        || path.display().to_string(),
+        || crate::place::shown(path).to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
     crate::untrusted::said(&name, crate::untrusted::SENTENCE_BYTES)

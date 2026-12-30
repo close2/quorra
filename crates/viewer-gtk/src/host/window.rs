@@ -13,7 +13,6 @@ use super::commands::CommandMenus;
 use super::find::find_bar;
 use super::input::listen;
 use super::panels::notebook_page;
-use super::restrictions::menu_button;
 use super::tools::ToolWidgets;
 use super::{Chrome, Host, PANEL_WIDTH, Ui, with};
 
@@ -37,7 +36,8 @@ impl Host {
             chrome.selection = selection;
             chrome.matches = matches;
             chrome.highlights = highlights;
-            chrome.focus = focus;
+            // A comment gone to in the list is ringed for a moment, as what the keyboard is on is.
+            chrome.focus = viewer_host::comment_list::in_a_window::ring(&self.state).or(focus);
             chrome.measuring = self.state.showing.measuring.points().to_vec();
             chrome.held = viewer_host::annotating::held_outline(&self.state);
             chrome.scale = self.scale;
@@ -118,16 +118,17 @@ impl Host {
     /// `/HideToolbar` is the tools and the find bar; `/HideWindowUI` — "scroll
     /// bars and navigation controls" — is the status line; Table 29's "any other window visible"
     /// is the notebook of three trees; and full screen is the window itself, with the titlebar
-    /// gone because that sentence names the window controls too. **The restrictions menu is not
+    /// gone because that sentence names the window controls too. **What a document may do is not
     /// the document's to hide** — a document that could hide the reader's own levels would be
-    /// taking away the control over itself — so `/HideMenubar` takes the command menus and leaves
-    /// the levels, and says so (`viewer_host::restriction::NOT_THE_DOCUMENTS_TO_HIDE`; A2234,
+    /// taking away the control over itself — so where `/HideMenubar` takes the command menus, the button for
+    /// the levels takes their place, and the window says so (`viewer_host::restriction::NOT_THE_DOCUMENTS_TO_HIDE`; A2234,
     /// ADR 6189).
     pub(super) fn apply_chrome(&mut self) {
         let chrome = self.state.presenting.chrome();
         // Every command stays on its key while the menus are hidden: the key table is the window's
         // controller, and the menus only show it (ADR 4140).
         self.ui.commands.set_visible(chrome.menu_bar);
+        self.ui.levels.set_visible(!chrome.menu_bar);
         self.ui
             .tools
             .set_visible(chrome.tool_bar && !self.state.tools.hidden);
@@ -399,7 +400,7 @@ fn surround(widget: &impl IsA<gtk4::Widget>) {
 /// Everything the window is made of, and the callbacks that reach the host from it.
 #[expect(
     clippy::too_many_lines,
-    reason = "one window, built once: the widgets, the strip of open documents, the six panels \
+    reason = "one window, built once: the widgets, the strip of open documents, the seven panels \
               and the signals that reach the host. Splitting it would put half a window's \
               construction in another function and lose the one property it has — that a reader \
               can see the whole widget tree in one place"
@@ -431,10 +432,10 @@ pub(super) fn build_window(
     let (fixed, popups, chrome, overlay) = page_area(chrome_state);
 
     // One notebook page per `viewer_host::Tab`, in that list's own order and with that list's own
-    // wording — six panels rather than the three this host drew until `doc/todo/30`'s item 4, and
-    // a seventh added there appears here without a line changing.
+    // wording — so a panel added there has its page here without a line changing.
     let (tabs, slots) = panel_notebook(Tab::ALL);
     super::panels::fill_the_changes_once_seen(&slots, me);
+    super::comments::read_while_seen(&slots, me);
     tabs.set_size_request(PANEL_WIDTH - 20, -1);
 
     let split = gtk4::Paned::new(gtk4::Orientation::Horizontal);
@@ -492,8 +493,8 @@ pub(super) fn build_window(
     // Without their menus until page one is on the screen (ADR 8632); a pointer that reaches the
     // header first furnishes them then.
     let commands = CommandMenus::new();
-    let menu = menu_button(me);
-    let bar = header(&tools, &menu, &commands);
+    let levels = levels_button(me);
+    let bar = header(&tools, &levels, &commands);
     let reached = gtk4::EventControllerMotion::new();
     let listener = me.clone();
     reached.connect_enter(move |_, _, _| {
@@ -590,7 +591,8 @@ pub(super) fn build_window(
         message,
         tools,
         commands,
-        menu,
+        levels,
+        settings: Vec::new(),
         status_bar,
         status,
         loading,
@@ -699,6 +701,20 @@ fn page_area(
     (fixed, popups, chrome, overlay)
 }
 
+/// The button for the levels, which stands where a document has the menus hidden.
+fn levels_button(me: &Weak<RefCell<Host>>) -> gtk4::Button {
+    use viewer_host::settings_dialogue::Which;
+    let button = gtk4::Button::with_label(Which::ThisDocument.title());
+    button.set_visible(false);
+    let listener = me.clone();
+    button.connect_clicked(move |_| {
+        with(&listener, |host| {
+            host.put_up_the_settings(Which::ThisDocument, 0);
+        });
+    });
+    button
+}
+
 /// The title bar, with the room of the tools at its two ends.
 ///
 /// §12.2's `/HideToolbar` and Table 29's "window controls" name different things and GTK4 puts both
@@ -706,11 +722,7 @@ fn page_area(
 /// window.
 ///
 /// `commands` stand at its end, the program's menu outermost, and the reader's `levels` before them.
-fn header(
-    tools: &ToolWidgets,
-    levels: &gtk4::MenuButton,
-    commands: &CommandMenus,
-) -> gtk4::HeaderBar {
+fn header(tools: &ToolWidgets, levels: &gtk4::Button, commands: &CommandMenus) -> gtk4::HeaderBar {
     let bar = gtk4::HeaderBar::new();
     bar.pack_start(&tools.start);
     bar.pack_end(&commands.program);
@@ -1141,10 +1153,10 @@ impl ZoomProbe {
 /// six and the confined window's four (ADR 5189).
 pub(crate) fn panel_notebook(tabs: &[Tab]) -> (gtk4::Notebook, Vec<gtk4::Box>) {
     let notebook = gtk4::Notebook::new();
-    // **Down the side rather than across the top**, and the screen is what decided it: six labels
+    // **Down the side rather than across the top**, and the screen is what decided it: seven labels
     // do not fit across a sidebar, and a `GtkNotebook` that cannot fit its tabs puts the rest
-    // behind scroll arrows — so four of `viewer_host::Tab`'s six panels were reachable only by
-    // pressing an arrow nobody would look for. A vertical strip holds all six at any width this
+    // behind scroll arrows — so most of `viewer_host::Tab`'s panels were reachable only by
+    // pressing an arrow nobody would look for. A vertical strip holds them all at any width this
     // panel would sensibly have. `set_scrollable` stays on regardless, because a theme with a
     // taller font is nobody's to predict.
     notebook.set_tab_pos(gtk4::PositionType::Left);

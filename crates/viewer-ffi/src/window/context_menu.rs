@@ -55,8 +55,9 @@ impl AskedKind {
 /// Whether a caller's window has `entry`. *Find a Command…* has a field and a menu of its own there.
 fn has(entry: &Entry) -> bool {
     // Nor can its caller show the list of the last files yet, which the menus say of theirs.
-    let list = viewer_host::menu::Does::Remembered(viewer_host::remembered::Wants::List);
-    entry.acts(SYSTEM) != Some(WindowAct::FindCommand) && entry.does != list
+    entry.acts(SYSTEM) != Some(WindowAct::FindCommand)
+        && !menu::wants_the_box(entry)
+        && !menu::wants_the_last_files(entry)
 }
 
 impl Window {
@@ -132,6 +133,11 @@ impl Window {
                 let said = self.state.showing.annotating.hold(annotation);
                 self.say(said);
                 self.repaint();
+                nothing
+            }
+            // Left out of the menu by `menu::has`.
+            CarriedOut::InTheBoxOf(..) => {
+                self.say(menu::NO_BOX);
                 nothing
             }
             CarriedOut::Find(words) => {

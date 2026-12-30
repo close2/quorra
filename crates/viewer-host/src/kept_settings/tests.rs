@@ -11,7 +11,7 @@ use viewer_core::RestrictionLevel;
 use super::file::change;
 use super::file::{place_in, read, with};
 use super::{
-    AS_DELIVERED, AtLaunch, BOUND, Delivered, Keeper, Look, Name, NotKept, Rest, SETTINGS, Trouble,
+    AS_DELIVERED, AtLaunch, BOUND, Delivered, Keeper, Look, Name, NotKept, SETTINGS, Trouble,
     Unread, Value, at_launch, later,
 };
 use crate::restriction::{Act, ActLevel, Restrictions};
@@ -47,7 +47,7 @@ const DELIVERED: Delivered = Delivered {
 };
 
 fn at(path: &Path) -> AtLaunch {
-    AtLaunch::from(Ok(path.to_path_buf()), DELIVERED)
+    AtLaunch::of(path.to_path_buf(), DELIVERED)
 }
 
 /// What the first file says where it holds `bytes`.
@@ -65,6 +65,24 @@ fn every_value() -> Vec<Value> {
     for name in Name::all() {
         match name {
             Name::WindowSize => all.push(Value::WindowSize(1234, 987)),
+            Name::Author => all.extend([
+                Value::Author(None),
+                Value::Author(Some(r#"An "O'Neill" \ # and = so on"#.to_owned())),
+            ]),
+            Name::Typing => all.extend(
+                ["ask", "", "de-AT"]
+                    .map(|text| name.value(text).expect("a language, none, or the question")),
+            ),
+            Name::Language => all.extend([
+                Value::Language(None),
+                Value::Language(Some("en-GB".to_owned())),
+            ]),
+            Name::Anchors => all.extend([
+                Value::Anchors(None),
+                Value::Anchors(Some("/a folder/of #1".into())),
+            ]),
+            Name::Lists => all.push(Value::Lists(Some("/lists".into()))),
+            Name::Memory => all.push(Value::Memory(256)),
             _ => all.extend(
                 name.takes()
                     .split(", ")
@@ -80,21 +98,21 @@ fn every_value() -> Vec<Value> {
 fn every_value_is_read_back_as_it_was_written() {
     assert!(every_value().len() > 80, "three looks and 23 levels");
     for value in every_value() {
-        let written = with(b"", value.name(), Some(value));
+        let written = with(b"", value.name(), Some(&value));
         let read = super::file::values(&written, |word| {
             Name::read(word).or_else(|| Name::read_later(word))
         });
-        assert_eq!(read, (vec![value], Vec::new()), "{value:?}");
+        assert_eq!(read, (vec![value.clone()], Vec::new()), "{value:?}");
     }
 }
 
 /// **Nothing about a document goes into the file** (ADR 10754): whatever is changed, each line is
-/// a name of the closed list and a word of that setting's own, or two numbers. No text a document
-/// or its path could be in has a way there.
+/// a name of the closed list and a word of that setting's own, two numbers, or what the person wrote
+/// or chose in the dialogue. No text a document or its path could be in has a way there.
 #[test]
 fn the_file_holds_settings_and_nothing_of_a_document() {
     let room = Room::new("no-document");
-    let keeper = at(&room.file()).keeper();
+    let mut keeper = at(&room.file()).keeper();
     for value in every_value() {
         keeper.keep(value).expect("kept");
     }
@@ -110,8 +128,14 @@ fn the_file_holds_settings_and_nothing_of_a_document() {
             .nth(of.expect("a name of the list"))
             .expect("it");
         let taken = setting.takes();
+        let theirs = every_value()
+            .into_iter()
+            .filter(|given| given.name() == setting && given.name().is_a_text())
+            .any(|given| given.to_string() == value);
         assert!(
-            setting == Name::WindowSize && value == "1234x987"
+            (setting == Name::WindowSize && value == "1234x987")
+                || (setting == Name::Memory && value == "256")
+                || theirs
                 || taken.split(", ").any(|word| word == value),
             "{line}"
         );
@@ -124,8 +148,8 @@ fn the_file_holds_settings_and_nothing_of_a_document() {
     assert_eq!(
         beside,
         [
-            "settings-saving.lock",
-            "settings-saving.txt",
+            "settings-more.lock",
+            "settings-more.txt",
             "settings.lock",
             "settings.txt"
         ],
@@ -138,7 +162,7 @@ fn the_file_holds_settings_and_nothing_of_a_document() {
 fn every_setting_written_down_is_a_quarter_of_the_bound() {
     let mut file = Vec::new();
     for value in every_value() {
-        file = with(&file, value.name(), Some(value));
+        file = with(&file, value.name(), Some(&value));
     }
     assert!((file.len() as u64) < BOUND / 4, "{} bytes", file.len());
 }
@@ -151,7 +175,7 @@ fn a_change_leaves_every_other_byte_as_it_was() {
     let new = with(
         old,
         Name::Act(Act::OpeningLinks),
-        Some(links(crate::Links::Open)),
+        Some(&links(crate::Links::Open)),
     );
     assert_eq!(
         new.as_slice(),
@@ -160,7 +184,7 @@ fn a_change_leaves_every_other_byte_as_it_was() {
     let added = with(
         b"tools = row",
         Name::PageLayout,
-        Some(Value::PageLayout(PageLayout::OneColumn)),
+        Some(&Value::PageLayout(PageLayout::OneColumn)),
     );
     assert_eq!(added, b"tools = row\npage-layout = continuous\n");
     assert_eq!(with(&added, Name::PageLayout, None), b"tools = row\n");
@@ -177,7 +201,6 @@ fn a_bad_line_costs_itself_and_nothing_else() {
         read,
         [
             Value::Tools(Form::Large),
-            Value::Act(ActLevel::Links(crate::Links::Open)),
             Value::Act(ActLevel::Links(crate::Links::Ask)),
         ]
     );
@@ -214,14 +237,34 @@ fn a_bad_line_costs_itself_and_nothing_else() {
     assert!(keeper.owed().is_empty(), "told once");
 }
 
+/// A name counts in any letters and with any blanks between its words, as a person types one.
+#[test]
+fn a_name_is_read_however_it_is_typed() {
+    for line in [
+        "links = ask",
+        "  LINKS=ask",
+        "Links\t = ask  ",
+        "links = Ask # why",
+    ] {
+        assert_eq!(
+            values(line.as_bytes()),
+            (
+                vec![Value::Act(ActLevel::Links(crate::Links::Ask))],
+                Vec::new()
+            ),
+            "{line:?}"
+        );
+    }
+}
+
 /// A setting back at what was delivered has no line, and a file nobody has begun is not begun for
 /// that.
 #[test]
 fn what_is_as_delivered_is_not_in_the_file() {
     let room = Room::new("delivered");
-    let keeper = at(&room.file()).keeper();
+    let mut keeper = at(&room.file()).keeper();
     let row = Value::Tools(Form::Small);
-    keeper.keep(row).expect("nothing to do");
+    keeper.keep(row.clone()).expect("nothing to do");
     assert!(!room.file().exists());
     keeper.keep(Value::Tools(Form::Large)).expect("kept");
     assert_eq!(
@@ -237,7 +280,7 @@ fn what_is_as_delivered_is_not_in_the_file() {
 #[test]
 fn two_windows_keep_what_each_changed() {
     let room = Room::new("two-windows");
-    let (one, other) = (at(&room.file()).keeper(), at(&room.file()).keeper());
+    let (mut one, mut other) = (at(&room.file()).keeper(), at(&room.file()).keeper());
     one.keep(Value::Tools(Form::Large)).expect("kept");
     other.keep(Value::WindowSize(900, 700)).expect("kept");
     let look = at(&room.file()).words().reader().look;
@@ -247,7 +290,7 @@ fn two_windows_keep_what_each_changed() {
     );
     std::thread::scope(|scope| {
         for operation in Operation::ALL {
-            let keeper = at(&room.file()).keeper();
+            let mut keeper = at(&room.file()).keeper();
             scope.spawn(move || {
                 keeper
                     .keep(Value::Restriction(operation, RestrictionLevel::Ask))
@@ -519,46 +562,57 @@ fn a_level_put_from_the_file_is_the_menu_s() {
     for value in every_value() {
         let Value::Act(level) = value else { continue };
         let mut settings = crate::Settings::default();
-        value.put(&mut settings, &mut Look::default());
+        value.put(&mut settings, &mut crate::ReaderWords::default());
         let standing: Restrictions = crate::native_window::standing(settings);
         assert_eq!(standing.level_of(level.act()), level);
     }
 }
 
+/// What `keeper` reads once page one is up, on a window as delivered.
+fn rest_of(keeper: &mut Keeper) -> Vec<Value> {
+    let (news, said) = keeper.the_rest();
+    assert_eq!(said, Vec::<String>::new());
+    news
+}
+
 /// Page one needs no word about saving, so a start does not read one: the second file is read when
 /// the window asks for the rest, once, and a word typed at this start stands before it.
 #[test]
-fn what_is_about_saving_is_read_after_page_one() {
+fn what_page_one_does_not_need_is_read_after_it() {
     let room = Room::new("the-rest");
-    let first = at(&room.file()).keeper();
+    let mut first = at(&room.file()).keeper();
     first.keep(Value::Save(SaveTo::Beside)).expect("kept");
     first.keep(Value::EarlierText(false)).expect("kept");
+    let author = |name: &str| Value::Author(Some(name.to_owned()));
+    first.keep(author("Ada")).expect("kept");
     assert!(!room.file().exists(), "the first file has nothing of it");
 
-    let mut keeper = at(&room.file()).keeper();
-    let mut look = at(&room.file()).words().reader().look;
+    let start = at(&room.file());
+    let look = start.words().reader().look;
     assert_eq!(look, Look::default(), "a start knows nothing of it");
-    assert_eq!(keeper.the_rest(&mut look), Vec::<String>::new());
-    assert_eq!((look.save, look.earlier_text_known), (SaveTo::Beside, true));
+    let mut keeper = start.keeper();
+    assert_eq!(
+        rest_of(&mut keeper),
+        [
+            Value::Save(SaveTo::Beside),
+            Value::EarlierText(false),
+            author("Ada")
+        ]
+    );
+    assert_eq!(rest_of(&mut keeper), Vec::<Value>::new(), "read once");
 
-    look.save = SaveTo::IntoTheFile;
-    assert_eq!(keeper.the_rest(&mut look), Vec::<String>::new());
-    assert_eq!(look.save, SaveTo::IntoTheFile, "read once");
-
-    let mut keeper = at(&room.file()).keeper();
-    keeper.rest = Some(Rest {
-        typed: vec![Name::Save],
-    });
-    let mut look = Look::default();
-    assert_eq!(keeper.the_rest(&mut look), Vec::<String>::new());
-    assert_eq!((look.save, look.earlier_text_known), (SaveTo::Ask, true));
+    let mut typing = at(&room.file());
+    typing.hear(&typed(&["--annotation-author", "Grace"]));
+    let mut keeper = typing.keeper();
+    assert!(!rest_of(&mut keeper).contains(&author("Ada")));
+    assert_eq!(keeper.value(Name::Author), author("Grace"));
 
     let list = at(&room.file()).list(&typed(&["--settings"]));
     let list = list.expect("read").expect("asked for");
     let line = list.lines().find(|line| line.starts_with("save "));
     let line = line.expect("a line for it");
     assert!(
-        line.contains("beside") && line.ends_with("the file"),
+        line.contains("beside") && line.ends_with("the second file"),
         "{line}"
     );
 }
@@ -573,13 +627,76 @@ fn a_wrong_word_about_saving_is_told() {
         "save = somewhere\ntools = row\nearlier-text-note = off\n",
     )
     .expect("written");
-    let mut look = Look::default();
-    let said = at(&room.file()).keeper().the_rest(&mut look);
-    assert!(look.earlier_text_known);
-    assert_eq!((look.save, look.tools), (SaveTo::Ask, None));
+    let mut keeper = at(&room.file()).keeper();
+    let (news, said) = keeper.the_rest();
+    assert_eq!(news, [Value::EarlierText(false)]);
+    assert_eq!(keeper.value(Name::Tools), Value::Tools(Form::Small));
     assert_eq!(said.len(), 1);
     assert!(
         said[0].contains("line 1") && said[0].contains("line 2"),
         "{said:?}"
     );
+}
+
+/// What another window keeps is this one's too, except where this start was told otherwise and the
+/// other said nothing about it.
+#[test]
+fn a_change_in_one_window_is_heard_in_another() {
+    let room = Room::new("another-window");
+    let (mut one, mut other) = (at(&room.file()).keeper(), at(&room.file()).keeper());
+    let _ = other.the_rest();
+    let restriction = Value::Restriction(Operation::Print, RestrictionLevel::Ask);
+    one.keep(restriction.clone()).expect("kept");
+    one.keep(Value::Memory(32)).expect("kept");
+    one.keep(Value::WindowSize(900, 700)).expect("kept");
+    assert_eq!(
+        other.read_again(),
+        [Value::Memory(32), restriction.clone()],
+        "and the size of a window is its own"
+    );
+    assert_eq!(other.read_again(), Vec::<Value>::new());
+    one.keep(one.given(Name::Memory)).expect("taken back");
+    assert_eq!(other.read_again(), [one.given(Name::Memory)]);
+
+    let mut told = at(&room.file());
+    told.hear(&typed(&["--links=refuse"]));
+    let mut told = told.keeper();
+    one.keep(Value::Tools(Form::Large)).expect("kept");
+    assert_eq!(told.read_again(), [Value::Tools(Form::Large)]);
+    let links = |level| Value::Act(ActLevel::Links(level));
+    assert_eq!(
+        told.value(Name::Act(Act::OpeningLinks)),
+        links(crate::Links::Refuse)
+    );
+    one.keep(links(crate::Links::Open)).expect("kept");
+    assert_eq!(told.read_again(), [links(crate::Links::Open)]);
+}
+
+/// The word comes when a file is put in place, also where the folder was not there yet, and not from
+/// a clock.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_folder_says_when_it_was_written_to() {
+    let room = Room::new("watched");
+    let file = room.0.join("not-yet").join("settings.txt");
+    let (sender, heard) = std::sync::mpsc::channel();
+    super::watch::watch(file.parent().expect("a folder").to_path_buf(), move || {
+        sender.send(()).is_ok()
+    })
+    .expect("a thread");
+    let mut keeper = at(&file).keeper();
+    // The thread may have begun to listen after the first of these, and not after all of them.
+    let mut form = Form::Large;
+    let arrived = (0..200).any(|_| {
+        keeper.keep(Value::Tools(form)).expect("kept");
+        form = if form == Form::Large {
+            Form::Small
+        } else {
+            Form::Large
+        };
+        heard
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_ok()
+    });
+    assert!(arrived, "a file was put in place and nothing was heard");
 }

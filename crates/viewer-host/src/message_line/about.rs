@@ -16,7 +16,7 @@ use crate::untrusted::said;
 const NAME_BYTES: usize = 80;
 
 /// The command that shows what a document asks not to be done, and lets the person decide.
-const LEVELS: &str = "What This Document May Do";
+const LEVELS: &str = "What This Document May Do…";
 
 /// What is to be said of a document, worst first: nothing for most.
 #[must_use]

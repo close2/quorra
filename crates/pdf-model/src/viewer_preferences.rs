@@ -212,22 +212,35 @@ impl Opening {
             // is logged as `CATALOG_DISPLAY_ENTRY_UNUSABLE` by `named`.
             mode: named(document, catalog, "PageMode", CATALOG_ENTRY, page_mode)
                 .unwrap_or_default(),
-            layout: named(document, catalog, "PageLayout", CATALOG_ENTRY, |name| {
-                Some(match name.as_bytes() {
-                    b"OneColumn" => PageLayout::OneColumn,
-                    b"TwoColumnLeft" => PageLayout::TwoColumnLeft,
-                    b"TwoColumnRight" => PageLayout::TwoColumnRight,
-                    b"TwoPageLeft" => PageLayout::TwoPageLeft,
-                    b"TwoPageRight" => PageLayout::TwoPageRight,
-                    b"SinglePage" => PageLayout::SinglePage,
-                    // A name Table 29 does not define is read as the default, and logged as
-                    // `CATALOG_DISPLAY_ENTRY_UNUSABLE`.
-                    _ => return None,
-                })
-            })
-            .unwrap_or_default(),
+            layout: named(document, catalog, "PageLayout", CATALOG_ENTRY, page_layout)
+                .unwrap_or_default(),
         }
     }
+
+    /// `/PageLayout` where the catalog names one of Table 29's, its default among them: `None` is a
+    /// document that says nothing of it, whose layout a person's own choice may be.
+    ///
+    /// One read of the catalog, because every open asks (`launch_path` counts it).
+    #[must_use]
+    pub fn stated_layout(document: &Document) -> Option<PageLayout> {
+        // not a repair: a file without a catalog states no layout, and its open says so elsewhere.
+        let catalog = document.catalog().ok()?;
+        named(document, &catalog, "PageLayout", CATALOG_ENTRY, page_layout)
+    }
+}
+
+/// Table 29's `/PageLayout` names, whole. A name it does not define is read as the default, and logged as
+/// `CATALOG_DISPLAY_ENTRY_UNUSABLE`.
+fn page_layout(name: &Name) -> Option<PageLayout> {
+    Some(match name.as_bytes() {
+        b"OneColumn" => PageLayout::OneColumn,
+        b"TwoColumnLeft" => PageLayout::TwoColumnLeft,
+        b"TwoColumnRight" => PageLayout::TwoColumnRight,
+        b"TwoPageLeft" => PageLayout::TwoPageLeft,
+        b"TwoPageRight" => PageLayout::TwoPageRight,
+        b"SinglePage" => PageLayout::SinglePage,
+        _ => return None,
+    })
 }
 
 /// Table 29's `/PageMode` names, whole.

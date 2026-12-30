@@ -18,7 +18,7 @@ fn document_lasting(path: &Path, dur: &str) {
 }
 
 /// The same, with `catalog` in its catalog besides.
-fn document_stating(path: &Path, catalog: &str, dur: &str) {
+pub(super) fn document_stating(path: &Path, catalog: &str, dur: &str) {
     let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let first = format!(
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Resources << >> /Dur {dur} >>"
@@ -444,7 +444,9 @@ fn a_standing_print_holds_the_clock_and_the_tabs_until_it_ends() {
 /// §12.3.5 collection whose `/View` does not hide them (`viewer_host::Tab::at_opening`, ADR 9772).
 #[test]
 fn a_collection_asks_for_its_files_as_it_opens() {
-    let files = i32::try_from(viewer_host::Tab::Files.index()).expect("one of six panels");
+    let files = crate::tabs::number(viewer_host::Tab::Files)
+        .and_then(|at| i32::try_from(at).ok())
+        .expect("the header names it");
     for (name, catalog, asked) in [
         ("none", "", -1),
         ("outline", "/PageMode /UseOutlines", 0),

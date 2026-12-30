@@ -62,6 +62,7 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_window_tools", "WindowTools"),
     ("quorra_ribbon", "RibbonState"),
     ("quorra_commands", "FoundCommands"),
+    ("quorra_list", "AskedList"),
     ("quorra_notice_list", "Notices"),
 ];
 

@@ -1873,7 +1873,10 @@ impl<'a> Interpreter<'a> {
                 crate::optional_content::Purpose::Print | crate::optional_content::Purpose::Export,
                 _,
             )
-            | (_, crate::view::WidgetAppearances::Drawn) => BTreeSet::new(),
+            | (
+                _,
+                crate::view::WidgetAppearances::Drawn | crate::view::WidgetAppearances::Operated,
+            ) => BTreeSet::new(),
         };
         Self {
             document,

@@ -12,7 +12,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::kept_settings::{Keeper, Look};
+use crate::kept_settings::{Keeper, Name, Value};
 use crate::remembered::{self, Files, Listed, Place, Remember};
 
 /// What the window is called until it has a document.
@@ -57,13 +57,17 @@ impl Start {
     /// What went wrong with either is told on the terminal.
     #[must_use]
     pub fn new(mut keeper: Keeper) -> Self {
-        let mut look = Look::default();
-        for said in keeper.owed().into_iter().chain(keeper.the_rest(&mut look)) {
+        let (_, wrong) = keeper.the_rest();
+        for said in keeper.owed().into_iter().chain(wrong) {
             crate::say!("note: {said}");
         }
+        let remember = match keeper.value(Name::RememberFiles) {
+            Value::RememberFiles(remember) => remember,
+            _ => Remember::Ask, // not a repair: a name's value is always one of its own kind.
+        };
         let mut start = Self {
             files: keeper.files(),
-            remember: look.remember,
+            remember,
             listed: Vec::new(),
             last_time: Vec::new(),
             chosen: Vec::new(),

@@ -116,14 +116,30 @@ pub(super) fn closes(state: &mut WindowState, closing: Closing) {
 
 /// The person answered whether files are to be remembered, or moved the switch.
 pub(super) fn remember(window: &mut (impl NativeWindow + ?Sized), on: bool) {
-    let state = window.state_mut();
-    let front = state.documents.focused();
     let remember = if on { Remember::On } else { Remember::Off };
-    state.look.remember = remember;
-    state.messages.withdraw(Some(front), Subject::RememberFiles);
-    let open = if on { state.files.begins() } else { Vec::new() };
+    stands(window, remember);
     window.keep(Value::RememberFiles(remember));
+    let front = window.state().documents.focused();
     window.raise(Some(front), about::remembers(on));
+}
+
+/// Whether files are remembered is `remember` from now on, wherever the word comes from: the command,
+/// the dialogue of settings, the file of settings or another window.
+pub(super) fn stands(window: &mut (impl NativeWindow + ?Sized), remember: Remember) {
+    let state = window.state_mut();
+    if state.look.remember == remember {
+        return;
+    }
+    state.look.remember = remember;
+    let tabs: Vec<DocumentId> = state.documents.iter().map(|(tab, _)| tab).collect();
+    for tab in tabs {
+        state.messages.withdraw(Some(tab), Subject::RememberFiles);
+    }
+    let open = if remember == Remember::On {
+        state.files.begins()
+    } else {
+        Vec::new()
+    };
     for path in open {
         window.on_the_desktop(OnTheDesktop::Opened(path));
     }

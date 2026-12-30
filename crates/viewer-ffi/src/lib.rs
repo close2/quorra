@@ -145,6 +145,7 @@ mod session;
 mod settings;
 mod shapes;
 mod status;
+mod tabs;
 mod tools;
 mod window;
 
@@ -178,8 +179,10 @@ pub use session::{
 pub use settings::Stated;
 pub use shapes::Quads;
 pub use status::Status;
+pub use tabs::{TABS, number as number_of_a_tab};
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
-    AskedKind, MessageKind, MessageTextKind, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo,
-    Repainted, Said, WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement,
+    AskedKind, AskedList, ListTextKind, MessageKind, MessageTextKind, NoticeTextKind, Notices,
+    OwedKind, Owing, PictureInfo, Repainted, Said, WheelKind, Window, WindowChrome, WindowExtents,
+    WindowPlacement,
 };

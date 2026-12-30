@@ -93,17 +93,6 @@ impl Window {
             .unwrap_or_default()
     }
 
-    /// *Save a Clean Copy…*: the caller has a dialogue for the place and none for the ticks, so the
-    /// copy is the one of a dialogue nobody ticked anything in, and what that dialogue says first is
-    /// said (ADR 11330). [`Self::save_copy`] makes it.
-    pub(super) fn ask_for_a_clean_copy(&mut self) -> ActKind {
-        if let ListOf::CleanCopy(choosing) = self.clean_copy_of_the_front() {
-            self.say(&choosing.about().join(" "));
-            self.copying = Some(Copying::Clean(choosing.chosen()));
-        }
-        ActKind::SaveCopy
-    }
-
     /// *Save a Copy without a Password…*: what its dialogue says first is said, and the caller's
     /// dialogue for the place is the answer (ADR 11375).
     pub(super) fn ask_for_an_unlocked_copy(&mut self) -> ActKind {
@@ -499,60 +488,6 @@ mod tests {
             window.choose(menu::rows().len()).err(),
             Some(Status::OutOfRange)
         );
-    }
-
-    /// *Save a Clean Copy…* is the caller's save dialogue, with a name of its own, and the copy its
-    /// answer makes is the clean one; a plain copy asked for afterwards is a plain one (ADR 11330).
-    #[test]
-    fn a_clean_copy_goes_through_the_callers_save_dialogue() {
-        let mut window = three_pages("cleaned.pdf");
-        let directory =
-            std::env::temp_dir().join(format!("quorra-ffi-clean-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("a directory");
-        let place = directory.join("copy.pdf");
-        let _ = said(&mut window);
-        let clean = row(viewer_host::clean::COMMAND);
-        assert_eq!(window.choose(clean).expect("a row").0, ActKind::SaveCopy);
-        assert!(window.copy_name().ends_with(".clean.pdf"));
-        assert!(
-            said(&mut window)
-                .iter()
-                .any(|words| words.contains("Layers that are hidden"))
-        );
-        window.save_copy(window.document_shown(), &place);
-        let begun = std::time::Instant::now();
-        while window.state.cleaner.is_running() {
-            assert!(begun.elapsed() < std::time::Duration::from_mins(1));
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            window.tick();
-        }
-        let words = said(&mut window);
-        assert!(
-            words
-                .iter()
-                .any(|words| words.contains("The clean copy is written")),
-            "{words:?}"
-        );
-        assert!(
-            std::fs::read(&place)
-                .expect("the copy")
-                .starts_with(b"%PDF-")
-        );
-        window.choose(clean).expect("a row");
-        window.choose(row("Save a Copy…")).expect("a row");
-        assert!(window.copy_name().ends_with(".edited.pdf"));
-        std::fs::remove_dir_all(directory).expect("removed");
-    }
-
-    /// No call gives a caller the list of states, so the row is dimmed and says so (ADR 11332).
-    #[test]
-    fn the_earlier_states_are_dimmed_with_their_reason() {
-        let mut window = three_pages("states.pdf");
-        let states = row("Earlier States…");
-        assert!(menu::reason(Some(&window), &menu::rows()[states]).is_some());
-        assert_eq!(window.choose(states).expect("a row").0, ActKind::Nothing);
-        let entry = &menu::rows()[states];
-        assert!(menu::not_here(entry).is_some_and(|why| why.contains("cannot list")));
     }
 
     /// Alt with a key of the table's is the window's; every other is the system's, and nothing is

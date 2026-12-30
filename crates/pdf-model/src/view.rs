@@ -444,6 +444,12 @@ pub struct ViewState {
     /// [`comments::placed`] lists go with it, each in the page's default user space. An annotation
     /// this session added is placed in `added` instead (ADRs 8126, 8166).
     moved: BTreeMap<ObjectId, Placement>,
+    /// The colour a person gave each of the file's own annotations they gave another: Table 166's
+    /// `/C`, in `DeviceRGB`. One this session added has it in `added` instead (ADR 11380).
+    recoloured: BTreeMap<ObjectId, [f32; 3]>,
+    /// The annotations a window asks to be drawn pale: those a search of the comments left out.
+    /// How they look for the moment and nothing of the document's, so no save writes it.
+    pale: BTreeSet<ObjectId>,
     /// The subordinates the file states of a group whose primary an import replaced, each with the
     /// annotation that arrived in its place.
     ///
@@ -1104,6 +1110,11 @@ pub enum WantedPage {
 /// Two of them are facts about the *output* rather than about the annotation, and they are here
 /// because §12.5.3 and §12.5.6.22 make them this annotation's own questions; see `purpose` and
 /// `paper`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is an answer to its own question about one annotation, and any of them holds \
+              beside any other"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AnnotationView<'a> {
     /// §12.6.4.11: `Some(true)` where a hide action hid this annotation, `Some(false)` where one
@@ -1186,6 +1197,9 @@ pub struct AnnotationView<'a> {
     /// `crate::annotation::decide` sets the stored appearance aside for the image while this is
     /// `true` (ADR 3889).
     pub snapshot: bool,
+    /// Whether a check box or a radio button the file gives no look is to be shown all the same:
+    /// [`WidgetAppearances::Operated`], on a screen.
+    pub operated: bool,
     /// The optional content configuration as this view now stands — the layer panel's and the
     /// actions' changes included — which an annotation's `/OC` is asked against.
     ///
@@ -1328,6 +1342,17 @@ pub enum WidgetAppearances {
     Drawn,
     /// The host draws them, so the page is interpreted without them.
     Delegated,
+    /// This crate draws them on a page a person fills in, for a host with no controls of its own:
+    /// [`Self::Drawn`], and a check box or a radio button the file gives no look is shown as a
+    /// box or a ring, with its mark where it is on.
+    ///
+    /// §12.7.5.2.3 has a check box's states "defined by an appearance stream in the appearance
+    /// dictionary of the field's widget annotation", and a file that states none leaves a person
+    /// a button they cannot see. The other hosts show their toolkit's button there, which is the
+    /// same answer; what the button looks like is this program's choice, since the clause gives
+    /// it none (ADR 11363). The screen's alone: a page that is printed, exported or saved says
+    /// what the file says.
+    Operated,
 }
 
 /// What a change of magnification obliges a caller to do.
@@ -1411,6 +1436,8 @@ impl ViewState {
             removed: BTreeMap::new(),
             said: information::Said::none(),
             moved: BTreeMap::new(),
+            recoloured: BTreeMap::new(),
+            pale: BTreeSet::new(),
             regrouped: BTreeMap::new(),
             filed: Vec::new(),
             unfiled: Vec::new(),

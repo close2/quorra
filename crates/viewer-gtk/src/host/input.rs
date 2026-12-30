@@ -87,6 +87,15 @@ impl Host {
             if self.state.sounds.stop() || pictures {
                 return true;
             }
+            // The bar at the marked words goes first, then the box of a note, then the tool: one step a
+            // press (ADRs 11354, 11355).
+            if self.put_the_bar_away() {
+                return true;
+            }
+            if self.state.showing.noting.is_open() {
+                self.at_the_note_box(|noting, _, _| noting.leave());
+                return true;
+            }
             // The tool in the hand takes Escape next, and the task's bar after it, one step a press
             // (ADR 10752); the selection stays.
             if let Some(said) = viewer_host::tools::step_back(&mut self.state) {
@@ -102,6 +111,46 @@ impl Host {
             && let Some(pointed) = viewer_host::annotating::box_by_key(self)
         {
             return self.after_the_gesture(pointed);
+        }
+        if matches!(stated, viewer_host::Key::Enter)
+            && held == viewer_host::Modifiers::default()
+            && !self.a_control_has_the_keyboard()
+            && viewer_host::noting::tool_by_key(self)
+        {
+            return self.after_the_gesture(viewer_host::Pointed::Noted);
+        }
+        // In a note's box Tab goes from one button to the next, and Space and Enter press one: GTK's
+        // own keys there, and none of the page's.
+        if self.the_note_box_has_the_keyboard()
+            && matches!(
+                stated,
+                viewer_host::Key::Tab | viewer_host::Key::Enter | viewer_host::Key::Space
+            )
+        {
+            return false;
+        }
+        // Tab goes into the bar at the marked words while it is up; any other key takes it away.
+        let in_the_bar = self.the_bar_has_the_keyboard();
+        if in_the_bar
+            && matches!(
+                stated,
+                viewer_host::Key::Tab
+                    | viewer_host::Key::Left
+                    | viewer_host::Key::Right
+                    | viewer_host::Key::Enter
+                    | viewer_host::Key::Space
+            )
+        {
+            return false;
+        }
+        if self.bar.is_some() && (in_the_bar || !self.a_control_has_the_keyboard()) {
+            if matches!(stated, viewer_host::Key::Tab)
+                && held == viewer_host::Modifiers::default()
+                && self.tab_into_the_bar()
+            {
+                return true;
+            }
+            self.put_the_bar_away();
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
@@ -167,6 +216,10 @@ impl Host {
                 self.dispatch(Command::Activate(annotation));
                 true
             }
+            viewer_host::Decided::Comment(comment) => {
+                self.at_the_note_box(|noting, viewer, _| noting.open_on(viewer, comment));
+                true
+            }
             viewer_host::Decided::Say(said) => {
                 self.say(&said);
                 true
@@ -191,7 +244,11 @@ impl Host {
             }
             viewer_host::Decided::Send(command) => {
                 let walked = matches!(command, Command::Focused(_));
+                let marked = matches!(command, Command::Select(viewer_core::Selection::All));
                 self.dispatch(command);
+                if marked {
+                    self.words_were_marked(viewer_host::marked_bar::By::TheKeyboard);
+                }
                 if walked {
                     self.follow_focus();
                 }
@@ -326,9 +383,9 @@ impl Host {
     fn page_takes_the_keyboard(&mut self) {
         let focused = GtkWindowExt::focus(&self.ui.window);
         let in_the_note = self
-            .note_editor
+            .note_box
             .as_ref()
-            .is_some_and(|editor| editor.has_the_keyboard(focused.as_ref()));
+            .is_some_and(|there| there.has_the_keyboard(focused.as_ref()));
         let in_the_box = self
             .text_box_editor
             .as_ref()
@@ -393,10 +450,6 @@ impl Host {
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
     /// applied one layer out: a binding added to [`viewer_host::keys`] fails to compile in all
     /// three hosts, so "the hosts stay level" is checked rather than agreed to.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each thing a window does, which read as the table they are"
-    )]
     pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why
@@ -458,6 +511,9 @@ impl Host {
                 self.panel_wanted = true;
                 self.ui.tabs.set_current_page(Some(notebook_page(tab)));
                 self.apply_chrome();
+                if tab == viewer_host::Tab::Comments {
+                    self.give_the_comments_the_keyboard();
+                }
             }
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             // §12.9's measuring. Nothing is drawn differently: what the mode changes is that a
@@ -482,12 +538,8 @@ impl Host {
             viewer_host::WindowAct::Notices => self.show_notices(),
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
             viewer_host::WindowAct::GoToPage => self.type_a_page(),
-            // **From the idle queue**: `popup` runs the button's create-popup hook synchronously,
-            // and that hook fills the menu through the host this call is holding — so asked from
-            // here it found the host busy, the menu stayed empty and `r` opened nothing (ADR 1453).
             viewer_host::WindowAct::Restrictions => {
-                let menu = self.ui.menu.clone();
-                glib::idle_add_local_once(move || menu.popup());
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::ThisDocument, 0);
             }
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();
@@ -509,25 +561,12 @@ impl Host {
                 }
                 None => self.say("every field on this page has room as it is"),
             },
-            // §12.5.6.6's annotation is authored by dragging a rectangle and then typing into it:
-            // the drag is `viewer_host::Annotating`'s and the typing is a `GtkTextView` (ADR 4148).
-            viewer_host::WindowAct::FreeText => {
-                let said = self.state.showing.annotating.toggle_free_text();
-                self.say(said);
-                self.refresh_chrome();
-            }
-            // An annotation already on the page is held, moved, resized and deleted by
-            // `viewer_host::Annotating`'s gesture; the edits and their restriction are the core's
-            // (ADR 8389).
-            viewer_host::WindowAct::Arrange => {
-                let said = self.state.showing.annotating.toggle_arranging();
-                self.say(said);
-                self.refresh_chrome();
-            }
-            viewer_host::WindowAct::DeleteHeld => {
-                viewer_host::annotating::delete_the_held(self);
-                self.refresh_chrome();
-            }
+            viewer_host::WindowAct::FreeText
+            | viewer_host::WindowAct::Arrange
+            | viewer_host::WindowAct::Note
+            | viewer_host::WindowAct::InTheBox(_)
+            | viewer_host::WindowAct::Decide(_)
+            | viewer_host::WindowAct::DeleteHeld => self.about_a_comment(act),
             viewer_host::WindowAct::Print => self.ask_to_print(),
             viewer_host::WindowAct::Archive => self.ask_to_archive(),
             viewer_host::WindowAct::ChooseArchive => self.choose_the_archive_again(),
@@ -542,6 +581,40 @@ impl Host {
             viewer_host::WindowAct::SaveRevocation => self.save_revocation(),
             viewer_host::WindowAct::SignedRevision => self.show_signed_revision(),
         }
+    }
+
+    /// The part of [`Self::window_act`] that is about a comment on the page, whose tools, marks and
+    /// boxes all show in the window's rows afterwards.
+    fn about_a_comment(&mut self, act: viewer_host::WindowAct) {
+        match act {
+            // §12.5.6.6's annotation is authored by dragging a rectangle and then typing into it:
+            // the drag is `viewer_host::Annotating`'s and the typing is a `GtkTextView` (ADR 4148).
+            viewer_host::WindowAct::FreeText => {
+                let said = self.state.showing.annotating.toggle_free_text();
+                self.say(said);
+            }
+            // An annotation already on the page is held, moved, resized and deleted by
+            // `viewer_host::Annotating`'s gesture; the edits and their restriction are the core's
+            // (ADR 8389).
+            viewer_host::WindowAct::Arrange => {
+                let said = self.state.showing.annotating.toggle_arranging();
+                self.say(said);
+            }
+            viewer_host::WindowAct::Note => {
+                if let Some(said) = viewer_host::noting::note_by_key(self) {
+                    self.say(said);
+                }
+                self.mind_the_popups();
+            }
+            viewer_host::WindowAct::DeleteHeld => {
+                viewer_host::annotating::delete_the_held(self);
+            }
+            _ => {
+                viewer_host::noting::named(self, act);
+                self.mind_the_popups();
+            }
+        }
+        self.refresh_chrome();
     }
 
     /// The wheel's whole notches, or a finger's surface pixels, in GTK's signs — towards the
@@ -578,6 +651,7 @@ impl Host {
         {
             return;
         }
+        self.put_the_bar_away();
         self.dispatch(Command::Scroll { dx, dy });
     }
 
@@ -615,6 +689,7 @@ impl Host {
         )]
         let commands = zoom.commands(&self.state.viewer, scale as f32, at);
         let zoomed = !commands.is_empty();
+        self.put_the_bar_away();
         for command in commands {
             self.dispatch(command);
         }
@@ -664,31 +739,33 @@ impl Host {
             }
             return;
         }
-        // §12.5.6.14's popup "shall be used for editing the parent's text": a press on a window
-        // whose text is a note a person may retype gives it an editor, and the press and its
-        // release go no further — the window is over the page, and the page saw no press. The
-        // windows' layer takes no pointer (`page_area`), so the press is placed here (ADR 1726).
+        // §12.5.6.14's popup "shall be used for editing the parent's text": a press on a comment's
+        // window puts its box up in the window's place, and the press and its release go no further —
+        // the window is over the page, and the page saw no press. The windows' layer takes no pointer
+        // (`page_area`), so the press is placed here (ADRs 1726, 11354).
         match action {
             PointerAction::Pressed => {
-                self.pressed_a_note = self
+                let pressed = self
                     .popups_shown
                     .iter()
                     .rev()
                     .find(|window| viewer_host::covers(window.quad, at))
-                    .and_then(|window| window.note);
-                if let Some(note) = self.pressed_a_note {
-                    let place = self.note_place(note, (x, y));
-                    self.edit_note(note, place);
+                    .map(|window| window.parent.unwrap_or(window.annotation));
+                self.pressed_a_note = pressed.is_some();
+                if let Some(comment) = pressed {
+                    self.at_the_note_box(|noting, viewer, _| noting.open_on(viewer, comment));
                     return;
                 }
             }
-            PointerAction::Dragged | PointerAction::Released if self.pressed_a_note.is_some() => {
+            PointerAction::Dragged | PointerAction::Released if self.pressed_a_note => {
                 if matches!(action, PointerAction::Released) {
-                    self.pressed_a_note = None;
+                    self.pressed_a_note = false;
                 }
                 return;
             }
-            _ => {}
+            PointerAction::Released => viewer_host::noting::clicked(&mut self.state, at),
+            PointerAction::Moved => self.the_pointer_leaves_the_bar(at),
+            PointerAction::Dragged => {}
         }
         self.tell_keys();
         match action {
@@ -700,6 +777,13 @@ impl Host {
                 }
             }
             _ => self.dispatch(Command::Pointer { at, action }),
+        }
+        match action {
+            PointerAction::Pressed => self.marks_words = true,
+            PointerAction::Released if std::mem::take(&mut self.marks_words) => {
+                self.words_were_marked(viewer_host::marked_bar::By::ThePointer(at));
+            }
+            _ => {}
         }
         self.show_what_is_under(at);
     }
@@ -1107,10 +1191,10 @@ fn presses(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>, resting: &Rc<Resti
 fn drags(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>, resting: &Rc<Resting>) {
     let press = |me: &Weak<RefCell<Host>>, x: f64, y: f64| {
         // A control that does not claim its press lets this gesture see it too; the press is the
-        // control's, told once above.
+        // control's, told once above. A press in a note's box or in the bar is theirs too.
         let mut on_the_page = false;
         with(me, |host| {
-            host.dragging_a_control = host.on_a_control.is_down();
+            host.dragging_a_control = host.on_a_control.is_down() || host.on_a_note(x, y);
             on_the_page = !host.dragging_a_control;
             if on_the_page {
                 host.pointer(x, y, PointerAction::Pressed);
@@ -1206,6 +1290,7 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::F7 => Stated::F7,
         Gdk::F9 => Stated::F9,
         Gdk::h | Gdk::H => Stated::H,
+        Gdk::j | Gdk::J => Stated::J,
         Gdk::k | Gdk::K => Stated::K,
         Gdk::l | Gdk::L => Stated::L,
         Gdk::m | Gdk::M => Stated::M,
@@ -1304,6 +1389,7 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::F7 => Gdk::F7,
         Stated::F9 => Gdk::F9,
         Stated::H => Gdk::h,
+        Stated::J => Gdk::j,
         Stated::K => Gdk::k,
         Stated::L => Gdk::l,
         Stated::M => Gdk::m,

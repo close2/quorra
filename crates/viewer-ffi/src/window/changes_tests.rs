@@ -2,7 +2,6 @@
 //! 11321 and 11322). The sentences and the lists are `viewer_host`'s and tested there.
 
 use viewer_core::{Command, Edit, Moment};
-use viewer_host::Tab;
 use viewer_host::native_window::NativeWindow as _;
 
 use super::{OwedKind, Window};
@@ -12,7 +11,7 @@ use crate::panels::{Panel, StandsKind};
 use crate::{Stated, Status};
 
 #[path = "../../../../tools/conformance/test-support/left_unsaved.rs"]
-mod left_unsaved;
+pub(super) mod left_unsaved;
 
 /// A window over `document`, opened as a caller that keeps its settings opens it, once page one was drawn.
 fn opened(document: &std::path::Path, settings: &Stated) -> Window {
@@ -42,7 +41,7 @@ fn note(window: &mut Window, text: &str) {
 /// Whether the caller was told since the last asking to build the panel of the list again.
 fn is_owed(window: &mut Window) -> bool {
     let owing = window.take_owed();
-    (0..owing.len()).any(|record| owing.panel_remade(record, Tab::Document.index()) == Ok(true))
+    (0..owing.len()).any(|record| owing.panel_remade(record, crate::tabs::DOCUMENT) == Ok(true))
 }
 
 /// The lines of the list with how each stands, and where the first is.

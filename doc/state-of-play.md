@@ -487,6 +487,12 @@ attaching a file is in reach there, and the menu of a right click leads to it in
 menu at what the keyboard is on, and in the two toolkits' windows a long press of a finger or a pen does. The marking stays, a refused command is left out, and the document adds nothing. What is
 offered and what a line does is `viewer_host::context_menu`'s, off the one table (ADR 11212). The Windows window has all of it over the C interface but the tab's, since it has no strip of tabs (ADR 11232).
 
+**Words are marked, noted and answered where one reads**, in `quorra-qt`, `quorra-gtk` and `quorra`. Beside marked words stands a small bar with the four markings, a note and *Copy*, and it goes with the
+pointer (ADR 11355). A note is read, written, answered and decided in one box beside it, whole in the window, and each thing kept there is one step to undo (ADR 11354). The states have a reader's names
+(ADR 11356). What the bar and the box say and do is `viewer_host::marked_bar`'s and `viewer_host::noting`'s. The confined windows and the Windows window say that they have no box yet.
+The panel *Comments* lists every comment by page and reads along with it; it is searched in one line, and one or several are answered, ticked off, coloured or deleted from it (ADRs 11378 to 11380,
+`viewer_host::comment_list`). A document of thousands of pages fills it page by page, beside the reading.
+
 ### A save into the file, and what was not saved
 
 **Ctrl+S writes into the open file or beside it, as the person says once** (ADR 11288): §7.5.6's update behind the producer's
@@ -516,6 +522,8 @@ state directory a few seconds after a change, readable by them alone, and is off
 back only into the bytes it was made in; words typed into a field that hides them are not in it, and a document with a password has
 none unless the person says so. `viewer_host::left_unsaved`. All of it in Qt, GTK, `quorra` and the Windows window, where the file's name is
 taken by the same steps (ADRs 11320, 11321), and on a card with a yes and a no in the two windows of a locked worker.
+A list whose document is never opened again stands until a person takes it away, and they are asked after thirty days where the file is
+gone from its folder and after a year otherwise (ADR 11364).
 
 **The last files, and the page one stopped at, are remembered after a yes** (ADRs 11402 to 11406), asked once on the line above the page and
 switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What Was Open Last Time*, *Forget This File* and *Forget All Files*; the
@@ -525,16 +533,25 @@ chosen. `viewer_host::remembered`, `viewer_host::start`. Not in the confined win
 
 ### What a person chose, kept for the next window
 
-`viewer_host::kept_settings` is one text file: the window's size, the form of the tools, the arrangement
-of a document that states none, and each level the person changed. Where a save goes lies in a second one, `settings-saving.txt`, read once page one is up (ADR 11288). All the windows over `viewer-host`
-that a person starts from a command line read it once under their words, write one line as it is
-changed and the size as they close; `--as-delivered` does neither and `--settings` prints the list. The
-window over the C interface is handed no file. ADRs 11240, 11241.
+`viewer_host::kept_settings` is a text file, `settings.txt`: the window's size, the form of the tools, the arrangement
+of a document that states none, and each level the person changed. The rest lies in a second one, `settings-more.txt`, read once
+page one is up (ADR 11347). A window started from a command line reads them once under its words, writes one line as it is
+changed and the size as it closes; `--as-delivered` does neither and `--settings` prints the list with where each value is from. The
+window over the C interface is handed no file unless its host asks. ADRs 11240, 11241.
+
+**One dialogue holds them** (ADR 11346), by Ctrl+, or *Settings…*: `viewer_host::settings_dialogue` says its pages, rows, words and
+what is fixed, and Qt, GTK and the drawn windows draw it. A change holds at once, in every open window: each hears the file change
+once its page one is up. *As Delivered* on each page is the way back.
+
+**An organisation's file** (ADR 11348), `/etc/quorra/settings.txt`, gives defaults and fixes what a document may ask of the machine
+and whom to believe; a fixed row says *Set by your organisation*. A document's own restrictions are never fixed. A file others may
+write, or one that cannot be read, is said, and holds everything that can be fixed at its strictest.
 
 ### A document's restrictions, in every window's menu
 
 **What a document asserts over its reader is the reader's to set, in a menu every window has.**
-`CLAUDE.md`'s four levels — off, on, ask, warn — stand one per operation and in two scopes: the
+`CLAUDE.md`'s four levels — off, on, ask, warn, which every window words as *Allow Anyway*, *Obey the
+Document*, *Ask Me* and *Allow with a Warning* (ADR 11349) — stand one per operation and in two scopes: the
 window's, which every document it opens inherits, and one document's departure from them, which
 ends when that document closes. One of those operations is not a verb a person presses: §12.11.6's
 requirements processing, where a document whose unmet requirements pass §12.11.3's penalty
@@ -942,14 +959,14 @@ costs is [`doc/performance.md`](performance.md)'s first section, and the open ha
 and a page for the printer as the file has it (ADR 11248). **A list of the panel with nothing in it is dimmed in its place and says why; Enter in a
 list goes there and gives the keyboard to the page** (ADR 11250).
 
-**And it has chrome, and all three windows have the same six panels**, because the *list* of them is one value every host matches exhaustively on
+**And it has chrome, and all three windows have the same seven panels**, because the *list* of them is one value every host matches exhaustively on
 (`viewer_host::Tab`, ADR 0564), which is what `viewer_host::keys` is for a key press — and a key
 press carries `viewer_host::Modifiers`, so **Control means something** rather than falling through
 to the unmodified row: the conventional bindings — copy, save, print, find, the next document, close
 and open, and Ctrl+Shift+A's archive chooser, which starts on the choice the window already holds (ADR 2001) — are held in one place, `viewer_host::keys`'s
 `ctrl_meaning` (ADR 1985), and an unbound Control means
 nothing at all, threaded through GTK, the Qt bridge's own signature and winit alike (ADR 1192). A sidebar of
-six tabs, drawn in `viewer-ui` with `pdf-font`'s compiled-in Helvetica and a `pdf-render` display
+seven tabs, drawn in `viewer-ui` with `pdf-font`'s compiled-in Helvetica and a `pdf-render` display
 list so that every rasteriser draws it, and in the two native hosts with a `GtkNotebook` of
 `GtkListView`s and a `QTabWidget` of `QTreeView`s: §12.3.3's outline, where a click
 **activates the item** and the document decides whether that is a jump or a URI; §8.11.4.3's

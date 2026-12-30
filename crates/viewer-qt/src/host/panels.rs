@@ -1,4 +1,4 @@
-//! The six panels' rows: §12.3.3's outline, §12.3.4's miniatures, §8.11.4.3's `/Order`, §7.11.4's
+//! The panels' rows: §12.3.3's outline, §12.3.4's miniatures, §8.11.4.3's `/Order`, §7.11.4's
 //! files, §12.4.3's threads and §14.3.3's information, flattened because Qt's item model wants
 //! them flat (ADR 0246; filed here by ADR 1908).
 
@@ -120,7 +120,7 @@ impl Host {
 
     /// What one of [`viewer_host::Tab`]'s panels is called.
     ///
-    /// Asked rather than written into the C++ so that the six words are one set of six words: the
+    /// Asked rather than written into the C++ so that the seven words are one set of seven words: the
     /// same argument `notices` and `password_prompt` are here for.
     #[expect(
         clippy::unused_self,
@@ -286,7 +286,8 @@ impl Host {
             }
             // §12.3.4 is a page count and a picture per row rather than a tree; the C++ side asks
             // `page_count` and `page_row` for it, one row at a time.
-            Tab::Pages => Vec::new(),
+            // `cpp/comments.cpp` asks for a comment's row as it draws it.
+            Tab::Pages | Tab::Comments => Vec::new(),
             Tab::Contents | Tab::Layers | Tab::Articles => {
                 viewer_host::panel::rows(tab, &self.state.viewer).unwrap_or_default()
             }
@@ -462,10 +463,11 @@ pub(super) const fn panel_bit(tab: Tab) -> u8 {
     match tab {
         Tab::Contents => 0b1,
         Tab::Pages => 0b10,
-        Tab::Layers => 0b100,
-        Tab::Files => 0b1000,
-        Tab::Articles => 0b1_0000,
-        Tab::Document => 0b10_0000,
+        Tab::Comments => 0b100,
+        Tab::Layers => 0b1000,
+        Tab::Files => 0b1_0000,
+        Tab::Articles => 0b10_0000,
+        Tab::Document => 0b100_0000,
     }
 }
 

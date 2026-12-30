@@ -13,8 +13,8 @@ use crate::composite::{cid_to_glyph, collection_gap, collection_table, composite
 use crate::glyph_class::Decision;
 use crate::glyph_names::assumed_names;
 use crate::metrics::{
-    NO_STRETCH, SimpleMetrics, Vertical, composite_widths, extent_required, missing_width, narrow,
-    simple_advances, vertical_extent,
+    NO_STRETCH, SimpleMetrics, Vertical, composite_widths, missing_width, narrow, simple_advances,
+    vertical_extent,
 };
 use crate::name_keyed::simple_code_table;
 use crate::program::{Embedded, Program, embedded_program};
@@ -183,6 +183,9 @@ impl LoadedFont {
         let (widths, stretch, supplied_widths, notdef_advanced) =
             simple_advances(document, dict, metrics);
         let default_width = missing_width(document, descriptor);
+        // A substitute's own reach is the machine's and not the document's, so it is never asked.
+        let own = requested.is_none().then_some((&*data, program));
+        let extent = vertical_extent(document, dict, descriptor, own);
 
         Ok(Self {
             data,
@@ -192,7 +195,7 @@ impl LoadedFont {
             mapping,
             widths: Runs::from_map(&widths),
             default_width,
-            extent: vertical_extent(document, descriptor, extent_required(document, dict)),
+            extent,
             // §9.2.4: a second set of metrics "is available only for composite fonts".
             vertical: None,
             units_per_em,
@@ -291,23 +294,7 @@ impl LoadedFont {
         // metrics rather than anything about the glyphs.
         let vertical = cmap.wmode() == 1;
 
-        let descendants = document.get_key(dict, "DescendantFonts");
-        let descendant = descendants
-            .as_array()
-            .and_then(<[Object]>::first)
-            .map(|item| document.resolve(item))
-            .and_then(|item| item.as_dict().cloned())
-            // §9.7.6.1's Table 119 requires a one-element array naming the CIDFont dictionary,
-            // and §9.7.6.2 indexes that array to select one. A file may state the entry and
-            // still select nothing — `issue12823.pdf` writes `/DescendantFonts [ null ]`, and
-            // §7.3.9's null is not a dictionary — so the fault is the dictionary's and not a
-            // program's. [`FontError::MalformedDictionary`] says which.
-            .ok_or_else(|| FontError::MalformedDictionary {
-                name: name.to_owned(),
-                detail: "/DescendantFonts selects no CIDFont dictionary, which Table 119 requires \
-                         it to (§9.7.6.1)"
-                    .to_owned(),
-            })?;
+        let descendant = selected_descendant(document, dict, name)?;
 
         let descriptor_object = document.get_key(&descendant, "FontDescriptor");
         let descriptor = descriptor_object.as_dict();
@@ -417,6 +404,9 @@ impl LoadedFont {
         };
 
         let default_width = composite_default_width(document, &descendant);
+        // As a simple font's: a substitute's own reach is never asked.
+        let own = (!substituted).then_some((&*data, program));
+        let extent = vertical_extent(document, &descendant, descriptor, own);
 
         Ok(Self {
             data,
@@ -449,7 +439,7 @@ impl LoadedFont {
             notdef_advanced: CodeSet::default(),
             widths: composite_widths(document, &descendant),
             default_width,
-            extent: vertical_extent(document, descriptor, extent_required(document, &descendant)),
+            extent,
             vertical: vertical.then(|| Vertical::read(document, &descendant)),
             units_per_em,
             // A composite font's substitute is addressed by *character* through `/ToUnicode`
@@ -586,5 +576,30 @@ fn drawing_face(
                  only way §9.7.4.2 leaves to reach a substitute for a composite font",
                 request.family
             ),
+        })
+}
+
+/// The `CIDFont` dictionary a composite font draws with.
+fn selected_descendant(
+    document: &Document,
+    dict: &Dictionary,
+    name: &str,
+) -> Result<Dictionary, FontError> {
+    let descendants = document.get_key(dict, "DescendantFonts");
+    descendants
+        .as_array()
+        .and_then(<[Object]>::first)
+        .map(|item| document.resolve(item))
+        .and_then(|item| item.as_dict().cloned())
+        // §9.7.6.1's Table 119 requires a one-element array naming the CIDFont dictionary,
+        // and §9.7.6.2 indexes that array to select one. A file may state the entry and
+        // still select nothing — `issue12823.pdf` writes `/DescendantFonts [ null ]`, and
+        // §7.3.9's null is not a dictionary — so the fault is the dictionary's and not a
+        // program's. [`FontError::MalformedDictionary`] says which.
+        .ok_or_else(|| FontError::MalformedDictionary {
+            name: name.to_owned(),
+            detail: "/DescendantFonts selects no CIDFont dictionary, which Table 119 requires \
+                     it to (§9.7.6.1)"
+                .to_owned(),
         })
 }

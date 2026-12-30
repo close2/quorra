@@ -95,6 +95,8 @@ mod arrivals;
 mod cadence;
 #[path = "quorra/commands.rs"]
 mod commands;
+#[path = "quorra/comments.rs"]
+mod comments;
 #[path = "quorra/composer.rs"]
 mod composer;
 #[path = "quorra/context_menu.rs"]
@@ -113,6 +115,8 @@ mod lists;
 mod media_window;
 #[path = "quorra/message_line.rs"]
 mod message_line;
+#[path = "quorra/noting.rs"]
+mod noting;
 #[path = "quorra/overlays.rs"]
 mod overlays;
 #[path = "quorra/pictures.rs"]
@@ -123,6 +127,8 @@ mod presentation;
 mod printer;
 #[path = "quorra/remembering.rs"]
 mod remembering;
+#[path = "quorra/settings.rs"]
+mod settings;
 #[path = "quorra/sidebar.rs"]
 mod sidebar;
 #[path = "quorra/start.rs"]
@@ -253,6 +259,11 @@ fn open_document(
             restrictions,
         ))),
     );
+    // This window has no control of a toolkit's to lay over a check box, so the page shows one
+    // where the file gives it no look (ADR 11363).
+    drop(viewer.handle(Command::Delegate(
+        pdf_model::view::WidgetAppearances::Operated,
+    )));
     // **§12.8.1's third question, §8.10.4's target documents and §8.11.4.4's two categories about
     // the reader, answered by whoever started this program and by nobody else.** Rule 2: the core
     // has no filesystem and no clock, so the party that turns `--trust-anchors` into RFC 5280
@@ -392,6 +403,8 @@ fn main() {
     let archive = reader.archive.clone();
     let trusting = reader.trusting();
     let typing_language = reader.typing_language.clone();
+    let words = reader.clone();
+    let preferences = viewer_host::Preferences::stated(&reader);
     launch.mark("arguments");
 
     // **The document opens on a thread of its own, and this is the launch path's one lever that
@@ -482,7 +495,9 @@ fn main() {
         standing,
         archive,
         trusting,
+        reader: words,
         typing_language,
+        preferences,
         separations,
         chrome,
         opening: Some(opening),

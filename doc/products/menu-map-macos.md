@@ -40,7 +40,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|
 | About Quorra | | missing beneath | ADR 10989 |
 | · | | | |
-| Settings… (elsewhere *Preferences…*) | ⌘, | there elsewhere: ⇧⌘P names the command-line words | ADR 10754 |
+| Settings… (elsewhere *Settings…*) | ⌘, | there elsewhere: a card, by ⌘, or ⇧⌘P | ADR 10754 |
 | · | | | |
 | Services ▸ | | not read: the system's own menu | |
 | Hide Quorra; Hide Others; Show All | ⌘H; ⌥⌘H | not read: the system's own menu | |
@@ -159,19 +159,20 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: by its key only | by its key | H; in Edit |  |
 | Underline |  | U | missing in every window; beneath it is there | missing |  | ADR 10829 |
-| Wavy Underline |  |  | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Wavy Underline |  | J | there, in the list and by the right button | not in this window | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: by its key only | by its key | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath | missing |  | ADR 10829 |
 | · | | | | | | |
-| Note |  | N | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Note |  | N | there, in the list and by the right button | not in this window | N; in Comment | ADR 10829, 11354 |
 | Text Box |  | T | there elsewhere: by its key only | not in this window | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath | missing |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath | missing |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there elsewhere: by its key only | not in this window | ⇧⌘D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: by its key only | by its key | M; in View | ADR 10976 |
 | · | | | | | | |
-| Reply |  |  | missing in every window; beneath it is there | missing |  | ADR 10832, 10957 |
-| Done |  |  | missing in every window; beneath it is there | missing |  | ADR 10832 |
+| Reply |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11354 |
+| Done |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11356 |
+| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there, in the list and by the right button | not in this window | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath | missing |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath | missing |  | ADR 10959 |
 | Add Comments from Files… |  |  | missing beneath | missing |  | ADR 10959 |
@@ -242,7 +243,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Earlier States… |  |  | missing beneath | missing |  | ADR 10842, 11071, 11332 |
 | Open as a Folder |  |  | missing in every window; beneath it is there | missing |  | ADR 11070 |
 | · | | | | | | |
-| What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: a card, by its key | by its key | R, and a menu for each question | ADR 10754 |
+| What This Document May Do… | a row for each thing it forbids: As in Settings, Allow Anyway, Obey the Document, Ask Me, Allow with a Warning | R | there elsewhere: a card, by its key | by its key | R | ADR 10754 |
 | My Tasks ▸ | tasks kept from a dialogue |  | missing beneath | missing |  | ADR 11050 |
 
 In *View*, *Customize Toolbar…* stands beneath *Tool Bar*, as Apple has it. *Rotate View* and *Rotate Pages* are two commands (ADR 10753).
@@ -327,17 +328,18 @@ A small window with a page for each heading; no button in the toolbar.
 | page | setting | ours today | ADR |
 |---|---|---|---|
 | Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
-|  | Page layout for documents that ask for none | missing beneath; the layouts are there | 10754 |
+|  | Page layout for documents that ask for none | there; kept | 10754, 11241, 11346 |
 |  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
-|  | Draw text without a font in a substitute | missing in this window only | 4141 |
-| Comments and Forms | Name on comments | missing in this window only: its key names the command-line words instead | 4191 |
-|  | Language typed in forms | missing in this window only: its key names the command-line words instead | 4991 |
+|  | Draw text without a font in a substitute | there; kept | 4141, 11347 |
+| Comments and Forms | Name on comments | there; kept | 4191, 11347 |
+|  | Language typed in forms | there; kept | 4991, 11347 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there elsewhere: a card; asked for one document and gone with it | 1145 |
-| Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
+| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there; kept, with the ten things a document may ask of this machine | 1145, 11240, 11346 |
+| Signatures | whom to believe; ask issuers; time server | there: the two folders, and what holds when an issuer does not answer; kept. Asking issuers is under *What a Document May Do*. Missing beneath: a time server | 10910, 10912, 10922, 11347 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
 | Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
-|  | memory for decoded pictures | missing in this window only: its key names the command-line words instead | 4191 |
-|  | save into the file, or beside it | missing beneath: always beside | 10842 |
+|  | memory for decoded pictures | there; kept | 4191, 11347 |
+|  | save into the file, or beside it | there; kept | 10842, 11288 |
+|  | the note that earlier text is still in the file; the language you read | there; kept | 11290, 11347 |

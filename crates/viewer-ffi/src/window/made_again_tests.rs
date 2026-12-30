@@ -1,6 +1,7 @@
 //! ISO 32000-2 §12.7.5.4: a choice crosses to the field as a position in Table 234's `/Opt`, so a
 //! `quorra_window` says that a drop-down made for another list is made again, and says it of that
-//! control alone (ADR 9750).
+//! control alone (ADR 9750). A value that changed under a control is owed too, and nothing is made
+//! again for it (ADR 11386).
 
 use std::fmt::Write as _;
 
@@ -80,5 +81,69 @@ fn a_drop_down_made_for_another_list_is_owed_and_the_field_beside_it_is_not() {
         Built::of(&fields[1], &fields[1].widgets[0]).expect("a combo box is placed");
     window.owe_what_moved();
     assert_eq!(made_again(&mut window), Some(vec![false, true]));
+    std::fs::remove_file(&path).expect("the form is removed");
+}
+
+/// ISO 32000-2 §12.7.4.3: a control shows its field's value, so a value that changes under it with
+/// nobody's hand on it — a change taken out, an undo, a redo — is owed, and no control is made again.
+#[test]
+fn a_value_that_changes_under_its_control_is_owed() {
+    let path =
+        std::env::temp_dir().join(format!("quorra-ffi-value-owed-{}.pdf", std::process::id()));
+    std::fs::write(&path, form()).expect("the form is written");
+    let mut window =
+        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(400, 400, 1.0).expect("resize");
+    window
+        .set_field_text("name", "Grace".to_owned())
+        .expect("typed");
+    window.commit_field("name").expect("finished with");
+    window
+        .set_field_text("name", "Hedy".to_owned())
+        .expect("typed");
+    window.commit_field("name").expect("finished with");
+    let _ = made_again(&mut window);
+
+    let holds = |window: &Window| {
+        let Answer::Fields(fields) = window.state.viewer.query(Query::Fields) else {
+            panic!("the page's fields are answered");
+        };
+        fields[0].value.as_ref().map(|value| value.text.clone())
+    };
+    let choose = |window: &mut Window, label: &str| {
+        let row = crate::menu::rows()
+            .iter()
+            .position(|entry| entry.label == label);
+        window.choose(row.expect("a row")).expect("chosen");
+    };
+    let shown_again = Some(vec![false, false]);
+
+    let newest = viewer_host::past::lines(&window.state.viewer, window.state.documents.focused())
+        .first()
+        .expect("a change")
+        .at;
+    window
+        .act_on_a_change(crate::kinds::RowKind::TakeOut, newest)
+        .expect("taken out");
+    assert_eq!(holds(&window).as_deref(), Some("Grace"));
+    assert_eq!(made_again(&mut window), shown_again, "taken out");
+    choose(&mut window, "Undo");
+    assert_eq!(holds(&window).as_deref(), Some("Hedy"));
+    assert_eq!(made_again(&mut window), shown_again, "an undo of that");
+    choose(&mut window, "Undo");
+    assert_eq!(holds(&window).as_deref(), Some("Grace"));
+    assert_eq!(made_again(&mut window), shown_again, "an undo");
+    choose(&mut window, "Redo");
+    assert_eq!(holds(&window).as_deref(), Some("Hedy"));
+    assert_eq!(made_again(&mut window), shown_again, "a redo");
+    window
+        .act_on_a_change(
+            crate::kinds::RowKind::BackTo,
+            viewer_core::Moment::default(),
+        )
+        .expect("back");
+    assert_eq!(made_again(&mut window), shown_again, "back to the start");
+    window.owe_what_moved();
+    assert_eq!(made_again(&mut window), None, "nothing changed");
     std::fs::remove_file(&path).expect("the form is removed");
 }

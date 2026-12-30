@@ -128,7 +128,7 @@ impl Session {
             waiting,
             page,
         ) {
-            Decided::Activate { annotation, .. } => (
+            Decided::Activate { annotation, .. } | Decided::Comment(annotation) => (
                 self.handle(Command::Activate(annotation)),
                 ActKind::Nothing,
                 0.0,

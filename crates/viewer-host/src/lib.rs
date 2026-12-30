@@ -29,7 +29,8 @@
 //!   [`PanelRow`] tree with a [`RowAction`] per row. Six answers, six types, one shape a platform
 //!   tree can hold. §12.3.4's
 //!   miniatures are the sixth panel and the one that is not a row, so what is shared for them is
-//!   [`page_entry`] and the picture stays each toolkit's. [`Tab`] is the list of the six itself,
+//!   [`page_entry`] and the picture stays each toolkit's. The comments are the seventh, and their
+//!   rows are [`comment_list`]'s. [`Tab`] is the list of the seven itself,
 //!   which is what makes `doc/todo/30`'s "all three hosts stay level" a thing a compiler checks.
 //! - [`form`] — §12.7.5's field, decided into the [`ControlKind`] a platform builds. One variant
 //!   per *control* rather than one per clause type, because the clause's choice field is two
@@ -94,6 +95,7 @@
 //!   draws, the two scopes it edits, and the question the *ask* level puts. The levels are one
 //!   clause's and the widget is a toolkit's; 48 menu entries written three times would be three
 //!   answers to every question about wording, order and what a tick means (ADR 1145).
+//! - [`place`] — a path as a person writes it, for a sentence, a label or a list (ADR 11387).
 //! - [`policy`] — §12.7.6.4's import-data file, under the narrowest policy that still performs the
 //!   action, and §O.2.1's embedded file, which a URI may name and a person may not have.
 //!   `viewer_core`'s rule 2 is that the crate has no filesystem, so this is where that rule reaches
@@ -121,6 +123,8 @@
 //! - [`earlier_states`] — *Earlier States…*: the states a file was saved in, each with its day and
 //!   what the save did, in the words every window lists (ADR 11332).
 //! - [`list_dialogue`] — the one shape of the two dialogues above that are lists.
+//! - [`settings_dialogue`] — the pages of the dialogue of settings, its rows, words and values, and why one
+//!   cannot be changed; [`kept_settings`] is what each is and where it is kept (ADRs 11240, 11346).
 //! - [`popup`] — §12.5.6.14's window: the title bar's two texts, the body, and the upright box it
 //!   occupies. The clause gives a popup *no appearance stream*, so the window is furniture rather
 //!   than ink and a host draws it — which two of the three did not, until they were made to.
@@ -175,6 +179,7 @@ pub mod card_keys;
 pub mod clean;
 pub mod clock;
 pub mod command_search;
+pub mod comment_list;
 pub mod context_menu;
 pub mod copying;
 pub mod cursor;
@@ -198,11 +203,13 @@ pub mod list_dialogue;
 pub mod loading;
 pub mod locked;
 pub mod machine_faces;
+pub mod marked_bar;
 pub mod measuring;
 pub mod menu;
 pub mod message_line;
 pub mod modification;
 pub mod native_window;
+pub mod noting;
 pub mod open_file;
 pub mod opened_for;
 pub mod oversize;
@@ -210,6 +217,7 @@ pub mod panel;
 pub mod password;
 pub mod past;
 pub mod picture;
+pub mod place;
 pub mod plain;
 pub mod policy;
 pub mod popup;
@@ -236,6 +244,7 @@ pub mod said;
 pub mod saving;
 pub mod script_asks;
 pub mod script_timers;
+pub mod settings_dialogue;
 pub mod sound;
 pub mod spool;
 pub mod stamp;

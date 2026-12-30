@@ -34,6 +34,9 @@
 //! chooser, a script's question and a print let through — are records the caller answers, the
 //! window asking each as every window asks it (ADR 2121).
 
+mod about;
+#[cfg(test)]
+mod about_tests;
 #[cfg(test)]
 mod activated_tests;
 mod annotating;
@@ -73,6 +76,9 @@ mod kept_pixels_tests;
 mod kept_settings;
 #[cfg(test)]
 mod kept_settings_tests;
+mod lists;
+#[cfg(test)]
+mod lists_tests;
 #[cfg(test)]
 mod made_again_tests;
 mod message_line;
@@ -136,6 +142,7 @@ use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
 pub use context_menu::AskedKind;
+pub use lists::{AskedList, ListTextKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
@@ -628,7 +635,8 @@ impl Window {
     /// caller's.
     fn act_on(&mut self, decided: viewer_host::Decided) -> (ActKind, f32) {
         match decided {
-            viewer_host::Decided::Activate { annotation, .. } => {
+            viewer_host::Decided::Activate { annotation, .. }
+            | viewer_host::Decided::Comment(annotation) => {
                 self.dispatch(Command::Activate(annotation));
             }
             viewer_host::Decided::Send(command) => {
@@ -1322,15 +1330,27 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
+            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => {
+                self.say(crate::menu::NO_BOX);
+            }
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {
                 self.presentation(matches!(act, WindowAct::LeaveFullScreen));
                 return ActKind::of(act);
             }
-            WindowAct::CleanCopy => return (self.ask_for_a_clean_copy(), 0.0),
+            // Tools the person hid come back for it; those the document hid do not, which is said here so
+            // that no caller finds out by itself (ADR 11312).
+            WindowAct::GoToPage => {
+                self.state.tools.hidden = false;
+                if !self.state.presenting.chrome().tool_bar {
+                    self.say(viewer_host::tools::NO_PAGE_FIELD);
+                    return (ActKind::Nothing, 0.0);
+                }
+                return ActKind::of(act);
+            }
             WindowAct::UnlockedCopy => return (self.ask_for_an_unlocked_copy(), 0.0),
-            // The list alone is a dialogue a caller has no call for ([`crate::menu::not_here`]).
+            // The list alone is a dialogue a caller has no call for ([`crate::menu::wants_the_last_files`]).
             WindowAct::Remembered(wants) => {
                 let _list = self.remembered(wants);
                 return (ActKind::Nothing, 0.0);
@@ -1340,6 +1360,7 @@ impl Window {
                 return ActKind::of(act);
             }
             WindowAct::Find
+            | WindowAct::CleanCopy
             | WindowAct::EarlierStates
             | WindowAct::LockedCopy
             | WindowAct::Panel
@@ -1348,7 +1369,6 @@ impl Window {
             | WindowAct::Restrictions
             | WindowAct::Notices
             | WindowAct::FindCommand
-            | WindowAct::GoToPage
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument
@@ -1435,7 +1455,7 @@ impl Window {
             Err(error) => {
                 self.say(&format!(
                     "cannot keep {} open for a second attempt: {error}",
-                    path.display()
+                    viewer_host::place::shown(&path)
                 ));
                 return None;
             }
@@ -1985,7 +2005,8 @@ impl NativeWindow for Window {
         };
         let panel = (mode != pdf_model::viewer_preferences::PageMode::FullScreen).then(|| {
             viewer_host::Tab::at_opening(mode, collection.as_ref())
-                .and_then(|tab| i32::try_from(tab.index()).ok())
+                .and_then(crate::tabs::number)
+                .and_then(|tab| i32::try_from(tab).ok())
                 .unwrap_or(-1)
         });
         self.owing.owe(Owed::Chrome(panel));

@@ -51,7 +51,7 @@
 mod beyond;
 mod table;
 
-use pdf_model::view::Markup;
+use pdf_model::view::CommentState;
 use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::{Answer, Command, Edit, Holding, Query, RotateView};
 
@@ -327,8 +327,11 @@ pub enum Does {
     EarlierStates,
     /// One of the commands about the files that are remembered (ADR 11402).
     Remembered(Wants),
-    /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
-    WavyUnderline,
+    /// A button of the open note's box ([`crate::noting::Button`]), which no key states: in the box it
+    /// is a press on it.
+    InTheBox(crate::noting::Button),
+    /// §12.5.6.3's state set on the comment whose box is open, which no key states.
+    State(CommentState),
     /// §12.5.6.5's link the keyboard is on followed, which no key states.
     FollowLink,
     /// Everything the program has said, with its time ([`crate::message_line::kept`]), which no key
@@ -355,6 +358,8 @@ pub enum Needs {
     Nothing,
     /// Words marked on the page.
     MarkedWords,
+    /// The box of a comment, open and not written in.
+    OpenBox,
     /// A comment held on the page.
     HeldThing,
     /// A second document open.
@@ -390,6 +395,7 @@ impl Needs {
         match self {
             Self::Nothing => None,
             Self::MarkedWords => Some(crate::keys::SELECT_FIRST),
+            Self::OpenBox => Some(crate::noting::NO_BOX),
             Self::HeldThing => Some("Click a comment on the page first, with Move or Resize."),
             Self::AnotherDocument => Some("Only one document is open."),
             Self::LongDraw => Some("No page is taking long to draw."),
@@ -413,6 +419,7 @@ impl Needs {
                 window.viewer.query(Query::Selection),
                 Answer::Selected(selected) if !selected.quads.is_empty()
             ),
+            Self::OpenBox => window.showing.noting.is_on_a_comment(),
             Self::HeldThing => window.showing.annotating.held().is_some(),
             Self::AnotherDocument => window.documents.len() > 1,
             Self::LongDraw => window.warned.is_some(),
@@ -521,7 +528,8 @@ impl Entry {
             | Does::UnlockedCopy
             | Does::EarlierStates
             | Does::Remembered(_)
-            | Does::WavyUnderline
+            | Does::InTheBox(_)
+            | Does::State(_)
             | Does::FollowLink
             | Does::Notices => false,
             Does::Chord { .. } => matches!(
@@ -556,7 +564,8 @@ impl Entry {
             | Does::UnlockedCopy
             | Does::EarlierStates
             | Does::Remembered(_)
-            | Does::WavyUnderline
+            | Does::InTheBox(_)
+            | Does::State(_)
             | Does::FollowLink
             | Does::Notices => None,
             Does::Chord { .. } => match self.means(system)? {
@@ -665,7 +674,8 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::UnlockedCopy
         | Does::EarlierStates
         | Does::Remembered(_)
-        | Does::WavyUnderline
+        | Does::InTheBox(_)
+        | Does::State(_)
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
         Does::ToolBar => Chosen {
             said: crate::tools::show_or_hide(&mut window.tools).map(str::to_owned),
@@ -694,9 +704,14 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             Decided::Nothing.into()
         }
         Does::NullFontSubstitute => {
-            window.null_font_substitute = !window.null_font_substitute;
+            let on = !window.null_font_substitute;
+            window.null_font_substitute = on;
+            let kept = crate::kept_settings::Value::FontSubstitute(on);
             Chosen {
-                said: Some(null_font_note(window.null_font_substitute)),
+                said: window
+                    .keeper
+                    .keep_or_say(kept)
+                    .or_else(|| Some(null_font_note(on))),
                 ..Decided::Send(Command::NullFontSubstitute(window.null_font_substitute)).into()
             }
         }
@@ -752,9 +767,8 @@ pub fn decided(
         Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
         Does::Remembered(wants) => Decided::Window(WindowAct::Remembered(wants)),
-        Does::WavyUnderline => {
-            crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
-        }
+        Does::InTheBox(button) => Decided::Window(WindowAct::InTheBox(button)),
+        Does::State(state) => Decided::Window(WindowAct::Decide(state)),
         Does::FollowLink => follow_the_link(viewer),
         Does::Notices => Decided::Say(NO_LIST_HERE.to_owned()),
         Does::ToolBar

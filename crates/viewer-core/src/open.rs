@@ -32,6 +32,8 @@ mod magnification;
 mod pages;
 mod past;
 
+pub(crate) use past::thing_of;
+
 pub(crate) use edits::Doing;
 pub(crate) use magnification::raster_extent;
 
@@ -41,24 +43,6 @@ pub(crate) use magnification::raster_extent;
 /// settled frame — which is why this is still a mode rather than a number: a document with no
 /// opinion should follow the window, and one with an opinion should be obeyed.
 const INITIAL_ZOOM: Zoom = Zoom::FitPage;
-
-/// The arrangement the catalog states, or `None` where Table 29's default is what holds.
-///
-/// `pdf_model::viewer_preferences::Opening` answers `SinglePage` alike for a document that names it
-/// and for one that states nothing, so that one answer is asked again by name.
-fn stated_layout(document: &Document) -> Option<pdf_model::viewer_preferences::PageLayout> {
-    use pdf_model::viewer_preferences::{Opening, PageLayout};
-    let layout = Opening::read(document).layout;
-    let named = || {
-        document.catalog().is_ok_and(|catalog| {
-            document
-                .get_key(&catalog, "PageLayout")
-                .as_name()
-                .is_some_and(|name| name.as_bytes() == b"SinglePage")
-        })
-    };
-    (layout != PageLayout::SinglePage || named()).then_some(layout)
-}
 
 /// How far one [`Zoom::In`] or [`Zoom::Out`] step moves.
 ///
@@ -1046,6 +1030,13 @@ pub(crate) enum Done {
         /// The new rectangle, `[x0, y0, x1, y1]`.
         to: [f32; 4],
     },
+    /// One thing done to several comments.
+    Comments {
+        /// The comments.
+        annotations: Vec<ObjectId>,
+        /// What is done to each.
+        deed: crate::command::CommentDeed,
+    },
     /// §12.7.8.3.4's annotations of an import the reader's level let through, each replacing the
     /// page's annotation of the same Table 166 `/NM` (ADR 8357).
     ///
@@ -1130,6 +1121,7 @@ impl Done {
             | Self::Delete { .. }
             | Self::Move { .. }
             | Self::Resize { .. }
+            | Self::Comments { .. }
             | Self::Import { .. }
             | Self::Acted
             | Self::TakeOut { .. } => None,
@@ -1156,6 +1148,7 @@ impl Done {
             | Self::Delete { .. }
             | Self::Move { .. }
             | Self::Resize { .. }
+            | Self::Comments { .. }
             | Self::Import { .. }
             | Self::Acted
             | Self::TakeOut { .. } => None,
@@ -1731,7 +1724,7 @@ impl Open {
         // Table 29: the layout "shall be used when the document is opened". One name off the
         // catalog dictionary, which is already resolved — no page is read for it and no tree is
         // walked, so it costs nothing on the launch path.
-        let stated_layout = stated_layout(&document);
+        let stated_layout = pdf_model::viewer_preferences::Opening::stated_layout(&document);
         Self {
             opened: Arc::clone(&document),
             view: ViewState::of(&document),

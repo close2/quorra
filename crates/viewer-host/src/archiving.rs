@@ -777,7 +777,7 @@ pub fn write_beside(path: &Path, converted: &Converted) -> String {
             converted.asked.target,
             converted.asked.profile,
             bytes.len(),
-            to.display()
+            crate::place::shown(&to)
         ),
         Err(refusal) => refusal,
     }

@@ -124,7 +124,17 @@ fn the_marked_words_have_a_row_of_pictures() {
         .iter()
         .map(|&at| ENTRIES[at].label)
         .collect();
-    assert_eq!(labels, ["Copy", "Highlight", "Underline", "Strike Out"]);
+    assert_eq!(
+        labels,
+        [
+            "Copy",
+            "Highlight",
+            "Underline",
+            "Wavy Underline",
+            "Strike Out",
+            "Note"
+        ]
+    );
     assert!(
         offer
             .pictures()

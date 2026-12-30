@@ -50,9 +50,9 @@ pub fn keep(viewer: &Viewer, document: DocumentId, name: &str, notes: &[String])
         _ => (Vec::new(), notes),
     };
     kept::keep_a_report(entries);
-    // A window with a status line has said this one there, which kept it.
+    // A window with a status line has said this one there, without the name of the document.
     if rest == [viewer_core::SIGNATURES_BEING_CHECKED] {
-        kept::once(viewer_core::SIGNATURES_BEING_CHECKED);
+        kept::of_a_document(name, viewer_core::SIGNATURES_BEING_CHECKED);
     } else if !rest.is_empty() {
         kept::keep_a_report(vec![Notice {
             line: None,

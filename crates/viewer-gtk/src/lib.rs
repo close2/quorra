@@ -59,6 +59,7 @@ mod host;
 mod page;
 mod pages;
 mod recent;
+mod settings;
 pub mod start;
 mod tree;
 

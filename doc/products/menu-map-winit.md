@@ -58,7 +58,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Show in File Manager |  |  | missing beneath | missing |  |  |
 | Next Document |  | Ctrl+Tab | there elsewhere: by its key only | not in this window | Ctrl+Tab |  |
 | Close Tab |  | Ctrl+W | there elsewhere: by its key only | not in this window | Ctrl+W |  |
-| Preferences… |  | Ctrl+, | there elsewhere: the key names the command-line words | not in this window | Ctrl+Shift+P | ADR 10754 |
+| Settings… |  | Ctrl+, | there elsewhere: a card, by its key and by *Find a Command…* | a card | Ctrl+, and Ctrl+Shift+P | ADR 10754 |
 | Quit |  | Alt+F4 | missing; beneath only partly: closing the last tab ends the program | missing |  |  |
 
 ### Edit
@@ -148,19 +148,20 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: by its key only | by its key | H; in Edit |  |
 | Underline |  | U | missing in every window; beneath it is there | missing |  | ADR 10829 |
-| Wavy Underline |  |  | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Wavy Underline |  | J | there, in the list and by the right button | not in this window | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: by its key only | by its key | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath | missing |  | ADR 10829 |
 | · | | | | | | |
-| Note |  | N | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Note |  | N | there, in the list and by the right button | not in this window | N; in Comment | ADR 10829, 11354 |
 | Text Box |  | T | there elsewhere: by its key only | not in this window | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath | missing |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath | missing |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there, in the list | not in this window | Ctrl+Shift+D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: by its key only | by its key | M; in View | ADR 10976 |
 | · | | | | | | |
-| Reply |  |  | missing in every window; beneath it is there | missing |  | ADR 10832, 10957 |
-| Done |  |  | missing in every window; beneath it is there | missing |  | ADR 10832 |
+| Reply |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11354 |
+| Done |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11356 |
+| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there, in the list and by the right button | not in this window | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath | missing |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath | missing |  | ADR 10959 |
 | Add Comments from Files… |  |  | missing beneath | missing |  | ADR 10959 |
@@ -231,7 +232,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Earlier States… |  |  | there | dimmed with its reason |  | ADR 10842, 11071, 11332 |
 | Open as a Folder |  |  | missing in every window; beneath it is there | missing |  | ADR 11070 |
 | · | | | | | | |
-| What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: a card, by its key | by its key | R, and a menu for each question | ADR 10754 |
+| What This Document May Do… | a row for each thing it forbids: As in Settings, Allow Anyway, Obey the Document, Ask Me, Allow with a Warning | R | there elsewhere: a card, by its key | by its key | R | ADR 10754 |
 | My Tasks ▸ | tasks kept from a dialogue |  | missing beneath | missing |  | ADR 11050 |
 
 ### Help
@@ -255,7 +256,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page, Next Page | buttons | there |
 | Zoom Out, Zoom In | buttons | there |
 | zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | there |
-| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | there; *Note* is missing beneath |
+| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | there |
 | Find… | button or field | there |
 | the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | there; *Pages* is missing beneath |
 | Save, Print… | buttons | there |
@@ -276,7 +277,7 @@ The bars are there, each with the tools of its list that exist, but for *Pages*,
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right · Find a Command…*), marked words (*Copy · Highlight · Underline · Strike Out · Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab · Reopen Closed Tab · Open Recent…*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right · Find a Command…*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note · Find…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab · Reopen Closed Tab · Open Recent…*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|
@@ -300,22 +301,23 @@ Right click, or the menu key opens the menu of what lies under the pointer. **Si
 
 ## Settings
 
-A card with the same six headings. The confined window has none: what it may do is stated when it is started.
+A card, worked by key or by pointer. The confined window has it too; what that window does not do is dimmed there and says why.
 
 | page | setting | ours today | ADR |
 |---|---|---|---|
 | Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
-|  | Page layout for documents that ask for none | missing beneath; the layouts are there | 10754 |
+|  | Page layout for documents that ask for none | there; kept | 10754, 11241, 11346 |
 |  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
-|  | Draw text without a font in a substitute | missing in this window only | 4141 |
-| Comments and Forms | Name on comments | missing in this window only: its key names the command-line words instead | 4191 |
-|  | Language typed in forms | missing in this window only: its key names the command-line words instead | 4991 |
+|  | Draw text without a font in a substitute | there; kept | 4141, 11347 |
+| Comments and Forms | Name on comments | there; kept | 4191, 11347 |
+|  | Language typed in forms | there; kept | 4991, 11347 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there elsewhere: a card; asked for one document and gone with it | 1145 |
-| Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
+| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there; kept, with the ten things a document may ask of this machine | 1145, 11240, 11346 |
+| Signatures | whom to believe; ask issuers; time server | there: the two folders, and what holds when an issuer does not answer; kept. Asking issuers is under *What a Document May Do*. Missing beneath: a time server | 10910, 10912, 10922, 11347 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
 | Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
-|  | memory for decoded pictures | missing in this window only: its key names the command-line words instead | 4191 |
-|  | save into the file, or beside it | missing beneath: always beside | 10842 |
+|  | memory for decoded pictures | there; kept | 4191, 11347 |
+|  | save into the file, or beside it | there; kept | 10842, 11288 |
+|  | the note that earlier text is still in the file; the language you read | there; kept | 11290, 11347 |

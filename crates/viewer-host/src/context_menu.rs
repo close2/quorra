@@ -29,7 +29,7 @@ use viewer_core::{Answer, Command, DocumentId, Edit, Holding, PointerAction, Que
 use crate::answering::Answering;
 use crate::geometry::{bounds, covers};
 use crate::keys::Mode;
-use crate::menu::{ENTRIES, Entry, Needs};
+use crate::menu::{Does, ENTRIES, Entry, Needs};
 use crate::native_window::WindowState;
 use crate::tools::named;
 
@@ -138,6 +138,18 @@ fn thing_at(viewer: &dyn Answering, at: (f32, f32)) -> Option<Thing> {
     top.map(Thing::Comment)
 }
 
+/// The comment §12.5.1's focus is on, where it is on one.
+#[must_use]
+pub fn focused_comment(viewer: &dyn Answering) -> Option<ObjectId> {
+    if !matches!(viewer.query(Query::Focus), Answer::Focus { .. }) {
+        return None;
+    }
+    match focused(viewer, None).0 {
+        Thing::Comment(comment) => Some(comment),
+        _ => None,
+    }
+}
+
 /// What the keyboard is on, and where it is so that the menu opens beside it: the thing `held` on the
 /// page, then what §12.5.1's focus is on, then the marked words. The page itself is nowhere in
 /// particular, and a window opens its menu in the middle.
@@ -236,7 +248,7 @@ const fn wanted(thing: Thing) -> (&'static [&'static [&'static str]], usize) {
     match thing {
         Thing::Page => (
             &[
-                &["Select All", "Text Box"],
+                &["Select All", "Note", "Text Box"],
                 &["Fit Page", "Fit Width", "Left", "Right"],
                 &["Find a Command…"],
             ],
@@ -245,12 +257,25 @@ const fn wanted(thing: Thing) -> (&'static [&'static [&'static str]], usize) {
         Thing::MarkedWords => (
             &[
                 &["Copy"],
-                &["Highlight", "Underline", "Strike Out"],
+                &[
+                    "Highlight",
+                    "Underline",
+                    "Wavy Underline",
+                    "Strike Out",
+                    "Note",
+                ],
                 &["Find…"],
             ],
             2,
         ),
-        Thing::Comment(_) => (&[&["Move or Resize"], &["Delete"]], 0),
+        Thing::Comment(_) => (
+            &[
+                &["Reply", "Done"],
+                &["Accepted", "Rejected", "Cancelled", "Undecided"],
+                &["Move or Resize", "Delete"],
+            ],
+            0,
+        ),
         Thing::Link(_) => (&[&["Follow the Link"], &["Delete"]], 0),
         Thing::Field => (&[&["Fit Fields"]], 0),
         Thing::Signature(_) => (&[&["Show the Signed Version"], &["Notices"]], 0),
@@ -317,7 +342,8 @@ fn allowed(viewer: &dyn Answering, thing: Thing, entry: &Entry) -> bool {
     };
     match entry.label {
         "Copy" => !viewer.refuses(Operation::Extract, None),
-        "Highlight" | "Underline" | "Strike Out" | "Text Box" => {
+        "Highlight" | "Underline" | "Wavy Underline" | "Strike Out" | "Note" | "Text Box"
+        | "Reply" | "Done" | "Accepted" | "Rejected" | "Cancelled" | "Undecided" => {
             !viewer.refuses(Operation::Annotate, None)
         }
         "Move or Resize" | "Delete" => annotation
@@ -333,6 +359,8 @@ pub enum CarriedOut {
     AsFromAMenu(&'static Entry),
     /// These messages to the viewer, in this order.
     Send(Vec<Command>),
+    /// The box of this comment is put up and this is done in it ([`crate::noting::for_a_note`]).
+    InTheBoxOf(ObjectId, crate::keys::WindowAct),
     /// This annotation is taken hold of ([`crate::Annotating::hold`]).
     Hold(ObjectId),
     /// The search opens with these words in it, and what of them is on the page is shown.
@@ -359,6 +387,9 @@ pub fn carry_out(viewer: &dyn Answering, thing: Thing, entry: usize) -> Option<C
             "Delete",
         ) => CarriedOut::Send(vec![Command::Edit(Edit::Delete { annotation })]),
         (Thing::Comment(annotation), "Move or Resize") => CarriedOut::Hold(annotation),
+        (Thing::Comment(annotation), _) if let Some(act) = in_the_box(entry) => {
+            CarriedOut::InTheBoxOf(annotation, act)
+        }
         // A click where the person pointed, and not the annotation activated: §12.6.4.8's `/IsMap`
         // sends the point along.
         (Thing::Link(Link { at: Some(at), .. }), "Follow the Link") => {
@@ -380,6 +411,15 @@ pub fn carry_out(viewer: &dyn Answering, thing: Thing, entry: usize) -> Option<C
         (Thing::Tab(at), "Close Tab") => CarriedOut::Close(at),
         _ => CarriedOut::AsFromAMenu(entry),
     })
+}
+
+/// What `entry` asks of a comment's box, where it asks anything.
+const fn in_the_box(entry: &Entry) -> Option<crate::keys::WindowAct> {
+    match entry.does {
+        Does::InTheBox(button) => Some(crate::keys::WindowAct::InTheBox(button)),
+        Does::State(state) => Some(crate::keys::WindowAct::Decide(state)),
+        _ => None,
+    }
 }
 
 /// How a person asked for the menu.

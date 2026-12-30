@@ -379,7 +379,7 @@ fn leveled(
                 &handed.describe(),
                 &format!(
                     "this reader is set to play no media a document asks for ({MEDIA_FILES}{}). \
-                     What This Document May Do, in the menus, changes that ({MEDIA_FILES}{} asks \
+                     The settings, under What a Document May Do, change that ({MEDIA_FILES}{} asks \
                      first)",
                     MediaFiles::Refuse.as_str(),
                     MediaFiles::Ask.as_str()
@@ -406,7 +406,7 @@ fn leveled(
             &handed.describe(),
             &format!(
                 "this reader is set to hand no media file to this machine's player \
-                 ({MEDIA_FILES}{}). What This Document May Do, in the menus, changes that \
+                 ({MEDIA_FILES}{}). The settings, under What a Document May Do, change that \
                  ({MEDIA_FILES}{} asks first)",
                 MediaFiles::Refuse.as_str(),
                 MediaFiles::Ask.as_str()
@@ -491,8 +491,7 @@ pub fn asked_to_play(
                 choice: format!(
                     "You have set this reader to ask before a document's media is played \
                      ({MEDIA_FILES}{}). \"{}\" plays this one and leaves the level where it is; \
-                     \"{}\" keeps it silent. What This Document May Do, in the menus, changes \
-                     that ({MEDIA_FILES}{} stops the question being asked, and {MEDIA_FILES}{} \
+                     \"{}\" keeps it silent. The settings, under What a Document May Do, change that ({MEDIA_FILES}{} stops the question being asked, and {MEDIA_FILES}{} \
                      stops media being played at all).",
                     MediaFiles::Ask.as_str(),
                     crate::restriction::GO_AHEAD,
@@ -515,7 +514,7 @@ pub fn asked_to_play(
         choice: format!(
             "You have set this reader to ask before handing a media file to a player \
              ({MEDIA_FILES}{}). \"{}\" hands this one over and leaves the level where it is; \
-             \"{}\" keeps it here. What This Document May Do, in the menus, changes that \
+             \"{}\" keeps it here. The settings, under What a Document May Do, change that \
              ({MEDIA_FILES}{} stops the question being asked, and {MEDIA_FILES}{} stops media \
              files being handed over at all).",
             MediaFiles::Ask.as_str(),

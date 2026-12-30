@@ -470,6 +470,44 @@ fn the_list_is_bounded_and_says_so() {
     );
 }
 
+/// That a document's signatures are still being checked is one entry for that document, also where something
+/// else was said between the status line and the report; another document has its own, and a later check of
+/// the first is the newest again (ADR 11390).
+#[test]
+fn a_wait_is_one_entry_for_each_document() {
+    let mut kept = Kept::default();
+    let notice = |words: &str| Notice {
+        at: SystemTime::now(),
+        line: None,
+        words: words.to_owned(),
+        details: Vec::new(),
+        stood: None,
+        times: 1,
+    };
+    let wait = "the signatures are still being checked";
+    let said_of = |kept: &mut Kept, document: &str| {
+        kept.keep(notice(wait));
+        kept.keep(notice("something else"));
+        kept.keep_whole(super::kept::about(document, notice(wait)), false);
+    };
+    let waits = |kept: &Kept| {
+        kept.newest_first()
+            .filter(|notice| notice.whole() == wait)
+            .map(|notice| {
+                let document = notice.line.as_ref().map(|line| line.document.clone());
+                (document.unwrap_or_default(), notice.times)
+            })
+            .collect::<Vec<_>>()
+    };
+    let one = |document: &str| (document.to_owned(), 1);
+    said_of(&mut kept, "deed.pdf");
+    assert_eq!(waits(&kept), [one("deed.pdf")]);
+    said_of(&mut kept, "will.pdf");
+    assert_eq!(waits(&kept), [one("will.pdf"), one("deed.pdf")]);
+    said_of(&mut kept, "deed.pdf");
+    assert_eq!(waits(&kept), [one("deed.pdf"), one("will.pdf")]);
+}
+
 /// Every line offers only what there is: a button for a command finds it in the one table.
 #[test]
 fn every_line_offers_what_there_is() {

@@ -81,7 +81,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Find words and redact them | p | p | y | – | – | p | y | missing | | 10955 |
 | Remove hidden information | p | y | y | y | y | y | – | missing | | 10956 |
 | Comment on a page | y | y | y | y | y | y | y | partly | highlight, strike out, free text: `menu.rs:239` to `:241`; note, reply and state in the core only, `crates/viewer-core/src/command.rs:1566` | 10957 |
-| List of all comments | y | y | y | y | y | y | y | missing | the panel's tabs, `crates/viewer-host/src/panel.rs:2162` | 10957 |
+| List of all comments | y | y | y | y | y | y | y | there | the panel *Comments*, `crates/viewer-host/src/comment_list.rs` | 10957, 11378 |
 | Summary of comments | y | y | y | – | y | – | y | missing | | 10958 |
 | Review with others | y | y | – | p | y | y | – | partly | comments of an FDF or XFDF file are read, `crates/pdf-model/src/xfdf.rs:133` | 10959 |
 | Fill forms, with calculations | y | y | y | y | y | y | y | there | `crates/pdf-model/src/aform/`, `crates/pdf-model/src/variable_text.rs` | |

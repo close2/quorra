@@ -6,7 +6,7 @@
 //! all three: a longer text, a third page or a taking out inside another is a message refused, so that
 //! what a window draws in a line of its list is no larger than its own viewer would have made it.
 
-use viewer_core::{Deed, DocumentId, MOST_CHARACTERS, Moment, PageName, Step, Thing};
+use viewer_core::{Deed, DocumentId, MOST_CHARACTERS, ManyDone, Moment, PageName, Step, Thing};
 
 use crate::Steps;
 
@@ -43,6 +43,7 @@ mod deed_kind {
     pub(super) const SAVED: u8 = 21;
     pub(super) const INFORMATION: u8 = 22;
     pub(super) const METADATA_TAKEN_OUT: u8 = 23;
+    pub(super) const COMMENTS: u8 = 24;
 }
 
 /// Writes which document is asked about.
@@ -167,6 +168,14 @@ fn encode_deed(writer: &mut Writer, deed: &Deed) {
             writer.u8(k::STATE).u8(state_code(*state));
         }
         Deed::Deleted(thing) => encode_thing(writer.u8(k::DELETED), *thing),
+        Deed::Comments { count, done } => {
+            writer.u8(k::COMMENTS).usize(*count);
+            match done {
+                ManyDone::Coloured => writer.u8(0),
+                ManyDone::State(state) => writer.u8(1).u8(state_code(*state)),
+                ManyDone::Deleted => writer.u8(2),
+            };
+        }
         Deed::Moved(thing) => encode_thing(writer.u8(k::MOVED), *thing),
         Deed::Resized(thing) => encode_thing(writer.u8(k::RESIZED), *thing),
         Deed::Attached { file } => {
@@ -253,6 +262,20 @@ fn decode_deed(reader: &mut Reader<'_>, outermost: bool) -> Result<Deed, Protoco
         },
         k::STATE => Deed::State(state_of(reader)?),
         k::DELETED => Deed::Deleted(decode_thing(reader)?),
+        k::COMMENTS => Deed::Comments {
+            count: reader.usize("how many comments something was done to")?,
+            done: match reader.u8("what was done to several comments")? {
+                0 => ManyDone::Coloured,
+                1 => ManyDone::State(state_of(reader)?),
+                2 => ManyDone::Deleted,
+                value => {
+                    return Err(ProtocolError::Unrecognised {
+                        what: "what was done to several comments",
+                        value: u32::from(value),
+                    });
+                }
+            },
+        },
         k::MOVED => Deed::Moved(decode_thing(reader)?),
         k::RESIZED => Deed::Resized(decode_thing(reader)?),
         k::ATTACHED => Deed::Attached {

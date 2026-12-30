@@ -86,14 +86,26 @@ impl App {
     /// The person answered whether files are to be remembered, or moved the switch.
     pub(crate) fn remember_files(&mut self, on: bool) {
         let remember = if on { Remember::On } else { Remember::Off };
-        self.look.remember = remember;
-        let front = self.documents.focused();
-        self.messages.withdraw(Some(front), Subject::RememberFiles);
-        if on {
-            let _open = self.remembered.begins();
-        }
+        self.files_are_remembered(remember);
         self.keep_setting(Value::RememberFiles(remember));
         self.raise(about::remembers(on));
+    }
+
+    /// Whether files are remembered is `remember` from now on, wherever the word comes from: the
+    /// command, the dialogue of settings, the file of settings or another window.
+    pub(crate) fn files_are_remembered(&mut self, remember: Remember) {
+        if self.look.remember == remember {
+            return;
+        }
+        self.look.remember = remember;
+        let tabs: Vec<DocumentId> = self.documents.iter().map(|(tab, _)| tab).collect();
+        for tab in tabs {
+            self.messages.withdraw(Some(tab), Subject::RememberFiles);
+        }
+        if remember == Remember::On {
+            // The desktop's own list is for windows that have one.
+            let _open = self.remembered.begins();
+        }
         self.say_what_went_wrong_with_the_files();
     }
 

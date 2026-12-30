@@ -21,8 +21,12 @@
 //!
 //! A document opened with a password has no list unless the person agrees to one, since what they
 //! typed would lie there without it (ADR 11292).
+//!
+//! A list whose document is not opened again stands until the person says otherwise, who is asked after
+//! a while (`elsewhere`, ADR 11364).
 
 mod by_question;
+mod elsewhere;
 mod file;
 pub(crate) mod slot;
 mod words;
@@ -179,6 +183,12 @@ pub struct Keeper {
     looking: Option<Receiver<Found>>,
     /// What was left, while it is offered.
     found: Option<Found>,
+    /// Whether this sitting asked if a list waits for another document.
+    asked_elsewhere: bool,
+    /// The thread looking for one.
+    seeking: Option<Receiver<elsewhere::Waiting>>,
+    /// That list, while the person is asked about it.
+    waiting: Option<elsewhere::Waiting>,
 }
 
 impl Keeper {
@@ -198,7 +208,8 @@ impl Keeper {
     /// When a window looks here again, or `None` where nothing is owed.
     #[must_use]
     pub fn interval(&self, now: Instant) -> Option<Duration> {
-        let looking = (self.looking.is_some() || self.writer.is_some()).then_some(LOOK);
+        let looks = self.looking.is_some() || self.writer.is_some() || self.seeking.is_some();
+        let looking = looks.then_some(LOOK);
         let due = self.due.map(|due| due.saturating_duration_since(now));
         looking.into_iter().chain(due).min()
     }
@@ -223,6 +234,18 @@ impl Keeper {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        if let Some(seeking) = &self.seeking {
+            match seeking.try_recv() {
+                Ok(waiting) => {
+                    self.seeking = None;
+                    let saying = words::still_waiting(&waiting);
+                    self.waiting = Some(waiting);
+                    return Some(saying);
+                }
+                Err(TryRecvError::Disconnected) => self.seeking = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         // Asked in this order, because a failure is told before the work counts as done.
         let done = self.writer.as_ref().is_some_and(Writer::is_done);
         if let Some(failed) = self.writer.as_ref().and_then(Writer::failed) {
@@ -243,6 +266,7 @@ impl Keeper {
         match edits.listed(lists.codec, file::MOST) {
             Ok(list) => {
                 self.write(lists, source, list);
+                self.asks_elsewhere(lists);
                 None
             }
             Err(why) => {
@@ -252,6 +276,27 @@ impl Keeper {
                     Unlisted::TooLong => "there are more of them than are written down",
                 })
             }
+        }
+    }
+
+    /// Whether a list waits for a document that is not opened again, which a thread finds out. Once in
+    /// a sitting, and never beside the offer of this document's own.
+    fn asks_elsewhere(&mut self, lists: &Shelf) {
+        if self.found.is_some() || std::mem::replace(&mut self.asked_elsewhere, true) {
+            return;
+        }
+        let (told, seeking) = channel();
+        let lists = lists.clone();
+        let started = std::thread::Builder::new()
+            .name("left-elsewhere".to_owned())
+            .spawn(move || {
+                if let Some(waiting) = elsewhere::longest_waiting(&lists, SystemTime::now()) {
+                    // The window may have closed meanwhile, and the list then stays where it is.
+                    let _ = told.send(waiting);
+                }
+            });
+        if started.is_ok() {
+            self.seeking = Some(seeking);
         }
     }
 
@@ -347,6 +392,8 @@ impl Keeper {
     pub fn throw_away(&mut self) {
         if let Some(found) = self.found.take() {
             let _ = found.slot.empty();
+        } else if let Some(waiting) = self.waiting.take() {
+            waiting.throw_away();
         }
     }
 }
@@ -514,6 +561,9 @@ fn write(
     if place.is_none() {
         let path = job.source.path.canonicalize().map_err(said)?;
         *place = slot::free(directory, &path).map_err(said)?;
+        if let Some(slot) = place.as_ref() {
+            slot.is_for(&path).map_err(said)?;
+        }
     }
     let Some(slot) = place.as_ref() else {
         return Err(
@@ -566,13 +616,19 @@ fn found(
     newest
 }
 
-/// The list in `slot`, and how it fits `document`.
-fn read(lists: &Shelf, slot: Slot, document: &FileBytes, sum: &OnceLock<Prefix>) -> Option<Found> {
-    let opened = std::fs::File::open(&slot.list).ok()?;
-    let written = opened.metadata().and_then(|found| found.modified()).ok()?;
+/// What lies at `list`, as far as a list may be long.
+fn bytes_of(list: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let most = u64::try_from(file::MOST_READ).unwrap_or(u64::MAX);
+    let opened = std::fs::File::open(list).ok()?;
     opened.take(most).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// The list in `slot`, and how it fits `document`.
+fn read(lists: &Shelf, slot: Slot, document: &FileBytes, sum: &OnceLock<Prefix>) -> Option<Found> {
+    let written = slot.written().ok()?;
+    let bytes = bytes_of(&slot.list)?;
     let read = file::read(&bytes).and_then(|(about, list)| {
         let list = List::read(list, lists.codec).ok_or(Unreadable::Damaged)?;
         Ok((about, list))

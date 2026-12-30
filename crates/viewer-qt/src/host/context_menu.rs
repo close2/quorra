@@ -15,7 +15,7 @@ use crate::keys;
 use super::Host;
 
 /// Whether this window has `entry`. *Find a Command…* has a button and a menu of its own here.
-fn has(entry: &Entry) -> bool {
+pub(super) fn has(entry: &Entry) -> bool {
     entry.acts(keys::SYSTEM) != Some(WindowAct::FindCommand)
 }
 
@@ -100,6 +100,10 @@ impl Host {
             Some(CarriedOut::Find(words)) => {
                 self.retype(&words);
                 return words;
+            }
+            Some(CarriedOut::InTheBoxOf(comment, act)) => {
+                viewer_host::noting::for_a_note(self, comment, act);
+                self.mind_the_popups();
             }
             Some(CarriedOut::Close(tab)) => self.close_the_tab(tab),
             Some(CarriedOut::ShowSigned(place)) => self.show_as_signed(place),

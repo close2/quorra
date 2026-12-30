@@ -298,6 +298,12 @@ pub(crate) struct Showing {
     /// two documents of one producer number theirs alike, so what is held in this one is never
     /// moved or deleted in another (ADR 9746).
     pub(crate) arranging: viewer_host::Annotating,
+    /// The box of a note on this document's page, and what was typed there and not kept.
+    pub(crate) noting: viewer_host::noting::Noting,
+    /// The list of all its comments (ADR 11378).
+    pub(crate) comments: viewer_host::comment_list::CommentList,
+    /// Where that list is scrolled and what is typed in.
+    pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
     /// The free text rectangle being drawn on this document's page.
     pub(crate) drawing: Option<Drawing>,
     /// The line a file is attached to this document or removed from it by.
@@ -337,6 +343,9 @@ impl Showing {
             choosing: None,
             list_asked: None,
             arranging: viewer_host::Annotating::default(),
+            noting: viewer_host::noting::Noting::default(),
+            comments: viewer_host::comment_list::CommentList::default(),
+            comments_pane: viewer_ui::chrome::CommentsPane::default(),
             drawing: None,
             filing: crate::filing::Filing::default(),
             keeping: viewer_host::keeping::Keeping::default(),
@@ -692,12 +701,12 @@ pub(crate) struct App {
     pub(crate) password: viewer_ui::chrome::PasswordCard,
     /// `CLAUDE.md`'s *ask* level, over the page, for the same reason one line up.
     pub(crate) question: viewer_ui::chrome::QuestionCard,
-    /// `CLAUDE.md`'s four levels, as the menu this window draws for itself.
+    /// The settings, and what this document may do, on a card this window draws for itself (ADR 11346).
     ///
-    /// The `r` key puts it up. A window with no menu bar is still a window a reader must be able
+    /// The `r` key puts the second up. A window with no menu bar is still a window a reader must be able
     /// to turn a document's restrictions off in, which `CLAUDE.md` says shall always be possible
     /// (ADR 1145).
-    pub(crate) menu: viewer_ui::chrome::RestrictionsCard,
+    pub(crate) menu: viewer_ui::chrome::SettingsCard,
     /// The row of tools, the bar of the task and the tool in the hand (ADRs 10752, 11297).
     pub(crate) tool_state: crate::tools::ToolState,
     /// *Find a Command…*, which in this window without menus is the menu (ADRs 10761, 11166).
@@ -747,6 +756,11 @@ pub(crate) struct App {
     /// The reader's words for whom this reader believes, which the trusted lists' fetch writes
     /// into and reads again (ADR 2886).
     pub(crate) trusting: viewer_host::Trusting,
+    /// The words the reader said, as the settings have them now: what a change of one of them is told the
+    /// viewer beside (`settings.rs`).
+    pub(crate) reader: viewer_host::ReaderWords,
+    /// Whether another window changed a setting since this one looked, once it listens (ADR 11347).
+    pub(crate) settings_news: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The trusted lists' refresh, on a thread of its own that wakes this loop when it is done —
     /// collected where a server's answer is (ADR 2886).
     pub(crate) refresher: viewer_host::trusted_list_fetch::Refresher,
@@ -920,6 +934,24 @@ pub(crate) struct App {
     /// drawn on its own page, but holding an annotation is the same gesture in every window and
     /// the same edits at its end (ADR 8389).
     pub(crate) arranging: viewer_host::Annotating,
+    /// The box of a note on this document's page, and what was typed there and not kept.
+    pub(crate) noting: viewer_host::noting::Noting,
+    /// The list of all its comments (ADR 11378).
+    pub(crate) comments: viewer_host::comment_list::CommentList,
+    /// Where that list is scrolled and what is typed in.
+    pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
+    /// The bar at this document's marked words.
+    pub(crate) marked_bar: viewer_host::marked_bar::MarkedBar,
+    /// This window's half of the two: the caret, and what has the keyboard.
+    /// When the list of comments is looked at again, and whether it moved since it was drawn.
+    pub(crate) comments_due: Option<std::time::Instant>,
+    /// Likewise.
+    pub(crate) comments_moved: bool,
+    /// When a row of it was last pressed.
+    pub(crate) comments_pressed: Option<std::time::Instant>,
+    pub(crate) at_the_note: crate::noting::AtTheNote,
+    /// The name a person's notes bear, and whether they were asked for one.
+    pub(crate) preferences: viewer_host::Preferences,
     /// Whether §8.11.4.5's print operation is running, which is what this window shows while it is.
     ///
     /// **This host shows what would print, and prints from a panel of its own.** There is no
@@ -1089,10 +1121,14 @@ pub(crate) struct Launching {
     pub(crate) standing: viewer_host::Restrictions,
     /// [`App::archive`]'s value.
     pub(crate) archive: Option<viewer_core::Archiving>,
+    /// [`App::reader`]'s value.
+    pub(crate) reader: viewer_host::ReaderWords,
     /// [`App::trusting`]'s value.
     pub(crate) trusting: viewer_host::Trusting,
     /// [`App::typing_language`]'s value.
     pub(crate) typing_language: viewer_host::typing::Typing,
+    /// [`App::preferences`]' value.
+    pub(crate) preferences: viewer_host::Preferences,
     /// [`App::separations`]' value.
     pub(crate) separations: bool,
     /// The panel's fonts, where they loaded.
@@ -1140,6 +1176,8 @@ impl App {
             standing,
             archive,
             trusting,
+            reader,
+            preferences,
             typing_language,
             separations,
             chrome,
@@ -1253,7 +1291,7 @@ impl App {
             catalog_due: false,
             password: viewer_ui::chrome::PasswordCard::default(),
             question: viewer_ui::chrome::QuestionCard::default(),
-            menu: viewer_ui::chrome::RestrictionsCard::default(),
+            menu: viewer_ui::chrome::SettingsCard::default(),
             commands: viewer_ui::chrome::CommandCard::default(),
             context_menu: None,
             tool_state: crate::tools::ToolState::default(),
@@ -1272,6 +1310,8 @@ impl App {
             kept: viewer_host::password::Kept::new(),
             converter: viewer_host::archiving::Converter::new(),
             trusting,
+            reader,
+            settings_news: None,
             typing_language,
             refresher: viewer_host::trusted_list_fetch::Refresher::new(),
             asked: None,
@@ -1303,6 +1343,15 @@ impl App {
             platform_clipboard: viewer_ui::clipboard::Clipboard::new(),
             drawing: None,
             arranging: viewer_host::Annotating::default(),
+            noting: viewer_host::noting::Noting::default(),
+            comments: viewer_host::comment_list::CommentList::default(),
+            comments_pane: viewer_ui::chrome::CommentsPane::default(),
+            marked_bar: viewer_host::marked_bar::MarkedBar::default(),
+            comments_due: None,
+            comments_moved: false,
+            comments_pressed: None,
+            at_the_note: crate::noting::AtTheNote::default(),
+            preferences,
             printing: false,
             answered_during_the_print: std::collections::VecDeque::new(),
             close_asked: false,
@@ -1496,6 +1545,7 @@ impl App {
         if !temporary {
             self.arranging.end_the_drag();
         }
+        self.no_note_in_sight();
         if matches!(self.drawing, Some(Drawing::From(_))) {
             self.drawing = Some(Drawing::Armed);
         }
@@ -1521,6 +1571,9 @@ impl App {
             choosing: self.choosing.take(),
             list_asked: self.list_asked.take(),
             arranging: std::mem::take(&mut self.arranging),
+            noting: std::mem::take(&mut self.noting),
+            comments: std::mem::take(&mut self.comments),
+            comments_pane: std::mem::take(&mut self.comments_pane),
             drawing: self.drawing.take(),
             filing: std::mem::take(&mut self.filing),
             keeping: std::mem::take(&mut self.keeping),
@@ -1554,6 +1607,9 @@ impl App {
             choosing,
             list_asked,
             arranging,
+            noting,
+            comments,
+            comments_pane,
             drawing,
             filing,
             keeping,
@@ -1582,6 +1638,9 @@ impl App {
         self.choosing = choosing;
         self.list_asked = list_asked;
         self.arranging = arranging;
+        self.noting = noting;
+        self.comments = comments;
+        self.comments_pane = comments_pane;
         self.drawing = drawing;
         self.filing = filing;
         self.keeping = keeping;
@@ -1626,6 +1685,8 @@ impl App {
     /// 9746). A list asked for goes too: the field is the old file's, and so was the question.
     pub(crate) fn let_go_of_the_document(&mut self) {
         self.arranging = viewer_host::Annotating::default();
+        self.noting = viewer_host::noting::Noting::default();
+        self.no_note_in_sight();
         self.drawing = None;
         self.list_asked = None;
         self.signed_shown = 0;
@@ -2460,12 +2521,14 @@ impl App {
         self.layout = layout;
         viewer_host::tell!("{}", viewer_host::layout_note(layout));
         self.dispatch(Command::Layout(self.layout));
+        self.look.layout = Some(layout);
+        self.dispatch(Command::LayoutWhereUnstated(layout));
         self.keep_setting(viewer_host::kept_settings::Value::PageLayout(layout));
     }
 
     /// What the person changed goes into their file of settings, or the terminal has why it does
     /// not (ADR 11240).
-    pub(crate) fn keep_setting(&self, value: viewer_host::kept_settings::Value) {
+    pub(crate) fn keep_setting(&mut self, value: viewer_host::kept_settings::Value) {
         if let Some(said) = self.keeper.keep_or_say(value) {
             viewer_host::tell!("note: {said}");
         }
