@@ -196,11 +196,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // for the list of what was changed and the words of undo and redo, and ADR 11323 one for the bar of a
     // task. ADR 11388 adds one for the fields of About and ADR
     // 11389 six for the two dialogues that are a list. ADR 11419 adds seven for the rows of the
-    // settings and for hearing of them from another window.
-    assert_eq!(no_mangle, 597, "one `#[unsafe(no_mangle)]` per entry point");
+    // settings and for hearing of them from another window. ADR 11421 adds eighteen for the box of a
+    // note and the bar at marked words, and ADR 11422 twenty-one for the list of comments.
+    assert_eq!(no_mangle, 618, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 582,
-        "574 `unsafe` entry points and eight helpers"
+        signatures, 603,
+        "595 `unsafe` entry points and eight helpers"
     );
 }
 

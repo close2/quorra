@@ -208,6 +208,14 @@ public sealed partial class PageArea : ContentControl
             ring.StrokeThickness = RingThickness;
             marks.Children.Add(ring);
         }
+        // The comment the page has just gone to from the list of them, for a moment.
+        if (shown.Ringed is float[] ringed)
+        {
+            Polygon ring = PolygonOf(ringed, scale);
+            ring.Stroke = new SolidColorBrush(colours.GetColorValue(UIColorType.Accent));
+            ring.StrokeThickness = RingThickness;
+            marks.Children.Add(ring);
+        }
         // §12.9's traced path, the points a person has put down while measuring: a rubber band in
         // the accent, which is chrome and not the page's (ADR 1264).
         if (shown.Traced.Length >= 4)

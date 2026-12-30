@@ -33,10 +33,18 @@ function Verdict([bool]$held, [string]$sentence, [string]$found) {
   else { Write-Host "WRONG: $sentence -- $found"; $script:failed++ }
 }
 
-# Some lines that belong together. What stops them short is one line WRONG, and those after them go on.
+# Some lines that belong together. What stops them short is one line WRONG, and those after them go on, with
+# what these had open put away, so that one fault is one line.
 function Step([string]$about, [scriptblock]$lines) {
   try { & $lines }
-  catch { Verdict $false $about "stopped at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" }
+  catch {
+    Verdict $false $about "stopped at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
+    try {
+      Type-Keys '{ESC}'
+      $left = Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'CloseButton' }
+      if ($left) { Press ($left | Select-Object -First 1); Start-Sleep -Milliseconds 700 }
+    } catch { Write-Host "what it had open stays open: $($_.Exception.Message)" }
+  }
 }
 
 function Shoot([string]$name) {
@@ -214,6 +222,7 @@ function Read-Menu($title, [scriptblock]$then) {
 # The hand: the pointer, the menu key, which SendKeys has no name for, and one finger.
 Add-Type -Namespace Quorra -Name Hand -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] static extern int GetSystemMetrics(int which);
 [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
 [DllImport("user32.dll", SetLastError = true)] static extern bool InitializeTouchInjection(uint most, uint shows);
@@ -238,8 +247,11 @@ public static void Drag(int x, int y, int toX, int toY) {
   SetCursorPos(x, y);
   System.Threading.Thread.Sleep(150);
   mouse_event(0x2u, 0, 0, 0, UIntPtr.Zero);
+  // The hand's own movements: a cursor that is only put somewhere is not heard of by the window as moved.
+  int wide = GetSystemMetrics(78), high = GetSystemMetrics(79);
   for (int step = 1; step <= 8; step++) {
-    SetCursorPos(x + (toX - x) * step / 8, y + (toY - y) * step / 8);
+    int atX = x + (toX - x) * step / 8, atY = y + (toY - y) * step / 8;
+    mouse_event(0xC001u, (atX * 65536 + 32768) / wide, (atY * 65536 + 32768) / high, 0, UIntPtr.Zero);
     System.Threading.Thread.Sleep(40);
   }
   mouse_event(0x4u, 0, 0, 0, UIntPtr.Zero);
@@ -339,6 +351,36 @@ $telling = Join-Path ([IO.Path]::GetTempPath()) 'quorra-two-things-to-say.pdf'
 New-Document $telling '/Names << /EmbeddedFiles << /Names [(tide.txt) 12 0 R] >> >>' @(
   '<< /Type /Filespec /F (tide.txt) /UF (tide.txt) /EF << /F 13 0 R >> >>'
   "<< /Type /EmbeddedFile /Length 4 >>`nstream`nhigh`nendstream")
+
+# Pages with notes on them, by Ada and by Ben in turn, each with a word of its own.
+function New-Commented([string]$path, [int]$pages, [int]$each) {
+  $objects = [Collections.Generic.List[string]]::new()
+  $objects.Add('<< /Type /Catalog /Pages 2 0 R >>')
+  $objects.Add("<< /Type /Pages /Count $pages /Kids [$((0..($pages - 1) | ForEach-Object { "$(3 + $_ * ($each + 1)) 0 R" }) -join ' ')] >>")
+  $word = 0
+  for ($page = 0; $page -lt $pages; $page++) {
+    $own = 3 + $page * ($each + 1)
+    $objects.Add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> /Annots [$((1..$each | ForEach-Object { "$($own + $_) 0 R" }) -join ' ')] >>")
+    for ($note = 0; $note -lt $each; $note++) {
+      $word++
+      $who = if ($word % 2) { 'Ada' } else { 'Ben' }
+      $left = 40 + 60 * ($note % 10)
+      $foot = 250 - 40 * [Math]::Floor($note / 10)
+      $objects.Add("<< /Type /Annot /Subtype /Text /Rect [$left $foot $($left + 20) $($foot + 20)] /C [1 0.8 0] /F 4 /T ($who) /Contents (word $word) >>")
+    }
+  }
+  $file = [Text.StringBuilder]::new("%PDF-1.7`n")
+  $table = [Text.StringBuilder]::new("xref`n0 $($objects.Count + 1)`n0000000000 65535 f `n")
+  for ($at = 0; $at -lt $objects.Count; $at++) {
+    $null = $table.Append('{0:d10} 00000 n ' -f $file.Length).Append("`n")
+    $null = $file.Append("$($at + 1) 0 obj`n").Append($objects[$at]).Append("`nendobj`n")
+  }
+  $start = $file.Length
+  $null = $file.Append($table).Append("trailer`n<< /Size $($objects.Count + 1) /Root 1 0 R >>`nstartxref`n$start`n%%EOF`n")
+  [IO.File]::WriteAllText($path, $file.ToString(), [Text.Encoding]::ASCII)
+}
+$commented = Join-Path ([IO.Path]::GetTempPath()) 'quorra-comments.pdf'
+New-Commented $commented 3 2
 
 # Where a point of that page is on the screen, from the field's own corners: a control stands exactly over
 # its rectangle.
@@ -574,6 +616,16 @@ function Show-Notes([int]$id, [string]$look) {
     Type-Keys '^{ENTER}'
     Verdict (Test-Gone $id 'NoteBox') 'Ctrl+Enter keeps it and the box goes' "the keyboard at $(Get-Focus)"
   }
+  Step "the box of a note in $look" {
+    Push $id 600 40
+    Push $id 12 252
+    $box = Get-Over $id 'NoteBox'
+    $words = Get-Text $id 'ask Ada'
+    Verdict ($box.Name -like 'Note*' -and $null -ne $words) 'a click on a note opens its box with the words of the note' "'$($box.Name)': '$($words.Name)'"
+    Shoot "$look-note-read"
+    Type-Keys '{ESC}'
+    $null = Test-Gone $id 'NoteBox'
+  }
   Step "the box of a comment in $look" {
     Push $id 600 40
     Push $id 370 175
@@ -606,6 +658,97 @@ function Show-Notes([int]$id, [string]$look) {
     Shoot "$look-note-done"
     Type-Keys '{ESC}'
     Verdict (Test-Gone $id 'NoteBox') 'and Escape closes the box' "the keyboard at $(Get-Focus)"
+  }
+}
+
+# The list of every comment (ADR 11422): by the keyboard alone, its search, several rows at once, the page
+# that goes along and what stands pale on it.
+function Get-Rows([int]$process) { @(Read-Elements $process | Where-Object { $_.Kind -eq 'ListItem' -and $_.Name -match 'word \d+|^Page \d' }) }
+function Get-Marked([int]$process) { @(Get-Rows $process | Where-Object { Test-Chosen $_ }) }
+function Wait-Status([int]$process, [string]$wanted, [int]$seconds = 12) {
+  Wait-For $process { try { $_.Element.Current.AutomationId -eq 'CommentStatus' -and $_.Name -eq $wanted } catch { $false } } $seconds
+}
+function Show-Comments([string]$look) {
+  $papers = Start-Window "`"$commented`""
+  $id = $papers.Id
+  try {
+    Step "the list of comments in $look" {
+      $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 60
+      Set-Size $id $wide 760
+      Run-Command $id 'all comments'
+      $all = Wait-Status $id '6 comments'
+      $focus = Get-Focus
+      Verdict ($null -ne $all -and $focus -eq "Edit 'Search comments'") 'Comments lists them all with the keyboard in its search' "'$($all.Name)', the keyboard at $focus"
+      $rows = Get-Rows $id
+      $first = $rows | Where-Object Name -like '*word 1*' | Select-Object -First 1
+      Verdict ($rows[0].Name -like 'Page 1*' -and $first.Name -like '*Ada*word 1') 'a page has its name over its comments, and a row says whose it is and what it says' (($rows | ForEach-Object Name) -join ' | ')
+      Shoot "$look-comments"
+    }
+    Step "the comments by the keyboard in $look" {
+      Type-Keys '{DOWN}'
+      $focus = Get-Focus
+      Verdict ($focus -like "ListItem '*word 1'") 'Down goes from the search to the first comment' "the keyboard at $focus"
+      Type-Keys '{DOWN}'
+      Type-Keys '{DOWN}'
+      $focus = Get-Focus
+      $page = (Read-Page $id).Words
+      Verdict ($focus -like "ListItem '*word 3'" -and $page -eq '2') 'the arrows pass over the name of a page, and the page goes along' "the keyboard at $focus, page '$page'"
+      Type-Keys '+{DOWN}'
+      $chosen = Get-Marked $id
+      $accept = Get-Button $id 'Accept'
+      $dumb = @('Accept', 'Reject', 'Delete', 'Yellow', 'Green', 'Blue', 'Red' | Where-Object { -not (Get-Button $id $_ 2).Help })
+      Verdict ($chosen.Count -eq 2 -and $null -ne $accept -and $dumb.Count -eq 0) 'Shift and an arrow chooses two, for which there are more buttons, each with a sentence' "$($chosen.Count) chosen; without one: $($dumb -join ', ')"
+      Shoot "$look-comments-several"
+      Press $accept
+      $row = Wait-For $id { $_.Kind -eq 'ListItem' -and $_.Name -like '*word 4*Accepted*' }
+      Verdict ($null -ne $row) 'Accept marks them both, which their rows say' "'$($row.Name)'"
+    }
+    Step "a comment ticked and opened in $look" {
+      Click-On (Get-Change $id '*word 1*')
+      $page = (Read-Page $id).Words
+      Verdict ((Get-Marked $id).Count -eq 1 -and $page -eq '1') 'a click on a row chooses it and goes to its page' "$((Get-Marked $id).Count) chosen, page '$page'"
+      Type-Keys ' '
+      $done = Get-Change $id '*word 1*Done*'
+      Verdict ($null -ne $done) 'Space ticks it off' "'$($done.Name)'"
+      Type-Keys '{ENTER}'
+      $box = Get-Over $id 'NoteBox'
+      $words = Get-Text $id 'word 1'
+      Verdict ($null -ne $box -and $null -ne $words) 'and Enter opens its box' "'$($box.Name)', the keyboard at $(Get-Focus)"
+      Type-Keys '{ESC}'
+      $null = Test-Gone $id 'NoteBox'
+    }
+    Step "a comment deleted in $look" {
+      Click-On (Get-Change $id '*word 6*')
+      Type-Keys '{DELETE}'
+      $fewer = Wait-Status $id '5 comments'
+      $focus = Get-Focus
+      Verdict ($null -ne $fewer -and $focus -like "ListItem '*word*'") 'Delete takes a comment off, and the keyboard stays in the list' "'$($fewer.Name)', the keyboard at $focus"
+      Type-Keys '^z'
+      $all = Wait-Status $id '6 comments'
+      Verdict ($null -ne $all) 'and Ctrl+Z brings it back' "'$($all.Name)'"
+    }
+    Step "the search of the comments in $look" {
+      (Get-Over $id 'CommentSearch').Element.SetFocus()
+      Type-Keys 'ben'
+      $some = Wait-Status $id '3 of 6 comments'
+      $offer = Get-Button $id 'By Ben*'
+      Verdict ($null -ne $some -and $null -ne $offer) 'the search leaves the comments it finds and offers ways to go on' "'$($some.Name)', '$($offer.Name)'"
+      $pale = Get-Over $id 'CommentPale'
+      (Get-Pattern $pale ([System.Windows.Automation.TogglePattern])).Toggle()
+      Start-Sleep -Milliseconds 900
+      Verdict ([bool]$pale.Help) 'and a switch, which says what it does, draws the others pale on the page' "$($pale.Help)"
+      Shoot "$look-comments-search"
+      if ($offer) { Press $offer }
+      Start-Sleep -Milliseconds 700
+      $typed = (Get-Pattern (Get-Over $id 'CommentSearch') $value).Current.Value
+      Verdict ($typed -eq 'by:Ben ') 'a way that is taken stands in the search' "'$typed'"
+      (Get-Over $id 'CommentSearch').Element.SetFocus()
+      Type-Keys '{ESC}'
+      $all = Wait-Status $id '6 comments'
+      Verdict ($null -ne $all) 'Escape empties it, and all are back' "'$($all.Name)'"
+    }
+  } finally {
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
 }
 
@@ -1580,7 +1723,7 @@ function Show-Papers([string]$look) {
       $state = (Get-Pattern $shows ([System.Windows.Automation.TogglePattern])).Current.ToggleState
       Verdict ("$state" -eq 'On') 'Space on the tick beneath shows them' "$state"
       Shoot "$look-password-shown"
-      Type-Keys '+{TAB}^a^c'
+      foreach ($keys in '+{TAB}', '^a', '^c') { Type-Keys $keys }
       $copied = (Get-Clipboard) -join ''
       Verdict ($copied -eq 'nothing of a password') 'and even then none is copied' "the clipboard has $($copied.Length) letters"
       (Get-Pattern (Wait-For $id { $_.Name -eq 'More' -and $null -ne $_.Element.GetSupportedPatterns().Where({ $_ -eq $expand::Pattern })[0] }) $expand).Expand()
@@ -1633,6 +1776,45 @@ function Show-Papers([string]$look) {
   }
 }
 Show-Papers 'light'
+Show-Comments 'light'
+
+# As many comments as a long review of a book leaves, and more: they come while the window goes on, and the
+# last of them is a key away.
+$many = Join-Path ([IO.Path]::GetTempPath()) 'quorra-many-comments.pdf'
+New-Commented $many 1000 50
+$papers = Start-Window "`"$many`""
+$id = $papers.Id
+try {
+  Step 'fifty thousand comments' {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 60
+    Set-Size $id $wide 760
+    Run-Command $id 'all comments'
+    $began = Get-Date
+    $all = Wait-Status $id '50000 comments' 90
+    $took = ((Get-Date) - $began).TotalSeconds
+    Verdict ($null -ne $all) 'fifty thousand comments are read into the list' ('{0:n1} s' -f $took)
+    Type-Keys '{DOWN}'
+    Type-Keys '{END}'
+    $focus = Get-Focus
+    for ($look = 0; $look -lt 20 -and $focus -notlike '*word 50000*'; $look++) { Start-Sleep -Milliseconds 300; $focus = Get-Focus }
+    Verdict ($focus -like "ListItem '*word 50000'") 'End goes to the last of them' "the keyboard at $focus"
+    Shoot 'comments-many'
+    (Get-Over $id 'CommentSearch').Element.SetFocus()
+    $began = Get-Date
+    Type-Keys 'word 49999'
+    $one = Wait-Status $id '1 of 50000 comments' 30
+    $took = ((Get-Date) - $began).TotalSeconds
+    Verdict ($null -ne $one) 'and a search finds one among them' ('{0:n1} s with the typing' -f $took)
+    Type-Keys '{ESC}'
+    $all = Wait-Status $id '50000 comments' 30
+    Verdict ($null -ne $all) 'and gives them all back' "'$($all.Name)'"
+    $papers.Refresh()
+    Verdict ($papers.Responding) 'the window still answers' ('{0:n0} MiB' -f ($papers.WorkingSet64 / 1MB))
+  }
+} finally {
+  if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
+}
+Remove-Item $many
 
 # A document that opens with a password, and what a copy without one says before it asks for a place.
 $locked = Join-Path ([IO.Path]::GetTempPath()) 'quorra-behind-a-password.pdf'
@@ -1732,6 +1914,7 @@ function Show-Look([string]$look) {
     if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
   Show-Papers $look
+  Show-Comments $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

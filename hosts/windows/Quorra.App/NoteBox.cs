@@ -324,7 +324,11 @@ internal sealed class NoteBox
         row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         foreach (BoxButton button in shown.Buttons)
         {
-            ButtonBase made = Button(button);
+            ButtonBase made = Button(button,
+                () => commit("a button of the box", open => open.NoteBoxPress(button.Which)), say);
+            // Beneath the box: over the button it would lie on the words that are read. WinUI shows it to whom
+            // the keyboard is on it, too.
+            ToolTipService.SetPlacement(made, PlacementMode.Bottom);
             first ??= made;
             row.Children.Add(made);
         }
@@ -459,7 +463,9 @@ internal sealed class NoteBox
         return typed;
     }
 
-    private ButtonBase Button(BoxButton button)
+    /// <summary>A button about a comment, here and in the list of them: <paramref name="press"/> where it can
+    /// do something now, and else the reason said.</summary>
+    internal static ButtonBase Button(BoxButton button, Action press, Action<string> say)
     {
         ButtonBase made = button.On is bool on
             ? new CheckBox { IsChecked = on, MinWidth = 0 }
@@ -479,7 +485,7 @@ internal sealed class NoteBox
             }
             if (button.Enabled)
             {
-                commit("a button of the box", open => open.NoteBoxPress(button.Which));
+                press();
             }
             else
             {

@@ -65,13 +65,15 @@ internal sealed record Picture(
 /// The annotation held in QUORRA_KEY_E's mode, where it is or where a drag would put it, or null
 /// where nothing is held (ADR 8398).
 /// </param>
+/// <param name="Ringed">The comment gone to from the list of them, for a moment, or null.</param>
 internal sealed record Marks(
     IReadOnlyList<float[]> Selection,
     IReadOnlyList<float[]> Matches,
     IReadOnlyList<float[]> Highlights,
     float[]? Focus,
     float[] Traced,
-    float[]? Held);
+    float[]? Held,
+    float[]? Ringed);
 
 /// <summary>One widget of a field on the page shown, which this window places a control over.</summary>
 /// <param name="Field">§12.7.4.2's qualified name, which every commit addresses.</param>
@@ -724,7 +726,8 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             highlighted,
             focused == Native.QUORRA_OK ? corners : null,
             Traced(),
-            holding == Native.QUORRA_OK ? outline : null);
+            holding == Native.QUORRA_OK ? outline : null,
+            CommentRing());
     }
 
     /// <summary>

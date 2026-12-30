@@ -164,3 +164,23 @@ fn the_bar_comes_with_the_marking_and_goes_with_a_key() {
         Err(Status::NoAnswer)
     );
 }
+
+/// Words dragged over are marked and bring the bar, and so are words whose drag the caller hears nothing
+/// of but its two ends.
+#[test]
+fn a_drag_over_words_brings_the_bar() {
+    for between in [true, false] {
+        let mut window = opened("drag.pdf");
+        let _ = owed(&mut window);
+        let from = on_page(&window, (51.0, 305.0));
+        let to = on_page(&window, (150.0, 305.0));
+        window.pointer(from, PointerAction::Pressed);
+        if between {
+            window.pointer(to, PointerAction::Dragged);
+        }
+        window.pointer(to, PointerAction::Released);
+        assert_eq!(owed(&mut window).1, Some(BarKind::Comes), "{between}");
+        let marked = window.reads().selection_quads().expect("words are marked");
+        assert!(!marked.is_empty(), "{between}");
+    }
+}

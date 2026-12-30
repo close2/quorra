@@ -12,11 +12,11 @@
 
 use pdf_render::{Path, PathCommand};
 use viewer_host::command_search::chord_words;
-use viewer_host::menu::{self, Does, Entry, Submenu};
+use viewer_host::menu::{self, Entry, Submenu};
 use viewer_host::picture::{PictureSize, picture};
 use viewer_host::ribbon::in_two_lines;
 use viewer_host::tools;
-use viewer_host::{Key, Modifiers, Tab};
+use viewer_host::{Key, Modifiers};
 
 use crate::keyboard::{ActKind, SYSTEM};
 use crate::{Status, Window};
@@ -174,9 +174,6 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
 
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
-    if matches!(entry.does, Does::Panel(Tab::Comments)) {
-        return Some(crate::tabs::NO_LIST);
-    }
     match window {
         Some(window) => entry.dimmed(&window.state),
         None => entry.without_a_document(SYSTEM).err(),

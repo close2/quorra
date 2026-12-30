@@ -19,8 +19,8 @@ use crate::{Status, answers::Popups};
 /// The words being marked in a window.
 #[derive(Debug, Default)]
 pub(super) struct Marking {
-    /// Whether the press that is down went to the page, so that its end may have marked words.
-    pub(super) pressed: bool,
+    /// Where the press that is down on the page was last heard of: its end may have marked words.
+    pub(super) pressed: Option<(f32, f32)>,
     /// How the words were marked that a bar is to come for, until its place is asked.
     by: Option<By>,
 }

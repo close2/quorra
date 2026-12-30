@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        597,
+        618,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -242,6 +242,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_menus_and_the_tools(&mut expected);
     the_ribbon(&mut expected);
     the_box_of_a_note(&mut expected);
+    the_comments(&mut expected);
     the_settings(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
@@ -1076,6 +1077,42 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
+/// What is read of the list of comments and of a row of it, and what is done to the chosen ones (ADR
+/// 11422).
+fn the_comments(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{CommentActKind, CommentTextKind, CommentsTextKind};
+    for (name, value) in [
+        ("COMMENTS_HINT", CommentsTextKind::Hint as i64),
+        ("COMMENTS_PIN", CommentsTextKind::Pin as i64),
+        ("COMMENTS_PIN_TIP", CommentsTextKind::PinTip as i64),
+        ("COMMENTS_PALE", CommentsTextKind::Pale as i64),
+        ("COMMENTS_PALE_TIP", CommentsTextKind::PaleTip as i64),
+        ("COMMENTS_STATUS", CommentsTextKind::Status as i64),
+        ("COMMENTS_SOUGHT", CommentsTextKind::Sought as i64),
+        ("COMMENTS_OFFER_LABEL", CommentsTextKind::OfferLabel as i64),
+        ("COMMENTS_OFFER_TEXT", CommentsTextKind::OfferText as i64),
+        ("COMMENTS_ACT_LABEL", CommentsTextKind::ActLabel as i64),
+        ("COMMENTS_ACT_TIP", CommentsTextKind::ActTip as i64),
+        ("COMMENT_HEAD", CommentTextKind::Head as i64),
+        ("COMMENT_WORDS", CommentTextKind::Words as i64),
+        ("COMMENT_MARKED", CommentTextKind::Marked as i64),
+        ("COMMENT_SAID", CommentTextKind::Said as i64),
+        ("COMMENT_SPOKEN", CommentTextKind::Spoken as i64),
+        ("COMMENT_ACT_REPLY", CommentActKind::Reply as i64),
+        ("COMMENT_ACT_DONE", CommentActKind::Done as i64),
+        ("COMMENT_ACT_CHANGE", CommentActKind::Change as i64),
+        ("COMMENT_ACT_DELETE", CommentActKind::Delete as i64),
+        ("COMMENT_ACT_ACCEPT", CommentActKind::Accept as i64),
+        ("COMMENT_ACT_REJECT", CommentActKind::Reject as i64),
+        ("COMMENT_ACT_YELLOW", CommentActKind::Yellow as i64),
+        ("COMMENT_ACT_GREEN", CommentActKind::Green as i64),
+        ("COMMENT_ACT_BLUE", CommentActKind::Blue as i64),
+        ("COMMENT_ACT_RED", CommentActKind::Red as i64),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
+}
+
 /// The ribbon's lists, words, shapes, steps and what its letters reach (ADR 11204).
 fn the_ribbon(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::{ReachKind, RibbonKind, RibbonStep, RibbonTextKind, ShapeKind};
@@ -1125,12 +1162,11 @@ fn the_tabs(expected: &mut BTreeMap<String, i64>) {
         ("FILES", Tab::Files),
         ("ARTICLES", Tab::Articles),
         ("DOCUMENT", Tab::Document),
+        ("COMMENTS", Tab::Comments),
     ] {
         expected.insert(
             format!("QUORRA_TAB_{name}"),
-            viewer_ffi::number_of_a_tab(tab)
-                .and_then(|at| i64::try_from(at).ok())
-                .unwrap_or(i64::MAX),
+            i64::try_from(viewer_ffi::number_of_a_tab(tab)).unwrap_or(i64::MAX),
         );
     }
     expected.insert(
@@ -1171,6 +1207,7 @@ fn the_window(expected: &mut BTreeMap<String, i64>) {
         ("SETTINGS", OwedKind::Settings),
         ("NOTE_BOX", OwedKind::NoteBox),
         ("MARKED_BAR", OwedKind::MarkedBar),
+        ("COMMENTS", OwedKind::Comments),
     ] {
         expected.insert(format!("QUORRA_OWED_{name}"), i64::from(kind.code()));
     }

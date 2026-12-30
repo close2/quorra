@@ -118,7 +118,6 @@ public sealed partial class MainWindow : Window
             AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
         }
         dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Broke);
-        panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty, () => window, Guard, Commit, ToThePage);
         PermissionsButton.Click += (_, _) =>
         {
             if (window is QuorraWindow open)
@@ -128,6 +127,9 @@ public sealed partial class MainWindow : Window
         };
         menus = new WindowMenus(Menu, FromAMenu, ShowCommands);
         Style Look(string name) => (Style)Root.Resources[name];
+        panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty,
+            new CommentsPanel(CommentsRoom, Look, () => window, Guard, Commit, Say, ToThePage),
+            () => window, Guard, Commit, ToThePage);
         commandList = new CommandList(CommandsOver, Look, () => Area.ActualHeight, () => window, Guard,
             FromAMenu, Say, ToThePage);
         ribbon = new Ribbon(new RibbonRooms(RibbonBar, RibbonLine, RibbonBeneath, RibbonOver), Look,
@@ -553,6 +555,9 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_MARKED_BAR:
                 markedBar.Become(open, owed.Changed, scale);
+                break;
+            case Native.QUORRA_OWED_COMMENTS:
+                panels.CommentsMoved(open);
                 break;
             case Native.QUORRA_OWED_CLIPBOARD:
                 Copy(owed.Text);

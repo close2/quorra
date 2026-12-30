@@ -2666,7 +2666,9 @@ typedef struct quorra_owed quorra_owed;
                                  * elsewhere: quorra_window_note_box_read */
 #define QUORRA_OWED_MARKED_BAR 27u /* the bar at the marked words: quorra_owed_marked_bar says what
                                    * becomes of it */
-#define QUORRA_OWED_KIND_COUNT 28u
+#define QUORRA_OWED_COMMENTS 28u /* the list of comments, while it is in sight, has something else to say:
+                                 * quorra_window_comments_read */
+#define QUORRA_OWED_KIND_COUNT 29u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2700,6 +2702,10 @@ typedef struct quorra_notice_list quorra_notice_list;
 typedef struct quorra_commands quorra_commands;
 /* The box of a note, quorra_window_note_box_read's, freed with quorra_note_box_free. */
 typedef struct quorra_note_box quorra_note_box;
+/* The list of every comment, quorra_window_comments_read's, freed with quorra_comments_free, and one row
+ * of it, quorra_window_comment_read's, freed with quorra_comment_free. */
+typedef struct quorra_comments quorra_comments;
+typedef struct quorra_comment quorra_comment;
 /* A dialogue that is a list, quorra_window_list_read's, released with quorra_list_free. */
 typedef struct quorra_list quorra_list;
 
@@ -3216,9 +3222,9 @@ int32_t quorra_window_set_group(quorra_window *window, uint32_t number, uint16_t
                                 bool on);
 int32_t quorra_window_extract(quorra_window *window, const char *name);
 
-/* The panels a window offers, in the order every window offers them (RFC 0010 section 5): the
- * outline is quorra_window_outline_read's, the pages quorra_window_page_count's with a label and a
- * thumbnail each, and the other four quorra_panel's. QUORRA_TAB_COUNT against quorra_tab_count()
+/* The panels a window offers (RFC 0010 section 5): the outline is quorra_window_outline_read's, the
+ * pages quorra_window_page_count's with a label and a thumbnail each, the comments
+ * quorra_window_comments_read's, and the other four quorra_panel's. QUORRA_TAB_COUNT against quorra_tab_count()
  * at startup says a panel was added; quorra_tab_label is the tab's one wording. */
 #define QUORRA_TAB_CONTENTS 0u  /* §12.3.3's outline */
 #define QUORRA_TAB_PAGES    1u  /* §12.3.4's pages */
@@ -3226,7 +3232,8 @@ int32_t quorra_window_extract(quorra_window *window, const char *name);
 #define QUORRA_TAB_FILES    3u  /* §7.11.4's embedded files */
 #define QUORRA_TAB_ARTICLES 4u  /* §12.4.3's article threads */
 #define QUORRA_TAB_DOCUMENT 5u  /* §14.3's information and metadata */
-#define QUORRA_TAB_COUNT    6u
+#define QUORRA_TAB_COMMENTS 6u  /* §12.5.6.2's markup annotations, by page */
+#define QUORRA_TAB_COUNT    7u
 uint32_t quorra_tab_count(void);
 int32_t quorra_tab_label(uint32_t tab, char *out, size_t cap, size_t *needed);
 
@@ -3714,6 +3721,97 @@ int32_t quorra_window_marked_bar_place(quorra_window *window, float wide, float 
                                        float *x, float *y);
 /* Escape in it. */
 int32_t quorra_window_marked_bar_leave(quorra_window *window);
+
+/* ------------------------------------------------------------------------------------------------
+ * The list of every comment of the document in front (ADR 11422): the panel QUORRA_TAB_COMMENTS. Its rows
+ * are a page's name and beneath it that page's comments, and there may be a hundred thousand of them: a
+ * caller has a list of as many rows, moves it by the changes, and asks for what a row says as it draws it.
+ * Nothing is read before the caller says that the list is in sight. While it is, the window is owed a
+ * QUORRA_OWED_COMMENTS whenever quorra_window_comments_read has something else to say.
+ */
+/* The panel is on the screen and turned to, or is no longer. */
+int32_t quorra_window_comments_in_sight(quorra_window *window, bool in_sight);
+/* The list, freed with quorra_comments_free. What moved of its rows since the last read is told once.
+ * `anew`, the caller has no rows and wants them all; `typing`, a person is in the search, and the ways to
+ * go on with it come too. */
+int32_t quorra_window_comments_read(quorra_window *window, bool anew, bool typing,
+                                    quorra_comments **comments);
+void quorra_comments_free(quorra_comments *comments);
+/* How many rows there are now, and how many changes, runs of chosen rows, ways to go on with the search and
+ * acts are read below. `anew`, they are other rows than the caller had, as in another document: it takes
+ * `rows` new ones and there are no changes. Each may be NULL. */
+int32_t quorra_comments_shape(const quorra_comments *comments, size_t *rows, bool *anew, size_t *changes,
+                              size_t *chosen, size_t *offers, size_t *acts);
+/* The row the keyboard is on and the row to bring to the top now because the page did, -1 for none; and the
+ * two switches. Each may be NULL. */
+int32_t quorra_comments_stands(const quorra_comments *comments, int64_t *current, int64_t *top,
+                               bool *pinned, bool *pale);
+/* A change, carried out in their order: at `at`, `removed` rows go and `added` come. Where both are the
+ * same the rows say something else and are the same rows. */
+int32_t quorra_comments_change(const quorra_comments *comments, size_t index, size_t *at, size_t *removed,
+                               size_t *added);
+/* Chosen rows next to each other. */
+int32_t quorra_comments_chosen(const quorra_comments *comments, size_t index, size_t *first, size_t *many);
+/* What is done to the chosen rows, for one and for several. */
+#define QUORRA_COMMENT_ACT_REPLY  0u /* in the comment's box */
+#define QUORRA_COMMENT_ACT_DONE   1u /* a tick */
+#define QUORRA_COMMENT_ACT_CHANGE 2u /* a note's own words, in its box */
+#define QUORRA_COMMENT_ACT_DELETE 3u
+#define QUORRA_COMMENT_ACT_ACCEPT 4u /* this and the rest for several alone */
+#define QUORRA_COMMENT_ACT_REJECT 5u
+#define QUORRA_COMMENT_ACT_YELLOW 6u
+#define QUORRA_COMMENT_ACT_GREEN  7u
+#define QUORRA_COMMENT_ACT_BLUE   8u
+#define QUORRA_COMMENT_ACT_RED    9u
+/* Which, whether it can do something now, whether it is a tick, whether that is on, and the colour it gives
+ * as 0xFFRRGGBB, 0 for none. Each but `which` may be NULL. */
+int32_t quorra_comments_act(const quorra_comments *comments, size_t index, uint32_t *which, bool *enabled,
+                            bool *ticks, bool *on, uint32_t *colour);
+#define QUORRA_COMMENTS_HINT        0u  /* what the search says while nothing is typed in it */
+#define QUORRA_COMMENTS_PIN         1u  /* the switch that holds the list still, and what it does */
+#define QUORRA_COMMENTS_PIN_TIP     2u
+#define QUORRA_COMMENTS_PALE        3u  /* the switch for the page, and what it does */
+#define QUORRA_COMMENTS_PALE_TIP    4u
+#define QUORRA_COMMENTS_STATUS      5u  /* how many there are and how far the reading is */
+#define QUORRA_COMMENTS_SOUGHT      6u  /* what is typed in the search */
+#define QUORRA_COMMENTS_OFFER_LABEL 7u  /* the way to go on at `index` */
+#define QUORRA_COMMENTS_OFFER_TEXT  8u  /* what the search holds once it is taken */
+#define QUORRA_COMMENTS_ACT_LABEL   9u  /* the act at `index` */
+#define QUORRA_COMMENTS_ACT_TIP     10u /* what it will do, or why it can do nothing now */
+int32_t quorra_comments_text(const quorra_comments *comments, uint32_t part, size_t index, char *out,
+                             size_t cap, size_t *needed);
+/* One row, asked for as it is drawn and freed with quorra_comment_free. */
+int32_t quorra_window_comment_read(const quorra_window *window, size_t row, quorra_comment **comment);
+void quorra_comment_free(quorra_comment *comment);
+/* Whether it is a page's name, which is passed over and never chosen; whether it is chosen; and the colour
+ * of the comment as 0xFFRRGGBB, 0 for none. Each may be NULL. */
+int32_t quorra_comment_shape(const quorra_comment *comment, bool *heading, bool *chosen, uint32_t *colour);
+#define QUORRA_COMMENT_HEAD   0u /* who and when, or the page's name */
+#define QUORRA_COMMENT_WORDS  1u /* what it says, or empty */
+#define QUORRA_COMMENT_MARKED 2u /* the words it marks, shown pale and cut to two lines, or empty */
+#define QUORRA_COMMENT_SAID   3u /* its states and answers, a line for each, shown pale, or empty */
+#define QUORRA_COMMENT_SPOKEN 4u /* all of it as a screen reader says it */
+int32_t quorra_comment_text(const quorra_comment *comment, uint32_t part, char *out, size_t cap,
+                            size_t *needed);
+/* What is typed in the search, told after every key. */
+int32_t quorra_window_comments_seek(quorra_window *window, const char *text);
+/* The switches. A person who scrolls the list has pressed in the first: the caller says so. */
+int32_t quorra_window_comments_pin(quorra_window *window, bool on);
+int32_t quorra_window_comments_pale(quorra_window *window, bool on);
+/* The rows a person chose, `count` pairs of a first row and how many. One alone is where the keyboard is,
+ * and the page goes there. */
+int32_t quorra_window_comments_choose(quorra_window *window, const size_t *runs, size_t count);
+/* The keyboard goes `by` comments on, over the pages' names, and the page with it; `extends` chooses all
+ * between. A step too long ends at the first or the last; 0 goes to the first of the page in view where
+ * the keyboard is on none. `row` is where it is then. QUORRA_NO_ANSWER in a list without a comment. */
+int32_t quorra_window_comments_step(quorra_window *window, int32_t by, bool extends, size_t *row);
+int32_t quorra_window_comments_act(quorra_window *window, uint32_t which);
+/* The box of the comment the keyboard is on, quorra_window_note_box_read's. */
+int32_t quorra_window_comments_open(quorra_window *window);
+/* The outline of the comment the page has just gone to, `quad` eight floats as quorra_quads_get's, for the
+ * seven tenths of a second in which it is ringed; QUORRA_NO_ANSWER at every other time. It is one of the
+ * marks QUORRA_REPAINT_MARKS tells of. */
+int32_t quorra_window_comment_ring(const quorra_window *window, float *quad);
 
 /* ------------------------------------------------------------------------------------------------
  * The menu under the pointer: what a right click, a long press or the menu key offers for the thing it

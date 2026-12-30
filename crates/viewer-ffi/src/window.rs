@@ -60,6 +60,9 @@ mod chrome_tests;
 #[cfg(test)]
 mod closing_tests;
 mod commands;
+mod commenting;
+#[cfg(test)]
+mod commenting_tests;
 mod context_menu;
 #[cfg(test)]
 mod context_menu_tests;
@@ -144,6 +147,9 @@ use viewer_host::native_window::{
 use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
+pub use commenting::{
+    Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
+};
 pub use context_menu::AskedKind;
 pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
@@ -261,6 +267,8 @@ pub struct Window {
     context_menu: Option<viewer_host::context_menu::Opened>,
     /// The words being marked, which a bar is to come for (ADR 11421).
     marking: noting::Marking,
+    /// What the caller has of the list of comments.
+    commenting: commenting::Commenting,
     /// Why what was typed last into the page's or the size's field meant nothing; empty where it
     /// did.
     typed_wrong: String,
@@ -353,6 +361,7 @@ impl Window {
             line: message_line::Line::default(),
             context_menu: None,
             marking: noting::Marking::default(),
+            commenting: commenting::Commenting::default(),
             #[cfg(test)]
             holding: false,
         })
@@ -540,6 +549,10 @@ impl Window {
         if let Some(at) = self.line.again {
             let left = at.saturating_duration_since(std::time::Instant::now());
             interval = Some(interval.map_or(left, |interval| interval.min(left)));
+        }
+        if self.comments_want_a_look() {
+            let look = viewer_host::comment_list::LOOK;
+            interval = Some(interval.map_or(look, |interval| interval.min(look)));
         }
         // A search with pages left takes its next page as soon as the caller's loop is idle.
         if self.state.search_step().is_some() {
@@ -803,11 +816,27 @@ impl Window {
         match action {
             PointerAction::Moved => self.the_pointer_leaves_the_bar(at),
             PointerAction::Released => viewer_host::noting::clicked(&mut self.state, at),
-            PointerAction::Pressed => self.marking.pressed = true,
-            PointerAction::Dragged => {}
+            PointerAction::Pressed => self.marking.pressed = Some(at),
+            PointerAction::Dragged => {
+                self.marking.pressed = self.marking.pressed.map(|_| at);
+            }
+        }
+        // A press let go elsewhere than it was last heard of was dragged there, and a system that is busy
+        // tells a caller of the two ends alone.
+        let lifted = action == PointerAction::Released;
+        let began = if lifted {
+            self.marking.pressed.take()
+        } else {
+            None
+        };
+        if began.is_some_and(|heard| heard != at) {
+            self.dispatch(Command::Pointer {
+                at,
+                action: PointerAction::Dragged,
+            });
         }
         self.dispatch(Command::Pointer { at, action });
-        if action == PointerAction::Released && std::mem::take(&mut self.marking.pressed) {
+        if began.is_some() {
             self.words_were_marked(viewer_host::marked_bar::By::ThePointer(at));
         }
     }
@@ -1303,6 +1332,7 @@ impl Window {
         if self.state.viewer.is_scrolling() {
             self.read_ahead_at_rest();
         }
+        self.look_at_the_comments();
         self.ask_what_the_front_owes();
         let now = std::time::Instant::now();
         self.look_at_the_line(now);
@@ -2054,7 +2084,7 @@ impl NativeWindow for Window {
         };
         let panel = (mode != pdf_model::viewer_preferences::PageMode::FullScreen).then(|| {
             viewer_host::Tab::at_opening(mode, collection.as_ref())
-                .and_then(crate::tabs::number)
+                .map(crate::tabs::number)
                 .and_then(|tab| i32::try_from(tab).ok())
                 .unwrap_or(-1)
         });

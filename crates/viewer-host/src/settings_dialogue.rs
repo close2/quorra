@@ -383,7 +383,7 @@ fn choices(name: Name) -> Vec<(String, Value)> {
 }
 
 /// `word` with a capital.
-fn capital(word: &str) -> String {
+pub(crate) fn capital(word: &str) -> String {
     let mut signs = word.chars();
     signs
         .next()
@@ -427,6 +427,11 @@ pub fn answered(name: Name, given: Given<'_>) -> Result<Value, String> {
         }
         .to_owned()),
     }
+}
+
+/// The name of `name`'s row.
+pub(crate) const fn called(name: Name) -> &'static str {
+    words(name).0
 }
 
 /// The name and the sentence of `name`'s row.

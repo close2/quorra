@@ -114,8 +114,7 @@ impl Window {
         let why = match tab {
             Tab::Pages => nothing(self.reads().page_count() == Ok(0)),
             Tab::Files => nothing(self.reads().attachments().map_or(0, |files| files.len()) == 0),
-            // Not among `crate::TABS`.
-            Tab::Comments => None,
+            Tab::Comments => self.why_no_comments(),
             Tab::Contents if self.state.preparing.is_some() => None,
             // The four a person says of a document stand there whether it says them or not.
             Tab::Document => nothing(self.reads().properties().is_err()),

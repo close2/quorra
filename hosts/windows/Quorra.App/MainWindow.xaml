@@ -35,6 +35,12 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
             </Style>
+            <!-- What has a colour of its own beside a comment, with an edge so that a pale one is seen on any
+                 ground (CommentsPanel.cs). -->
+            <Style x:Key="OfAColour" TargetType="Border">
+                <Setter Property="BorderBrush" Value="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
             <!-- The line above the page (MessageLine.cs), in the colours WinUI gives the kinds of its InfoBar. -->
             <Style x:Key="MessageInforms" TargetType="Grid">
                 <Setter Property="Background" Value="{ThemeResource InfoBarInformationalSeverityBackgroundBrush}" />
@@ -117,6 +123,7 @@
                     <ComboBox x:Name="PanelChoice" Margin="8" HorizontalAlignment="Stretch" AutomationProperties.Name="Panel" />
                     <TextBlock x:Name="PanelEmpty" Margin="16,4" TextWrapping="Wrap" Visibility="Collapsed" />
                     <ListView x:Name="PanelRows" IsItemClickEnabled="True" SelectionMode="None" />
+                    <Grid x:Name="CommentsRoom" Visibility="Collapsed" />
                 </StackPanel>
             </NavigationView.PaneCustomContent>
         <!-- The page, and above it the bar of the task and the line: over the strip at its top, or in the room

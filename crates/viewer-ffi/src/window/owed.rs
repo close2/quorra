@@ -124,11 +124,13 @@ pub enum OwedKind {
     /// The bar at the marked words comes, goes or is given the keyboard, `quorra_owed_marked_bar`
     /// says which (ADR 11421).
     MarkedBar = 27,
+    /// The list of comments has something else to say, `quorra_window_comments_read` (ADR 11422).
+    Comments = 28,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 28;
+    pub const COUNT: u32 = 29;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -168,6 +170,7 @@ impl OwedKind {
             25 => Self::Settings,
             26 => Self::NoteBox,
             27 => Self::MarkedBar,
+            28 => Self::Comments,
             _ => return None,
         })
     }
@@ -204,6 +207,7 @@ impl OwedKind {
             Self::Settings => "settings\0",
             Self::NoteBox => "note box\0",
             Self::MarkedBar => "marked bar\0",
+            Self::Comments => "comments\0",
         }
     }
 }
@@ -309,6 +313,8 @@ pub(crate) enum Owed {
     NoteBox,
     /// What becomes of the bar at the marked words.
     MarkedBar(super::noting::BarKind),
+    /// The list of comments read again.
+    Comments,
 }
 
 impl Owed {
@@ -344,6 +350,7 @@ impl Owed {
             Self::Settings => OwedKind::Settings,
             Self::NoteBox => OwedKind::NoteBox,
             Self::MarkedBar(_) => OwedKind::MarkedBar,
+            Self::Comments => OwedKind::Comments,
         }
     }
 
@@ -378,7 +385,8 @@ impl Owed {
             | Self::Settings
             | Self::Strip
             | Self::NoteBox
-            | Self::MarkedBar(_) => None,
+            | Self::MarkedBar(_)
+            | Self::Comments => None,
         }
     }
 }
@@ -438,7 +446,12 @@ impl Owing {
                     None => self.records.push(Owed::Panels(later)),
                 }
             }
-            Owed::Place | Owed::Popups | Owed::Strip | Owed::Settings | Owed::NoteBox
+            Owed::Place
+            | Owed::Popups
+            | Owed::Strip
+            | Owed::Settings
+            | Owed::NoteBox
+            | Owed::Comments
                 if self.records.contains(&owed) => {}
             Owed::Title(title) => {
                 match self
@@ -789,6 +802,7 @@ mod tests {
             OwedKind::Settings => Owed::Settings,
             OwedKind::NoteBox => Owed::NoteBox,
             OwedKind::MarkedBar => Owed::MarkedBar(super::super::noting::BarKind::Comes),
+            OwedKind::Comments => Owed::Comments,
         }
     }
 
