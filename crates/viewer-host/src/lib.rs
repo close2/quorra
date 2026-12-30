@@ -245,6 +245,7 @@ mod scratch_dir;
 pub mod script_asks;
 pub mod script_timers;
 pub mod settings_dialogue;
+pub mod signed_changes;
 pub mod sound;
 pub mod spool;
 pub mod stamp;

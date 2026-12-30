@@ -4569,6 +4569,53 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
     found
 }
 
+/// Every revision's `/UR3` signature: those the cross-reference chain leads to, then those of `earlier`
+/// revisions it does not.
+#[must_use]
+pub fn every_usage_rights_signature(
+    earlier: &EarlierSignatures,
+    document: &Document,
+) -> Vec<Signature> {
+    let mut found = usage_rights_signatures(document);
+    for hidden in &earlier.usage_rights {
+        if !found
+            .iter()
+            .any(|kept| kept.is_the_same_signature_as(hidden))
+        {
+            found.push(hidden.clone());
+        }
+    }
+    found
+}
+
+/// Every signature `document`'s file holds, each once and in the one order every reader of them
+/// counts by: those of the current form, those of `usage_rights`
+/// ([`every_usage_rights_signature`]) and of the current `/DocMDP` that no field names, and last those
+/// of `earlier` revisions alone.
+#[must_use]
+pub fn every_signature(
+    permissions: &Permissions,
+    usage_rights: &[Signature],
+    earlier: &EarlierSignatures,
+    document: &Document,
+) -> Vec<Signature> {
+    let mut found = signatures(document);
+    for extra in usage_rights
+        .iter()
+        .chain(permissions.doc_mdp_signature.as_ref())
+    {
+        if !found
+            .iter()
+            .any(|listed| listed.is_the_same_signature_as(extra))
+        {
+            found.push(extra.clone());
+        }
+    }
+    // One that is a usage rights signature as well is among those above.
+    found.extend(earlier.signatures.iter().cloned());
+    found
+}
+
 /// Whether `document`'s file says that it holds an earlier revision, so that [`earlier_signatures`]
 /// has more to read than the file as it stands.
 ///

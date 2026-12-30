@@ -14,7 +14,8 @@ mod changed_documents;
 
 use changed_documents::{Sample, beyond_the_trial, changed, looking_signed};
 use pdf_difference::{
-    Baselines, Budget, Elsewhere, Found, NoBaseline, On, Property, Since, WhatHappened, look,
+    Baselines, Budget, CannotSay, Elsewhere, Found, Grade, Kind, NoBaseline, On, Property, Report,
+    Since, Survey, What, WhatHappened, look,
 };
 use pdf_model::Pages;
 use pdf_render::{Point, Rect};
@@ -119,6 +120,7 @@ fn check(name: &str, document: &Document, page: usize, expected: &[Expected]) {
             On::AnAnnotation {
                 object,
                 signature,
+                field: _,
                 covers_words,
                 covers_drawing: _,
             } => {
@@ -438,9 +440,10 @@ fn a_picture_stored_again_is_told_beside_the_places() {
         let seen = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
         assert_eq!(seen.places, [], "{name}");
         assert!(!seen.undrawn, "{name}");
-        let [area] = seen.stored_again[..] else {
+        let [(area, ref versions)] = seen.stored_again[..] else {
             panic!("{name}: one picture")
         };
+        assert_eq!(versions, &[0], "{name}");
         let stated = [area.min.x, area.min.y, area.max.x, area.max.y];
         assert!(
             stated
@@ -607,6 +610,157 @@ fn only_what_was_signed_is_a_version_and_an_untouched_one_ends_the_work() {
             }
         }
     }
+}
+
+/// All that is found, as a process of its own hands it over: the survey, and then every page to look at.
+fn report(document: &Document) -> Report {
+    let baselines = Baselines::of(document, &plenty());
+    let survey = Survey::of(&baselines);
+    let pages = survey.to_look_at.clone();
+    let mut report = Report::default();
+    report.surveyed(survey);
+    for page in pages {
+        assert!(report.is_coming() && report.at_least() && !report.is_unchanged());
+        report.seen(page, baselines.look(document, page, &plenty()));
+    }
+    assert!(!report.is_coming());
+    report
+}
+
+fn in_a_word(what: &What) -> &'static str {
+    match what {
+        What::Place { kind, .. } => match kind {
+            Kind::Text => "text",
+            Kind::Picture => "picture",
+            Kind::Drawing => "drawing",
+            Kind::Comment => "comment",
+            Kind::Field(Some(_)) => "field",
+            Kind::Field(None) => "field without a value",
+            Kind::Signature => "signature",
+            Kind::Unknown => "unknown",
+        },
+        What::FieldUnlikeItsBox { .. } => "field unlike its box",
+        What::PageAdded(_) => "page added",
+        What::PageTakenOut(_) => "page taken out",
+        What::PagesReordered => "pages reordered",
+        What::PageReshaped(_) => "page reshaped",
+        What::PageWrittenAnew(_) => "page written anew",
+        What::PictureStoredAgain { .. } => "picture stored again",
+        What::Elsewhere(Elsewhere::Script(_)) => "script",
+        What::Elsewhere(Elsewhere::Attachment { .. }) => "attachment",
+        What::Elsewhere(Elsewhere::Property { .. }) => "property",
+        What::Elsewhere(Elsewhere::Layers) => "layers",
+        What::Elsewhere(Elsewhere::SignatureTakenOut { .. }) => "signature taken out",
+        What::Elsewhere(Elsewhere::Unnamed { .. }) => "unnamed",
+        What::Elsewhere(_) => "another",
+    }
+}
+
+/// How loud each change is follows from what is drawn and said (ADR 11105): a further signature says
+/// nothing by itself, a comment beside the text is told, and whatever changes what a person reads, hides
+/// or lies over something is a warning.
+#[test]
+fn each_change_has_the_grade_its_look_gives_it() {
+    use Grade::{Loud, Quiet, Told};
+    let signed = (Quiet, "signature");
+    let cases: [(&str, &[(Grade, &str)]); 19] = [
+        ("20", &[signed]),
+        ("21", &[(Loud, "text"), signed]),
+        ("22", &[(Loud, "text"), signed]),
+        ("23", &[(Told, "page written anew"), signed]),
+        ("25", &[signed, (Loud, "script")]),
+        ("26", &[signed, (Told, "attachment")]),
+        ("29", &[(Loud, "field unlike its box"), signed]),
+        ("30", &[signed, (Loud, "page added")]),
+        ("31", &[(Loud, "page taken out")]),
+        ("35", &[(Loud, "signature")]),
+        ("36", &[(Loud, "picture")]),
+        ("37", &[(Told, "picture stored again")]),
+        ("38", &[signed, (Told, "property")]),
+        ("39", &[(Loud, "text"), signed]),
+        ("44", &[(Quiet, "field")]),
+        ("box-over-a-rule", &[(Told, "comment")]),
+        ("box-over-a-scan", &[(Loud, "signature")]),
+        (
+            "signature-taken-out",
+            &[(Loud, "text"), signed, (Loud, "signature taken out")],
+        ),
+        ("an-entry-of-no-meaning", &[signed, (Loud, "unnamed")]),
+    ];
+    for (name, expected) in cases {
+        let changes = report(&open(&sample(name))).changes();
+        let found: Vec<_> = changes
+            .iter()
+            .map(|change| (change.grade, in_a_word(&change.what)))
+            .collect();
+        assert_eq!(found, expected, "{name}");
+    }
+    // Between the two signatures: Anna's version differs, and Jonas signed what is there.
+    let between = report(&open(&sample("22"))).changes();
+    assert_eq!(
+        (&between[0].differs_from[..], between[0].before),
+        (&[0][..], Some(1))
+    );
+    let after = report(&open(&sample("21"))).changes();
+    assert_eq!(
+        (&after[0].differs_from[..], after[0].before),
+        (&[0, 1][..], None)
+    );
+}
+
+/// Only where every version was compared to the end, and nothing but signing and filling in by leave
+/// is found, may it be said that what is there is what was signed.
+#[test]
+fn unchanged_is_said_only_of_what_was_compared_to_the_end() {
+    for (name, unchanged) in [
+        ("20", true),
+        ("44", true),
+        ("62", true),
+        ("23", false),
+        ("38", false),
+        ("40", false),
+        ("a-picture-nobody-can-read", false),
+        ("00", false),
+    ] {
+        let report = report(&open(&sample(name)));
+        assert_eq!(report.is_unchanged(), unchanged, "{name}");
+    }
+    let altered = report(&open(&sample("40")));
+    assert_eq!(altered.cannot_say(), CannotSay::TheDocument);
+    let unreadable = report(&open(&sample("a-picture-nobody-can-read")));
+    assert_eq!(unreadable.cannot_say(), CannotSay::Pages(vec![0]));
+    assert!(unreadable.at_least());
+
+    let mut never_began = Report::default();
+    assert!(never_began.is_coming());
+    never_began.ended();
+    assert_eq!(never_began.cannot_say(), CannotSay::TheDocument);
+    assert!(!never_began.is_coming() && never_began.at_least() && !never_began.is_unchanged());
+
+    let document = open(&sample("21"));
+    let mut cut_short = Report::default();
+    cut_short.surveyed(Survey::of(&Baselines::of(&document, &plenty())));
+    cut_short.ended();
+    assert_eq!(cut_short.cannot_say(), CannotSay::Pages(vec![0]));
+}
+
+/// A page of many equal marks that all moved is drawn, and its places are where they stand (ADR 11438).
+#[test]
+fn a_dense_page_that_moved_as_a_whole_gives_its_places() {
+    let document = open(&sample("every-square-moved"));
+    let seen = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
+    assert!(!seen.undrawn);
+    // One for each row of squares, two points apart.
+    assert_eq!(seen.places.len(), 120);
+    let marked = seen.places.iter().map(|found| found.place.area);
+    let marked = marked.reduce(Rect::union).unwrap();
+    // From the first square's left edge to the last one's right, and from their foot to their top.
+    let all = Rect {
+        min: Point::new(50.0, 100.0),
+        max: Point::new(529.0, 578.0),
+    };
+    assert!(marked.grown(SPARE).contains(all) && all.grown(SPARE).contains(marked));
+    assert!(seen.places.iter().all(|found| found.place.by.dots));
 }
 
 /// A budget that is spent never leaves the answer that nothing changed.

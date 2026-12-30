@@ -4094,6 +4094,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-difference-worker"
+version = "0.1.0"
+dependencies = [
+ "confined-transport",
+ "ed25519-dalek",
+ "inherited-descriptors",
+ "pdf-difference",
+ "pdf-font",
+ "pdf-model",
+ "pdf-render",
+ "pdf-sandbox",
+ "pdf-signature",
+ "pdf-syntax",
+ "rayon",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pdf-font"
 version = "0.1.0"
 dependencies = [
@@ -6615,6 +6633,8 @@ dependencies = [
  "ipp",
  "pdf-archive",
  "pdf-archive-convert",
+ "pdf-difference",
+ "pdf-difference-worker",
  "pdf-font",
  "pdf-media-worker",
  "pdf-model",

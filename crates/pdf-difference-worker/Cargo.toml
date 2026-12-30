@@ -1,0 +1,38 @@
+[package]
+name = "pdf-difference-worker"
+description = "Compares a signed file with every version somebody signed, in a locked process of its own, the pages in view first."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The wire under the worker: a kind byte, a length, a greeting that carries what the kernel granted,
+# and the supervision that can kill the child (ADR 0846).
+confined-transport.workspace = true
+# The first statement of the program closes the descriptors it inherited; the close and its one
+# `unsafe` are that crate's, so this one has none (ADRs 1945, 3361).
+inherited-descriptors.workspace = true
+# The comparison itself, its findings and their bytes.
+pdf-difference.workspace = true
+# The faces a document names and does not embed: given by the host, asked for by the worker (ADR 0880).
+pdf-font.workspace = true
+# The stack a page is interpreted on.
+pdf-model.workspace = true
+# What ends a look at a page from beside it.
+pdf-render.workspace = true
+# The confinement, and the processor time one request may take.
+pdf-sandbox.workspace = true
+pdf-syntax.workspace = true
+# The pool the pages are drawn on, built inside the confinement so that every thread of it is confined.
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# The signer of the documents the tests make, whose support file `pdf-difference` shares.
+ed25519-dalek.workspace = true
+pdf-signature.workspace = true
+
+[lints]
+workspace = true

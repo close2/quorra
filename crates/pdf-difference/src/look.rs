@@ -65,13 +65,16 @@ pub fn look(was: (&Document, &SourcePage), is: (&Document, &SourcePage), budget:
     };
 
     let mut own = Vec::new();
-    match compared(
+    let held = budget.for_what_is_held();
+    let found = compared(
         &before.own_marks(),
         &after.own_marks(),
         &before.own_words,
         &after.own_words,
-        budget,
-    ) {
+        &held,
+    );
+    budget.take_back(&held);
+    match found {
         Some((marks, words)) => {
             let marks = page.with_pictures(marks, grid, budget);
             own = places(
@@ -85,13 +88,16 @@ pub fn look(was: (&Document, &SourcePage), is: (&Document, &SourcePage), budget:
         None => page.undrawn = true,
     }
     let mut over = Vec::new();
-    match compared(
+    let held = budget.for_what_is_held();
+    let found = compared(
         &before.marks_over(),
         &after.marks_over(),
         &before.words_over,
         &after.words_over,
-        budget,
-    ) {
+        &held,
+    );
+    budget.take_back(&held);
+    match found {
         Some((marks, words)) => {
             let marks = page.with_pictures(marks, grid, budget);
             over = over_the_page(marks, words, &before, &after);
@@ -299,6 +305,7 @@ fn over_the_page(
         let on = On::AnAnnotation {
             object: owner.as_ref().map(|one| one.object),
             signature: owner.as_ref().is_some_and(|one| one.signature),
+            field: owner.as_ref().is_some_and(|one| one.field),
             covers_words: false,
             covers_drawing: false,
         };
@@ -324,6 +331,7 @@ struct Annotation {
     object: ObjectId,
     area: Rect,
     signature: bool,
+    field: bool,
 }
 
 /// One version of a page, drawn into marks and read into words.
@@ -371,13 +379,17 @@ impl Version {
         let to_the_sheet = base_transform(page);
         let annotations = annotation_rectangles(document, &page.dict)
             .into_iter()
-            .map(|(object, [x0, y0, x1, y1])| Annotation {
-                object,
-                area: Rect::from_corners(
-                    to_the_sheet.apply(Point::new(x0, y0)),
-                    to_the_sheet.apply(Point::new(x1, y1)),
-                ),
-                signature: is_a_signatures_box(document, object),
+            .map(|(object, [x0, y0, x1, y1])| {
+                let signature = is_a_signatures_box(document, object);
+                Annotation {
+                    object,
+                    area: Rect::from_corners(
+                        to_the_sheet.apply(Point::new(x0, y0)),
+                        to_the_sheet.apply(Point::new(x1, y1)),
+                    ),
+                    signature,
+                    field: !signature && is_a_fields_box(document, object),
+                }
             })
             .collect();
         Self {
@@ -446,6 +458,16 @@ fn leaves_every_mark(report: &Unsupported) -> bool {
         Unsupported::Operator { operator } => !leaves_content_out(operator),
         _ => false,
     }
+}
+
+/// Whether an annotation is the box of a form's field (§12.5.6.19).
+fn is_a_fields_box(document: &Document, id: ObjectId) -> bool {
+    document.get(id).as_dict().is_some_and(|dict| {
+        document
+            .get_key(dict, "Subtype")
+            .as_name()
+            .is_some_and(|name| name.as_bytes() == b"Widget")
+    })
 }
 
 /// Whether an annotation is a signature field's box, by its own `/FT` or one it inherits

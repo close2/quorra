@@ -19,6 +19,10 @@
 //! nothing of signatures: they take two documents, so that comparing any two files (ADR 10950) and
 //! a conversion with its original (ADR 11054) are the same comparison.
 //!
+//! [`Survey`] and [`Seen`] are what comes of it as values, which hold no document, and a [`Report`] is
+//! filled with them as they come: each [`Change`] with its kind and how loud it is (ADR 11105). [`wire`]
+//! writes the two as bytes, for the process that reads the documents is not the one that shows them.
+//!
 //! **Nothing here is a verdict.** A place says that a page is different there, not that it was
 //! forged, and no finding says that nothing changed: [`Page::undrawn`] and [`Plan::complete`] say
 //! where this did not look or could not.
@@ -38,6 +42,9 @@ mod pages;
 mod place;
 mod plan;
 mod reach;
+mod report;
+mod survey;
+pub mod wire;
 mod words;
 
 pub use baselines::{Baseline, Baselines, Found, NoBaseline, Seen, Since};
@@ -47,3 +54,5 @@ pub use look::{Page, look};
 pub use pages::{Gap, Matched, Pair};
 pub use place::{FoundBy, On, Place};
 pub use plan::{Changed, Plan};
+pub use report::{CannotSay, Change, Grade, Kind, Report, Value, What};
+pub use survey::{InTheFile, NotCompared, OfTheFile, Survey, Version};

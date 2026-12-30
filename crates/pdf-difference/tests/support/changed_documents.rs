@@ -1352,7 +1352,58 @@ pub(crate) fn beyond_the_trial() -> Vec<Sample> {
         },
     ];
     samples.extend(boxes_and_pictures());
+    samples.extend(tables_and_updates());
     samples
+}
+
+/// A page of a hundred and twenty by a hundred and twenty equal squares, every one of which moved, a box
+/// over nothing but the rules of a table, and a signature a later save took out of the form.
+fn tables_and_updates() -> Vec<Sample> {
+    let squares = |x0: u32| {
+        let mut content = String::new();
+        for at in 0..120 * 120 {
+            let (x, y) = (x0 + 4 * (at % 120), 100 + 4 * (at / 120));
+            let _ = writeln!(content, "{x} {y} 2 2 re f");
+        }
+        content
+    };
+    let mut dense = plain(&squares(50));
+    dense.sign(&ANNA, &owner());
+    dense.say(0, &squares(51));
+
+    let rules: String = (0..4).fold(String::new(), |mut content, row| {
+        let y = 500 + 20 * row;
+        let _ = writeln!(content, "0.5 w 72 {y} m 523 {y} l S");
+        content
+    });
+    let mut table = plain(&rules);
+    table.sign(&ANNA, &owner());
+    comment(&mut table, [300, 510, 400, 530], "an empty row");
+
+    let mut dropped = plain(&agreement("100", "30"));
+    dropped.sign(&ANNA, &owner());
+    dropped.fields.clear();
+    dropped.sheets[0].annotations.clear();
+    dropped.catalog.clear();
+    dropped.append(&[(FORM, dropped.form()), (CATALOG, dropped.catalog_object())]);
+    dropped.say(0, &agreement("900", "30"));
+    vec![
+        Sample {
+            name: "every-square-moved",
+            how: "Anna signed a page of 14400 equal squares, then all of them moved by a point",
+            bytes: dense.bytes,
+        },
+        Sample {
+            name: "box-over-a-rule",
+            how: "Anna signed an empty table, then a comment was put over one of its rules",
+            bytes: table.bytes,
+        },
+        Sample {
+            name: "signature-taken-out",
+            how: "Anna signed, then her signature was taken out of the form and 100 became 900",
+            bytes: dropped.bytes,
+        },
+    ]
 }
 
 /// Later signers' boxes over a scan, a picture changed under a cover, pictures stored again with

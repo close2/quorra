@@ -8,7 +8,10 @@ use std::collections::BTreeSet;
 
 use pdf_model::{Page as SourcePage, Pages};
 use pdf_signature::revision::{Comparison, NotComparable};
-use pdf_signature::signature::{Authenticity, Integrity, Signature, signatures};
+use pdf_signature::signature::{
+    Authenticity, Integrity, Modification, Signature, certification, earlier_signatures,
+    every_signature, every_usage_rights_signature, permissions,
+};
 use pdf_syntax::{Document, Object};
 
 use crate::budget::Budget;
@@ -34,7 +37,7 @@ pub enum NoBaseline {
 /// One version somebody signed, held against the present one.
 #[derive(Debug)]
 pub struct Baseline {
-    /// Which signature: its place in [`signatures`]' order.
+    /// Which signature: its place in [`every_signature`]'s order, in which a window counts them too.
     pub signature: usize,
     comparison: Comparison,
     changed: Changed,
@@ -46,6 +49,13 @@ impl Baseline {
     #[must_use]
     pub fn stated(&self) -> &Signature {
         self.comparison.stated()
+    }
+
+    /// Which later changes the signer said may be made, where they said so and thereby certified the
+    /// document (ISO 32000-2 §12.8.2.2).
+    #[must_use]
+    pub fn allows(&self) -> Option<Modification> {
+        certification(self.signed(), self.stated())
     }
 
     /// The two versions' objects held against each other.
@@ -79,6 +89,18 @@ pub enum Since {
     Before(usize),
 }
 
+impl Since {
+    /// Of what `differs_from` these versions, ascending, of `many`.
+    pub(crate) fn after(differs_from: &[usize], many: usize) -> Self {
+        let next = differs_from.last().map_or(0, |last| last.saturating_add(1));
+        if next < many {
+            Self::Before(next)
+        } else {
+            Self::TheLast
+        }
+    }
+}
+
 /// A place, and the versions it differs from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
@@ -106,9 +128,16 @@ pub struct Seen {
     pub places: Vec<Found>,
     /// Whether against any of them [`Page::undrawn`] is set.
     pub undrawn: bool,
-    /// The pictures any of them has in other samples and with no difference found
-    /// ([`Page::stored_again`]).
-    pub stored_again: Vec<pdf_render::Rect>,
+    /// The pictures that are made of other samples and in which no difference was found
+    /// ([`Page::stored_again`]), each with the versions that have the other samples, by their places in
+    /// [`Baselines::versions`], ascending, as in what follows.
+    pub stored_again: Vec<(pdf_render::Rect, Vec<usize>)>,
+    /// The versions in which the page itself is drawn from other objects, what lies over it left out.
+    /// Where there is no place then, the page was written anew and looks the same.
+    pub written_anew: Vec<usize>,
+    /// The versions that show another part of the sheet, or have it turned or of another size
+    /// ([`Page::reshaped`]).
+    pub reshaped: Vec<usize>,
 }
 
 impl Baselines {
@@ -116,13 +145,23 @@ impl Baselines {
     ///
     /// **An unknown signer's signature is a baseline**: what was signed is known, only not by whom
     /// (ADR 11104, point 7). A document time stamp is not one: nobody signed by it, and it stands
-    /// for no version a person agreed to (ISO 32000-2 §12.8.5).
+    /// for no version a person agreed to (ISO 32000-2 §12.8.5). Nor is a usage rights signature, which
+    /// a program makes to switch on features and nobody signs a text with (§12.8.2.3). One that a
+    /// later save took out of the document is one: what was signed is still in the file.
     #[must_use]
     pub fn of(document: &Document, budget: &Budget) -> Self {
-        let mut found: Vec<(usize, Signature)> = signatures(document)
+        let earlier = earlier_signatures(document);
+        let rights = every_usage_rights_signature(&earlier, document);
+        let every = every_signature(&permissions(document), &rights, &earlier, document);
+        let grants_rights = |signature: &Signature| {
+            rights
+                .iter()
+                .any(|rights| rights.is_the_same_signature_as(signature))
+        };
+        let mut found: Vec<(usize, Signature)> = every
             .into_iter()
             .enumerate()
-            .filter(|(_, signature)| !signature.timestamp)
+            .filter(|(_, signature)| !(signature.timestamp || grants_rights(signature)))
             .collect();
         found.sort_by_key(|(_, signature)| {
             signature
@@ -149,7 +188,7 @@ impl Baselines {
         &self.versions
     }
 
-    /// The signatures that are none, by their places in [`signatures`]' order, each with why.
+    /// The signatures that are none, by their places in [`every_signature`]'s order, each with why.
     #[must_use]
     pub fn left_out(&self) -> &[(usize, NoBaseline)] {
         &self.left_out
@@ -200,9 +239,17 @@ impl Baselines {
                 None => look((baseline.signed(), &then), (document, &now), budget),
             };
             seen.undrawn |= page.undrawn;
+            if page.reshaped {
+                seen.reshaped.push(version);
+            }
+            if is_written_anew(baseline, (document, &now), &then, budget) {
+                seen.written_anew.push(version);
+            }
             for &area in &page.stored_again {
-                if !seen.stored_again.contains(&area) {
-                    seen.stored_again.push(area);
+                let held = seen.stored_again.iter_mut().find(|(held, _)| *held == area);
+                match held {
+                    Some((_, versions)) => versions.push(version),
+                    None => seen.stored_again.push((area, vec![version])),
                 }
             }
             for place in &page.places {
@@ -221,16 +268,33 @@ impl Baselines {
             looked.push((baseline, then, page));
         }
         for held in found {
-            let after = held
-                .differs_from
-                .last()
-                .map_or(0, |last| last.saturating_add(1));
-            if after < self.versions.len() {
-                held.since = Since::Before(after);
-            }
+            held.since = Since::after(&held.differs_from, self.versions.len());
         }
         seen
     }
+}
+
+/// Whether what a page itself is drawn from changed since `baseline`, its annotations left out. Where
+/// the budget ends first it is said to have.
+fn is_written_anew(
+    baseline: &Baseline,
+    (document, now): (&Document, &SourcePage),
+    then: &SourcePage,
+    budget: &Budget,
+) -> bool {
+    let own = |page: &SourcePage| {
+        let of_the_page = ["Contents", "Group", "OutputIntents"]
+            .map(|key| page.dict.get(key).cloned().unwrap_or(Object::Null));
+        let resources = Object::Dictionary((*page.resources).clone());
+        Object::Array(of_the_page.into_iter().chain([resources]).collect())
+    };
+    let (was, is) = (own(then), own(now));
+    let touched = |document: &Document, value: &Object| {
+        let changed = baseline.changed.objects();
+        let pages = baseline.plan.pages_were();
+        !met_from(document, value, changed, pages, budget, &mut |_| {}).is_empty()
+    };
+    was != is || touched(document, &is) || touched(baseline.signed(), &was) || budget.is_spent()
 }
 
 /// Whether a place found against two versions is one place of the present page.

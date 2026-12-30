@@ -306,6 +306,11 @@ seed() {
             | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null
         python3 "$here/seed_self_containing.py" "$t" "$root/$t"
         ;;
+    # What the comparison of a signed file sends and is sent, for the finder's small samples.
+    difference_wire)
+        (cd "$tree" && cargo build -q -p pdf-difference-worker --example difference_seeds)
+        "$(built)/debug/examples/difference_seeds" "$root/$t" > /dev/null
+        ;;
     # A signed file changed after it was signed: the finder's own samples, but for the one of a
     # thousand pages, whose four megabytes would be most of what a campaign reads.
     what_changed)

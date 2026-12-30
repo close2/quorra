@@ -52,6 +52,12 @@ const COMPOSITED: u64 = 8;
 /// an inch; what goes further is a drawing or a rule, and the change on it is where it is.
 const INCH: f32 = 72.0;
 
+/// How thick a ruled line is at the most, in dots: two points, twice what forms are ruled with.
+const RULE: usize = 4;
+
+/// How long it is at the least, in dots: an inch.
+const RULE_LONG: usize = 144;
+
 /// Most groups of dots kept apart; a page of more is one.
 const MOST_GROUPS: usize = 4096;
 
@@ -331,7 +337,36 @@ impl Compared {
             over.differs.get(at) == Some(&true)
                 && self.differs.get(at) == Some(&false)
                 && is_ink(self.was.get(at), paper)
+                && !self.is_on_a_rule(at, paper)
         })
+    }
+
+    /// Whether the ink the earlier version showed at `at` is a ruled line's, the kind a form prints for
+    /// somebody to write or to sign on: an inch long at the least and [`RULE`] dots thick at the most.
+    ///
+    /// Whoever signs on the line crosses it, and takes nothing from what was said. No letter and no
+    /// figure has a stroke of that shape, and one that stands on the line is thicker there.
+    fn is_on_a_rule(&self, at: usize, paper: i32) -> bool {
+        let Some((column, row)) = self.place_of(at) else {
+            return false;
+        };
+        let ink = |column: usize, row: usize| {
+            column < self.width
+                && row < self.height
+                && is_ink(self.was.get(self.at(column, row)), paper)
+        };
+        let run = |step: &dyn Fn(usize) -> Option<(usize, usize)>| {
+            (1..=RULE_LONG)
+                .take_while(|&by| step(by).is_some_and(|(column, row)| ink(column, row)))
+                .count()
+        };
+        let across = run(&|by| Some((column.checked_sub(by)?, row)))
+            .saturating_add(run(&|by| Some((column.checked_add(by)?, row))))
+            .saturating_add(1);
+        let up = run(&|by| Some((column, row.checked_sub(by)?)))
+            .saturating_add(run(&|by| Some((column, row.checked_add(by)?))))
+            .saturating_add(1);
+        (across >= RULE_LONG && up <= RULE) || (up >= RULE_LONG && across <= RULE)
     }
 
     /// Takes away the dots that differ in `page` too: they are the page's own and not of what lies

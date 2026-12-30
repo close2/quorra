@@ -29,6 +29,13 @@ const TOLERANCE: f32 = 0.01;
 /// eight bits of a screen's channel is.
 const SHADE: f32 = 0.5 / 255.0;
 
+/// How wide and high, in points, the squares are that marks are filed by.
+///
+/// A mark is looked for among those whose lower left corner is in its own square or, where it stands
+/// at the square's edge, in the next. A page of twenty thousand equal dots that all moved is then
+/// asked about dot by dot, and not each dot about every other.
+const SQUARE: f32 = 1.0;
+
 /// Most groups inside one another that are looked into. Past it a group that differs is one place.
 const DEEPEST_GROUP: usize = 16;
 
@@ -106,59 +113,35 @@ impl<'a> Comparer<'a> {
     ) -> Option<Differences<'a>> {
         let was = marks(self.was, was);
         let is = marks(self.is, is);
-        let mut stood: HashMap<u64, Vec<usize>> = HashMap::new();
-        // Backwards, so that the next mark in the order of drawing is at the end of its list, and
-        // a page that changed little is matched in one step a mark.
-        for (at, mark) in was.iter().enumerate().rev() {
-            stood.entry(mark.key).or_default().push(at);
-        }
+        let budget = self.budget;
+        let mut stood = Stood::of(&was);
         let mut pairs = Vec::new();
         let mut added = Vec::new();
         for (now, mark) in is.iter().enumerate() {
-            let candidates = stood.entry(mark.key).or_default();
-            let mut matched = None;
-            for (at, &then) in candidates.iter().enumerate().rev() {
-                if !self.budget.step() {
-                    return None;
-                }
-                if was
-                    .get(then)
+            let same = |then: usize| {
+                was.get(then)
                     .is_some_and(|before| self.is_the_same(before, mark))
-                {
-                    matched = Some((at, then));
-                    break;
-                }
-            }
-            match matched {
-                Some((at, then)) => {
-                    candidates.remove(at);
-                    pairs.push((then, now));
-                }
+            };
+            match stood.take(mark, budget, same)? {
+                Some(then) => pairs.push((then, now)),
                 None => added.push((now, mark)),
             }
         }
         let mut stored_again = Vec::new();
         let mut only_now = Vec::new();
         for (now, mark) in added {
-            let candidates = stood.entry(mark.key).or_default();
-            let mut matched = None;
-            for (at, &then) in candidates.iter().enumerate().rev() {
-                if !matches!(mark.command, Command::Image { .. }) {
-                    break;
-                }
-                if !self.budget.step() {
-                    return None;
-                }
-                if let Some(before) = was.get(then)
-                    && self.stands_where(before, mark)
-                {
-                    matched = Some((at, then, before));
-                    break;
-                }
-            }
-            match matched {
-                Some((at, then, before)) => {
-                    candidates.remove(at);
+            let is_a_picture = matches!(mark.command, Command::Image { .. });
+            let stands = |then: usize| {
+                was.get(then)
+                    .is_some_and(|before| self.stands_where(before, mark))
+            };
+            let then = if is_a_picture {
+                stood.take(mark, budget, stands)?
+            } else {
+                None
+            };
+            match then.and_then(|then| Some((then, was.get(then)?))) {
+                Some((then, before)) => {
                     pairs.push((then, now));
                     stored_again.push(StoredAgain {
                         was: before.command,
@@ -169,8 +152,7 @@ impl<'a> Comparer<'a> {
                 None => only_now.push(mark),
             }
         }
-        let mut removed: Vec<usize> = stood.into_values().flatten().collect();
-        removed.sort_unstable();
+        let removed = stood.left();
         let removed: Vec<&Mark<'_>> = removed.iter().filter_map(|&at| was.get(at)).collect();
 
         let mut differences = self.unmatched(&removed, &only_now, depth)?;
@@ -467,6 +449,96 @@ fn marks<'a>(list: &DisplayList, commands: &'a [Command]) -> Vec<Mark<'a>> {
         .collect()
 }
 
+/// Where a mark is filed: what it shares with one that may be the same, and the square its lower left
+/// corner is in.
+type Square = (u64, i64, i64);
+
+/// The marks of the earlier version that none of the later one is yet found to be.
+struct Stood(HashMap<Square, Vec<usize>>);
+
+impl Stood {
+    fn of(marks: &[Mark<'_>]) -> Self {
+        let mut stood: HashMap<Square, Vec<usize>> = HashMap::new();
+        // Backwards, so that the next mark in the order of drawing is at the end of its list, and
+        // a page that changed little is matched in one step a mark.
+        for (at, mark) in marks.iter().enumerate().rev() {
+            let corner = mark.area.min;
+            stood
+                .entry((mark.key, square(corner.x), square(corner.y)))
+                .or_default()
+                .push(at);
+        }
+        Self(stood)
+    }
+
+    /// Takes out the first in the order of drawing that `is_it`, of those `mark` may be. The outer
+    /// `None` where the budget ended first.
+    #[expect(
+        clippy::option_option,
+        reason = "the budget's end is not the answer that there is none"
+    )]
+    fn take(
+        &mut self,
+        mark: &Mark<'_>,
+        budget: &Budget,
+        mut is_it: impl FnMut(usize) -> bool,
+    ) -> Option<Option<usize>> {
+        let mut found: Option<(Square, usize, usize)> = None;
+        for square in squares(mark) {
+            let Some(candidates) = self.0.get(&square) else {
+                continue;
+            };
+            for (at, &then) in candidates.iter().enumerate().rev() {
+                if !budget.step() {
+                    return None;
+                }
+                if found.is_some_and(|(_, _, earlier)| earlier < then) {
+                    break;
+                }
+                if is_it(then) {
+                    found = Some((square, at, then));
+                    break;
+                }
+            }
+        }
+        Some(found.map(|(square, at, then)| {
+            if let Some(candidates) = self.0.get_mut(&square) {
+                candidates.remove(at);
+            }
+            then
+        }))
+    }
+
+    /// Those never taken, in the order of drawing.
+    fn left(self) -> Vec<usize> {
+        let mut left: Vec<usize> = self.0.into_values().flatten().collect();
+        left.sort_unstable();
+        left
+    }
+}
+
+/// The squares a mark that [`near_rect`] calls the same can be filed in: one, or up to four where the
+/// corner stands on an edge.
+fn squares(mark: &Mark<'_>) -> impl Iterator<Item = Square> {
+    let either = |at: f32| {
+        let (low, high) = (square(at - AWAY), square(at + AWAY));
+        std::iter::once(low).chain((high != low).then_some(high))
+    };
+    let key = mark.key;
+    let corner = mark.area.min;
+    either(corner.x).flat_map(move |x| either(corner.y).map(move |y| (key, x, y)))
+}
+
+/// Which square a coordinate is in.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a corner lies on the page, whose sides are far below what an `i64` holds, and the \
+              conversion saturates where they are not"
+)]
+fn square(at: f32) -> i64 {
+    (at / SQUARE).floor() as i64
+}
+
 /// What two marks that may be the same share: the sort of mark and the steps of its outline.
 ///
 /// It only sorts the marks into heaps, and [`Comparer::is_the_same`] decides within one, so two
@@ -609,9 +681,12 @@ fn near(a: Point, b: Point) -> bool {
     (a.x - b.x).abs() <= TOLERANCE && (a.y - b.y).abs() <= TOLERANCE
 }
 
+/// How far an edge of a mark's extent may lie from where it lay: a stroke's moves by its width's own
+/// rounding besides.
+const AWAY: f32 = 2.0 * TOLERANCE;
+
 fn near_rect(a: Rect, b: Rect) -> bool {
-    // A stroke's extent moves by its width's own rounding besides.
-    let near = |a: f32, b: f32| (a - b).abs() <= 2.0 * TOLERANCE;
+    let near = |a: f32, b: f32| (a - b).abs() <= AWAY;
     near(a.min.x, b.min.x)
         && near(a.min.y, b.min.y)
         && near(a.max.x, b.max.x)
@@ -807,6 +882,41 @@ mod tests {
             "what stood there and what stands there"
         );
         assert!(compared(&page(vec![]), &page(vec![at(300.0, BLACK)])).is_empty());
+    }
+
+    /// Twenty thousand equal dots that all moved are asked about one by one, and not each about every
+    /// other, which was four hundred million steps.
+    #[test]
+    fn many_equal_marks_that_all_moved_cost_little() {
+        let dots = |moved: f32| {
+            page(
+                (0..20_000_u16)
+                    .map(|n| {
+                        let (x, y) = (f32::from(n % 200), f32::from(n / 200));
+                        fill(
+                            rectangle(x + moved, y, 0.5, 0.5),
+                            Transform::IDENTITY,
+                            BLACK,
+                        )
+                    })
+                    .collect(),
+            )
+        };
+        let (was, is) = (dots(0.0), dots(0.2));
+        let side = |list| Side {
+            list,
+            commands: DisplayList::commands(list),
+        };
+        let budget = Budget::new(100_000, None);
+        let found = differences(&side(&was), &side(&is), &budget).expect("within the steps");
+        assert_eq!(found.found.len(), 40_000);
+    }
+
+    /// Two marks a rounding apart are one also where an edge between two squares lies between them.
+    #[test]
+    fn a_mark_on_the_edge_of_a_square_is_found() {
+        let at = |x| fill(rectangle(x, 10.0, 5.0, 5.0), Transform::IDENTITY, BLACK);
+        assert!(compared(&page(vec![at(20.004)]), &page(vec![at(19.996)])).is_empty());
     }
 
     #[test]

@@ -51,6 +51,32 @@ impl Budget {
         self
     }
 
+    /// The steps [`Self::for_what_is_held`] has at the most: a page of a hundred thousand marks spends
+    /// some hundred thousand.
+    const HELD: u64 = 1 << 25;
+
+    /// The part of this budget that the marks and the words of one page may spend. What of it is spent
+    /// is spent here by [`Self::take_back`].
+    ///
+    /// They are held against each other in steps that a page can be written to multiply. Bounded
+    /// apart, they leave enough to draw such a page, and the drawing gives a place (ADR 11438).
+    pub(crate) fn for_what_is_held(&self) -> Self {
+        Self {
+            left: Cell::new(self.left.get().min(Self::HELD)),
+            until: self.until,
+            interrupt: self.interrupt.clone(),
+        }
+    }
+
+    /// Spends here what `part`, a part of this budget, spent.
+    pub(crate) fn take_back(&self, part: &Self) {
+        let given = self.left.get().min(Self::HELD);
+        self.spend(given.saturating_sub(part.left.get()));
+        if self.is_over() {
+            self.left.set(0);
+        }
+    }
+
     pub(crate) fn interrupt(&self) -> Option<&Interrupt> {
         self.interrupt.as_ref()
     }

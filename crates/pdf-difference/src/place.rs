@@ -36,6 +36,8 @@ pub enum On {
         object: Option<ObjectId>,
         /// Whether it is the box of a signature field (ISO 32000-2 §12.7.5.5).
         signature: bool,
+        /// Whether it is the box of another field of a form (§12.7).
+        field: bool,
         /// Whether a word the earlier version's page holds lies beneath it.
         ///
         /// By their boxes, so also of a word nobody could see and of one that shows through.

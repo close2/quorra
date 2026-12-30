@@ -1300,6 +1300,16 @@ impl Viewer {
             .map(|open| open.document.bytes().clone())
     }
 
+    /// The file `document` was opened from, where somebody signed it and something stands behind a
+    /// signature: what a host compares with every version that was signed (ADR 11436). `None` for every
+    /// other document, and until [`Command::Report`] was answered for this one.
+    ///
+    /// It is the file and not what a person changed since and has not saved, which no signature speaks of.
+    #[must_use]
+    pub fn file_to_compare(&self, document: DocumentId) -> Option<pdf_syntax::FileBytes> {
+        signed_revision::to_compare(self.documents.get(&document)?)
+    }
+
     /// What a window may have to tell a person about `document`, in values and not in sentences
     /// (ADR 11213). Its signatures are among them once [`Command::Report`] was answered.
     ///
