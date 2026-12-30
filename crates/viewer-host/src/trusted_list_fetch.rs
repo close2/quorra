@@ -124,7 +124,7 @@ pub fn asked_to_fetch_trusted_lists(
             "You have set this reader to ask before anything is sent to a server ({submitting}: \
              {}). \"{}\" fetches them this once and leaves the level where it is; \"{}\" fetches \
              nothing and keeps the lists as they are. Setting {submitting} to {} in the \
-             restrictions menu stops the question being asked, and {} stops anything being \
+             settings stops the question being asked, and {} stops anything being \
              fetched at all.",
             Submissions::Ask.as_str(),
             crate::restriction::GO_AHEAD,
@@ -351,6 +351,9 @@ pub struct Refreshed {
     /// The policy read from the directories after the refresh, which the window hands the core as
     /// [`viewer_core::Command::Trust`] so that every verdict is worded from the lists now held.
     pub trust: viewer_core::TrustPolicy,
+    /// The words it was read under. Where the window's are others by now, they are read again
+    /// ([`Refresher::read_again`]).
+    pub trusting: crate::Trusting,
 }
 
 /// The refresh a window has out, and its answer once it has come back.
@@ -364,8 +367,10 @@ pub struct Refresher {
     sender: Sender<Refreshed>,
     /// Where the window takes it from.
     receiver: Receiver<Refreshed>,
-    /// Whether a refresh has not answered yet.
-    outstanding: bool,
+    /// How many answers are still to come.
+    outstanding: usize,
+    /// Whether one of them is a refresh, of which there is one at a time.
+    refreshing: bool,
 }
 
 impl Default for Refresher {
@@ -382,7 +387,8 @@ impl Refresher {
         Self {
             sender,
             receiver,
-            outstanding: false,
+            outstanding: 0,
+            refreshing: false,
         }
     }
 
@@ -423,7 +429,7 @@ impl Refresher {
         mut transport: Transport,
         wake: Option<Box<dyn Fn() + Send>>,
     ) -> Result<(), String> {
-        if self.outstanding {
+        if self.refreshing {
             return Err(trusted_lists_declined(
                 "a fetch of them is already under way, and its answer is still to come",
             ));
@@ -448,7 +454,11 @@ impl Refresher {
                 }));
                 // A window that has closed has no receiver, and `crate::submit::Submitter::send`'s
                 // reason holds: an answer nobody can read is one nobody is owed.
-                let _ = sender.send(Refreshed { said, trust });
+                let _ = sender.send(Refreshed {
+                    said,
+                    trust,
+                    trusting,
+                });
                 if let Some(wake) = wake {
                     wake();
                 }
@@ -456,7 +466,41 @@ impl Refresher {
             .map_err(|error| {
                 trusted_lists_declined(&format!("no thread to fetch them on: {error}"))
             })?;
-        self.outstanding = true;
+        self.outstanding = self.outstanding.saturating_add(1);
+        self.refreshing = true;
+        Ok(())
+    }
+
+    /// Reads the directories `trusting` names, on a thread of its own and with nothing fetched: whom to
+    /// believe was changed in the settings.
+    ///
+    /// # Errors
+    ///
+    /// The sentence to say where no thread could be started; the window believes whom it did.
+    pub fn read_again(
+        &mut self,
+        trusting: crate::Trusting,
+        wake: Option<Box<dyn Fn() + Send>>,
+    ) -> Result<(), String> {
+        let sender = self.sender.clone();
+        std::thread::Builder::new()
+            .name("read-trust".to_owned())
+            .spawn(move || {
+                let (trust, refused) = trusting.policy();
+                // As above: a window that has closed is owed nothing.
+                let _ = sender.send(Refreshed {
+                    said: refused.into_iter().map(crate::Said::plain).collect(),
+                    trust,
+                    trusting,
+                });
+                if let Some(wake) = wake {
+                    wake();
+                }
+            })
+            .map_err(|error| {
+                format!("whom to believe is unchanged: no thread to read it on: {error}")
+            })?;
+        self.outstanding = self.outstanding.saturating_add(1);
         Ok(())
     }
 
@@ -464,7 +508,8 @@ impl Refresher {
     pub fn collect(&mut self) -> Option<Refreshed> {
         let arrived = self.receiver.try_recv().ok();
         if arrived.is_some() {
-            self.outstanding = false;
+            self.outstanding = self.outstanding.saturating_sub(1);
+            self.refreshing &= self.outstanding > 0;
         }
         arrived
     }
@@ -473,7 +518,7 @@ impl Refresher {
     /// stops a window's timer, as [`crate::submit::Submitter::interval`]'s does.
     #[must_use]
     pub const fn interval(&self) -> Option<Duration> {
-        if self.outstanding {
+        if self.outstanding > 0 {
             Some(crate::submit::LOOK)
         } else {
             None

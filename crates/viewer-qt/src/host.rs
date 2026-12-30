@@ -33,7 +33,7 @@
 //! the status line and the window's placement, [`input`] the keys and the pointer, [`tabs`] the
 //! strip of open documents, [`faces`] the machine's faces, [`panels`] the six panels, [`find`] the
 //! find bar, [`forms`] §12.7's placed controls, [`notes`] §12.5.6.14's popups, [`questions`] the
-//! dialogues a person answers, [`restrictions`] the levels menu, and [`printing`] RFC 0004's print
+//! dialogues a person answers, [`settings`] the dialogue of settings, and [`printing`] RFC 0004's print
 //! path. What a document asks of this machine is carried out by `viewer_host::native_window` for
 //! every window, and this one holds the dialogue (ADR 2105).
 
@@ -55,8 +55,8 @@ mod presentation;
 mod printing;
 mod questions;
 mod react;
-mod restrictions;
 mod ribbon;
+mod settings;
 mod stand_in;
 mod tabs;
 #[cfg(test)]
@@ -386,7 +386,9 @@ fn nothing_changed() -> QtUpdate {
         files: 0,
         copy: false,
         free_text: false,
-        preferences: false,
+        settings: false,
+        settings_moved: false,
+        hears_settings: false,
         fresh_copy: false,
         typing_language: false,
         placement: false,
@@ -637,7 +639,17 @@ impl NativeWindow for Host {
     }
 
     fn offer_preferences(&mut self) {
-        self.update.preferences = true;
+        self.update.settings = true;
+    }
+
+    /// Qt watches the folder itself, on its own loop, so no thread of this program's waits.
+    fn hears_the_settings(&mut self) -> Option<Box<dyn FnMut() -> bool + Send>> {
+        self.update.hears_settings = true;
+        None
+    }
+
+    fn settings_moved(&mut self) {
+        self.update.settings_moved = true;
     }
 
     fn offer_fresh_copy(&mut self, question: &viewer_host::saving::FreshCopyQuestion) {

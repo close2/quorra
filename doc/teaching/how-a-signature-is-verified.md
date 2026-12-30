@@ -334,8 +334,8 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
 
 1. **The anchors are an input, and empty by default.** `crates/pdf-signature/src/trust.rs` holds
    no certificate list, reads no file, opens no socket and asks no clock (ADR 1039). A host reads a
-   directory of certificates — the `quorra` window's `--trust-anchors`, read by
-   `crates/viewer-host/src/policy.rs::trust_anchors` — and hands `viewer-core` a `TrustPolicy` by
+   directory of certificates — named by `--trust-anchors`, in the settings or in an organisation's
+   file (ADRs 11347, 11348), read by `crates/viewer-host/src/policy.rs::trust_anchors` — and hands `viewer-core` a `TrustPolicy` by
    `Command::Trust`. Beside the anchors a host may hand over ETSI TS 119 612 trusted lists
    (`TrustPolicy::lists`, the window's `--trusted-lists`, ADR 2834), the second source of anchors.
    With neither, `verdicts` in `notes.rs` returns before the path is asked at all —

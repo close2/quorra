@@ -55,6 +55,7 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::StopArchive
         | WindowAct::Measure
         | WindowAct::Restrictions
+        | WindowAct::Preferences
         | WindowAct::AbortDrawing
         | WindowAct::FindCommand => true,
         WindowAct::Copy
@@ -66,7 +67,6 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::Notices
         | WindowAct::GoToPage
         | WindowAct::Present
-        | WindowAct::Preferences
         | WindowAct::LeaveFullScreen
         | WindowAct::NextLayout
         | WindowAct::Layout(_)
@@ -113,7 +113,7 @@ impl Host {
         if !self.can_draw_a_card() {
             return;
         }
-        self.permissions.hide();
+        self.settings.hide();
         self.commands.search.toggle();
         self.steps = None;
         self.owe_the_steps();
@@ -198,7 +198,10 @@ impl Host {
                 let at_once = matches!(
                     meant(entry),
                     Decided::Window(
-                        WindowAct::AbortDrawing | WindowAct::StopArchive | WindowAct::Restrictions
+                        WindowAct::AbortDrawing
+                            | WindowAct::StopArchive
+                            | WindowAct::Restrictions
+                            | WindowAct::Preferences
                     )
                 );
                 if self.must_hold() && !at_once {

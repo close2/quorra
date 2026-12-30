@@ -157,8 +157,8 @@ pub fn importing(purpose: viewer_core::Purpose, name: &str, level: ImportedData)
     match level {
         ImportedData::Refuse => Importing::Refuse(format!(
             "ImportData: this document asks to read {named} into its form (ISO 32000-2 \
-             §12.7.6.4); not read, because this reader is set so ({IMPORT_DATA}{}). What This \
-             Document May Do, in the menus, changes that ({IMPORT_DATA}{} asks first)",
+             §12.7.6.4); not read, because this reader is set so ({IMPORT_DATA}{}). The settings, \
+                     under What a Document May Do, change that ({IMPORT_DATA}{} asks first)",
             ImportedData::Refuse.as_str(),
             ImportedData::Ask.as_str()
         )),
@@ -185,7 +185,7 @@ pub fn asked_to_import(name: &str) -> crate::restriction::Question {
         choice: format!(
             "You have set this reader to ask before a document reads a file into its form \
              ({IMPORT_DATA}{}). \"{}\" reads this one and leaves the level where it is; \"{}\" \
-             reads nothing. What This Document May Do, in the menus, changes that \
+             reads nothing. The settings, under What a Document May Do, change that \
              ({IMPORT_DATA}{} stops the question being asked, and {IMPORT_DATA}{} stops such a \
              file being read at all).",
             ImportedData::Ask.as_str(),
@@ -263,7 +263,7 @@ pub fn asked_to_enter_full_screen() -> crate::restriction::Question {
         choice: format!(
             "You have set this reader to ask before a document takes the whole screen \
              ({FULL_SCREEN}{}). \"{}\" presents it full screen and leaves the level where it is; \
-             \"{}\" keeps it in the window. What This Document May Do, in the menus, changes that \
+             \"{}\" keeps it in the window. The settings, under What a Document May Do, change that \
              ({FULL_SCREEN}{} stops the question being asked, and {FULL_SCREEN}{} keeps every \
              such document in the window).",
             FullScreen::Ask.as_str(),

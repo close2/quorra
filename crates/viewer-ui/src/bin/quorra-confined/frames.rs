@@ -227,8 +227,8 @@ impl Host {
             reason = "a display's scale factor is a small ratio"
         )]
         let scale = window.scale_factor() as f32;
-        self.permissions
-            .draw(chrome, extent.width, extent.height, scale)
+        self.settings
+            .draw(chrome, (extent.width, extent.height, scale))
             .into_iter()
             .chain(
                 self.commands
@@ -315,6 +315,7 @@ impl Host {
                 self.dispatch(command);
             }
             self.read_the_rest_of_the_settings();
+            self.listen_for_the_settings();
             self.left.first_page_is_up(&self.file);
         }
     }

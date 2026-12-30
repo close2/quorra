@@ -154,7 +154,7 @@ pub(super) fn taken_from(entry: &gtk4::PasswordEntry) -> viewer_core::Secret {
 
 /// Binds Escape to closing a dialogue, which a plain `GtkWindow` does not, as the password prompt
 /// binds it by hand.
-pub(super) fn closes_on_escape(dialog: &gtk4::Window) {
+pub(crate) fn closes_on_escape(dialog: &gtk4::Window) {
     let keys = gtk4::EventControllerKey::new();
     let dialogue = dialog.clone();
     keys.connect_key_pressed(move |_, key, _, _| {

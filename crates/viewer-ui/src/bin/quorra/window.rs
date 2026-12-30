@@ -261,6 +261,8 @@ impl ApplicationHandler for App {
         self.take_the_sounds();
         // §12.7.6.2's `submit-form` thread wakes the loop the same way (ADR 1291).
         self.take_the_answers();
+        // And so does the one that hears another window change a setting (ADR 11347).
+        self.hear_the_settings();
         // And so does the thread reading what page one did not need (ADR 1543).
         self.take_the_preparation();
         // And the print panel's threads, with a queue list or a queue's answer (ADR 8998).
@@ -1258,12 +1260,8 @@ impl App {
                 tell!("note: {}", self.measured);
                 self.retitle();
             }
-            // The rows are taken as the menu goes up, because what it says is a function of two
-            // policies that change while the window is up (ADR 1145).
             viewer_host::WindowAct::Restrictions => {
-                let rows = self.restrictions.rows();
-                self.menu.toggle(rows);
-                self.redraw();
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::ThisDocument, 0);
             }
             viewer_host::WindowAct::Present => self.present_or_stop(),
             viewer_host::WindowAct::LeaveFullScreen => {
@@ -1290,10 +1288,8 @@ impl App {
             viewer_host::WindowAct::StopArchive => self.stop_archiving(),
             viewer_host::WindowAct::Archive => self.archive_or_choose(),
             viewer_host::WindowAct::ChooseArchive => self.choose_the_archive_again(),
-            // This window draws its own chrome and has no text entry to put a dialogue in, so the
-            // key says where the two preferences are set instead (ADR 4191).
             viewer_host::WindowAct::Preferences => {
-                tell!("note: {}", viewer_host::preferences::IN_WORDS_ONLY);
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::Settings, 0);
             }
             // §10.8.3: the state is this window's, because it is a preference a person toggles
             // and `viewer-core` holds none; what crosses is the answer (ADR 1228).

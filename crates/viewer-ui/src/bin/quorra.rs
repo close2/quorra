@@ -119,6 +119,8 @@ mod pictures;
 mod presentation;
 #[path = "quorra/printer.rs"]
 mod printer;
+#[path = "quorra/settings.rs"]
+mod settings;
 #[path = "quorra/sidebar.rs"]
 mod sidebar;
 #[path = "quorra/surface.rs"]
@@ -386,6 +388,7 @@ fn main() {
     let archive = reader.archive.clone();
     let trusting = reader.trusting();
     let typing_language = reader.typing_language.clone();
+    let words = reader.clone();
     launch.mark("arguments");
 
     // **The document opens on a thread of its own, and this is the launch path's one lever that
@@ -476,6 +479,7 @@ fn main() {
         standing,
         archive,
         trusting,
+        reader: words,
         typing_language,
         separations,
         chrome,

@@ -13,7 +13,6 @@ use super::commands::CommandMenus;
 use super::find::find_bar;
 use super::input::listen;
 use super::panels::notebook_page;
-use super::restrictions::menu_button;
 use super::tools::ToolWidgets;
 use super::{Chrome, Host, PANEL_WIDTH, Ui, with};
 
@@ -118,16 +117,17 @@ impl Host {
     /// `/HideToolbar` is the tools and the find bar; `/HideWindowUI` — "scroll
     /// bars and navigation controls" — is the status line; Table 29's "any other window visible"
     /// is the notebook of three trees; and full screen is the window itself, with the titlebar
-    /// gone because that sentence names the window controls too. **The restrictions menu is not
+    /// gone because that sentence names the window controls too. **What a document may do is not
     /// the document's to hide** — a document that could hide the reader's own levels would be
-    /// taking away the control over itself — so `/HideMenubar` takes the command menus and leaves
-    /// the levels, and says so (`viewer_host::restriction::NOT_THE_DOCUMENTS_TO_HIDE`; A2234,
+    /// taking away the control over itself — so where `/HideMenubar` takes the command menus, the button for
+    /// the levels takes their place, and the window says so (`viewer_host::restriction::NOT_THE_DOCUMENTS_TO_HIDE`; A2234,
     /// ADR 6189).
     pub(super) fn apply_chrome(&mut self) {
         let chrome = self.state.presenting.chrome();
         // Every command stays on its key while the menus are hidden: the key table is the window's
         // controller, and the menus only show it (ADR 4140).
         self.ui.commands.set_visible(chrome.menu_bar);
+        self.ui.levels.set_visible(!chrome.menu_bar);
         self.ui
             .tools
             .set_visible(chrome.tool_bar && !self.state.tools.hidden);
@@ -492,8 +492,8 @@ pub(super) fn build_window(
     // Without their menus until page one is on the screen (ADR 8632); a pointer that reaches the
     // header first furnishes them then.
     let commands = CommandMenus::new();
-    let menu = menu_button(me);
-    let bar = header(&tools, &menu, &commands);
+    let levels = levels_button(me);
+    let bar = header(&tools, &levels, &commands);
     let reached = gtk4::EventControllerMotion::new();
     let listener = me.clone();
     reached.connect_enter(move |_, _, _| {
@@ -590,7 +590,8 @@ pub(super) fn build_window(
         message,
         tools,
         commands,
-        menu,
+        levels,
+        settings: Vec::new(),
         status_bar,
         status,
         loading,
@@ -699,6 +700,20 @@ fn page_area(
     (fixed, popups, chrome, overlay)
 }
 
+/// The button for the levels, which stands where a document has the menus hidden.
+fn levels_button(me: &Weak<RefCell<Host>>) -> gtk4::Button {
+    use viewer_host::settings_dialogue::Which;
+    let button = gtk4::Button::with_label(Which::ThisDocument.title());
+    button.set_visible(false);
+    let listener = me.clone();
+    button.connect_clicked(move |_| {
+        with(&listener, |host| {
+            host.put_up_the_settings(Which::ThisDocument, 0);
+        });
+    });
+    button
+}
+
 /// The title bar, with the room of the tools at its two ends.
 ///
 /// §12.2's `/HideToolbar` and Table 29's "window controls" name different things and GTK4 puts both
@@ -706,11 +721,7 @@ fn page_area(
 /// window.
 ///
 /// `commands` stand at its end, the program's menu outermost, and the reader's `levels` before them.
-fn header(
-    tools: &ToolWidgets,
-    levels: &gtk4::MenuButton,
-    commands: &CommandMenus,
-) -> gtk4::HeaderBar {
+fn header(tools: &ToolWidgets, levels: &gtk4::Button, commands: &CommandMenus) -> gtk4::HeaderBar {
     let bar = gtk4::HeaderBar::new();
     bar.pack_start(&tools.start);
     bar.pack_end(&commands.program);

@@ -5,7 +5,9 @@ use pdf_model::restriction::Operation;
 use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::RestrictionLevel;
 use viewer_host::kept_settings::{AtLaunch, Keeper};
+use viewer_host::settings_dialogue::Which;
 use viewer_ui::window_size::DELIVERED;
+use winit::keyboard::{Key, NamedKey};
 
 use super::{file_of, temporary, window_on};
 
@@ -37,33 +39,42 @@ fn what_a_person_chooses_is_the_next_window_s() {
     let mut app = window_on(&document, viewer_host::ReaderWords::default());
     app.keeper = start().keeper();
     app.lay_out(PageLayout::TwoPageRight);
-    let rows = app.restrictions.rows();
-    app.menu.toggle(rows);
-    // The menu's rows in its own order: down to the first that is a level nobody has yet.
-    while app
-        .menu
-        .chosen()
-        .is_none_or(|chose| chose.level != Some(RestrictionLevel::Warn))
-    {
-        app.menu.move_by(1);
+    app.put_up_the_settings(Which::Settings, 2);
+    // The first row there is a restriction; the word before the first is the last.
+    app.menu_key(&Key::Named(NamedKey::ArrowLeft));
+    let changed = viewer_core::RestrictionPolicy::OPERATIONS[0];
+    let level = app.restrictions.window().level(changed);
+    assert_ne!(level, RestrictionLevel::Off);
+    // And a level of this document alone, which is no setting.
+    app.put_up_the_settings(Which::ThisDocument, 0);
+    for key in [NamedKey::ArrowDown, NamedKey::ArrowRight] {
+        app.menu_key(&Key::Named(key));
     }
-    let chose = app.menu.chosen().expect("a level");
-    app.chose_restriction();
+    assert!(app.restrictions.document().departs());
 
     let words = start().words();
     assert_eq!(words.reader().look.layout, Some(PageLayout::TwoPageRight));
-    assert_eq!(
-        words.settings().restrictions.level(chose.operation),
-        RestrictionLevel::Warn
-    );
+    assert_eq!(words.settings().restrictions.level(changed), level);
     let untouched = Operation::ALL
         .into_iter()
-        .find(|operation| *operation != chose.operation)
+        .find(|operation| *operation != changed)
         .expect("more than one operation");
     assert_eq!(
         words.settings().restrictions.level(untouched),
         RestrictionLevel::Off
     );
+
+    // What another window changes is this one's when it hears of it, and what this one keeps is not
+    // news to it.
+    let mut other = window_on(&document, viewer_host::ReaderWords::default());
+    other.keeper = start().keeper();
+    app.lay_out(PageLayout::OneColumn);
+    other.settings_news = Some(std::sync::Arc::new(true.into()));
+    other.hear_the_settings();
+    assert_eq!(other.layout, PageLayout::OneColumn);
+    app.lay_out(PageLayout::TwoPageRight);
+    other.hear_the_settings();
+    assert_eq!(other.layout, PageLayout::OneColumn, "nobody woke it");
 
     let next = window_on(&document, words.reader().clone());
     assert_eq!(next.layout, PageLayout::TwoPageRight);

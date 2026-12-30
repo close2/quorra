@@ -113,6 +113,8 @@
 //!   a thread of its own through `pdf_archive_convert`'s converter and `pdf_transform`'s one
 //!   shared executor, and the file written beside the document, for the three windows and the C
 //!   library alike (ADR 1954).
+//! - [`settings_dialogue`] — the pages of the dialogue of settings, its rows, words and values, and why one
+//!   cannot be changed; [`kept_settings`] is what each is and where it is kept (ADRs 11240, 11346).
 //! - [`popup`] — §12.5.6.14's window: the title bar's two texts, the body, and the upright box it
 //!   occupies. The clause gives a popup *no appearance stream*, so the window is furniture rather
 //!   than ink and a host draws it — which two of the three did not, until they were made to.
@@ -223,6 +225,7 @@ pub mod said;
 pub mod saving;
 pub mod script_asks;
 pub mod script_timers;
+pub mod settings_dialogue;
 pub mod sound;
 pub mod spool;
 pub mod stamp;

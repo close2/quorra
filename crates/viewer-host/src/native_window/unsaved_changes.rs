@@ -115,7 +115,7 @@ fn is_on_disk(file: &pdf_syntax::FileBytes) -> bool {
 
 /// Page one of the document in front is up: whether an earlier sitting left a list for it.
 pub(super) fn first_page_is_up(window: &mut (impl NativeWindow + ?Sized)) {
-    saves::read_the_rest(window);
+    super::settings::read_the_rest(window);
     let first = !window.state().looking();
     let state = window.state_mut();
     let Some(shelf) = state.shelf.clone() else {

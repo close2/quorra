@@ -42,7 +42,7 @@ pub(crate) struct Strip {
     /// The tabs, one page per document.
     notebook: gtk4::Notebook,
     /// The documents, in the strip's order, held here for as long as their tab is open.
-    documents: RefCell<Vec<Rc<RefCell<ConfinedWindow>>>>,
+    pub(super) documents: RefCell<Vec<Rc<RefCell<ConfinedWindow>>>>,
     /// The device's lane while no document holds it: before the first tab, and between a front
     /// tab's close and the next front.
     pub(super) spare: RefCell<Option<ReadBack<Draw>>>,
@@ -50,7 +50,7 @@ pub(crate) struct Strip {
     /// page is on the screen.
     behind: RefCell<Vec<viewer_host::Named>>,
     /// The window's words, which every document in it is opened under.
-    confining: Confining,
+    pub(super) confining: RefCell<Confining>,
     /// What `--trace` asked to hear.
     trace: Trace,
     /// The window has closed: no document is opened into it any more.
@@ -66,6 +66,10 @@ pub(crate) struct Strip {
     /// Where the size the person gives the window is kept: on this side, which has the filesystem
     /// (ADR 11240).
     pub(super) keeper: RefCell<viewer_host::kept_settings::Keeper>,
+    /// The dialogue of settings while it is up, which is the window's and no document's.
+    pub(super) settings: RefCell<Option<crate::settings::Dialogue>>,
+    /// Whether this window listens for what another one changes of the settings.
+    pub(super) hears_settings: Cell<bool>,
     /// Where *Save* writes, for each of the window's documents (ADR 11288).
     pub(super) save: Cell<viewer_host::saving::SaveTo>,
 }
@@ -110,7 +114,9 @@ impl Strip {
             questions: super::asking::Questions::default(),
             keeper: RefCell::default(),
             save: Cell::new(confining.reader.look.save),
-            confining,
+            confining: RefCell::new(confining),
+            settings: RefCell::new(None),
+            hears_settings: Cell::new(false),
             trace,
             closed: Cell::new(false),
         });
@@ -188,7 +194,7 @@ impl Strip {
     fn leaves_the_size(&self) {
         let said = self
             .window_size()
-            .and_then(|size| self.keeper.borrow().closes_at(size));
+            .and_then(|size| self.keeper.borrow_mut().closes_at(size));
         if let Some(said) = said {
             viewer_host::say!("note: {said}");
         }
@@ -313,7 +319,7 @@ impl Strip {
     ) -> Rc<RefCell<ConfinedWindow>> {
         let confining = Confining {
             fragment: named.fragment.clone(),
-            ..self.confining.clone()
+            ..self.confining.borrow().clone()
         };
         let document = ConfinedWindow::in_a_tab(self, &named.path, embedded, confining, self.trace);
         let (column, name) = {

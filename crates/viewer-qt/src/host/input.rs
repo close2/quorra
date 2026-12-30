@@ -169,7 +169,7 @@ impl Host {
     #[expect(
         clippy::unused_self,
         reason = "a method because the bridge declares every call into the window's `Host` on \
-                  it, beside `restriction_scopes`, which does read the host"
+                  it, beside `command_menu`, which does read the host"
     )]
     pub(crate) fn command_headings(&self) -> Vec<String> {
         viewer_host::menu::Heading::shown()

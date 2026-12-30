@@ -4,8 +4,10 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::path::Path;
 
+use super::company::{self, Company};
 use super::{
-    AS_DELIVERED, Keeper, LOOKS, Name, RESTS, Rest, SETTINGS, TOOLS, Unread, Value, file, word_of,
+    AS_DELIVERED, Keeper, LOOKS, Name, READERS, RESTS, SETTINGS, TOOLS, Unread, Value, file,
+    word_of,
 };
 use crate::policy::{RESTRICTIONS, SettingError, Taken, Words};
 use crate::restriction::Act;
@@ -36,6 +38,14 @@ impl Delivered {
             Name::PageLayout => Value::PageLayout(PageLayout::SinglePage),
             Name::Save => Value::Save(SaveTo::Ask),
             Name::EarlierText => Value::EarlierText(true),
+            Name::FontSubstitute => Value::FontSubstitute(false),
+            Name::Author => Value::Author(None),
+            Name::Typing => Value::Typing(crate::typing::Typing::Unasked),
+            Name::Anchors => Value::Anchors(None),
+            Name::Lists => Value::Lists(None),
+            Name::UnknownRevocation => Value::UnknownRevocation(false),
+            Name::Language => Value::Language(None),
+            Name::Memory => Value::Memory(pdf_model::content::MEMO_BUDGET >> 20),
             Name::Restriction(_) | Name::Act(_) => in_force(&Words::default(), name, self),
         }
     }
@@ -43,7 +53,8 @@ impl Delivered {
 
 /// The value `words` give `name`, in a window delivered as `delivered`.
 fn in_force(words: &Words, name: Name, delivered: Delivered) -> Value {
-    let (settings, look) = (words.settings(), words.reader().look);
+    let (settings, reader) = (words.settings(), words.reader());
+    let look = reader.look;
     let said = match name {
         Name::WindowSize => look
             .window_size
@@ -52,6 +63,14 @@ fn in_force(words: &Words, name: Name, delivered: Delivered) -> Value {
         Name::PageLayout => look.layout.map(Value::PageLayout),
         Name::Save => Some(Value::Save(look.save)),
         Name::EarlierText => Some(Value::EarlierText(!look.earlier_text_known)),
+        Name::FontSubstitute => Some(Value::FontSubstitute(look.font_substitute)),
+        Name::Author => Some(Value::Author(reader.annotation_author.clone())),
+        Name::Typing => Some(Value::Typing(reader.typing_language.clone())),
+        Name::Anchors => Some(Value::Anchors(reader.trust_anchors.clone())),
+        Name::Lists => Some(Value::Lists(reader.trusted_lists.clone())),
+        Name::UnknownRevocation => Some(Value::UnknownRevocation(reader.accept_unknown_revocation)),
+        Name::Language => Some(Value::Language(reader.language.clone())),
+        Name::Memory => reader.document_memo.map(|bytes| Value::Memory(bytes >> 20)),
         Name::Restriction(operation) => Some(Value::Restriction(
             operation,
             settings.restrictions.level(operation),
@@ -63,43 +82,33 @@ fn in_force(words: &Words, name: Name, delivered: Delivered) -> Value {
     said.unwrap_or_else(|| delivered.value(name))
 }
 
+/// Whether `words` say of `name` anything but what is delivered.
+pub(crate) fn is_stated(words: &Words, name: Name) -> bool {
+    let delivered = Delivered::default();
+    in_force(words, name, delivered) != delivered.value(name)
+}
+
 /// What stands before a window's command line is read ([`at_launch`]).
 #[derive(Debug, Default)]
 pub struct AtLaunch {
-    /// What the file says, for [`Self::words`] and the list.
-    values: Vec<Value>,
-    /// Where the window's changes go, with what reading the file left to say.
+    /// What the files say, and where the window's changes go.
     keeper: Keeper,
 }
 
-/// Reads the file of settings for a window delivered as `delivered`, unless [`AS_DELIVERED`] is
-/// among the words `typed`.
+/// Reads the files of settings for a window delivered as `delivered`: the organisation's, and the
+/// person's unless [`AS_DELIVERED`] is among the words `typed`.
 ///
 /// The one read of settings on the launch path. It fails nothing: a file that cannot be read is a
 /// window as delivered, with a sentence that says so ([`Keeper::owed`]).
 #[must_use]
 pub fn at_launch(typed: &[OsString], delivered: Delivered) -> AtLaunch {
+    let company = company::place();
     let mut start = if typed.iter().any(|word| word == AS_DELIVERED) {
-        AtLaunch {
-            values: Vec::new(),
-            keeper: Keeper {
-                delivered,
-                ..Keeper::default()
-            },
-        }
+        AtLaunch::from(None, company.as_ref(), delivered)
     } else {
-        AtLaunch::from(file::place(), delivered)
+        AtLaunch::from(Some(file::place()), company.as_ref(), delivered)
     };
-    if let Some(rest) = &mut start.keeper.rest {
-        rest.typed = RESTS
-            .into_iter()
-            .filter(|(constant, _)| {
-                let begins = |word: &OsString| word.to_string_lossy().starts_with(constant);
-                typed.iter().any(begins)
-            })
-            .map(|(_, name)| name)
-            .collect();
-    }
+    start.hear(typed);
     // The file's line is another window's to obey; a word typed at this one is answered.
     if delivered.tools.is_none()
         && typed
@@ -115,32 +124,50 @@ pub fn at_launch(typed: &[OsString], delivered: Delivered) -> AtLaunch {
 }
 
 impl AtLaunch {
-    /// [`at_launch`] with no word typed and the file at `path`: for a host whose place for it is
-    /// its own, and for what measures or tests a start.
+    /// [`at_launch`] with no word typed and the person's file at `path`, on a machine of no
+    /// organisation: for a host whose place for it is its own, and for what measures or tests a start.
     #[must_use]
     pub fn of(path: std::path::PathBuf, delivered: Delivered) -> Self {
-        Self::from(Ok(path), delivered)
+        Self::from(Some(Ok(path)), None, delivered)
     }
 
-    /// [`at_launch`] of the file at `place`.
-    pub(super) fn from(place: Result<std::path::PathBuf, Unread>, delivered: Delivered) -> Self {
+    /// [`Self::of`] on a machine whose organisation keeps its settings at `company`.
+    #[must_use]
+    pub fn of_a_company(
+        path: std::path::PathBuf,
+        company: &company::Place,
+        delivered: Delivered,
+    ) -> Self {
+        Self::from(Some(Ok(path)), Some(company), delivered)
+    }
+
+    /// [`at_launch`] of the person's file at `place`, where one is read, and the organisation's at
+    /// `company`.
+    pub(super) fn from(
+        place: Option<Result<std::path::PathBuf, Unread>>,
+        company: Option<&company::Place>,
+        delivered: Delivered,
+    ) -> Self {
+        let (company, said) = Company::read(company);
         let mut keeper = Keeper {
             delivered,
-            rest: Some(Rest::default()),
+            company,
+            owed: said.into_iter().collect(),
+            rest: true,
             ..Keeper::default()
         };
-        let read = place.and_then(|path| {
+        let read = place.map_or(Ok(None), |place| {
+            let path = place?;
             let read = file::read(&path);
             // Kept where it could not be read too, so that a change says why it is not kept.
             keeper.path = Some(path);
             read
         });
-        let mut values = Vec::new();
         match read {
             Ok(None) => {}
             Ok(Some(bytes)) => {
                 let (said, troubles) = file::values(&bytes, Name::read);
-                values = said;
+                keeper.files = said;
                 let said = keeper
                     .path
                     .as_deref()
@@ -151,21 +178,64 @@ impl AtLaunch {
                 "your settings were not read, and the window is as delivered: {unread}"
             )),
         }
-        Self { values, keeper }
+        Self { keeper }
     }
 
-    /// The words a command line is read onto: the file's settings, each of which a word typed for
-    /// the same thing replaces.
+    /// Takes the settings among the words `typed` as this window's, for what its dialogue of settings
+    /// shows, and says which of them the organisation fixed otherwise. A word that sets nothing is the
+    /// window's own to refuse ([`Words::take`]).
+    pub(super) fn hear(&mut self, typed: &[OsString]) {
+        if !typed
+            .iter()
+            .any(|word| word.as_encoded_bytes().starts_with(b"--"))
+        {
+            return;
+        }
+        let Ok((words, stated)) = self.stated(typed) else {
+            return;
+        };
+        for name in stated {
+            let value = in_force(&words, name, self.keeper.delivered);
+            if let Some(fixed) = self.keeper.fixed(name) {
+                self.keeper.owed.push(format!(
+                    "{name} is {} here, whatever was typed. {}",
+                    fixed.value,
+                    fixed.sentence()
+                ));
+            } else {
+                super::keeper::set(&mut self.keeper.here, value);
+            }
+        }
+    }
+
+    /// The words a command line is read onto: the settings page one needs, each of which a word typed
+    /// for the same thing replaces unless the organisation fixed it.
     #[must_use]
     pub fn words(&self) -> Words {
         let mut words = Words::default();
-        for value in &self.values {
-            words.stands(*value);
+        let early = |value: &&Value| !value.name().waits_for_page_one();
+        let keeper = &self.keeper;
+        for value in keeper
+            .company
+            .defaults
+            .iter()
+            .chain(&keeper.files)
+            .filter(early)
+        {
+            words.stands(value);
         }
+        words.held_to(
+            keeper
+                .company
+                .fixed
+                .iter()
+                .map(|fixed| fixed.value.clone())
+                .collect(),
+        );
         words
     }
 
-    /// Where the window's changes go.
+    /// What the settings are in the window, and where its changes go.
     #[must_use]
     pub fn keeper(&self) -> Keeper {
         self.keeper.clone()
@@ -181,37 +251,46 @@ impl AtLaunch {
         if !typed.iter().any(|word| word == SETTINGS) {
             return Ok(None);
         }
+        let (words, stated) = self.stated(typed)?;
         // Nothing waits for this list, so it has what page one does not need too.
-        let (rest, troubles) = self.keeper.rest_of_the_values();
-        let whole = Self {
-            values: self.values.iter().copied().chain(rest).collect(),
-            keeper: self.keeper(),
-        };
-        let (words, stated) = whole.stated(typed)?;
-        let mut list = match &self.keeper.path {
+        let mut keeper = self.keeper();
+        let (_, troubles) = keeper.the_rest();
+        let mut list = match &keeper.path {
             Some(path) => format!(
-                "The file of settings is {}\nWhat is about saving is in {}\n",
+                "The file of settings is {}\nWhat page one does not need is in the second one, {}\n",
                 path.display(),
                 super::later(path).display()
             ),
-            None => "No file of settings is read or written.\n".to_owned(),
+            None => "No file of settings of yours is read or written.\n".to_owned(),
         };
-        for owed in self.keeper.owed.iter().chain(&troubles) {
+        if let Some(path) = &keeper.company.path {
+            let _ = writeln!(list, "Your organisation's file is {}", path.display());
+        }
+        for owed in keeper.owed.iter().chain(&troubles) {
             let _ = writeln!(list, "note: {owed}"); // Writing into a string does not fail.
         }
         list.push('\n');
         for name in Name::all() {
-            let from = if stated.contains(&name) {
+            let given = |values: &[Value]| super::keeper::of(values, name).is_some();
+            let from = if keeper.fixed(name).is_some() {
+                "your organisation, fixed"
+            } else if stated.contains(&name) {
                 "the command line"
-            } else if whole.values.iter().any(|value| value.name() == name) {
+            } else if given(&keeper.files) && name.waits_for_page_one() {
+                "the second file"
+            } else if given(&keeper.files) {
                 "the file"
+            } else if given(&keeper.company.defaults) {
+                "your organisation"
             } else {
                 "as delivered"
             };
-            let value = if name == Name::Tools && self.keeper.delivered.tools.is_none() {
+            let value = if name == Name::Tools && !keeper.has_tools() {
                 "(none here)".to_owned()
+            } else if stated.contains(&name) {
+                in_force(&words, name, keeper.delivered).to_string()
             } else {
-                in_force(&words, name, self.keeper.delivered).to_string()
+                keeper.value(name).to_string()
             };
             let _ = writeln!(list, "{:<38} {value:<20} {from}", name.to_string());
         }
@@ -233,7 +312,12 @@ impl AtLaunch {
                 Taken::Reader if word == crate::policy::SCRIPTS => {
                     stated.push(Name::Act(Act::RunningScripts));
                 }
-                Taken::Reader => {}
+                Taken::Reader => stated.extend(
+                    READERS
+                        .into_iter()
+                        .find(|(known, _)| word == known)
+                        .map(|(_, name)| name),
+                ),
             }
         }
         Ok((words, stated))
@@ -271,6 +355,16 @@ fn names_of(constant: &'static str, typed: &OsStr) -> Result<Vec<Name>, SettingE
 
 /// One sentence for everything that is wrong with the file's lines, or none.
 pub(super) fn told(path: &Path, troubles: &[super::Trouble]) -> Option<String> {
+    let said = listed(troubles)?;
+    Some(format!(
+        "in your settings, {}, {said}. What is not understood is left as it stands, and the rest \
+         counts",
+        path.display()
+    ))
+}
+
+/// What is wrong with a file's lines, one after another, or none.
+pub(super) fn listed(troubles: &[super::Trouble]) -> Option<String> {
     if troubles.is_empty() {
         return None;
     }
@@ -283,11 +377,7 @@ pub(super) fn told(path: &Path, troubles: &[super::Trouble]) -> Option<String> {
     if let Some(more) = troubles.len().checked_sub(TOLD).filter(|more| *more > 0) {
         let _ = write!(said, "; and {more} more"); // Writing into a string does not fail.
     }
-    Some(format!(
-        "in your settings, {}, {said}. What is not understood is left as it stands, and the rest \
-         counts",
-        path.display()
-    ))
+    Some(said)
 }
 
 /// Reads `word` where it is one of the command-line words that are no level, with the constant

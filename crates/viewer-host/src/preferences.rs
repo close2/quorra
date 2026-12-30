@@ -2,46 +2,17 @@
 //! reader adds, how much each open document may keep of what it decoded, and the language they type
 //! in.
 //!
-//! # Why a window and not only a command line
-//!
-//! [`crate::reader::ANNOTATION_AUTHOR`] and [`crate::policy::DOCUMENT_MEMO`] are words a window is
-//! *started* at (ADRs 4175, 4171). A reader who started the window from a desktop launcher typed
-//! neither, and a preference that only a terminal reaches is one that reader does not have. So
-//! every window puts up one dialogue that holds both, reached by the File menu's "Preferences…"
-//! and by Control with Shift and P (ADR 4191), and what the reader types there is read by
-//! [`Preferences::set`] exactly as the command line's word is read: the same parser for the budget
-//! ([`crate::policy::document_memo`]), the same commands sent.
-//!
-//! # Remembered as the window remembers its other settings
-//!
-//! The value is held in the window's state, as
-//! [`crate::native_window::WindowState::null_font_substitute`] and
-//! [`crate::native_window::WindowState::separations`] are: for the window's life, reaching every
-//! document it opens afterwards, and started from the command line's word. None of the three is in
-//! the person's file of settings ([`crate::kept_settings`]): that file is read before page one and
-//! holds only what page one's look needs, and a stored author's name would be a name some later
-//! launch writes into a document without the reader having said it that day (ADRs 4191, 11240).
-//!
-//! # And the language the reader types in
-//!
-//! The language this reader types in ([`crate::typing`]) is held here too, from the command line's
-//! word or the person's answer to the question the first save that reads it puts, and sent before
-//! each save ([`Preferences::typing_ahead`], ADR 5125). The dialogues hold a third entry for it,
-//! read by [`Preferences::set_with_typing`] with [`crate::typing::Typing::word`], the command
-//! line's own parser, so a tag typed there is stated as `--typing-language` states it (ADR 4991);
-//! an entry left as the dialogue showed it changes nothing, so a dialogue accepted for the author's
-//! sake neither answers the question nor states none. A window whose dialogue holds two entries
-//! calls [`Preferences::set`], which leaves the language as it was.
+//! Each starts from the command line's word, moves with the window's settings
+//! ([`Preferences::take`], ADR 11346), and reaches every document the window has open and every later
+//! one. The window of the C interface still puts up one dialogue with the first three
+//! ([`Preferences::set_with_typing`], ADRs 4191, 4991), read as the command line's words are: the same
+//! parser for the budget ([`crate::policy::document_memo`]), the same commands sent. Its entry for the
+//! language, left as it was shown, changes nothing, so a dialogue accepted for the name's sake neither
+//! answers the question of the first save (ADR 5125) nor states no language.
 
 use viewer_core::Command;
 
-/// What a window with no dialogue of its own says when the preferences key is pressed: `quorra`,
-/// which draws its own chrome and holds no text entry (ADR 4191).
-pub const IN_WORDS_ONLY: &str = "this window sets the annotation author and the document memo \
-                                 from its command line: --annotation-author <name> and \
-                                 --document-memo <MiB>";
-
-/// The two preferences, as the window last sent them.
+/// The preferences, as the window last sent them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preferences {
     /// Table 172's `/T` on what this reader adds: `None` until a name is given, the default
@@ -54,6 +25,9 @@ pub struct Preferences {
     /// line's word, the dialogue's entry, or the person's answer at the first save that reads it
     /// (ADRs 4957, 5125).
     typing: crate::typing::Typing,
+    /// Who reads and in what language, for §8.11.4.4's two categories about the reader: the names,
+    /// titles and organisations of the command line, and the language of either.
+    audience: (Vec<String>, Vec<String>, Vec<String>, Option<String>),
     /// Whether the dialogue has set them since the launch read the command line, so that the
     /// opening thread's viewer, which heard only the command line, is told again when it is
     /// joined.
@@ -68,8 +42,60 @@ impl Preferences {
             author: words.annotation_author.as_deref().and_then(label),
             memo: words.document_memo,
             typing: words.typing_language.clone(),
+            audience: (
+                words.names.clone(),
+                words.titles.clone(),
+                words.organisations.clone(),
+                words.language.clone(),
+            ),
             moved: false,
         }
+    }
+
+    /// The setting `value` is this window's from now on, where it is one of these: the commands that say
+    /// so to the viewer.
+    pub fn take(&mut self, value: &crate::kept_settings::Value) -> Vec<Command> {
+        use crate::kept_settings::Value;
+        match value {
+            Value::Author(name) => {
+                self.author = name.as_deref().and_then(label);
+                self.moved = true;
+                vec![Command::Author(self.author.clone())]
+            }
+            Value::Memory(mebibytes) => {
+                let bytes = mebibytes << 20;
+                self.memo = Some(bytes);
+                self.moved = true;
+                vec![Command::MemoBudget(bytes)]
+            }
+            Value::Language(tag) => {
+                self.audience.3.clone_from(tag);
+                let (names, titles, organisations, tag) = &self.audience;
+                let audience =
+                    crate::policy::audience(names, titles, organisations, tag.as_deref());
+                vec![Command::Audience(audience)]
+            }
+            Value::Typing(typing) => {
+                // A save that waits for the answer goes on waiting for it: the question is up.
+                if self.typing != crate::typing::Typing::Asking {
+                    self.typing.clone_from(typing);
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The three of the dialogue, as the settings they are.
+    #[must_use]
+    pub fn values(&self) -> [crate::kept_settings::Value; 3] {
+        use crate::kept_settings::Value;
+        [
+            Value::Author(self.author.clone()),
+            // not a repair: no budget stated is the default it names.
+            Value::Memory(self.memo.unwrap_or(pdf_model::content::MEMO_BUDGET) >> 20),
+            Value::Typing(self.typing.clone()),
+        ]
     }
 
     /// The name the dialogue shows, empty where none is given.
@@ -374,7 +400,7 @@ mod tests {
             );
         }
         assert!(crate::menu::ENTRIES.iter().any(|entry| {
-            entry.label == "Preferences…"
+            entry.label == "Settings…"
                 && entry.chord(System::Plain) == Some((Key::Comma, Modifiers::CTRL))
         }));
     }

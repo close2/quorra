@@ -205,10 +205,14 @@ impl App {
         }
     }
 
-    /// Reads what the person keeps about saving, where nothing has yet: page one is up, or a save came
-    /// before it.
+    /// Reads the settings page one did not need, where nothing has yet: page one is up, or a save or their
+    /// own card came before it.
     pub(crate) fn read_the_rest_of_the_settings(&mut self) {
-        for said in self.keeper.the_rest(&mut self.look) {
+        let (news, said) = self.keeper.the_rest();
+        for value in &news {
+            self.setting_holds(value);
+        }
+        for said in said {
             viewer_host::say!("note: {said}");
         }
     }

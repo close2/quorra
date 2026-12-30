@@ -170,19 +170,19 @@ pub const DOCUMENT_NOTE: &str =
 pub const INHERIT: &str = "use the window's level";
 
 /// What a window says when a document asks for §12.2's `/HideMenubar`: the command menus go and
-/// the levels' menu stays.
+/// a button for the levels stands in their place.
 ///
 /// **A documented choice, and `CLAUDE.md` principle 3 is what decides it.** Table 147's entry is
 /// "\[a] flag specifying whether to hide the interactive PDF processor's menu bar when the document
 /// is active". The bar of `quorra-gtk` and `quorra-qt` holds two things: the key table's command
-/// menus, which the flag hides and whose every command stays on its key (ADR 4140), and the menu of
-/// the reader's own restriction levels, which it does not — obeying the flag over *that* menu would
+/// menus, which the flag hides and whose every command stays on its key (ADR 4140), and the way to
+/// the reader's own restriction levels, which it does not — obeying the flag over *that* would
 /// let a file take away the control over what that file is allowed to do. "\[A] restriction a
 /// reader cannot switch off is a restriction imposed on the reader by somebody else's file, and
 /// this program is the reader's." What is kept is not kept in silence, which is trap 5: it is
 /// answered with this sentence (ADR 1145; `doc/questions/A2234`, ADR 6189).
 pub const NOT_THE_DOCUMENTS_TO_HIDE: &str = "this document asks to hide the menu bar, and the \
-     menus are hidden; every command is still on its key. The menu What This Document May Do \
+     menus are hidden; every command is still on its key. What This Document May Do \
      stays, because that is yours to decide (ISO 32000-2 §12.2's /HideMenubar)";
 
 /// Said where a level of the document's own is picked after another file took the front: the menu showed
@@ -685,6 +685,22 @@ pub struct Restrictions {
     remote_documents: crate::RemoteDocuments,
 }
 
+/// The levels `act` can have, the strictest first, in the order every window lists them.
+pub(crate) fn levels_of(act: Act) -> [ActLevel; 4] {
+    match act {
+        Act::Submitting => Submissions::ALL.map(ActLevel::Submissions),
+        Act::OpeningEmbedded => EmbeddedDocuments::ALL.map(ActLevel::EmbeddedDocuments),
+        Act::RunningScripts => Scripts::ALL.map(ActLevel::Scripts),
+        Act::LaunchedDocuments => LaunchedDocuments::ALL.map(ActLevel::LaunchedDocuments),
+        Act::HandingMedia => MediaFiles::ALL.map(ActLevel::MediaFiles),
+        Act::ImportingData => crate::ImportedData::ALL.map(ActLevel::ImportedData),
+        Act::EnteringFullScreen => crate::FullScreen::ALL.map(ActLevel::FullScreen),
+        Act::PrintingWithLosses => crate::printing::PrintLosses::ALL.map(ActLevel::PrintLosses),
+        Act::OpeningLinks => crate::Links::ALL.map(ActLevel::Links),
+        Act::OpeningRemote => crate::RemoteDocuments::ALL.map(ActLevel::RemoteDocuments),
+    }
+}
+
 impl Restrictions {
     /// The same, with one act's level where the command line named one.
     #[must_use]
@@ -811,20 +827,8 @@ impl Restrictions {
     /// The four levels of one act, and which of them stands.
     #[must_use]
     pub fn act_entries(self, act: Act) -> Vec<ActEntry> {
-        let levels: [ActLevel; 4] = match act {
-            Act::Submitting => Submissions::ALL.map(ActLevel::Submissions),
-            Act::OpeningEmbedded => EmbeddedDocuments::ALL.map(ActLevel::EmbeddedDocuments),
-            Act::RunningScripts => Scripts::ALL.map(ActLevel::Scripts),
-            Act::LaunchedDocuments => LaunchedDocuments::ALL.map(ActLevel::LaunchedDocuments),
-            Act::HandingMedia => MediaFiles::ALL.map(ActLevel::MediaFiles),
-            Act::ImportingData => crate::ImportedData::ALL.map(ActLevel::ImportedData),
-            Act::EnteringFullScreen => crate::FullScreen::ALL.map(ActLevel::FullScreen),
-            Act::PrintingWithLosses => crate::printing::PrintLosses::ALL.map(ActLevel::PrintLosses),
-            Act::OpeningLinks => crate::Links::ALL.map(ActLevel::Links),
-            Act::OpeningRemote => crate::RemoteDocuments::ALL.map(ActLevel::RemoteDocuments),
-        };
         let stands = self.level_of(act);
-        levels
+        levels_of(act)
             .into_iter()
             .map(|level| ActEntry {
                 label: level.as_str(),

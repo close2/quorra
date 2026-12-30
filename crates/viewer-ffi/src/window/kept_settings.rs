@@ -14,6 +14,7 @@ impl Window {
     /// nor maximised. Why that was not kept is answered, for a caller to say wherever it still can.
     #[must_use]
     pub fn closes_at(&self, size: (u32, u32)) -> Option<String> {
-        self.state.keeper.closes_at(size)
+        // On a copy: a window that closes keeps nothing more, and a C caller's handle stays as it is.
+        self.state.keeper.clone().closes_at(size)
     }
 }
