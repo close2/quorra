@@ -10,6 +10,7 @@ use viewer_host::native_window::NativeWindow as _;
 
 use super::{CommentActKind, CommentTextKind, Comments, CommentsTextKind, OwedKind, Run, Window};
 use crate::Status;
+use crate::window::noting::BoxButtonKind;
 
 /// Longer than any of this takes on a busy machine.
 const LONG: Duration = Duration::from_secs(30);
@@ -284,4 +285,37 @@ fn several_are_deleted_in_one_step() {
     );
     let past = viewer_host::past::lines(&window.state.viewer, window.state.documents.focused());
     assert_eq!(past.len(), 1, "one step to undo");
+}
+
+/// Whoever has no name yet is asked for one before a state is set; the rows then say the state, in what is
+/// drawn and in what a screen reader says.
+#[test]
+fn a_state_waits_for_a_name_and_stands_in_the_rows() {
+    let mut window = opened("states", &[&["one", "two"]]);
+    window.comments_in_sight(true);
+    let mut caller = Caller::of(&mut window);
+    window.comments_choose(&[Run { first: 1, many: 2 }]);
+    window.comments_act(CommentActKind::Accept);
+    caller.looks(&mut window);
+    assert_eq!(said(&window, 1, CommentTextKind::Said), "");
+    window.note_box_typed("Cleo");
+    window.note_box_press(BoxButtonKind::Keep);
+    window.note_box_leave();
+    window.comments_act(CommentActKind::Accept);
+    caller.looks(&mut window);
+    for row in [1, 2] {
+        for part in [CommentTextKind::Said, CommentTextKind::Spoken] {
+            let words = said(&window, row, part);
+            assert!(
+                words.contains("Accepted") && words.contains("Cleo"),
+                "{words}"
+            );
+        }
+    }
+    window.comments_choose(&[Run { first: 1, many: 1 }]);
+    window.comments_act(CommentActKind::Done);
+    caller.looks(&mut window);
+    let words = said(&window, 1, CommentTextKind::Spoken);
+    assert!(words.starts_with("Note by Ada. one. "), "{words}");
+    assert!(words.contains("Done"), "{words}");
 }

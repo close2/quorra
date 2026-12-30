@@ -443,8 +443,16 @@ function Run-Command([int]$process, [string]$words) {
 function Get-Change([int]$process, [string]$called, [int]$seconds = 12) {
   Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'ListItem' } $seconds
 }
+# A row that is out of sight has no place, so it is brought into sight first.
 function Click-On($one) {
+  if ($null -eq $one) { throw 'there is no row to click on' }
+  $scroll = $null
+  if ($one.Element.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+    $scroll.ScrollIntoView()
+    Start-Sleep -Milliseconds 500
+  }
   $at = $one.Element.Current.BoundingRectangle
+  if (-not ($at.Width -gt 0 -and $at.Width -lt 100000)) { throw "$($one.Kind) '$($one.Name)' has no place on the screen" }
   [Quorra.Hand]::Click([int]($at.Left + $at.Width / 2), [int]($at.Top + 12), $false)
   Start-Sleep -Milliseconds 900
 }
@@ -621,7 +629,7 @@ function Show-Notes([int]$id, [string]$look) {
     Push $id 12 252
     $box = Get-Over $id 'NoteBox'
     $words = Get-Text $id 'ask Ada'
-    Verdict ($box.Name -like 'Note*' -and $null -ne $words) 'a click on a note opens its box with the words of the note' "'$($box.Name)': '$($words.Name)'"
+    Verdict ($box.Name -like 'Comment by *' -and $null -ne $words) 'a click on a note opens its box with the words of the note' "'$($box.Name)': '$($words.Name)'"
     Shoot "$look-note-read"
     Type-Keys '{ESC}'
     $null = Test-Gone $id 'NoteBox'
@@ -700,8 +708,17 @@ function Show-Comments([string]$look) {
       Verdict ($chosen.Count -eq 2 -and $null -ne $accept -and $dumb.Count -eq 0) 'Shift and an arrow chooses two, for which there are more buttons, each with a sentence' "$($chosen.Count) chosen; without one: $($dumb -join ', ')"
       Shoot "$look-comments-several"
       Press $accept
-      $row = Wait-For $id { $_.Kind -eq 'ListItem' -and $_.Name -like '*word 4*Accepted*' }
-      Verdict ($null -ne $row) 'Accept marks them both, which their rows say' "'$($row.Name)'"
+      Start-Sleep -Milliseconds 900
+      $focus = Get-Focus
+      Verdict ($focus -like "Edit 'Your name*") 'Accept asks for a name where there is none yet' "the keyboard at $focus"
+      Type-Keys 'Cleo{ENTER}'
+      Type-Keys '{ESC}'
+      $null = Test-Gone $id 'NoteBox'
+      Press (Get-Button $id 'Accept')
+      $one = Get-Change $id '*word 3*Accepted*'
+      $other = Get-Change $id '*word 4*Accepted*'
+      Verdict ($null -ne $one -and $null -ne $other) 'and marks them both, which their rows say' "'$($one.Name)', '$($other.Name)'"
+      Shoot "$look-comments-accepted"
     }
     Step "a comment ticked and opened in $look" {
       Click-On (Get-Change $id '*word 1*')
