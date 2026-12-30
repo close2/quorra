@@ -80,21 +80,29 @@ impl App {
         if self.attend_to_the_card(attended) {
             return;
         }
-        let Some((width, height, _)) = self.window() else {
+        let Some(window) = self.window() else {
             return;
         };
-        let Some(showing) = viewer_accessibility::Showing::of(&self.viewer, width, height) else {
+        let Some(now) = self.to_be_spoken(window) else {
             return;
         };
         // Nothing is gathered for nobody: the reading is several queries and a walk of every
         // element, and a page turn no assistive technology hears is not the place to pay for it
         // (ADR 8568). `spoken` stays as it was, so the first frame or drain after a client
         // arrives finds the page unspoken and speaks it.
-        if self.spoken == Some(showing) || !attended {
+        if self.spoken == Some(now) || !attended {
             return;
         }
-        self.spoken = Some(showing);
+        self.spoken = Some(now);
         self.speak();
+    }
+
+    /// What a reading of the page in a window of `window`'s extent and scale would be of, or `None` where no
+    /// document is open: another one is a page to be said again.
+    pub(crate) fn to_be_spoken(&self, window: (u32, u32, f32)) -> Option<Spoken> {
+        let (corner, (width, height)) = self.viewport_in(window);
+        viewer_accessibility::Showing::of(&self.viewer, width, height)
+            .map(|showing| Spoken { showing, corner })
     }
 
     /// Says the card that is up in place of the page, and the page again once it is gone (ADR 10705).
@@ -247,17 +255,10 @@ impl App {
     /// `Command::Scroll`'s `dy` is positive to move the *content* up, so bringing something below
     /// the viewport into view is a positive delta.
     fn show(&mut self, at: [f32; 4]) {
-        let Some((width, height, _)) = self.window() else {
+        let Some(window) = self.window() else {
             return;
         };
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a viewport in device pixels; f32 is exact to 2^24 and no display is"
-        )]
-        let viewport = (
-            width.saturating_sub(self.inset()).max(1) as f32,
-            height.saturating_sub(self.room.row()).max(1) as f32,
-        );
+        let viewport = in_pixels(self.viewport_in(window).1);
         let dx = delta(at[0], at[2], viewport.0);
         let dy = delta(at[1], at[3], viewport.1);
         if dx == 0.0 && dy == 0.0 {
@@ -268,8 +269,9 @@ impl App {
 
     /// Tells the bridge where the window is, which is what AT-SPI needs to place a node.
     ///
-    /// A node's bounds cross in the window's own pixels and AT-SPI reports them in the screen's,
-    /// so the adapter adds the window's position. Under Wayland an application cannot learn its
+    /// A node's place crosses in the window's own pixels and AT-SPI reports it in the screen's too,
+    /// so the adapter adds the window's position: the window's alone, since where the page begins
+    /// in the window is in the tree already ([`App::reading`]). Under Wayland an application cannot learn its
     /// own position and winit says so by refusing the call; there is nothing to be done about
     /// that here and nothing is claimed instead.
     ///
@@ -278,10 +280,6 @@ impl App {
     /// are two synchronous X11 round trips — 1.8 to 3.2 ms — so a page turn, which cannot move the
     /// window, does not ask (ADR 0228), and with nobody attending nothing does (ADR 10298): the
     /// first frame and every step of a drag of the window went without an answer anybody read.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a window's position and size in device pixels; f32 is exact to 2^24"
-    )]
     pub(crate) fn place_window(&mut self) {
         if !self.its_place_is_wanted() {
             return;
@@ -296,21 +294,8 @@ impl App {
         else {
             return;
         };
-        let outer = (
-            outer_at.x as f32,
-            outer_at.y as f32,
-            (outer_at.x.saturating_add_unsigned(outer.width)) as f32,
-            (outer_at.y.saturating_add_unsigned(outer.height)) as f32,
-        );
-        // A node's bounds are in the page's own viewport, which begins beneath the tools and beside the
-        // panel, so that corner and not the window's is what they are counted from.
-        let corner = self.corner();
-        let inner = (
-            inner_at.x as f32 + corner.0,
-            inner_at.y as f32 + corner.1,
-            (inner_at.x.saturating_add_unsigned(inner.width)) as f32,
-            (inner_at.y.saturating_add_unsigned(inner.height)) as f32,
-        );
+        let outer = extents(outer_at.into(), outer.into());
+        let inner = extents(inner_at.into(), inner.into());
         if let Some(bridge) = self.accessibility.as_mut() {
             bridge.placed(outer, inner);
         }
@@ -353,20 +338,14 @@ impl App {
         if self.accessibility.is_none() {
             return;
         }
-        let document = self.named();
-        let window = self.window_named();
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a viewport in device pixels; f32 is exact to 2^24 and no display is"
-        )]
-        let viewport = self.window().map_or((0.0, 0.0), |(width, height, _)| {
-            (width as f32, height as f32)
-        });
+        let Some(window) = self.window() else {
+            return;
+        };
         let current = match self.viewer.query(Query::CurrentPage) {
             Answer::Page { index, .. } => index,
             _ => 0,
         };
-        let reading = viewer_accessibility::Reading::of(&self.viewer, &window, &document, viewport);
+        let reading = self.reading(window);
         self.trace.say(
             Topic::Access,
             format_args!(
@@ -385,6 +364,57 @@ impl App {
             bridge.speak(&reading);
         }
     }
+
+    /// The pages on the screen as a window of `window`'s extent and scale publishes them, with every node's
+    /// place counted from the window's corner.
+    ///
+    /// The viewer answers in the page's own viewport, which begins beside the panel and beneath the line
+    /// above the page; the reading carries that corner as its document's transform (ADR 1516). So a client is
+    /// told places in the window, while a request still resolves to one in the viewport, where
+    /// [`App::act`] acts. What the window draws itself is published without places and is not moved.
+    pub(crate) fn reading(&self, window: (u32, u32, f32)) -> viewer_accessibility::Reading {
+        let (corner, size) = self.viewport_in(window);
+        viewer_accessibility::Reading::of(
+            &self.viewer,
+            &self.window_named(),
+            &self.named(),
+            in_pixels(size),
+        )
+        .at(corner)
+    }
+}
+
+/// What the page last handed to the bridge was, compared so that one is not published per frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Spoken {
+    /// The page, the viewport's size and the page's place in it.
+    showing: viewer_accessibility::Showing,
+    /// Where the viewport began in the window. A line above the page or a panel moves every node with it,
+    /// even where the page keeps its place in the viewport.
+    corner: (f32, f32),
+}
+
+/// A viewport's size as the reading and a scroll take it.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a viewport in device pixels; f32 is exact to 2^24 and no display is"
+)]
+fn in_pixels((width, height): (u32, u32)) -> (f32, f32) {
+    (width as f32, height as f32)
+}
+
+/// A rectangle of the screen that begins `at` and is `size` large, by its left, top, right and bottom.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a window's position and size in device pixels; f32 is exact to 2^24"
+)]
+pub(crate) fn extents(at: (i32, i32), size: (u32, u32)) -> (f32, f32, f32, f32) {
+    (
+        at.0 as f32,
+        at.1 as f32,
+        at.0.saturating_add_unsigned(size.0) as f32,
+        at.1.saturating_add_unsigned(size.1) as f32,
+    )
 }
 
 /// How far the content must move along one axis to bring `low..high` inside `0..extent`.

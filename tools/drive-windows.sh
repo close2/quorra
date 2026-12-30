@@ -2003,13 +2003,18 @@ drive() {
     key_then "$FOCUS_NEXT" Tab; key_then "$FOCUS_NEXT" Tab; sleep 0.1
     type_then 'SetField { field: "B", value: Text("3")' 3
     shot 20-tab-order
+    local choice_measured="$CHOICE"
     asked CHECK "check box" '*'; asked CHOICE "combo box" '*'
     # The push-button is drawn by the page and no toolkit's control stands there: it is in the column of
     # field B and the row of the choice.
     if [ "$WINDOW" != quorra ]; then
         COLUMN="$BUTTON"; asked COLUMN "*" B
-        BUTTON="${COLUMN% *} ${CHOICE#* }"
+    else
+        # `quorra` draws the list itself beneath the choice, so Blue is as far from it as it was measured.
+        COLUMN="$BUTTON"
+        BLUE="${BLUE% *} $((${BLUE#* } + ${CHOICE#* } - ${choice_measured#* }))"
     fi
+    BUTTON="${COLUMN% *} ${CHOICE#* }"
     click_then 'SetField { field: "D"' $CHECK; click $CHOICE; shot 21-choice-open
     if [ "$WINDOW" = quorra ]; then
         click_then 'SetField { field: "E"' $BLUE
