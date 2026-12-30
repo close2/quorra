@@ -11,6 +11,7 @@ use viewer_core::{
 
 use super::kept::{Kept, Line, MOST_KEPT, Notice, ago, so_far};
 use super::room::{Change, Room, moves_the_page, scrolls};
+use crate::clean::Copying;
 use crate::saving::{Landed, Whither};
 
 use super::{ActDoes, Kind, Messages, STANDS_FOR, Saying, Subject, about};
@@ -104,6 +105,10 @@ fn every_word_at_the_first_change() -> Vec<Saying> {
 }
 
 /// A finished clean copy with `left` still in it.
+fn clean() -> Copying {
+    Copying::Clean(crate::clean::Without::default())
+}
+
 fn made(left: &[&str]) -> crate::clean::Made {
     crate::clean::Made {
         bytes: vec![0; 1200],
@@ -176,11 +181,12 @@ fn every_saying() -> Vec<Saying> {
         about::helper_missing("the sound helper was not found"),
         about::where_to_save(),
         about::earlier_text(),
-        about::cleaning(),
-        about::cleaning_stopped(),
-        about::clean_copy("letter.clean.pdf", &made(&[])),
-        about::clean_copy("letter.clean.pdf", &made(&["2 note(s)"])),
-        about::no_clean_copy("the disk is full"),
+        about::copy_begun(&clean()),
+        about::copy_stopped(&clean()),
+        about::copy_made(&clean(), "letter.clean.pdf", &made(&[])),
+        about::copy_made(&clean(), "letter.clean.pdf", &made(&["2 note(s)"])),
+        about::copy_made(&Copying::Unlocked, "letter.pdf", &made(&[])),
+        about::no_copy(&clean(), "the disk is full"),
         about::not_kept(),
         about::left_unsaved(
             "Two changes made an hour ago were not saved.".to_owned(),

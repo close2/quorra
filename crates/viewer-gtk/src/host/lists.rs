@@ -1,11 +1,11 @@
-//! The dialogue that is a list: the ticks of *Save a Clean Copy…* (ADR 11330) and the states of
-//! *Earlier States…* (ADR 11332). Its words are `viewer_host::list_dialogue`'s.
+//! The dialogue that is a list: the ticks of *Save a Clean Copy…* (ADR 11330), the states of
+//! *Earlier States…* (ADR 11332) and the lines of *Save a Copy with a Password…* (ADR 11375). Its words are `viewer_host::list_dialogue`'s.
 
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use viewer_host::clean::Without;
-use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListOf};
+use viewer_host::clean::Copying;
+use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListOf, ListRow, Role, Typed};
 use viewer_host::native_window::{NativeWindow, saves};
 
 use super::{Host, with};
@@ -26,36 +26,43 @@ impl Host {
         let sitting = self.state.showing.sitting();
         list_dialogue(
             self.ui.window.upcast_ref(),
-            &self.list_asked(of),
+            self.list_asked(&of),
             move |answer| {
                 with(&me, |host| {
                     if host.state.showing.sitting() != sitting {
                         host.say(viewer_host::asker::ASKER_GONE);
                         return;
                     }
-                    match of {
-                        ListOf::CleanCopy(choosing) => {
-                            host.choose_a_clean_copy(choosing.answered(&answer));
-                        }
-                        ListOf::EarlierStates => host.earlier_state_chosen(&answer),
+                    if let Some(copying) = of.copying(&answer) {
+                        host.choose_a_made_copy(copying);
+                    } else if of == ListOf::EarlierStates {
+                        host.earlier_state_chosen(&answer);
                     }
                 });
             },
         );
     }
 
-    /// Where the clean copy goes, which `gtk4::FileDialog` asks.
-    fn choose_a_clean_copy(&self, without: Without) {
+    /// *Save a Copy with a Password…*, or where `without` the one that leaves it out: nothing is asked
+    /// where the document is not to be changed, which has then been said.
+    pub(super) fn ask_for_a_lock(&mut self, without: bool) {
+        if let Some(of) = self.locked_copy_of_the_front(without) {
+            self.ask_a_list(of);
+        }
+    }
+
+    /// Where the copy goes that the worker makes, which `gtk4::FileDialog` asks.
+    fn choose_a_made_copy(&self, copying: Copying) {
         let me = self.me.clone();
         let sitting = self.state.showing.sitting();
         super::annotating::choose_a_place(
             self.ui.window.upcast_ref(),
-            viewer_host::clean::PLACE_TITLE,
-            viewer_host::clean::begins(&self.state.showing.path),
+            copying.place_title(),
+            copying.begins(&self.state.showing.path),
             move |chosen| {
                 with(&me, |host| match chosen {
                     Ok(path) if host.state.showing.sitting() == sitting => {
-                        host.save_a_clean_copy(path, without);
+                        host.save_a_made_copy(path, copying);
                     }
                     Ok(_) => host.say(saves::COPY_OF_ANOTHER),
                     Err(said) => host.say(&said),
@@ -63,6 +70,114 @@ impl Host {
             },
         );
     }
+}
+
+/// The rows of the dialogue that take an answer.
+#[derive(Clone)]
+struct Rows {
+    list: gtk4::ListBox,
+    ticks: Vec<gtk4::CheckButton>,
+    lines: Vec<gtk4::Entry>,
+}
+
+impl Rows {
+    /// What stands in them now.
+    fn answer(&self) -> ListAnswer {
+        let row = self
+            .list
+            .selected_row()
+            .and_then(|row| usize::try_from(row.index()).ok());
+        ListAnswer {
+            ticked: self.ticks.iter().map(CheckButtonExt::is_active).collect(),
+            row: row.unwrap_or(0),
+            typed: Typed(
+                self.lines
+                    .iter()
+                    .map(|line| {
+                        let mut typed = viewer_core::Secret::new();
+                        typed.push_str(&line.text());
+                        typed
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The rows of `asked`, put into `column`; those out of sight at first are behind their *More*.
+    fn of(asked: &ListAsked, column: &gtk4::Box) -> Self {
+        let mut rows = Self {
+            list: gtk4::ListBox::new(),
+            ticks: Vec::new(),
+            lines: Vec::new(),
+        };
+        let further = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        let mut shows = None;
+        for row in &asked.rows {
+            let into = if row.further { &further } else { column };
+            match row.role {
+                Role::Choice => rows.list.append(&words_of(row)),
+                Role::Tick(ticked) => {
+                    let tick = gtk4::CheckButton::new();
+                    tick.set_active(ticked);
+                    tick.set_child(Some(&words_of(row)));
+                    into.append(&tick);
+                    rows.ticks.push(tick);
+                }
+                Role::Shows => {
+                    let tick = gtk4::CheckButton::with_label(&row.title);
+                    into.append(&tick);
+                    shows = Some(tick);
+                }
+                Role::More => {
+                    let more = gtk4::Expander::new(Some(&row.title));
+                    further.set_margin_top(12);
+                    more.set_child(Some(&further));
+                    into.append(&more);
+                }
+                Role::Password => {
+                    let words = words_of(row);
+                    let line = password_line();
+                    let named = gtk4::accessible::Property::Label(&row.title);
+                    line.update_property(&[named]);
+                    words.append(&line);
+                    into.append(&words);
+                    rows.lines.push(line);
+                }
+            }
+        }
+        if let Some(shows) = shows {
+            let lines = rows.lines.clone();
+            shows.connect_toggled(move |shows| {
+                for line in &lines {
+                    line.set_visibility(shows.is_active());
+                }
+            });
+        }
+        rows
+    }
+}
+
+/// A line a password is typed in, in memory of GTK's that is not written to the disk and is wiped.
+fn password_line() -> gtk4::Entry {
+    let line = gtk4::Entry::with_buffer(&gtk4::PasswordEntryBuffer::new());
+    line.set_visibility(false);
+    line.set_input_purpose(gtk4::InputPurpose::Password);
+    line.set_activates_default(true);
+    line
+}
+
+/// A row's name and the sentence under it.
+fn words_of(row: &ListRow) -> gtk4::Box {
+    let words = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    let title = sentence(&row.title);
+    title.add_css_class("heading");
+    words.append(&title);
+    if !row.sentence.is_empty() {
+        let below = sentence(&row.sentence);
+        below.add_css_class("dim-label");
+        words.append(&below);
+    }
+    words
 }
 
 /// A sentence on lines of its own, as wide as the dialogue.
@@ -75,11 +190,7 @@ fn sentence(words: &str) -> gtk4::Label {
 
 /// The dialogue over `parent`. `answered` is called once it was answered; Escape and *Cancel* answer
 /// nothing.
-fn list_dialogue(
-    parent: &gtk4::Window,
-    asked: &ListAsked,
-    answered: impl Fn(ListAnswer) + 'static,
-) {
+fn list_dialogue(parent: &gtk4::Window, asked: ListAsked, answered: impl Fn(ListAnswer) + 'static) {
     let dialog = gtk4::Window::new();
     dialog.set_title(Some(&asked.title));
     dialog.set_modal(true);
@@ -95,55 +206,35 @@ fn list_dialogue(
         column.append(&sentence(words));
     }
 
-    let list = gtk4::ListBox::new();
-    let mut ticks = Vec::new();
-    for row in &asked.rows {
-        let words = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-        let title = sentence(&row.title);
-        title.add_css_class("heading");
-        let below = sentence(&row.sentence);
-        below.add_css_class("dim-label");
-        words.append(&title);
-        words.append(&below);
-        match row.ticked {
-            Some(ticked) => {
-                let tick = gtk4::CheckButton::new();
-                tick.set_active(ticked);
-                tick.set_child(Some(&words));
-                column.append(&tick);
-                ticks.push(tick);
-            }
-            None => list.append(&words),
-        }
-    }
-    let is_ticks = asked.is_ticks();
-    if !is_ticks {
+    let rows = Rows::of(&asked, &column);
+    if asked.is_a_choice() {
+        let list = &rows.list;
         list.set_selection_mode(gtk4::SelectionMode::Browse);
         list.select_row(list.row_at_index(0).as_ref());
         let scrolled = gtk4::ScrolledWindow::new();
         scrolled.set_hscrollbar_policy(gtk4::PolicyType::Never);
         scrolled.set_propagate_natural_height(true);
         scrolled.set_max_content_height(TALLEST);
-        scrolled.set_child(Some(&list));
+        scrolled.set_child(Some(list));
         column.append(&scrolled);
     }
+    let says = sentence("");
+    says.set_visible(asked.has_passwords());
+    column.append(&says);
 
+    let asked = Rc::new(asked);
     let on_go: Rc<dyn Fn()> = {
-        let (dialogue, ticks, list) = (dialog.clone(), ticks.clone(), list.clone());
+        let (dialogue, rows, asked) = (dialog.clone(), rows.clone(), Rc::clone(&asked));
         Rc::new(move || {
-            let row = list
-                .selected_row()
-                .and_then(|row| usize::try_from(row.index()).ok());
-            let answer = ListAnswer {
-                ticked: ticks.iter().map(CheckButtonExt::is_active).collect(),
-                row: row.unwrap_or(0),
-            };
-            dialogue.close();
-            answered(answer);
+            let answer = rows.answer();
+            if asked.judged(&answer).good {
+                dialogue.close();
+                answered(answer);
+            }
         })
     };
     let on_row = Rc::clone(&on_go);
-    list.connect_row_activated(move |_, _| on_row());
+    rows.list.connect_row_activated(move |_, _| on_row());
 
     let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     buttons.set_halign(gtk4::Align::End);
@@ -160,6 +251,41 @@ fn list_dialogue(
     dialog.set_child(Some(&column));
     dialog.set_default_widget(Some(&go));
 
+    // What stands in the dialogue is judged at every key: the sentence under the rows is about it.
+    let judge: Rc<dyn Fn()> = {
+        let (rows, go) = (rows.clone(), go.clone());
+        Rc::new(move || {
+            let judged = asked.judged(&rows.answer());
+            says.set_text(&judged.says);
+            go.set_sensitive(judged.good);
+        })
+    };
+    for line in &rows.lines {
+        let judge = Rc::clone(&judge);
+        line.connect_changed(move |_| judge());
+    }
+    for tick in &rows.ticks {
+        let judge = Rc::clone(&judge);
+        tick.connect_toggled(move |_| judge());
+    }
+    judge();
+
+    keys(&dialog, on_go);
+    super::pressed_at::guard(&dialog, parent);
+    dialog.present();
+    if let Some(line) = rows.lines.first() {
+        line.grab_focus();
+    } else if let Some(tick) = rows.ticks.first() {
+        tick.grab_focus();
+    } else if let Some(row) = rows.list.selected_row() {
+        row.grab_focus();
+    } else {
+        go.grab_focus();
+    }
+}
+
+/// Enter and Escape in `dialog`: the one goes on by `on_go`, the other closes it.
+fn keys(dialog: &gtk4::Window, on_go: Rc<dyn Fn()>) {
     // Before the widgets: a tick with the keyboard takes Enter for itself, where the space bar is
     // what sets it and Enter goes on, as in the other windows.
     let keys = gtk4::EventControllerKey::new();
@@ -180,11 +306,4 @@ fn list_dialogue(
         gtk4::glib::Propagation::Proceed
     });
     dialog.add_controller(keys);
-    super::pressed_at::guard(&dialog, parent);
-    dialog.present();
-    match (ticks.first(), list.selected_row()) {
-        (Some(tick), _) => tick.grab_focus(),
-        (None, Some(row)) => row.grab_focus(),
-        (None, None) => go.grab_focus(),
-    };
 }

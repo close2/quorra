@@ -2546,3 +2546,116 @@ fn clean_writes_a_copy_without_its_past() {
     assert_ne!(exit, 0, "{said}");
     assert!(before == std::fs::read(dir.join("in.pdf")).expect("the document"));
 }
+
+/// Runs `script` in `dir` by the shell, whose redirections give a password a descriptor, with the
+/// program as `$0`, in a session of its own that has no terminal.
+fn shell(dir: &Path, script: &str) -> (i32, String) {
+    let ran = Command::new("setsid")
+        .args([
+            "-w",
+            "sh",
+            "-c",
+            script,
+            env!("CARGO_BIN_EXE_quorra-transform"),
+        ])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the shell runs");
+    let mut said = String::from_utf8_lossy(&ran.stdout).into_owned();
+    said.push_str(&String::from_utf8_lossy(&ran.stderr));
+    (ran.status.code().expect("the program exited"), said)
+}
+
+/// Every file in `dir` but those named in `but` is free of `secret`.
+fn nowhere_in(dir: &Path, secret: &str, but: &[&str]) {
+    for entry in std::fs::read_dir(dir).expect("a directory") {
+        let entry = entry.expect("an entry");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if but.contains(&name.as_str()) {
+            continue;
+        }
+        let bytes = std::fs::read(entry.path()).expect("a file");
+        assert!(
+            !bytes
+                .windows(secret.len())
+                .any(|window| window == secret.as_bytes()),
+            "{name} holds the password"
+        );
+    }
+}
+
+/// `protect` puts a password on a copy and takes it off again, by descriptor and by file, and the
+/// password is in nothing the program says or writes, its report included.
+#[test]
+fn protect_puts_a_password_on_and_takes_it_off() {
+    const SECRET: &str = "Zwetschkenknoedel mit Broesel";
+    const SECOND: &str = "Marillenmarmelade am Morgen";
+    let dir = scratch();
+    std::fs::copy(committed("PDF20_AN001-BPC.pdf"), dir.join("in.pdf")).expect("a document");
+    std::fs::write(dir.join("first"), format!("{SECRET}\n")).expect("written");
+    std::fs::write(dir.join("second"), SECOND).expect("written");
+    let mut everything = String::new();
+    for (script, expected) in [
+        (
+            "\"$0\" protect in.pdf --encrypt-user-file first -o a.pdf",
+            0,
+        ),
+        (
+            "\"$0\" protect in.pdf --encrypt-user-fd 3 --report=json -o b.pdf 3<first",
+            0,
+        ),
+        (
+            "\"$0\" protect in.pdf --encrypt-user-file first --owner --encrypt-owner-file second \
+             --forbid copy,change -o c.pdf",
+            0,
+        ),
+        ("\"$0\" render a.pdf --pages 1 --dpi 20 -o p.png", 8),
+        (
+            "\"$0\" render a.pdf --pages 1 --dpi 20 --password-file second -o p.png",
+            8,
+        ),
+        (
+            "\"$0\" render a.pdf --pages 1 --dpi 20 --password-file first -o p.png",
+            0,
+        ),
+        (
+            "\"$0\" render c.pdf --pages 1 --dpi 20 --password-file second -o q.png",
+            0,
+        ),
+        (
+            "\"$0\" protect a.pdf --none --password-file first -o open.pdf",
+            0,
+        ),
+        ("\"$0\" render open.pdf --pages 1 --dpi 20 -o r.png", 0),
+        // Nobody is asked in a script, and nothing is written there.
+        ("\"$0\" protect in.pdf -o none.pdf", 8),
+        ("\"$0\" protect in.pdf --none -o none.pdf", 2),
+        (
+            "\"$0\" protect in.pdf --encrypt-user-file missing -o none.pdf",
+            7,
+        ),
+        (
+            "\"$0\" protect in.pdf --encrypt-user-file first --forbid copy -o none.pdf",
+            1,
+        ),
+        (
+            "\"$0\" protect in.pdf --encrypt-user-file first --password-fd 3 -o in.pdf 3<first",
+            1,
+        ),
+    ] {
+        let (exit, said) = shell(&dir, script);
+        assert_eq!(exit, expected, "{script}: {said}");
+        everything.push_str(&said);
+    }
+    assert!(!dir.join("none.pdf").exists());
+    for secret in [SECRET, SECOND] {
+        assert!(!everything.contains(secret), "{everything}");
+        nowhere_in(&dir, secret, &["first", "second"]);
+    }
+    let limits = pdf_syntax::Limits::default();
+    let copy = std::fs::read(dir.join("c.pdf")).expect("the copy");
+    assert!(pdf_syntax::Document::open_with_password(copy.clone(), limits, SECRET).is_ok());
+    assert!(pdf_syntax::Document::open_with_password(copy.clone(), limits, SECOND).is_ok());
+    assert!(pdf_syntax::Document::open(copy).is_err());
+}

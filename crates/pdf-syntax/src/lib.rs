@@ -87,7 +87,10 @@ pub mod xref;
 mod xref_records;
 
 pub use allowance::Allowance;
-pub use crypt::{Credential, HandlerCipher, Permissions, RecipientKey, UnboundPermissions};
+pub use crypt::{
+    Credential, HandlerCipher, MOST_PASSWORD_BYTES, Permissions, RecipientKey, UnboundPermissions,
+    Unusable, prepared_length,
+};
 pub use date::Date;
 pub use document::{
     CompressedRecovery, DecodedStreamCache, Decoding, Document, DocumentIdentity, FoundAt,

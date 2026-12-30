@@ -173,13 +173,21 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
 }
 
 /// Why the row can do nothing in any window of this library: *Earlier States…* is a list a person
-/// chooses from, and no call gives a caller that list (ADR 11332).
-pub(crate) fn not_here(entry: &Entry) -> Option<&'static str> {
-    matches!(entry.does, menu::Does::EarlierStates).then_some(NO_LIST_OF_STATES)
+/// chooses from, and no call gives a caller that list (ADR 11332); *Save a Copy with a Password…* has
+/// lines to type in, and no call takes what is typed (ADR 11375).
+pub(crate) const fn not_here(entry: &Entry) -> Option<&'static str> {
+    match entry.does {
+        menu::Does::EarlierStates => Some(NO_LIST_OF_STATES),
+        menu::Does::LockedCopy => Some(NO_LINE_FOR_A_PASSWORD),
+        _ => None,
+    }
 }
 
-/// What [`not_here`] says.
+/// What [`not_here`] says of the list.
 const NO_LIST_OF_STATES: &str = "This window cannot list the earlier states of a file yet.";
+
+/// What it says of the lines.
+const NO_LINE_FOR_A_PASSWORD: &str = "This window cannot ask for a new password yet.";
 
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {

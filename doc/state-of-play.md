@@ -501,6 +501,12 @@ pictures. `quorra-transform-worker` makes it, opens it again and looks through i
 A password stays on it, a signature does not hold and is said to beforehand. `pdf_transform::clean`, the verb `clean`, `viewer_host::clean`.
 Layers hidden now stay in it, and so do attached files. Behind the C interface it is there without the ticks.
 
+***Save a Copy with a Password…* locks a copy, and *without a Password…* unlocks one** (ADRs 11370 to 11375): the password is typed twice, one sentence follows
+every key and says how long somebody would guess, and under *More* a second password lets the first hold something back. The worker writes the copy whole at revision 6
+and opens it with the password and without one before the line says it is done. `pdf_transform::protect`, `pdf_transform::guessing`, `viewer_host::locked`; the verb is `protect`,
+and every command of the suite asks a person at a terminal for a password and never a script (`terminal-password`). Not in the confined windows; behind the C interface
+only the copy without one.
+
 ***Earlier States…* lists the ends of the file's updates**, each with its day where the document says one and what the save did, and opens
 one in a tab of its own to be read (ADR 11332). `pdf_syntax::Document::ends`, `viewer_core::Viewer::earlier_states`. Not in the confined
 windows and not behind the C interface, where the row is dimmed and says so.

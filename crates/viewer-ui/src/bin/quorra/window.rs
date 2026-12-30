@@ -1238,6 +1238,8 @@ impl App {
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
             viewer_host::WindowAct::CleanCopy => self.ask_for_a_clean_copy(),
+            viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
+            viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
             // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
             // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is

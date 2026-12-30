@@ -1543,6 +1543,10 @@ impl std::fmt::Debug for Saving<'_> {
                 encryption: pdf_syntax::write::CopyEncryption::Revision6(_),
                 ..
             } => "FreshCopy(revision 6)",
+            Self::FreshCopy {
+                encryption: pdf_syntax::write::CopyEncryption::Removed,
+                ..
+            } => "FreshCopy(no encryption)",
         })
     }
 }

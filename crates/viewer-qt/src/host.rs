@@ -322,11 +322,12 @@ pub struct Host {
     /// With the names a removal is chosen from, and none for a file to attach.
     files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// The file the dialogue of *Save a Copy…* asks about.
-    copy_of: Option<viewer_host::OpenedOver<Option<viewer_host::clean::Without>>>,
-    /// The list that is up, and the file it was put up over.
+    copy_of: Option<viewer_host::OpenedOver<Option<viewer_host::clean::Copying>>>,
+    /// The list that is up with the file it was put up over, what it shows, and what stands in it.
     list: Option<(
         viewer_host::OpenedOver<viewer_host::list_dialogue::ListOf>,
         viewer_host::list_dialogue::ListAsked,
+        viewer_host::list_dialogue::ListAnswer,
     )>,
     /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
     /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).

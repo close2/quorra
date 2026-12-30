@@ -427,6 +427,8 @@ impl Host {
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             viewer_host::WindowAct::SaveCopy => self.choose_a_copy(),
             viewer_host::WindowAct::CleanCopy => self.ask_a_list(self.clean_copy_of_the_front()),
+            viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
+            viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry

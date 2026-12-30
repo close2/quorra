@@ -193,6 +193,7 @@ pub mod keys;
 pub mod left_unsaved;
 pub mod list_dialogue;
 pub mod loading;
+pub mod locked;
 pub mod machine_faces;
 pub mod measuring;
 pub mod menu;

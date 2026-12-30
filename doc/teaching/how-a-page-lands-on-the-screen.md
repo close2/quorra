@@ -156,7 +156,8 @@ The steps for an object, in the order a reader takes them:
    `Document::key_withheld` names the credential still wanted, and every stream that filter
    protects refuses until the same bytes are opened again with it (ADR 9022). A caller holding
    several passwords and not knowing which is this file's may hand over the list: they are tried in
-   order after the empty one (`Document::open_with_passwords`, ADR 10238).
+   order after the empty one (`Document::open_with_passwords`, ADR 10238). At revision 6 a password that opens
+   nothing as §7.6.4.3.3 prepares it is tried as it was typed, for the writers that leave the step out (ADR 11371).
 5. **Resolve.** `crates/pdf-syntax/src/document.rs::Document` ties the above together;
    `Document::resolve` (`crates/pdf-syntax/src/document/objects.rs`) turns a reference into the
    object it names, and compressed objects (§7.5.7) are read through their object stream

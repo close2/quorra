@@ -230,9 +230,9 @@ pub struct Window {
     shown: shown::Shown,
     /// ISO 19005's chooser while it is out, answered once by [`Self::archive`] (ADR 2121).
     choosing: Option<viewer_host::archiving::Choosing>,
-    /// The clean copy whose place the caller was asked for, `None` where the place is a plain
-    /// copy's (ADR 11330).
-    clean_copy: Option<viewer_host::clean::Choosing>,
+    /// What the copy is whose place the caller was asked for, `None` where the place is a plain
+    /// copy's (ADRs 11330, 11375).
+    copying: Option<viewer_host::clean::Copying>,
     /// A script's question while it is out, and when the window last looked for its withdrawal:
     /// answered once by [`Self::answer_script`], or withdrawn by the core past its wait (ADR 1643).
     script: Option<(DocumentId, viewer_core::ScriptQuestion, std::time::Instant)>,
@@ -331,7 +331,7 @@ impl Window {
             bar_said: false,
             shown: shown::Shown::default(),
             choosing: None,
-            clean_copy: None,
+            copying: None,
             script: None,
             zoom_wheel: viewer_host::ZoomWheel::default(),
             refused,
@@ -1327,12 +1327,14 @@ impl Window {
                 return ActKind::of(act);
             }
             WindowAct::CleanCopy => return (self.ask_for_a_clean_copy(), 0.0),
+            WindowAct::UnlockedCopy => return (self.ask_for_an_unlocked_copy(), 0.0),
             WindowAct::SaveCopy => {
-                self.clean_copy = None;
+                self.copying = None;
                 return ActKind::of(act);
             }
             WindowAct::Find
             | WindowAct::EarlierStates
+            | WindowAct::LockedCopy
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges

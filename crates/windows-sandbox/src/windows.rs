@@ -139,11 +139,13 @@ use windows::core::{PCWSTR, PWSTR, s, w};
 use crate::CallError as Error;
 
 mod carried;
+mod console;
 mod section;
 #[cfg(test)]
 mod started_together;
 
 pub use carried::{FileIdentity, Guard, Guarded, file_identity, stream_names};
+pub use console::QuietConsole;
 pub use section::{SharedSection, SharedView};
 
 /// `DisallowWin32kSystemCalls`, the policy's first bit.

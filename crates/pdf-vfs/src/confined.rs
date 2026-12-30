@@ -179,6 +179,26 @@ impl ConfinedWorkers {
     }
 }
 
+impl ConfinedWorkers {
+    /// Whether the document at `document` opens with `password`, which a face asks before it makes a
+    /// folder of it, while there is still somebody to ask for one. The worker that says so ends here.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkerError::PasswordRequired`] where it does not, and whatever [`Self::start`] says else.
+    pub fn opens(
+        &self,
+        document: &std::path::Path,
+        password: Option<&Secret>,
+        config: &crate::Config,
+    ) -> Result<(), WorkerError> {
+        let bytes = FileBytes::on_disk(document)
+            .map_err(|error| WorkerError::Refused(format!("it cannot be read ({error})")))?;
+        self.spawn(bytes, password, config.policy, config.budget)
+            .map(drop)
+    }
+}
+
 impl Workers for ConfinedWorkers {
     fn spawn(
         &self,

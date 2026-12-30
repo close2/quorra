@@ -1,4 +1,4 @@
-//! One clean copy at a time, made in `quorra-transform-worker` on a thread of its own: started, looked
+//! One copy at a time, clean or with a password or without one, made in `quorra-transform-worker` on a thread of its own: started, looked
 //! for on the window's timer, and stopped with a kill.
 //!
 //! The worker, its fences and what it is served from are the archive's ([`crate::archiving::runner`]).
@@ -14,16 +14,21 @@ use pdf_transform::clean::{FILES, LEFT, Without};
 use pdf_transform::confined::Fences;
 use viewer_core::{DocumentId, Secret};
 
-use super::CopyTo;
+use super::{CopyTo, Copying};
 use crate::archiving::Wake;
 use crate::archiving::runner::{Serving, serve, worker};
+use crate::locked::NewLock;
 
 /// The name the worker is given for the document.
 const DOCUMENT: &str = "document.pdf";
 /// The copy's name, held in memory on this side.
-const OUTPUT: &str = "clean.pdf";
+const OUTPUT: &str = "copy.pdf";
 /// The descriptor the worker is told the password is on.
 const PASSWORD_DESCRIPTOR: u32 = 3;
+/// The one of the password the copy is to have.
+const FIRST_DESCRIPTOR: u32 = 4;
+/// The one of its second password.
+const SECOND_DESCRIPTOR: u32 = 5;
 
 /// A finished copy, read again in the worker that wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,11 +50,13 @@ pub struct Finished {
     pub document: DocumentId,
     /// The place the person chose.
     pub place: PathBuf,
+    /// What the copy is.
+    pub copying: Copying,
     /// The copy, not written yet; `None` where the person stopped it; or why there is none.
     pub made: Result<Option<Made>, String>,
 }
 
-/// A window's clean copies: at most one being made.
+/// A window's copies that a worker makes: at most one being made.
 #[derive(Debug)]
 pub struct Cleaner {
     sender: Sender<Finished>,
@@ -84,13 +91,11 @@ impl Cleaner {
         wake: Wake,
     ) -> Result<(), String> {
         if self.running.is_some() {
-            return Err(
-                "A clean copy is being made already, so this one was not started.".to_owned(),
-            );
+            return Err("A copy is being made already, so this one was not started.".to_owned());
         }
         let program = worker().map_err(|missing| {
             format!(
-                "A part of this program is missing, so no clean copy was made. Installing it again \
+                "A part of this program is missing, so no copy was made. Installing it again \
                  helps (ADR 11330: {missing})"
             )
         })?;
@@ -102,19 +107,15 @@ impl Cleaner {
                 let CopyTo {
                     document,
                     place,
-                    clean,
+                    copying,
                 } = to;
-                let made = made(
-                    program,
-                    clean.unwrap_or_default(),
-                    bytes,
-                    password,
-                    canceller,
-                );
+                let copying = copying.unwrap_or_else(|| Copying::Clean(Without::default()));
+                let made = made(program, &copying, bytes, password, canceller);
                 // A window that has closed has no receiver, and nobody is owed its copy.
                 let _ = sender.send(Finished {
                     document,
                     place,
+                    copying,
                     made,
                 });
                 if let Some(wake) = wake {
@@ -122,7 +123,7 @@ impl Cleaner {
                 }
             })
             .map_err(|error| {
-                format!("No clean copy was made: this computer gave no room for it ({error}).")
+                format!("No copy was made: this computer gave no room for it ({error}).")
             })?;
         self.running = Some(stop);
         Ok(())
@@ -164,7 +165,45 @@ impl Cleaner {
 }
 
 /// The command line that asks for the copy, as `quorra-transform` reads it.
-fn command_line(without: Without, password: bool) -> Vec<String> {
+///
+/// No password is among its words: each is on a descriptor the window answers itself.
+fn command_line(copying: &Copying, password: bool) -> Vec<String> {
+    let mut arguments = match copying {
+        Copying::Clean(without) => cleaning(*without),
+        Copying::Locked(lock) => locking(lock),
+        Copying::Unlocked => vec!["protect".to_owned(), "--none".to_owned()],
+    };
+    if password {
+        arguments.push("--password-fd".to_owned());
+        arguments.push(PASSWORD_DESCRIPTOR.to_string());
+    }
+    arguments.extend([DOCUMENT.to_owned(), "-o".to_owned(), OUTPUT.to_owned()]);
+    arguments
+}
+
+/// The verb and the flags of a copy with a password.
+fn locking(lock: &NewLock) -> Vec<String> {
+    let mut arguments = vec![
+        "protect".to_owned(),
+        "--encrypt-user-fd".to_owned(),
+        FIRST_DESCRIPTOR.to_string(),
+    ];
+    if lock.second().is_some() {
+        arguments.extend([
+            "--owner".to_owned(),
+            "--encrypt-owner-fd".to_owned(),
+            SECOND_DESCRIPTOR.to_string(),
+        ]);
+    }
+    if !lock.withheld().is_empty() {
+        let words: Vec<_> = lock.withheld().iter().map(|held| held.word()).collect();
+        arguments.extend(["--forbid".to_owned(), words.join(",")]);
+    }
+    arguments
+}
+
+/// The verb and the flags of a clean copy.
+fn cleaning(without: Without) -> Vec<String> {
     let mut arguments = vec!["clean".to_owned()];
     for (ticked, flag) in [
         (without.notes, "--without-notes"),
@@ -175,30 +214,38 @@ fn command_line(without: Without, password: bool) -> Vec<String> {
             arguments.push(flag.to_owned());
         }
     }
-    if password {
-        arguments.push("--password-fd".to_owned());
-        arguments.push(PASSWORD_DESCRIPTOR.to_string());
-    }
-    arguments.extend([DOCUMENT.to_owned(), "-o".to_owned(), OUTPUT.to_owned()]);
     arguments
 }
 
 /// The copy made in the worker, waited for on this thread.
 fn made(
     program: PathBuf,
-    without: Without,
+    copying: &Copying,
     bytes: pdf_syntax::FileBytes,
     password: Option<Secret>,
     canceller: Canceller,
 ) -> Result<Option<Made>, String> {
     let before = bytes.len();
+    let arguments = command_line(copying, password.is_some());
+    let chosen = match copying {
+        Copying::Locked(lock) => [
+            Some((FIRST_DESCRIPTOR, lock.first())),
+            lock.second().map(|second| (SECOND_DESCRIPTOR, second)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        Copying::Clean(_) | Copying::Unlocked => Vec::new(),
+    };
     let fences = Fences {
         password_list: None,
+        chooses_a_password: false,
         named: vec![PathBuf::from(DOCUMENT)],
         descriptors: password
             .is_some()
             .then_some(PASSWORD_DESCRIPTOR)
             .into_iter()
+            .chain(chosen.iter().map(|(descriptor, _)| *descriptor))
             .collect(),
         outputs: OUTPUT.parse().into_iter().collect(),
         to_stdout: false,
@@ -209,9 +256,10 @@ fn made(
     // What the worker says is read from its lines at the end, so nobody listens as they come.
     let (sender, _) = channel();
     let mut served = serve(Serving {
-        arguments: command_line(without, password.is_some()),
+        arguments,
         bytes,
         password,
+        chosen,
         program,
         fences,
         canceller,

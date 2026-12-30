@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use viewer_core::{Answer, Query};
+use viewer_host::clean::Copying;
 use viewer_host::list_dialogue::ListOf;
 use viewer_host::menu::Entry;
 use viewer_host::native_window::NativeWindow as _;
@@ -70,12 +71,12 @@ impl Window {
     /// is said (ADRs 10011 and 10842).
     pub fn save_copy(&mut self, shown: u64, place: &Path) {
         if shown == self.document_shown() {
-            match self.clean_copy.take() {
-                Some(choosing) => self.save_a_clean_copy(place.to_owned(), choosing.chosen()),
+            match self.copying.take() {
+                Some(copying) => self.save_a_made_copy(place.to_owned(), copying),
                 None => self.save_a_copy(place.to_owned()),
             }
         } else {
-            self.clean_copy = None;
+            self.copying = None;
             self.say("Another document is in front by now, so no copy was written.");
         }
         self.settle();
@@ -85,8 +86,8 @@ impl Window {
     /// that a person who only agrees does not aim at the document itself.
     #[must_use]
     pub fn copy_name(&self) -> String {
-        if self.clean_copy.is_some() {
-            return viewer_host::clean::begins(&self.state.showing.path).1;
+        if let Some(copying) = &self.copying {
+            return copying.begins(&self.state.showing.path).1;
         }
         viewer_host::saving::named_after(&self.state.showing.path, ".edited.pdf")
             .unwrap_or_default()
@@ -98,8 +99,19 @@ impl Window {
     pub(super) fn ask_for_a_clean_copy(&mut self) -> ActKind {
         if let ListOf::CleanCopy(choosing) = self.clean_copy_of_the_front() {
             self.say(&choosing.about().join(" "));
-            self.clean_copy = Some(choosing);
+            self.copying = Some(Copying::Clean(choosing.chosen()));
         }
+        ActKind::SaveCopy
+    }
+
+    /// *Save a Copy without a Password…*: what its dialogue says first is said, and the caller's
+    /// dialogue for the place is the answer (ADR 11375).
+    pub(super) fn ask_for_an_unlocked_copy(&mut self) -> ActKind {
+        let Some(ListOf::UnlockedCopy(told)) = self.locked_copy_of_the_front(true) else {
+            return ActKind::Said;
+        };
+        self.say(&told.asked_without().about.join(" "));
+        self.copying = Some(Copying::Unlocked);
         ActKind::SaveCopy
     }
 

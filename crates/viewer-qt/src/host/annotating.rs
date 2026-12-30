@@ -15,6 +15,7 @@
 
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
+use viewer_host::clean::Copying;
 use viewer_host::native_window::{NativeWindow, saves};
 use viewer_host::{OpenedOver, Pointed, Topic, annotating};
 
@@ -54,37 +55,33 @@ impl Host {
         self.update.files = files_code(files);
     }
 
-    /// *Save a Copy…*, or where `clean` says what goes *Save a Clean Copy…*: where to, for the document in front now and for no other that took the front
-    /// while the dialogue was up (ADR 9993).
-    pub(super) fn ask_for_a_copy(&mut self, clean: Option<viewer_host::clean::Without>) {
-        self.copy_of = Some(OpenedOver::now(self, |_| clean));
+    /// *Save a Copy…*, or one the worker makes as `copying` says: where to, for the document in front
+    /// now and for no other that took the front while the dialogue was up (ADR 9993).
+    pub(super) fn ask_for_a_copy(&mut self, copying: Option<Copying>) {
+        self.copy_of = Some(OpenedOver::now(self, |_| copying));
         self.update.copy = true;
     }
 
-    /// Whether that dialogue is for a clean copy.
-    fn copy_is_clean(&self) -> bool {
+    /// What the worker is to make of the copy that dialogue is for, where it is one it makes.
+    fn copying(&self) -> Option<&Copying> {
         self.copy_of
             .as_ref()
-            .is_some_and(|copy_of| copy_of.what().is_some())
+            .and_then(|copy_of| copy_of.what().as_ref())
     }
 
     /// What that dialogue is called.
     pub(crate) fn copy_title(&self) -> String {
-        if self.copy_is_clean() {
-            viewer_host::clean::PLACE_TITLE.to_owned()
-        } else {
-            saves::COPY_TITLE.to_owned()
-        }
+        self.copying()
+            .map_or(saves::COPY_TITLE, Copying::place_title)
+            .to_owned()
     }
 
     /// The file it starts on.
     pub(crate) fn copy_start(&self) -> String {
         let path = &self.state.showing.path;
-        let (directory, name) = if self.copy_is_clean() {
-            viewer_host::clean::begins(path)
-        } else {
-            saves::copy_begins(path)
-        };
+        let (directory, name) = self
+            .copying()
+            .map_or_else(|| saves::copy_begins(path), |copying| copying.begins(path));
         directory
             .map_or_else(|| name.clone().into(), |directory| directory.join(&name))
             .to_string_lossy()
@@ -100,7 +97,7 @@ impl Host {
         }
         let place = std::path::PathBuf::from(path);
         match asked_of.and_then(|asked_of| asked_of.take(self, saves::COPY_OF_ANOTHER)) {
-            Some(Some(without)) => self.save_a_clean_copy(place, without),
+            Some(Some(copying)) => self.save_a_made_copy(place, copying),
             Some(None) => self.save_a_copy(place),
             None => {}
         }

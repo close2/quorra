@@ -101,7 +101,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Accessibility repair | p | p | y | y | – | p | – | missing | | 10972 |
 | Screen readers | y | y | – | – | – | y | y | there | `crates/viewer-accessibility/src/tree.rs:363` | |
 | Reading aloud | y | y | y | – | y | y | y | missing | | 10973 |
-| Set a password | y | y | y | y | y | y | y | partly | command line: `crates/quorra-transform/src/bin/quorra-transform.rs:263`; opening asks, `crates/viewer-host/src/password.rs:5` | 10974 |
+| Set a password | y | y | y | y | y | y | y | there | in every window but the confined and the Windows one, `crates/viewer-host/src/locked.rs`; command line: `protect` | 10974, 11375 |
 | Rights services | y | y | – | y | – | y | – | missing | | 10975 |
 | Measure | y | y | y | y | y | y | y | partly | `crates/viewer-host/src/measuring.rs:45`; one measurement, never listed | 10976 |
 | 3D models | y | y | y | – | – | y | – | missing | excluded, `doc/scope-ratifications.md` | 10977 |

@@ -6136,6 +6136,28 @@ errands() {
     done_in without-its-past-key 4 "$clean"
     rm -f "$FIXTURES/drive-errands.clean.pdf"
 
+    # Sent so that only one person can open it (ADR 11375): the command, the password twice, the
+    # place it offers.
+    locked='opens only with it'; secret='paper lantern seven moss'
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.with-password.pdf"
+    begin
+    case "$WINDOW" in
+        quorra)     by_click 1360 18; by_typing 'with a password' ;;
+        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 240 ;;
+        quorra-qt)  by_click 18 9; by_click 95 119 ;;
+    esac
+    in_front; one_step; xdotool type --delay 100 "$secret"; xdotool key --delay 300 Tab
+    by_typing "$secret"; by_enter
+    done_in with-a-password-mouse "$([ "$WINDOW" = quorra-gtk ] && echo 6 || echo 5)" "$locked"
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.with-password.pdf"
+    begin; by_chord alt+q; in_front; by_typing 'with a password'
+    in_front; one_step; xdotool type --delay 100 "$secret"; xdotool key --delay 300 Tab
+    by_typing "$secret"; by_enter
+    done_in with-a-password-key 5 "$locked"
+    rm -f "$FIXTURES/drive-errands.with-password.pdf"
+
     # The file as a person signed it, and as an earlier save left it, each in a tab to be read (ADRs
     # 11339, 11332): from the line's own button and from the list, on a file that was signed and then
     # commented on.

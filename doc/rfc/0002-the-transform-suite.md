@@ -183,9 +183,9 @@ Two departures from prior art, both deliberate and to be documented as choices:
   `a.pdf:1-5` (cpdf attaches ranges positionally, qpdf with `--range=`; the colon form is
   compact, and the long form `--input a.pdf --range 1-5` exists for paths containing `:`).
 - **Passwords never appear on the command line.** An argv password is visible in `/proc` on the
-  machine and in every shell history; pdftk's `PROMPT` keyword is the honest prior art. Proposed:
-  `--password-prompt` (interactive, the default when a document refuses and stdin is a tty) and
-  `--password-fd <n>` (scripted, one line per encrypted input, in input order). A `--password`
+  machine and in every shell history; pdftk's `PROMPT` keyword is the honest prior art. A
+  person at a terminal is asked when a document refuses, three times at most and without an echo;
+  a script hands it over by `--password-fd <n>` or `--password-file <file>` (ADR 11374). A `--password`
   flag is deliberately absent, and its absence is documented so it reads as a decision rather
   than an oversight.
 

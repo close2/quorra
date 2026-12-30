@@ -1366,6 +1366,12 @@ fn sha256_of(password: &[u8], salt: &[u8], extra: &[u8]) -> Vec<u8> {
 /// the same two validation tests, the same two `AES-256` unwrappings of `/OE` and `/UE` with
 /// a zero initialisation vector and no padding, and the same `/Perms` check afterwards. ADR
 /// 0820 says which of those steps rest on a normative sentence and which on evidence.
+///
+/// **Where the prepared password opens nothing, what was typed is tried as it is**, for a file whose
+/// writer left §7.6.4.3.3 step (a) out, and then as the bytes of an older keyboard, one for each letter
+/// up to U+00FF, for one that left the conversion to UTF-8 out too: qpdf 12 stores the bytes it was
+/// given, whichever they are. The forms differ only outside ASCII, so no other password costs a second
+/// try (ADR 11371).
 fn authenticate_aes256(
     hash: Aes256Hash,
     password: &str,
@@ -1374,7 +1380,44 @@ fn authenticate_aes256(
     owner_encryption: &[u8],
     user_encryption: &[u8],
 ) -> SyntaxResult<(Vec<u8>, bool)> {
-    let password = utf8_password(password)?;
+    let prepared = utf8_password(password);
+    let mut typed = password.as_bytes().to_vec();
+    typed.truncate(MOST_PASSWORD_BYTES);
+    // not a repair: a password the preparation refuses has no prepared bytes, so what was typed is a
+    // form of its own; nothing stands in for it, and a form that opens nothing is a wrong password.
+    let as_typed = (prepared.as_deref().ok() != Some(&typed[..])).then_some(typed);
+    let one_byte_each = (!password.is_ascii())
+        .then(|| password.chars().map(u8::try_from).collect::<Result<_, _>>())
+        .and_then(Result::ok)
+        .map(|mut bytes: Vec<u8>| {
+            bytes.truncate(MOST_PASSWORD_BYTES);
+            bytes
+        });
+    // not a repair: §7.6.4.1's refusal leaves this form out, and the others are still tried.
+    prepared
+        .ok()
+        .into_iter()
+        .chain(as_typed)
+        .chain(one_byte_each)
+        .find_map(|bytes| {
+            unlocked_aes256(
+                hash,
+                &bytes,
+                (owner_entry, owner_encryption),
+                (user_entry, user_encryption),
+            )
+        })
+        .ok_or(SyntaxError::PasswordRequired)
+}
+
+/// Algorithm 2.A over the bytes of one password: the file encryption key, and whether they are the
+/// owner's. Each pair is an entry of 48 bytes and the key wrapped under it.
+fn unlocked_aes256(
+    hash: Aes256Hash,
+    password: &[u8],
+    (owner_entry, owner_encryption): (&[u8], &[u8]),
+    (user_entry, user_encryption): (&[u8], &[u8]),
+) -> Option<(Vec<u8>, bool)> {
     // not a repair: a `/U` shorter than 48 bytes is hashed as it stands; the user branch below then
     // finds no validation salt in it and the password is refused, so no value stands in.
     let user48 = user_entry.get(..48).unwrap_or(user_entry);
@@ -1387,14 +1430,14 @@ fn authenticate_aes256(
         owner_entry.get(..32),
         owner_entry.get(32..40),
         owner_entry.get(40..48),
-    ) && hash.of(&password, owner_validation, user48) == owner_hash
+    ) && hash.of(password, owner_validation, user48) == owner_hash
     {
         {
             // (d) the intermediate owner key decrypts `/OE` with a zero initialisation
             // vector and no padding; the 32-byte result is the file encryption key.
-            let intermediate = hash.of(&password, owner_key_salt, user48);
+            let intermediate = hash.of(password, owner_key_salt, user48);
             if let Some(key) = file_key_from(&intermediate, owner_encryption) {
-                return Ok((key, true));
+                return Some((key, true));
             }
         }
     }
@@ -1404,17 +1447,17 @@ fn authenticate_aes256(
         user_entry.get(..32),
         user_entry.get(32..40),
         user_entry.get(40..48),
-    ) && hash.of(&password, user_validation, &[]) == user_hash
+    ) && hash.of(password, user_validation, &[]) == user_hash
     {
         {
-            let intermediate = hash.of(&password, user_key_salt, &[]);
+            let intermediate = hash.of(password, user_key_salt, &[]);
             if let Some(key) = file_key_from(&intermediate, user_encryption) {
-                return Ok((key, false));
+                return Some((key, false));
             }
         }
     }
 
-    Err(SyntaxError::PasswordRequired)
+    None
 }
 
 /// Unwraps `/OE` or `/UE` into the file encryption key — Algorithm 2.A steps (d) and (e).
@@ -2042,8 +2085,53 @@ fn utf8_password(password: &str) -> SyntaxResult<Vec<u8>> {
     let mut bytes = prepared.as_bytes().to_vec();
     // Truncating UTF-8 at a fixed byte count can split a character. The clause says bytes,
     // and a writer following it produced bytes, so this follows the bytes.
-    bytes.truncate(127);
+    bytes.truncate(MOST_PASSWORD_BYTES);
     Ok(bytes)
+}
+
+/// The bytes §7.6.4.1 reads of a prepared password: "truncated to the first 127 bytes if the string
+/// is longer than 127 bytes".
+pub const MOST_PASSWORD_BYTES: usize = 127;
+
+/// Why a password a person chose for a new file cannot be its password (§7.6.4.1's preparation).
+///
+/// It names neither the character nor its place, which are facts about the secret (ADR 6901).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unusable {
+    /// Nothing is left of it: it is empty, or holds only characters the preparation drops.
+    Empty,
+    /// It holds a character the preparation forbids: a control character, or one Unicode 3.2 did
+    /// not have, as a small picture is.
+    Character,
+    /// It mixes letters written from the right with others, or does not begin and end with one.
+    Direction,
+}
+
+/// How long `password` is in the bytes the standard reads, once it is prepared as §7.6.4.1 has it;
+/// past [`MOST_PASSWORD_BYTES`] the rest counts for nothing.
+///
+/// # Errors
+///
+/// [`Unusable`], where a conforming reader could never be given it.
+pub fn prepared_length(password: &str) -> Result<usize, Unusable> {
+    let prepared = |text: &str| stringprep::saslprep(text).map(|prepared| prepared.len());
+    match prepared(password) {
+        Ok(0) => Err(Unusable::Empty),
+        Ok(length) => Ok(length),
+        // The crate keeps its reason to itself. Each character alone passes the rule about
+        // direction, so what fails only together fails by that rule.
+        Err(_) => {
+            let mut buffer = [0; 4];
+            let alone = password
+                .chars()
+                .all(|character| prepared(character.encode_utf8(&mut buffer)).is_ok());
+            Err(if alone {
+                Unusable::Direction
+            } else {
+                Unusable::Character
+            })
+        }
+    }
 }
 
 /// XORs every byte of `key` with `value` — §7.6.4.4.4 step (e) and §7.6.4.4.6 step (b).
@@ -2580,6 +2668,23 @@ mod tests {
             utf8_password(&multibyte).expect("prepared string"),
             expected
         );
+    }
+
+    /// RFC 4013 section 3's examples, asked as a person who chooses a password asks them.
+    #[test]
+    fn a_password_that_no_reader_could_be_given_says_which_kind_it_is() {
+        assert_eq!(prepared_length("I\u{00ad}X"), Ok(2));
+        assert_eq!(prepared_length(&"é".repeat(100)), Ok(200));
+        for nothing in ["", "\u{00ad}"] {
+            assert_eq!(prepared_length(nothing), Err(Unusable::Empty));
+        }
+        for refused in ["\u{7}", "sun \u{1f600}"] {
+            assert_eq!(prepared_length(refused), Err(Unusable::Character));
+        }
+        for refused in ["\u{627}1", "\u{5d0}a\u{5d0}"] {
+            assert_eq!(prepared_length(refused), Err(Unusable::Direction));
+        }
+        assert_eq!(prepared_length("\u{5d0} 12 \u{5d1}"), Ok(8));
     }
 
     /// RC4 against RFC 6229's first test vector.

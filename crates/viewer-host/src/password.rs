@@ -276,6 +276,12 @@ impl Kept {
         self.by_document.get(&document).map(copy)
     }
 
+    /// Whether `document` opened with a password.
+    #[must_use]
+    pub fn holds(&self, document: DocumentId) -> bool {
+        self.by_document.contains_key(&document)
+    }
+
     /// The document has closed: its password goes, and its buffer is cleared.
     pub fn forget(&mut self, document: DocumentId) {
         self.by_document.remove(&document);

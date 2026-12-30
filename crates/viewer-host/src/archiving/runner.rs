@@ -582,6 +582,7 @@ fn fences(asked: &Archiving, planned: &Planned, password: bool) -> Fences {
         .map(|resolution| (resolution.site.clone(), resolution.tool.clone()));
     Fences {
         password_list: None,
+        chooses_a_password: false,
         named,
         descriptors: if password {
             vec![PASSWORD_DESCRIPTOR]
@@ -641,6 +642,7 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
     let mut served = serve(Serving {
         bytes: job.bytes,
         password: job.password,
+        chosen: Vec::new(),
         program,
         arguments,
         fences,
@@ -681,6 +683,8 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
 pub(crate) struct Serving {
     pub(crate) bytes: pdf_syntax::FileBytes,
     pub(crate) password: Option<Secret>,
+    /// Passwords the worker is to choose, by the descriptors it is told they are on.
+    pub(crate) chosen: Vec<(u32, Secret)>,
     pub(crate) program: PathBuf,
     pub(crate) arguments: Vec<String>,
     pub(crate) fences: Fences,
@@ -736,6 +740,7 @@ pub(crate) fn serve(serving: Serving) -> Served {
     let mut world = WindowWorld {
         bytes: serving.bytes,
         password: serving.password,
+        chosen: serving.chosen,
         said: Said {
             sender: serving.sender,
             partial: String::new(),
@@ -929,6 +934,7 @@ impl Said {
 struct WindowWorld {
     bytes: pdf_syntax::FileBytes,
     password: Option<Secret>,
+    chosen: Vec<(u32, Secret)>,
     said: Said,
     /// The outputs of the last pass that committed.
     committed: Outputs,
@@ -950,11 +956,23 @@ impl World for WindowWorld {
         Ok(self.bytes.clone())
     }
 
-    fn password(&mut self, _descriptor: u32) -> std::io::Result<String> {
-        self.password
-            .as_ref()
-            .map(|secret| format!("{}\n", secret.reveal()))
+    fn password(&mut self, descriptor: u32) -> std::io::Result<String> {
+        let chosen = self
+            .chosen
+            .iter()
+            .find_map(|(named, secret)| (*named == descriptor).then_some(secret));
+        chosen
+            .or(self.password.as_ref())
+            .map(|secret| secret.reveal().to_owned())
             .ok_or_else(|| std::io::Error::other("the window holds no password for this document"))
+    }
+
+    fn ask_for_password(
+        &mut self,
+        _which: &pdf_transform::confined::AskedFor,
+    ) -> std::io::Result<Option<String>> {
+        // A window asks in its own dialogue, before the worker starts.
+        Ok(None)
     }
 
     fn password_list(&mut self, _named: &Path) -> std::io::Result<Vec<u8>> {

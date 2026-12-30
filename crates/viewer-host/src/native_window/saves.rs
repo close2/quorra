@@ -64,7 +64,7 @@ pub(super) fn is_only_the_first_step(
         && state
             .copy_to
             .as_ref()
-            .is_some_and(|copy| copy.document == document && copy.clean.is_some())
+            .is_some_and(|copy| copy.document == document && copy.copying.is_some())
 }
 
 /// Writes `update` of `document`, whose own file is at `path`: into it, beside it, or as the copy
@@ -80,7 +80,7 @@ pub(super) fn written(
         return;
     };
     if let Some(copy) = window.copy_place(document) {
-        if copy.clean.is_some() {
+        if copy.copying.is_some() {
             let whole = crate::saving::with_an_update(&original, update);
             super::clean_copies::make(window, copy, whole);
             return;

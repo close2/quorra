@@ -9,6 +9,10 @@
 //! hydrated files with it, so that no answer outlives the projection that gave it. A run killed
 //! before that leaves the root behind, and the next run over it is refused until it is removed.
 //!
+//! A document that opens only with a password is given one by `--password-file` or `--password-fd`, or
+//! by the person at the terminal, who is asked before the folder is made (ADR 11374). In a script nobody is
+//! asked, and the folder says of each of its files that a password is needed.
+//!
 //! Every question about the document is asked of a confined worker started under
 //! `Profile::Interpreter` (RFC 0003 section 6, ADR 5389): there is no flag for whether it is
 //! confined.
@@ -21,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pdf_projfs::Projected;
-use pdf_vfs::{ConfinedWorkers, FileBacking, Vfs, untrusted};
+use pdf_vfs::{ConfinedWorkers, FileBacking, Secret, Vfs, untrusted, worker::WorkerError};
 use windows_projection::{Projection, ProjectionError};
 
 mod install;
@@ -30,7 +34,15 @@ mod install;
 const POLL: Duration = Duration::from_secs(1);
 
 fn main() -> std::process::ExitCode {
-    let mut arguments = std::env::args_os().skip(1);
+    let mut written: Vec<_> = std::env::args_os().skip(1).collect();
+    let password = match terminal_password::taken_from(&mut written) {
+        Ok(password) => password,
+        Err(why) => {
+            eprintln!("quorrafs-projected: {}", untrusted::lines(why.as_bytes()));
+            return usage();
+        }
+    };
+    let mut arguments = written.into_iter();
     let (Some(document), root, None) = (arguments.next(), arguments.next(), arguments.next())
     else {
         return usage();
@@ -41,7 +53,7 @@ fn main() -> std::process::ExitCode {
         }
         return usage();
     };
-    match run(&PathBuf::from(document), &PathBuf::from(root)) {
+    match run(&PathBuf::from(document), &PathBuf::from(root), password) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("quorrafs-projected: {}", untrusted::lines(why.as_bytes()));
@@ -52,7 +64,8 @@ fn main() -> std::process::ExitCode {
 
 fn usage() -> std::process::ExitCode {
     eprintln!(
-        "usage: quorrafs-projected <document.pdf> <root>\n       quorrafs-projected --install"
+        "usage: quorrafs-projected [--password-file <file> | --password-fd <n>] <document.pdf> \
+         <root>\n       quorrafs-projected --install"
     );
     std::process::ExitCode::from(2)
 }
@@ -68,7 +81,11 @@ fn refused(error: &ProjectionError) -> String {
     }
 }
 
-fn run(document: &std::path::Path, root: &std::path::Path) -> Result<(), String> {
+fn run(
+    document: &std::path::Path,
+    root: &std::path::Path,
+    password: Option<Secret>,
+) -> Result<(), String> {
     if !document.is_file() {
         return Err(format!("{} is not a file", document.display()));
     }
@@ -76,11 +93,30 @@ fn run(document: &std::path::Path, root: &std::path::Path) -> Result<(), String>
     // The document's name is whoever's who made the file, and it stands before every line the
     // provider logs, which makes the rest of the line safe (ADR 10413).
     let named = untrusted::said(&document.display().to_string(), untrusted::SENTENCE_BYTES);
-    let vfs = Vfs::new(
-        Box::new(FileBacking::new(document.to_path_buf())),
-        Box::new(ConfinedWorkers::default()),
-        pdf_vfs::Config::default(),
-    );
+    let (workers, config) = (ConfinedWorkers::default(), pdf_vfs::Config::default());
+    // A person at the terminal is asked now: a folder that is being read has nobody to ask.
+    let password = if password.is_some() || !terminal_password::somebody_is_there() {
+        password
+    } else {
+        let opened = terminal_password::that_opens(
+            None,
+            &format!("Password for {}: ", document.display()),
+            |refused| matches!(refused, WorkerError::PasswordRequired(_)),
+            |typed| workers.opens(document, typed, &config),
+        );
+        match opened {
+            Ok(((), password)) => password,
+            Err(WorkerError::PasswordRequired(why)) => return Err(why),
+            // Whatever else is wrong with the document is said where it is read.
+            Err(_) => None,
+        }
+    };
+    let backing = Box::new(FileBacking::new(document.to_path_buf()));
+    let workers = Box::new(workers);
+    let vfs = match password {
+        Some(password) => Vfs::with_password(backing, workers, config, password),
+        None => Vfs::new(backing, workers, config),
+    };
     for shortfall in vfs.shortfalls() {
         eprintln!(
             "quorrafs-projected: not done: {}: {}",

@@ -59,7 +59,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Save a Copy… |  | ⇧⌘S | missing beneath | missing |  | ADR 10842, 11290 |
 | Save Goes ▸ | Into This File; Beside It |  | missing: the C interface offers no choice of it | missing |  | ADR 11288 |
 | Save a Clean Copy… |  |  | missing beneath | missing |  | ADR 10842, 11329, 11330 |
-| Save a Copy with a Password… |  |  | missing in every window; beneath it is there | missing |  | ADR 10974 |
+| Save a Copy with a Password… |  |  | missing beneath | missing |  | ADR 10974, 11370, 11373, 11375 |
+| Save a Copy without a Password… |  |  | missing beneath | missing |  | ADR 10974, 11370, 11373, 11375 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) | missing |  | ADR 10963, 10964, 10958 |
 | · | | | | | | |
 | Print… |  | ⌘P | there elsewhere: by its key only | by its key | ⌘P | ADR 11061, 11067 |

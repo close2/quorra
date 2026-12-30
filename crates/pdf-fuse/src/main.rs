@@ -26,8 +26,9 @@
 //! the clause's default user password opens and refuses the rest by name.
 //!
 //! **`--password-fd <n>` and no `--password`**, which is the transform suite's decision and its
-//! reason: an argv password is visible in `/proc` and in every shell history. An interactive
-//! prompt that suppresses echo needs a terminal-mode dependency this tree has not taken.
+//! reason: an argv password is visible in `/proc` and in every shell history. `--password-file` reads
+//! it from a file, and a person at a terminal is asked before the mount is made, with nothing of what
+//! they type shown (ADR 11374).
 //!
 //! The **invalidation thread** is here rather than in the library, and that placement is RFC 0003
 //! section 5.4's requirement rather than a preference: the notifications must be issued "from a
@@ -51,7 +52,7 @@ use std::time::Duration;
 
 use fuser::{INodeNo, MountOption, Notifier, SessionACL};
 use pdf_fuse::{Face, Mount};
-use pdf_vfs::{ConfinedWorkers, FileBacking, MachineFaces, Secret, Vfs, untrusted};
+use pdf_vfs::{ConfinedWorkers, FileBacking, MachineFaces, Vfs, untrusted, worker::WorkerError};
 
 /// How many of the kernel's questions are answered at once.
 ///
@@ -95,6 +96,8 @@ struct Arguments {
     /// descriptor is an integer, and [`run`] reads one line from it at the moment the mount is
     /// built.
     password_fd: Option<u32>,
+    /// The file whose one line is the password, where one was named instead.
+    password_file: Option<PathBuf>,
     /// The language the person types in, a BCP 47 tag, where `--lang` named one: the title a
     /// write to `meta/info.json` states is stated in it (`pdf_vfs::Config::language`, ADR 4719).
     language: Option<String>,
@@ -102,9 +105,10 @@ struct Arguments {
 
 /// The usage line, which is also the whole of this program's interface.
 const USAGE: &str = "usage: quorrafs [--allow-other] [--foreground] [--machine-fonts] \
-                     [--password-fd <n>] [--lang <tag>] <file.pdf> <mountpoint>\n  --password-fd <n>  \
+                     [--password-fd <n> | --password-file <file>] [--lang <tag>] <file.pdf> <mountpoint>\n  --password-fd <n>  \
                      read §7.6.4.1's password, one line, from descriptor n; there is no \
-                     --password, because argv is public\n  --lang <tag>  the BCP 47 language \
+                     --password, because argv is public\n  --password-file <file>  read it, \
+                     one line, from a file; with neither, a person at a terminal is asked\n  --lang <tag>  the BCP 47 language \
                      the text you write into the document is in";
 
 /// Reads the command line, or says what is wrong with it.
@@ -122,12 +126,19 @@ fn arguments(raw: impl Iterator<Item = OsString>) -> Result<Arguments, String> {
     // accepts both spellings of every valued flag and a person moving between the two programs
     // should not have to remember which.
     let mut wants_a_descriptor = false;
+    let mut password_file = None;
+    let mut wants_a_file = false;
     let mut language = None;
     let mut wants_a_language = false;
     for argument in raw {
         if wants_a_language {
             wants_a_language = false;
             language = Some(argument.to_string_lossy().into_owned());
+            continue;
+        }
+        if wants_a_file {
+            wants_a_file = false;
+            password_file = Some(PathBuf::from(argument));
             continue;
         }
         if wants_a_descriptor {
@@ -143,6 +154,10 @@ fn arguments(raw: impl Iterator<Item = OsString>) -> Result<Arguments, String> {
             Some("--machine-fonts") => faces = MachineFaces::Offered,
             Some("--foreground") => {}
             Some("--password-fd") => wants_a_descriptor = true,
+            Some("--password-file") => wants_a_file = true,
+            Some(flag) if flag.starts_with("--password-file=") => {
+                password_file = Some(PathBuf::from(&flag["--password-file=".len()..]));
+            }
             // The person's own statement of what they type in; nothing else on this side of
             // the mount knows it (ADR 4603).
             Some("--lang") => wants_a_language = true,
@@ -158,7 +173,7 @@ fn arguments(raw: impl Iterator<Item = OsString>) -> Result<Arguments, String> {
             Some(flag) if flag == "--password" || flag.starts_with("--password=") => {
                 return Err(format!(
                     "there is no --password, because argv is public — use --password-fd \
-                     <n>\n{USAGE}"
+                     <n> or --password-file <file>\n{USAGE}"
                 ));
             }
             Some("--help" | "-h") => return Err(USAGE.to_owned()),
@@ -167,6 +182,11 @@ fn arguments(raw: impl Iterator<Item = OsString>) -> Result<Arguments, String> {
             }
             _ => positional.push(PathBuf::from(argument)),
         }
+    }
+    if password_fd.is_some() && password_file.is_some() {
+        return Err(format!(
+            "--password-fd and --password-file both hand over one password; name one\n{USAGE}"
+        ));
     }
     let [document, mountpoint] = positional.as_slice() else {
         return Err(format!(
@@ -180,6 +200,7 @@ fn arguments(raw: impl Iterator<Item = OsString>) -> Result<Arguments, String> {
         allow_other,
         faces,
         password_fd,
+        password_file,
         language,
     })
 }
@@ -189,24 +210,6 @@ fn descriptor(written: &str) -> Result<u32, String> {
     written
         .parse()
         .map_err(|_| format!("--password-fd wants a descriptor number, not {written:?}\n{USAGE}"))
-}
-
-/// One line from an open descriptor, without its line ending — what a script hands over.
-///
-/// The same shape as the transform suite's `password_from`, deliberately: two programs of one
-/// project should take a password the same way, and `/dev/fd/<n>` is how a descriptor is opened
-/// without a dependency. The line is moved into the [`Secret`] rather than copied, and the
-/// `String` it was read into is what `Secret`'s own `Drop` then clears.
-fn password_from(fd: u32) -> Result<Secret, String> {
-    let file = std::fs::File::open(format!("/dev/fd/{fd}"))
-        .map_err(|error| format!("--password-fd {fd}: cannot be read ({error})"))?;
-    let mut line = String::new();
-    std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line)
-        .map_err(|error| format!("--password-fd {fd}: cannot be read ({error})"))?;
-    while line.ends_with(['\n', '\r']) {
-        line.pop();
-    }
-    Ok(Secret::from(line))
 }
 
 fn main() -> std::process::ExitCode {
@@ -247,10 +250,10 @@ fn run(arguments: &Arguments) -> Result<(), String> {
     // RFC 0003 section 6. There is no flag for *whether* the worker is confined, and there is one
     // for what it may be handed: `--machine-fonts` is `doc/todo/59`'s port, and it widens nothing
     // the worker can reach on its own.
-    let workers = Box::new(ConfinedWorkers {
+    let workers = ConfinedWorkers {
         faces: arguments.faces,
         ..ConfinedWorkers::default()
-    });
+    };
     let config = pdf_vfs::Config {
         language: arguments.language.clone(),
         ..pdf_vfs::Config::default()
@@ -258,9 +261,39 @@ fn run(arguments: &Arguments) -> Result<(), String> {
     // §7.6.4.1's password is read here and nowhere else: before the mount exists, while this
     // program still has a terminal and a caller, and once — because the mount holds it from then
     // on and a `readdir` has nobody to ask.
-    let vfs = match arguments.password_fd {
-        Some(fd) => Vfs::with_password(backing, workers, config, password_from(fd)?),
-        None => Vfs::new(backing, workers, config),
+    let password = match (arguments.password_fd, &arguments.password_file) {
+        (Some(fd), _) => Some(
+            terminal_password::from_descriptor(fd)
+                .map_err(|error| format!("--password-fd {fd}: cannot be read ({error})"))?,
+        ),
+        (None, Some(file)) => Some(terminal_password::from_file(file).map_err(|error| {
+            format!(
+                "--password-file {}: cannot be read ({error})",
+                file.display()
+            )
+        })?),
+        (None, None) => None,
+    };
+    // A person at the terminal is asked now: a folder that is being read has nobody to ask.
+    let password = if password.is_some() || !terminal_password::somebody_is_there() {
+        password
+    } else {
+        let opened = terminal_password::that_opens(
+            None,
+            &format!("Password for {}: ", arguments.document.display()),
+            |refused| matches!(refused, WorkerError::PasswordRequired(_)),
+            |typed| workers.opens(&arguments.document, typed, &config),
+        );
+        match opened {
+            Ok(((), password)) => password,
+            Err(WorkerError::PasswordRequired(why)) => return Err(why),
+            // Whatever else is wrong with the document is said where it is read.
+            Err(_) => None,
+        }
+    };
+    let vfs = match password {
+        Some(password) => Vfs::with_password(backing, Box::new(workers), config, password),
+        None => Vfs::new(backing, Box::new(workers), config),
     };
     let face = Arc::new(Face::new(
         vfs,
@@ -359,6 +392,7 @@ mod tests {
                 allow_other: false,
                 faces: MachineFaces::Withheld,
                 password_fd: None,
+                password_file: None,
                 language: None,
             }),
             "`--allow-other` is off by default, which RFC 0003 section 7 states, and so is \
