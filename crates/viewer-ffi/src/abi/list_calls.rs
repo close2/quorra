@@ -13,7 +13,7 @@ fn answered(done: Result<(), Status>) -> c_int {
 }
 
 /// The list that `act` asks for: `QUORRA_ACT_CLEAN_COPY`, `QUORRA_ACT_EARLIER_STATES`,
-/// `QUORRA_ACT_PREFERENCES` or `QUORRA_ACT_RESTRICTIONS`.
+/// `QUORRA_ACT_LOCKED_COPY`, `QUORRA_ACT_UNLOCKED_COPY`, `QUORRA_ACT_PREFERENCES` or `QUORRA_ACT_RESTRICTIONS`.
 ///
 /// # Safety
 ///
@@ -246,6 +246,60 @@ pub unsafe extern "C" fn quorra_window_settings_heard(window: *mut Window) -> c_
     };
     window.hear_the_settings();
     Status::Ok.code()
+}
+
+/// What stands in the line at `row`, in which a password is typed. A null pointer is an empty line.
+///
+/// # Safety
+///
+/// See the module documentation. `typed` is null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_list_type(
+    list: *mut AskedList,
+    row: usize,
+    typed: *const c_char,
+) -> c_int {
+    let Some(list) = list.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    let Ok(typed) = owned_text(typed) else {
+        return Status::NotUtf8.code();
+    };
+    answered(list.type_in(row, typed.unwrap_or_default().into()))
+}
+
+/// What is said under the lines of the answer as it stands, and in `good` whether the button takes it.
+///
+/// # Safety
+///
+/// See the module documentation. `ticked` is readable for `count` bytes, or null with a count of 0;
+/// `good` is null or writable; `out` is null or writable for `cap` bytes; `needed` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_list_judged(
+    list: *const AskedList,
+    ticked: *const u8,
+    count: usize,
+    good: *mut bool,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let Some(list) = list.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    let ticked = match caller_array(ticked, count) {
+        Ok(ticked) => ticked.iter().map(|tick| *tick != 0).collect(),
+        Err(status) => return status.code(),
+    };
+    match list.judged(ticked) {
+        Ok(judged) => {
+            if let Some(good) = good.as_mut() {
+                *good = judged.good;
+            }
+            copy_out(&judged.says, out, cap, needed)
+        }
+        Err(status) => status.code(),
+    }
 }
 
 /// The words of `part`, a `QUORRA_LIST_*`; `row` is read for the two that are a row's.

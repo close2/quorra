@@ -1,5 +1,5 @@
-//! The two dialogues that are a list, and *Go to Page…*, as a C caller has them (ADRs 11312, 11330 and
-//! 11332). The words and what an answer means are `viewer_host`'s and tested there.
+//! The dialogues that are a list, and *Go to Page…*, as a C caller has them (ADRs 11312, 11330,
+//! 11332 and 11420). The words and what an answer means are `viewer_host`'s and tested there.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -109,6 +109,94 @@ fn a_clean_copy_is_ticked_and_then_placed() {
     window
         .list_answered(&list, vec![false; 3], 0)
         .expect("answered");
+    assert_eq!(choose(&mut window, "Save a Copy…"), ActKind::SaveCopy);
+    assert!(window.copy_name().ends_with(".edited.pdf"));
+    std::fs::remove_dir_all(directory).expect("removed");
+}
+
+/// The lines of a password are judged as they are typed, an answer they are not good for is refused, and the
+/// copy that is written opens with what was typed and not without; a plain copy asked for afterwards has none.
+#[test]
+fn a_copy_is_locked_with_what_was_typed_twice() {
+    let (mut window, directory) = opened("locked");
+    assert_eq!(
+        choose(&mut window, viewer_host::locked::COMMAND),
+        ActKind::LockedCopy
+    );
+    let mut list = window.list_of(ActKind::LockedCopy).expect("a list");
+    let kinds: Vec<ListedKind> = (0..list.len())
+        .map(|row| list.listed(row).expect("a row").kind)
+        .collect();
+    let lines: Vec<usize> = (0..kinds.len())
+        .filter(|row| kinds[*row] == ListedKind::Password)
+        .collect();
+    let none = vec![
+        false;
+        kinds
+            .iter()
+            .filter(|kind| **kind == ListedKind::Tick)
+            .count()
+    ];
+    assert_eq!((lines.len(), none.len()), (4, 4), "{kinds:?}");
+    let judged = list.judged(none.clone()).expect("judged");
+    assert!(!judged.good && !judged.says.is_empty(), "{judged:?}");
+    assert_eq!(list.judged(Vec::new()), Err(Status::OutOfRange));
+    assert_eq!(
+        window.list_answered(&list, none.clone(), 0),
+        Err(Status::NoAnswer)
+    );
+
+    let word = "nineteen herons at low tide";
+    let shows = list.len();
+    assert_eq!(
+        list.type_in(shows, word.to_owned().into()),
+        Err(Status::OutOfRange)
+    );
+    assert_eq!(
+        list.type_in(2, word.to_owned().into()),
+        Err(Status::WrongKind)
+    );
+    list.type_in(lines[0], word.to_owned().into())
+        .expect("typed");
+    assert!(!list.judged(none.clone()).expect("judged").good);
+    list.type_in(lines[1], word.to_owned().into())
+        .expect("typed again");
+    assert!(list.judged(none.clone()).expect("judged").good);
+    assert!(!format!("{list:?}").contains("herons"));
+    let mut held = none.clone();
+    held[0] = true;
+    assert!(
+        !list.judged(held).expect("judged").good,
+        "a tick needs the second password"
+    );
+    assert_eq!(window.list_answered(&list, none, 0), Ok(ActKind::SaveCopy));
+    assert!(window.copying.is_some());
+    window.no_copy();
+    assert!(window.copying.is_none(), "no place, and nothing is kept");
+    assert_eq!(
+        window.list_answered(&list, vec![false; 4], 0),
+        Ok(ActKind::SaveCopy)
+    );
+    let place = directory.join("locked.pdf");
+    window.save_copy(window.document_shown(), &place);
+    until(&mut window, "the locked copy", |window| {
+        !window.state.cleaner.is_running()
+    });
+    let words = said(&mut window);
+    assert!(
+        !words.iter().any(|said| said.contains("herons")),
+        "{words:?}"
+    );
+    let mut copy =
+        Window::open(&place, None, viewer_host::policy::Words::default()).expect("the copy");
+    copy.message_measured(48);
+    copy.resize(600, 600, 1.0).expect("resize");
+    let owed = copy.take_owed();
+    assert!(
+        (0..owed.len()).any(|index| owed.kind(index) == Some(crate::OwedKind::Password)),
+        "the copy asks for its password: {words:?}"
+    );
+
     assert_eq!(choose(&mut window, "Save a Copy…"), ActKind::SaveCopy);
     assert!(window.copy_name().ends_with(".edited.pdf"));
     std::fs::remove_dir_all(directory).expect("removed");

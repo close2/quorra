@@ -277,14 +277,50 @@ function New-Document([string]$path, [string]$catalog = '', [string[]]$more = @(
     '<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /F 4 /Rect [320 80 345 105] /P 3 0 R /AS /Off /AP << /N << /Yes 11 0 R /Off 11 0 R >> >> >>'
     $tick) + $more
   $objects[0] += " $catalog >>"
+  Write-Objects $path $objects
+}
+function Write-Objects([string]$path, [string[]]$objects, [string]$trailer = '') {
   $file = "%PDF-1.7`n"
   $table = "xref`n0 $($objects.Count + 1)`n0000000000 65535 f `n"
   for ($at = 0; $at -lt $objects.Count; $at++) {
     $table += '{0:d10} 00000 n ' -f $file.Length + "`n"
     $file += "$($at + 1) 0 obj`n$($objects[$at])`nendobj`n"
   }
-  $file += "${table}trailer`n<< /Size $($objects.Count + 1) /Root 1 0 R >>`nstartxref`n$($file.Length)`n%%EOF`n"
+  $file += "${table}trailer`n<< /Size $($objects.Count + 1) /Root 1 0 R $trailer >>`nstartxref`n$($file.Length)`n%%EOF`n"
   [IO.File]::WriteAllText($path, $file, [Text.Encoding]::ASCII)
+}
+# One empty page behind a password: the 40-bit key of ISO 32000-2 Algorithms 2 to 4 and the plain cipher that
+# goes with it, since a page without words has nothing else to encipher.
+function New-LockedDocument([string]$path, [string]$password) {
+  function Get-Cipher([byte[]]$key, [byte[]]$of) {
+    $box = 0..255
+    for ($at = $to = 0; $at -lt 256; $at++) {
+      $to = ($to + $box[$at] + $key[$at % $key.Length]) % 256
+      $box[$at], $box[$to] = $box[$to], $box[$at]
+    }
+    $i = $j = 0
+    foreach ($byte in $of) {
+      $i = ($i + 1) % 256
+      $j = ($j + $box[$i]) % 256
+      $box[$i], $box[$j] = $box[$j], $box[$i]
+      [byte]($byte -bxor $box[($box[$i] + $box[$j]) % 256])
+    }
+  }
+  $md5 = [Security.Cryptography.MD5]::Create()
+  [byte[]]$pad = 0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08,
+    0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A
+  [byte[]]$word = ([Text.Encoding]::ASCII.GetBytes($password) + $pad)[0..31]
+  [byte[]]$owner = Get-Cipher $md5.ComputeHash($word)[0..4] $word
+  [byte[]]$id = 1..16
+  [byte[]]$key = $md5.ComputeHash([byte[]]($word + $owner + [byte[]](0xFC, 0xFF, 0xFF, 0xFF) + $id))[0..4]
+  [byte[]]$user = Get-Cipher $key $pad
+  $hex = { param([byte[]]$bytes) '<' + [BitConverter]::ToString($bytes).Replace('-', '') + '>' }
+  Write-Objects $path @(
+    '<< /Type /Catalog /Pages 2 0 R >>'
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> >>'
+    "<< /Filter /Standard /V 1 /R 2 /P -4 /O $(& $hex $owner) /U $(& $hex $user) >>"
+  ) "/Encrypt 4 0 R /ID [$(& $hex $id) $(& $hex $id)]"
 }
 $things = Join-Path ([IO.Path]::GetTempPath()) 'quorra-under-the-pointer.pdf'
 New-Document $things
@@ -1414,6 +1450,45 @@ function Show-Papers([string]$look) {
       Shoot "$look-clean-copy"
       Type-Keys '{ESC}'
     }
+    Step "a password for a copy in $look" {
+      Set-Clipboard -Value 'nothing of a password'
+      Run-Command $id 'copy with a password'
+      $go = { Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' } }
+      $first = Wait-For $id { $_.Name -eq 'Password' -and $_.Kind -eq 'Edit' }
+      $focus = Get-Focus
+      Verdict ($null -ne $first -and $first.Element.Current.IsPassword -and $focus -eq "Edit 'Password'") `
+        'a copy with a password asks for one, in a line that shows none of it' "the keyboard at $focus"
+      Verdict (-not (& $go).Element.Current.IsEnabled) 'and cannot go on without one' "'$((& $go).Name)'"
+      Shoot "$look-password"
+      Type-Keys 'nineteen herons{TAB}'
+      $focus = Get-Focus
+      Type-Keys 'nineteen heroes'
+      $wrong = Get-Text $id '*not the same*' 3
+      $held = -not (& $go).Element.Current.IsEnabled
+      Verdict ($focus -eq "Edit 'The same again'" -and $held) 'Tab goes to the second line, and two that differ are not taken' "'$($wrong.Name)'"
+      Shoot "$look-password-differs"
+      Type-Keys '{BACKSPACE}{BACKSPACE}ns'
+      Verdict ((& $go).Element.Current.IsEnabled) 'two that are the same are' "'$((& $go).Name)'"
+      $shows = Wait-For $id { $_.Name -eq 'Show what I type' -and $_.Kind -eq 'CheckBox' }
+      Type-Keys '{TAB} '
+      $state = (Get-Pattern $shows ([System.Windows.Automation.TogglePattern])).Current.ToggleState
+      Verdict ("$state" -eq 'On') 'Space on the tick beneath shows them' "$state"
+      Shoot "$look-password-shown"
+      Type-Keys '+{TAB}^a^c'
+      $copied = (Get-Clipboard) -join ''
+      Verdict ($copied -eq 'nothing of a password') 'and even then none is copied' "the clipboard has $($copied.Length) letters"
+      (Get-Pattern (Wait-For $id { $_.Name -eq 'More' -and $null -ne $_.Element.GetSupportedPatterns().Where({ $_ -eq $expand::Pattern })[0] }) $expand).Expand()
+      $second = Wait-For $id { $_.Name -eq 'Second password' -and $_.Kind -eq 'Edit' }
+      $held = Wait-For $id { $_.Name -eq 'Printing is not allowed' -and $_.Kind -eq 'CheckBox' }
+      Verdict ($null -ne $second -and $second.Help -and $null -ne $held) 'More has a second password, with what it is for, and what the first does not allow' "$($second.Help)"
+      (Get-Pattern $held ([System.Windows.Automation.TogglePattern])).Toggle()
+      $why = Get-Text $id 'What is not allowed needs a second password*'
+      Verdict ($null -ne $why -and -not (& $go).Element.Current.IsEnabled) 'a tick there needs the second password, which is said' "'$($why.Name)'"
+      Shoot "$look-password-more"
+      Type-Keys '{ESC}'
+      $none = Wait-For $id { $_.Name -eq 'Password' -and $_.Kind -eq 'Edit' } 1
+      Verdict ($null -eq $none) 'Escape leaves without a copy' "there: $($null -ne $none)"
+    }
     Step "earlier states in $look" {
       Run-Command $id 'earlier states'
       $newest = Get-Change $id '*the file as it is on the disk*'
@@ -1452,6 +1527,31 @@ function Show-Papers([string]$look) {
   }
 }
 Show-Papers 'light'
+
+# A document that opens with a password, and what a copy without one says before it asks for a place.
+$locked = Join-Path ([IO.Path]::GetTempPath()) 'quorra-behind-a-password.pdf'
+New-LockedDocument $locked 'low tide'
+$behind = Start-Window "`"$locked`""
+$id = $behind.Id
+try {
+  Step 'a document behind a password' {
+    $line = Wait-For $id { $_.Name -eq 'Password' -and $_.Kind -eq 'Edit' } 120
+    Verdict ($null -ne $line -and $line.Element.Current.IsPassword) 'a document behind a password asks for it' "the keyboard at $(Get-Focus)"
+    $line.Element.SetFocus()
+    Type-Keys 'low tide{ENTER}'
+    $null = Wait-For $id { $_.Name -eq 'Next Page' -and $_.Kind -eq 'Button' }
+    Set-Size $id $wide 760
+    Run-Command $id 'copy without a password'
+    $says = Get-Text $id 'Anybody can open this copy*'
+    $go = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' }
+    Verdict ($null -ne $says -and $go.Element.Current.IsEnabled) 'and a copy without one says what that means before it asks for a place' "'$($says.Name)' and '$($go.Name)'"
+    Shoot 'without-a-password'
+    Type-Keys '{ESC}'
+  }
+} finally {
+  if (-not $behind.HasExited) { Stop-Process -Id $id -Force }
+  Remove-Item $locked -ErrorAction SilentlyContinue
+}
 
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.

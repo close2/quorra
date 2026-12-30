@@ -702,20 +702,31 @@ public sealed partial class MainWindow : Window
             }
             Commit("a copy saved", open => open.SaveCopy(shown, chosen.Path));
         }
+        else
+        {
+            Commit("no copy after all", open => open.SaveCopy(shown, null));
+        }
         ToThePage();
     }
 
-    // The dialogue that is a list, and what its answer leaves this window to do: the place of a clean copy.
+    // The dialogue that is a list, and what its answer leaves this window to do: the place of a copy that is made.
     private async Task AskAList(QuorraWindow over, uint act)
     {
         if (Area.XamlRoot is null)
         {
             return;
         }
-        using AskedList asked = over.ListOf(act);
+        using AskedList? asked = over.ListOf(act);
+        // Where there is none, the library has said why.
+        Settle();
+        if (asked is null)
+        {
+            return;
+        }
         uint next = Native.QUORRA_ACT_NOTHING;
         (IReadOnlyList<bool> Ticks, int Row)? answer = null;
-        await dialogs.Alone(async () => answer = await ListDialogue.Ask(Area.XamlRoot, asked));
+        await dialogs.Alone(async () => answer = await ListDialogue.Ask(Area.XamlRoot, asked,
+            name => (Style)Root.Resources[name]));
         if (answer is (IReadOnlyList<bool> ticks, int row))
         {
             Commit("a list answered", open => next = open.Answered(asked, ticks, row));
@@ -738,7 +749,11 @@ public sealed partial class MainWindow : Window
         int page = 0;
         while (act != Native.QUORRA_ACT_NOTHING)
         {
-            using AskedList asked = over.ListOf(act);
+            using AskedList? asked = over.ListOf(act);
+            if (asked is null)
+            {
+                break;
+            }
             settingsUp = new SettingsDialogue(Area.XamlRoot, asked, page, name => (Style)Root.Resources[name],
                 () => system.TextScaleFactor, Commit, ChosenFolder);
             try
@@ -1234,6 +1249,8 @@ public sealed partial class MainWindow : Window
                 return;
             case Native.QUORRA_ACT_CLEAN_COPY:
             case Native.QUORRA_ACT_EARLIER_STATES:
+            case Native.QUORRA_ACT_LOCKED_COPY:
+            case Native.QUORRA_ACT_UNLOCKED_COPY:
                 Begin("a list to answer", () => AskAList(open, act));
                 return;
             case Native.QUORRA_ACT_GO_TO_PAGE:

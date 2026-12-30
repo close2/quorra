@@ -4,8 +4,6 @@
 use std::path::Path;
 
 use viewer_core::{Answer, Query};
-use viewer_host::clean::Copying;
-use viewer_host::list_dialogue::ListOf;
 use viewer_host::menu::Entry;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{Key, Mode, Modifiers, tools};
@@ -82,6 +80,12 @@ impl Window {
         self.settle();
     }
 
+    /// The caller's dialogue was closed without a place: what the copy was to be is forgotten, its password
+    /// with it (ADR 11420).
+    pub fn no_copy(&mut self) {
+        self.copying = None;
+    }
+
     /// The name a dialogue starts with for a copy: the one a save beside the document takes, so
     /// that a person who only agrees does not aim at the document itself.
     #[must_use]
@@ -91,17 +95,6 @@ impl Window {
         }
         viewer_host::saving::named_after(&self.state.showing.path, ".edited.pdf")
             .unwrap_or_default()
-    }
-
-    /// *Save a Copy without a Password…*: what its dialogue says first is said, and the caller's
-    /// dialogue for the place is the answer (ADR 11375).
-    pub(super) fn ask_for_an_unlocked_copy(&mut self) -> ActKind {
-        let Some(ListOf::UnlockedCopy(told)) = self.locked_copy_of_the_front(true) else {
-            return ActKind::Said;
-        };
-        self.say(&told.asked_without().about.join(" "));
-        self.copying = Some(Copying::Unlocked);
-        ActKind::SaveCopy
     }
 
     /// The find bar's words as they are typed: the places on the page shown that hold them are

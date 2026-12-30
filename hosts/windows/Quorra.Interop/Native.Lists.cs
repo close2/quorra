@@ -1,4 +1,4 @@
-// quorra.h's dialogues that are a list, declared for .NET (ADRs 11330, 11332, 11389 and 11419). What each function does
+// quorra.h's dialogues that are a list, declared for .NET (ADRs 11330, 11332, 11389, 11419 and 11420). What each function does
 // and when it refuses is the comment above its declaration in the header.
 
 using System.Runtime.CompilerServices;
@@ -31,6 +31,14 @@ internal static unsafe partial class Native
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_window_list_answer(nint window, nint list, byte* ticked, nuint count, nuint row, uint* act);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_list_judged(nint list, byte* ticked, nuint count, byte* good, byte* @out, nuint cap, nuint* needed);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Custom, StringMarshallingCustomType = typeof(WipedText))]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_list_type(nint list, nuint row, string? typed);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]

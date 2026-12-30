@@ -183,11 +183,12 @@ pub unsafe extern "C" fn quorra_window_press_held(
 
 /// The document that was `shown` as the dialogue opened ([`super::quorra_window_document_shown`]),
 /// saved with its edits as another file at `path`, where the person said. The file it was opened
-/// from stays as it is.
+/// from stays as it is. A null `path` is a dialogue closed without a place, after which nothing of a copy
+/// that was to be made is kept.
 ///
 /// # Safety
 ///
-/// See the module documentation. `path` is NUL-terminated UTF-8.
+/// See the module documentation. `path` is null or NUL-terminated UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn quorra_window_save_copy(
     window: *mut Window,
@@ -202,7 +203,10 @@ pub unsafe extern "C" fn quorra_window_save_copy(
             window.save_copy(shown, std::path::Path::new(&path));
             Status::Ok.code()
         }
-        Ok(None) => Status::NullArgument.code(),
+        Ok(None) => {
+            window.no_copy();
+            Status::Ok.code()
+        }
         Err(()) => Status::NotUtf8.code(),
     }
 }

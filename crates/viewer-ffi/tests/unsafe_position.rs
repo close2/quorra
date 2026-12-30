@@ -197,10 +197,10 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // task. ADR 11388 adds one for the fields of About and ADR
     // 11389 six for the two dialogues that are a list. ADR 11419 adds seven for the rows of the
     // settings and for hearing of them from another window.
-    assert_eq!(no_mangle, 577, "one `#[unsafe(no_mangle)]` per entry point");
+    assert_eq!(no_mangle, 579, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 562,
-        "554 `unsafe` entry points and eight helpers"
+        signatures, 564,
+        "556 `unsafe` entry points and eight helpers"
     );
 }
 

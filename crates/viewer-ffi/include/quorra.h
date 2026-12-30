@@ -502,7 +502,9 @@ extern "C" {
 #define QUORRA_ACT_SHOW_CHANGES       42u /* the panel in `by`, a QUORRA_TAB_*, the keyboard on its first quorra_panel_change row */
 #define QUORRA_ACT_CLEAN_COPY         43u /* the list of what to leave out put up: quorra_window_list_read */
 #define QUORRA_ACT_EARLIER_STATES     44u /* the list of a file's earlier states put up, by the same call */
-#define QUORRA_ACT_COUNT 45u
+#define QUORRA_ACT_LOCKED_COPY        45u /* the lines for a copy's password put up, by the same call */
+#define QUORRA_ACT_UNLOCKED_COPY      46u /* what a copy without one means put up, by the same call */
+#define QUORRA_ACT_COUNT 47u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -3409,13 +3411,14 @@ int32_t quorra_window_menu_choose(quorra_window *window, size_t index, uint32_t 
  * `window` NULL it takes only the chord of a row that can be used without a document. */
 int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift, bool command,
                                  bool alt, uint32_t *act, float *by, bool *taken);
-/* THE DIALOGUES THAT ARE A LIST. For QUORRA_ACT_CLEAN_COPY and QUORRA_ACT_EARLIER_STATES, for
- * QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
+/* THE DIALOGUES THAT ARE A LIST. For QUORRA_ACT_CLEAN_COPY, QUORRA_ACT_EARLIER_STATES,
+ * QUORRA_ACT_LOCKED_COPY and QUORRA_ACT_UNLOCKED_COPY, for QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
  * up a dialogue with these words and these rows and decides nothing itself (ADRs 11330, 11332, 11346, 11389
- * and 11419). The first two have one answer, quorra_window_list_answer. The rows of the other two, the
+ * 11419 and 11420). The first four have one answer, quorra_window_list_answer. The rows of the other two, the
  * settings and what the document in front may do until it closes, hold as they are changed, one at a time,
  * by quorra_window_list_give. quorra_window_list_read reads the list: QUORRA_WRONG_KIND for another act,
- * QUORRA_NO_ANSWER without a document for a list that is about one. */
+ * QUORRA_NO_ANSWER without a document for a list that is about one, and for the two about a password where
+ * the document is not to be changed and its reader obeys that, which is said. */
 #define QUORRA_LIST_TITLE            0u /* the dialogue's title */
 #define QUORRA_LIST_ABOUT            1u /* the sentences over the list, one on a line */
 #define QUORRA_LIST_GO               2u /* what the button says that takes the one answer; else empty */
@@ -3463,6 +3466,14 @@ int32_t quorra_list_word(const quorra_list *list, size_t row, size_t word, char 
 /* Where QUORRA_LIST_LEADS' button leads: the act whose list is put up instead, and the page it is turned to.
  * QUORRA_NO_ANSWER in a list without that button. */
 int32_t quorra_list_leads(const quorra_list *list, uint32_t *act, size_t *page);
+/* What stands in a QUORRA_LISTED_PASSWORD row, told after every key; NULL for an empty line. The list holds
+ * it until it is freed, prints none of it and wipes it. A caller wipes the bytes it handed over. */
+int32_t quorra_list_type(quorra_list *list, size_t row, const char *typed);
+/* What stands under the rows about the answer as it is, and in `good` whether the button takes it, asked after
+ * every key and every tick; empty and true for a list without passwords. `ticked` is as in
+ * quorra_window_list_answer. Two-call idiom. */
+int32_t quorra_list_judged(const quorra_list *list, const uint8_t *ticked, size_t count, bool *good, char *out,
+                           size_t cap, size_t *needed);
 /* A person changed a row of settings: to the word at `held`, on or off, or to `typed`, which is NULL for a
  * row that holds no text and is given when a person leaves the line or presses Enter in it. It holds and is
  * kept from now on, and the list is as it is afterwards: every row is read again. QUORRA_NO_ANSWER where it
@@ -3481,17 +3492,19 @@ int32_t quorra_window_list_again(quorra_window *window, quorra_list *list);
 int32_t quorra_window_settings_folder(const quorra_window *window, char *out, size_t cap, size_t *needed);
 int32_t quorra_window_settings_heard(quorra_window *window);
 /* The answer: a byte for each row of ticks, 0 for no, or the row chosen. `*act` is what the caller does
- * next: QUORRA_ACT_SAVE_COPY for the place of a clean copy, which quorra_window_copy_name and
+ * next: QUORRA_ACT_SAVE_COPY for the place of a copy that is made, which quorra_window_copy_name and
  * quorra_window_save_copy are then about, and else QUORRA_ACT_NOTHING. A state chosen opens in a tab of its
  * own, to be read. Where another document took the front since the list was read nothing is done, which is
- * said. QUORRA_OUT_OF_RANGE for an answer that is not one to this list. */
+ * said. QUORRA_OUT_OF_RANGE for an answer that is not one to this list, and QUORRA_NO_ANSWER for one that
+ * quorra_list_judged calls not good. */
 int32_t quorra_window_list_answer(quorra_window *window, const quorra_list *list, const uint8_t *ticked,
                                   size_t count, size_t row, uint32_t *act);
 /* QUORRA_ACT_SAVE_COPY's answer: the document with its edits written as another file at `path`, the
  * place the person chose. The file it was opened from stays as it is, and its own path is refused.
  * `shown` is quorra_window_document_shown's as the dialogue opened; where another document is in
  * front by now nothing is written. Every refusal is owed as a sentence. quorra_window_copy_name is
- * the file name the dialogue starts with. */
+ * the file name the dialogue starts with. NULL for a dialogue closed without a place: the password of a copy
+ * that was to have one is wiped then. */
 int32_t quorra_window_save_copy(quorra_window *window, uint64_t shown, const char *path);
 int32_t quorra_window_copy_name(const quorra_window *window, char *out, size_t cap,
                                 size_t *needed);

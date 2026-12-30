@@ -439,12 +439,17 @@ pub enum ActKind {
     CleanCopy = 43,
     /// *Earlier States…*: the list of them put up, `quorra_window_list_read` (ADR 11332).
     EarlierStates = 44,
+    /// *Save a Copy with a Password…*: the list with the lines to type it in put up,
+    /// `quorra_window_list_read` (ADR 11420).
+    LockedCopy = 45,
+    /// *Save a Copy without a Password…*: what it means, put up by the same call.
+    UnlockedCopy = 46,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 45;
+    pub const COUNT: u32 = 47;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -496,20 +501,16 @@ impl ActKind {
             WindowAct::Preferences => Self::Preferences,
             WindowAct::FetchRevocation => Self::FetchRevocation,
             WindowAct::SaveRevocation => Self::SaveRevocation,
-            // The caller asks for a place, and the window knows that the copy is one without a password
-            // (`Window::save_copy`, ADR 11375).
-            WindowAct::SaveCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
+            WindowAct::SaveCopy => Self::SaveCopy,
+            WindowAct::LockedCopy => Self::LockedCopy,
+            WindowAct::UnlockedCopy => Self::UnlockedCopy,
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
-            // The box of a note is nothing the header has an act for, and the window says so itself. A
-            // copy with a password is dimmed in a caller's window, so no caller is handed it (ADR 11375).
-            WindowAct::Note
-            | WindowAct::InTheBox(_)
-            | WindowAct::Decide(_)
-            | WindowAct::LockedCopy => Self::Nothing,
+            // The box of a note is nothing the header has an act for, and the window says so itself.
+            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
             }
@@ -568,6 +569,8 @@ impl ActKind {
             42 => Self::ShowChanges,
             43 => Self::CleanCopy,
             44 => Self::EarlierStates,
+            45 => Self::LockedCopy,
+            46 => Self::UnlockedCopy,
             _ => return None,
         })
     }
@@ -621,6 +624,8 @@ impl ActKind {
             Self::ShowChanges => "ShowChanges\0",
             Self::CleanCopy => "CleanCopy\0",
             Self::EarlierStates => "EarlierStates\0",
+            Self::LockedCopy => "LockedCopy\0",
+            Self::UnlockedCopy => "UnlockedCopy\0",
         }
     }
 

@@ -186,22 +186,10 @@ pub(crate) fn wants_the_box(entry: &Entry) -> bool {
         || entry.acts(SYSTEM) == Some(WindowAct::Note)
 }
 
-/// Whether the row is *Save a Copy with a Password…*, which has lines to type in: no call takes what is
-/// typed (ADR 11375).
-const fn wants_a_password(entry: &Entry) -> bool {
-    matches!(entry.does, Does::LockedCopy)
-}
-
-/// What [`wants_a_password`] says.
-const NO_LINE_FOR_A_PASSWORD: &str = "This window cannot ask for a new password yet.";
-
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
     if wants_the_box(entry) {
         return Some(NO_BOX);
-    }
-    if wants_a_password(entry) {
-        return Some(NO_LINE_FOR_A_PASSWORD);
     }
     if matches!(entry.does, Does::Panel(Tab::Comments)) {
         return Some(crate::tabs::NO_LIST);

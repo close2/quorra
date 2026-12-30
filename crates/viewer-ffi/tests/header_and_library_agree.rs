@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        577,
+        579,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -904,6 +904,8 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("SHOW_CHANGES", ActKind::ShowChanges),
         ("CLEAN_COPY", ActKind::CleanCopy),
         ("EARLIER_STATES", ActKind::EarlierStates),
+        ("LOCKED_COPY", ActKind::LockedCopy),
+        ("UNLOCKED_COPY", ActKind::UnlockedCopy),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }

@@ -1,11 +1,12 @@
 //! The dialogues that are a list, for a caller to put up: the ticks of *Save a Clean Copy…* (ADR
-//! 11330), the states of *Earlier States…* (ADR 11332), and the rows of *Settings…* and of *What This
+//! 11330), the states of *Earlier States…* (ADR 11332), the lines of *Save a Copy with a Password…* and
+//! what one without it means (ADRs 11375 and 11420), and the rows of *Settings…* and of *What This
 //! Document May Do…* (ADRs 11346 and 11419). Their words and what an answer means are
 //! `viewer_host::list_dialogue`'s and `viewer_host::settings_dialogue`'s.
 
-use viewer_core::{Answer, Query};
+use viewer_core::{Answer, Query, Secret};
 use viewer_host::asker::ASKER_GONE;
-use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListOf, ListRow, Role, Typed};
+use viewer_host::list_dialogue::{Judged, ListAnswer, ListAsked, ListOf, ListRow, Role, Typed};
 use viewer_host::native_window::{NativeWindow as _, Sitting};
 use viewer_host::settings_dialogue::{
     CHOOSE, CHOOSE_TITLE, Given, Holds, Page, Row, TextKind, Which,
@@ -137,6 +138,9 @@ enum Asked {
         of: ListOf,
         asked: ListAsked,
         sitting: Sitting,
+        /// What stands in its lines, one for each [`Role::Password`] row from the top. It is wiped with
+        /// the list.
+        typed: Typed,
     },
     /// Rows that hold as they are changed.
     Settings {
@@ -238,6 +242,15 @@ fn of_one_answer(asked: &ListAsked, part: ListTextKind, row: usize) -> Result<St
     })
 }
 
+/// How many ticks an answer has.
+fn ticks(asked: &ListAsked) -> usize {
+    asked
+        .rows
+        .iter()
+        .filter(|row| matches!(row.role, Role::Tick(_)))
+        .count()
+}
+
 /// The numbers of a row of a list with one answer.
 fn asked_row(row: &ListRow) -> Listed {
     let (kind, held) = match row.role {
@@ -323,6 +336,51 @@ impl AskedList {
         }
     }
 
+    /// What stands in the line at `row`, in which a password is typed, as it is typed.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the rows, and [`Status::WrongKind`] for a row that is no such line.
+    pub fn type_in(&mut self, row: usize, words: Secret) -> Result<(), Status> {
+        let Asked::Once { asked, typed, .. } = &mut self.0 else {
+            return Err(Status::WrongKind);
+        };
+        if asked.rows.get(row).ok_or(Status::OutOfRange)?.role != Role::Password {
+            return Err(Status::WrongKind);
+        }
+        let of_rows =
+            |rows: &[ListRow]| rows.iter().filter(|row| row.role == Role::Password).count();
+        let line = of_rows(asked.rows.get(..row).unwrap_or_default());
+        typed
+            .0
+            .resize_with(of_rows(&asked.rows).max(typed.0.len()), Secret::new);
+        if let Some(stands) = typed.0.get_mut(line) {
+            *stands = words;
+        }
+        Ok(())
+    }
+
+    /// What is said of the answer as it stands, with `ticked` for each [`ListedKind::Tick`] row, and
+    /// whether the button takes it.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where `ticked` has not one for each such row, and [`Status::WrongKind`]
+    /// for a list whose rows hold as they are changed.
+    pub fn judged(&self, ticked: Vec<bool>) -> Result<Judged, Status> {
+        let Asked::Once { asked, typed, .. } = &self.0 else {
+            return Err(Status::WrongKind);
+        };
+        if ticked.len() != ticks(asked) {
+            return Err(Status::OutOfRange);
+        }
+        Ok(asked.judged(&ListAnswer {
+            ticked,
+            row: 0,
+            typed: typed.clone(),
+        }))
+    }
+
     /// The list [`ListTextKind::Leads`]' button leads to, and the page of it.
     ///
     /// # Errors
@@ -346,28 +404,38 @@ impl Window {
     /// # Errors
     ///
     /// [`Status::WrongKind`] for an act that asks none, and [`Status::NoAnswer`] where no document is
-    /// open.
+    /// open, and where the one in front is not to be changed and its reader obeys that, which is said.
     pub fn list_of(&mut self, act: ActKind) -> Result<AskedList, Status> {
-        let of = match act {
+        match act {
             ActKind::Preferences => return Ok(self.settings_list(Which::Settings)),
-            ActKind::Restrictions => None,
-            ActKind::CleanCopy => Some(self.clean_copy_of_the_front()),
-            ActKind::EarlierStates => Some(ListOf::EarlierStates),
+            ActKind::Restrictions
+            | ActKind::CleanCopy
+            | ActKind::EarlierStates
+            | ActKind::LockedCopy
+            | ActKind::UnlockedCopy => {}
             _ => return Err(Status::WrongKind),
-        };
+        }
         if !matches!(
             self.state.viewer.query(Query::CurrentPage),
             Answer::Page { .. }
         ) {
             return Err(Status::NoAnswer);
         }
-        let Some(of) = of else {
-            return Ok(self.settings_list(Which::ThisDocument));
+        let of = match act {
+            ActKind::CleanCopy => self.clean_copy_of_the_front(),
+            ActKind::EarlierStates => ListOf::EarlierStates,
+            ActKind::LockedCopy | ActKind::UnlockedCopy => {
+                let locked = self.locked_copy_of_the_front(act == ActKind::UnlockedCopy);
+                self.settle();
+                locked.ok_or(Status::NoAnswer)?
+            }
+            _ => return Ok(self.settings_list(Which::ThisDocument)),
         };
         Ok(AskedList(Asked::Once {
             asked: self.list_asked(&of),
             of,
             sitting: self.state.showing.sitting(),
+            typed: Typed::default(),
         }))
     }
 
@@ -462,7 +530,7 @@ impl Window {
     }
 
     /// The list was answered: `ticked` for each row of ticks, `row` in a list of none. The caller does
-    /// next what is handed back: [`ActKind::SaveCopy`] for the place of a clean copy, whose
+    /// next what is handed back: [`ActKind::SaveCopy`] for the place of a copy that is made, whose
     /// [`Self::copy_name`] is that copy's, and [`Self::save_copy`] writes it.
     ///
     /// Where another document took the front meanwhile nothing is done, which is said (ADR 9993).
@@ -470,31 +538,41 @@ impl Window {
     /// # Errors
     ///
     /// [`Status::OutOfRange`] where the answer has not a tick for each row of ticks, or names a row
-    /// past the list, and [`Status::WrongKind`] for a list whose rows hold as they are changed.
+    /// past the list, [`Status::NoAnswer`] where [`AskedList::judged`] says that the button does not take
+    /// it, and [`Status::WrongKind`] for a list whose rows hold as they are changed.
     pub fn list_answered(
         &mut self,
         list: &AskedList,
         ticked: Vec<bool>,
         row: usize,
     ) -> Result<ActKind, Status> {
-        let Asked::Once { of, asked, sitting } = &list.0 else {
+        let Asked::Once {
+            of,
+            asked,
+            sitting,
+            typed,
+        } = &list.0
+        else {
             return Err(Status::WrongKind);
         };
         let answered = if asked.is_a_choice() {
             row < asked.rows.len()
         } else {
-            ticked.len() == asked.rows.len()
+            ticked.len() == ticks(asked)
         };
         if !answered {
             return Err(Status::OutOfRange);
         }
+        let answer = ListAnswer {
+            ticked,
+            row,
+            typed: typed.clone(),
+        };
+        if !asked.judged(&answer).good {
+            return Err(Status::NoAnswer);
+        }
         let mut next = ActKind::Nothing;
         if self.state.showing.sitting() == *sitting {
-            let answer = ListAnswer {
-                ticked,
-                row,
-                typed: Typed::default(),
-            };
             if *of == ListOf::EarlierStates {
                 self.earlier_state_chosen(&answer);
             } else if let Some(copying) = of.copying(&answer) {

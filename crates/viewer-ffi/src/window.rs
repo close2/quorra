@@ -1347,7 +1347,6 @@ impl Window {
                 }
                 return ActKind::of(act);
             }
-            WindowAct::UnlockedCopy => return (self.ask_for_an_unlocked_copy(), 0.0),
             WindowAct::SaveCopy => {
                 self.copying = None;
                 return ActKind::of(act);
@@ -1356,6 +1355,7 @@ impl Window {
             | WindowAct::CleanCopy
             | WindowAct::EarlierStates
             | WindowAct::LockedCopy
+            | WindowAct::UnlockedCopy
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges

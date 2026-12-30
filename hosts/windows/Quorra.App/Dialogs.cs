@@ -148,6 +148,7 @@ internal sealed class WindowDialogs
         switch (record.Kind)
         {
             case Native.QUORRA_OWED_PASSWORD:
+                Secrets.KeepOutOfReports();
                 var password = new PasswordBox { Header = "Password" };
                 card.Content = password;
                 card.PrimaryButtonText = "Open";
@@ -194,6 +195,7 @@ internal sealed class WindowDialogs
                 if (script.Kind == Native.QUORRA_SCRIPT_QUESTION_RESPONSE)
                 {
                     var input = new TextBox { Header = script.Label ?? "Response", Text = script.Default };
+                    if (script.Password) Secrets.KeepOutOfReports();
                     var secret = new PasswordBox { Header = script.Label ?? "Response", Password = script.Default };
                     card.Content = Stack(Text(script.Message), script.Password ? secret : input);
                     card.PrimaryButtonText = "OK";
@@ -242,6 +244,7 @@ internal sealed class WindowDialogs
                 // and each password matches its repetition, as viewer_host::saving::
                 // revision6_refusal checks for the Rust windows. Cancel leaves the document unsaved.
                 string[] offered = record.Text.Split('\n', 3);
+                Secrets.KeepOutOfReports();
                 var newUser = new PasswordBox { Header = "User password for the copy" };
                 var newUserAgain = new PasswordBox { Header = "User password again" };
                 var newOwner = new PasswordBox { Header = "Owner password for the copy" };
