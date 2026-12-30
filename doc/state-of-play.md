@@ -542,7 +542,8 @@ write, or one that cannot be read, is said, and holds everything that can be fix
 ### A document's restrictions, in every window's menu
 
 **What a document asserts over its reader is the reader's to set, in a menu every window has.**
-`CLAUDE.md`'s four levels — off, on, ask, warn — stand one per operation and in two scopes: the
+`CLAUDE.md`'s four levels — off, on, ask, warn, which every window words as *Allow Anyway*, *Obey the
+Document*, *Ask Me* and *Allow with a Warning* (ADR 11349) — stand one per operation and in two scopes: the
 window's, which every document it opens inherits, and one document's departure from them, which
 ends when that document closes. One of those operations is not a verb a person presses: §12.11.6's
 requirements processing, where a document whose unmet requirements pass §12.11.3's penalty

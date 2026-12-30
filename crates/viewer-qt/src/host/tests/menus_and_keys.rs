@@ -191,7 +191,10 @@ fn what_this_document_may_do_is_a_dialogue_of_its_own() {
     assert_eq!(host.settings_dialogue(true).pages[0].rows[0].chosen, 2);
     let general = host.settings_dialogue(false);
     let of_every_one = &general.pages[shown.leads_to].rows[0];
-    assert_eq!(of_every_one.value, "Off", "the setting stands as it was");
+    assert_eq!(
+        of_every_one.value, "Allow Anyway",
+        "the setting stands as it was"
+    );
 }
 
 /// **A refused save asks Qt for the save chooser** with the refusal and both copies (ADRs 4219

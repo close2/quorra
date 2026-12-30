@@ -167,7 +167,23 @@ pub const DOCUMENT_NOTE: &str =
 ///
 /// Not a fifth level — `CLAUDE.md` names four — but the absence of one, which is why it appears
 /// under [`DOCUMENT`] and nowhere else.
-pub const INHERIT: &str = "use the window's level";
+pub const INHERIT: &str = "As in Settings";
+
+/// The four levels as a person reads them, in the settings, in *What This Document May Do* and in every
+/// window's menu: what happens where the document forbids the thing.
+///
+/// Each is right beside the thing's name alone. *Printing: Off* reads as printing switched off, and
+/// means that the ban is (ADR 11349). `pdf_model::restriction::Level::as_str`'s words are those of the
+/// command line and of the file of settings, where the word before them says what is off.
+#[must_use]
+pub const fn in_words(level: RestrictionLevel) -> &'static str {
+    match level {
+        RestrictionLevel::Off => "Allow Anyway",
+        RestrictionLevel::On => "Obey the Document",
+        RestrictionLevel::Ask => "Ask Me",
+        RestrictionLevel::Warn => "Allow with a Warning",
+    }
+}
 
 /// What a window says when a document asks for §12.2's `/HideMenubar`: the command menus go and
 /// a button for the levels stands in their place.
@@ -439,7 +455,7 @@ pub struct Chose {
 /// what a single flat list would have made both of them do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
-    /// `pdf_model::restriction::Level::as_str`'s word, or [`INHERIT`].
+    /// [`in_words`]' words, or [`INHERIT`].
     pub label: &'static str,
     /// Whether this is the level that stands now — what a toolkit draws a tick or a radio for.
     pub chosen: bool,
@@ -642,9 +658,9 @@ pub fn act_chosen(level: ActLevel) -> String {
 #[must_use]
 pub fn chosen(chose: Chose) -> String {
     format!(
-        "{} is now {} {}",
+        "{} is now \"{}\" {}",
         RestrictionPolicy::word(chose.operation),
-        chose.level.map_or(INHERIT, |level| level.level().as_str()),
+        chose.level.map_or(INHERIT, in_words),
         match chose.scope {
             Scope::Window => "in this window",
             Scope::Document => "for this document",
@@ -960,7 +976,7 @@ impl Restrictions {
             .into_iter()
             .map(named)
             .map(|level| Entry {
-                label: level.level().as_str(),
+                label: in_words(level),
                 chosen: stands == Some(level),
                 chose: Chose {
                     scope,
@@ -1036,6 +1052,14 @@ mod tests {
     };
     use pdf_model::restriction::Operation;
     use viewer_core::{Command, RestrictionLevel, RestrictionPolicy, RestrictionScope};
+
+    /// What a person reads for the four levels, in the order every window lists them.
+    const LEVELS: [&str; 4] = [
+        "Allow Anyway",
+        "Obey the Document",
+        "Ask Me",
+        "Allow with a Warning",
+    ];
 
     /// The levels a menu offers for one operation in one scope, in the order it offers them.
     fn levels(rows: &[Row], scope: Scope, operation: Operation) -> Vec<(&'static str, bool)> {
@@ -1185,14 +1209,14 @@ mod tests {
                 .into_iter()
                 .map(|(label, _)| label)
                 .collect();
-            assert_eq!(window, ["off", "on", "ask", "warn"], "{operation:?}");
+            assert_eq!(window, LEVELS, "{operation:?}");
             let document: Vec<&str> = levels(&rows, Scope::Document, operation)
                 .into_iter()
                 .map(|(label, _)| label)
                 .collect();
             assert_eq!(
                 document,
-                ["off", "on", "ask", "warn", INHERIT],
+                [LEVELS[0], LEVELS[1], LEVELS[2], LEVELS[3], INHERIT],
                 "{operation:?}"
             );
         }
@@ -1211,19 +1235,19 @@ mod tests {
         assert_eq!(
             levels(&rows, Scope::Window, Operation::Extract),
             [
-                ("off", false),
-                ("on", true),
-                ("ask", false),
-                ("warn", false)
+                (LEVELS[0], false),
+                (LEVELS[1], true),
+                (LEVELS[2], false),
+                (LEVELS[3], false)
             ]
         );
         assert_eq!(
             levels(&rows, Scope::Document, Operation::Extract),
             [
-                ("off", false),
-                ("on", false),
-                ("ask", false),
-                ("warn", false),
+                (LEVELS[0], false),
+                (LEVELS[1], false),
+                (LEVELS[2], false),
+                (LEVELS[3], false),
                 (INHERIT, true)
             ]
         );
@@ -1236,10 +1260,10 @@ mod tests {
         assert_eq!(
             levels(&rows, Scope::Document, Operation::Extract),
             [
-                ("off", false),
-                ("on", false),
-                ("ask", true),
-                ("warn", false),
+                (LEVELS[0], false),
+                (LEVELS[1], false),
+                (LEVELS[2], true),
+                (LEVELS[3], false),
                 (INHERIT, false)
             ]
         );
@@ -1247,10 +1271,10 @@ mod tests {
         assert_eq!(
             levels(&rows, Scope::Window, Operation::Extract),
             [
-                ("off", false),
-                ("on", true),
-                ("ask", false),
-                ("warn", false)
+                (LEVELS[0], false),
+                (LEVELS[1], true),
+                (LEVELS[2], false),
+                (LEVELS[3], false)
             ]
         );
     }

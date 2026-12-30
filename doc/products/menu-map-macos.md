@@ -241,7 +241,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Earlier States… |  |  | missing beneath | missing |  | ADR 10842, 11071, 11332 |
 | Open as a Folder |  |  | missing in every window; beneath it is there | missing |  | ADR 11070 |
 | · | | | | | | |
-| What This Document May Do… | a row for each thing it forbids: As in Settings, Off, On, Ask, Warn | R | there elsewhere: a card, by its key | by its key | R | ADR 10754 |
+| What This Document May Do… | a row for each thing it forbids: As in Settings, Allow Anyway, Obey the Document, Ask Me, Allow with a Warning | R | there elsewhere: a card, by its key | by its key | R | ADR 10754 |
 | My Tasks ▸ | tasks kept from a dialogue |  | missing beneath | missing |  | ADR 11050 |
 
 In *View*, *Customize Toolbar…* stands beneath *Tool Bar*, as Apple has it. *Rotate View* and *Rotate Pages* are two commands (ADR 10753).
@@ -333,7 +333,7 @@ A small window with a page for each heading; no button in the toolbar.
 | Comments and Forms | Name on comments | there; kept | 4191, 11347 |
 |  | Language typed in forms | there; kept | 4991, 11347 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there; kept, with the ten things a document may ask of this machine | 1145, 11240, 11346 |
+| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there; kept, with the ten things a document may ask of this machine | 1145, 11240, 11346 |
 | Signatures | whom to believe; ask issuers; time server | there: the two folders, and what holds when an issuer does not answer; kept. Asking issuers is under *What a Document May Do*. Missing beneath: a time server | 10910, 10912, 10922, 11347 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |

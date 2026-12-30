@@ -4228,9 +4228,10 @@ options for every verb:
                         replacing an earlier (copy:on,assemble:off). The verbs here ask copy
                         (images, attachments saved), modify (attachments added or removed,
                         redact), assemble (split, merge, pages, optimize, repair, clean,
-                        archive) and print (render); a wrong word is named with the list. The levels are
-                        off, on, ask and warn (default off: the program is the reader's); `on`
-                        refuses with exit 4, `warn` reports; `ask` puts
+                        archive) and print (render); a wrong word is named with the list. A level says what
+                        happens where the document forbids it: off allows it anyway (the default:
+                        the program is the reader's), on obeys the document and
+                        refuses with exit 4, warn allows it and reports, ask puts
                         the question on stderr before anything is written and reads the answer
                         from the terminal, going on only on a yes, and with no terminal on
                         standard input it is unanswered and refuses with exit 4

@@ -94,5 +94,5 @@ On what is held (a drawing, a picture, marked words) one group more stands at th
 
 ## Counted
 
-Every entry of the maps has its place here; 122 have a picture in the family, 6 are drawn by us (Sign Several…, Wavy Underline, Stamp, Redact…, Mark Every Page…, Remove an Attached File…), 8 stand with words alone; Undo, Redo and *more* have the family's Arrow Undo, Arrow Redo and More Horizontal. *Crop* and *Crop Pages…*, the two *Attach* and the two
+Every entry of the maps has its place here; 124 have a picture in the family, 6 are drawn by us (Sign Several…, Wavy Underline, Stamp, Redact…, Mark Every Page…, Remove an Attached File…), 7 stand with words alone; Undo, Redo and *more* have the family's Arrow Undo, Arrow Redo and More Horizontal. *Crop* and *Crop Pages…*, the two *Attach* and the two
 *Stop* share a picture, because each is the same act on one thing and on many. The list is kept in the table once that is built, and this page then goes.

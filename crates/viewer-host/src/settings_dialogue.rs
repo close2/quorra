@@ -13,7 +13,7 @@ use pdf_model::restriction::Operation;
 use viewer_core::RestrictionPolicy;
 
 use crate::kept_settings::{Keeper, Name, Value};
-use crate::restriction::{Act, Chose, Restrictions, Scope};
+use crate::restriction::{Act, Chose, INHERIT, Restrictions, Scope, in_words};
 use crate::saving::SaveTo;
 use crate::tools::Form;
 
@@ -170,18 +170,15 @@ pub enum Given<'a> {
 /// The heading over a document's own restrictions.
 const FORBIDS: (&str, &str) = (
     "What a document forbids",
-    "Off does what you ask all the same. On obeys the document. Ask and Warn say so first. For one \
-     document alone, choose What This Document May Do.",
+    "This is what happens when a document forbids a thing and you ask for it. For one document alone, \
+     choose What This Document May Do.",
 );
 
 /// The heading over the levels of the document in front.
 const OF_THIS_ONE: (&str, &str) = (
     "Until this document is closed",
-    "Off does what you ask, whatever the document says. On obeys it. Ask and Warn say so first.",
+    "This is what happens when this document forbids a thing and you ask for it.",
 );
-
-/// The word before the setting's own where a document has no level of its own.
-const AS_IN_SETTINGS: &str = "As in Settings";
 
 /// The heading over what a document asks of the machine.
 const ASKS: (&str, &str) = (
@@ -247,9 +244,9 @@ pub fn of_the_document(restrictions: Restrictions) -> Vec<Page> {
     let row = |operation: Operation| {
         let (title, sentence) = restriction(operation);
         let entries = restrictions.entries(Scope::Document, operation);
-        let general = restrictions.window().level(operation).level().as_str();
-        let words = std::iter::once(format!("{AS_IN_SETTINGS} ({})", capital(general)))
-            .chain(levels(&entries).map(|entry| capital(entry.label)))
+        let general = in_words(restrictions.window().level(operation));
+        let words = std::iter::once(format!("{INHERIT} ({general})"))
+            .chain(levels(&entries).map(|entry| entry.label.to_owned()))
             .collect();
         Row {
             name: Name::Restriction(operation),
@@ -372,7 +369,14 @@ fn choices(name: Name) -> Vec<(String, Value)> {
         Name::Restriction(_) | Name::Act(_) => name
             .takes()
             .split(", ")
-            .filter_map(|word| Some((capital(word), name.value(word)?)))
+            .filter_map(|word| {
+                let value = name.value(word)?;
+                let reads = match &value {
+                    Value::Restriction(_, level) => in_words(*level).to_owned(),
+                    _ => capital(word),
+                };
+                Some((reads, value))
+            })
             .collect(),
         _ => Vec::new(),
     }
@@ -649,14 +653,14 @@ mod tests {
             let row = page.rows.into_iter().find(|row| row.name == printing);
             row.expect("a row").value().to_owned()
         };
-        assert_eq!(held(restrictions), "As in Settings (Ask)");
+        assert_eq!(held(restrictions), "As in Settings (Ask Me)");
         let off = chosen_for_the_document(restrictions, printing, Given::Word(1)).expect("a level");
         assert_eq!(off.level, Some(RestrictionLevel::Off));
         let _ = restrictions.chose(off);
-        assert_eq!(held(restrictions), "Off");
+        assert_eq!(held(restrictions), "Allow Anyway");
         let back = chosen_for_the_document(restrictions, printing, Given::Word(0)).expect("back");
         let _ = restrictions.chose(back);
-        assert_eq!(held(restrictions), "As in Settings (Ask)");
+        assert_eq!(held(restrictions), "As in Settings (Ask Me)");
     }
 
     /// What is no value is said in words, and names what may be written.
