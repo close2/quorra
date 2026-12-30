@@ -501,7 +501,7 @@ pub fn text_box(viewer: &dyn Answering, annotation: ObjectId) -> Option<TextBox>
     let text = free_text_at(viewer, middle)
         .filter(|(under, _)| *under == annotation)
         .map(|(_, text)| text);
-    let ink = colours::ink_of(viewer.query(Query::FreeTextAt { at: middle }), annotation);
+    let ink = colours::ink_of(&viewer.query(Query::FreeTextAt { at: middle }), annotation);
     Some(TextBox {
         place: (left, top, right - left, bottom - top),
         text,

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use viewer_core::{Answer, Command, Edit, Entered, Query};
+use viewer_core::{Answer, Command, Committing, Edit, Entered, Query};
 use viewer_host::left_unsaved::{Codec, Shelf};
 use viewer_host::message_line::{Reply, Subject};
 use viewer_host::native_window::NativeWindow;
@@ -54,12 +54,17 @@ fn on_the_shelf(window: &mut impl NativeWindow, directory: &Path, codec: Codec) 
     });
 }
 
-/// Fills the field with `text`.
+/// Fills the field with `text`, and leaves it as a window's control does when the keyboard goes elsewhere.
 fn fill(window: &mut impl NativeWindow, text: &str) {
+    let field = pdf_model::view::QualifiedName::root("name");
     window.dispatch(Command::Edit(Edit::SetField {
-        field: pdf_model::view::QualifiedName::root("name"),
+        field: field.clone(),
         value: Entered::Text(text.to_owned()),
     }));
+    window.dispatch(Command::CommitField {
+        field,
+        by: Committing::Unstated,
+    });
 }
 
 /// What the field holds.
