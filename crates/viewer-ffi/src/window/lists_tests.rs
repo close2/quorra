@@ -10,7 +10,7 @@ use viewer_host::native_window::NativeWindow as _;
 
 use viewer_host::{Key, Modifiers};
 
-use super::{ListTextKind, Window};
+use super::{ListTextKind, ListedKind, Window};
 use crate::keyboard::ActKind;
 use crate::{Status, menu};
 
@@ -76,10 +76,10 @@ fn a_clean_copy_is_ticked_and_then_placed() {
     let list = window.list_of(ActKind::CleanCopy).expect("a list");
     assert_eq!(list.len(), 3);
     for row in 0..list.len() {
-        assert!(list.tick(row).expect("a row").0, "row {row} is a tick");
+        assert_eq!(list.listed(row).expect("a row").kind, ListedKind::Tick);
         assert_ne!(list.text(ListTextKind::RowSentence, row), Ok(String::new()));
     }
-    assert_eq!(list.tick(3), Err(Status::OutOfRange));
+    assert_eq!(list.listed(3), Err(Status::OutOfRange));
     let about = list.text(ListTextKind::About, 0).expect("words");
     assert!(about.contains("Layers that are hidden"), "{about}");
     assert_eq!(
@@ -125,7 +125,7 @@ fn an_earlier_state_opens_beside_the_file() {
     );
     let list = window.list_of(ActKind::EarlierStates).expect("a list");
     assert!(list.len() >= 2, "{list:?}");
-    assert_eq!(list.tick(0), Ok((false, false)));
+    assert_eq!(list.listed(0).map(|row| row.kind), Ok(ListedKind::Choice));
     assert_eq!(
         window.list_answered(&list, Vec::new(), list.len()),
         Err(Status::OutOfRange)
@@ -223,7 +223,7 @@ fn go_to_page_has_its_field_or_says_why_not() {
 /// Another act has no list, and is told so.
 #[test]
 fn an_act_without_a_list_is_refused() {
-    let (window, directory) = opened("none");
+    let (mut window, directory) = opened("none");
     assert_eq!(
         window.list_of(ActKind::Print).err(),
         Some(Status::WrongKind)

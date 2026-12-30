@@ -1,5 +1,6 @@
-// The two dialogues that are a list: the ticks of Save a Clean Copy… and the states of Earlier States…
-// (ADRs 11330, 11332 and 11389). Their words, and what an answer means, are the library's.
+// A list as the library asks it (ADR 11389), and the two dialogues with one answer: the ticks of Save a Clean
+// Copy… and the states of Earlier States… (ADRs 11330 and 11332). The two whose rows hold as they are changed
+// are Settings.cs'. Their words, and what an answer means, are the library's.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,54 +13,88 @@ using Quorra.Interop;
 
 namespace Quorra.App;
 
-/// <summary>A row of such a list.</summary>
+/// <summary>What a row is, as the library numbers it.</summary>
+/// <param name="Kind">A QUORRA_LISTED_*.</param>
+/// <param name="Page">The page it stands on.</param>
+/// <param name="Further">Whether it is out of sight until the person asks for more.</param>
+/// <param name="Held">1 where it is ticked or on, or the place of the word that stands.</param>
+/// <param name="Words">How many words it chooses from.</param>
+internal readonly record struct Listed(uint Kind, int Page, bool Further, int Held, int Words);
+
+/// <summary>A row of a list with one answer.</summary>
 /// <param name="Title">Its name.</param>
 /// <param name="Sentence">The sentence under it.</param>
-/// <param name="Ticked">Whether it starts ticked, or null in a list one row is chosen from.</param>
-internal sealed record ListedRow(string Title, string Sentence, bool? Ticked);
+/// <param name="Is">What it is.</param>
+internal sealed record ListedRow(string Title, string Sentence, Listed Is);
 
 /// <summary>A list as it was asked, which knows the document it was asked of.</summary>
 internal sealed unsafe class AskedList : IDisposable
 {
     private nint list;
 
-    internal AskedList(nint list)
-    {
-        this.list = list;
-        Title = Read(Native.QUORRA_LIST_TITLE, 0);
-        About = Read(Native.QUORRA_LIST_ABOUT, 0);
-        Go = Read(Native.QUORRA_LIST_GO, 0);
-        var rows = new List<ListedRow>();
-        for (nuint row = 0; row < Native.quorra_list_len(list); row++)
-        {
-            byte isTick = 0, ticked = 0;
-            Library.Check("quorra_list_tick", Native.quorra_list_tick(list, row, &isTick, &ticked));
-            rows.Add(new ListedRow(Read(Native.QUORRA_LIST_ROW, row), Read(Native.QUORRA_LIST_ROW_SENTENCE, row),
-                isTick == 0 ? null : ticked != 0));
-        }
-        Rows = rows;
-    }
+    internal AskedList(nint list) => this.list = list;
 
-    internal string Title { get; }
+    internal string Title => Read(Native.QUORRA_LIST_TITLE);
 
     /// <summary>The sentences over the list, one on a line.</summary>
-    internal string About { get; }
+    internal string About => Read(Native.QUORRA_LIST_ABOUT);
 
     /// <summary>What the button says that takes the answer.</summary>
-    internal string Go { get; }
+    internal string Go => Read(Native.QUORRA_LIST_GO);
 
-    internal IReadOnlyList<ListedRow> Rows { get; }
+    internal int Count => checked((int)Native.quorra_list_len(list));
 
     internal nint Handle => list;
+
+    /// <summary>The rows, as a dialogue with one answer shows them.</summary>
+    internal IReadOnlyList<ListedRow> Rows() => Enumerable.Range(0, Count)
+        .Select(row => new ListedRow(Read(Native.QUORRA_LIST_ROW, row), Read(Native.QUORRA_LIST_ROW_SENTENCE, row), Row(row)))
+        .ToList();
+
+    internal Listed Row(int row)
+    {
+        uint kind = 0;
+        nuint page = 0, held = 0, words = 0;
+        byte further = 0;
+        Library.Check("quorra_list_row",
+            Native.quorra_list_row(list, checked((nuint)row), &kind, &page, &further, &held, &words));
+        return new Listed(kind, checked((int)page), further != 0, checked((int)held), checked((int)words));
+    }
+
+    /// <summary>The words of <paramref name="part"/>, a QUORRA_LIST_*, of a row or of the whole.</summary>
+    internal string Read(uint part, int row = 0) => Library.ReadText("quorra_list_text",
+        (into, cap, needed) => Native.quorra_list_text(list, part, checked((nuint)row), into, cap, needed));
+
+    /// <summary>The names of the pages.</summary>
+    internal IReadOnlyList<string> Pages()
+    {
+        var pages = new List<string>();
+        while (Library.ReadTextUntilTheEnd("quorra_list_text", (into, cap, needed) => Native.quorra_list_text(
+            list, Native.QUORRA_LIST_PAGE, (nuint)pages.Count, into, cap, needed)) is string page)
+        {
+            pages.Add(page);
+        }
+        return pages;
+    }
+
+    /// <summary>One of the words the row chooses from.</summary>
+    internal string Word(int row, int word) => Library.ReadText("quorra_list_word",
+        (into, cap, needed) => Native.quorra_list_word(list, checked((nuint)row), checked((nuint)word), into, cap, needed));
+
+    /// <summary>Where the button of QUORRA_LIST_LEADS leads, an act and a page.</summary>
+    internal (uint Act, int Page) Leads()
+    {
+        uint act = 0;
+        nuint page = 0;
+        Library.Check("quorra_list_leads", Native.quorra_list_leads(list, &act, &page));
+        return (act, checked((int)page));
+    }
 
     public void Dispose()
     {
         Native.quorra_list_free(list);
         list = 0;
     }
-
-    private string Read(uint part, nuint row) => Library.ReadText("quorra_list_text",
-        (into, cap, needed) => Native.quorra_list_text(list, part, row, into, cap, needed));
 }
 
 internal sealed unsafe partial class QuorraWindow
@@ -106,11 +141,11 @@ internal static class ListDialogue
             IsItemClickEnabled = false,
             MaxHeight = Tallest,
         };
-        foreach (ListedRow row in asked.Rows)
+        foreach (ListedRow row in asked.Rows())
         {
-            if (row.Ticked is bool ticked)
+            if (row.Is.Kind == Native.QUORRA_LISTED_TICK)
             {
-                var tick = new CheckBox { Content = Row(row), IsChecked = ticked };
+                var tick = new CheckBox { Content = Row(row), IsChecked = row.Is.Held != 0 };
                 Say(tick, row);
                 ticks.Add(tick);
                 column.Children.Add(tick);

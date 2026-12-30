@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        570,
+        577,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -241,6 +241,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_window(&mut expected);
     the_menus_and_the_tools(&mut expected);
     the_ribbon(&mut expected);
+    the_settings(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
 
@@ -1001,6 +1002,41 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
+/// What is read of a list of settings, and what its rows are (ADR 11419).
+fn the_settings(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{ListTextKind, ListedKind};
+    for (name, value) in [
+        ("LIST_ROW_VALUE", ListTextKind::RowValue as i64),
+        ("LIST_ROW_FIXED", ListTextKind::RowFixed as i64),
+        ("LIST_ROW_TEXT", ListTextKind::RowText as i64),
+        ("LIST_ROW_EMPTY", ListTextKind::RowEmpty as i64),
+        ("LIST_HEADING", ListTextKind::Heading as i64),
+        (
+            "LIST_HEADING_SENTENCE",
+            ListTextKind::HeadingSentence as i64,
+        ),
+        ("LIST_REFUSED", ListTextKind::Refused as i64),
+        ("LIST_PAGE", ListTextKind::Page as i64),
+        ("LIST_BACK", ListTextKind::Back as i64),
+        ("LIST_BACK_TIP", ListTextKind::BackTip as i64),
+        ("LIST_LEADS", ListTextKind::Leads as i64),
+        ("LIST_CHOOSE", ListTextKind::Choose as i64),
+        ("LIST_CHOOSE_TITLE", ListTextKind::ChooseTitle as i64),
+        ("LISTED_CHOICE", ListedKind::Choice as i64),
+        ("LISTED_TICK", ListedKind::Tick as i64),
+        ("LISTED_PASSWORD", ListedKind::Password as i64),
+        ("LISTED_SHOWS", ListedKind::Shows as i64),
+        ("LISTED_MORE", ListedKind::More as i64),
+        ("LISTED_WORDS", ListedKind::Words as i64),
+        ("LISTED_SWITCH", ListedKind::Switch as i64),
+        ("LISTED_TEXT", ListedKind::Text as i64),
+        ("LISTED_NUMBER", ListedKind::Number as i64),
+        ("LISTED_FOLDER", ListedKind::Folder as i64),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
+}
+
 /// The ribbon's lists, words, shapes, steps and what its letters reach (ADR 11204).
 fn the_ribbon(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::{ReachKind, RibbonKind, RibbonStep, RibbonTextKind, ShapeKind};
@@ -1093,6 +1129,7 @@ fn the_window(expected: &mut BTreeMap<String, i64>) {
         ("TYPING_LANGUAGE", OwedKind::TypingLanguage),
         ("FREE_TEXT", OwedKind::FreeText),
         ("CLOSE", OwedKind::Close),
+        ("SETTINGS", OwedKind::Settings),
     ] {
         expected.insert(format!("QUORRA_OWED_{name}"), i64::from(kind.code()));
     }

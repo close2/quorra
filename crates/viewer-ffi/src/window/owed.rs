@@ -115,11 +115,14 @@ pub enum OwedKind {
     /// be saved, to the question `quorra_window_closing` or `quorra_window_close_document` owed
     /// (ADR 10054).
     Close = 24,
+    /// Another window of this person's changed a setting: a list of settings that is up is read again,
+    /// `quorra_window_list_again` (ADR 11347).
+    Settings = 25,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 25;
+    pub const COUNT: u32 = 26;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -156,6 +159,7 @@ impl OwedKind {
             22 => Self::TypingLanguage,
             23 => Self::FreeText,
             24 => Self::Close,
+            25 => Self::Settings,
             _ => return None,
         })
     }
@@ -189,6 +193,7 @@ impl OwedKind {
             Self::TypingLanguage => "typing language\0",
             Self::FreeText => "free text\0",
             Self::Close => "close\0",
+            Self::Settings => "settings\0",
         }
     }
 }
@@ -288,6 +293,8 @@ pub(crate) enum Owed {
     FreeText(String),
     /// The window closed by its caller.
     Close,
+    /// The settings read again.
+    Settings,
 }
 
 impl Owed {
@@ -320,6 +327,7 @@ impl Owed {
             Self::TypingLanguage(_) => OwedKind::TypingLanguage,
             Self::FreeText(_) => OwedKind::FreeText,
             Self::Close => OwedKind::Close,
+            Self::Settings => OwedKind::Settings,
         }
     }
 
@@ -351,6 +359,7 @@ impl Owed {
             | Self::Controls(_)
             | Self::Popups
             | Self::Close
+            | Self::Settings
             | Self::Strip => None,
         }
     }
@@ -411,7 +420,8 @@ impl Owing {
                     None => self.records.push(Owed::Panels(later)),
                 }
             }
-            Owed::Place | Owed::Popups | Owed::Strip if self.records.contains(&owed) => {}
+            Owed::Place | Owed::Popups | Owed::Strip | Owed::Settings
+                if self.records.contains(&owed) => {}
             Owed::Title(title) => {
                 match self
                     .records
@@ -740,6 +750,7 @@ mod tests {
             OwedKind::TypingLanguage => Owed::TypingLanguage(words()),
             OwedKind::FreeText => Owed::FreeText(words()),
             OwedKind::Close => Owed::Close,
+            OwedKind::Settings => Owed::Settings,
         }
     }
 

@@ -49,7 +49,6 @@ public sealed partial class MainWindow : Window
     private readonly PageNotes notes;
     private readonly WindowDialogs dialogs;
     private readonly WindowPanels panels;
-    private readonly WindowPermissions permissions;
     private readonly ChromeState chrome = new();
     private readonly List<string> beside = new();
     private readonly HashSet<uint> named = new();
@@ -68,6 +67,9 @@ public sealed partial class MainWindow : Window
     private ChromeLayout allowed = new(true, false, true, false, true, false, false);
     // What the command line stated, which every document this window opens is opened under.
     private QuorraSettings? settings;
+    // The dialogue of the settings while it is up, and what hears of another window's changes.
+    private SettingsDialogue? settingsUp;
+    private SettingsWatch? settingsWatch;
     // Whether the commands are to be shown again once this window is idle.
     private bool showingCommands;
     // Whether a page has been on the screen, which the menus and the tools wait for (ADR 11204), or
@@ -115,10 +117,13 @@ public sealed partial class MainWindow : Window
         }
         dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Broke);
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty, () => window, Guard, Commit, ToThePage);
-        permissions = new WindowPermissions(
-            () => Array.Find(new FrameworkElement[] { Menu, PermissionsButton, RibbonBar, Tools },
-                one => one.Visibility == Visibility.Visible) ?? Root,
-            PermissionsButton, () => window, Guard, Commit);
+        PermissionsButton.Click += (_, _) =>
+        {
+            if (window is QuorraWindow open)
+            {
+                Begin("what the document may do", () => ShowSettings(open, Native.QUORRA_ACT_RESTRICTIONS));
+            }
+        };
         menus = new WindowMenus(Menu, FromAMenu, ShowCommands);
         Style Look(string name) => (Style)Root.Resources[name];
         commandList = new CommandList(CommandsOver, Look, () => Area.ActualHeight, () => window, Guard,
@@ -202,6 +207,8 @@ public sealed partial class MainWindow : Window
             Guard("the settings kept", KeepTheSize);
             timer.Stop();
             dialogs.Close();
+            settingsUp?.Leave();
+            settingsWatch?.Dispose();
             CompositionTarget.Rendered -= OnRendered;
             window?.Dispose();
             window = null;
@@ -523,11 +530,16 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_OWED_ARCHIVE:
             case Native.QUORRA_OWED_SCRIPT:
             case Native.QUORRA_OWED_PRINT:
-            case Native.QUORRA_OWED_PREFERENCES:
             case Native.QUORRA_OWED_FRESH_COPY:
             case Native.QUORRA_OWED_TYPING_LANGUAGE:
             case Native.QUORRA_OWED_FREE_TEXT:
                 dialogs.Enqueue(owed);
+                break;
+            case Native.QUORRA_OWED_PREFERENCES:
+                Begin("the settings", () => ShowSettings(open, Native.QUORRA_ACT_PREFERENCES));
+                break;
+            case Native.QUORRA_OWED_SETTINGS:
+                settingsUp?.Heard();
                 break;
             case Native.QUORRA_OWED_SCRIPT_WITHDRAWN:
                 dialogs.Withdraw(owed.Document);
@@ -702,7 +714,9 @@ public sealed partial class MainWindow : Window
         }
         using AskedList asked = over.ListOf(act);
         uint next = Native.QUORRA_ACT_NOTHING;
-        if (await ListDialogue.Ask(Area.XamlRoot, asked) is (IReadOnlyList<bool> ticks, int row))
+        (IReadOnlyList<bool> Ticks, int Row)? answer = null;
+        await dialogs.Alone(async () => answer = await ListDialogue.Ask(Area.XamlRoot, asked));
+        if (answer is (IReadOnlyList<bool> ticks, int row))
         {
             Commit("a list answered", open => next = open.Answered(asked, ticks, row));
         }
@@ -712,6 +726,54 @@ public sealed partial class MainWindow : Window
             return;
         }
         ToThePage();
+    }
+
+    // The settings, or what the document in front may do; the button of the second leads to the first.
+    private async Task ShowSettings(QuorraWindow over, uint act)
+    {
+        if (Area.XamlRoot is null || settingsUp is not null)
+        {
+            return;
+        }
+        int page = 0;
+        while (act != Native.QUORRA_ACT_NOTHING)
+        {
+            using AskedList asked = over.ListOf(act);
+            settingsUp = new SettingsDialogue(Area.XamlRoot, asked, page, name => (Style)Root.Resources[name],
+                () => system.TextScaleFactor, Commit, ChosenFolder);
+            try
+            {
+                await dialogs.Alone(settingsUp.Show);
+                (act, page) = settingsUp.Next;
+            }
+            finally
+            {
+                settingsUp = null;
+            }
+        }
+        ToThePage();
+    }
+
+    // Another window's changes are heard from the first page on, which none of it waits for.
+    private void WatchTheSettings()
+    {
+        if (settingsWatch is null && window?.SettingsFolder() is string folder)
+        {
+            settingsWatch = new SettingsWatch(folder, DispatcherQueue, Guard, () =>
+            {
+                window?.SettingsHeard();
+                Settle();
+            });
+        }
+    }
+
+    // A folder chosen in the system's dialogue, or null where it was dismissed.
+    private async Task<string?> ChosenFolder(string title)
+    {
+        var picker = new Windows.Storage.Pickers.FolderPicker { CommitButtonText = title };
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        return (await picker.PickSingleFolderAsync())?.Path;
     }
 
     // A file of a kind chosen in the system's dialogue, or null where it was dismissed.
@@ -754,7 +816,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "Close",
             DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close,
         };
-        await card.ShowAsync();
+        await dialogs.Alone(async () => await card.ShowAsync());
         ToThePage();
     }
 
@@ -801,7 +863,8 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = "Cancel",
                 DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close,
             };
-            var result = await card.ShowAsync();
+            var result = Microsoft.UI.Xaml.Controls.ContentDialogResult.None;
+            await dialogs.Alone(async () => result = await card.ShowAsync());
             int index = list.SelectedIndex;
             if (result == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary && index >= 0)
             {
@@ -842,8 +905,13 @@ public sealed partial class MainWindow : Window
         Guard("a frame shown", () =>
         {
             window?.Presented();
+            bool first = !framed;
             framed = true;
             Settle();
+            if (first)
+            {
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => Guard("the settings watched", WatchTheSettings));
+            }
         });
     }
 
@@ -1192,8 +1260,8 @@ public sealed partial class MainWindow : Window
                 Present(open);
                 break;
             case Native.QUORRA_ACT_RESTRICTIONS:
-                permissions.Show();
-                break;
+                Begin("what the document may do", () => ShowSettings(open, act));
+                return;
             case Native.QUORRA_ACT_PANEL:
                 panels.Toggle();
                 break;
@@ -1218,7 +1286,7 @@ public sealed partial class MainWindow : Window
                 }
                 break;
             case Native.QUORRA_ACT_PREFERENCES:
-                // The window owes a PREFERENCES record, which Settle routes to the dialogues.
+                // The window owes a PREFERENCES record, at which Act puts the settings up.
                 break;
             default:
                 Broke($"no arm for the act {Library.ActName(act)}", "This window cannot do that yet.");

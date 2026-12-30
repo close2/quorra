@@ -19,6 +19,15 @@
             <Style x:Key="RibbonGroupName" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
             </Style>
+            <!-- The settings (Settings.cs): what stands under a name, and why something was not taken. -->
+            <Style x:Key="SettingSentence" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="SettingRefused" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
             <!-- The line above the page (MessageLine.cs), in the colours WinUI gives the kinds of its InfoBar. -->
             <Style x:Key="MessageInforms" TargetType="Grid">
                 <Setter Property="Background" Value="{ThemeResource InfoBarInformationalSeverityBackgroundBrush}" />

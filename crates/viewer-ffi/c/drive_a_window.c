@@ -1027,6 +1027,41 @@ static int the_requests(const char *path)
         return 0;
     }
     int32_t no_typing = quorra_window_preferences_typing(window, "Ada", "64", NULL);
+    /* The same settings as a list of every one (ADR 11419): the name is found by its row, written,
+     * and read back; a number that is none is not taken, with a reason. */
+    quorra_list *settings = NULL;
+    char named[64] = {0};
+    char reason[256] = {0};
+    size_t name_row = SIZE_MAX;
+    size_t memory_row = SIZE_MAX;
+    if (!check("quorra_window_list_read",
+               quorra_window_list_read(window, QUORRA_ACT_PREFERENCES, &settings))) {
+        quorra_window_free(window);
+        return 0;
+    }
+    for (size_t row = 0; row < quorra_list_len(settings); ++row) {
+        uint32_t kind = QUORRA_LISTED_CHOICE;
+        size_t page = 0;
+        quorra_list_row(settings, row, &kind, &page, NULL, NULL, NULL);
+        if (kind == QUORRA_LISTED_TEXT && name_row == SIZE_MAX) {
+            name_row = row;
+        }
+        if (kind == QUORRA_LISTED_NUMBER) {
+            memory_row = row;
+        }
+    }
+    int32_t given = quorra_window_list_give(window, settings, name_row, 0, "Grace");
+    int32_t refused = quorra_window_list_give(window, settings, memory_row, 0, "lots");
+    quorra_list_text(settings, QUORRA_LIST_ROW_TEXT, name_row, named, sizeof named, NULL);
+    quorra_list_text(settings, QUORRA_LIST_REFUSED, memory_row, reason, sizeof reason, NULL);
+    int32_t leads = quorra_list_leads(settings, NULL, NULL);
+    printf("window settings: named \"%s\"; lots: %s, \"%s\"; leads: %s\n", named,
+           quorra_status_message(refused), reason, quorra_status_message(leads));
+    quorra_list_free(settings);
+    if (given != QUORRA_OK || refused != QUORRA_NO_ANSWER || strcmp(named, "Grace") != 0) {
+        quorra_window_free(window);
+        return 0;
+    }
     /* The language question's answer (ADR 5125): with no question up, a closed one (null) holds
      * no save and is accepted; a null window is refused. */
     int32_t unasked_language = quorra_window_typing_language(window, NULL);

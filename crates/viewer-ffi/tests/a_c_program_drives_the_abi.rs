@@ -615,6 +615,7 @@ fn a_c_program_drives_a_window_one_call_per_thing_that_happened() {
         String::from_utf8_lossy(&ran.stderr)
     );
     what_the_window_owed(&said);
+    what_the_settings_said(&said);
     what_the_titles_say(&said);
     let union = written_to(private, "quorra_window_union_fixture.pdf", &union_fixture());
     the_declined_page_is_titled(&program, &union);
@@ -838,13 +839,24 @@ fn what_the_titles_say(said: &str) {
     }
 }
 
+/// Every setting as a list (ADR 11419): the name written in its row, and a number that is none refused
+/// with a reason.
+fn what_the_settings_said(said: &str) {
+    for expected in [
+        "window settings: named \"Grace\"; lots: there is nothing to answer with",
+        "\"Write a whole number, or 0 for none.\"; leads: there is nothing to answer with",
+    ] {
+        assert!(said.contains(expected), "not {expected:?} in {said}");
+    }
+}
+
 /// What the window owed the C program, checked here rather than in the C, as
 /// [`what_it_printed`] checks the vocabulary's program.
 fn what_the_window_owed(said: &str) {
     for expected in [
         // The counted kinds against the header's, and a path that names no file refused by its
         // own status rather than opened into a window that says nothing.
-        "owed kinds 25 (header 25), unknown is unknown",
+        "owed kinds 26 (header 26), unknown is unknown",
         // The host's opener refused an OPEN_URI record's URL; the window says it, and a null
         // argument is refused by status (ADRs 3217, 3219).
         "window open failed: \"https://example.org/clip.mp4\" was handed to the program hosting this \

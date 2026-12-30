@@ -6,7 +6,8 @@
 # 11272), the turned view (11273) and the side panel (11274), and the bar of a task (11323). Saving, What I
 # Changed and what was not saved (ADRs 11320 to 11322) are asked about on a document of their own, one window of
 # which is ended by its number with a change in it. A file somebody signed has the clean copy, the earlier
-# states and the menu over a signature asked of it (ADRs 11330, 11332 and 11388). Every window but those the settings are about is
+# states and the menu over a signature asked of it (ADRs 11330, 11332 and 11388). Settings and What This Document May Do (ADRs
+# 11346 and 11419) are asked about in every look, and once in two windows together. Every window but those the settings are about is
 # started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
 # its lists of unsaved changes are put aside for those and put back (ADR 11275).
 #
@@ -358,6 +359,125 @@ function Click-On($one) {
   $at = $one.Element.Current.BoundingRectangle
   [Quorra.Hand]::Click([int]($at.Left + $at.Width / 2), [int]($at.Top + 12), $false)
   Start-Sleep -Milliseconds 900
+}
+
+# The dialogue with this title: whether it is up, waited for, and whether it has gone.
+function Wait-Dialogue([int]$process, [string]$title) {
+  $close = Wait-For $process { $_.Name -eq 'Close' -and $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'CloseButton' }
+  if ($null -eq $close) { return $false }
+  $null -ne (Wait-For $process { $_.Name -eq $title -and $_.Kind -in 'Text', 'Window', 'Pane' })
+}
+function Close-Dialogue([int]$process) {
+  $close = { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'CloseButton' }
+  Press (Wait-For $process $close)
+  for ($look = 0; $look -lt 20; $look++) {
+    Start-Sleep -Milliseconds 300
+    if (-not (Read-Elements $process | Where-Object $close)) { return $true }
+  }
+  $false
+}
+# A row's control by the row's name; a switch is a button that can be on.
+function Get-Setting([int]$process, [string]$called, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -eq $called -and $_.Kind -in 'Edit', 'ComboBox', 'Button' } $seconds
+}
+# A page of the settings, whose names stand beside the rows or, in a narrow dialogue, in a list above them.
+function Open-Page([int]$process, [string]$name) {
+  $beside = Wait-For $process { $_.Name -eq $name -and $_.Kind -eq 'ListItem' } 2
+  if ($beside) { (Get-Pattern $beside $selection).Select() }
+  else {
+    $above = Wait-For $process { $_.Name -eq 'Settings' -and $_.Kind -eq 'ComboBox' }
+    (Get-Pattern $above $expand).Expand()
+    (Get-Pattern (Wait-For $process { $_.Name -eq $name -and $_.Kind -eq 'ListItem' }) $selection).Select()
+    (Get-Pattern $above $expand).Collapse()
+  }
+  Start-Sleep -Milliseconds 700
+}
+# The word chosen in a row, or, with one, that word chosen in it.
+function Use-Choice([int]$process, [string]$called, [string]$wanted) {
+  $row = Get-Setting $process $called
+  (Get-Pattern $row $expand).Expand()
+  $item = Wait-For $process { $_.Kind -eq 'ListItem' -and $(if ($wanted) { $_.Name -like $wanted } else { Test-Chosen $_ }) -and
+    [Math]::Abs($_.Element.Current.BoundingRectangle.Left - $row.Element.Current.BoundingRectangle.Left) -lt 40 }
+  if ($wanted) { (Get-Pattern $item $selection).Select() }
+  (Get-Pattern $row $expand).Collapse()
+  Start-Sleep -Milliseconds 700
+  $item.Name
+}
+
+# The settings and what the document in front may do (ADRs 11346 and 11419): by the keyboard alone, by the
+# names and sentences of their rows, and with what is not taken said beneath its row.
+function Show-Settings([int]$id, [string]$look) {
+  Step "the settings by the keyboard in $look" {
+    Push $id 600 40
+    Type-Keys '^,'
+    Verdict (Wait-Dialogue $id 'Settings') 'Ctrl+, shows the settings' "the keyboard at $(Get-Focus)"
+    $focus = Get-Focus
+    Verdict ($focus -in "ListItem 'Opening and View'", "ComboBox 'Settings'") 'with the keyboard on the names of the pages' $focus
+    Shoot "$look-settings"
+    Type-Keys '{DOWN}{TAB}'
+    $focus = Get-Focus
+    Verdict ($focus -eq "Edit 'Name on your comments'") 'Down goes to the next page and Tab into its first row' $focus
+    Type-Keys 'Ada{ENTER}'
+    Open-Page $id 'Opening and View'
+    Open-Page $id 'Comments and Forms'
+    $name = Get-Setting $id 'Name on your comments'
+    $has = (Get-Pattern $name $value).Current.Value
+    Verdict ($has -eq 'Ada' -and $name.Help -like 'Stands over every comment*') 'what is typed there holds, and the row says what it is for' "'$has': $($name.Help)"
+    Shoot "$look-settings-comments"
+  }
+  Step "a setting that is not taken in $look" {
+    Open-Page $id 'Saving, Language, Memory'
+    $memory = Get-Setting $id 'Memory for pictures'
+    $was = (Get-Pattern $memory $value).Current.Value
+    $memory.Element.SetFocus()
+    (Get-Pattern $memory $value).SetValue('many')
+    Type-Keys '{ENTER}'
+    $why = Get-Text $id 'Write a whole number*'
+    $help = (Get-Setting $id 'Memory for pictures').Help
+    Verdict ($null -ne $why -and $help -like 'Write a whole number*') 'a word where a number belongs is refused, and why stands beneath the row' "'$($why.Name)'; the row says '$help'"
+    Shoot "$look-settings-refused"
+    Type-Keys '{ESC}'
+    $has = (Get-Pattern (Get-Setting $id 'Memory for pictures') $value).Current.Value
+    $why = Get-Text $id 'Write a whole number*' 1
+    Verdict ($has -eq $was -and $null -eq $why -and (Wait-Dialogue $id 'Settings')) 'Escape gives the word up and leaves the dialogue there' "'$has'"
+  }
+  Step "a page as delivered in $look" {
+    Open-Page $id 'Opening and View'
+    $toggle = [System.Windows.Automation.TogglePattern]
+    $on = { (Get-Pattern (Get-Setting $id 'Show words that have no typeface') $toggle).Current.ToggleState }
+    $was = & $on
+    (Get-Pattern (Get-Setting $id 'Show words that have no typeface') $toggle).Toggle()
+    Start-Sleep -Milliseconds 700
+    $then = & $on
+    Press (Get-Button $id 'As Delivered')
+    Start-Sleep -Milliseconds 700
+    $back = & $on
+    Verdict ($was -ne $then -and $back -eq $was) 'a switch is changed, and As Delivered puts the page back' "$was, $then, $back"
+    $gone = Close-Dialogue $id
+    $focus = Get-Focus
+    Verdict ($gone -and $focus -notlike 'Button*') 'Close closes it and gives the page the keyboard' "the keyboard at $focus"
+  }
+  Step "what this document may do in $look" {
+    Push $id 600 40
+    Type-Keys 'r'
+    $rows = Wait-Dialogue $id 'What This Document May Do'
+    $printing = Get-Setting $id 'Printing'
+    Verdict ($rows -and $printing.Kind -eq 'ComboBox' -and $printing.Help) 'R shows what this document may do, a row for each thing' "$($printing.Kind) '$($printing.Name)': $($printing.Help)"
+    $first = Use-Choice $id 'Printing' ''
+    Shoot "$look-may-do"
+    $null = Use-Choice $id 'Printing' 'Ask Me'
+    $then = Use-Choice $id 'Printing' ''
+    Verdict ($first -like '*(*)' -and $then -eq 'Ask Me') 'a row begins with what the settings say, and holds what is chosen' "'$first', then '$then'"
+    Press (Get-Button $id 'All As in Settings')
+    Start-Sleep -Milliseconds 700
+    $back = Use-Choice $id 'Printing' ''
+    Verdict ($back -eq $first) 'All As in Settings takes it back' "'$back'"
+    Press (Get-Button $id "For Every Document$dots")
+    $there = (Wait-Dialogue $id 'Settings') -and $null -ne (Get-Setting $id 'Running its scripts')
+    Verdict $there 'and its button leads to the same rows for every document' "there: $there"
+    Shoot "$look-settings-may-do"
+    $null = Close-Dialogue $id
+  }
 }
 
 # The menu that is open under a name: its lines, and where it is.
@@ -1020,6 +1140,38 @@ try {
     Verdict ($asked.ExitCode -eq 0 -and $lines.Count -gt 3) '--settings lists the settings and opens no window' "it ended with $($asked.ExitCode): $($lines -join '; ')"
   }
 
+  Step 'a setting changed in another window' {
+    $a = Start-Window "`"$things`"" -Kept
+    $b = Start-Window "`"$things`"" -Kept
+    $script:open += $a, $b
+    foreach ($of in $a, $b) {
+      $null = Get-Spot $of.Id 0 0
+      Set-Size $of.Id $wide 760
+      Push $of.Id 600 40
+      Type-Keys '^,'
+      $null = Wait-Dialogue $of.Id 'Settings'
+      Open-Page $of.Id 'Comments and Forms'
+    }
+    $there = Get-Setting $b.Id 'Name on your comments'
+    $before = (Get-Pattern $there $value).Current.Value
+    $line = Get-Setting $a.Id 'Name on your comments'
+    $line.Element.SetFocus()
+    (Get-Pattern $line $value).SetValue('Grace Hopper')
+    Type-Keys '{ENTER}'
+    $deadline = (Get-Date).AddSeconds(12)
+    do { Start-Sleep -Milliseconds 500; $after = (Get-Pattern $there $value).Current.Value }
+    while ($after -ne 'Grace Hopper' -and (Get-Date) -lt $deadline)
+    Verdict ($before -ne $after -and $after -eq 'Grace Hopper') 'shows in the settings that are up in this one' "'$before', then '$after'"
+    Shoot 'settings-in-two-windows'
+    $has = @($settings, $saving | Where-Object { Test-Path $_ } | ForEach-Object { Get-Content $_ }) -join '; '
+    Verdict ($has -match 'Grace Hopper') 'and is kept in the file' $has
+    foreach ($of in $a, $b) {
+      $null = Close-Dialogue $of.Id
+      Close-Window $of
+      Wait-Until-Closed $of
+    }
+  }
+
   # A person who has said nothing yet: the file of settings is a new one.
   if (Test-Path $settings) { Remove-Item $settings }
   if (Test-Path $saving) { Remove-Item $saving }
@@ -1242,6 +1394,7 @@ function Show-Papers([string]$look) {
       $title = Get-Change $id 'Title:*'
       Verdict ($title.Name -like '*nothing yet*') 'Escape leaves it as it was' "'$($title.Name)'"
     }
+    Show-Settings $id $look
   } finally {
     if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
@@ -1338,10 +1491,13 @@ function Show-Look([string]$look) {
       Type-Keys '{ESC}'
       Type-Keys '^a'
       Push $id 120 248 -Right
-      # One line of words beneath a picture, or none, is lower than two lines of large ones.
+      # A name of two words stands in two lines, "Wavy Underline", and makes its whole row 61 high: a picture of
+      # 20 and lines of 16 with their edges. A word broken in two would be a third line, 77. Large text has no
+      # room for any words there, and two lines of it would be higher than 60.
+      $most = if ($look -eq 'large-text') { 60 } else { 70 }
       $high = @((Read-Under $id 'For the marked words').Lines | Where-Object Name -in 'Copy', 'Highlight', 'Underline' |
           ForEach-Object { $_.Element.Current.BoundingRectangle.Height })
-      Verdict ($high.Count -eq 3 -and -not ($high | Where-Object { $_ -gt 60 })) `
+      Verdict ($high.Count -eq 3 -and -not ($high | Where-Object { $_ -gt $most })) `
         "no word beneath a small picture is broken in $look" "the buttons are $($high -join ', ') high"
       Shoot "$look-menu-words"
       Type-Keys '{ESC}'

@@ -405,14 +405,6 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void Archive(int target, int profile) =>
         Library.CheckStillThere("quorra_window_archive", Native.quorra_window_archive(handle, target, profile));
 
-    /// <summary>The answer to a PREFERENCES record: the author's name (empty for none) and the memo budget in whole MiB as text ("0" for none).</summary>
-    internal void Preferences(string author, string memo) =>
-        Library.Check("quorra_window_preferences", Native.quorra_window_preferences(handle, author, memo));
-
-    /// <summary>The answer to a PREFERENCES record whose dialogue holds its third entry too: the language the reader types in, a BCP 47 tag (empty for none); a tag of the wrong shape is said and changes none of the three (ADR 5039).</summary>
-    internal void Preferences(string author, string memo, string typing) =>
-        Library.Check("quorra_window_preferences_typing", Native.quorra_window_preferences_typing(handle, author, memo, typing));
-
     /// <summary>The answer to a TYPING_LANGUAGE record: a BCP 47 tag, the empty text for none, or null where the question was closed and the held save is not made (ADR 5125).</summary>
     internal void TypingLanguage(string? answer) =>
         Library.Check("quorra_window_typing_language", Native.quorra_window_typing_language(handle, answer));

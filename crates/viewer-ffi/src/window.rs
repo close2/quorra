@@ -142,7 +142,7 @@ use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
 pub use context_menu::AskedKind;
-pub use lists::{AskedList, ListTextKind};
+pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
@@ -1734,7 +1734,8 @@ impl NativeWindow for Window {
     /// The caller's dialogue, as a record: the three entries' text — the author, the memo budget
     /// and the language the reader types in — a line feed between each, answered by
     /// `quorra_window_preferences_typing`, or by `quorra_window_preferences` where the caller's
-    /// dialogue holds the first two alone (ADRs 4191, 4991, 5039).
+    /// dialogue holds the first two alone (ADRs 4191, 4991, 5039). A caller that puts up every
+    /// setting reads their list instead ([`Window::list_of`], ADR 11419).
     fn offer_preferences(&mut self) {
         let preferences = &self.state().preferences;
         let words = format!(
@@ -1744,6 +1745,10 @@ impl NativeWindow for Window {
             preferences.typing_text()
         );
         self.owing.owe(Owed::Preferences(words));
+    }
+
+    fn settings_moved(&mut self) {
+        self.owing.owe(Owed::Settings);
     }
 
     /// The caller's save chooser, as a record of its two answers' labels and what it says,

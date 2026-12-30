@@ -25,6 +25,8 @@ Since ADRs [11320](../adr/11320-on-windows-a-save-takes-the-file-s-name-as-elsew
 
 Since ADRs [11386](../adr/11386-a-value-that-changes-under-its-control-is-owed.md) to [11389](../adr/11389-a-dialogue-that-is-a-list-crosses-as-its-words-and-one-answer.md) a field shows at once what *Undo* and *Redo* did to it, *Go to Page…* puts the keyboard into the page's field and brings back a hidden row for it, *About* is a panel to type in, *Save a Clean Copy…* has its three ticks, and *Earlier States…* and *Show the Signed Version* open what they name, to be read, under a name that says what it is (`Lists.cs`, `Panels.cs`). There being no strip of tabs, *Close Tab* and *Next Document* go back.
 
+Since ADR [11419](../adr/11419-the-settings-cross-the-c-interface-as-the-list-they-are.md) *Settings…* and *What This Document May Do…* are the dialogues the other windows have, and show at once what another window changed (`Settings.cs`, `SettingsWatch.cs`).
+
 ## How much of it is there
 
 | | entries |
@@ -62,7 +64,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Show in File Explorer |  |  | missing beneath |  |  |
 | Next Document |  | Ctrl+Tab | there elsewhere: by its key only | Ctrl+Tab |  |
 | Close Tab |  | Ctrl+W | there elsewhere: by its key only | Ctrl+W |  |
-| Settings… |  | Ctrl+, | there elsewhere: by its key only | Ctrl+Shift+P | ADR 10754 |
+| Settings… |  | Ctrl+, | there: five pages | Ctrl+,, Ctrl+Shift+P | ADR 10754, 11346, 11419 |
 | Quit |  | Alt+F4 | missing; beneath only partly: closing the last tab ends the program |  |  |
 
 ### Edit
@@ -306,20 +308,20 @@ Right click, or the menu key opens the menu of what lies under the pointer. **Fi
 
 ## Settings
 
-A page inside the window, as Windows does it, with the six headings at its left.
+A dialogue over the window with the names of its pages at the left, or above the rows in a narrow window: five pages today (ADR 11419).
 
 | page | setting | ours today | ADR |
 |---|---|---|---|
 | Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
-|  | Page layout for documents that ask for none | there: the one chosen last | 10754, 11241 |
+|  | Page layout for documents that ask for none | there; kept | 10754, 11241, 11419 |
 |  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
-|  | Draw text without a font in a substitute | missing in this window only | 4141 |
+|  | Draw text without a font in a substitute | there; kept | 4141, 11419 |
 | Comments and Forms | Name on comments | there; kept | 4191, 11347 |
 |  | Language typed in forms | there; kept | 4991, 11347 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there elsewhere: button *Permissions*; kept | 1145, 11240 |
-| Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
+| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there; kept. For one document until it is closed: *What This Document May Do…* | 1145, 11240, 11349, 11419 |
+| Signatures | whom to believe; ask issuers; time server | there but for the time server: two folders and what holds where an issuer does not answer; kept | 10910, 10912, 10922, 11419 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
 | Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
