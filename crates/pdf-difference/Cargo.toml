@@ -15,6 +15,9 @@ pdf-render.workspace = true
 # Which signatures hold, the revision each signed, and which objects changed since.
 pdf-signature.workspace = true
 pdf-syntax.workspace = true
+# Both versions of a page as they are to be seen, dot by dot: the processor's drawing, because
+# equal input has to give equal dots (ADR 11103).
+render-cpu.workspace = true
 
 [dev-dependencies]
 # The signer of the documents the tests make. Its signatures are a function of the key and the

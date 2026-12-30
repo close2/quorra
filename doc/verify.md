@@ -911,7 +911,7 @@ cd fuzz && cargo +nightly fuzz run signed_document -- -max_total_time=600 -rss_l
 cd fuzz && cargo +nightly fuzz run what_changed -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
   # Where a signed file was changed: the signed version of each signature against the file whether
   # or not the signature holds, and page one against itself, which may differ nowhere, and against
-  # page two. Seeded with the documents `pdf-difference`'s tests change (ADR 11394).
+  # page two, each drawn as well as read (ADR 11398). Seeded with the documents `pdf-difference`'s tests change (ADR 11394).
 cd fuzz && cargo +nightly fuzz run edits -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
   # What a person does to an open document: its form submitted as an FDF and an XFDF, page one's
   # annotations deleted with their threads and moved, and the save reopened. Seeded with one

@@ -8,9 +8,9 @@
 //!    pages that show them. No changed object ends the work.
 //! 2. **The pages** are matched, so that a page added or taken out is one finding, and only a page
 //!    a changed object reaches is looked at.
-//! 3. **On such a page** [`look()`] compares the marks the interpreter hands to a renderer and the
-//!    words with their boxes. What either finds is a [`Place`]; places that touch become one, grown
-//!    to the whole word.
+//! 3. **On such a page** [`look()`] compares the marks the interpreter hands to a renderer, the words
+//!    with their boxes, and the page as it is drawn, with what lies over it and without. What any
+//!    of the three finds is a [`Place`]; places that touch become one, grown to the whole word.
 //! 4. **What no page shows** — a script, an attachment, a title, a field's value — is an
 //!    [`Elsewhere`], and what no rule here names is [`Elsewhere::Unnamed`]. It is never left out,
 //!    because leaving it out would say that nothing changed.
@@ -23,13 +23,14 @@
 //! forged, and no finding says that nothing changed: [`Page::undrawn`] and [`Plan::complete`] say
 //! where this did not look or could not.
 //!
-//! **What is missing so far**: the drawn pictures are not compared. A picture stored again is
-//! therefore a [`Place`] with [`Place::picture`] set, whatever it shows, and two marks that look
-//! alike and are not the same mark are a place.
+//! **A picture stored again with loss is another picture with the same look.** Its place is where the
+//! drawn pictures differ by more than such storing does, and where they do so nowhere it is told in
+//! [`Page::stored_again`] instead (ADR 11397).
 #![forbid(unsafe_code)]
 
 mod baselines;
 mod budget;
+mod dots;
 mod elsewhere;
 mod look;
 mod marks;
@@ -39,10 +40,10 @@ mod plan;
 mod reach;
 mod words;
 
-pub use baselines::{Baseline, Baselines, Found, NoBaseline, Since};
+pub use baselines::{Baseline, Baselines, Found, NoBaseline, Seen, Since};
 pub use budget::Budget;
 pub use elsewhere::{Elsewhere, Property, WhatHappened};
 pub use look::{Page, look};
 pub use pages::{Gap, Matched, Pair};
-pub use place::{On, Place};
+pub use place::{FoundBy, On, Place};
 pub use plan::{Changed, Plan};

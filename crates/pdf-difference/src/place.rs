@@ -38,10 +38,29 @@ pub enum On {
         signature: bool,
         /// Whether a word the earlier version's page holds lies beneath it.
         ///
-        /// Of words alone: whether it hides a drawing or a picture is a question for the drawn
-        /// page.
+        /// By their boxes, so also of a word nobody could see and of one that shows through.
         covers_words: bool,
+        /// Whether something the earlier version's page shows there, a word, a drawing or a
+        /// picture, looks another way because of it.
+        ///
+        /// By the drawn page, so a box in the empty part of a scan covers nothing, and one that
+        /// shows a line of the page through covers nothing of it but what its own strokes cross.
+        covers_drawing: bool,
     },
+}
+
+/// Which of the three things that are compared differ at a place (ADR 11103, point 3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FoundBy {
+    /// The marks: the shapes the renderer is told to draw, their colour or their order.
+    pub marks: bool,
+    /// The words.
+    pub words: bool,
+    /// The page as it is drawn.
+    ///
+    /// Where it does not differ, nobody sees the difference: words in the colour of the paper, or a
+    /// change beneath something that lies over it.
+    pub dots: bool,
 }
 
 /// A place where a page is another than it was.
@@ -56,13 +75,9 @@ pub struct Place {
     pub is: Vec<String>,
     /// What it belongs to.
     pub on: On,
-    /// Whether the marks differ there: the shapes the renderer is told to draw, their colour or
-    /// their order.
-    pub by_marks: bool,
-    /// Whether the words differ there.
-    pub by_words: bool,
-    /// Whether a picture is another one there. It may look the same: a picture stored again
-    /// is another one, and only drawing both tells (ADR 11103, point 4).
+    /// What finds it.
+    pub by: FoundBy,
+    /// Whether a picture shows another thing there.
     pub picture: bool,
 }
 
@@ -101,7 +116,7 @@ fn touch(a: Rect, b: Rect) -> bool {
 }
 
 /// The places `marks` and `words` come to, each grown to the whole words it touches in either
-/// version.
+/// version. Whether they are to be seen is asked afterwards.
 pub(crate) fn places(
     marks: Vec<Finding>,
     words: Vec<Finding>,
@@ -128,8 +143,11 @@ pub(crate) fn places(
             was: quoted(was, found.area),
             is: quoted(is, found.area),
             on: on.clone(),
-            by_marks: by_marks.iter().any(|&mark| within(mark, found.area)),
-            by_words: by_words.iter().any(|&word| within(word, found.area)),
+            by: FoundBy {
+                marks: by_marks.iter().any(|&mark| within(mark, found.area)),
+                words: by_words.iter().any(|&word| within(word, found.area)),
+                dots: false,
+            },
             picture: found.picture,
             area: found.area,
         })

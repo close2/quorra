@@ -99,6 +99,18 @@ pub struct Baselines {
     left_out: Vec<(usize, NoBaseline)>,
 }
 
+/// What a page of the present document shows otherwise than the versions somebody signed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Seen {
+    /// Where, and against which versions.
+    pub places: Vec<Found>,
+    /// Whether against any of them [`Page::undrawn`] is set.
+    pub undrawn: bool,
+    /// The pictures any of them has in other samples and with no difference found
+    /// ([`Page::stored_again`]).
+    pub stored_again: Vec<pdf_render::Rect>,
+}
+
 impl Baselines {
     /// Reads the signatures of `document` and follows what changed since each.
     ///
@@ -162,21 +174,22 @@ impl Baselines {
     /// differ there.
     ///
     /// Two versions whose page is drawn from equal objects are looked at once. Where nothing is
-    /// found and [`Page::undrawn`] is not set, the page looks as every signer saw it.
+    /// found and [`Seen::undrawn`] is not set, the page looks as every signer saw it.
     #[must_use]
-    pub fn look(&self, document: &Document, at: usize, budget: &Budget) -> (Vec<Found>, bool) {
+    pub fn look(&self, document: &Document, at: usize, budget: &Budget) -> Seen {
+        let mut seen = Seen::default();
         let Some(now) = Pages::new(document).get(at) else {
-            return (Vec::new(), true);
+            seen.undrawn = true;
+            return seen;
         };
         let mut looked: Vec<(&Baseline, SourcePage, Page)> = Vec::new();
-        let mut found: Vec<Found> = Vec::new();
-        let mut undrawn = false;
+        let found = &mut seen.places;
         for (version, baseline) in self.versions.iter().enumerate() {
             let Some(pair) = baseline.plan.to_look_at().iter().find(|pair| pair.is == at) else {
                 continue;
             };
             let Some(then) = Pages::new(baseline.signed()).get(pair.was) else {
-                undrawn = true;
+                seen.undrawn = true;
                 continue;
             };
             let shared = looked
@@ -186,7 +199,12 @@ impl Baselines {
                 Some((_, _, page)) => page.clone(),
                 None => look((baseline.signed(), &then), (document, &now), budget),
             };
-            undrawn |= page.undrawn;
+            seen.undrawn |= page.undrawn;
+            for &area in &page.stored_again {
+                if !seen.stored_again.contains(&area) {
+                    seen.stored_again.push(area);
+                }
+            }
             for place in &page.places {
                 let held = found.iter_mut().find(|held| {
                     !held.differs_from.contains(&version) && are_one(&held.place, place)
@@ -202,7 +220,7 @@ impl Baselines {
             }
             looked.push((baseline, then, page));
         }
-        for held in &mut found {
+        for held in found {
             let after = held
                 .differs_from
                 .last()
@@ -211,7 +229,7 @@ impl Baselines {
                 held.since = Since::Before(after);
             }
         }
-        (found, undrawn)
+        seen
     }
 }
 

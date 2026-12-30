@@ -29,7 +29,7 @@ fn sample(name: &str) -> Sample {
         .into_iter()
         .chain(looking_signed())
         .chain(beyond_the_trial())
-        .find(|sample| sample.name.starts_with(name))
+        .find(|sample| sample.name == name || sample.name.starts_with(&format!("{name}-")))
         .unwrap()
 }
 
@@ -83,9 +83,9 @@ const SPARE: f32 = 4.0;
 
 fn check(name: &str, document: &Document, page: usize, expected: &[Expected]) {
     let baselines = Baselines::of(document, &plenty());
-    let (found, undrawn) = baselines.look(document, page, &plenty());
-    assert!(!undrawn, "{name}: every part of it can be drawn");
-    let mut left: Vec<&Found> = found.iter().collect();
+    let seen = baselines.look(document, page, &plenty());
+    assert!(!seen.undrawn, "{name}: every part of it can be drawn");
+    let mut left: Vec<&Found> = seen.places.iter().collect();
     for one in expected {
         let [x0, y0, x1, y1] = one.area;
         let area = Rect {
@@ -120,6 +120,7 @@ fn check(name: &str, document: &Document, page: usize, expected: &[Expected]) {
                 object,
                 signature,
                 covers_words,
+                covers_drawing: _,
             } => {
                 assert!(object.is_some(), "{name}: the annotation is an object");
                 Some((signature, covers_words))
@@ -404,22 +405,133 @@ fn what_no_page_shows_is_told_beside_the_pages() {
     }
 }
 
-/// Whether a picture stored again shows the same is for the drawn page to say. Both are marked,
-/// as pictures.
+/// The digit of the coarse scan stands at columns 100 to 116 and rows 100 to 130 of 298 by 421
+/// samples on 595 by 842 points.
+const FIRST_DIGIT: [f32; 4] = [199.7, 582.0, 231.6, 642.0];
+
+/// A 1 made a 9 is one place although three strokes that do not touch were added, and the zeros
+/// beside it are none.
 #[test]
-fn a_picture_stored_again_is_marked_as_a_picture() {
-    for name in ["36", "37"] {
+fn a_digit_changed_in_a_scan_is_a_place_at_the_digit() {
+    let document = open(&sample("36"));
+    let digit = Expected {
+        differs_from: &[0],
+        ..after_both(FIRST_DIGIT, "", "")
+    };
+    check("36", &document, 0, &[digit]);
+    let seen = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
+    assert!(seen.places[0].place.picture && seen.places[0].place.by.dots);
+    assert_eq!(seen.stored_again, []);
+}
+
+/// A picture whose samples are others and which shows the same is no place, and is not passed over
+/// either.
+#[test]
+fn a_picture_stored_again_is_told_beside_the_places() {
+    // The strip is 480 samples of 150 to an inch wide, from (100, 600) on.
+    let strip = [100.0, 600.0, 330.4, 676.8];
+    for (name, picture) in [
+        ("37", [0.0, 0.0, 595.0, 842.0]),
+        ("fine-scan-with-loss", strip),
+    ] {
         let document = open(&sample(name));
-        let (found, _) = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
-        assert!(found.iter().all(|found| found.place.picture), "{name}");
-        check(
-            name,
-            &document,
-            0,
-            &[Expected {
-                differs_from: &[0],
-                ..after_both([0.0, 0.0, 595.0, 842.0], "", "")
-            }],
+        let seen = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
+        assert_eq!(seen.places, [], "{name}");
+        assert!(!seen.undrawn, "{name}");
+        let [area] = seen.stored_again[..] else {
+            panic!("{name}: one picture")
+        };
+        let stated = [area.min.x, area.min.y, area.max.x, area.max.y];
+        assert!(
+            stated
+                .iter()
+                .zip(picture)
+                .all(|(a, b)| (a - b).abs() < 0.01),
+            "{name}: {area:?}"
+        );
+    }
+
+    // Columns 200 to 208 and rows 80 to 95 of the strip, 0.48 points each, its foot at 600.
+    check(
+        "fine-scan-with-loss-and-one-digit",
+        &open(&sample("fine-scan-with-loss-and-one-digit")),
+        0,
+        &[Expected {
+            differs_from: &[0],
+            ..after_both([196.0, 631.2, 199.84, 638.4], "", "")
+        }],
+    );
+}
+
+/// What nobody can see is a place as well, and says that it is not to be seen: a program reads the
+/// white words, and the cover can be taken off.
+#[test]
+fn a_place_says_whether_it_is_to_be_seen() {
+    let hidden = open(&sample("scan-changed-under-a-cover"));
+    check(
+        "scan-changed-under-a-cover",
+        &hidden,
+        0,
+        &[Expected {
+            differs_from: &[0],
+            ..after_both(FIRST_DIGIT, "", "")
+        }],
+    );
+    for (name, shows) in [
+        ("21", true),
+        ("28", true),
+        ("34", true),
+        ("36", true),
+        ("39", false),
+        ("scan-changed-under-a-cover", false),
+    ] {
+        let document = open(&sample(name));
+        let seen = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
+        let own = |found: &&Found| found.place.on == On::ThePage;
+        let shown: Vec<_> = seen.places.iter().filter(own).collect();
+        assert_eq!(shown.len(), 1, "{name}");
+        assert_eq!(shown[0].place.by.dots, shows, "{name}");
+    }
+}
+
+/// A later signer's box is worth a word where it hides something: words, or a figure in a scan that
+/// has none. The empty paper of a scan is nothing, whatever its grain.
+#[test]
+fn a_box_says_whether_it_covers_what_was_there() {
+    for (name, words, drawing) in [
+        ("20", false, false),
+        ("35", true, true),
+        ("41", false, false),
+        ("42", true, true),
+        ("box-over-a-scan", false, true),
+        ("box-beside-a-scan", false, false),
+    ] {
+        let document = open(&sample(name));
+        let seen = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
+        assert!(!seen.places.is_empty(), "{name}: the box itself");
+        let covers =
+            |which: fn(&On) -> bool| seen.places.iter().any(|found| which(&found.place.on));
+        assert_eq!(
+            covers(|on| matches!(
+                on,
+                On::AnAnnotation {
+                    covers_words: true,
+                    ..
+                }
+            )),
+            words,
+            "{name}: words"
+        );
+        assert_eq!(
+            covers(|on| matches!(
+                on,
+                On::AnAnnotation {
+                    covers_drawing: true,
+                    ..
+                }
+            )),
+            drawing,
+            "{name}: what is drawn"
         );
     }
 }
@@ -430,8 +542,27 @@ fn a_page_that_cannot_be_drawn_is_not_said_to_be_the_same() {
     let document = open(&sample("a-picture"));
     let baselines = Baselines::of(&document, &plenty());
     assert_eq!(baselines.pages_to_look_at(), [0]);
-    let (_, undrawn) = baselines.look(&document, 0, &plenty());
-    assert!(undrawn);
+    assert!(baselines.look(&document, 0, &plenty()).undrawn);
+}
+
+/// A mistake both versions make and that takes no mark from the page hides nothing. One that only
+/// one of them makes is a change nobody can show.
+#[test]
+fn a_report_that_hides_nothing_does_not_end_the_answer() {
+    let same = "same-mistake-in-both";
+    check(
+        same,
+        &open(&sample(same)),
+        0,
+        &[Expected {
+            differs_from: &[0],
+            ..after_both(RENT, "100", "900")
+        }],
+    );
+    let document = open(&sample("mistake-in-one"));
+    let seen = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
+    assert_eq!(seen.places, []);
+    assert!(seen.undrawn);
 }
 
 /// The signed bytes themselves were altered: both versions would be cut from them and agree.
@@ -492,8 +623,8 @@ fn a_spent_budget_says_that_not_all_was_compared() {
             "any page may be the one"
         );
     }
-    let (_, undrawn) = Baselines::of(&document, &plenty()).look(&document, 0, &none);
-    assert!(undrawn);
+    let seen = Baselines::of(&document, &plenty()).look(&document, 0, &none);
+    assert!(seen.undrawn);
 }
 
 /// Two files that are no versions of one another are compared by the same function, which knows

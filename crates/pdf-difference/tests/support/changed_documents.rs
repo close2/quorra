@@ -7,8 +7,8 @@
 //! lines — never from what the finder answers.
 //!
 //! What is another than in the trial: a scan is a small raster of grey samples, not a JPEG, and
-//! *compressed again* means every sample moved by at most two steps, which is what a second
-//! compression does to one.
+//! *compressed again* means that every sample moved by at most two steps. [`stored_with_loss`] does to
+//! a finer one what a JPEG's own arithmetic does.
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -619,7 +619,10 @@ fn scan(amount: &str, disturbed: bool, with_a_signature: bool) -> Vec<u8> {
 }
 
 fn scan_object(samples: &[u8]) -> Vec<u8> {
-    let (width, height) = SCAN;
+    grey(SCAN, samples)
+}
+
+fn grey((width, height): (usize, usize), samples: &[u8]) -> Vec<u8> {
     stream(
         &format!(
             "/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray \
@@ -627,6 +630,102 @@ fn scan_object(samples: &[u8]) -> Vec<u8> {
         ),
         samples,
     )
+}
+
+/// A strip of a receipt as an office scanner makes it, 150 samples to an inch, with its amount in
+/// ten-point figures: 480 by 160 samples, and the digits at rows 80 to 95, each 8 columns wide, the
+/// first from column 200 on. Four rows of other figures stand around it.
+const STRIP: (usize, usize) = (480, 160);
+
+fn strip(amount: &str) -> Vec<u8> {
+    let (width, height) = STRIP;
+    let mut state = 0x02f6_e2b1_u32;
+    let mut samples: Vec<u8> = (0..width * height)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            236 + u8::try_from(state >> 24).expect("eight bits") % 8
+        })
+        .collect();
+    let mut write = |figures: &str, x0: usize, y0: usize| {
+        for (at, digit) in figures.chars().enumerate() {
+            let strokes = match digit {
+                '0' => [true, true, true, false, true, true, true],
+                '1' => [false, false, true, false, false, true, false],
+                '9' => [true, true, true, true, false, true, true],
+                _ => unreachable!("the samples state these three"),
+            };
+            let shapes = [
+                (0, 0, 8, 2),
+                (0, 0, 2, 8),
+                (6, 0, 2, 8),
+                (0, 6, 8, 2),
+                (0, 7, 2, 8),
+                (6, 7, 2, 8),
+                (0, 13, 8, 2),
+            ];
+            for ((left, top, across, down), _) in
+                shapes.into_iter().zip(strokes).filter(|(_, on)| *on)
+            {
+                for y in y0 + top..y0 + top + down {
+                    for x in x0 + at * 11 + left..x0 + at * 11 + left + across {
+                        samples[y * width + x] = 40;
+                    }
+                }
+            }
+        }
+    };
+    for row in [20, 50, 110, 140] {
+        write("1090190019109100910019", 20, row);
+    }
+    write(amount, 200, 80);
+    samples
+}
+
+/// What a JPEG of quality 45 makes of `samples`: eight by eight of them at a time as the weights of
+/// 64 waves, each weight rounded to a multiple of the step ITU-T T.81's annex K proposes for it in
+/// lightness, times 50 / 45, and the waves added up again.
+fn stored_with_loss(samples: &[u8]) -> Vec<u8> {
+    const STEPS: [u8; 64] = [
+        16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69,
+        56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81,
+        104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+    ];
+    let (width, height) = STRIP;
+    let wave = |at: usize, how_often: usize| {
+        let turns = f64::from(u8::try_from((2 * at + 1) * how_often).expect("under 106")) / 32.0;
+        let scale = if how_often == 0 { 0.125_f64 } else { 0.25 };
+        scale.sqrt() * (turns * std::f64::consts::TAU).cos()
+    };
+    let mut stored = vec![0; samples.len()];
+    for block in 0..(width / 8) * (height / 8) {
+        let (x0, y0) = (block % (width / 8) * 8, block / (width / 8) * 8);
+        let mut sums = [0.0_f64; 64];
+        for (weight, step) in STEPS.into_iter().enumerate() {
+            let wave_at = |at: usize| wave(at % 8, weight % 8) * wave(at / 8, weight / 8);
+            let step = f64::from(step) * 50.0 / 45.0;
+            let amount: f64 = (0..64)
+                .map(|at| {
+                    let sample = samples[(y0 + at / 8) * width + x0 + at % 8];
+                    (f64::from(sample) - 128.0) * wave_at(at)
+                })
+                .sum();
+            let kept = (amount / step).round() * step;
+            for (at, sum) in sums.iter_mut().enumerate() {
+                *sum += kept * wave_at(at);
+            }
+        }
+        for (at, sum) in sums.into_iter().enumerate() {
+            let light = (sum + 128.0).round().clamp(0.0, 255.0);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "rounded and held between nothing and 255 in the line above"
+            )]
+            let light = light as u8;
+            stored[(y0 + at / 8) * width + x0 + at % 8] = light;
+        }
+    }
+    stored
 }
 
 const SCAN_ON_THE_PAGE: &str = "q 595 0 0 842 0 0 cm /I Do Q";
@@ -1239,7 +1338,7 @@ pub(crate) fn beyond_the_trial() -> Vec<Sample> {
     );
     unreadable.sign(&ANNA, &owner());
     unreadable.append(&[(FIRST, picture(b"two"))]);
-    vec![
+    let mut samples = vec![
         Sample {
             name: "an-entry-of-no-meaning",
             how: "both signed, then the catalog got an entry the standard does not know",
@@ -1250,6 +1349,100 @@ pub(crate) fn beyond_the_trial() -> Vec<Sample> {
             how: "Anna signed a page of one picture in a filter that does not exist, then its bytes \
                   changed",
             bytes: unreadable.bytes,
+        },
+    ];
+    samples.extend(boxes_and_pictures());
+    samples
+}
+
+/// Later signers' boxes over a scan, a picture changed under a cover, pictures stored again with
+/// loss, and pages of which the interpreter reports something.
+fn boxes_and_pictures() -> Vec<Sample> {
+    let mut receipt = scanned(&scan("100", false, false));
+    receipt.sign(&ANNA, &at_the_foot());
+    let jonas_signs = |place: [u32; 4]| {
+        let mut file = receipt.clone();
+        let [x0, y0, x1, y1] = place;
+        let (width, height) = (x1 - x0, y1 - y0);
+        file.sign(
+            &JONAS,
+            &Signing {
+                place,
+                look: format!(
+                    "1 g 0 0 {width} {height} re f 0 g {}",
+                    line(5, 5, "Jonas", "F", 11)
+                ),
+                ..tenant()
+            },
+        );
+        file.bytes
+    };
+
+    let mut covered = File::new(
+        // The cover is as wide as the page and lies over the amount.
+        &[format!("{SCAN_ON_THE_PAGE} 1 g 0 560 595 100 re f")],
+        &format!("/XObject << /I {FIRST} 0 R >>"),
+        &[scan_object(&scan("100", false, false))],
+        "",
+    );
+    covered.sign(&ANNA, &at_the_foot());
+    covered.append(&[(FIRST, scan_object(&scan("900", false, false)))]);
+
+    let mut careless = plain(&format!("{} 0 Example", agreement("100", "30")));
+    careless.sign(&ANNA, &at_the_foot());
+    let changed = |content: String| {
+        let mut file = careless.clone();
+        file.say(0, &content);
+        file.bytes
+    };
+
+    let mut from_an_office = File::new(
+        &["q 230.4 0 0 76.8 100 600 cm /I Do Q".to_owned()],
+        &format!("/XObject << /I {FIRST} 0 R >>"),
+        &[grey(STRIP, &strip("100"))],
+        "",
+    );
+    from_an_office.sign(&ANNA, &at_the_foot());
+    let stored = |amount: &str| {
+        let mut file = from_an_office.clone();
+        file.append(&[(FIRST, grey(STRIP, &stored_with_loss(&strip(amount))))]);
+        file.bytes
+    };
+    vec![
+        Sample {
+            name: "box-over-a-scan",
+            how: "Anna signed a scan, then Jonas signed with a white box over the amount in it",
+            bytes: jonas_signs([190, 570, 330, 650]),
+        },
+        Sample {
+            name: "box-beside-a-scan",
+            how: "Anna signed a scan, then Jonas signed with a white box where the paper is empty",
+            bytes: jonas_signs([190, 200, 330, 280]),
+        },
+        Sample {
+            name: "scan-changed-under-a-cover",
+            how: "Anna signed a scan whose amount is under a white area, then the amount became 900",
+            bytes: covered.bytes,
+        },
+        Sample {
+            name: "fine-scan-with-loss",
+            how: "Anna signed a scan of 150 samples to an inch, then it was stored as a JPEG would",
+            bytes: stored("100"),
+        },
+        Sample {
+            name: "fine-scan-with-loss-and-one-digit",
+            how: "the same, and the amount became 900",
+            bytes: stored("900"),
+        },
+        Sample {
+            name: "same-mistake-in-both",
+            how: "Anna signed a page with an operator that does not exist, then 100 became 900",
+            bytes: changed(format!("{} 0 Example", agreement("900", "30"))),
+        },
+        Sample {
+            name: "mistake-in-one",
+            how: "the same page, then the operator that does not exist became another such",
+            bytes: changed(format!("{} 0 Another", agreement("100", "30"))),
         },
     ]
 }

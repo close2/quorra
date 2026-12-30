@@ -4090,6 +4090,7 @@ dependencies = [
  "pdf-render",
  "pdf-signature",
  "pdf-syntax",
+ "render-cpu",
 ]
 
 [[package]]

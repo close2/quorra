@@ -49,8 +49,35 @@ struct Mark<'a> {
     key: u64,
 }
 
+/// What the marks of two versions come to.
+#[derive(Default)]
+pub(crate) struct Differences<'a> {
+    /// Where they differ.
+    pub(crate) found: Vec<Finding>,
+    /// The pictures that stand where a picture stood and are made of other samples. Whether they
+    /// show another thing is for the drawn picture to say ([`crate::dots`]).
+    pub(crate) stored_again: Vec<StoredAgain<'a>>,
+}
+
+impl Differences<'_> {
+    fn is_empty(&self) -> bool {
+        self.found.is_empty() && self.stored_again.is_empty()
+    }
+}
+
+/// A picture in both versions, and what of it is inside its clip and the page.
+pub(crate) struct StoredAgain<'a> {
+    pub(crate) was: &'a Command,
+    pub(crate) is: &'a Command,
+    pub(crate) area: Rect,
+}
+
 /// The places where the marks of two versions differ. `None` where the budget ended first.
-pub(crate) fn differences(was: &Side<'_>, is: &Side<'_>, budget: &Budget) -> Option<Vec<Finding>> {
+pub(crate) fn differences<'a>(
+    was: &Side<'a>,
+    is: &Side<'a>,
+    budget: &'a Budget,
+) -> Option<Differences<'a>> {
     Comparer {
         was: was.list,
         is: is.list,
@@ -76,7 +103,7 @@ impl<'a> Comparer<'a> {
         was: &'a [Command],
         is: &'a [Command],
         depth: usize,
-    ) -> Option<Vec<Finding>> {
+    ) -> Option<Differences<'a>> {
         let was = marks(self.was, was);
         let is = marks(self.is, is);
         let mut stood: HashMap<u64, Vec<usize>> = HashMap::new();
@@ -107,16 +134,51 @@ impl<'a> Comparer<'a> {
                     candidates.remove(at);
                     pairs.push((then, now));
                 }
-                None => added.push(mark),
+                None => added.push((now, mark)),
+            }
+        }
+        let mut stored_again = Vec::new();
+        let mut only_now = Vec::new();
+        for (now, mark) in added {
+            let candidates = stood.entry(mark.key).or_default();
+            let mut matched = None;
+            for (at, &then) in candidates.iter().enumerate().rev() {
+                if !matches!(mark.command, Command::Image { .. }) {
+                    break;
+                }
+                if !self.budget.step() {
+                    return None;
+                }
+                if let Some(before) = was.get(then)
+                    && self.stands_where(before, mark)
+                {
+                    matched = Some((at, then, before));
+                    break;
+                }
+            }
+            match matched {
+                Some((at, then, before)) => {
+                    candidates.remove(at);
+                    pairs.push((then, now));
+                    stored_again.push(StoredAgain {
+                        was: before.command,
+                        is: mark.command,
+                        area: mark.area,
+                    });
+                }
+                None => only_now.push(mark),
             }
         }
         let mut removed: Vec<usize> = stood.into_values().flatten().collect();
         removed.sort_unstable();
         let removed: Vec<&Mark<'_>> = removed.iter().filter_map(|&at| was.get(at)).collect();
 
-        let mut found = self.unmatched(&removed, &added, depth)?;
-        found.extend(self.drawn_in_another_order(&was, &is, pairs)?);
-        Some(found)
+        let mut differences = self.unmatched(&removed, &only_now, depth)?;
+        differences.stored_again.extend(stored_again);
+        differences
+            .found
+            .extend(self.drawn_in_another_order(&was, &is, pairs)?);
+        Some(differences)
     }
 
     /// The marks only one version has, looking into groups that differ in what they hold alone.
@@ -125,11 +187,11 @@ impl<'a> Comparer<'a> {
         removed: &[&Mark<'a>],
         added: &[&Mark<'a>],
         depth: usize,
-    ) -> Option<Vec<Finding>> {
+    ) -> Option<Differences<'a>> {
         let group = |mark: &&&Mark<'a>| matches!(mark.command, Command::Group { .. });
         let before: Vec<_> = removed.iter().filter(group).collect();
         let after: Vec<_> = added.iter().filter(group).collect();
-        let mut found = Vec::new();
+        let mut all = Differences::default();
         let mut looked_into = false;
         if before.len() == after.len() && !before.is_empty() && depth > 0 {
             looked_into = true;
@@ -140,21 +202,22 @@ impl<'a> Comparer<'a> {
                 {
                     let inside = self.differences(was, is, depth.saturating_sub(1))?;
                     if !inside.is_empty() {
-                        found.extend(inside);
+                        all.found.extend(inside.found);
+                        all.stored_again.extend(inside.stored_again);
                         continue;
                     }
                 }
-                found.extend([finding(then), finding(now)]);
+                all.found.extend([finding(then), finding(now)]);
             }
         }
-        found.extend(
+        all.found.extend(
             removed
                 .iter()
                 .chain(added)
                 .filter(|mark| !(looked_into && group(mark)))
                 .map(|mark| finding(mark)),
         );
-        Some(found)
+        Some(all)
     }
 
     /// Where two marks both versions have are drawn the other way round and overlap.
@@ -203,6 +266,15 @@ impl<'a> Comparer<'a> {
             && self.same_command(was.command, is.command, DEEPEST_GROUP)
     }
 
+    /// Whether two pictures' marks put them in the same place in the same way, whatever they show.
+    fn stands_where(&mut self, was: &Mark<'_>, is: &Mark<'_>) -> bool {
+        near_rect(was.area, is.area)
+            && self.same_clip(was.clip, is.clip)
+            && was.command.blend() == is.command.blend()
+            && self.same_mask(was.command.mask(), is.command.mask())
+            && same_placement(was.command, is.command)
+    }
+
     /// Whether two commands draw the same, their clips left to the caller.
     fn same_command(&mut self, was: &Command, is: &Command, depth: usize) -> bool {
         if was.blend() != is.blend() || !self.same_mask(was.mask(), is.mask()) {
@@ -249,29 +321,8 @@ impl<'a> Comparer<'a> {
                     && same_paint(paint_a, *to_a, paint_b, *to_b)
                     && same_shape(a, *to_a, b, *to_b)
             }
-            (
-                Command::Image {
-                    image: a,
-                    transform: to_a,
-                    alpha: alpha_a,
-                    ..
-                },
-                Command::Image {
-                    image: b,
-                    transform: to_b,
-                    alpha: alpha_b,
-                    ..
-                },
-            ) => {
-                (alpha_a - alpha_b).abs() <= SHADE
-                    && [
-                        Point::new(0.0, 0.0),
-                        Point::new(1.0, 0.0),
-                        Point::new(0.0, 1.0),
-                    ]
-                    .into_iter()
-                    .all(|corner| near(to_a.apply(corner), to_b.apply(corner)))
-                    && a == b
+            (Command::Image { image: a, .. }, Command::Image { image: b, .. }) => {
+                same_placement(was, is) && a == b
             }
             (Command::Group { commands: a, .. }, Command::Group { commands: b, .. }) => {
                 same_group(was, is) && self.same_commands(a, b, depth)
@@ -436,6 +487,34 @@ fn finding(mark: &Mark<'_>) -> Finding {
         area: mark.area,
         by_words: false,
         picture: matches!(mark.command, Command::Image { .. }),
+    }
+}
+
+/// Whether two pictures' marks lay them on the same corners as strongly.
+fn same_placement(was: &Command, is: &Command) -> bool {
+    match (was, is) {
+        (
+            Command::Image {
+                transform: to_a,
+                alpha: alpha_a,
+                ..
+            },
+            Command::Image {
+                transform: to_b,
+                alpha: alpha_b,
+                ..
+            },
+        ) => {
+            (alpha_a - alpha_b).abs() <= SHADE
+                && [
+                    Point::new(0.0, 0.0),
+                    Point::new(1.0, 0.0),
+                    Point::new(0.0, 1.0),
+                ]
+                .into_iter()
+                .all(|corner| near(to_a.apply(corner), to_b.apply(corner)))
+        }
+        _ => false,
     }
 }
 
@@ -648,9 +727,11 @@ mod tests {
             list,
             commands: DisplayList::commands(list),
         };
-        differences(&side(was), &side(is), &Budget::default()).unwrap_or_else(|| {
-            unreachable!("the budget is for pages of a hundred thousand marks, not of three")
-        })
+        differences(&side(was), &side(is), &Budget::default())
+            .unwrap_or_else(|| {
+                unreachable!("the budget is for pages of a hundred thousand marks, not of three")
+            })
+            .found
     }
 
     const BLACK: Color = Color::rgb(0.0, 0.0, 0.0);
