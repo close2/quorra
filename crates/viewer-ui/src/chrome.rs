@@ -58,6 +58,7 @@ mod commands;
 mod context_menu;
 mod listing;
 mod message_line;
+mod noting;
 mod panel_keys;
 mod print;
 mod rich;
@@ -71,6 +72,7 @@ pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
 pub use message_line::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
 };
+pub use noting::{MarkedButtons, NoteCard, NotePress, Over};
 pub use print::{a_page, print_card};
 pub use spoken::panel_aloud;
 pub use tools::{StripPlace, TOOLS_HEIGHT, ToolPart, ToolStrip, TypedField, moved_down};
@@ -3472,61 +3474,6 @@ fn draw_plain(
     line
 }
 
-/// Where a caret at byte `offset` of a note's window text stands, as the top and the bottom of a
-/// line in the window's own pixels — or `None` where the window has no place for one or the place
-/// is below the window's bottom edge.
-///
-/// **The same layout [`popup_windows`] draws**, read out of `popup_carets` rather than worked
-/// out a second time, so that the caret cannot stand where the next character does not go (ADR
-/// 1739): `draw_plain`'s lines for Table 166's `/Contents`, and `rich::draw`'s glyphs for a
-/// window drawn from Table 172's `/RC`, each glyph's edges placed on the `/Contents` offsets its
-/// characters are (ADR 1770). A white-space run the layout draws as one space has one place for a
-/// caret each side of the space.
-#[must_use]
-pub fn popup_caret(
-    chrome: &Chrome,
-    window: &viewer_core::PopupWindow,
-    offset: usize,
-    scale: f32,
-) -> Option<((f32, f32), (f32, f32))> {
-    let carets = popup_carets(chrome, window, scale)?;
-    let nearest = carets
-        .iter()
-        .min_by_key(|caret| caret.offset.abs_diff(offset))?;
-    Some((
-        (nearest.x, nearest.baseline - nearest.height),
-        (nearest.x, nearest.baseline + nearest.height * 0.25),
-    ))
-}
-
-/// The byte offset of a note's window text that a press at `at` puts the caret at: the nearest
-/// place on the line under the press, or on the nearest line where the press is between lines —
-/// [`popup_caret`]'s inverse, over the same places.
-#[must_use]
-pub fn popup_offset(
-    chrome: &Chrome,
-    window: &viewer_core::PopupWindow,
-    at: (f32, f32),
-    scale: f32,
-) -> Option<usize> {
-    let carets = popup_carets(chrome, window, scale)?;
-    // The line whose band — the caret's own extent, `baseline - height` to
-    // `baseline + height / 4` — is nearest the press, and the nearest place on it.
-    let band = |caret: &PopupCaret| {
-        let middle = caret.baseline - caret.height * 0.375;
-        (at.1 - middle).abs()
-    };
-    let line = carets
-        .iter()
-        .min_by(|a, b| band(a).total_cmp(&band(b)))?
-        .baseline;
-    carets
-        .iter()
-        .filter(|caret| caret.baseline.total_cmp(&line).is_eq())
-        .min_by(|a, b| (a.x - at.0).abs().total_cmp(&(b.x - at.0).abs()))
-        .map(|caret| caret.offset)
-}
-
 /// One place a caret can stand in a note's window text.
 struct PopupCaret {
     /// The byte offset into [`viewer_core::PopupWindow::text`].
@@ -3538,71 +3485,6 @@ struct PopupCaret {
     /// How far its line reaches above the baseline: the text size for a plain line, the tallest
     /// em for a rich one.
     height: f32,
-}
-
-/// Every place a caret can stand in a note's window text, in the layout [`draw_popup`] gives it:
-/// [`plain_carets`] for a window drawn from `/Contents`, [`rich_carets`] for one drawn from
-/// `/RC`. `None` for a window too narrow to hold text.
-fn popup_carets(
-    chrome: &Chrome,
-    popup: &viewer_core::PopupWindow,
-    scale: f32,
-) -> Option<Vec<PopupCaret>> {
-    let placed = viewer_host::popup::windows(std::slice::from_ref(popup));
-    let window = placed.first()?;
-    let (x, y, w, h) = window.place;
-    let size = TEXT_SIZE * scale;
-    let padding = POPUP_PADDING * scale;
-    let room = w - 2.0 * padding;
-    if room <= 0.0 {
-        return None;
-    }
-    let bottom = y + h - padding;
-    let line = y + size * POPUP_TITLE_HEIGHT + size;
-    let box_ = (x + padding, line, room, bottom);
-    match window.rich {
-        Some(note) => rich_carets(chrome, window.text, note, box_, scale),
-        None => Some(plain_carets(chrome, window.text, box_, size)),
-    }
-}
-
-/// The places of a window drawn from Table 172's `/RC`: each glyph `rich::draw` lays out above the
-/// window's bottom edge has one at each edge of its stored characters, at the `/Contents` offsets
-/// `viewer_host::popup::rich_offsets` aligns them to, and a line that draws nothing has one at its
-/// start (ADR 1770). `None` where the note's characters are not `/Contents`' — `pdf_model::popup`
-/// draws the plain text then, so a window reaching here with that is a disagreement nobody drew,
-/// and it keeps the caret at the end, as a window with no layout does.
-fn rich_carets(
-    chrome: &Chrome,
-    contents: &str,
-    note: &pdf_model::popup::RichNote,
-    (left, line, room, bottom): (f32, f32, f32, f32),
-    scale: f32,
-) -> Option<Vec<PopupCaret>> {
-    let size = TEXT_SIZE * scale;
-    let tables = viewer_host::popup::rich_offsets(contents, note)?;
-    // The box `draw_body` hands `rich::draw`, whose top is where the first line's em begins.
-    let glyphs = rich::placed(chrome, note, (left, line - size, room, bottom), size, scale);
-    let mut carets = Vec::with_capacity(glyphs.len().saturating_mul(2));
-    for glyph in glyphs {
-        let Some(table) = tables.get(glyph.paragraph) else {
-            continue;
-        };
-        for (byte, x) in [
-            (glyph.stored.start, glyph.edges.0),
-            (glyph.stored.end, glyph.edges.1),
-        ] {
-            if let Some(&offset) = table.get(byte) {
-                carets.push(PopupCaret {
-                    offset,
-                    x,
-                    baseline: glyph.baseline,
-                    height: glyph.height,
-                });
-            }
-        }
-    }
-    Some(carets)
 }
 
 /// The places of a window drawn from Table 166's `/Contents`: each paragraph split where

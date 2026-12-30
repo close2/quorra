@@ -5,15 +5,14 @@ use std::rc::Rc;
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use viewer_core::{Answer, Command, Edit, Query};
+use viewer_core::Command;
 
-use viewer_host::native_window::NativeWindow as _;
+use viewer_host::c_text;
 use viewer_host::trace::Topic;
-use viewer_host::{OpenedOver, c_text};
 
 use super::rich_text::{rich_note, run_face, run_tag};
 use super::window::logical;
-use super::{Host, POPUP_PADDING, with};
+use super::{Host, POPUP_PADDING};
 
 impl Host {
     /// §12.5.6.14's open windows, as real widgets over the page.
@@ -28,18 +27,7 @@ impl Host {
         if self.state.waits_for_its_document() {
             return;
         }
-        // An editor's note is an object of the file it was opened on (ADR 9603).
-        let sitting = Some(self.state.showing.sitting());
-        if sitting != self.popups_in {
-            self.popups_in = sitting;
-            self.end_note();
-        }
-        let waits = self
-            .note_editor
-            .as_ref()
-            .is_some_and(|editor| self.state.note_waits(editor.note));
-        let stands = |editor: &NoteEditor| waits || editor.shows_what(popups);
-        if self.popups_shown == popups && self.note_editor.as_ref().is_none_or(stands) {
+        if self.popups_shown == popups {
             return;
         }
         for placed in self.popups.drain(..) {
@@ -47,21 +35,8 @@ impl Host {
         }
         let scale = self.scale;
         let placed = viewer_host::popup::windows(popups);
-        let editing = self.note_editor.as_ref().map(|editor| editor.note);
         for window in &placed {
             let (x, y, ..) = window.place;
-            // The note being typed into keeps its editor where its window is, so that a keystroke
-            // that changes the window's text does not take the keyboard away from it; the editor
-            // draws the note as the window now would (ADR 1782).
-            if let Some(editor) = self
-                .note_editor
-                .as_mut()
-                .filter(|editor| window.note == Some(editor.note))
-            {
-                let (x, y) = editor.follow(window, scale, waits);
-                self.ui.fixed.move_(&editor.frame, x, y);
-                continue;
-            }
             let placed = PlacedPopup::new(window, scale);
             self.ui
                 .popups
@@ -82,72 +57,6 @@ impl Host {
             );
         }
         self.popups_shown = popups.to_vec();
-        // A window that closed or scrolled away takes its editor with it.
-        if editing.is_some() && !placed.iter().any(|window| window.note == editing) {
-            self.end_note();
-        }
-    }
-
-    /// Gives a person the note's text to type into, in its window's place (ADR 1726): a
-    /// [`NoteEditor`] whose every change is sent as `Edit::SetNoteText`, and whose Escape gives
-    /// the keyboard back to the page.
-    ///
-    /// The caret starts at `place`, the byte of `/Contents` the press that opened the editor was
-    /// on ([`Host::note_place`]), and at the text's end where the press was on no character.
-    pub(super) fn edit_note(&mut self, note: pdf_syntax::ObjectId, place: Option<usize>) {
-        if self
-            .note_editor
-            .as_ref()
-            .is_some_and(|editor| editor.note == note)
-        {
-            return;
-        }
-        self.end_note();
-        // The windows on the screen are the other document's until the tab that was chosen is read.
-        if self.state.waits_for_its_document() {
-            self.say(viewer_host::in_order::NOT_THERE_ANY_MORE);
-            return;
-        }
-        let over = OpenedOver::now(self, |_| note);
-        let Some(window) = self
-            .popups_shown
-            .iter()
-            .find(|window| window.note == Some(note))
-        else {
-            return;
-        };
-        let me = self.me.clone();
-        let typed = move |text: String| {
-            with(&me, |host| {
-                let over = over.clone();
-                if let Some(annotation) =
-                    over.take(host, viewer_host::annotating::TYPED_FOR_ANOTHER)
-                {
-                    let words = Edit::SetNoteText { annotation, text };
-                    host.dispatch_to_the_shown(Command::Edit(words));
-                }
-            });
-        };
-        let me = self.me.clone();
-        let escaped = move || {
-            let me = me.clone();
-            glib::idle_add_local_once(move || with(&me, Host::end_note));
-        };
-        let (editor, (x, y), said) =
-            NoteEditor::open(window, note, place, self.scale, typed, escaped);
-        // In the controls' layer rather than the windows', which takes no pointer: the editor is a
-        // control a person clicks into, as a field's is, and the keyboard there is a control's.
-        self.ui.fixed.put(&editor.frame, x, y);
-        self.say(&said);
-        editor.take_the_keyboard();
-        self.note_editor = Some(editor);
-        // The window under the editor is taken away by the next placement.
-        self.popups_shown.clear();
-        let popups = match self.state.viewer.query(Query::Popups) {
-            Answer::Popups(windows) => windows,
-            _ => Vec::new(),
-        };
-        self.place_popups(&popups);
     }
 
     /// Tells the core the keyboard's Shift and Control, read off the display's keyboard, where they
@@ -169,37 +78,11 @@ impl Host {
             self.dispatch(Command::Keys(keys));
         }
     }
-
-    /// The byte of a note's `/Contents` that a press at `at`, in logical pixels of the page's
-    /// overlay, is on — read from the label that set the text under it, whose Pango layout says
-    /// which character a point is on: Table 166's `/Contents` where the window is plain, a rich
-    /// paragraph's character aligned to `/Contents` by `viewer_host::popup::rich_offsets` where it
-    /// is drawn from Table 172's `/RC` (ADR 1770). `None` for a press on no label of the text — the
-    /// title bar, a reply, the paper below the last line.
-    pub(super) fn note_place(&self, note: pdf_syntax::ObjectId, at: (f64, f64)) -> Option<usize> {
-        note_place(&self.ui.popups, &self.popups_shown, &self.popups, note, at)
-    }
-
-    /// Takes the note's editor away and gives the keyboard back to the page.
-    fn end_note(&mut self) {
-        let Some(editor) = self.note_editor.take() else {
-            return;
-        };
-        self.ui.fixed.remove(&editor.frame);
-        self.say("the keyboard is back on the page");
-        self.popups_shown.clear();
-        let popups = match self.state.viewer.query(Query::Popups) {
-            Answer::Popups(windows) => windows,
-            _ => Vec::new(),
-        };
-        self.place_popups(&popups);
-        self.ui.page_area.grab_focus();
-    }
 }
 
 /// The byte of a note's `/Contents` that a press at `at`, in logical pixels of `layer`, the layer
-/// its window was put in, is on: [`Host::note_place`]'s reading, which the confined window takes
-/// too (ADR 5165). `windows` are the windows as answered and `placed` as put up.
+/// its window was put in, is on, for the confined window's editor of a
+/// note (ADR 5165). `windows` are the windows as answered and `placed` as put up.
 pub(crate) fn note_place(
     layer: &impl IsA<gtk4::Widget>,
     windows: &[viewer_core::PopupWindow],
@@ -427,11 +310,6 @@ impl NoteEditor {
     #[cfg(test)]
     pub(crate) fn buffer(&self) -> gtk4::TextBuffer {
         self.view.buffer()
-    }
-
-    /// Whether the keyboard is in the editor.
-    pub(crate) fn has_the_keyboard(&self, focused: Option<&gtk4::Widget>) -> bool {
-        focused.is_some_and(|focused| *focused == self.frame || focused.is_ancestor(&self.frame))
     }
 }
 

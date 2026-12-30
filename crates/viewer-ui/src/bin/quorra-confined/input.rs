@@ -443,6 +443,9 @@ impl Host {
             | WindowAct::FreeText
             | WindowAct::Arrange
             | WindowAct::DeleteHeld
+            | WindowAct::Note
+            | WindowAct::InTheBox(_)
+            | WindowAct::Decide(_)
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument

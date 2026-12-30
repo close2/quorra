@@ -188,7 +188,7 @@ What follows is why each later addition passed the test.
   for its end with `FRAME_READ_ON` when it has nothing else to say (ADR 10620).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF46`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF48`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
 the question of a frame began to say whether the host holds the pages just left and the answer to carry the changed part
 of a page's pixels (ADRs 11198, 11199), and before that when
@@ -365,8 +365,8 @@ host toolkit  ──Command──▶  viewer-core (no threads, no I/O, no clock)
   annotation has no name to address it by. The caret questions answer for it unchanged, because
   §12.5.6.6 sends its subtype to §12.7.4.3 (ADR 0238). An annotation the *file* states is answered
   and retyped too, its `/AP` replaced by the update (ADR 0304).
-- **§12.5.6.4's note, retyped in its own window**: `Edit::SetNoteText`, the note named by
-  `PopupWindow::note`, because §12.5.6.14's popup "shall be used for editing the parent's text"
+- **§12.5.6.4's note, retyped**: `Edit::SetNoteText`, the note named by
+  `PopupWindow::note`, from the box a host puts up for it (ADR 11354) or in the popup itself, because §12.5.6.14's popup "shall be used for editing the parent's text"
   (ADRs 1721, 1726).
 - **§7.11.4's file**: `Edit::Attach { bytes, name, description, mime, home }` takes the file whole —
   rule 2 gives the host the filesystem, so what crosses is bytes and never a path — and `AttachHome`

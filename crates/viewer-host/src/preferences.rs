@@ -47,6 +47,8 @@ pub struct Preferences {
     /// Table 172's `/T` on what this reader adds: `None` until a name is given, the default
     /// `doc/questions/A1346` chose (ADR 4175).
     author: Option<String>,
+    /// Whether a person was asked for the name and answered, with one or with none.
+    asked_for_a_name: bool,
     /// The document memo's budget in bytes: `None` for the default,
     /// `pdf_model::content::MEMO_BUDGET` (ADR 4171).
     memo: Option<usize>,
@@ -66,6 +68,7 @@ impl Preferences {
     pub fn stated(words: &crate::ReaderWords) -> Self {
         Self {
             author: words.annotation_author.as_deref().and_then(label),
+            asked_for_a_name: false,
             memo: words.document_memo,
             typing: words.typing_language.clone(),
             moved: false,
@@ -147,6 +150,24 @@ impl Preferences {
         self.memo = Some(bytes);
         self.moved = true;
         Ok((self.commands(), self.sentence()))
+    }
+
+    /// Whether whoever writes an answer is to be asked for a name first: none is set, and nobody was
+    /// asked in this window (`doc/questions/A1346` lets no host fill one in by itself).
+    #[must_use]
+    pub fn asks_for_a_name(&self) -> bool {
+        self.author.is_none() && !self.asked_for_a_name
+    }
+
+    /// The name a person gave where they were asked for one: the message that carries it to every
+    /// document, or nothing where they gave none. Nobody is asked again.
+    pub fn name_the_reader(&mut self, name: &str) -> Option<Command> {
+        self.asked_for_a_name = true;
+        self.author = label(name);
+        self.moved = self.moved || self.author.is_some();
+        self.author
+            .is_some()
+            .then(|| Command::Author(self.author.clone()))
     }
 
     /// What a host does before `command`: the language this reader types in before a save, or the

@@ -163,19 +163,20 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: in *Edit* | H; in Edit |  |
 | Underline |  | U | missing in every window; beneath it is there |  | ADR 10829 |
-| Wavy Underline |  |  | missing in every window; beneath it is there |  | ADR 10829 |
+| Wavy Underline |  | J | there | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: in *Edit* | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath |  | ADR 10829 |
 | · | | | | | |
-| Note |  | N | missing in every window; beneath it is there |  | ADR 10829 |
+| Note |  | N | there | N; in Comment | ADR 10829, 11354 |
 | Text Box |  | T | there elsewhere: in *Edit* | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there elsewhere: in *Edit* | Ctrl+Shift+D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: in *View* | M; in View | ADR 10976 |
 | · | | | | | |
-| Reply |  |  | missing in every window; beneath it is there |  | ADR 10832, 10957 |
-| Done |  |  | missing in every window; beneath it is there |  | ADR 10832 |
+| Reply |  |  | there | in Comment | ADR 10832, 11354 |
+| Done |  |  | there | in Comment | ADR 10832, 11356 |
+| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath |  | ADR 10959 |
 | Add Comments from Files… |  |  | missing beneath |  | ADR 10959 |
@@ -261,7 +262,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page, Next Page | buttons | there |
 | Zoom Out, Zoom In | buttons | there |
 | zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | there |
-| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | in the bar of *Comment*, but for *Note*, which no window can make yet; *Highlight* stands at the foot too while words are marked (ADR 11167) |
+| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | in the bar of *Comment*; *Highlight* stands at the foot too while words are marked (ADR 11167) |
 | Find… | button | there |
 | the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | Read, Comment and Document are there; the others come with their first tool |
 | Save, Print… | buttons | at the head of ⋮ |
@@ -282,7 +283,7 @@ The bars of *Comment* and *Document* are there with the commands that exist (ADR
 
 ## Context menus
 
-Right click, or Shift+F10 opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Strike Out* as small pictures, then *Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field (GTK's own lines, then *Fit Fields*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels; GTK's confined window has only three entries about attached files (`confined/annotating.rs:285`). Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or Shift+F10 opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note* as small pictures, then *Find…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field (GTK's own lines, then *Fit Fields*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels; GTK's confined window has only three entries about attached files (`confined/annotating.rs:285`). Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|

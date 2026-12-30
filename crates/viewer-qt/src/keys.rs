@@ -107,6 +107,8 @@ const F7: u32 = 0x0100_0036;
 const F9: u32 = 0x0100_0038;
 /// `Qt::Key_H`.
 const H: u32 = 0x48;
+/// `Qt::Key_J`.
+const J: u32 = 0x4a;
 /// `Qt::Key_K`.
 const K: u32 = 0x4b;
 /// `Qt::Key_L`.
@@ -159,6 +161,7 @@ pub(crate) fn stated(code: u32) -> Option<Stated> {
         F7 => Stated::F7,
         F9 => Stated::F9,
         H => Stated::H,
+        J => Stated::J,
         K => Stated::K,
         L => Stated::L,
         M => Stated::M,
@@ -257,6 +260,7 @@ pub(crate) const fn code(key: Stated) -> u32 {
         Stated::F7 => F7,
         Stated::F9 => F9,
         Stated::H => H,
+        Stated::J => J,
         Stated::K => K,
         Stated::L => L,
         Stated::M => M,
@@ -339,6 +343,7 @@ mod tests {
                 Stated::F7 => 0x0100_0036,
                 Stated::F9 => 0x0100_0038,
                 Stated::H => 0x48,
+                Stated::J => 0x4a,
                 Stated::K => 0x4b,
                 Stated::L => 0x4c,
                 Stated::M => 0x4d,
@@ -418,6 +423,7 @@ mod tests {
     /// A key this host does not bind produces nothing rather than a default one.
     #[test]
     fn an_unbound_key_is_nothing_rather_than_something() {
-        assert_eq!(stated(0x4A), None);
+        // `Qt::Key_Semicolon`.
+        assert_eq!(stated(0x3B), None);
     }
 }

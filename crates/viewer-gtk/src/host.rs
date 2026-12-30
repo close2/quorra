@@ -73,7 +73,7 @@ mod drawing;
 #[cfg(test)]
 mod early_zoom_tests;
 #[cfg(test)]
-mod note_editor_tests;
+mod note_box_tests;
 mod observation;
 #[cfg(test)]
 mod opening_panel_tests;
@@ -103,6 +103,7 @@ mod message_line;
 #[cfg(test)]
 mod message_line_tests;
 mod notes;
+mod noting;
 mod opening;
 mod panels;
 pub(crate) mod pictures;
@@ -554,11 +555,10 @@ pub struct Host {
     changes: Option<crate::tree::Kept>,
     /// The controls over the page, and which fields they are for.
     placed: Vec<Placed>,
-    /// The file [`Self::placed`] and [`Self::popups`] were built for. A control holds what was
+    /// The file [`Self::placed`] were built for. A control holds what was
     /// typed into it and two documents may have the same fields, so another file's are other
     /// controls however alike (ADR 9603).
     placed_in: Option<viewer_host::native_window::Sitting>,
-    popups_in: Option<viewer_host::native_window::Sitting>,
     /// The field whose drop-down list the core granted and this window is displaying: its
     /// popover's showing is then the display rather than a person asking for one (ADR 2791).
     list_granted: Option<pdf_model::view::QualifiedName>,
@@ -568,14 +568,16 @@ pub struct Host {
     /// nothing. `viewer_core::PopupWindow` is `PartialEq`, which is what makes the comparison the
     /// whole test.
     popups_shown: Vec<viewer_core::PopupWindow>,
-    /// The note whose window a person is typing into, and the editor standing in that window's
-    /// place (ADR 1726).
-    note_editor: Option<NoteEditor>,
+    /// The box of the note being written or read (ADR 11354).
+    note_box: Option<noting::NoteBox>,
+    /// The bar at the marked words (ADR 11355).
+    bar: Option<noting::Bar>,
+    /// A press on the page marks words, and its release brings the bar.
+    marks_words: bool,
     /// The text box a person is typing into, and the editor over it (ADR 11313).
     text_box_editor: Option<text_box::TextBoxEditor>,
-    /// The note whose window the press now held went down on, which its release does not reach
-    /// the page for either.
-    pressed_a_note: Option<pdf_syntax::ObjectId>,
+    /// The press now held went down on a comment's window: its release does not reach the page either.
+    pressed_a_note: bool,
     /// The keys the core was last told of (ADR 1771).
     keys_told: pdf_model::view::Keys,
     /// The primary button on §12.7's controls placed over the page.
@@ -722,14 +724,15 @@ impl Host {
                 changes: None,
                 placed: Vec::new(),
                 placed_in: None,
-                popups_in: None,
                 list_granted: None,
                 popups: Vec::new(),
                 popups_shown: Vec::new(),
-                note_editor: None,
+                note_box: None,
+                bar: None,
+                marks_words: false,
                 text_box_editor: None,
                 keys_told: pdf_model::view::Keys::default(),
-                pressed_a_note: None,
+                pressed_a_note: false,
                 on_a_control: crate::controls::OnAControl::default(),
                 dragging_a_control: false,
                 under: viewer_host::Under::Nothing,

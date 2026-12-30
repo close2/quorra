@@ -429,7 +429,10 @@ chosen file carried, the press and its drag are §12.5.6.6's free text drawn or 
 placed, and a press on a free text annotation puts its editor up
 (`Query::FreeTextAt`, ADR 4148). Neither sends a `Command::Pointer` that anchors a selection — in
 every window, the confined one over its worker's answers (ADRs 8397, 8429) and a `quorra_window` for
-its caller (ADRs 8398, 8430) included.
+its caller (ADRs 8398, 8430) included. With the *Note* tool in the hand a press begins a note and selects
+nothing (`crates/viewer-host/src/noting.rs`, ADR 11354), and one inside a note's box or on the bar is theirs. When
+the button is let go over marked words, the window puts that bar beside them, clear of every shape of item 4
+(`crates/viewer-host/src/marked_bar.rs`, ADR 11355).
 
 1. **The press anchors an empty selection.** `crates/viewer-core/src/viewer/pointer.rs::pointer`
    asks where in the text the point lands *before* anything the press changes — §12.5.5's down
@@ -549,7 +552,7 @@ flowchart TD
 `crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
 ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232, ADR 11248 and ADR 11266. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232, ADR 11248, ADR 11266, ADR 11354 and ADR 11355, `crates/viewer-host/src/noting.rs`, `crates/viewer-host/src/marked_bar.rs`. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)
@@ -669,7 +672,8 @@ become an ask and the page's text on the boundary is a reading, not a copy
 
 1. **A key means copy in every window alike.** `C` and Ctrl + C are `WindowAct::Copy` in
    `crates/viewer-host/src/keys.rs::meaning` and `crates/viewer-host/src/keys.rs::ctrl_meaning`; and
-   *Copy* in a menu, a right click's among them, is the same act (`crates/viewer-host/src/menu/table.rs`, ADR 11212);
+   *Copy* in a menu, a right click's among them, or on the bar beside marked words is the same act
+   (`crates/viewer-host/src/menu/table.rs`, ADRs 11212, 11355);
    each window's `copy_selection` sends `Command::Copy` where something is selected
    (`crates/viewer-ui/src/bin/quorra/typing/clipboard.rs::copy_selection`, and
    `crates/viewer-host/src/native_window.rs`'s for the toolkits).
@@ -758,7 +762,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-ffi/include/quorra.h`, `crates/viewer-ffi/src/abi/shared.rs`,
 `hosts/windows/Quorra.Interop/Native.Commands.cs`, `CLAUDE.md`, ADR 0519, ADR 1144, ADR 1971,
-ADR 2087, ADR 2844, ADR 5069, ADR 8416, ADR 9030, ADR 9326 and ADR 11212.
+ADR 2087, ADR 2844, ADR 5069, ADR 8416, ADR 9030, ADR 9326, ADR 11212 and ADR 11355.
 Redraw it when the copy stops being a command, when `Query::Text` starts asking a level, when the order is chosen anywhere but
 `copying.rs`, when a host gains or loses a clipboard — `quorra-confined`'s window, or the .NET host
 of RFC 0010 — or when the soft hyphen's division stops being undone at the copy.

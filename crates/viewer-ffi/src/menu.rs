@@ -12,13 +12,13 @@
 
 use pdf_render::{Path, PathCommand};
 use viewer_host::command_search::chord_words;
-use viewer_host::menu::{self, Entry, Submenu};
+use viewer_host::menu::{self, Does, Entry, Submenu};
 use viewer_host::picture::{PictureSize, picture};
 use viewer_host::ribbon::in_two_lines;
 use viewer_host::tools;
-use viewer_host::{Key, Modifiers};
+use viewer_host::{Key, Modifiers, WindowAct};
 
-use crate::keyboard::{ActKind, SYSTEM};
+use crate::keyboard::{ActKind, KeyKind, SYSTEM};
 use crate::{Status, Window};
 
 /// The bits of a row's shape and of its state, `quorra_menu_entry`'s and
@@ -112,7 +112,11 @@ impl MenuTextKind {
             Self::Tip => entry.tip.to_owned(),
             Self::Submenu => within(|submenu| submenu.label),
             Self::SubmenuTip => within(|submenu| submenu.tip),
-            Self::Chord => entry.chord(SYSTEM).map_or_default(chord_words),
+            // A key the header does not number is one the caller cannot send, so no row names it.
+            Self::Chord => entry
+                .chord(SYSTEM)
+                .filter(|(key, _)| KeyKind::of(*key).is_some())
+                .map_or_default(chord_words),
             Self::Picture => drawn(entry.label, PictureSize::Row),
             Self::LargePicture => drawn(entry.label, PictureSize::Ribbon),
             Self::Lines => in_two_lines(entry.label),
@@ -172,8 +176,21 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
         .collect()
 }
 
+/// Why a note's box is not in a window of this library: the header states no function for it.
+pub(crate) const NO_BOX: &str = "This window does not write or answer notes. A note's own words are \
+     changed in its window on the page.";
+
+/// Whether the row is about the box of a note, which a window of this library does not have.
+pub(crate) fn wants_the_box(entry: &Entry) -> bool {
+    matches!(entry.does, Does::InTheBox(_) | Does::State(_))
+        || entry.acts(SYSTEM) == Some(WindowAct::Note)
+}
+
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
+    if wants_the_box(entry) {
+        return Some(NO_BOX);
+    }
     match window {
         Some(window) => entry.dimmed(&window.state),
         None => entry.without_a_document(SYSTEM).err(),

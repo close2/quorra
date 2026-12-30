@@ -74,6 +74,9 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::FreeText
         | WindowAct::Arrange
         | WindowAct::DeleteHeld
+        | WindowAct::Note
+        | WindowAct::InTheBox(_)
+        | WindowAct::Decide(_)
         | WindowAct::NextDocument
         | WindowAct::CloseDocument
         | WindowAct::OpenDocument
@@ -277,6 +280,7 @@ impl Host {
             | Needs::Changes
             | Needs::MarkedWords
             | Needs::HeldThing
+            | Needs::OpenBox
             | Needs::AnotherDocument
             | Needs::LargeTools => true,
         })

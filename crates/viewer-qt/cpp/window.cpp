@@ -2,6 +2,7 @@
 //
 // Read this beside `crates/viewer-gtk/src/host.rs`: the two files do the same job for the same
 // answers, and what differs between them is ADR 0246's subject.
+#include "noting.h"
 #include "parts.h"
 #include "tools.h"
 #include "window.h"
@@ -296,29 +297,6 @@ void writeTheLine(QLineEdit* entry, const QString& text)
         cap->admit(text);
     }
     entry->setText(text);
-}
-
-/// `held` with every break between its lines a line feed, which is how `typedIn` spells them.
-///
-/// A value keeps the breaks its file states, so the two are compared in the editor's spelling: a
-/// value written back because it differs takes the caret, the selection and the scrolling with it.
-QString asPlainText(QString held)
-{
-    held.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-    for (const QChar ends : {QChar(u'\r'), QChar(QChar::LineSeparator), QChar(QChar::ParagraphSeparator),
-                             QChar(u'\uFDD0'), QChar(u'\uFDD1')}) {
-        held.replace(ends, QChar(u'\n'));
-    }
-    return held;
-}
-
-/// What a text editor holds, its lines ended by line feeds.
-///
-/// Not `toPlainText`, which answers a no-break space as a space: a key pressed anywhere in a value
-/// would then write every one of the file's over (ADR 10547).
-QString typedIn(const QPlainTextEdit* editor)
-{
-    return asPlainText(editor->document()->toRawText());
 }
 
 /// The line of text a control is typed into: the line edit itself, or an editable combo box's.
@@ -1210,18 +1188,12 @@ void ChromeOverlay::paintEvent(QPaintEvent*)
 // PopupWindow
 // ---------------------------------------------------------------------------------------------
 
-PopupWindow::PopupWindow(const QtPopup& window, QWidget* parent, std::function<void(int)> pressed)
-    : QFrame(parent), pressed_(window.retypes ? std::move(pressed) : std::function<void(int)>())
+PopupWindow::PopupWindow(const QtPopup& window, QWidget* parent, std::function<void()> pressed)
+    : QFrame(parent), pressed_(std::move(pressed))
 {
     // §12.5.6.14: a popup has "no appearance stream or associated actions of its own", so there is
-    // nothing on it to activate — and a widget over the page that swallowed a press would take the
-    // selection, the link and the form control underneath it away from the reader. The same
-    // sentence `gtk_widget_set_can_target(FALSE)` says in the other host. The one press a window
-    // takes is the one the same clause gives it, "for entry and editing" of a note's text, where
-    // the text is a note a person may retype (ADR 1726).
-    if (!window.retypes) {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-    }
+    // nothing on it to activate. The one press a window takes is the one the same clause gives it, "for
+    // entry and editing" of the comment, whose box then stands in its place (ADR 11354).
     setFocusPolicy(Qt::NoFocus);
     // The paper and the one-pixel edge are the three windows' one choice (ADR 1466): opaque, so
     // the page's words do not show through the note's, and not the page's white, so the window's
@@ -1323,19 +1295,9 @@ PopupWindow::PopupWindow(const QtPopup& window, QWidget* parent, std::function<v
 
 void PopupWindow::mousePressEvent(QMouseEvent* event)
 {
-    if (pressed_) {
-        event->accept();
-        // Where the press was in the note's document, read now from the document's own layout:
-        // the window is gone by the time the editor is built (ADRs 1770, 1782).
-        int position = -1;
-        if (note_ != nullptr) {
-            position = note_->positionAt(note_->mapFrom(this, event->position().toPoint()));
-        }
-        // Queued: the editor replaces this window, which is still delivering the press.
-        QTimer::singleShot(0, this, [pressed = pressed_, position] { pressed(position); });
-        return;
-    }
-    QFrame::mousePressEvent(event);
+    event->accept();
+    // Queued: the box replaces this window, which is still delivering the press.
+    QTimer::singleShot(0, this, pressed_);
 }
 
 void PopupWindow::paintEvent(QPaintEvent* event)
@@ -1513,44 +1475,6 @@ NoteView::NoteView(const QString& plain, const QFont& font, QWidget* parent)
 NoteView::~NoteView()
 {
     delete document_;
-}
-
-// ---------------------------------------------------------------------------------------------
-// NoteFaces
-// ---------------------------------------------------------------------------------------------
-
-NoteFaces::NoteFaces(QTextDocument* document) : QSyntaxHighlighter(document) {}
-
-void NoteFaces::setSpans(std::vector<Span> spans)
-{
-    spans_ = std::move(spans);
-    // At once rather than on the highlighter's own deferred pass, which would arrive after the
-    // editor's handler is connected and lay the text out a second time.
-    rehighlight();
-}
-
-void NoteFaces::highlightBlock(const QString& text)
-{
-    const int from = currentBlock().position();
-    const int to = from + static_cast<int>(text.size());
-    for (const Span& span : spans_) {
-        const int start = std::max(span.start, from);
-        const int end = std::min(span.end, to);
-        if (start < end) {
-            setFormat(start - from, end - start, span.format);
-        }
-    }
-}
-
-int NoteView::positionAt(QPoint point) const
-{
-    // The layout `paintEvent` draws, at the width it draws it and inside the same padding.
-    const QPointF inside = QPointF(point) - QPointF(kPopupPadding, kPopupPadding);
-    const QAbstractTextDocumentLayout* layout = document_->documentLayout();
-    if (inside.y() < 0.0 || inside.y() > layout->documentSize().height()) {
-        return -1;
-    }
-    return layout->hitTest(inside, Qt::FuzzyHit);
 }
 
 void NoteView::resizeEvent(QResizeEvent* event)
@@ -2182,6 +2106,9 @@ MainWindow::MainWindow(rust::Box<Host> host)
     });
     setCentralWidget(documents_);
     syncDocuments();
+    // The keys are the page's from the start: with nothing holding the keyboard, the first Tab would go
+    // to the window's own rows in Qt's order.
+    page_->setFocus(Qt::OtherFocusReason);
 
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     statusBar()->addWidget(status_, 1);
@@ -3314,7 +3241,9 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
         const int at = host_->focused_control();
         if (at >= 0 && static_cast<std::size_t>(at) < controls_.size()) {
             controls_[static_cast<std::size_t>(at)]->setFocus(Qt::TabFocusReason);
-        } else if (page_ != nullptr) {
+        } else if (page_ != nullptr
+                   && (markedBar_ == nullptr || !markedBar_->isAncestorOf(QApplication::focusWidget()))) {
+            // The bar at marked words keeps the keyboard this key brought it.
             page_->setFocus(Qt::TabFocusReason);
         }
     }
@@ -3469,18 +3398,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         }
         return QMainWindow::eventFilter(watched, event);
     }
-    // A note's editor takes Escape before the window's own binding of the key does: accepting the
-    // override is what delivers the press to the editor at all (ADR 1726).
-    if (watched == noteEditor_ && noteEditor_ != nullptr
-        && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
-        && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
-        event->accept();
-        if (event->type() == QEvent::KeyPress) {
-            QTimer::singleShot(0, this, [this] { endNote(); });
-        }
-        return true;
-    }
-    // The text box's editor takes Escape as a note's does. What was typed is in the document already
+    // The text box's editor takes Escape before the window's own binding of the key does: accepting the
+    // override is what delivers the press to the editor at all. What was typed is in the document already
     // (ADR 11313).
     if (watched == textBoxEditor_ && textBoxEditor_ != nullptr
         && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
@@ -3494,7 +3413,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         }
         return true;
     }
-    // A placed text control takes Escape as a note's editor does, and abandons what was typed into
+    // A placed text control takes Escape as a text box's editor does, and abandons what was typed into
     // its field; the keyboard then goes back to the page, and the commit the control makes as it
     // loses it finds nothing typed (ADR 2756).
     if (watched->property("quorraControl").isValid()
@@ -3568,7 +3487,7 @@ bool MainWindow::altChordInAField(const QObject* watched, const QKeyEvent* event
     if (held != Qt::AltModifier || event->text().isEmpty() || !event->text().at(0).isPrint()) {
         return false;
     }
-    if ((watched == noteEditor_ && noteEditor_ != nullptr)
+    if ((noteBox_ != nullptr && watched == noteBox_->field() && watched != nullptr)
         || (watched == textBoxEditor_ && textBoxEditor_ != nullptr)) {
         return true;
     }
@@ -3729,6 +3648,12 @@ void MainWindow::applyUpdates()
     }
     if (update.documents) {
         syncDocuments();
+    }
+    if (update.note_box) {
+        placeNoteBox();
+    }
+    if (update.marked != 0) {
+        placeMarkedBar(update.marked);
     }
     if (update.popups) {
         rebuildPopups();
@@ -5186,158 +5111,141 @@ void MainWindow::rebuildPopups()
 
     const qreal scale = page_->devicePixelRatioF() > 0.0 ? page_->devicePixelRatioF() : 1.0;
     const rust::Vec<QtPopup> wanted = host_->popups(static_cast<float>(page_->font().pointSizeF()));
-    bool editorPlaced = false;
-    // A copy of the file has a note of the same number: the editor stays up over its own file only.
-    const bool stands
-        = noteEditor_ != nullptr && host_->note_stands(noteNumber_, noteGeneration_);
     for (const QtPopup& window : wanted) {
         const QRect place(qRound(window.x / scale), qRound(window.y / scale),
                           qRound(window.width / scale), qRound(window.height / scale));
-        // The note being typed into keeps its editor where its window is, so that a keystroke that
-        // changes the window's text does not take the keyboard away from it.
-        if (stands && window.retypes && window.note_number == noteNumber_
-            && window.note_generation == noteGeneration_) {
-            noteFrame_->setGeometry(place);
-            styleNote(window);
-            editorPlaced = true;
-            continue;
-        }
-        const QtPopup copy = window;
-        auto* widget
-            = new PopupWindow(window, page_, [this, copy](int position) { editNote(copy, position); });
+        auto* widget = new PopupWindow(window, page_,
+                                       [this, number = window.number, generation = window.generation] {
+                                           if (busy_) {
+                                               return;
+                                           }
+                                           Busy guard(busy_);
+                                           host_->open_note(number, generation);
+                                           applyUpdates();
+                                       });
         widget->setGeometry(place);
         widget->show();
         popups_.push_back(widget);
     }
-    // A window that closed or scrolled away takes its editor with it.
-    if (noteEditor_ != nullptr && !editorPlaced) {
-        endNote();
-        return;
-    }
     // Under the chrome layer: a selection, a match and §12.5.1's ring are marks *on the page*, and
     // a window that hid them would be furniture eating the document.
     page_->chrome()->raise();
+    for (QWidget* over : {static_cast<QWidget*>(noteBox_), static_cast<QWidget*>(markedBar_)}) {
+        if (over != nullptr) {
+            over->raise();
+        }
+    }
 }
 
-void MainWindow::editNote(const QtPopup& window, int position)
+void MainWindow::placeNoteBox()
 {
-    if (noteEditor_ != nullptr && noteNumber_ == window.note_number
-        && noteGeneration_ == window.note_generation) {
+    const QtNoteBox shown = host_->note_box();
+    const bool had = noteBox_ != nullptr && noteBox_->isAncestorOf(QApplication::focusWidget());
+    if (noteBox_ != nullptr && !(shown.up && shown.stands)) {
+        noteBox_->hide();
+        noteBox_->deleteLater();
+        noteBox_ = nullptr;
+    }
+    if (!shown.up) {
+        if (had) {
+            page_->setFocus(Qt::OtherFocusReason);
+        }
         return;
     }
-    if (noteFrame_ != nullptr) {
-        noteFrame_->deleteLater();
-        noteFrame_ = nullptr;
-        noteEditor_ = nullptr;
+    const bool built = noteBox_ == nullptr;
+    if (built) {
+        // From a timer: the box may be built again in answer to one of its own buttons.
+        const auto later = [this](auto done) {
+            QTimer::singleShot(0, this, [this, done] {
+                if (!busy_) {
+                    Busy guard(busy_);
+                    done();
+                    applyUpdates();
+                }
+            });
+        };
+        NoteBox::Tells tells;
+        tells.typed = [this](const QString& now) {
+            const QByteArray utf8 = now.toUtf8();
+            host_->note_box_typed(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+        };
+        tells.pressed = [this, later](unsigned char which) {
+            later([this, which] { host_->note_box_press(which); });
+        };
+        tells.left = [this, later] { later([this] { host_->note_box_leave(); }); };
+        tells.kept = [this, later] { later([this] { host_->note_box_press(3); }); };
+        noteBox_ = new NoteBox(shown, std::move(tells), page_);
+        noteBox_->ensurePolished();
     }
     const qreal scale = page_->devicePixelRatioF() > 0.0 ? page_->devicePixelRatioF() : 1.0;
-    auto* frame = new QWidget(page_);
-    auto* column = new QVBoxLayout(frame);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(0);
-    auto* editor = new QPlainTextEdit(frame);
-    column->addWidget(editor, 1);
-    auto* said = plainLabel({}, frame);
-    said->setWordWrap(true);
-    said->setEnabled(false);
-    said->setContentsMargins(kPopupPadding, 0, kPopupPadding, 0);
-    said->hide();
-    column->addWidget(said, 0);
-    // Before the handler is connected, so that putting the text in and setting the runs' faces
-    // over it send no edit.
-    editor->setPlainText(text(window.text));
-    noteFrame_ = frame;
-    noteEditor_ = editor;
-    noteSaid_ = said;
-    noteFaces_ = new NoteFaces(editor->document());
-    noteSent_ = typedIn(editor);
-    styleNote(window);
-    // The character the press was on in the note's document, as a place in the editor's: a
-    // rich note's is a place in `/Contents` the host finds (ADR 1770), and a plain note's document
-    // is the editor's own text, so its position is the editor's (ADR 1782); the text's end where
-    // the press was on none.
-    const int place = position < 0          ? -1
-                      : window.rich.empty() ? position
-                                            : host_->note_place(window.note_number,
-                                                                window.note_generation, position);
-    if (place >= 0) {
-        QTextCursor caret = editor->textCursor();
-        caret.setPosition(std::min(place, editor->document()->characterCount() - 1));
-        editor->setTextCursor(caret);
-    } else {
-        editor->moveCursor(QTextCursor::End);
+    const QSize size = noteBox_->fitted(page_->size());
+    const QtSpot spot = host_->note_box_place(static_cast<float>(size.width() * scale),
+                                              static_cast<float>(size.height() * scale));
+    noteBox_->move(qRound(spot.x / scale), qRound(spot.y / scale));
+    noteBox_->show();
+    noteBox_->raise();
+    if (built) {
+        noteBox_->takeTheKeyboard();
     }
-    frame->setGeometry(QRect(qRound(window.x / scale), qRound(window.y / scale),
-                             qRound(window.width / scale), qRound(window.height / scale)));
-    const std::uint32_t number = window.note_number;
-    const std::uint16_t generation = window.note_generation;
-    connect(editor, &QPlainTextEdit::textChanged, this, [this, editor, number, generation] {
-        if (busy_) {
-            return;
-        }
-        // A format set over the text changes the document and no character of it.
-        const QString typed = typedIn(editor);
-        if (typed == noteSent_) {
-            return;
-        }
-        noteSent_ = typed;
-        Busy guard(busy_);
-        const QByteArray utf8 = typed.toUtf8();
-        host_->set_note(number, generation,
-                        rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
-        applyUpdates();
-    });
-    // Escape is read off the editor's own key presses (`eventFilter`), since the window binds the
-    // key for itself.
-    editor->installEventFilter(this);
-    noteNumber_ = number;
-    noteGeneration_ = generation;
-    host_->note_editing(number, generation, true, editor->textCursor().position());
-    frame->show();
-    editor->setFocus(Qt::MouseFocusReason);
-    rebuildPopups();
 }
 
-void MainWindow::styleNote(const QtPopup& window)
+void MainWindow::placeMarkedBar(unsigned char what)
 {
-    if (noteEditor_ == nullptr) {
+    if (what == 3) {
+        if (markedBar_ != nullptr) {
+            markedBar_->takeTheKeyboard();
+        }
         return;
     }
-    // The spans are positions of the text the window answers, so they are set only over that
-    // text; and the faces are the window's, sized at the resolution it draws them at.
-    std::vector<NoteFaces::Span> spans;
-    const QString answered = asPlainText(text(window.text));
-    // The window's text is the note's: an undo, a redo, a script's words or a refusal is what the
-    // editor shows next, or the next key would write the old words back. Not while something typed
-    // here waits, when the window still says what the note held before it (ADR 10546). As the text
-    // sent, so that the change is not one to send.
-    if (typedIn(noteEditor_) != answered && !host_->note_waits(noteNumber_, noteGeneration_)) {
-        const int caret = noteEditor_->textCursor().position();
-        noteSent_ = answered;
-        noteEditor_->setPlainText(answered);
-        QTextCursor put = noteEditor_->textCursor();
-        put.movePosition(QTextCursor::End);
-        put.setPosition(std::min(caret, put.position()));
-        noteEditor_->setTextCursor(put);
-    }
-    const bool same = typedIn(noteEditor_) == answered;
-    const qreal pixelsPerPoint = noteEditor_->logicalDpiX() / 72.0;
-    for (const QtNoteSpan& span : window.spans) {
-        if (!same || span.paragraph >= window.rich.size()) {
-            break;
+    if (markedBar_ != nullptr) {
+        const bool had = markedBar_->isAncestorOf(QApplication::focusWidget());
+        markedBar_->hide();
+        markedBar_->deleteLater();
+        markedBar_ = nullptr;
+        if (had) {
+            page_->setFocus(Qt::OtherFocusReason);
         }
-        const QtRichParagraph& paragraph = window.rich[span.paragraph];
-        if (span.run >= paragraph.runs.size()) {
-            continue;
-        }
-        spans.push_back(NoteFaces::Span{
-            span.start, span.end,
-            runFormat(paragraph.runs[span.run], noteEditor_->font(), pixelsPerPoint, noteEditor_)});
     }
-    noteFaces_->setSpans(std::move(spans));
-    const bool says = same && !window.spans.empty() && !window.editor_not_drawn.empty();
-    noteSaid_->setText(says ? text(window.editor_not_drawn) : QString());
-    noteSaid_->setVisible(says);
+    if (what != 1) {
+        return;
+    }
+    auto* bar = new MarkedBar(text(host_->marked_bar_name()), page_);
+    for (const std::size_t index : host_->marked_bar()) {
+        for (const QtCommandEntry& entry : host_->command_at(index)) {
+            const QString key = chordOf(entry);
+            const QString name = text(entry.label);
+            bar->add(pictureOf(host_->tool_picture(entry.label, false, layoutDirection() == Qt::RightToLeft)),
+                     name, key.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, key), [this, index] {
+                         QTimer::singleShot(0, this, [this, index] {
+                             if (busy_) {
+                                 return;
+                             }
+                             Busy guard(busy_);
+                             placeMarkedBar(2);
+                             host_->choose_command(index);
+                             applyUpdates();
+                         });
+                     });
+        }
+    }
+    bar->adjustSize();
+    const qreal scale = page_->devicePixelRatioF() > 0.0 ? page_->devicePixelRatioF() : 1.0;
+    const QtSpot spot = host_->marked_bar_place(static_cast<float>(bar->width() * scale),
+                                                static_cast<float>(bar->height() * scale));
+    if (!spot.stands) {
+        delete bar;
+        return;
+    }
+    bar->move(qRound(spot.x / scale), qRound(spot.y / scale));
+    bar->show();
+    bar->raise();
+    markedBar_ = bar;
+    // Words are marked on the page, by a key or the pointer, so the next key is the page's: Tab, which
+    // goes into the bar, would leave a button of the window's rows for the one after it.
+    if (qobject_cast<QAbstractButton*>(QApplication::focusWidget()) != nullptr
+        || QApplication::focusWidget() == nullptr) {
+        page_->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void MainWindow::keys(bool arrows)
@@ -5346,21 +5254,6 @@ void MainWindow::keys(bool arrows)
     // Control at the event the message raises (ADR 1771).
     const Qt::KeyboardModifiers held = QGuiApplication::keyboardModifiers();
     host_->keys(held.testFlag(Qt::ShiftModifier), held.testFlag(Qt::ControlModifier), arrows);
-}
-
-void MainWindow::endNote()
-{
-    if (noteEditor_ == nullptr) {
-        return;
-    }
-    noteFrame_->deleteLater();
-    noteFrame_ = nullptr;
-    noteEditor_ = nullptr;
-    noteSaid_ = nullptr;
-    noteFaces_ = nullptr;
-    host_->note_editing(noteNumber_, noteGeneration_, false, -1);
-    page_->setFocus(Qt::OtherFocusReason);
-    rebuildPopups();
 }
 
 // A control kept where it stands with nothing of it painted, or painted again. An effect rather than
@@ -5879,7 +5772,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         QContextMenuEvent asked(QContextMenuEvent::Mouse, QPoint(3, 3),
                                 window.page_->mapToGlobal(QPoint(3, 3)));
         QCoreApplication::sendEvent(window.page_, &asked);
-        const QString page = QStringLiteral("Select All, Text Box, |, Fit Page, Fit Width, "
+        const QString page = QStringLiteral("Select All, Note, Text Box, |, Fit Page, Fit Width, "
                                             "Rotate View Left, Rotate View Right");
         if (open().size() != 1 || lines(open().front()) != page) {
             fail(QStringLiteral("a right click on the page opened %1 menus, the first with \"%2\"")
@@ -5901,7 +5794,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         QKeyEvent key(QEvent::KeyPress, Qt::Key_F10, Qt::ShiftModifier);
         QCoreApplication::sendEvent(window.page_, &key);
         const QString marked =
-            QStringLiteral("Copy, |, Highlight, Underline, Strike Out, |, Find…");
+            QStringLiteral("Copy, |, Highlight, Underline, Wavy Underline, Strike Out, Note, |, Find…");
         if (open().size() != 1 || lines(open().front()) != marked) {
             fail(QStringLiteral("Shift with F10 on marked words opened \"%1\"")
                      .arg(open().isEmpty() ? QString() : lines(open().front())));
@@ -6151,6 +6044,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
                                          QStringLiteral("Panel"),
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),
+                                         QStringLiteral("Mark As"),
                                          QStringLiteral("Ask the Issuers")};
         if (inner != menusInside) {
             fail(QStringLiteral("the menus inside menus are %1").arg(inner.join(QStringLiteral(", "))));
@@ -6787,64 +6681,59 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
                  .arg(size == nullptr ? -2 : size->currentIndex()));
     }
 
-    // 3174-H24: a note's editor shows what the note says after an undo and after a redo, and the
-    // next key adds to that; a no-break space of the file's is still one after a key.
-    const auto says = [&window] {
-        for (const QtPopup& popup : window.host_->popups(9.0F)) {
-            if (popup.retypes) {
-                return asPlainText(text(popup.text));
-            }
-        }
-        return QString();
-    };
-    for (const QtPopup& popup : window.host_->popups(9.0F)) {
-        if (popup.retypes) {
-            window.editNote(popup, -1);
-            break;
-        }
-    }
-    if (window.noteEditor_ == nullptr) {
-        fail(QStringLiteral("the note's window opened no editor"));
-        return failed;
-    }
-    const auto both = [&](const QString& expected, const QString& after) {
-        const QString shows = window.noteEditor_ == nullptr ? QStringLiteral("(no editor)")
-                                                            : typedIn(window.noteEditor_);
-        if (shows != expected || says() != expected) {
-            fail(QStringLiteral("%1, the note's editor shows \"%2\" and the note says \"%3\"")
-                     .arg(after, shows, says()));
-        }
-    };
-    const QString opened = QStringLiteral("a\u00A0b\nc");
-    both(opened, QStringLiteral("as opened"));
-    window.noteEditor_->insertPlainText(QStringLiteral("d"));
-    both(opened + QStringLiteral("d"), QStringLiteral("after a key"));
-    undo();
-    both(opened, QStringLiteral("after the undo"));
-    window.noteEditor_->moveCursor(QTextCursor::End);
-    window.noteEditor_->insertPlainText(QStringLiteral("e"));
-    both(opened + QStringLiteral("e"), QStringLiteral("after a key that follows an undo"));
-
-    // 3419-C03: a key changes the characters it touches, so a line separator and a paragraph
-    // separator of the file's are still themselves after one, in a note and in a field.
+    // The box of a note: its field holds the note's words, a no-break space and the file's own breaks
+    // are still themselves after a key (3174-H24, 3419-C03), and an undo is shown in it.
     const auto keeps = [&fail](const QString& what, const QString& holds, const QString& expected) {
         if (holds != expected) {
             fail(QStringLiteral("after a key, %1 holds \"%2\"")
                      .arg(what, QString::fromLatin1(holds.toUtf8().toPercentEncoding())));
         }
     };
-    for (const QtPopup& popup : window.host_->popups(9.0F)) {
-        if (popup.retypes && popup.note_number != window.noteNumber_) {
-            window.editNote(popup, -1);
-            break;
+    const auto at = [&](auto done) {
+        {
+            Busy guard(window.busy_);
+            done();
+            window.applyUpdates();
         }
-    }
-    window.noteEditor_->moveCursor(QTextCursor::End);
-    window.noteEditor_->insertPlainText(QStringLiteral("d"));
+        turn(20);
+    };
+    const auto typing = [&]() -> QPlainTextEdit* {
+        return window.noteBox_ == nullptr ? nullptr
+                                          : qobject_cast<QPlainTextEdit*>(window.noteBox_->field());
+    };
+    const auto change = [&] { at([&] { window.host_->note_box_press(2); }); };
+    std::vector<std::pair<std::uint32_t, std::uint16_t>> notes;
     for (const QtPopup& popup : window.host_->popups(9.0F)) {
-        if (popup.note_number == window.noteNumber_) {
-            keeps(QStringLiteral("the note"), text(popup.text),
-                  QStringLiteral("a\u2028b\u2029cd"));
+        notes.emplace_back(popup.number, popup.generation);
+    }
+    const QStringList opened{QStringLiteral("a\u00A0b\rc"), QStringLiteral("a\u2028b\u2029c")};
+    for (qsizetype nth = 0; nth < opened.size(); ++nth) {
+        if (static_cast<std::size_t>(nth) >= notes.size()) {
+            fail(QStringLiteral("the page has fewer notes than it states"));
+            return failed;
+        }
+        const auto [number, generation] = notes[static_cast<std::size_t>(nth)];
+        at([&, number = number, generation = generation] { window.host_->open_note(number, generation); });
+        change();
+        if (typing() == nullptr) {
+            fail(QStringLiteral("the note's box has no field to change its words in"));
+            return failed;
+        }
+        typing()->moveCursor(QTextCursor::End);
+        typing()->insertPlainText(QStringLiteral("d"));
+        at([&] { window.host_->note_box_press(3); });
+        change();
+        keeps(QStringLiteral("the note"), text(window.host_->note_box().field_text),
+              opened[nth] + QStringLiteral("d"));
+        at([&] { window.host_->note_box_leave(); });
+        undo();
+        change();
+        keeps(QStringLiteral("the note after an undo"),
+              text(window.host_->note_box().field_text), opened[nth]);
+        at([&] { window.host_->note_box_leave(); });
+        at([&] { window.host_->note_box_leave(); });
+        if (window.noteBox_ != nullptr) {
+            fail(QStringLiteral("the box stays up after Escape"));
         }
     }
     auto* breaks = qobject_cast<QPlainTextEdit*>(window.controls_[10]);

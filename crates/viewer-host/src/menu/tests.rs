@@ -25,9 +25,8 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::RotateView(asked) => Meaning::Send(viewer_core::Command::RotateView(asked)),
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Meaning::Window(WindowAct::ShowChanges),
-        Does::WavyUnderline => {
-            Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
-        }
+        Does::InTheBox(button) => Meaning::Window(WindowAct::InTheBox(button)),
+        Does::State(state) => Meaning::Window(WindowAct::Decide(state)),
         Does::FollowLink
         | Does::Notices
         | Does::ToolBar
@@ -250,9 +249,18 @@ fn each_label_names_what_it_does() {
         ("Underline", "Underline"),
         ("Strike Out", "StrikeOut"),
         ("Wavy Underline", "Squiggly"),
+        ("Note", "Window(Note)"),
         ("Text Box", "Window(FreeText)"),
         ("Attach a File to a Page…", "Window(Files(AttachToPage))"),
         ("Measure", "Window(Measure)"),
+        ("Reply", "Window(InTheBox(Reply))"),
+        ("Done", "Window(InTheBox(Done))"),
+        ("Accepted", "Window(Decide(Accepted))"),
+        ("Rejected", "Window(Decide(Rejected))"),
+        ("Cancelled", "Window(Decide(Cancelled))"),
+        ("Undecided", "Window(Decide(NothingIndicated))"),
+        ("Ticked", "Window(Decide(Marked))"),
+        ("Not Ticked", "Window(Decide(Unmarked))"),
         ("Show the Signed Version", "Window(SignedRevision)"),
         ("Fetch the Trusted Lists", "Window(TrustedLists)"),
         ("Fetch the Revocation Status", "Window(FetchRevocation)"),

@@ -290,29 +290,7 @@ impl Host {
         // one of them moves, and left alone otherwise. Reported on what the *answer* held rather
         // than on what could be placed, so that a window with no area is a line rather than a
         // silence.
-        let popups = match self.state.viewer.query(Query::Popups) {
-            Answer::Popups(windows) => windows,
-            _ => Vec::new(),
-        };
-        let typed = self.note_typed.is_some_and(|note| !self.waits(note));
-        if typed {
-            self.note_typed = None;
-        }
-        if typed || popups != self.popups_shown || sitting != self.popups_in {
-            self.popups_in = sitting;
-            self.update.popups = true;
-            if !popups.is_empty() || !self.popups_shown.is_empty() {
-                self.state.trace.say(
-                    Topic::Panel,
-                    format_args!(
-                        "{} of {} §12.5.6.14 popup window(s) placed",
-                        viewer_host::popup::windows(&popups).len(),
-                        popups.len()
-                    ),
-                );
-            }
-            self.popups_shown = popups;
-        }
+        self.mind_the_popups();
         remade == Remake::Everything && !another
     }
 }

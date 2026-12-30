@@ -687,6 +687,9 @@ impl App {
             self.redraw();
             return;
         }
+        if !self.control && self.wheel_the_note(at(self.cursor), by) {
+            return;
+        }
         // The tools have nothing to scroll, and the page beneath them is not what was pointed at.
         if self.tool_at(at(self.cursor)).is_some() {
             return;

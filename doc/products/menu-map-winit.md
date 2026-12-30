@@ -145,19 +145,20 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: by its key only | by its key | H; in Edit |  |
 | Underline |  | U | missing in every window; beneath it is there | missing |  | ADR 10829 |
-| Wavy Underline |  |  | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Wavy Underline |  | J | there, in the list and by the right button | not in this window | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: by its key only | by its key | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath | missing |  | ADR 10829 |
 | · | | | | | | |
-| Note |  | N | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Note |  | N | there, in the list and by the right button | not in this window | N; in Comment | ADR 10829, 11354 |
 | Text Box |  | T | there elsewhere: by its key only | not in this window | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath | missing |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath | missing |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there, in the list | not in this window | Ctrl+Shift+D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: by its key only | by its key | M; in View | ADR 10976 |
 | · | | | | | | |
-| Reply |  |  | missing in every window; beneath it is there | missing |  | ADR 10832, 10957 |
-| Done |  |  | missing in every window; beneath it is there | missing |  | ADR 10832 |
+| Reply |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11354 |
+| Done |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11356 |
+| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there, in the list and by the right button | not in this window | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath | missing |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath | missing |  | ADR 10959 |
 | Add Comments from Files… |  |  | missing beneath | missing |  | ADR 10959 |
@@ -252,7 +253,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page, Next Page | buttons | there |
 | Zoom Out, Zoom In | buttons | there |
 | zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | there |
-| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | there; *Note* is missing beneath |
+| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | there |
 | Find… | button or field | there |
 | the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | there; *Pages* is missing beneath |
 | Save, Print… | buttons | there |
@@ -273,7 +274,7 @@ The bars are there, each with the tools of its list that exist, but for *Pages*,
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right · Find a Command…*), marked words (*Copy · Highlight · Underline · Strike Out · Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right · Find a Command…*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note · Find…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|

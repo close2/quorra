@@ -450,7 +450,7 @@ pub(super) fn face_of(label: &'static str, words: bool) -> gtk4::Box {
 }
 
 /// What a button's tooltip says: its name and its key, and beneath them `about`.
-fn tip(entry: &Entry, about: &str) -> String {
+pub(super) fn tip(entry: &Entry, about: &str) -> String {
     let chord = accelerator(entry)
         .and_then(gtk4::accelerator_parse)
         .map(|(key, held)| gtk4::accelerator_get_label(key, held));

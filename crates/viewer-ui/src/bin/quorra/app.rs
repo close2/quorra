@@ -298,6 +298,8 @@ pub(crate) struct Showing {
     /// two documents of one producer number theirs alike, so what is held in this one is never
     /// moved or deleted in another (ADR 9746).
     pub(crate) arranging: viewer_host::Annotating,
+    /// The box of a note on this document's page, and what was typed there and not kept.
+    pub(crate) noting: viewer_host::noting::Noting,
     /// The free text rectangle being drawn on this document's page.
     pub(crate) drawing: Option<Drawing>,
     /// The line a file is attached to this document or removed from it by.
@@ -337,6 +339,7 @@ impl Showing {
             choosing: None,
             list_asked: None,
             arranging: viewer_host::Annotating::default(),
+            noting: viewer_host::noting::Noting::default(),
             drawing: None,
             filing: crate::filing::Filing::default(),
             keeping: viewer_host::keeping::Keeping::default(),
@@ -912,6 +915,14 @@ pub(crate) struct App {
     /// drawn on its own page, but holding an annotation is the same gesture in every window and
     /// the same edits at its end (ADR 8389).
     pub(crate) arranging: viewer_host::Annotating,
+    /// The box of a note on this document's page, and what was typed there and not kept.
+    pub(crate) noting: viewer_host::noting::Noting,
+    /// The bar at this document's marked words.
+    pub(crate) marked_bar: viewer_host::marked_bar::MarkedBar,
+    /// This window's half of the two: the caret, and what has the keyboard.
+    pub(crate) at_the_note: crate::noting::AtTheNote,
+    /// The name a person's notes bear, and whether they were asked for one.
+    pub(crate) preferences: viewer_host::Preferences,
     /// Whether §8.11.4.5's print operation is running, which is what this window shows while it is.
     ///
     /// **This host shows what would print, and prints from a panel of its own.** There is no
@@ -1089,6 +1100,8 @@ pub(crate) struct Launching {
     pub(crate) trusting: viewer_host::Trusting,
     /// [`App::typing_language`]'s value.
     pub(crate) typing_language: viewer_host::typing::Typing,
+    /// [`App::preferences`]' value.
+    pub(crate) preferences: viewer_host::Preferences,
     /// [`App::separations`]' value.
     pub(crate) separations: bool,
     /// The panel's fonts, where they loaded.
@@ -1136,6 +1149,7 @@ impl App {
             standing,
             archive,
             trusting,
+            preferences,
             typing_language,
             separations,
             chrome,
@@ -1295,6 +1309,10 @@ impl App {
             platform_clipboard: viewer_ui::clipboard::Clipboard::new(),
             drawing: None,
             arranging: viewer_host::Annotating::default(),
+            noting: viewer_host::noting::Noting::default(),
+            marked_bar: viewer_host::marked_bar::MarkedBar::default(),
+            at_the_note: crate::noting::AtTheNote::default(),
+            preferences,
             printing: false,
             answered_during_the_print: std::collections::VecDeque::new(),
             close_asked: false,
@@ -1476,6 +1494,7 @@ impl App {
         if !temporary {
             self.arranging.end_the_drag();
         }
+        self.no_note_in_sight();
         if matches!(self.drawing, Some(Drawing::From(_))) {
             self.drawing = Some(Drawing::Armed);
         }
@@ -1501,6 +1520,7 @@ impl App {
             choosing: self.choosing.take(),
             list_asked: self.list_asked.take(),
             arranging: std::mem::take(&mut self.arranging),
+            noting: std::mem::take(&mut self.noting),
             drawing: self.drawing.take(),
             filing: std::mem::take(&mut self.filing),
             keeping: std::mem::take(&mut self.keeping),
@@ -1534,6 +1554,7 @@ impl App {
             choosing,
             list_asked,
             arranging,
+            noting,
             drawing,
             filing,
             keeping,
@@ -1562,6 +1583,7 @@ impl App {
         self.choosing = choosing;
         self.list_asked = list_asked;
         self.arranging = arranging;
+        self.noting = noting;
         self.drawing = drawing;
         self.filing = filing;
         self.keeping = keeping;
@@ -1606,6 +1628,8 @@ impl App {
     /// 9746). A list asked for goes too: the field is the old file's, and so was the question.
     pub(crate) fn let_go_of_the_document(&mut self) {
         self.arranging = viewer_host::Annotating::default();
+        self.noting = viewer_host::noting::Noting::default();
+        self.no_note_in_sight();
         self.drawing = None;
         self.list_asked = None;
         self.signed_shown = 0;

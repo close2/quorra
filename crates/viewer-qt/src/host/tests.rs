@@ -43,36 +43,13 @@ use viewer_host::form::ControlKind;
 use viewer_host::panel::{PanelRow, RowAction};
 use viewer_host::trace::Trace;
 
-/// A byte of `/Contents` and a position of Qt's plain text document over it are one place
-/// both ways round: a carriage return and line feed together are one block separator, a
-/// letter outside the basic plane two units (ADR 1782).
-#[test]
-fn a_note_s_bytes_and_its_editor_s_positions_are_one_place() {
-    let contents = "a\r\nb\u{1F600}c\rd";
-    // a ␍␊ b 😀 c ␍ d — positions 0 1 2 3 5 6 7, bytes 0 1 3 4 8 9 10.
-    let places = [(0, 0), (1, 1), (3, 2), (4, 3), (8, 5), (9, 6), (10, 7)];
-    for (byte, position) in places {
-        assert_eq!(
-            super::notes::editor_position(contents, byte),
-            Some(position)
-        );
-        assert_eq!(super::notes::contents_byte(contents, position), byte);
-    }
-    assert_eq!(
-        super::notes::editor_position(contents, 5),
-        None,
-        "inside a character"
-    );
-    assert_eq!(super::notes::contents_byte(contents, 99), contents.len());
-}
-
 /// §12.5.6.2 as Issue #90 corrects it: "When providing the Contents key, if separating text into
 /// paragraphs, a CARRIAGE RETURN (0Dh) shall be used and not, for example, a LINE FEED character
 /// (0Ah)." The plain text Qt's editor hands back spells every break a line feed
 /// (`QTextDocument::toPlainText`), and the note the window then shows, and a save writes, has a
 /// carriage return in each place (ADR 5533).
 #[test]
-fn a_note_typed_into_the_qt_editor_separates_its_paragraphs_with_carriage_returns() {
+fn a_note_typed_into_the_qt_box_separates_its_paragraphs_with_carriage_returns() {
     let path = std::env::temp_dir().join(format!(
         "pdf-viewer-qt-note-paragraphs-{}.pdf",
         std::process::id()
@@ -88,8 +65,13 @@ fn a_note_typed_into_the_qt_editor_separates_its_paragraphs_with_carriage_return
     )
     .expect("write the document");
     let mut host = opened_under(&path, viewer_core::RestrictionLevel::Off);
-    host.note_editing(4, 0, true, -1);
-    host.set_note(4, 0, "one\ntwo");
+    let popup = host.popups_shown[0].annotation;
+    host.open_note(popup.number, popup.generation);
+    host.at_the_note_box(|noting, viewer, preferences| {
+        noting.press(viewer, preferences, viewer_host::noting::Button::Change)
+    });
+    host.note_box_typed("one\ntwo");
+    host.at_the_note_box(|noting, viewer, preferences| noting.keep(viewer, preferences));
     let shown = match host.state.viewer.query(viewer_core::Query::Popups) {
         viewer_core::Answer::Popups(windows) => windows
             .into_iter()

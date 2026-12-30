@@ -14,7 +14,7 @@ use viewer_host::in_order::{self, Behind, Given};
 use winit::event::ElementState;
 use winit::keyboard::{Key, SmolStr};
 
-use super::{Target, Typing};
+use super::Typing;
 use crate::app::App;
 use crate::trace::Topic;
 
@@ -527,7 +527,7 @@ impl App {
 
     /// Whether what is being typed into is still on the screen to take a key.
     fn stands(&self, typing: Typing) -> bool {
-        matches!(typing.target, Target::Note(_)) || self.aimed(typing).is_some()
+        self.aimed(typing).is_some()
     }
 
     /// After a read was taken in and what waited behind it carried out: letters typed beside a turn go on

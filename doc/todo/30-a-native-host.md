@@ -205,8 +205,8 @@ These are the places where a native host's shape differs from the tier-2 host's,
   all three from `viewer_host::popup`'s shared readings of each run — faces, right-to-left order,
   spacing and scales, tab stops with their leaders, a list tag — and the C ABI hands the runs, the
   stops and the leaders over (ADRs 1642, 1654, 1655, 1667, 1679, 1690, 1722, 1726); Pango states no
-  per-run glyph scale, so `quorra-gtk` says one (ADR 1666). A text note is retyped in its window in
-  all three, the editor starting at the character the press was on (ADRs 1739, 1770, 1782); a
+  per-run glyph scale, so `quorra-gtk` says one (ADR 1666). A text note is written and
+  answered in a box of the window's own in all three (ADR 11354); a
   reply stating no popup is a comment in its note's window (ADRs 1726, 1727); and a carriage return
   followed by a line feed is one paragraph break in every note window, split once by
   `viewer_host::popup::paragraphs` (ADR 1798). §12.3.5's collection is shown in all three. A

@@ -129,6 +129,7 @@ fn main() {
         .cpp_file("cpp/window.h")
         .cpp_file("cpp/context_menu.cpp")
         .cpp_file("cpp/message_line.cpp")
+        .cpp_file("cpp/noting.cpp")
         .cpp_file("cpp/ribbon.cpp")
         .cpp_file("cpp/tools.cpp")
         .cpp_file("cpp/window.cpp")
@@ -136,6 +137,8 @@ fn main() {
     println!("cargo::rerun-if-changed=cpp/context_menu.cpp");
     println!("cargo::rerun-if-changed=cpp/message_line.cpp");
     println!("cargo::rerun-if-changed=cpp/message_line.h");
+    println!("cargo::rerun-if-changed=cpp/noting.cpp");
+    println!("cargo::rerun-if-changed=cpp/noting.h");
     println!("cargo::rerun-if-changed=cpp/parts.h");
     println!("cargo::rerun-if-changed=cpp/ribbon.cpp");
     println!("cargo::rerun-if-changed=cpp/ribbon.h");

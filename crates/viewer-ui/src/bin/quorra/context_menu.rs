@@ -238,6 +238,7 @@ impl App {
                 self.find.note.clear();
                 self.redraw();
             }
+            Some(CarriedOut::InTheBoxOf(comment, act)) => self.note_from_a_menu(comment, act),
             Some(CarriedOut::Close(tab)) => self.close_the_tab(tab),
         }
     }

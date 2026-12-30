@@ -39,7 +39,7 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 | Words | Highlight (Highlight) | Underline (Text Underline), Strike Out (Text Strikethrough), Suggest Changes (Text Grammar Wand) | Wavy Underline (own) |
 | On the page | Note (Note Add), Text Box (TextBox), Stamp (own), Draw (Ink Stroke) | Measure (Ruler) | Attach a File to a Page… (Attach) |
 | Look of the tool |  | My Tools (Toolbox) |  |
-| Answers |  | Reply (Arrow Reply), Done (Checkmark Circle), Next Comment (Comment Arrow Right) |  |
+| Answers |  | Reply (Arrow Reply), Done (Checkmark Circle), Next Comment (Comment Arrow Right) | Mark As (words) |
 | Pass on |  |  | Save My Comments… (Comment Multiple), Add Comments from Files… (Comment Add) |
 
 ### Edit, Alt E
@@ -94,5 +94,5 @@ On what is held (a drawing, a picture, marked words) one group more stands at th
 
 ## Counted
 
-Every entry of the maps has its place here; 122 have a picture in the family, 6 are drawn by us (Sign Several…, Wavy Underline, Stamp, Redact…, Mark Every Page…, Remove an Attached File…), 7 stand with words alone; Undo, Redo and *more* have the family's Arrow Undo, Arrow Redo and More Horizontal. *Crop* and *Crop Pages…*, the two *Attach* and the two
+Every entry of the maps has its place here; 122 have a picture in the family, 6 are drawn by us (Sign Several…, Wavy Underline, Stamp, Redact…, Mark Every Page…, Remove an Attached File…), 8 stand with words alone; Undo, Redo and *more* have the family's Arrow Undo, Arrow Redo and More Horizontal. *Crop* and *Crop Pages…*, the two *Attach* and the two
 *Stop* share a picture, because each is the same act on one thing and on many. The list is kept in the table once that is built, and this page then goes.
