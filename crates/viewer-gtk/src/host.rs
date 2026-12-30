@@ -124,6 +124,9 @@ mod rich_text;
 mod settings;
 #[cfg(test)]
 mod shown_here;
+mod signature_strip;
+#[cfg(test)]
+mod signature_strip_tests;
 mod sounds;
 pub(crate) mod stand_in;
 mod tabs;
@@ -337,6 +340,12 @@ pub(crate) struct Chrome {
     /// outlines it — where it is, or where the drag in progress would put it — in the same pixels.
     /// Its handles are this platform's to draw (ADR 8389).
     held: Option<[f32; 8]>,
+    /// The frames round what is signed or looks so, and the shade while a card is open
+    /// (`viewer_host::signature_strip`), in the same pixels.
+    over: viewer_host::signature_strip::Over,
+    /// Where the box over the page stands, in logical pixels: it is beneath this layer, and the shade
+    /// leaves it light.
+    card: Option<[f64; 4]>,
     /// Device pixels per logical pixel, because GTK draws in logical ones.
     scale: f64,
 }
@@ -449,6 +458,10 @@ struct Ui {
     /// to the file navigation view" — the same way full screen takes the notebook out, and for
     /// the same reason: a `GtkPaned` keeps a position that was set (ADR 1252).
     page_area: gtk4::Overlay,
+    /// The page's area and the strip beside it, under the line.
+    beside: gtk4::Box,
+    /// The strip that says who signed.
+    strip: signature_strip::StripWidgets,
     /// The line above the page and its place (ADR 11213).
     message: message_line::Place,
     /// The tools beside the page, which are what §12.2's `/HideToolbar` hides here with the find

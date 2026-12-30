@@ -245,6 +245,7 @@ pub mod saving;
 pub mod script_asks;
 pub mod script_timers;
 pub mod settings_dialogue;
+pub mod signature_strip;
 pub mod sound;
 pub mod spool;
 pub mod stamp;

@@ -582,6 +582,12 @@ pub enum WindowAct {
     /// A note: beside the marked words, or where the next press is ([`crate::noting::note_by_key`],
     /// ADR 11354).
     Note,
+    /// The strip beside the page turned off, or on again ([`crate::signature_strip::named`]), which a menu
+    /// names.
+    SignatureLayer,
+    /// The card that says whether the document is signed ([`crate::signature_strip::named`]), which a menu
+    /// names.
+    IsThisSigned,
     /// This button of the open note's box pressed ([`crate::noting::named`]), which a menu names.
     InTheBox(crate::noting::Button),
     /// §12.5.6.3's state set on the comment whose box is open ([`crate::noting::named`]), which a menu

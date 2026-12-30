@@ -134,6 +134,7 @@ fn main() {
         .cpp_file("cpp/recent.cpp")
         .cpp_file("cpp/ribbon.cpp")
         .cpp_file("cpp/settings.cpp")
+        .cpp_file("cpp/signature_strip.cpp")
         .cpp_file("cpp/start.cpp")
         .cpp_file("cpp/tools.cpp")
         .cpp_file("cpp/window.cpp")
@@ -152,6 +153,8 @@ fn main() {
     println!("cargo::rerun-if-changed=cpp/ribbon.h");
     println!("cargo::rerun-if-changed=cpp/settings.cpp");
     println!("cargo::rerun-if-changed=cpp/settings.h");
+    println!("cargo::rerun-if-changed=cpp/signature_strip.cpp");
+    println!("cargo::rerun-if-changed=cpp/signature_strip.h");
     println!("cargo::rerun-if-changed=cpp/start.cpp");
     println!("cargo::rerun-if-changed=cpp/tools.cpp");
     println!("cargo::rerun-if-changed=cpp/tools.h");

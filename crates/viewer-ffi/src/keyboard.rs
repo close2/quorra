@@ -499,19 +499,21 @@ impl ActKind {
             // The caller asks for a place, and the window knows that the copy is one without a password
             // (`Window::save_copy`, ADR 11375).
             WindowAct::SaveCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
-            // Dimmed in a caller's window, or carried out by the window itself, so no caller is handed
-            // it (ADR 11402).
-            WindowAct::Remembered(_) => Self::Nothing,
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
-            // The box of a note is nothing the header has an act for, and the window says so itself. A
-            // copy with a password is dimmed in a caller's window, so no caller is handed it (ADR 11375).
+            // The box of a note and the strip beside the page are nothing the header has an act for, and
+            // the window says so itself. A copy with a password is dimmed in a caller's window, so no
+            // caller is handed it (ADR 11375). The last files are dimmed there too, or carried out by the
+            // window itself (ADR 11402).
             WindowAct::Note
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_)
+            | WindowAct::Remembered(_)
+            | WindowAct::SignatureLayer
+            | WindowAct::IsThisSigned
             | WindowAct::LockedCopy => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument

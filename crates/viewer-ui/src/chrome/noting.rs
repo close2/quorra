@@ -92,12 +92,12 @@ struct Laid {
 }
 
 /// The two sizes of its letters.
-fn sizes(scale: f32) -> (f32, f32) {
+pub(super) fn sizes(scale: f32) -> (f32, f32) {
     ((TEXT_SIZE + 1.0) * scale, TEXT_SIZE * scale)
 }
 
 /// `text` cut so that it fits `room`, with an ellipsis where it was cut.
-fn cut(chrome: &Chrome, text: &str, size: f32, style: Style, room: f32) -> String {
+pub(super) fn cut(chrome: &Chrome, text: &str, size: f32, style: Style, room: f32) -> String {
     if chrome.width(text, size, style) <= room {
         return text.to_owned();
     }
@@ -592,7 +592,7 @@ pub struct Over {
 
 impl Over {
     /// Nothing drawn over it yet.
-    fn empty(&self) -> DisplayList {
+    pub(super) fn empty(&self) -> DisplayList {
         #[expect(
             clippy::cast_precision_loss,
             reason = "a window's extent in pixels, which is thousands"
@@ -603,7 +603,7 @@ impl Over {
 }
 
 /// Paper with a line round it.
-fn paper(list: &mut DisplayList, (x, y, wide, tall): Rectangle, scale: f32) {
+pub(super) fn paper(list: &mut DisplayList, (x, y, wide, tall): Rectangle, scale: f32) {
     let edge = scale.max(1.0);
     rectangle(
         list,

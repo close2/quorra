@@ -31,9 +31,9 @@ Since ADRs [11386](../adr/11386-a-value-that-changes-under-its-control-is-owed.m
 |---|---|
 | there | 10 |
 | there elsewhere | 40 |
-| missing in this window only | 6 |
+| missing in this window only | 7 |
 | missing, though beneath it is there | 30 |
-| missing beneath | 55 |
+| missing beneath | 54 |
 
 ## The menus
 
@@ -124,7 +124,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Tool Bar |  |  | missing beneath |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
 | Menu Bar |  | F9 | missing beneath |  | ADR 10750 |
-| Signature Layer |  |  | missing beneath |  | ADR 11102 |
+| Signature Layer |  |  | missing in this window only: dimmed with its reason; the C interface has no call for the strip |  | ADR 11102, 11427 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | Esc while the bar warns |  |
@@ -216,7 +216,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath |  | ADR 10923 |
 | · | | | | | |
-| Is This Signed? |  |  | there elsewhere: notes and the panel *About* |  | ADR 11107, 10900, 10903 |
+| Is This Signed? |  |  | there elsewhere: notes and the panel *About*; the entry is dimmed with its reason |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there, and in the menu over a signature | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly |  | ADR 10916 |

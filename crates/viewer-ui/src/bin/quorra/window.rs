@@ -222,11 +222,13 @@ impl App {
             return;
         }
         self.dragging = element == ElementState::Pressed;
-        if element == ElementState::Released {
-            self.clicked_for_a_note(at);
-        }
+        let told_at = if element == ElementState::Released {
+            self.clicked_for_a_note(at)
+        } else {
+            at
+        };
         self.dispatch(Command::Pointer {
-            at,
+            at: told_at,
             action: match element {
                 ElementState::Pressed => PointerAction::Pressed,
                 ElementState::Released => PointerAction::Released,
@@ -497,6 +499,7 @@ impl ApplicationHandler for App {
                 if !self.pointed_at_the_context_menu()
                     && (self.dragging
                         || !(self.pointed_at_the_note(crate::app::at(self.cursor))
+                            || self.pointed_at_the_signatures(crate::app::at(self.cursor))
                             || self.pointed_at_the_tools()
                             || self.pointed_at_the_line()))
                 {
@@ -541,7 +544,7 @@ impl ApplicationHandler for App {
                 }
                 self.tell_the_opening();
                 self.dispatch(Command::Resize {
-                    width: size.width.saturating_sub(self.panel.inset(scale)).max(1),
+                    width: self.page_width(size.width),
                     height: size.height.saturating_sub(self.room.row()).max(1),
                     scale,
                 });
@@ -831,6 +834,13 @@ impl App {
         {
             return;
         }
+        if element == ElementState::Pressed
+            && !self.menu.shown
+            && self.card_up().is_none()
+            && self.pressed_the_signatures(at)
+        {
+            return;
+        }
         if self.menu.shown {
             if element == ElementState::Pressed {
                 self.pressed_the_menu(at);
@@ -952,8 +962,10 @@ impl App {
                 || self.commands_key(key)
                 || self.about_key(key)
                 || self.comments_key(key)
+                || self.signatures_key(key)
                 || self.tools_key(key)
-                || self.line_key(key))
+                || self.line_key(key)
+                || (*key == Key::Named(NamedKey::F6) && self.enter_the_signatures()))
         {
             return;
         }
@@ -982,6 +994,7 @@ impl App {
             || self.about.shown
             || self.typed_line_is_up()
             || self.note_takes_the_keys()
+            || self.signatures.has_the_keyboard()
     }
 
     /// [`Self::pressed_at`], for a key that no question and no print panel takes and whose turn has come,
@@ -1381,6 +1394,9 @@ impl App {
             viewer_host::WindowAct::InTheBox(_) | viewer_host::WindowAct::Decide(_) => {
                 self.note_named(act);
             }
+            viewer_host::WindowAct::SignatureLayer | viewer_host::WindowAct::IsThisSigned => {
+                self.about_the_signatures(act);
+            }
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
             viewer_host::WindowAct::GoToPage => self.type_a_page(),
             viewer_host::WindowAct::FreeText => {
@@ -1551,7 +1567,7 @@ impl App {
         // first `Resize` is the first chance to say how much of it the page has.
         self.give_the_line_its_row();
         self.dispatch(Command::Resize {
-            width: size.width.saturating_sub(self.panel.inset(scale)).max(1),
+            width: self.page_width(size.width),
             height: size.height.saturating_sub(self.room.row()).max(1),
             scale,
         });

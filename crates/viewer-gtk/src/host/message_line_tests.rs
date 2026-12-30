@@ -83,7 +83,7 @@ fn a_plain_document_makes_no_line_and_no_row() {
     let host = host.borrow();
     assert!(host.ui.message.line().is_none());
     assert!(!host.ui.message.is_dressed(), "not even its colours");
-    assert_eq!(host.ui.page_area.margin_top(), 0);
+    assert_eq!(host.ui.beside.margin_top(), 0);
 }
 
 #[gtk4::test]
@@ -100,7 +100,7 @@ fn a_damaged_file_says_so_in_a_row_that_was_kept_for_it() {
     {
         let host = host.borrow();
         let line = host.ui.message.line().expect("it stands");
-        let margin = host.ui.page_area.margin_top();
+        let margin = host.ui.beside.margin_top();
         assert!(margin > 0, "its row was there before page one");
         assert!(
             line.height() <= margin,
@@ -121,10 +121,10 @@ fn a_damaged_file_says_so_in_a_row_that_was_kept_for_it() {
     };
     host.borrow_mut().hide_the_line(front);
     assert!(host.borrow().ui.message.line().is_none());
-    assert!(host.borrow().ui.page_area.margin_top() > 0);
+    assert!(host.borrow().ui.beside.margin_top() > 0);
     host.borrow_mut()
         .dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
-    assert_eq!(host.borrow().ui.page_area.margin_top(), 0);
+    assert_eq!(host.borrow().ui.beside.margin_top(), 0);
 }
 
 /// Another size of the window moves the page too: the row of a line that stands stays, and the row of one
@@ -150,10 +150,7 @@ fn another_size_gives_back_the_row_of_a_line_that_is_gone() {
             rest();
         };
         grow();
-        assert!(
-            host.borrow().ui.page_area.margin_top() > 0,
-            "the line stands"
-        );
+        assert!(host.borrow().ui.beside.margin_top() > 0, "the line stands");
         let front = {
             let host = host.borrow();
             let document = host.state.documents.focused();
@@ -162,9 +159,9 @@ fn another_size_gives_back_the_row_of_a_line_that_is_gone() {
         };
         host.borrow_mut().hide_the_line(front);
         rest();
-        assert!(host.borrow().ui.page_area.margin_top() > 0, "nothing moved");
+        assert!(host.borrow().ui.beside.margin_top() > 0, "nothing moved");
         grow();
-        assert_eq!(host.borrow().ui.page_area.margin_top(), 0);
+        assert_eq!(host.borrow().ui.beside.margin_top(), 0);
         turn_until(&host, "gave the page the whole room", |host| {
             let whole = super::window::device(host.ui.message.around.height(), host.scale);
             Some(host.state.viewport.1) == whole
@@ -194,7 +191,7 @@ fn the_page_takes_the_room_of_a_row_that_went_by_itself() {
     let window = host.borrow().ui.window.clone();
     window.set_default_size(window.width().saturating_add(60), window.height());
     turn_until(&host, "took the row back", |host| {
-        host.ui.page_area.margin_top() == 0
+        host.ui.beside.margin_top() == 0
     });
     let held = host.borrow();
     rest();
@@ -212,13 +209,9 @@ fn a_line_that_comes_later_takes_a_row_only_when_the_page_moves() {
     host.raise(Some(document), about::written(Err("the disk is full")));
     host.show_the_line();
     assert!(host.ui.message.line().is_some());
-    assert_eq!(
-        host.ui.page_area.margin_top(),
-        0,
-        "the page keeps its place"
-    );
+    assert_eq!(host.ui.beside.margin_top(), 0, "the page keeps its place");
     host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
-    assert!(host.ui.page_area.margin_top() > 0);
+    assert!(host.ui.beside.margin_top() > 0);
     // The same document's second word of it takes the first one's place, and nothing is made twice.
     let lines = {
         let around = host.ui.message.around.observe_children();
@@ -235,7 +228,7 @@ fn a_tasks_bar_moves_no_page() {
     rest();
     let mut host = host.borrow_mut();
     let place = |host: &Host| match host.state.viewer.query(Query::PageGeometry(0)) {
-        Answer::Geometry(page) => (page.origin, page.scale, host.ui.page_area.margin_top()),
+        Answer::Geometry(page) => (page.origin, page.scale, host.ui.beside.margin_top()),
         _ => panic!("the page is shown"),
     };
     let before = place(&host);
@@ -257,7 +250,7 @@ fn a_tasks_bar_moves_no_page() {
     );
     assert_eq!(place(&host), before);
     host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
-    assert!(host.ui.page_area.margin_top() > bar, "both have a row");
+    assert!(host.ui.beside.margin_top() > bar, "both have a row");
 }
 
 #[gtk4::test]
@@ -343,7 +336,7 @@ fn a_turned_view_is_said_in_a_row_and_the_page_fits_beneath_it() {
     });
     host.borrow_mut()
         .dispatch(Command::RotateView(RotateView::Left));
-    assert!(host.borrow().ui.page_area.margin_top() > 0);
+    assert!(host.borrow().ui.beside.margin_top() > 0);
     turn_until(&host, "said that only the view is turned", |host| {
         shown(host)
             .iter()

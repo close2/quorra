@@ -195,6 +195,17 @@ pub(super) fn of_the_comment(
     (left, top, 0.0, 0.0)
 }
 
+/// A third of the way down the page that shows, for a box that is about no place on it.
+pub(super) fn in_the_middle(viewer: &dyn Answering) -> Rect {
+    let page = match viewer.query(Query::CurrentPage) {
+        Answer::Page { index, .. } => drawn(viewer, index),
+        _ => None,
+    };
+    page.map_or((0.0, 0.0, 0.0, 0.0), |((x, y), (wide, tall), _)| {
+        (x.max(0.0) + wide / 3.0, y.max(0.0) + tall / 5.0, 0.0, 0.0)
+    })
+}
+
 /// All that is marked, with `at` beside it: what the box of a note about marked words must leave in
 /// sight. `at` alone where nothing is marked any more.
 pub(super) fn with_the_marking(viewer: &dyn Answering, at: (f32, f32)) -> Rect {

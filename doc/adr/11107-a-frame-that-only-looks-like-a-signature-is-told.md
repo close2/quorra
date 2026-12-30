@@ -4,6 +4,8 @@ Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Cla
 
 Corrects ADR 10925, point 6, and ADR 10900, point 1.
 
+**Built** (ADR 11428): points 2 to 7. Points 1 and 8 are not: the rate has not been measured, so the line above the page says nothing of a drawing.
+
 ## Context
 
 **Elsewhere.** Nothing is said. Of 19 who used a browser that checks nothing, 7 thought it had checked [H-human]. A signing service explains on a help page that its

@@ -176,6 +176,19 @@ fn a_damaged_form_is_told_of_in_one_line_that_keeps_the_page_where_it_is() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// The strip beside the page (ADR 11427): beside the page in a wide window and in a narrow one, reached
+/// with F6, and a plate that Enter opens.
+#[test]
+fn the_strip_stands_beside_the_page_and_f6_reaches_it() {
+    let document = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../viewer-core/tests/fixtures/signature_marks/one-signed-one-drawn.pdf"
+    ));
+    let failed =
+        on_the_window_thread(move || crate::bridge::ffi::strip_checks(Box::new(opened(document))));
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// The first page of a form drawn while it is read is drawn for the window less the line's row, and its
 /// first frame is finished from that drawing (ADR 11214). The read is held until the drawing begins, which
 /// a slow page's is by its length, so no speed of a machine decides it.

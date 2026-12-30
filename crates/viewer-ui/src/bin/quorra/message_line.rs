@@ -90,7 +90,7 @@ impl App {
             && let Some((width, height, scale)) = self.window()
         {
             queue.push_front(Command::Resize {
-                width: width.saturating_sub(self.inset()).max(1),
+                width: self.page_width(width),
                 height: height.saturating_sub(self.room.row()).max(1),
                 scale,
             });
@@ -370,7 +370,7 @@ impl App {
     }
 
     /// A key as the line has it while the keyboard is on it, or F6, which brings the keyboard to it and
-    /// back to the page. Whether it was one of them.
+    /// on to the strip beside the page, or back to the page. Whether it was one of them.
     pub(crate) fn line_key(&mut self, key: &Key<&str>) -> bool {
         let Some(line) = self.the_line() else {
             self.line.chosen = None;
@@ -397,7 +397,11 @@ impl App {
                 self.line.open = false;
                 self.line.chosen = Some(0);
             }
-            Key::Named(NamedKey::Escape | NamedKey::F6) => self.line.chosen = None,
+            Key::Named(NamedKey::F6) => {
+                self.line.chosen = None;
+                self.enter_the_signatures();
+            }
+            Key::Named(NamedKey::Escape) => self.line.chosen = None,
             Key::Named(NamedKey::Tab) if self.shift => self.line.chosen = Some(before),
             Key::Named(NamedKey::Tab | NamedKey::ArrowRight | NamedKey::ArrowDown) => {
                 self.line.chosen = Some(after);

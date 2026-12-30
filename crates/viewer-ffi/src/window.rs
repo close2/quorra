@@ -1333,6 +1333,9 @@ impl Window {
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => {
                 self.say(crate::menu::NO_BOX);
             }
+            WindowAct::SignatureLayer | WindowAct::IsThisSigned => {
+                self.say(crate::menu::NO_STRIP);
+            }
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {

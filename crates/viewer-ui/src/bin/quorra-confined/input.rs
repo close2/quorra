@@ -444,6 +444,8 @@ impl Host {
             | WindowAct::Note
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_)
+            | WindowAct::SignatureLayer
+            | WindowAct::IsThisSigned
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument

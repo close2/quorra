@@ -6356,6 +6356,17 @@ errands() {
     ERRAND_MARK=0; STEPS_TAKEN=0
     done_in who-signed 0 'that signature is\|It does not answer the third\|that signature is not called valid'
 
+    # Who signed this (ADRs 11102, 11106): a click on the signature opens its card, and by key the question
+    # is asked by name. The box is where a fitted page has it in a window of 1380 by 900, measured.
+    cp "$ROOT/crates/viewer-core/tests/fixtures/signature_marks/one-signed-one-drawn.pdf" \
+        "$FIXTURES/drive-who-signed.pdf"
+    begin_at drive-who-signed.pdf
+    sleep 3
+    begin; by_click 460 400; done_in who-signed-mouse 1 'a card is up: Anna Berg'
+    begin_at drive-who-signed.pdf
+    sleep 3
+    begin; by_chord alt+q; by_typing "is this signed"; done_in who-signed-key 2 'a card is up: Is This Signed?'
+
     # The table's other half: what this program has no command for in a window.
     local gap
     for gap in "page-upright:a page the right way up, for good" "take-out-pages:three pages taken out" \

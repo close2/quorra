@@ -198,6 +198,16 @@ const fn wants_a_password(entry: &Entry) -> bool {
     matches!(entry.does, Does::LockedCopy)
 }
 
+/// Whether the row is about the strip beside the page or its cards, which a window of this library does
+/// not have (ADR 11427).
+const fn wants_the_strip(entry: &Entry) -> bool {
+    matches!(entry.does, Does::SignatureLayer | Does::IsThisSigned)
+}
+
+/// Why the strip is not in a window of this library: the header states no function for it.
+pub(crate) const NO_STRIP: &str = "This window does not show the signatures beside the page yet. The line \
+     above the page tells what matters of them.";
+
 /// What [`wants_the_last_files`] says.
 const NO_LIST_OF_FILES: &str = "This window cannot list the files you opened before yet.";
 
@@ -208,6 +218,9 @@ const NO_LINE_FOR_A_PASSWORD: &str = "This window cannot ask for a new password 
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
     if wants_the_box(entry) {
         return Some(NO_BOX);
+    }
+    if wants_the_strip(entry) {
+        return Some(NO_STRIP);
     }
     if wants_a_password(entry) {
         return Some(NO_LINE_FOR_A_PASSWORD);

@@ -1,0 +1,132 @@
+//! The strip in a window that holds its viewer: once for the GTK and the Qt window and the C interface's.
+
+use viewer_core::{Command, PageTarget};
+
+use super::{NOTHING_TO_SHOW, Of, Room, Strip, TURNED_OFF, card};
+use crate::keys::WindowAct;
+use crate::native_window::{NativeWindow, WindowState};
+use crate::noting::Noting;
+
+/// The strip and the card that is up, brought up to the viewer as it stands: called where a window has the
+/// popups brought up to it, which is at every frame.
+pub(crate) fn follow(state: &mut WindowState) {
+    let room = Room {
+        viewport: state.viewport,
+        scale: state.strip_scale,
+        presents: state.presenting.full_screen(),
+    };
+    state.strip.follow(&mut state.viewer, room);
+    card_follows(&state.strip, &mut state.showing.noting);
+}
+
+/// The card stands where what it is of stands now, and goes with it.
+pub fn card_follows(strip: &Strip, noting: &mut Noting) {
+    if let Some(of) = noting.told() {
+        noting.card_follows(strip.place(of).and_then(|(_, quad)| quad));
+    }
+}
+
+/// The primary button is let go at `at` on the page. Where that is a click on a signature, or on what only
+/// looks like one, its card is put up. Returns where the viewer is to be told the button was let go: beside
+/// every page for a click on a link in such a place, which is not followed (ADR 11107, point 7).
+pub fn clicked(
+    strip: &Strip,
+    noting: &mut Noting,
+    viewer: &viewer_core::Viewer,
+    at: (f32, f32),
+) -> (f32, f32) {
+    /// No page is here.
+    const NOWHERE: (f32, f32) = (-1.0, -1.0);
+    // Words marked over the place were what the button was held for.
+    if matches!(
+        viewer.query(viewer_core::Query::Selection),
+        viewer_core::Answer::Selected(selected) if !selected.quads.is_empty()
+    ) {
+        return at;
+    }
+    let Some(of) = strip.at(at) else {
+        return at;
+    };
+    let link = viewer.link(viewer_core::Holding::At(at));
+    let address = link.and_then(|link| viewer.address_of(link));
+    let Some(card) = strip.card(of, viewer.signed(), address.as_deref()) else {
+        return at;
+    };
+    noting.tell(card);
+    if link.is_some() { NOWHERE } else { at }
+}
+
+/// A plate was pressed: its card is put up, and its place brought into sight where that is elsewhere in
+/// the document.
+pub fn pressed<W: NativeWindow + ?Sized>(window: &mut W, of: Of) {
+    let state = window.state_mut();
+    if of == Of::More {
+        state.strip.pass_on();
+        follow(state);
+        return;
+    }
+    let page = state
+        .strip
+        .place(of)
+        .filter(|(_, quad)| quad.is_none())
+        .and_then(|(page, _)| page);
+    if let Some(page) = page {
+        window.dispatch_to_the_shown(Command::GoTo(PageTarget::Index(page)));
+        follow(window.state_mut());
+    }
+    if let Some(dy) = window.state().strip.way_to(of) {
+        window.dispatch_to_the_shown(Command::Scroll { dx: 0.0, dy });
+        follow(window.state_mut());
+    }
+    let state = window.state_mut();
+    if let Some(card) = state.strip.card(of, state.viewer.signed(), None) {
+        state.showing.noting.tell(card);
+        traced(state);
+    }
+}
+
+/// The card that was just put up, in the window's trace.
+pub(crate) fn traced(state: &WindowState) {
+    if let Some(card) = state.showing.noting.card_traced() {
+        state
+            .trace
+            .say(crate::trace::Topic::Events, format_args!("{card}"));
+    }
+}
+
+/// `act` where it is about the signature layer. Whether it was.
+pub fn named<W: NativeWindow + ?Sized>(window: &mut W, act: WindowAct) -> bool {
+    match act {
+        WindowAct::SignatureLayer => {
+            let state = window.state_mut();
+            let said = turned(&mut state.strip);
+            follow(state);
+            let nothing = state.strip.shown().is_none() && state.strip.is_on();
+            if let Some(said) = said.or(nothing.then_some(NOTHING_TO_SHOW)) {
+                window.say(said);
+            }
+        }
+        WindowAct::IsThisSigned => {
+            let state = window.state_mut();
+            let facts = state.viewer.facts(state.documents.focused());
+            if let Some(facts) = facts {
+                state.showing.noting.tell(asked(&state.strip, &facts));
+                traced(state);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The layer turned, and what is said where it went off.
+pub fn turned(strip: &mut Strip) -> Option<&'static str> {
+    strip.turn();
+    (!strip.is_on()).then_some(TURNED_OFF)
+}
+
+/// The answer to *Is This Signed?*.
+#[must_use]
+pub fn asked(strip: &Strip, facts: &viewer_core::Facts) -> card::Card {
+    card::is_this_signed(facts, strip.drawn())
+}

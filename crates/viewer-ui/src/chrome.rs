@@ -65,6 +65,7 @@ mod panel_keys;
 mod print;
 mod rich;
 mod settings;
+mod signature_strip;
 mod spoken;
 mod tools;
 
@@ -80,6 +81,7 @@ pub use message_line::{
 pub use noting::{MarkedButtons, NoteCard, NotePress, Over};
 pub use print::{a_page, print_card};
 pub use settings::{Done, SettingsCard, SettingsPress};
+pub use signature_strip::{SignatureStrip, over_the_page};
 pub use spoken::panel_aloud;
 pub use tools::{StripPlace, TOOLS_HEIGHT, ToolPart, ToolStrip, TypedField, moved_down};
 

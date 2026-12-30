@@ -25,10 +25,10 @@ How the state is said: **there**; **there elsewhere** (in another menu, or by a 
 | | entries |
 |---|---|
 | there | 0 |
-| there elsewhere | 50 |
+| there elsewhere | 51 |
 | missing in this window only | 2 |
 | missing, though beneath it is there | 31 |
-| missing beneath | 58 |
+| missing beneath | 57 |
 
 ## The menus
 
@@ -128,7 +128,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | All Pages |  |  | missing beneath | missing |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath | missing |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away |  | missing in this window only: it has no tools | missing |  | ADR 11188 |
-| Signature Layer |  |  | missing beneath | missing |  | ADR 11102 |
+| Signature Layer |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11102, 11427 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | by its key | Esc while the bar warns |  |
@@ -220,7 +220,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath | missing |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath | missing |  | ADR 10923 |
 | · | | | | | | |
-| Is This Signed? |  |  | there elsewhere: notes and the panel *About* | not in this window |  | ADR 11107, 10900, 10903 |
+| Is This Signed? |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | ⇧O | there elsewhere: by its key only | not in this window | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | not in this window | Shift+T; Shift+R; ⇧⌘R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly | missing |  | ADR 10916 |
