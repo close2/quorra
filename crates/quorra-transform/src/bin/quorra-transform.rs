@@ -31,6 +31,7 @@
 //! quorra-transform optimize    in.pdf --draw-heavy=200 -o out.pdf
 //! quorra-transform repair      in.pdf -o out.pdf
 //! quorra-transform repair      in.pdf --check
+//! quorra-transform clean       in.pdf --without-notes --without-who-and-when -o out.pdf
 //! quorra-transform archive     in.pdf --to 4 -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --authorise image-smoothing -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --or-else-to 4 -o out.pdf
@@ -69,6 +70,7 @@ use pdf_archive_convert::{
 };
 use pdf_model::icc::Identification;
 use pdf_transform::attachments::{Action, AttachmentsPlan, OnPage, Payload, parse_iso_8601};
+use pdf_transform::clean::{CleanPlan, Without};
 use pdf_transform::images::ImagesPlan;
 use pdf_transform::merge::{Input, MergePlan};
 use pdf_transform::optimize::{OptimizePlan, SmallerPlan};
@@ -330,6 +332,9 @@ const KNOWN: &[&str] = &[
     "--what",
     "--check",
     "--anyway",
+    "--without-notes",
+    "--without-who-and-when",
+    "--smaller-pictures",
     "--draw-heavy",
     "--native",
     "--no-mask",
@@ -485,6 +490,11 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
         ],
         "redact" => &["--image-samples", "--partial-output"],
         "repair" => &["--check", "--anyway"],
+        "clean" => &[
+            "--without-notes",
+            "--without-who-and-when",
+            "--smaller-pictures",
+        ],
         "archive" => &[
             "--to",
             "--authorise",
@@ -880,6 +890,7 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     }
     print_heavy_pages(io, &arguments, report)?;
     print_pictures(io, &arguments, report)?;
+    print_the_clean_copy(io, report);
     // A removed PDF/UA identification is a loss the output embodies, said where a warning is.
     for settled in &report.accessibility {
         if let Some(loss) = settled.settlement.loss() {
@@ -1484,6 +1495,15 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
         "optimize" => optimize_job(arguments, output, || names("optimize")),
         "redact" => redact_plan(arguments, names("redact")?).map(Plan::Redact),
         "repair" => repair_plan(arguments, output, || names("repair")).map(Plan::Repair),
+        "clean" => Ok(Plan::Clean(CleanPlan {
+            source: 0,
+            names: names("clean")?,
+            without: Without {
+                notes: arguments.switch("--without-notes"),
+                who_and_when: arguments.switch("--without-who-and-when"),
+                picture_dots: arguments.switch("--smaller-pictures"),
+            },
+        })),
         "archive" => {
             let target = archive_target(arguments)?;
             return archive_plan(io, arguments, names("archive")?, target, true)
@@ -2740,6 +2760,18 @@ fn print_pictures(
     Ok(())
 }
 
+/// Says on stderr what the clean copy is and what it still says, a line for each: what a window reads
+/// and what a person at a terminal does.
+fn print_the_clean_copy(io: &mut dyn World, report: &Report) {
+    for output in &report.outputs {
+        if let pdf_transform::Origin::Cleaned { account, .. } = &output.origin {
+            for line in account.lines() {
+                errln!(io, "{line}");
+            }
+        }
+    }
+}
+
 /// Says on stderr what became of each heavy page: the loss a person chose, page by page, whatever
 /// else is printed.
 fn print_heavy_pages(
@@ -3492,6 +3524,7 @@ verbs:
                                      their content under unapplied /Redact covers. Without
                                      it a refused page writes no file at all
   repair       a damaged document saved whole, and what was lost said   -o out.pdf | --check
+  clean        one document without what it still says of its past   -o out.pdf
   archive      one document converted to ISO 19005 (PDF/A)   --to <target> -o out.pdf
   attachments  embedded files (ISO 32000-2 §7.11.4), from the name tree, the catalog's
                /AF and every page's file attachment annotations
@@ -3681,6 +3714,20 @@ repair:
   A repaired copy has no password; --encrypt-owner-fd and --encrypt-user-fd give it one. A
   signature no longer holds in the copy, and this is said. The exit status is 3 for a damaged
   file, under --check as well, and 4 where not one page is left.
+
+clean:
+  the document as it stands now, written as a new file with one end: no earlier state of it, no
+  object nothing leads to, none of the private data programs leave for themselves (ISO 32000-2
+  §14.5), and no small pictures of the pages. What stands on the pages crosses as it is. The copy
+  is then opened again and looked through; what was to go and is still there is said in a line
+  that begins with the words still there, and the exit status is 3.
+  --without-notes            and without notes, marks, drawings, stamps and text boxes put on the
+                             pages, with their replies
+  --without-who-and-when     and without the author, the programs and the dates: the title, the
+                             subject and the keywords stay, and so does a claim to an ISO standard
+  --smaller-pictures         and with the pictures at 150 dots an inch where they have more
+  A password stays, the same one. A signature no longer holds in the copy, and this is said.
+  Attached files go along as they are, whatever they say of their own past.
 
 archive:
   --to <target>            2b, 2u, 2a (ISO 19005-2), 4, 4f, 4e (ISO 19005-4). Required: which
@@ -3922,9 +3969,8 @@ options for every verb:
                         one level for every operation, or operation:level pairs, a later one
                         replacing an earlier (copy:on,assemble:off). The verbs here ask copy
                         (images, attachments saved), modify (attachments added or removed,
-                        redact), assemble (split, merge, pages, optimize, repair, archive)
-                        and print
-                        (render); a wrong word is named with the list. The levels are
+                        redact), assemble (split, merge, pages, optimize, repair, clean,
+                        archive) and print (render); a wrong word is named with the list. The levels are
                         off, on, ask and warn (default off: the program is the reader's); `on`
                         refuses with exit 4, `warn` reports; `ask` puts
                         the question on stderr before anything is written and reads the answer

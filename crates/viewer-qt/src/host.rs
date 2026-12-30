@@ -46,6 +46,7 @@ mod faces;
 mod find;
 mod forms;
 mod input;
+mod lists;
 mod message_line;
 mod notes;
 mod opening;
@@ -321,7 +322,12 @@ pub struct Host {
     /// With the names a removal is chosen from, and none for a file to attach.
     files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// The file the dialogue of *Save a Copy…* asks about.
-    copy_of: Option<viewer_host::OpenedOver<()>>,
+    copy_of: Option<viewer_host::OpenedOver<Option<viewer_host::clean::Without>>>,
+    /// The list that is up, and the file it was put up over.
+    list: Option<(
+        viewer_host::OpenedOver<viewer_host::list_dialogue::ListOf>,
+        viewer_host::list_dialogue::ListAsked,
+    )>,
     /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
     /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).
     free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
@@ -385,6 +391,7 @@ fn nothing_changed() -> QtUpdate {
         choose_document: false,
         files: 0,
         copy: false,
+        list: false,
         free_text: false,
         preferences: false,
         fresh_copy: false,
@@ -557,6 +564,7 @@ impl Host {
             clipboard: String::new(),
             files_of: None,
             copy_of: None,
+            list: None,
             free_text: None,
             note_open: None,
         })

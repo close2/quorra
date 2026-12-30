@@ -148,6 +148,7 @@ impl App {
             Needs::Conversion => self.converter.is_running(),
             Needs::ToUndo => self.steps().undo.is_some(),
             Needs::ToRedo => self.steps().redo.is_some(),
+            Needs::EarlierStates => self.viewer.states_of(self.documents.focused()) > 1,
             Needs::Changes => self.viewer.past_count(self.documents.focused()) > 0,
             // This window has none, and said so above.
             Needs::LargeTools => false,

@@ -30,8 +30,8 @@ pub(crate) struct Filing {
 pub(crate) enum Asks {
     /// One of the three file commands' name.
     Files(Files),
-    /// The place of *Save a Copy…*.
-    Copy,
+    /// The place of *Save a Copy…*, or of a clean copy without what is ticked (ADR 11330).
+    Copy(Option<viewer_host::clean::Without>),
 }
 
 /// The word in front of the box for each command.
@@ -40,7 +40,8 @@ const fn label(asks: Asks) -> &'static str {
         Asks::Files(Files::AttachToDocument) => "Attach to the document:",
         Asks::Files(Files::AttachToPage) => "Attach to a page:",
         Asks::Files(Files::Detach) => "Remove the attached file:",
-        Asks::Copy => "Save a copy as:",
+        Asks::Copy(None) => "Save a copy as:",
+        Asks::Copy(Some(_)) => "Save a clean copy as:",
     }
 }
 
@@ -100,9 +101,13 @@ impl App {
 
     /// *Save a Copy…*: the line for its place, which starts beside the document and not on the
     /// document itself.
-    pub(crate) fn ask_for_a_copy(&mut self) {
-        self.open_the_line(Asks::Copy);
-        let (directory, name) = viewer_host::native_window::saves::copy_begins(&self.path);
+    pub(crate) fn ask_for_a_copy(&mut self, clean: Option<viewer_host::clean::Without>) {
+        self.open_the_line(Asks::Copy(clean));
+        let (directory, name) = if clean.is_some() {
+            viewer_host::clean::begins(&self.path)
+        } else {
+            viewer_host::native_window::saves::copy_begins(&self.path)
+        };
         let beside =
             directory.map_or_else(|| name.clone().into(), |directory| directory.join(&name));
         self.filing.line.typed(&beside.to_string_lossy());
@@ -111,7 +116,11 @@ impl App {
 
     /// The document in front saved as another file at `place`. This window has no dialogue that asks
     /// before a file is written over, so it writes over none.
-    pub(crate) fn save_a_copy(&mut self, place: std::path::PathBuf) {
+    pub(crate) fn save_a_copy(
+        &mut self,
+        place: std::path::PathBuf,
+        clean: Option<viewer_host::clean::Without>,
+    ) {
         if place.symlink_metadata().is_ok() {
             self.said_of_a_save(Err(format!(
                 "{} is there already; nothing was written",
@@ -119,7 +128,11 @@ impl App {
             )));
             return;
         }
-        self.copy_to = Some((self.documents.focused(), place));
+        self.copy_to = Some(viewer_host::clean::CopyTo {
+            document: self.documents.focused(),
+            place,
+            clean,
+        });
         self.dispatch(viewer_core::Command::Save);
     }
 
@@ -154,7 +167,7 @@ impl App {
                 {
                     match files {
                         Asks::Files(files) => self.file(files, &typed),
-                        Asks::Copy => self.save_a_copy(typed.into()),
+                        Asks::Copy(clean) => self.save_a_copy(typed.into(), clean),
                     }
                 }
             }
@@ -221,7 +234,10 @@ mod tests {
             label(Asks::Files(Files::AttachToDocument)),
             label(Asks::Files(Files::AttachToPage)),
             label(Asks::Files(Files::Detach)),
+            label(Asks::Copy(None)),
+            label(Asks::Copy(Some(viewer_host::clean::Without::default()))),
         ];
+        assert_ne!(labels[3], labels[4]);
         assert!(labels[0].contains("document") && labels[1].contains("page"));
         assert!(labels[2].starts_with("Remove"));
         assert_ne!(labels[0], labels[1]);

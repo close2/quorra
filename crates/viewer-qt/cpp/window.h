@@ -709,6 +709,8 @@ private:
     void chooseACopy();
     /// §12.5.6.6's text box typed into where it stands: an editor over it on the page, every change
     /// sent at once, so that Escape and a press beside it lose nothing (ADR 11313).
+    /// The dialogue that is a list: ticks, or rows of which one is chosen (ADRs 11330, 11332).
+    void askAList();
     void editFreeText();
     /// The editor put where its box is now, showing what the box says; taken away where the box is
     /// gone.

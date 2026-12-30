@@ -511,6 +511,9 @@ pub enum WindowAct {
     /// Show the panel at *What I Changed* ([`crate::past::rows`]), which stands under
     /// [`crate::Tab::Document`]. No key states it; the *Edit* menu does (ADR 11280).
     ShowChanges,
+    /// The list of the states the file was saved in ([`crate::earlier_states`]), whose answer opens one
+    /// to be read. No key states it; the *Document* menu does (ADR 11332).
+    EarlierStates,
     /// Show or hide the panel of trees — §12.3.3's outline, §8.11.4.3's layers, §7.11.4's files.
     Panel,
     /// Show the levels this reader has set for what a document asserts over them
@@ -666,6 +669,9 @@ pub enum WindowAct {
     /// Ask where a copy of the document with what the person added goes, and write it there (ADR
     /// 10842 point 2). A window act because the question is a dialogue of the window's own.
     SaveCopy,
+    /// The dialogue of *Save a Clean Copy…* ([`crate::clean::Choosing`]), and then the one for its place.
+    /// No key states it; the *File* menu does (ADR 11330).
+    CleanCopy,
     /// Open the next of the document's signatures' signed revisions in a tab of its own, titled
     /// with the signature and read-only (`doc/questions/A1198`, ADR 3992).
     ///

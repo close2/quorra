@@ -38,9 +38,11 @@ use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, SaveNumber, Viewer};
 
 use crate::in_order::{Behind, Given, Press};
+use crate::list_dialogue::ListOf;
 use crate::opened_for::OpenedOver;
 use crate::trace::{Topic, Trace};
 
+mod clean_copies;
 mod closing;
 mod launch;
 mod placing;
@@ -358,7 +360,9 @@ pub struct WindowState {
     /// Where the next save of this document goes, a place the person chose
     /// ([`NativeWindow::save_a_copy`]): taken by the save that is written, and forgotten by one
     /// asked for after it.
-    pub copy_to: Option<(DocumentId, PathBuf)>,
+    pub copy_to: Option<crate::clean::CopyTo>,
+    /// The clean copy being made (ADR 11330).
+    pub cleaner: crate::clean::Cleaner,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
     pub shelf: Option<crate::left_unsaved::Shelf>,
     /// The file a save was asked for of while the person is asked which language they type in, or
@@ -760,6 +764,7 @@ impl WindowState {
             levels_over: None,
             fresh_copy_for: None,
             copy_to: None,
+            cleaner: crate::clean::Cleaner::default(),
             shelf: None,
             save_held_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
@@ -1099,6 +1104,7 @@ impl WindowState {
             .submitter
             .interval()
             .or(self.converter.interval())
+            .or(self.cleaner.interval())
             .or(self.refresher.interval())
             .or(self.portal_calls.interval())
             .or(self.sounds.interval());
@@ -1200,6 +1206,40 @@ pub trait NativeWindow {
             .arrivals
             .wait_signed(named, Some(bytes), of, place);
         self.later_open_the_next();
+    }
+
+    /// State `state` of the front document's file, opened in a tab of its own to be read (ADR 11332).
+    fn show_earlier_state(&mut self, state: usize) {
+        let of = self.state().documents.focused();
+        let named =
+            crate::Named::earlier_state(&self.state().showing.path, state.saturating_add(1));
+        let bytes = self.state().showing.bytes.clone();
+        self.state_mut()
+            .arrivals
+            .wait_earlier(named, Some(bytes), of, state);
+        self.later_open_the_next();
+    }
+
+    /// The dialogue `of` for the document in front.
+    fn list_asked(&self, of: ListOf) -> crate::list_dialogue::ListAsked {
+        match of {
+            ListOf::CleanCopy(choosing) => choosing.asked(),
+            ListOf::EarlierStates => {
+                let state = self.state();
+                crate::earlier_states::asked(
+                    &state.viewer.earlier_states(state.documents.focused()),
+                )
+            }
+        }
+    }
+
+    /// The state that `answer` chose, opened.
+    fn earlier_state_chosen(&mut self, answer: &crate::list_dialogue::ListAnswer) {
+        let state = self.state();
+        let many = state.viewer.states_of(state.documents.focused());
+        if let Some(state) = crate::earlier_states::answered(answer, many) {
+            self.show_earlier_state(state);
+        }
     }
 
     /// Presents full screen the document whose catalog asked for it, on the reader's `yes`
@@ -1841,10 +1881,10 @@ pub trait NativeWindow {
             } => {
                 self.state_mut().fresh_copy_for = Some(document);
                 let mut question = crate::saving::fresh_copy_question(&refusal, carried);
-                if let Some((copied, place)) = &self.state().copy_to
-                    && *copied == document
+                if let Some(copy) = &self.state().copy_to
+                    && copy.document == document
                 {
-                    question = question.at_the_place_chosen(place);
+                    question = question.at_the_place_chosen(&copy.place);
                 }
                 self.offer_fresh_copy(&question);
             }
@@ -1860,8 +1900,26 @@ pub trait NativeWindow {
                 remaining,
                 wrapped,
             } => self.searched(document, found.as_ref(), remaining, wrapped),
-            Event::Reported { page, notes, .. } => self.reported(page, &notes),
-            Event::Refused { notes, .. } => self.refused(&notes),
+            Event::Reported {
+                document,
+                page,
+                notes,
+            } => {
+                if !saves::is_only_the_first_step(self.state(), document, &notes) {
+                    self.reported(page, &notes);
+                }
+            }
+            Event::Refused {
+                document,
+                operation,
+                notes,
+            } => {
+                // A copy that may not be made is over: the next save is not one of it.
+                if operation == pdf_model::restriction::Operation::Save {
+                    let _ = self.copy_place(document);
+                }
+                self.refused(&notes);
+            }
             Event::Warned { notes, .. } => self.warned(&notes),
             printing @ Event::Printing {
                 document,
@@ -3148,10 +3206,16 @@ pub trait NativeWindow {
                 "the document saved is no longer open, so nothing was written".to_owned()
             })
             .and_then(|path| match self.copy_place(document) {
-                Some(place) => crate::saving::copied(&place, bytes),
-                None => crate::saving::saved(&path, bytes),
+                Some(copy) if copy.clean.is_some() => {
+                    clean_copies::make(self, copy, Ok(bytes.into()));
+                    Ok(None)
+                }
+                Some(copy) => crate::saving::copied(&copy.place, bytes).map(Some),
+                None => crate::saving::saved(&path, bytes).map(Some),
             });
-        self.written((document, save), said);
+        if let Some(said) = said.transpose() {
+            self.written((document, save), said);
+        }
     }
 
     /// A document on disk saved: its file is copied from the handle the viewer reads it by, and the
@@ -3180,18 +3244,23 @@ pub trait NativeWindow {
                 "the document copied is no longer open, so nothing was written".to_owned()
             })
             .and_then(|path| match self.copy_place(document) {
-                Some(place) => crate::saving::copied(&place, bytes),
-                None => crate::saving::fresh_copy(&path, bytes),
+                Some(copy) if copy.clean.is_some() => {
+                    clean_copies::make(self, copy, Ok(bytes.into()));
+                    Ok(None)
+                }
+                Some(copy) => crate::saving::copied(&copy.place, bytes).map(Some),
+                None => crate::saving::fresh_copy(&path, bytes).map(Some),
             });
-        self.written((document, save), said);
+        if let Some(said) = said.transpose() {
+            self.written((document, save), said);
+        }
     }
 
     /// The place chosen for the save of `document` that is being written, once.
-    fn copy_place(&mut self, document: DocumentId) -> Option<PathBuf> {
+    fn copy_place(&mut self, document: DocumentId) -> Option<crate::clean::CopyTo> {
         self.state_mut()
             .copy_to
-            .take_if(|(copied, _)| *copied == document)
-            .map(|(_, place)| place)
+            .take_if(|copy| copy.document == document)
     }
 
     /// The document in front saved as another file, at `place`, which the person chose: the bytes a
@@ -3200,6 +3269,22 @@ pub trait NativeWindow {
     ///
     /// Not over an open document: it is being read from, and a person who names it wants *Save*.
     fn save_a_copy(&mut self, place: PathBuf) {
+        self.save_as(place, None);
+    }
+
+    /// The document in front written at `place` without its past, and without what is ticked (ADR
+    /// 11330): the bytes a save writes go to the worker that makes it. The document stays unsaved.
+    fn save_a_clean_copy(&mut self, place: PathBuf, without: pdf_transform::clean::Without) {
+        self.save_as(place, Some(without));
+    }
+
+    /// The dialogue of *Save a Clean Copy…* for the document in front.
+    fn clean_copy_of_the_front(&self) -> ListOf {
+        ListOf::CleanCopy(clean_copies::choosing(self.state()))
+    }
+
+    /// [`Self::save_a_copy`], or where `clean` says so [`Self::save_a_clean_copy`].
+    fn save_as(&mut self, place: PathBuf, clean: Option<pdf_transform::clean::Without>) {
         let state = self.state_mut();
         let front = state.documents.focused();
         let open = crate::saving::is_the_file(&state.showing.path, &place)
@@ -3214,7 +3299,11 @@ pub trait NativeWindow {
             ));
             return;
         }
-        self.state_mut().copy_to = Some((front, place));
+        self.state_mut().copy_to = Some(crate::clean::CopyTo {
+            document: front,
+            place,
+            clean,
+        });
         self.dispatch(Command::Save);
     }
 
@@ -4257,6 +4346,7 @@ pub trait NativeWindow {
         }
         self.take_the_sounds();
         self.take_the_conversions();
+        clean_copies::look(self);
         unsaved_changes::look(self);
     }
 
@@ -4414,6 +4504,7 @@ pub trait NativeWindow {
                 self.keep(crate::kept_settings::Value::EarlierText(false));
             }
             Reply::ShowSigned(place) => self.show_as_signed(place),
+            Reply::StopCleanCopy => clean_copies::stop(self),
             Reply::PutBack => unsaved_changes::wanted_back(self),
             Reply::ThrowAway => unsaved_changes::thrown_away(self),
             Reply::KeepAnyway => unsaved_changes::kept_anyway(self),
@@ -4584,6 +4675,7 @@ pub trait NativeWindow {
     fn stop_archiving(&mut self) {
         match self.state_mut().converter.stop() {
             Some(said) => self.say(&said),
+            None if self.state().cleaner.is_running() => clean_copies::stop(self),
             None => self.dispatch(Command::Select(viewer_core::Selection::None)),
         }
     }

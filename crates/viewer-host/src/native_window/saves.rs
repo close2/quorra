@@ -53,6 +53,20 @@ pub(super) fn goes(window: &mut (impl NativeWindow + ?Sized), to: SaveTo) {
     window.make_the_held_save();
 }
 
+/// Whether `notes` say of `document` that there was nothing to save, while the save is the first step of
+/// a clean copy: that one has something to write all the same.
+pub(super) fn is_only_the_first_step(
+    state: &super::WindowState,
+    document: DocumentId,
+    notes: &[String],
+) -> bool {
+    notes == [viewer_core::NOTHING_TO_SAVE]
+        && state
+            .copy_to
+            .as_ref()
+            .is_some_and(|copy| copy.document == document && copy.clean.is_some())
+}
+
 /// Writes `update` of `document`, whose own file is at `path`: into it, beside it, or as the copy
 /// that was asked for.
 pub(super) fn written(
@@ -65,8 +79,13 @@ pub(super) fn written(
         window.written((document, save), Err(crate::asker::ASKER_GONE.to_owned()));
         return;
     };
-    if let Some(place) = window.copy_place(document) {
-        let said = copied_with_an_update(&place, &original, update);
+    if let Some(copy) = window.copy_place(document) {
+        if copy.clean.is_some() {
+            let whole = crate::saving::with_an_update(&original, update);
+            super::clean_copies::make(window, copy, whole);
+            return;
+        }
+        let said = copied_with_an_update(&copy.place, &original, update);
         window.written((document, save), said);
         return;
     }

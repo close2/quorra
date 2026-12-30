@@ -101,7 +101,10 @@ pub(crate) fn facts(open: &Open) -> Facts {
         files_inside: pdf_model::attachment::attachments(document).len(),
         signatures: open.about.get().map(|about| about.signed.clone()),
         places_to_sign: open.about.get().map_or(0, |about| about.places_to_sign),
-        shown_as_signed: open.signed_view.as_ref().map(|view| view.shown.clone()),
+        shown_as_signed: open
+            .signed_view
+            .as_ref()
+            .and_then(|view| view.signed.clone()),
     }
 }
 

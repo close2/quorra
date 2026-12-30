@@ -103,6 +103,16 @@ fn every_word_at_the_first_change() -> Vec<Saying> {
     all
 }
 
+/// A finished clean copy with `left` still in it.
+fn made(left: &[&str]) -> crate::clean::Made {
+    crate::clean::Made {
+        bytes: vec![0; 1200],
+        before: 5_200_000,
+        left: left.iter().map(|&left| left.to_owned()).collect(),
+        files: left.len(),
+    }
+}
+
 /// Every saying there is, each once or in its several wordings.
 fn every_saying() -> Vec<Saying> {
     let mut facts: Vec<Facts> = Vec::new();
@@ -166,6 +176,11 @@ fn every_saying() -> Vec<Saying> {
         about::helper_missing("the sound helper was not found"),
         about::where_to_save(),
         about::earlier_text(),
+        about::cleaning(),
+        about::cleaning_stopped(),
+        about::clean_copy("letter.clean.pdf", &made(&[])),
+        about::clean_copy("letter.clean.pdf", &made(&["2 note(s)"])),
+        about::no_clean_copy("the disk is full"),
         about::not_kept(),
         about::left_unsaved(
             "Two changes made an hour ago were not saved.".to_owned(),

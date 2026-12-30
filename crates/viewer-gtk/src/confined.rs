@@ -1363,6 +1363,8 @@ impl ConfinedWindow {
             }
             WindowAct::Restrictions
             | WindowAct::ShowChanges
+            | WindowAct::CleanCopy
+            | WindowAct::EarlierStates
             | WindowAct::Notices
             | WindowAct::FindCommand
             | WindowAct::GoToPage

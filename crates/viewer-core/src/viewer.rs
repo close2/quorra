@@ -36,6 +36,7 @@ pub(crate) mod allowance;
 mod answers;
 mod anticipation;
 mod authorizing;
+mod earlier_states;
 mod editing;
 mod geometry;
 mod history;
@@ -53,6 +54,8 @@ mod search;
 mod signed_revision;
 
 pub use self::anticipation::{Anticipated, Anticipating, Foreseen, ReadOut, Reader};
+pub use self::earlier_states::{Did, EarlierState, Listed};
+pub use self::editing::NOTHING_TO_SAVE;
 use self::editing::{form_selection, opened_list};
 use self::layout::damage;
 pub(crate) use self::layout::px;
@@ -1105,6 +1108,9 @@ impl Viewer {
             }
             Command::OpenSignedRevision { id, of, signature } => {
                 self.open_signed_revision(id, of, signature, events);
+            }
+            Command::OpenEarlierState { id, of, state } => {
+                self.open_earlier_state(id, of, state, events);
             }
             Command::Extract { name } => self.extract(&name, Extraction::Asked, None, events),
             Command::Select(selection) => {

@@ -107,6 +107,8 @@ mod files;
 mod filing;
 #[path = "quorra/find.rs"]
 mod find;
+#[path = "quorra/lists.rs"]
+mod lists;
 #[path = "quorra/media_window.rs"]
 mod media_window;
 #[path = "quorra/message_line.rs"]

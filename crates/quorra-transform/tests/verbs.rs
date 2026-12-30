@@ -2521,3 +2521,28 @@ fn a_check_takes_no_output() {
         assert!(err.contains("--check says what a repair would do"), "{err}");
     }
 }
+
+/// `clean` writes one file that opens and has one state, and never writes over the document it is
+/// of (ADR 11329).
+#[test]
+fn clean_writes_a_copy_without_its_past() {
+    let dir = scratch();
+    std::fs::copy(committed("PDF20_AN001-BPC.pdf"), dir.join("in.pdf")).expect("a document");
+    let (exit, _, said) = run(
+        &dir,
+        &["clean", "in.pdf", "--without-who-and-when", "-o", "out.pdf"],
+    );
+    assert_eq!(exit, 0, "{said}");
+    let copy = std::fs::read(dir.join("out.pdf")).expect("the copy");
+    let copy = pdf_syntax::Document::open(copy).expect("a document");
+    assert_eq!(copy.ends().len(), 1);
+    let about = copy.trailer().get("Info").map(|about| copy.resolve(about));
+    let about = about.as_ref().and_then(pdf_syntax::Object::as_dict);
+    for key in ["Author", "Creator", "Producer", "CreationDate", "ModDate"] {
+        assert!(about.is_none_or(|about| about.get(key).is_none()), "{key}");
+    }
+    let before = std::fs::read(dir.join("in.pdf")).expect("the document");
+    let (exit, _, said) = run(&dir, &["clean", "in.pdf", "-o", "in.pdf"]);
+    assert_ne!(exit, 0, "{said}");
+    assert!(before == std::fs::read(dir.join("in.pdf")).expect("the document"));
+}

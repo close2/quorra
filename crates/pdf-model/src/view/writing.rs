@@ -187,6 +187,28 @@ impl ViewState {
         }
     }
 
+    /// The objects a save would write, in `document`'s numbering, with what the file's trailer has to
+    /// name beside them, and no file: for a writer that has more to change than this state does and
+    /// makes one file of both (ADR 11329). An object the save would free is §7.3.10's null here.
+    ///
+    /// # Errors
+    ///
+    /// [`SaveError::Unplaced`] and [`SaveError::Unheld`], as [`Self::save`].
+    pub fn changed_objects(
+        &self,
+        document: &Document,
+    ) -> Result<(BTreeMap<ObjectId, Object>, Dictionary), SaveError> {
+        let mut changed = BTreeMap::new();
+        let mut named = Dictionary::new();
+        self.write_edits(document, |replacements, freed, additions| {
+            named.clone_from(additions);
+            changed.clone_from(replacements);
+            changed.extend(freed.iter().map(|id| (*id, Object::Null)));
+            Ok(File::whole(Vec::new()))
+        })?;
+        Ok((changed, named))
+    }
+
     /// [`Self::save_with`]'s whole copy.
     fn write_copy(
         &self,

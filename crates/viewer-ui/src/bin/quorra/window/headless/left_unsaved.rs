@@ -154,7 +154,11 @@ fn line(app: &App) -> Option<(String, Vec<Reply>)> {
 
 /// The document as it is saved now, into `place`.
 fn saved_copy(app: &mut App, place: &Path) -> Vec<u8> {
-    app.copy_to = Some((app.documents.focused(), place.to_owned()));
+    app.copy_to = Some(viewer_host::clean::CopyTo {
+        document: app.documents.focused(),
+        place: place.to_owned(),
+        clean: None,
+    });
     app.dispatch(Command::Save);
     std::fs::read(place).expect("a copy")
 }

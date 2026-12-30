@@ -725,7 +725,7 @@ fn is_blank(raster: &Raster) -> bool {
 }
 
 /// Writes the copy under the name the plan gives it.
-fn write(
+pub(crate) fn write(
     names: &Pattern,
     copy: &Document,
     origin: Origin,

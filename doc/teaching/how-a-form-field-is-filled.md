@@ -347,10 +347,10 @@ and where is it kept?
 (`crates/viewer-core/src/command.rs`) and hands it to
 `crates/viewer-core/src/viewer/editing.rs::edit`, which does three things in order.
 
-1. **It asks whether the edit may happen.** First, a tab that shows a signature's signed revision
-   is read-only, and `crates/viewer-core/src/viewer/signed_revision.rs::read_only` refuses an edit
+1. **It asks whether the edit may happen.** First, a tab that shows a signature's signed revision,
+   or the file as it was before a save (ADR 11332), is read-only, and `crates/viewer-core/src/viewer/signed_revision.rs::read_only` refuses an edit
    there before anything else: it is not a restriction the document asserts, so no level lifts it
-   — the view is the file as somebody signed it (ADR 3992). The same view declines a form reset or
+   — the view is the file as it was then (ADR 3992). The same view declines a form reset or
    an import out loud, refuses a submission's answer and runs no script, so no path changes a value
    there (`crates/viewer-core/src/interact.rs::unchanging`, ADR 8183). Then the reader's policy, which is
    asked of two restrictions. A document can restrict filling in a form — Table 22's bit 9,
@@ -777,7 +777,8 @@ would leave out something the person did is refused whole and nothing is written
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
    reader's work marked unsaved (ADR 8415). Either way the line above the page says which it was
    (`crates/viewer-host/src/message_line/about.rs::landed` and `written`, ADR 11213), and after a value was replaced it says that
-   the earlier one is still in the file (ADR 11290). The word goes to the file the bytes were made of, and not to
+   the earlier one is still in the file (ADR 11290), with *Save a Clean Copy…* as its answer: the same bytes go to a confined worker instead,
+   which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes

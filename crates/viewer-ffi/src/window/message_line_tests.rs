@@ -279,7 +279,11 @@ fn a_save_asks_once_and_a_reply_is_the_window_s() {
         .position(|subject| *subject == Subject::EarlierText)
         .expect("the line");
     let (number, ..) = window.message(at).expect("the line");
-    assert_eq!(window.message_act(number, 0), (ActKind::Nothing, 0.0));
+    // The first answer is the way to send the file without it; the second is the setting (ADR 11330).
+    assert_eq!(window.message_act(number, 0), (ActKind::SaveCopy, 0.0));
+    assert!(window.copy_name().ends_with(".clean.pdf"));
+    assert!(!window.state.look.earlier_text_known);
+    assert_eq!(window.message_act(number, 1), (ActKind::Nothing, 0.0));
     assert!(window.state.look.earlier_text_known);
     assert!(!subjects(&window).contains(&Subject::EarlierText));
 }

@@ -172,10 +172,19 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
         .collect()
 }
 
+/// Why the row can do nothing in any window of this library: *Earlier States…* is a list a person
+/// chooses from, and no call gives a caller that list (ADR 11332).
+pub(crate) fn not_here(entry: &Entry) -> Option<&'static str> {
+    matches!(entry.does, menu::Does::EarlierStates).then_some(NO_LIST_OF_STATES)
+}
+
+/// What [`not_here`] says.
+const NO_LIST_OF_STATES: &str = "This window cannot list the earlier states of a file yet.";
+
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
     match window {
-        Some(window) => entry.dimmed(&window.state),
+        Some(window) => entry.dimmed(&window.state).or_else(|| not_here(entry)),
         None => entry.without_a_document(SYSTEM).err(),
     }
 }

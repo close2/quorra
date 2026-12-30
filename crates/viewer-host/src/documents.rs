@@ -351,6 +351,9 @@ pub fn label(path: &std::path::Path) -> String {
     crate::untrusted::said(&name, crate::untrusted::SENTENCE_BYTES)
 }
 
+/// What the name of a document as it was once ends with ([`Named::signed_revision`]).
+const READ_ONLY: &str = "(read-only)";
+
 /// What a tab says: ISO 32000-2 §14.3.3's `/Title`, where the document states one, and otherwise
 /// the file's name.
 ///
@@ -372,14 +375,15 @@ pub fn label(path: &std::path::Path) -> String {
 /// Table 349 is a dictionary lookup where §14.3.2's stream is a decode and a parse — so a name on
 /// the strip costs no document anything to show. A title that is empty or only white space names
 /// nothing a person can read on a tab, and gets the file's name, which is also what every document
-/// stating no `/Info` gets (ADR 1275).
+/// stating no `/Info` gets (ADR 1275). A document as it was once has the title it has now, most
+/// often, so its tab says the name it was given here ([`Named::earlier_state`]).
 #[must_use]
 pub fn titled(information: &pdf_model::metadata::Information, path: &std::path::Path) -> String {
     information
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .filter(|title| !title.is_empty() && !label(path).ends_with(READ_ONLY))
         .map_or_else(
             || label(path),
             |title| crate::untrusted::said(title, crate::untrusted::SENTENCE_BYTES),
@@ -542,16 +546,26 @@ impl Named {
     /// Where the signature does not hold (`holds`), the title says no more than whose it is.
     #[must_use]
     pub fn signed_revision(path: &std::path::Path, signature: &str, holds: bool) -> Self {
+        let how = if holds {
+            format!(" as {signature} signed it")
+        } else {
+            format!(", what the signature of {signature} is for")
+        };
+        Self::earlier(path, &how)
+    }
+
+    /// The same for the state called `number`, counted from one (ADR 11332).
+    #[must_use]
+    pub fn earlier_state(path: &std::path::Path, number: usize) -> Self {
+        Self::earlier(path, &format!(" in state {number}"))
+    }
+
+    fn earlier(path: &std::path::Path, how: &str) -> Self {
         let file = path.file_name().map_or_else(
             || "document".to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let title = if holds {
-            format!("{file} as {signature} signed it (read-only)")
-        } else {
-            format!("{file}, what the signature of {signature} is for (read-only)")
-        }
-        .replace(['/', '\\'], "\u{2215}");
+        let title = format!("{file}{how} {READ_ONLY}").replace(['/', '\\'], "\u{2215}");
         let single = crate::saving::file_name(&title).map_or_else(
             |_refused| std::path::PathBuf::from("signed version (read-only)"),
             |cleaned| std::path::PathBuf::from(cleaned.name),
@@ -642,14 +656,23 @@ pub struct Arriving {
     /// for §7.6.4.1's password — the document that named it and the purpose, which
     /// [`Arrivals::cancel`] declines it to and under.
     supplied_for: Option<(DocumentId, viewer_core::Purpose)>,
-    /// The document and the signature whose signed revision this is, where it is one
-    /// (`doc/questions/A1198`, ADR 3992): opened by `viewer_core::Command::OpenSignedRevision`
-    /// rather than by `Command::Open`, from the prefix the core holds.
-    signed: Option<(DocumentId, usize)>,
+    /// The document whose earlier state this is, and which, where it is one (`doc/questions/A1198`,
+    /// ADRs 3992, 11332): opened by `viewer_core::Command::OpenSignedRevision` or
+    /// `OpenEarlierState` rather than by `Command::Open`, from the prefix the core holds.
+    signed: Option<(DocumentId, Earlier)>,
     /// §7.6.4.1's password, typed while a print held the front: the second attempt is made with it
     /// once the print has ended ([`Arrivals::take_typed`]). Kept here, so that it goes with a
     /// document that will not arrive.
     typed: Option<viewer_core::Secret>,
+}
+
+/// Which earlier state of an open document one is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Earlier {
+    /// As this signature signed it.
+    Signed(usize),
+    /// As this save left it.
+    Saved(usize),
 }
 
 impl Arriving {
@@ -666,8 +689,14 @@ impl Arriving {
         password: Option<viewer_core::Secret>,
     ) -> Result<viewer_core::Command, crate::ReadRefusal> {
         let id = self.id;
-        if let Some((of, signature)) = self.signed {
-            return Ok(viewer_core::Command::OpenSignedRevision { id, of, signature });
+        match self.signed {
+            Some((of, Earlier::Signed(signature))) => {
+                return Ok(viewer_core::Command::OpenSignedRevision { id, of, signature });
+            }
+            Some((of, Earlier::Saved(state))) => {
+                return Ok(viewer_core::Command::OpenEarlierState { id, of, state });
+            }
+            None => {}
         }
         self.bytes().map(|bytes| viewer_core::Command::Open {
             id,
@@ -700,7 +729,7 @@ type Waiting = (
     Named,
     bool,
     Option<pdf_syntax::FileBytes>,
-    Option<(DocumentId, usize)>,
+    Option<(DocumentId, Earlier)>,
 );
 
 /// The documents a window has been asked to open beside the one showing, one at a time.
@@ -774,7 +803,19 @@ impl Arrivals {
         signature: usize,
     ) {
         self.waiting
-            .push_back((named, false, bytes, Some((of, signature))));
+            .push_back((named, false, bytes, Some((of, Earlier::Signed(signature)))));
+    }
+
+    /// Queues state `state` of `of`, as [`Self::wait_signed`] does a signed one (ADR 11332).
+    pub fn wait_earlier(
+        &mut self,
+        named: Named,
+        bytes: Option<pdf_syntax::FileBytes>,
+        of: DocumentId,
+        state: usize,
+    ) {
+        self.waiting
+            .push_back((named, false, bytes, Some((of, Earlier::Saved(state)))));
     }
 
     /// Adds a document held in memory to the end of the queue.
@@ -1232,6 +1273,12 @@ mod tests {
             ..Information::default()
         };
         assert_eq!(super::titled(&stated, path), "Annual report 2014");
+        // As it was once it has the same title, and its tab has to be told from the first.
+        let once = super::Named::earlier_state(path, 2).path;
+        assert_eq!(
+            super::titled(&stated, &once),
+            "report.pdf in state 2 (read-only)"
+        );
 
         let example = Information {
             created: Some("D:20140314124211+01'00".to_owned()),

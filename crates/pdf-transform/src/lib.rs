@@ -51,6 +51,7 @@
 #![warn(missing_docs)]
 
 pub mod attachments;
+pub mod clean;
 pub mod confined;
 pub mod executor;
 pub(crate) mod form_subset;
@@ -245,12 +246,26 @@ impl Source {
         self.open(0, limits)
     }
 
-    /// Opens the document, which is the one place in this crate a password is read.
+    /// Opens `bytes`, a file this crate made of this source, with what opens the source.
+    pub(crate) fn opened_like(&self, bytes: Vec<u8>, limits: Limits) -> Result<Document, Refusal> {
+        self.open_bytes(&bytes.into(), 0, limits)
+    }
+
+    /// Opens the document.
     fn open(&self, at: usize, limits: Limits) -> Result<Document, Refusal> {
+        self.open_bytes(&self.bytes, at, limits)
+    }
+
+    /// Opens `bytes`, which is the one place in this crate a password is read.
+    fn open_bytes(
+        &self,
+        bytes: &pdf_syntax::FileBytes,
+        at: usize,
+        limits: Limits,
+    ) -> Result<Document, Refusal> {
         // `Secret::reveal` is named so that this moment is visible at the call site; §7.6.4.1's
         // default user password is the empty string, so a source without one asks with it.
-        let with =
-            |password: &str| Document::open_with_password(self.bytes.clone(), limits, password);
+        let with = |password: &str| Document::open_with_password(bytes.clone(), limits, password);
         let mut tried = None;
         let opened = match &self.password {
             Password::Default => with(""),
@@ -261,8 +276,7 @@ impl Source {
                     with(line.map_or("", Secret::reveal))
                 } else {
                     tried = Some(list.passwords());
-                    let opened =
-                        Document::open_with_passwords(self.bytes.clone(), limits, list.lines());
+                    let opened = Document::open_with_passwords(bytes.clone(), limits, list.lines());
                     if let Ok(document) = &opened {
                         opened_by.get_or_init(|| document.opened_by_entry());
                     }
@@ -678,6 +692,8 @@ pub enum Plan {
     Redact(redact::RedactPlan),
     /// One damaged document saved whole, and what was lost of it said (ADR 11220).
     Repair(repair::RepairPlan),
+    /// One document written whole without what it still says of its past (ADR 11329).
+    Clean(clean::CleanPlan),
     /// One document edited **in place**, by §7.5.6's incremental update: a page taken out, a
     /// document's pages carried in, or §14.3.3's entries set.
     ///
@@ -707,6 +723,7 @@ impl Plan {
             Self::Weigh(plan) => plan.source,
             Self::Redact(plan) => plan.source,
             Self::Repair(plan) => plan.source,
+            Self::Clean(plan) => plan.source,
             Self::Update(plan) => plan.source,
             Self::Merge(plan) => plan.inputs.first().map_or(0, |input| input.source),
         }
@@ -795,7 +812,8 @@ impl Plan {
             | Self::Merge(_)
             | Self::Pages(_)
             | Self::Optimize(_)
-            | Self::Smaller(_) => Some(Operation::Assemble),
+            | Self::Smaller(_)
+            | Self::Clean(_) => Some(Operation::Assemble),
             // **Redaction is a content modification, and bit 4 is the residual it falls under.**
             // §12.5.6.23's second phase removes content — none of bits 6 (annotate), 9 (fill) or
             // 11 (assemble pages) — so it is Table 22's "[m]odify the contents of the document by
@@ -1631,6 +1649,15 @@ pub enum Origin {
         /// How many indirect objects it was written with.
         objects: u32,
     },
+    /// One document without its past — `clean`'s output.
+    Cleaned {
+        /// Which source.
+        source: usize,
+        /// How many pages it holds.
+        pages: usize,
+        /// What went, what the copy still says, and both sizes.
+        account: Box<clean::Cleaned>,
+    },
     /// One document converted to a part and level of ISO 19005 — `archive`'s output.
     ///
     /// What was *done* to it is `pdf_archive_convert::Converted::conversion`, which is a report rather than
@@ -2051,6 +2078,19 @@ impl Origin {
                 ("pages".to_owned(), Value::count(*pages)),
                 ("objects".to_owned(), Value::Integer(i64::from(*objects))),
             ],
+            Self::Cleaned {
+                source,
+                pages,
+                account,
+            } => {
+                let mut fields = vec![
+                    ("kind".to_owned(), Value::text("cleaned")),
+                    ("source".to_owned(), Value::count(*source)),
+                    ("pages".to_owned(), Value::count(*pages)),
+                ];
+                fields.extend(account.to_json());
+                fields
+            }
             Self::Archived {
                 source,
                 target,
@@ -2270,6 +2310,13 @@ fn run_plan(
             // It says itself what was mended, in words of its own.
             repair::run(plan, first, sinks, protect, budget, &mut report)?;
             return Ok(report);
+        }
+        Plan::Clean(plan) => {
+            let source = sources.get(plan.source).ok_or(Refusal::NoSuchSource {
+                at: plan.source,
+                count: sources.len(),
+            })?;
+            clean::run(plan, first, source, sinks, budget, &mut report)?;
         }
         Plan::Update(plan) => update::run(plan, &wanted, &opened, sinks, &mut report)?,
     }

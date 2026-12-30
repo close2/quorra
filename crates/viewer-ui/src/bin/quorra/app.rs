@@ -382,7 +382,13 @@ pub(crate) struct App {
     /// The document a save was asked of while the person is asked where saves go (ADR 11288).
     pub(crate) save_held_for: Option<viewer_core::DocumentId>,
     /// Where the next save of this document goes, a place the person chose for a copy.
-    pub(crate) copy_to: Option<(viewer_core::DocumentId, PathBuf)>,
+    pub(crate) copy_to: Option<viewer_host::clean::CopyTo>,
+    /// The clean copy being made (ADR 11330).
+    pub(crate) cleaner: viewer_host::clean::Cleaner,
+    /// The card with a list on it, and what its answer is for.
+    pub(crate) list_card: viewer_ui::chrome::ListCard,
+    /// What [`Self::list_card`] asks, of which document.
+    pub(crate) list_asks: Option<(viewer_core::DocumentId, viewer_host::list_dialogue::ListOf)>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
     pub(crate) shelf: Option<viewer_host::left_unsaved::Shelf>,
     /// Whether the panel's lists are to be asked again once the core has this window's document in
@@ -1178,6 +1184,9 @@ impl App {
             keeping: viewer_host::keeping::Keeping::default(),
             save_held_for: None,
             copy_to: None,
+            cleaner: viewer_host::clean::Cleaner::default(),
+            list_card: viewer_ui::chrome::ListCard::default(),
+            list_asks: None,
             lists_due: false,
             changes: crate::sidebar::Changes::default(),
             order: viewer_host::in_order::Order::default(),

@@ -16,10 +16,10 @@
 //! does with an open document.
 
 use pdf_model::restriction::Operation;
-use pdf_syntax::ObjectId;
+use pdf_syntax::{Document, ObjectId};
 
 use super::{Arriving, Route, Viewer};
-use crate::open::Open;
+use crate::open::{EarlierView, Open};
 use crate::{DocumentId, Event};
 
 /// The open document's signatures, in the order [`crate::Command::OpenSignedRevision`] counts
@@ -164,18 +164,49 @@ impl Viewer {
             at: crate::signed::date(comparison.stated()),
             holds,
         };
+        let how = format!("as {named} signed it");
         let place = open.viewing();
-        // The document the comparison read, and not its bytes for a host to open again: it is open
-        // by the key the current one was opened by, so no password is asked and no other bytes can
-        // answer for it (ADR 10043). Any open ends a file held for its password, and a question about
-        // an earlier file under this name is about nothing now.
+        self.show_as_it_was(
+            id,
+            comparison.into_signed_revision(),
+            EarlierView {
+                how,
+                signed: Some(shown),
+            },
+            place,
+            note,
+            events,
+        );
+    }
+
+    /// Opens `document`, a state that the file of an open document was in, as document `id`: to be read
+    /// and not changed, at the `place` the person is at in the other, as far as it has the page. `note`
+    /// says what it is.
+    ///
+    /// The one way such a state is opened, whether a signature's ([`Self::open_signed_revision`]) or a
+    /// save's ([`Self::open_earlier_state`]).
+    ///
+    /// It takes the document that was read, and not its bytes for a host to open again: it is open by
+    /// the key the other was opened by, so no password is asked and no other bytes can answer for it
+    /// (ADR 10043).
+    pub(super) fn show_as_it_was(
+        &mut self,
+        id: DocumentId,
+        document: Document,
+        what: EarlierView,
+        place: crate::Viewing,
+        note: String,
+        events: &mut Vec<Event>,
+    ) {
+        // Any open ends a file held for its password, and a question about an earlier file under this
+        // name is about nothing now.
         self.locked = None;
         self.arriving.remove(&id);
-        let mut view = Open::around(comparison.into_signed_revision());
+        let mut view = Open::around(document);
         // Marked before anything is asked about it, so that a view held for §12.11.6's question is as
         // read-only after the `yes` as one opened at once (ADR 10041).
-        view.signed_view = Some(crate::open::SignedView { named, shown });
-        // At the place one was looking at (ADR 10906), as far as that version has the page.
+        view.signed_view = Some(what);
+        // At the place one was looking at (ADR 10906).
         let last = view.pages().len().saturating_sub(1);
         let place = crate::Viewing {
             page: place.page.min(last),
@@ -186,19 +217,19 @@ impl Viewer {
         self.take_in(id, arriving, events);
     }
 
-    /// The refusal of an edit or a save on a signed revision, which is read-only, or `None` for
+    /// The refusal of an edit or a save on an earlier state of a file, which is read-only, or `None` for
     /// any other document (ADR 3992).
     ///
     /// Asked before the reader's restriction levels, because it is not a restriction a document
     /// asserts and no level turns it off: the view is the file as somebody signed it, and an edit
     /// to it would be a document nobody signed shown under that signature's name.
     pub(super) fn read_only(&self, id: DocumentId, operation: Operation) -> Option<Event> {
-        let named = &self.documents.get(&id)?.signed_view.as_ref()?.named;
+        let how = &self.documents.get(&id)?.signed_view.as_ref()?.how;
         Some(Event::Refused {
             document: id,
             operation,
             notes: vec![format!(
-                "this view shows the document as {named} signed it and is read-only; open the \
+                "this view shows the document {how} and is read-only; open the \
                  file itself for {}",
                 operation.as_str()
             )],

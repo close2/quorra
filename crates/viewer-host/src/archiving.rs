@@ -783,7 +783,7 @@ pub fn write_beside(path: &Path, converted: &Converted) -> String {
     }
 }
 
-mod runner;
+pub(crate) mod runner;
 
 pub use runner::{Arrived, Converter, NotStarted, STOP_KEY, Wake};
 

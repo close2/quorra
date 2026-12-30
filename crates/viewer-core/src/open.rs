@@ -108,13 +108,13 @@ pub(crate) enum Reached {
     AtAPlace,
 }
 
-/// Which signature's signed revision a document is shown as.
+/// Which earlier state of a file a document is shown as.
 #[derive(Debug)]
-pub(crate) struct SignedView {
-    /// The sentence [`crate::Query::Signatures`] names the signature with.
-    pub(crate) named: String,
-    /// Whose it is, for a window.
-    pub(crate) shown: crate::ShownAsSigned,
+pub(crate) struct EarlierView {
+    /// What it is, in words that go on after *the document*.
+    pub(crate) how: String,
+    /// Whose signature it is the state of, for a window, where it was opened as that.
+    pub(crate) signed: Option<crate::ShownAsSigned>,
 }
 
 /// One document, open.
@@ -424,12 +424,15 @@ pub(crate) struct Open {
     /// the credential takes them, and a reopen without one drops them with the document it
     /// replaces (`viewer::authorizing`).
     pub(crate) authorizing: Vec<Withheld>,
-    /// Which signature's signed revision this document is, where it was opened as one
-    /// (`doc/questions/A1198`, ADR 3992).
+    /// Which earlier state of another document this one is, where it was opened as one: *as* a
+    /// signature *signed it* (`doc/questions/A1198`, ADR 3992), or *as it was after* a save (ADR
+    /// 11332).
     ///
     /// `Some` makes the document read-only: every edit and every save is refused, because what
-    /// it shows is the document as that signature signed it and nothing after.
-    pub(crate) signed_view: Option<SignedView>,
+    /// it shows is the document as it stood then and nothing after.
+    pub(crate) signed_view: Option<EarlierView>,
+    /// Where the states of [`Self::opened`] end, once somebody asked.
+    pub(crate) ends: OnceLock<Vec<usize>>,
     /// The sheet of a print operation that has been granted, or nothing.
     ///
     /// **`Some` is §8.11.4.5's "duration of the print operation"**, and the two things that end
@@ -1787,6 +1790,7 @@ impl Open {
             asking: None,
             authorizing: Vec::new(),
             signed_view: None,
+            ends: OnceLock::new(),
             printing: None,
             restrictions: crate::RestrictionOverride::NONE,
             log: Vec::new(),

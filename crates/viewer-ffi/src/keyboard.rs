@@ -486,7 +486,11 @@ impl ActKind {
             WindowAct::Preferences => Self::Preferences,
             WindowAct::FetchRevocation => Self::FetchRevocation,
             WindowAct::SaveRevocation => Self::SaveRevocation,
-            WindowAct::SaveCopy => Self::SaveCopy,
+            // The caller asks for a place for either, and the window knows which it is
+            // (`Window::save_copy`, ADR 11330).
+            WindowAct::SaveCopy | WindowAct::CleanCopy => Self::SaveCopy,
+            // Dimmed in a caller's window, so no caller is handed it (ADR 11332).
+            WindowAct::EarlierStates => Self::Nothing,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
