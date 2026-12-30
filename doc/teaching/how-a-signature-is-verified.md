@@ -756,7 +756,8 @@ or when a broken constraint stops withholding the verdict of stage 5.
    and `crates/viewer-host/src/message_line/told.rs` makes one entry of each signature, the result and its reason
    first and the sentences beneath it as facts, without the brackets that state a source
    (`crates/viewer-host/src/plain.rs`, ADRs 11304, 11307, 11337), and
-   of the sentence that the signatures are still being checked one entry, however often it was said.
+   of the sentence that the signatures are still being checked one entry for each document, however often it was said
+   (ADR 11390).
 5. **One line above the page says it to anybody.** The same walk over the signatures leaves a value beside
    the sentences: for each signature of a person, who signed, the date it states and each thing the check found
    against it, a `Finding`, the gravest first (`notes.rs::signed_by`, `crates/viewer-core/src/signed.rs`,
@@ -820,7 +821,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213, ADR 11304, ADR 11307, ADR 11337, ADR 11338 and ADR 11339, `crates/viewer-host/src/plain.rs`, `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-core/src/signed.rs`, `crates/viewer-host/src/message_line/signed.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213, ADR 11304, ADR 11307, ADR 11337, ADR 11338, ADR 11339 and ADR 11390, `crates/viewer-host/src/plain.rs`, `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-core/src/signed.rs`, `crates/viewer-host/src/message_line/signed.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

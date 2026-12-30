@@ -152,8 +152,10 @@ impl Kept {
     }
 
     /// Keeps `notice`, which is all there is to say of one thing: it takes the place of an earlier one
-    /// that says the same, and of the bare line it is the longer word of. `counted` says whether saying it
-    /// again is something that happened again, and not the same report made anew.
+    /// that says the same, of the bare line it is the longer word of, and of its own sentence as the
+    /// terminal was given it, wherever in the list they stand: another thread can have said something
+    /// between. `counted` says whether saying it again is something that happened again, and not the same
+    /// report made anew.
     pub fn keep_whole(&mut self, mut notice: Notice, counted: bool) {
         let document = |notice: &Notice| notice.line.as_ref().map(|line| line.document.clone());
         let of = document(&notice);
@@ -166,13 +168,18 @@ impl Kept {
                     .line
                     .as_ref()
                     .is_some_and(|line| notice.is_about(&line.sentence));
+            let printed = earlier.line.is_none()
+                && notice
+                    .line
+                    .as_ref()
+                    .is_some_and(|line| line.sentence == earlier.words);
             if same && counted {
                 notice.times = notice.times.saturating_add(earlier.times);
             }
-            if same || bare {
+            if same || bare || printed {
                 freed = freed.saturating_add(earlier.bytes());
             }
-            !(same || bare)
+            !(same || bare || printed)
         });
         self.bytes = self.bytes.saturating_sub(freed);
         self.keep(notice);
@@ -213,15 +220,25 @@ pub fn printed(line: &str) {
     }
 }
 
-/// [`printed`], where that is not the last thing kept already.
-pub(super) fn once(line: &str) {
+/// Keeps `line` as said of the document called `name`: one entry for each document, in the place of what a
+/// status line that was given the same sentence had kept, and the newest again where it is said again (ADR
+/// 11390).
+pub(super) fn of_a_document(name: &str, line: &str) {
     if let Some(notice) = of_the_terminal(line) {
-        with(|kept| {
-            let last = kept.notices.back();
-            if !last.is_some_and(|last| last.says_the_same_as(&notice)) {
-                kept.keep(notice);
-            }
-        });
+        with(|kept| kept.keep_whole(about(name, notice), false));
+    }
+}
+
+/// What the terminal was given, as an entry on the document called `name`.
+pub(super) fn about(name: &str, notice: Notice) -> Notice {
+    Notice {
+        line: Some(Line {
+            kind: Kind::CanBeDone,
+            sentence: notice.words,
+            document: name.to_owned(),
+        }),
+        words: String::new(),
+        ..notice
     }
 }
 
