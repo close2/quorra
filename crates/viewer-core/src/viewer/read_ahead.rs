@@ -71,6 +71,7 @@ const fn spares_the_read(command: &Command) -> bool {
         Command::Scroll { .. }
         | Command::GoTo(_)
         | Command::ShowChange(_)
+        | Command::ShowComment { .. }
         | Command::View(_)
         | Command::History(_)
         | Command::Zoom { .. }
@@ -112,6 +113,7 @@ const fn spares_the_read(command: &Command) -> bool {
         | Command::References(_)
         // What a page draws, and who may do what with it.
         | Command::SetGroup { .. }
+        | Command::DrawPale(_)
         | Command::Audience(_)
         | Command::Separations(_)
         | Command::Guidelines(_)

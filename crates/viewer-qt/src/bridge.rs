@@ -368,6 +368,84 @@ pub mod ffi {
         generation: u16,
     }
 
+    /// The list of all comments (`viewer_host::comment_list`) as it stands, without its rows.
+    #[derive(Debug, Default)]
+    struct QtComments {
+        /// What the rows shown have to change, in this order.
+        changes: Vec<QtCommentChange>,
+        /// How many rows there are after them.
+        rows: usize,
+        /// The row to bring to the top, or -1.
+        top: i32,
+        /// The row the keyboard is on, or -1.
+        current: i32,
+        /// How many comments are chosen.
+        many: usize,
+        /// The line under the search.
+        status: String,
+        /// The list holds still.
+        pinned: bool,
+        /// What the search leaves out is pale on the page.
+        pales: bool,
+        /// What is typed over the list.
+        text: String,
+        /// How it may go on.
+        offers: Vec<QtCommentOffer>,
+        /// What can be done to what is chosen.
+        acts: Vec<QtCommentAct>,
+    }
+
+    /// Rows replaced: at `at`, `removed` go and `added` come.
+    #[derive(Debug)]
+    struct QtCommentChange {
+        at: usize,
+        removed: usize,
+        added: usize,
+    }
+
+    /// One way the search may go on.
+    #[derive(Debug)]
+    struct QtCommentOffer {
+        label: String,
+        text: String,
+    }
+
+    /// One thing that can be done to the comments chosen.
+    #[derive(Debug)]
+    struct QtCommentAct {
+        /// Its number, which pressing it sends back.
+        which: u8,
+        label: String,
+        tip: String,
+        /// The colour it gives, as `QRgb`; 0 for one that gives none.
+        colour: u32,
+        /// Whether it is a tick, and then whether it is on.
+        tick: bool,
+        on: bool,
+        dimmed: bool,
+    }
+
+    /// One row of the list of all comments.
+    #[derive(Debug, Default)]
+    struct QtCommentRow {
+        /// The name of a page, which is in `head`, rather than a comment.
+        heading: bool,
+        /// It is among the chosen.
+        chosen: bool,
+        /// Its colour as `QRgb`, or 0.
+        colour: u32,
+        /// Who and when.
+        head: String,
+        /// What it says.
+        words: String,
+        /// The words of the page it is over.
+        marked: String,
+        /// Its states and answers.
+        said: String,
+        /// The whole for a screen reader.
+        spoken: String,
+    }
+
     /// The box of a note (`viewer_host::noting::Shown`), or one that is not up.
     #[derive(Debug, Default)]
     struct QtNoteBox {
@@ -1242,6 +1320,34 @@ pub mod ffi {
         fn show_page(self: &mut Host, index: usize);
         /// A control's value was typed into.
         fn set_control(self: &mut Host, index: usize, value: &str);
+        /// Which of the panels is the list of all comments (ADR 11378).
+        fn comments_panel(self: &Host) -> u8;
+        /// The words round it: the search's hint, the pin and its tip, the switch for the page and its.
+        fn comments_words(self: &Host) -> Vec<String>;
+        /// It is seen: brought up to the document. Whether anything it shows changed.
+        fn comments_look(self: &mut Host) -> bool;
+        /// Whether to look again in a tenth of a second.
+        fn comments_want_a_look(self: &Host) -> bool;
+        /// It is no longer seen.
+        fn comments_leave(self: &mut Host);
+        /// The list as it stands; `whole`, for a list that begins again.
+        fn comments(self: &mut Host, whole: bool, typing: bool) -> QtComments;
+        /// The row at `at`.
+        fn comment_row(self: &Host, at: usize) -> QtCommentRow;
+        /// These rows are chosen.
+        fn comments_choose(self: &mut Host, rows: &[u32]);
+        /// The keyboard goes `by` comments on. The row it is then on, or -1.
+        fn comments_step(self: &mut Host, by: i32, extends: bool) -> i32;
+        /// This is typed over the list.
+        fn comments_seek(self: &mut Host, text: &str);
+        /// The switch that holds the list still.
+        fn comments_pin(self: &mut Host, on: bool);
+        /// The switch that draws pale on the page what the search leaves out.
+        fn comments_pale(self: &mut Host, on: bool);
+        /// The act of this number.
+        fn comments_act(self: &mut Host, which: u8);
+        /// Enter on a row.
+        fn comments_open(self: &mut Host);
         /// A comment's window was pressed: its box comes in its place (ADR 11354).
         fn open_note(self: &mut Host, number: u32, generation: u16);
         /// The box of a note as it is now. Asked when `QtUpdate::note_box` says so.

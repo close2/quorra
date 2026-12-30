@@ -907,6 +907,7 @@ pub fn may_turn(command: &Command) -> bool {
                 | Command::Find(_)
                 | Command::History(_)
                 | Command::ShowChange(_)
+                | Command::ShowComment { .. }
         )
 }
 
@@ -997,6 +998,7 @@ fn moves_only_the_view(command: &Command) -> bool {
                 | Command::Find(_)
                 | Command::History(_)
                 | Command::ShowChange(_)
+                | Command::ShowComment { .. }
                 | Command::RenderReady { .. }
                 | Command::Declined { .. }
                 | Command::Pointer {
@@ -1082,6 +1084,7 @@ pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
         | Edit::Note { .. }
         | Edit::Reply { .. }
         | Edit::State { .. }
+        | Edit::Comments { .. }
         | Edit::Delete { .. }
         | Edit::Move { .. }
         | Edit::Resize { .. } => None,

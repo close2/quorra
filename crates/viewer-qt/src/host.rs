@@ -31,7 +31,7 @@
 //! [`opening`] the launch, [`react`] the loop, [`drawing`] the drawing thread, [`stand_in`] what
 //! the page area paints, [`presentation`] §12.4.4's clock and transitions, [`window`] the title,
 //! the status line and the window's placement, [`input`] the keys and the pointer, [`tabs`] the
-//! strip of open documents, [`faces`] the machine's faces, [`panels`] the six panels, [`find`] the
+//! strip of open documents, [`faces`] the machine's faces, [`panels`] the seven panels, [`find`] the
 //! find bar, [`forms`] §12.7's placed controls, [`notes`] §12.5.6.14's popups, [`questions`] the
 //! dialogues a person answers, [`restrictions`] the levels menu, and [`printing`] RFC 0004's print
 //! path. What a document asks of this machine is carried out by `viewer_host::native_window` for
@@ -42,6 +42,7 @@ mod archiving;
 mod context_menu;
 mod drawing;
 pub use drawing::device_lane;
+mod comments;
 mod faces;
 mod find;
 mod forms;
@@ -112,12 +113,12 @@ pub enum HostError {
 /// How many panels this window has, which is `viewer_host::Tab`'s own count.
 ///
 /// §12.3.3's outline, §12.3.4's miniatures, §8.11.4.3's `/Order`, §7.11.4's embedded files,
-/// §12.4.3's threads and §14.3.3's information. Five of the six are answers of five different
+/// §12.4.3's threads, §14.3.3's information and §12.5.6's comments. Five are answers of five different
 /// types that `viewer_host::panel` turns into one row shape, so the only thing left to distinguish
 /// is which panel a row is in and it crosses the bridge as an index into
-/// [`viewer_host::Tab::ALL`]. The sixth is §12.3.4's and holds no rows at all — its pictures are
-/// asked for a page at a time by [`Host::page_row`] — so its slot here stays empty and the C++
-/// side puts a `QListView` where the other five have a `QTreeView`.
+/// [`viewer_host::Tab::ALL`]. §12.3.4's holds no rows at all — its pictures are asked for a page at
+/// a time by [`Host::page_row`] — and the comments' rows are `viewer_host::comment_list`'s, so the
+/// slots of those two stay empty here and the C++ side gives each a view of its own.
 const PANELS: usize = Tab::ALL.len();
 
 /// One document, one viewer, and the loop between them.

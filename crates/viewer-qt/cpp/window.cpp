@@ -2,6 +2,7 @@
 //
 // Read this beside `crates/viewer-gtk/src/host.rs`: the two files do the same job for the same
 // answers, and what differs between them is ADR 0246's subject.
+#include "comments.h"
 #include "noting.h"
 #include "parts.h"
 #include "tools.h"
@@ -2025,9 +2026,9 @@ MainWindow::MainWindow(rust::Box<Host> host)
     // three hosts naming one panel three ways is three claims about one clause — and the loop ends
     // where the list does, so a panel added on the Rust side appears here with no line changing.
     // §12.3.4's is the one that is not a tree: a `QListView` of miniatures fetched a row at a time.
-    // **Down the side rather than across the top**, and the screen is what decided it: six tab
+    // **Down the side rather than across the top**, and the screen is what decided it: seven tab
     // labels do not fit across a sidebar, and a `QTabWidget` that cannot fit its tabs puts the rest
-    // behind scroll arrows — so three of `viewer_host::Tab`'s six panels were reachable only by
+    // behind scroll arrows — so most of `viewer_host::Tab`'s panels were reachable only by
     // pressing an arrow nobody would look for. `viewer-gtk` moved its `GtkNotebook` for the same
     // reason and in the same round, which is what "all three hosts stay level" costs when the
     // toolkits agree about a problem.
@@ -2044,6 +2045,22 @@ MainWindow::MainWindow(rust::Box<Host> host)
             trees_.push_back(nullptr);
             models_.push_back(nullptr);
             tabs_->addTab(pageView_, label);
+        } else if (which == host_->comments_panel()) {
+            comments_ = new CommentsPanel(
+                *host_,
+                [this](const std::function<void()>& done) {
+                    if (!busy_) {
+                        Busy guard(busy_);
+                        done();
+                        applyUpdates();
+                    }
+                },
+                tabs_);
+            comments_->told = [this] { dimTheEmpty(host_->comments_panel()); };
+            comments_->left = [this] { page_->setFocus(Qt::OtherFocusReason); };
+            trees_.push_back(nullptr);
+            models_.push_back(nullptr);
+            tabs_->addTab(comments_, label);
         } else {
             QTreeView* view = buildTree(which);
             if (which == filesPanel_) {
@@ -3600,6 +3617,9 @@ void MainWindow::applyUpdates()
         return;
     }
     const QtUpdate update = host_->take_update();
+    if (comments_ != nullptr) {
+        comments_->lookSoon();
+    }
     if (update.panels != 0) {
         rebuildPanels(update.panels);
     }
@@ -4305,6 +4325,10 @@ void MainWindow::applyChrome()
     const int wanted = host_->panel_wanted();
     if (wanted >= 0 && wanted < tabs_->count()) {
         tabs_->setCurrentIndex(wanted);
+        // No document asks for this panel, so a person did, and goes on in it.
+        if (comments_ != nullptr && tabs_->currentWidget() == comments_) {
+            comments_->takeTheKeyboard();
+        }
     }
 }
 
@@ -4559,11 +4583,12 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
     // to, since a finger and a keyboard get no tip and read the reason in it (ADR 11250).
     for (int place = 0; place < tabs_->count(); ++place) {
         if (isAsked(place)) {
-            const QString why = text(host_->panel_empty(static_cast<unsigned char>(place)));
-            tabs_->tabBar()->setTabTextColor(
-                place, why.isEmpty() ? QColor() : palette().color(QPalette::PlaceholderText));
-            tabs_->setTabToolTip(place, why.isEmpty() ? QString() : plainTip(why));
+            dimTheEmpty(place);
         }
+    }
+    if (comments_ != nullptr && isAsked(host_->comments_panel())) {
+        // From the loop: the list calls the host itself.
+        QTimer::singleShot(0, comments_, [this] { comments_->startOver(); });
     }
     // The rows asked the machine for any character the compiled-in face lacks; this arms the look
     // for the answer, and leaves it stopped where nothing was asked (ADR 1418).
@@ -4575,6 +4600,14 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
                              .arg(clock.nsecsElapsed() / 1000);
     const QByteArray utf8 = said.toUtf8();
     host_->note(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+}
+
+void MainWindow::dimTheEmpty(int place)
+{
+    const QString why = text(host_->panel_empty(static_cast<unsigned char>(place)));
+    tabs_->tabBar()->setTabTextColor(
+        place, why.isEmpty() ? QColor() : palette().color(QPalette::PlaceholderText));
+    tabs_->setTabToolTip(place, why.isEmpty() ? QString() : plainTip(why));
 }
 
 // ISO 32000-2 §12.3.6's `FreeForm` and Table 158's `/Direction` `N`: the two things about a
@@ -6070,7 +6103,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
             fail(QStringLiteral("the Panel menu has no \"Layers\" entry"));
         } else {
             layers->trigger();
-            if (window.tabs_->currentIndex() != 2) {
+            if (window.tabs_->currentIndex() != 3) {
                 fail(QStringLiteral("the \"Layers\" entry left the panel on tab %1")
                          .arg(window.tabs_->currentIndex()));
             }
@@ -6078,10 +6111,10 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         // ADR 11250: a list with nothing in it is dimmed in its place and its tip says why. The
         // document of this check has pages and states no layers.
         const QColor dimmed = window.palette().color(QPalette::PlaceholderText);
-        if (window.tabs_->tabToolTip(2).isEmpty()
-            || window.tabs_->tabBar()->tabTextColor(2) != dimmed || !window.tabs_->isTabEnabled(2)) {
+        if (window.tabs_->tabToolTip(3).isEmpty()
+            || window.tabs_->tabBar()->tabTextColor(3) != dimmed || !window.tabs_->isTabEnabled(3)) {
             fail(QStringLiteral("the empty list of layers has the tip \"%1\"")
-                     .arg(window.tabs_->tabToolTip(2)));
+                     .arg(window.tabs_->tabToolTip(3)));
         }
         const int pagesAt = window.tabs_->indexOf(window.pageView_);
         if (!window.tabs_->tabToolTip(pagesAt).isEmpty()) {

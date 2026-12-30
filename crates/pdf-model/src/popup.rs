@@ -44,8 +44,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, ObjectId};
 
+mod listed;
 mod rich;
 
+pub use listed::{ListedComment, MOST_ON_A_PAGE, listed};
 pub use rich::{
     Measure, RichAlign, RichLeader, RichLeaderPattern, RichNote, RichParagraph, RichRuleStyle,
     RichRun, RichSpacing, RichTabAlign, RichTabStop,
@@ -521,6 +523,11 @@ fn thread<K: Ord + Copy>(candidates: &[Threaded<K>]) -> Threads {
 /// person's retyping in its place. Only a text annotation's `/Open` counts, for
 /// [`opens_with_the_page`]'s reason. `None` for an annotation Table 171 makes no markup
 /// annotation, one that states a popup, and one §12.5.3's flags do not display.
+///
+/// **One that sets a state is read though it is hidden** (ADR 11378). §12.5.6.3 has its `/State`
+/// "update the state of the original annotation for the specified user", so what it says is said of
+/// that one, and it is no mark of its own that a flag could take off the page: the writers that hide
+/// these mean that nobody should meet an icon for each.
 fn popupless_reply(
     seen: Seen<'_>,
     view: &crate::view::ViewState,
@@ -530,7 +537,8 @@ fn popupless_reply(
     if reply.get("Popup").is_some()
         || !crate::submission::is_markup(seen.document, reply)
         || crate::annotation::is_watermark(seen.document, reply)
-        || !crate::annotation::displayed(seen.document, reply, view.annotation(id))
+        || !(crate::annotation::displayed(seen.document, reply, view.annotation(id))
+            || Answered::by(seen.document, reply).state.is_some())
     {
         return None;
     }

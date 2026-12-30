@@ -171,6 +171,8 @@ pub struct Showing {
     pub annotating: crate::Annotating,
     /// The box a note of this document is written, read and answered in (ADR 11354).
     pub noting: crate::noting::Noting,
+    /// The list of every comment of this document (ADR 11378).
+    pub comments: crate::comment_list::CommentList,
     /// The bar at the marked words (ADR 11355).
     pub marked_bar: crate::marked_bar::MarkedBar,
     /// Table 29's arrangement, as this window last asked for it.
@@ -297,6 +299,7 @@ impl Showing {
             measuring: crate::Measuring::default(),
             annotating: crate::Annotating::default(),
             noting: crate::noting::Noting::default(),
+            comments: crate::comment_list::CommentList::default(),
             marked_bar: crate::marked_bar::MarkedBar::default(),
             layout: pdf_model::viewer_preferences::PageLayout::SinglePage,
             departures: viewer_core::RestrictionOverride::NONE,

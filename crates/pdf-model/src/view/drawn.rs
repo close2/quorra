@@ -109,6 +109,10 @@ struct Own {
     removed: BTreeMap<ObjectId, ObjectId>,
     /// Those a person moved.
     moved: BTreeMap<ObjectId, Placement>,
+    /// Those a person gave another colour.
+    recoloured: BTreeMap<ObjectId, [f32; 3]>,
+    /// Those drawn pale.
+    pale: BTreeSet<ObjectId>,
     /// Those whose group's primary an import replaced.
     regrouped: BTreeMap<ObjectId, ObjectId>,
     /// Those a person added, in the order they are drawn.
@@ -173,8 +177,14 @@ impl Reach {
     /// Whether the page `listed` was taken from may be interpreted differently at all.
     #[must_use]
     pub fn reaches(&self, listed: &Listed) -> bool {
-        self.content
-            || self.annotations
+        self.content || self.reaches_annotations(listed)
+    }
+
+    /// Whether an annotation of the page `listed` was taken from may be another, whatever became of the
+    /// page's content.
+    #[must_use]
+    pub fn reaches_annotations(&self, listed: &Listed) -> bool {
+        self.annotations
             || listed.page.is_some_and(|page| self.pages.contains(&page))
             || listed
                 .annotations
@@ -189,6 +199,10 @@ impl ViewState {
     /// The magnification is left out because it is answered apart and by the page
     /// ([`Self::set_magnification`], [`crate::Interpretation::view_dependent`]).
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each field, so that a new one cannot be left out"
+    )]
     pub fn drawn(&self) -> Drawn {
         let Self {
             pages,
@@ -221,6 +235,8 @@ impl ViewState {
             retyped,
             removed,
             moved,
+            recoloured,
+            pale,
             regrouped,
             added,
             magnification: _,
@@ -292,6 +308,8 @@ impl ViewState {
                 retyped: retyped.clone(),
                 removed: removed.clone(),
                 moved: moved.clone(),
+                recoloured: recoloured.clone(),
+                pale: pale.clone(),
                 regrouped: regrouped.clone(),
                 added: added.clone(),
             },
@@ -332,6 +350,8 @@ impl Own {
             retyped,
             removed,
             moved,
+            recoloured,
+            pale,
             regrouped,
             added,
         } = self;
@@ -342,6 +362,7 @@ impl Own {
             (reset, &now.reset),
             (typing, &now.typing),
             (snapshots, &now.snapshots),
+            (pale, &now.pale),
         ] {
             named.extend(before.symmetric_difference(after));
         }
@@ -355,6 +376,7 @@ impl Own {
         differing(retyped, &now.retyped, named);
         differing(removed, &now.removed, named);
         differing(moved, &now.moved, named);
+        differing(recoloured, &now.recoloured, named);
         differing(regrouped, &now.regrouped, named);
         // Where an annotation is in the order decides what is under it, so from the first that is
         // not the same every page with one is drawn again.

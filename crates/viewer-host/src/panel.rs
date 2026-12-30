@@ -531,12 +531,18 @@ pub fn rows(tab: Tab, answering: &dyn Answering) -> Option<Vec<PanelRow>> {
             } => property_rows(&information, metadata.as_ref()),
             _ => property_rows(&Information::default(), None),
         },
+        // Only a window whose viewer runs confined asks this for the comments: the others have
+        // `crate::comment_list` over the viewer itself (ADR 11378).
+        Tab::Comments => vec![PanelRow::saying(crate::comment_list::CONFINED)],
         Tab::Pages | Tab::Files => return None,
     })
 }
 
 /// What the contents panel says where the document states no §12.3.3 outline.
 const NO_CONTENTS: &str = "No contents in this document.";
+
+/// What the list of comments says where there are none.
+pub(crate) const NO_COMMENTS: &str = "No comments in this document.";
 
 /// What the layers panel says where the document states no §8.11 optional content.
 const NO_LAYERS: &str = "No layers in this document.";
@@ -564,6 +570,9 @@ pub const READING_THE_OUTLINE: &str = "Reading the outline.";
 /// Asked of rows a window has built, and never a reason to build them.
 #[must_use]
 pub fn why_empty(tab: Tab, rows: &[PanelRow]) -> Option<&'static str> {
+    if matches!(rows, [only] if only.label == crate::comment_list::CONFINED) {
+        return Some(crate::comment_list::CONFINED);
+    }
     let why = tab.nothing()?;
     matches!(rows, [only] if only.note && only.label == why).then_some(why)
 }
@@ -2311,6 +2320,8 @@ pub enum Tab {
     Contents,
     /// §12.3.4's thumbnail images, one row per page.
     Pages,
+    /// §12.5.6.2's comments, by page ([`crate::comment_list`]).
+    Comments,
     /// §8.11.4.3's `/Order`.
     Layers,
     /// §7.11.4's embedded files, or §12.3.5's collection where the document states one.
@@ -2384,6 +2395,7 @@ impl Tab {
     pub const ALL: &'static [Self] = &[
         Self::Contents,
         Self::Pages,
+        Self::Comments,
         Self::Layers,
         Self::Files,
         Self::Articles,
@@ -2399,6 +2411,7 @@ impl Tab {
         match self {
             Self::Contents => "Contents",
             Self::Pages => "Pages",
+            Self::Comments => "Comments",
             Self::Layers => "Layers",
             Self::Files => "Files",
             // Short enough for a sixth tab in a narrow panel, and the clause's own noun: §12.4.3
@@ -2415,6 +2428,7 @@ impl Tab {
         match self {
             Self::Contents => Some(NO_CONTENTS),
             Self::Pages => Some(NO_PAGES),
+            Self::Comments => Some(NO_COMMENTS),
             Self::Layers => Some(NO_LAYERS),
             Self::Files => Some(NO_FILES),
             Self::Articles => Some(NO_ARTICLES),
@@ -2428,10 +2442,11 @@ impl Tab {
         match self {
             Self::Contents => 0,
             Self::Pages => 1,
-            Self::Layers => 2,
-            Self::Files => 3,
-            Self::Articles => 4,
-            Self::Document => 5,
+            Self::Comments => 2,
+            Self::Layers => 3,
+            Self::Files => 4,
+            Self::Articles => 5,
+            Self::Document => 6,
         }
     }
 
@@ -2656,6 +2671,7 @@ mod tests {
             match tab {
                 Tab::Contents
                 | Tab::Pages
+                | Tab::Comments
                 | Tab::Layers
                 | Tab::Files
                 | Tab::Articles
@@ -2667,7 +2683,7 @@ mod tests {
             assert!(!seen.contains(tab), "{tab:?} is in the list twice");
             seen.push(*tab);
         }
-        assert_eq!(seen.len(), 6, "the list is the enumeration, and no shorter");
+        assert_eq!(seen.len(), 7, "the list is the enumeration, and no shorter");
     }
 
     /// A tab's place in the list and its own index are one number, whichever way it is asked.

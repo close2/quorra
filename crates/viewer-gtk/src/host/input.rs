@@ -502,6 +502,9 @@ impl Host {
                 self.panel_wanted = true;
                 self.ui.tabs.set_current_page(Some(notebook_page(tab)));
                 self.apply_chrome();
+                if tab == viewer_host::Tab::Comments {
+                    self.give_the_comments_the_keyboard();
+                }
             }
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             // §12.9's measuring. Nothing is drawn differently: what the mode changes is that a

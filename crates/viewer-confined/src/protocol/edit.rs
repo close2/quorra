@@ -4,13 +4,17 @@
 
 use pdf_model::restriction::Operation;
 use pdf_model::view::{CommentState, Entered, Markup};
-use viewer_core::{AttachHome, Edit};
+use pdf_syntax::ObjectId;
+use viewer_core::{AttachHome, CommentDeed, Edit};
 
 use super::error::ProtocolError;
 use super::wire::{Reader, Writer};
 
 /// [`Edit::Turn`]'s tag, the one past the annotations' last.
 const TURN: u8 = 14;
+
+/// [`Edit::Comments`]'s tag.
+const COMMENTS: u8 = 17;
 
 /// A field's value: cleared, a string, several chosen indices, or a button's widget.
 fn encode_entered(writer: &mut Writer, value: &Entered) {
@@ -171,6 +175,22 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
         } => {
             writer.u8(12).object(*annotation).point(*from).point(*to);
         }
+        // One thing done to several comments (ADR 11380).
+        Edit::Comments { annotations, deed } => {
+            writer.u8(COMMENTS);
+            encode_annotations(writer, annotations);
+            match deed {
+                CommentDeed::Colour([red, green, blue]) => {
+                    writer.u8(0).f32(*red).f32(*green).f32(*blue);
+                }
+                CommentDeed::State(state) => {
+                    writer.u8(1).u8(state_code(*state));
+                }
+                CommentDeed::Delete => {
+                    writer.u8(2);
+                }
+            }
+        }
         // An annotation resized (ADR 8166).
         Edit::Resize {
             annotation,
@@ -286,6 +306,10 @@ pub(super) fn state_of(reader: &mut Reader<'_>) -> Result<CommentState, Protocol
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each edit the wire carries"
+)]
 pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError> {
     let what = "an edit";
     Ok(match reader.u8(what)? {
@@ -368,6 +392,24 @@ pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError
                 local: reader.string("a property's name")?,
             },
         },
+        COMMENTS => Edit::Comments {
+            annotations: decode_annotations(reader)?,
+            deed: match reader.u8("a deed for several comments")? {
+                0 => CommentDeed::Colour([
+                    reader.f32("the colour of several comments")?,
+                    reader.f32("the colour of several comments")?,
+                    reader.f32("the colour of several comments")?,
+                ]),
+                1 => CommentDeed::State(state_of(reader)?),
+                2 => CommentDeed::Delete,
+                value => {
+                    return Err(ProtocolError::Unrecognised {
+                        what: "a deed for several comments",
+                        value: u32::from(value),
+                    });
+                }
+            },
+        },
         code @ 8..=13 => decode_comment(code, reader)?,
         value => {
             return Err(ProtocolError::Unrecognised {
@@ -419,5 +461,20 @@ pub(super) fn operation_of(reader: &mut Reader<'_>) -> Result<Operation, Protoco
                 value: u32::from(value),
             });
         }
+    })
+}
+
+/// Several annotations by name.
+pub(super) fn encode_annotations(writer: &mut Writer, annotations: &[ObjectId]) {
+    writer.usize(annotations.len());
+    for annotation in annotations {
+        writer.object(*annotation);
+    }
+}
+
+/// [`encode_annotations`]'s.
+pub(super) fn decode_annotations(reader: &mut Reader<'_>) -> Result<Vec<ObjectId>, ProtocolError> {
+    reader.list("the comments named", |reader| {
+        reader.object("a comment named")
     })
 }

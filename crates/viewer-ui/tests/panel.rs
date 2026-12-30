@@ -124,15 +124,11 @@ fn ink_within(
 /// The panel draws its heading and its rows, and a hidden panel draws nothing.
 /// The middle of one tab in the strip, in logical pixels.
 ///
-/// `chrome`'s `PANEL_WIDTH` divided by the number of tabs, which is what `Sidebar::draw` does —
-/// written out here rather than exported, because a test that computed the position with the
-/// code under test would follow it into any mistake. **Update the divisor when a tab is added**:
-/// two tests failed the day §12.3.4's arrived, on a hard-coded 100.0 that had meant "the second
-/// of four" and came to mean "the second of five", and three failed the day §12.4.3's did.
+/// Read off a picture of the strip rather than asked of `chrome`, because a test that computed the
+/// position with the code under test would follow it into any mistake. A tab is as wide as its word
+/// asks for, so a panel added moves all of them.
 fn tab(index: usize) -> f32 {
-    #[expect(clippy::cast_precision_loss, reason = "one of six tabs")]
-    let middle = (index as f32 + 0.5) / 6.0;
-    300.0 * middle
+    [32.0, 87.0, 144.0, 200.0, 249.0, 293.0, 337.0][index]
 }
 
 #[test]
@@ -277,8 +273,8 @@ fn a_click_lands_on_the_row_it_was_aimed_at() {
     panel.toggle();
 
     // Outside it: the page's, and the panel says so by answering nothing.
-    assert_eq!(panel.click((300.0, 40.0), only(&outline), 1.0), None);
-    // In the tab strip: the first of three tabs, which is the one already showing. Answered
+    assert_eq!(panel.click((360.0, 40.0), only(&outline), 1.0), None);
+    // In the tab strip: the first of the tabs, which is the one already showing. Answered
     // rather than passed on — a click falling through would start a text selection on a page
     // nobody can see.
     assert_eq!(
@@ -365,13 +361,13 @@ fn a_long_title_is_elided_to_the_width_available() {
     // The whole title is wider than the panel, so something must have been dropped — and what
     // is drawn must stay inside it. Measured through the same function that laid it out.
     assert!(
-        chrome.width(long, 12.0, Style::default()) > 300.0,
+        chrome.width(long, 12.0, Style::default()) > 360.0,
         "the fixture is not long enough to elide"
     );
     assert!(ink(&list, 26..46) > 40, "the row has glyphs");
     assert_eq!(
         ink(&list, 26..46),
-        ink_within(&list, 26..46, 0..300),
+        ink_within(&list, 26..46, 0..360),
         "a glyph was drawn outside the panel"
     );
 }
@@ -423,7 +419,7 @@ fn a_layer_switch_throws_unless_the_document_locked_it() {
     panel.toggle();
     // The Layers tab, third of five.
     assert_eq!(
-        panel.click((tab(2), 8.0), content, 1.0),
+        panel.click((tab(3), 8.0), content, 1.0),
         Some(Hit::Redraw),
         "the Layers tab"
     );
@@ -479,7 +475,7 @@ fn the_file_tab_names_what_is_embedded_and_says_when_nothing_is() {
     let mut panel = Sidebar::default();
     panel.toggle();
     assert_eq!(
-        panel.click((tab(3), 8.0), empty, 1.0),
+        panel.click((tab(4), 8.0), empty, 1.0),
         Some(Hit::Redraw),
         "the Files tab"
     );
@@ -552,7 +548,7 @@ fn a_file_outside_the_document_is_drawn_in_the_file_tab_and_takes_nothing_out() 
     let mut panel = Sidebar::default();
     panel.toggle();
     assert_eq!(
-        panel.click((tab(3), 8.0), content, 1.0),
+        panel.click((tab(4), 8.0), content, 1.0),
         Some(Hit::Redraw),
         "the Files tab"
     );
@@ -657,7 +653,7 @@ fn a_collection_puts_its_files_in_folders_with_the_schemas_columns() {
     };
     let mut panel = Sidebar::default();
     panel.toggle();
-    assert_eq!(panel.click((tab(3), 8.0), content, 1.0), Some(Hit::Redraw));
+    assert_eq!(panel.click((tab(4), 8.0), content, 1.0), Some(Hit::Redraw));
 
     // Three rows: the rootless file, the folder, and the file inside it.
     let list = panel.draw(&chrome, content, HEIGHT, 1.0);
@@ -735,7 +731,7 @@ fn no_embedded_file_is_lost_because_its_key_names_a_folder_that_is_not_there() {
         };
         let mut panel = Sidebar::default();
         panel.toggle();
-        assert_eq!(panel.click((tab(3), 8.0), content, 1.0), Some(Hit::Redraw));
+        assert_eq!(panel.click((tab(4), 8.0), content, 1.0), Some(Hit::Redraw));
         // Every row this panel draws that a click takes a file out of, in the order it draws them.
         let mut taken = Vec::new();
         let mut row = 36.0;
@@ -809,7 +805,7 @@ fn a_collections_initial_document_is_the_row_set_in_bold() {
         };
         let mut panel = Sidebar::default();
         panel.toggle();
-        assert_eq!(panel.click((tab(3), 8.0), content, 1.0), Some(Hit::Redraw));
+        assert_eq!(panel.click((tab(4), 8.0), content, 1.0), Some(Hit::Redraw));
         panel.draw(&chrome, content, HEIGHT, 1.0)
     };
 
@@ -871,7 +867,7 @@ fn a_collections_initial_document_is_the_row_set_in_bold() {
     };
     let mut panel = Sidebar::default();
     panel.toggle();
-    assert_eq!(panel.click((tab(3), 8.0), empty, 1.0), Some(Hit::Redraw));
+    assert_eq!(panel.click((tab(4), 8.0), empty, 1.0), Some(Hit::Redraw));
     let list = panel.draw(&chrome, empty, HEIGHT, 1.0);
     assert!(ink(&list, first) > 40, "the empty tree is said out loud");
 }
@@ -929,7 +925,7 @@ fn the_read_tab_lists_a_thread_and_a_click_follows_it() {
     let mut panel = Sidebar::default();
     panel.toggle();
     assert_eq!(
-        panel.click((tab(4), 8.0), empty, 1.0),
+        panel.click((tab(5), 8.0), empty, 1.0),
         Some(Hit::Redraw),
         "the Read tab"
     );
@@ -1082,7 +1078,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
     panel.toggle();
     // The fourth of four tabs.
     assert_eq!(
-        panel.click((tab(5), 8.0), stated, 1.0),
+        panel.click((tab(6), 8.0), stated, 1.0),
         Some(Hit::Redraw),
         "the About tab"
     );
@@ -1990,13 +1986,13 @@ fn a_free_form_thumbnail_is_where_the_click_finds_it() {
     };
     let mut panel = Sidebar::default();
     panel.toggle();
-    assert_eq!(panel.click((tab(3), 8.0), content, 1.0), Some(Hit::Redraw));
+    assert_eq!(panel.click((tab(4), 8.0), content, 1.0), Some(Hit::Redraw));
 
     // The surface this window gives the scatter: the panel's width less one thumbnail, and a
     // square-ish run of rows for however many files there are. Both halves of the layout compute
     // it the same way, which is the property under test.
     let side = 56.0_f32;
-    let room = (300.0 - side, 2.0 * (side + 12.0 * 1.7));
+    let room = (360.0 - side, 2.0 * (side + 12.0 * 1.7));
     let strip = 12.0 * 1.7 + 6.0;
     for name in ["readme.txt", "report.pdf"] {
         let (across, down) = viewer_host::panel::scattered(name);

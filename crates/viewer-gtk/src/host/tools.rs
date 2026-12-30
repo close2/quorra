@@ -42,6 +42,7 @@ const STYLE: &str = "\
     menubutton.quorra-tool > button { min-height: 24px; min-width: 24px; padding: 4px 6px; }\
     .quorra-tool:checked { box-shadow: inset 0 -3px currentColor; }\
     .quorra-tool.quorra-faint { opacity: 0.45; }\
+    .quorra-act { min-height: 24px; min-width: 0; padding: 0 6px; }\
     .quorra-tab { min-height: 24px; padding: 4px 10px; border-radius: 6px 6px 0 0; }\
     .quorra-tab:checked { box-shadow: inset 0 -3px currentColor; font-weight: bold; }\
     .quorra-words { font-size: 0.92em; }\

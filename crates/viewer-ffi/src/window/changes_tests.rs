@@ -2,7 +2,6 @@
 //! 11321 and 11322). The sentences and the lists are `viewer_host`'s and tested there.
 
 use viewer_core::{Command, Edit, Moment};
-use viewer_host::Tab;
 use viewer_host::native_window::NativeWindow as _;
 
 use super::{OwedKind, Window};
@@ -42,7 +41,7 @@ fn note(window: &mut Window, text: &str) {
 /// Whether the caller was told since the last asking to build the panel of the list again.
 fn is_owed(window: &mut Window) -> bool {
     let owing = window.take_owed();
-    (0..owing.len()).any(|record| owing.panel_remade(record, Tab::Document.index()) == Ok(true))
+    (0..owing.len()).any(|record| owing.panel_remade(record, crate::tabs::DOCUMENT) == Ok(true))
 }
 
 /// The lines of the list with how each stands, and where the first is.

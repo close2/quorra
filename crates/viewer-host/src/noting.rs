@@ -26,7 +26,7 @@ use crate::preferences::Preferences;
 
 mod in_a_window;
 mod place;
-mod reading;
+pub(crate) mod reading;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +46,9 @@ pub const WHOSE: &str = "Your name, as others will read it on your answers";
 /// Said where a state is to be set and no name was given: Table 172's `/T` "shall specify the user".
 pub const NAMELESS: &str = "Nothing was set: others have to be able to read whose mark it is, so a \
                             name is needed.";
+
+/// Why nothing can be written where the document's rules, at the level the reader has them, forbid it.
+pub const LOCKED: &str = "This document's rules, as you set them, let nobody write on it.";
 
 /// Said where Escape left words behind.
 pub const WAITING: &str =
@@ -734,7 +737,7 @@ impl Noting {
         let locked = |annotation| {
             viewer
                 .refuses(Operation::Annotate, annotation)
-                .then_some("This document's rules, as you set them, let nobody write on it.")
+                .then_some(LOCKED)
         };
         let field = open.writing.map(|writing| Field {
             label: match writing {

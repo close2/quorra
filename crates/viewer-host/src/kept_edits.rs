@@ -390,6 +390,9 @@ impl Kept {
                 | Edit::SetNoteText { text, .. }
                 | Edit::Note { text, .. }
                 | Edit::Reply { text, .. } => text.len(),
+                Edit::Comments { annotations, .. } => {
+                    annotations.len().saturating_mul(size_of::<ObjectId>())
+                }
                 Edit::Markup { .. }
                 | Edit::FreeText { .. }
                 | Edit::State { .. }
@@ -438,6 +441,7 @@ impl Kept {
             Edit::Reply { .. } => "a reply".to_owned(),
             Edit::State { .. } => "a review state".to_owned(),
             Edit::Delete { .. } => "the removal of an annotation".to_owned(),
+            Edit::Comments { .. } => "what you changed of several comments".to_owned(),
             Edit::Move { .. } => "the move of an annotation".to_owned(),
             Edit::Resize { .. } => "the new size of an annotation".to_owned(),
         };
@@ -2022,6 +2026,7 @@ fn is_about_the_document(command: &Command) -> bool {
                 | Command::OnDisk { .. }
                 | Command::Activate(_)
                 | Command::SetGroup { .. }
+                | Command::DrawPale(_)
                 | Command::OpeningList { .. }
                 | Command::OpenedList { .. }
                 | Command::Select(_)

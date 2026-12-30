@@ -221,8 +221,13 @@ impl App {
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
-        let Answer::Focus { mut quad, .. } = self.viewer.query(Query::Focus) else {
-            return None;
+        // A comment gone to in the list is ringed for a moment as what the keyboard is on is.
+        let mut quad = match self.comments.ring(&self.viewer) {
+            Some(quad) => quad,
+            None => match self.viewer.query(Query::Focus) {
+                Answer::Focus { quad, .. } => quad,
+                _ => return None,
+            },
         };
         crate::app::place_in_the_window(&mut quad, edge);
         #[expect(

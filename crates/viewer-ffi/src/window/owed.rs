@@ -222,8 +222,8 @@ pub(crate) enum Owed {
     Clipboard(String),
     /// The system sound.
     Beep,
-    /// Which of the panels are built again, in [`viewer_host::Tab::ALL`]'s order.
-    Panels([bool; viewer_host::Tab::ALL.len()]),
+    /// Which of the panels are built again, in [`crate::TABS`]'s order.
+    Panels([bool; crate::TABS.len()]),
     /// The chrome as Table 29 and §12.2 now permit it.
     Chrome(Option<i32>),
     /// Table 147's placement.
@@ -704,7 +704,7 @@ mod tests {
             },
             OwedKind::Clipboard => Owed::Clipboard(words()),
             OwedKind::Beep => Owed::Beep,
-            OwedKind::Panels => Owed::Panels([true; viewer_host::Tab::ALL.len()]),
+            OwedKind::Panels => Owed::Panels([true; crate::TABS.len()]),
             OwedKind::Chrome => Owed::Chrome(None),
             OwedKind::Place => Owed::Place,
             OwedKind::Controls => Owed::Controls(Vec::new()),

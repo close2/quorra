@@ -353,6 +353,15 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // The list of comments takes in what was read since.
+        if let Some(due) = self.look_at_the_comments() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         // And the words about a button come in theirs.
         if let Some(due) = self.look_at_the_tip() {
             let flow = match event_loop.control_flow() {
@@ -934,6 +943,7 @@ impl App {
                 || self.context_menu_key(key)
                 || self.commands_key(key)
                 || self.about_key(key)
+                || self.comments_key(key)
                 || self.tools_key(key)
                 || self.line_key(key))
         {

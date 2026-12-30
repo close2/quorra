@@ -39,7 +39,7 @@ pub(crate) enum Topic {
     Selection,
     /// What a document-wide search cost, and what its readback cache is holding afterwards.
     Search,
-    /// What the sidebar's six panels hold, and what §12.3.4's cost to build.
+    /// What the sidebar's seven panels hold, and what §12.3.4's cost to build.
     ///
     /// The two native hosts have had `viewer_host::Topic::Panel` since they had panels; this host
     /// drew six lists and could not say what any of them cost. It is the one topic where the
@@ -306,6 +306,13 @@ pub(crate) fn describe_command(command: &Command) -> String {
     match command {
         Command::Open { id, bytes, .. } => format!("open {:?}, {} bytes", id, bytes.len()),
         Command::Close(id) => format!("close {id:?}"),
+        Command::ShowComment { page, annotation } => {
+            format!(
+                "show the comment {annotation:?} of page {}",
+                page.saturating_add(1)
+            )
+        }
+        Command::DrawPale(pale) => format!("draw {} annotations pale", pale.len()),
         // Table 203's and Table 204's `/NewWindow true`: the name a second document would open
         // under, or the reserve emptied (ADR 1263).
         Command::Beside(name) => name.map_or_else(

@@ -102,6 +102,8 @@ private:
     bool granted_ = false;
 };
 
+class CommentsPanel;
+
 /// One of `viewer-core`'s three panel answers, as a Qt item model.
 ///
 /// **This is the shape Qt demanded that GTK did not.** `GtkTreeListModel` asks a closure for a
@@ -876,6 +878,8 @@ private:
     /// §12.3.6's `FreeForm`, which is a surface with places on it rather than a list of rows.
     ScatterView* buildScatter(unsigned char which);
     /// §12.3.6's `FreeForm` and Table 158's `/Direction` `N`, applied to the widgets.
+    /// Dims the name of the panel at `place` where it has nothing in it, and says why.
+    void dimTheEmpty(int place);
     void arrangeTheCollection();
     /// Whether the page has its half of the window beside the panel, which a collection may take.
     void shareTheWindow(bool panelShown);
@@ -939,6 +943,8 @@ private:
     /// holds `nullptr` in both vectors, because that panel is a `QListView` and not a tree.
     std::vector<QTreeView*> trees_;
     std::vector<PanelModel*> models_;
+    /// The list of all comments, which is a panel of its own.
+    CommentsPanel* comments_ = nullptr;
     /// §12.3.4's panel, which is the one that is not a tree.
     QListView* pageView_ = nullptr;
     /// §12.3.5's panel, which is a tree or a scatter depending on what the document asked for.

@@ -102,6 +102,8 @@ fn every_panel_the_list_states_has_a_widget_in_this_toolkit() {
         let tree = match tab {
             Tab::Contents | Tab::Layers | Tab::Files | Tab::Articles | Tab::Document => true,
             Tab::Pages => false,
+            // `cpp/comments.cpp`'s own list, at `Host::comments_panel`.
+            Tab::Comments => continue,
         };
         if !tree {
             assert_eq!(
@@ -659,7 +661,7 @@ fn a_document_with_no_layers_and_no_files_says_so_rather_than_showing_nothing() 
 
 /// A panel's place in the shared list, as the C++ side spells one.
 fn index(tab: Tab) -> u8 {
-    u8::try_from(tab.index()).expect("six panels fit in a byte")
+    u8::try_from(tab.index()).expect("seven panels fit in a byte")
 }
 
 /// §12.7's form becomes controls, and the count is the one both native hosts place.
@@ -829,7 +831,7 @@ fn taking_the_update_leaves_nothing_behind() {
 #[test]
 fn every_panel_has_the_bit_of_its_place() {
     for (place, tab) in Tab::ALL.iter().enumerate() {
-        let place = u32::try_from(place).expect("six panels");
+        let place = u32::try_from(place).expect("a handful of panels");
         assert_eq!(super::panels::panel_bit(*tab).trailing_zeros(), place);
         assert_eq!(super::panels::panel_bit(*tab).count_ones(), 1);
     }

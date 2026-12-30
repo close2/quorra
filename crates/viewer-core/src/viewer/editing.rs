@@ -425,8 +425,11 @@ impl Viewer {
             return;
         }
         let standing = match rearranged(&edit) {
-            Some(annotation) => self.rearranging_standing(id, annotation),
-            None => self.standing(id, operation, field_of(&edit), annotation_of(&edit)),
+            Some(annotation) => self.rearranging_standing(id, &[annotation]),
+            None => match changed_together(&edit) {
+                Some(annotations) => self.rearranging_standing(id, annotations),
+                None => self.standing(id, operation, field_of(&edit), annotation_of(&edit)),
+            },
         };
         // Table 227's and Table 167's `ReadOnly`, asked at their own level beside the edit's own
         // operation: both are restrictions, and the stricter verdict is the one carried out
@@ -913,15 +916,23 @@ impl Viewer {
     /// 167's bit 8 on every annotation the edit would take away or move, under the one level
     /// (ADR 8125). Bit 10 is not asked, its row saying it "does not restrict deletion of the
     /// annotation or changes to other annotation properties, such as position and size".
-    pub(super) fn rearranging_standing(&self, id: DocumentId, annotation: ObjectId) -> Standing {
+    pub(super) fn rearranging_standing(
+        &self,
+        id: DocumentId,
+        annotations: &[ObjectId],
+    ) -> Standing {
         use pdf_model::restriction::{Operation, asserted, locked_in_place};
         let Some(open) = self.focused() else {
             return Standing::Proceed;
         };
-        let touched = open
-            .view
-            .removal(&open.document, annotation)
-            .map_or_else(|_| vec![annotation], |(_, gone)| gone);
+        let touched: Vec<ObjectId> = annotations
+            .iter()
+            .flat_map(|&annotation| {
+                open.view
+                    .removal(&open.document, annotation)
+                    .map_or_else(|_| vec![annotation], |(_, gone)| gone)
+            })
+            .collect();
         let mut restrictions = asserted(&open.document, Operation::Annotate, None, None);
         restrictions.extend(locked_in_place(&open.document, &open.view, &touched));
         let level = self
@@ -1556,6 +1567,7 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
         // Table 257 level 3's "annotation creation" (ADR 8069). Deleting, moving and resizing one
         // are its "deletion, and modification", and bit 6's "modify" (ADRs 8125, 8126, 8166).
         crate::command::Edit::Markup { .. }
+        | crate::command::Edit::Comments { .. }
         | crate::command::Edit::Delete { .. }
         | crate::command::Edit::Move { .. }
         | crate::command::Edit::Resize { .. }
@@ -1581,6 +1593,10 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
 
 /// The sentence for an edit that would change nothing, said before the log is touched: an entry
 /// that did nothing would be an undo step over nothing.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each kind of edit, and one place that says a kind has none"
+)]
 fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
     let note = match edit {
         crate::command::Edit::Attach { name, .. }
@@ -1624,6 +1640,7 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
         }
         // Table 172's reply needs a markup annotation on a page, and §12.5.6.3's state a user to
         // set it for (ADR 8069).
+        crate::command::Edit::Comments { annotations, deed } => none_of(open, annotations, *deed)?,
         crate::command::Edit::Reply { to, .. } | crate::command::Edit::State { to, .. } => {
             let refused = open.view.reply_refused(
                 &open.document,
@@ -1745,6 +1762,7 @@ fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedNa
         | crate::command::Edit::Note { .. }
         | crate::command::Edit::Reply { .. }
         | crate::command::Edit::State { .. }
+        | crate::command::Edit::Comments { .. }
         | crate::command::Edit::Delete { .. }
         | crate::command::Edit::Move { .. }
         | crate::command::Edit::Resize { .. }
@@ -1766,6 +1784,53 @@ fn rearranged(edit: &crate::command::Edit) -> Option<ObjectId> {
     }
 }
 
+/// The annotations an [`crate::Edit::Comments`] changes or takes away. A state adds an annotation
+/// beside each and changes none.
+fn changed_together(edit: &crate::command::Edit) -> Option<&[ObjectId]> {
+    use crate::command::{CommentDeed, Edit};
+    match edit {
+        Edit::Comments {
+            annotations,
+            deed: CommentDeed::Colour(_) | CommentDeed::Delete,
+        } => Some(annotations),
+        _ => None,
+    }
+}
+
+/// Why nothing comes of a deed for several comments: there are too many, or it is done to none of them.
+fn none_of(
+    open: &Open,
+    annotations: &[ObjectId],
+    deed: crate::command::CommentDeed,
+) -> Option<String> {
+    use crate::command::CommentDeed;
+    if annotations.len() > crate::command::MOST_COMMENTS_AT_ONCE {
+        return Some(format!(
+            "{} comments are more than the {} that are changed at once — nothing was changed",
+            annotations.len(),
+            crate::command::MOST_COMMENTS_AT_ONCE
+        ));
+    }
+    let (view, document) = (&open.view, &open.document);
+    let refused = |annotation: ObjectId| match deed {
+        CommentDeed::Colour(_) => view
+            .recolour_refused(document, annotation)
+            .map(|refused| refused.to_string()),
+        CommentDeed::State(_) => view
+            .reply_refused(document, annotation, true)
+            .map(|refused| refused.to_string()),
+        CommentDeed::Delete => view
+            .removal(document, annotation)
+            .err()
+            .map(|refused| refused.to_string()),
+    };
+    let mut why = "none was chosen".to_owned();
+    for &annotation in annotations {
+        why = refused(annotation)?;
+    }
+    Some(format!("{why} — nothing was changed"))
+}
+
 /// Which annotation an [`crate::Edit`] names, where it names one.
 ///
 /// [`field_of`]'s counterpart, and it exists for the same shape one clause over: §12.5.3's Table
@@ -1783,6 +1848,7 @@ fn annotation_of(edit: &crate::command::Edit) -> Option<ObjectId> {
         // A deletion or a move changes no contents, and is asked bit 8 by `rearranged` instead.
         crate::command::Edit::SetField { .. }
         | crate::command::Edit::Turn { .. }
+        | crate::command::Edit::Comments { .. }
         | crate::command::Edit::Delete { .. }
         | crate::command::Edit::Move { .. }
         | crate::command::Edit::Resize { .. }

@@ -55,6 +55,7 @@ use listing::{Listed, Listing};
 mod about;
 mod archive;
 mod commands;
+mod comments;
 mod context_menu;
 mod listing;
 mod message_line;
@@ -68,6 +69,7 @@ mod tools;
 pub use about::Said;
 pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
+pub use comments::{CommentsPane, On, Seen};
 pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
 pub use message_line::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
@@ -84,7 +86,7 @@ pub use tools::{StripPlace, TOOLS_HEIGHT, ToolPart, ToolStrip, TypedField, moved
 /// whole clause headings there. Narrower than this and the specification's own outline is all
 /// ellipsis; wider and the page it is beside stops being the thing on the screen. The strip of tabs
 /// has to fit in it too.
-const PANEL_WIDTH: f32 = 300.0;
+const PANEL_WIDTH: f32 = 360.0;
 
 /// How tall one row is, as a multiple of the text size.
 ///
@@ -1325,8 +1327,12 @@ pub enum Hit {
     Nothing,
 }
 
-/// The three lists a document keeps about itself, as this program draws them.
+/// The lists a document keeps about itself, as this program draws them.
 #[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing the document or the person has switched, and no two exclude another"
+)]
 pub struct Sidebar {
     /// Whether the sidebar is shown at all.
     pub shown: bool,
@@ -1348,7 +1354,9 @@ pub struct Sidebar {
     /// The line of *About* typed into.
     said: Option<Said>,
     /// How far each list is scrolled, in logical pixels, never negative.
-    scroll: [f32; 6],
+    scroll: [f32; Tab::ALL.len()],
+    /// The document has no comments, as the host found once somebody looked.
+    pub no_comments: bool,
     /// Which row the pointer is over, for the hover highlight.
     hovered: Option<usize>,
     /// Which row the keyboard is on, once a click or a key has put it on one.
@@ -1383,7 +1391,7 @@ pub struct Places {
     /// The lines of *What I Changed* opened.
     opened: std::collections::BTreeSet<Moment>,
     /// How far each list is scrolled.
-    scroll: [f32; 6],
+    scroll: [f32; Tab::ALL.len()],
 }
 
 impl Sidebar {
@@ -1611,6 +1619,31 @@ impl Sidebar {
         }
     }
 
+    /// Which list is in front.
+    #[must_use]
+    pub const fn tab(&self) -> Tab {
+        self.tab
+    }
+
+    /// Whether a point of the panel is on its strip of tabs.
+    #[must_use]
+    pub fn is_on_the_tabs(&self, at: (f32, f32), scale: f32) -> bool {
+        at.1 < TABS * scale
+    }
+
+    /// Draws the strip of tabs once more, over a list another drew.
+    pub fn draw_the_tabs(
+        &self,
+        list: &mut DisplayList,
+        chrome: &Chrome,
+        content: Content<'_>,
+        scale: f32,
+    ) {
+        self.draw_tabs(list, chrome, content, TEXT_SIZE * scale, scale);
+        let width = self.wide(scale);
+        rectangle(list, (0.0, TABS * scale - scale, width, scale), EDGE);
+    }
+
     /// Scrolls the current list by a number of **logical** pixels, clamped to its own ends.
     ///
     /// Clamped rather than wrapped or unbounded, for the same reason `Command::Scroll` clamps a
@@ -1816,6 +1849,8 @@ impl Sidebar {
                     }));
                 }
             }
+            // Drawn by [`CommentsPane`], whose rows are as tall as their words.
+            Tab::Comments => {}
             Tab::Layers => {
                 layer_rows(content.layers, 0, &mut out);
                 if out.is_empty() {
@@ -2228,14 +2263,8 @@ impl Sidebar {
         let strip = TABS * scale;
         let width = self.wide(scale);
         rectangle(list, (0.0, 0.0, width, strip - scale), BACKGROUND);
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "the number of tabs, which is six"
-        )]
-        let each = width / Tab::ALL.len() as f32;
-        for (index, tab) in Tab::ALL.iter().copied().enumerate() {
-            #[expect(clippy::cast_precision_loss, reason = "one of five tabs")]
-            let left = index as f32 * each;
+        let size = size * TAB_TEXT;
+        for (tab, left, each) in tab_places(width) {
             if tab == self.tab {
                 rectangle(list, (left, 0.0, each, strip - scale), HOVER);
             }
@@ -2293,20 +2322,28 @@ fn scatter_surface(count: usize, scale: f32) -> f32 {
     rows * (SCATTER_SIDE + TEXT_SIZE * ROW_HEIGHT) * scale
 }
 
+/// How large a tab's letters are against the panel's: seven names stand side by side.
+const TAB_TEXT: f32 = 0.9;
+
+/// Where each tab is in a strip `width` wide, from the left: its left edge and how wide it is, by how
+/// long its name is.
+fn tab_places(width: f32) -> impl Iterator<Item = (Tab, f32, f32)> {
+    #[expect(clippy::cast_precision_loss, reason = "the letters of a tab's name")]
+    let share = |tab: Tab| tab.label().len() as f32 + 3.0;
+    let all: f32 = Tab::ALL.iter().copied().map(share).sum();
+    let mut left = 0.0;
+    Tab::ALL.iter().copied().map(move |tab| {
+        let each = width * share(tab) / all;
+        left += each;
+        (tab, left - each, each)
+    })
+}
+
 /// Which tab a horizontal position is in.
 fn tab_at(x: f32, width: f32) -> Tab {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "the number of tabs, which is five"
-    )]
-    let each = width / Tab::ALL.len() as f32;
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a tab index from a position already known to be inside the strip"
-    )]
-    let index = (x / each.max(1.0)) as usize;
-    Tab::ALL.get(index).copied().unwrap_or(Tab::Document)
+    tab_places(width)
+        .find(|(_, left, each)| x < left + each)
+        .map_or(Tab::Document, |(tab, _, _)| tab)
 }
 
 /// One [`viewer_host::PanelRow`] of §12.3.5's collection, and everything under it.
@@ -4922,7 +4959,7 @@ mod tests {
     fn a_documents_places_leave_the_panel_and_come_back() {
         let mut panel = Sidebar::default();
         panel.toggled.insert(3);
-        panel.scroll = [40.0; 6];
+        panel.scroll = [40.0; viewer_host::Tab::ALL.len()];
         panel.hovered = Some(2);
         let left = panel.take_places();
         assert!(panel.toggled.is_empty(), "the next document's outline");

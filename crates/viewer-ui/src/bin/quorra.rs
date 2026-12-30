@@ -95,6 +95,8 @@ mod arrivals;
 mod cadence;
 #[path = "quorra/commands.rs"]
 mod commands;
+#[path = "quorra/comments.rs"]
+mod comments;
 #[path = "quorra/composer.rs"]
 mod composer;
 #[path = "quorra/context_menu.rs"]

@@ -155,6 +155,9 @@ impl Open {
             crate::command::Edit::Reply { to, text } => Some(Done::Reply { to, text }),
             crate::command::Edit::State { to, state } => Some(Done::State { to, state }),
             crate::command::Edit::Delete { annotation } => Some(Done::Delete { annotation }),
+            crate::command::Edit::Comments { annotations, deed } => {
+                Some(Done::Comments { annotations, deed })
+            }
             crate::command::Edit::Move { annotation, .. } => {
                 // The drag's two ends, already in the page's default user space: their
                 // difference is the translation.
@@ -338,6 +341,25 @@ impl Open {
         let _ = self.view.take_left_out();
         // Of what is read, the pages this reaches go ([`Self::stale`] asks the state which).
         self.stale();
+    }
+
+    /// One deed done to several comments. One that refuses it is passed over: an answer taken away with
+    /// what it answers is named too, and a stamp keeps the colours of its drawing.
+    fn done_to_each(&mut self, annotations: &[ObjectId], deed: crate::command::CommentDeed) {
+        use crate::command::CommentDeed;
+        for annotation in annotations {
+            match deed {
+                CommentDeed::Colour(colour) => {
+                    let _ = self.view.recolour(&self.document, *annotation, colour);
+                }
+                CommentDeed::State(state) => {
+                    let _ = self.view.set_state(&self.document, *annotation, state);
+                }
+                CommentDeed::Delete => {
+                    let _ = self.view.remove_annotation(&self.document, *annotation);
+                }
+            }
+        }
     }
 
     /// Puts the fields where the document itself had put them after the log's first `after`
@@ -714,6 +736,7 @@ impl Open {
             Done::Delete { annotation } => {
                 let _ = self.view.remove_annotation(&self.document, *annotation);
             }
+            Done::Comments { annotations, deed } => self.done_to_each(annotations, *deed),
             Done::Move { annotation, by } => {
                 let _ = self.view.move_annotation(&self.document, *annotation, *by);
             }

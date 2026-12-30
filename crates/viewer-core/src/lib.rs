@@ -88,6 +88,7 @@
 mod accessibility;
 mod awaited;
 mod command;
+mod comments;
 mod event;
 mod facts;
 mod history;
@@ -122,12 +123,13 @@ pub use accessibility::{
     TableCell, TextLine, places,
 };
 pub use command::{
-    Answered, Archiving, AttachHome, Command, Committing, CopyProtection, Declined, Edit, Fidelity,
-    Find, FindDirection, FocusMove, Oversize, PageTarget, PointerAction, PresentationMode,
-    Printing, Purpose, ReferenceFiles, Rendered, RestrictionLevel, RestrictionOverride,
-    RestrictionPolicy, RestrictionScope, Retrace, RotateView, Selection, Sheet, TrustPolicy,
-    ViewTurn, Viewing, Zoom,
+    Answered, Archiving, AttachHome, Command, CommentDeed, Committing, CopyProtection, Declined,
+    Edit, Fidelity, Find, FindDirection, FocusMove, MOST_COMMENTS_AT_ONCE, Oversize, PageTarget,
+    PointerAction, PresentationMode, Printing, Purpose, ReferenceFiles, Rendered, RestrictionLevel,
+    RestrictionOverride, RestrictionPolicy, RestrictionScope, Retrace, RotateView, Selection,
+    Sheet, TrustPolicy, ViewTurn, Viewing, Zoom,
 };
+pub use comments::{CommentOnPage, CommentsOfPage, CommentsReader};
 pub use event::{
     Associated, Event, Extraction, Found, Media, MediaOperation, Recording, RenderRequest, Screen,
     SoundData,
@@ -138,7 +140,7 @@ pub use located::Located;
 pub use notes::is_a_repair;
 pub use open::{Preparation, PreparationStop, Prepared, ZOOM_STEP};
 pub use page_pixels::{PagePixels, PixelSerial};
-pub use past::{Deed, HeldBy, MOST_CHARACTERS, Moment, PageName, PastEntry, Step, Thing};
+pub use past::{Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PastEntry, Step, Thing};
 /// What [`Edit::SetField`] puts into a field: §12.7.5.3's characters, §12.7.5.4's chosen options,
 /// or nothing.
 ///
