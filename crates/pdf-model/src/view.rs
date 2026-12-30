@@ -444,6 +444,12 @@ pub struct ViewState {
     /// [`comments::placed`] lists go with it, each in the page's default user space. An annotation
     /// this session added is placed in `added` instead (ADRs 8126, 8166).
     moved: BTreeMap<ObjectId, Placement>,
+    /// The colour a person gave each of the file's own annotations they gave another: Table 166's
+    /// `/C`, in `DeviceRGB`. One this session added has it in `added` instead (ADR 11380).
+    recoloured: BTreeMap<ObjectId, [f32; 3]>,
+    /// The annotations a window asks to be drawn pale: those a search of the comments left out.
+    /// How they look for the moment and nothing of the document's, so no save writes it.
+    pale: BTreeSet<ObjectId>,
     /// The subordinates the file states of a group whose primary an import replaced, each with the
     /// annotation that arrived in its place.
     ///
@@ -1430,6 +1436,8 @@ impl ViewState {
             removed: BTreeMap::new(),
             said: information::Said::none(),
             moved: BTreeMap::new(),
+            recoloured: BTreeMap::new(),
+            pale: BTreeSet::new(),
             regrouped: BTreeMap::new(),
             filed: Vec::new(),
             unfiled: Vec::new(),

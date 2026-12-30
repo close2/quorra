@@ -371,6 +371,15 @@ pdf.pages[0].Annots = pdf.make_indirect(pikepdf.Array([pdf.make_indirect(Diction
     M=String("D:20260102030405Z"), Contents=String("Is this right?")))]))
 pdf.save(f"{out}/drive-note.pdf")
 
+# drive-comments.pdf: a note by Ada on each of drive-errands.pdf's first three pages.
+pdf = pikepdf.open(f"{out}/drive-errands.pdf")
+del pdf.pages[3:]
+for number, leaf in enumerate(pdf.pages, 1):
+    leaf.Annots = pdf.make_indirect(pikepdf.Array([pdf.make_indirect(Dictionary(
+        Type=Name.Annot, Subtype=Name.Text, Rect=[400, 640, 420, 660], F=28, T=String("Ada"), C=[1, 0.8, 0],
+        M=String("D:20260102030405Z"), Contents=String(f"Is number {number} right?")))]))
+pdf.save(f"{out}/drive-comments.pdf")
+
 # drive-form.pdf: six widgets in two columns, page /Tabs /C and /Annots in reverse, so that §12.5.1's
 # column order (A C E B D F), row order (A B C D E F) and array order (F E D C B A) all differ.
 pdf = pikepdf.new()
@@ -6096,6 +6105,7 @@ done_in() {
 errands() {
     local -x XDG_CONFIG_HOME="$OUT/errands-config" XDG_STATE_HOME
     local field size width find command undo mark box line went found markup made typed
+    local panel listed at ticked rows
     local undone fits go_to_page bar bar_note above ada reply noted answered
     local asked_in clean go="" signed state opens beside='(read-only)'
     # Where each control is in a window of 1380 by 900, measured, since the row stands still there.
@@ -6104,23 +6114,31 @@ errands() {
                     undo="551 18"; mark="629 18"; box="663 18"; line=138
                     bar_note=145; above=37; ada="800 230"; reply="860 300"
                     signed="1200 58"; state="490 441"; opens="454 535"
+                    panel="18 18"; listed="139 50"
+                    rows=("180 216" "75 252" "180 336" "75 346" "180 430" "75 440")
                     go_to_page=ctrl+shift+n ;;
         quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="974 27"
                     command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
                     bar_note=185; above=52; ada="794 229"; reply="860 298"
                     signed="1150 71"; state="111 118"; opens="473 245"
+                    panel="26 27"; listed="53 165"
+                    rows=("200 200" "185 233" "200 319" "185 325" "200 410" "185 416")
                     go_to_page=ctrl+l ;;
         quorra-qt)  field="157 41"; size="464 41"; width="368 74"; find="1001 41"; command="1090 41"
                     undo="531 41"; mark="600 41"; box="630 41"; line=157
                     bar_note=110; above=64; ada="795 244"; reply="864 298"
                     signed="1176 85"; state="104 87"; opens="383 254"
+                    panel="20 41"; listed="15 240"
+                    rows=("180 182" "102 216" "180 289" "102 300" "180 373" "102 384")
                     go_to_page=ctrl+shift+n ;;
     esac
     case "$WINDOW" in
         quorra) went='go to Index(39)'; fits='zoom FitWidth'; markup='edit Markup'; undone='undo ->'
-                made='edit FreeText'; typed='text: "Look" }'; noted='edit Note'; answered='edit Reply' ;;
+                made='edit FreeText'; typed='text: "Look" }'; noted='edit Note'; answered='edit Reply'
+                ticked='edit State' ;;
         *)      went='GoTo(Index(39))'; fits='zoom: FitWidth'; markup='Edit(Markup'; undone='Undo ->'
-                made='Edit(FreeText'; typed='text: "Look" }'; noted='Edit(Note'; answered='Edit(Reply' ;;
+                made='Edit(FreeText'; typed='text: "Look" }'; noted='Edit(Note'; answered='Edit(Reply'
+                ticked='Edit(State' ;;
     esac
     found='found "quince" on page 7'
     bar='the bar at the marked words is up at'
@@ -6129,6 +6147,16 @@ errands() {
         local x y
         read -r x y < <(sed -n "s/^.*$bar \([0-9]*\) \([0-9]*\).*$/\1 \2/p" "$LOG" | tail -1)
         echo "$((x + bar_note)) $((y + above + 16))"
+    }
+    # Three comments are three edits, and the errand is done with the last of them.
+    three_ticked() { [ "$(tail -n "+$((ERRAND_MARK + 1))" "$LOG" | grep -c "$ticked.*Completed")" -ge 3 ]; }
+    all_ticked() { # NAME
+        if wait_for 10 three_ticked; then
+            done_in "$1" 8 "$ticked"
+        else
+            verdict "errand-$1" wrong "not every comment was ticked off: $LOG"
+            shot "errand-$1"
+        fi
     }
     # A state of its own each time: the window an errand before left with a change in it is stopped, and
     # the row that offers that change again would move the page down.
@@ -6200,6 +6228,16 @@ errands() {
     key Tab
     begin; by_chord Return; by_chord Return; by_keeping Yes
     done_in answer-key 3 "$answered"
+
+    # Every comment gone through and ticked off: the list opened, then a row and its *Done* each.
+    begin_at drive-comments.pdf --annotation-author Bert
+    begin; by_click $panel; by_click $listed
+    for at in "${rows[@]}"; do by_click $at; done
+    all_ticked all-comments-mouse
+    begin_at drive-comments.pdf --annotation-author Bert
+    begin; by_chord alt+q; by_typing comments
+    for row in 1 2 3; do by_chord Down; by_chord space; done
+    all_ticked all-comments-key
 
     begin_at drive-errands.pdf
     begin; by_click $command; by_typing width; done_in a-command-mouse 2 "$fits"

@@ -79,6 +79,7 @@ impl ViewState {
             .moved
             .keys()
             .chain(self.regrouped.keys())
+            .chain(self.recoloured.keys())
             .chain(self.retyped.keys())
             .copied()
             .filter(|annotation| !self.removed.contains_key(annotation))

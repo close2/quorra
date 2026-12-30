@@ -226,8 +226,10 @@ pub const fn is_the_persons(command: &Command) -> bool {
         Command::CommitField { by, .. } => matches!(by, Committing::Enter),
         Command::Activate(_)
         | Command::SetGroup { .. }
+        | Command::DrawPale(_)
         | Command::GoTo(_)
         | Command::ShowChange(_)
+        | Command::ShowComment { .. }
         | Command::BackTo(_)
         | Command::TakeOut(_)
         | Command::Extract { .. } => true,

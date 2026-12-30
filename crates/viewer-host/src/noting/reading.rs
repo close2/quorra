@@ -63,7 +63,7 @@ impl Line {
 /// A name in one line, held apart from the words around it whichever way it is written.
 ///
 /// What draws nothing or turns the direction of what follows is left out: a name is letters.
-pub(super) fn name(title: Option<&str>) -> String {
+pub(crate) fn name(title: Option<&str>) -> String {
     let mut letters = title
         .unwrap_or_default()
         .trim()
@@ -87,7 +87,7 @@ const fn right_to_left(letter: char) -> bool {
 }
 
 /// Table 166's `/M` as a person reads it, one line.
-pub(super) fn when(written: Option<&String>) -> String {
+pub(crate) fn when(written: Option<&String>) -> String {
     let when =
         written.and_then(|written| crate::stamp(pdf_syntax::Date::parse(written), Some(written)));
     name(when.as_deref())
@@ -95,7 +95,7 @@ pub(super) fn when(written: Option<&String>) -> String {
 
 /// A comment's words with one kind of line break and no character that draws nothing or moves what
 /// stands around it out of its line.
-pub(super) fn words(text: &str) -> String {
+pub(crate) fn words(text: &str) -> String {
     let text = text.replace("\r\n", "\n");
     let mut shown: String = text
         .chars()
@@ -166,7 +166,7 @@ fn model(state: &str) -> &'static str {
 }
 
 /// Who set which of §12.5.6.3's states, and Table 175's `/State`, for each comment of a thread.
-pub(super) type States<'a> = BTreeMap<ObjectId, Vec<(&'a str, &'a str)>>;
+pub(crate) type States<'a> = BTreeMap<ObjectId, Vec<(&'a str, &'a str)>>;
 
 /// The states of every comment in a thread as they stand, by ISO 32000-2 §12.5.6.3:
 ///
@@ -175,7 +175,7 @@ pub(super) type States<'a> = BTreeMap<ObjectId, Vec<(&'a str, &'a str)>>;
 ///
 /// So of one person's states of one model the one furthest along the chain stands, and of two as far
 /// along the later on the page. A chain that comes round to itself hangs on nothing and says nothing.
-pub(super) fn states(replies: &[Comment]) -> States<'_> {
+pub(crate) fn states(replies: &[Comment]) -> States<'_> {
     let set: BTreeMap<ObjectId, &Comment> = replies
         .iter()
         .filter(|reply| is_a_state(reply))
@@ -232,7 +232,7 @@ pub(super) fn states(replies: &[Comment]) -> States<'_> {
 }
 
 /// The sentences for the states of `comment`.
-pub(super) fn said_of(states: &States<'_>, comment: ObjectId) -> Vec<String> {
+pub(crate) fn said_of(states: &States<'_>, comment: ObjectId) -> Vec<String> {
     states
         .get(&comment)
         .into_iter()

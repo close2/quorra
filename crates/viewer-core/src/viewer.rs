@@ -1090,6 +1090,10 @@ impl Viewer {
             Command::BackTo(at) => self.back_to(at, events),
             Command::TakeOut(at) => self.take_out(at, events),
             Command::ShowChange(at) => self.show_change(at, events),
+            Command::ShowComment { annotation, page } => {
+                self.show_comment(annotation, page, events);
+            }
+            Command::DrawPale(annotations) => self.draw_pale(annotations),
             Command::Save => {
                 if let Some(id) = self.focused {
                     self.save(id, events, None, editing::Store::AsMarked);
@@ -1244,7 +1248,7 @@ impl Viewer {
             return false;
         };
         let standing = match annotation {
-            Some(annotation) => self.rearranging_standing(id, annotation),
+            Some(annotation) => self.rearranging_standing(id, &[annotation]),
             None => self.standing(id, operation, None, None),
         };
         matches!(standing, Standing::Refuse(_))
@@ -1311,6 +1315,13 @@ impl Viewer {
     pub fn report(&self, document: DocumentId) -> Option<Vec<crate::Told>> {
         let about = self.documents.get(&document)?.about.get()?;
         Some(about.topics.cut(&about.notes))
+    }
+
+    /// What reads the comments of the document in front, as it stands now, on a thread of the host's
+    /// ([`crate::CommentsReader`]). Nothing is read before the first page is asked of it.
+    #[must_use]
+    pub fn comments(&self) -> Option<crate::CommentsReader> {
+        self.focused().map(crate::CommentsReader::of)
     }
 
     /// Everything done to `document`, the newest first: what an undo would take back, what a redo

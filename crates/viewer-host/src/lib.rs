@@ -29,7 +29,8 @@
 //!   [`PanelRow`] tree with a [`RowAction`] per row. Six answers, six types, one shape a platform
 //!   tree can hold. §12.3.4's
 //!   miniatures are the sixth panel and the one that is not a row, so what is shared for them is
-//!   [`page_entry`] and the picture stays each toolkit's. [`Tab`] is the list of the six itself,
+//!   [`page_entry`] and the picture stays each toolkit's. The comments are the seventh, and their
+//!   rows are [`comment_list`]'s. [`Tab`] is the list of the seven itself,
 //!   which is what makes `doc/todo/30`'s "all three hosts stay level" a thing a compiler checks.
 //! - [`form`] — §12.7.5's field, decided into the [`ControlKind`] a platform builds. One variant
 //!   per *control* rather than one per clause type, because the clause's choice field is two
@@ -175,6 +176,7 @@ pub mod card_keys;
 pub mod clean;
 pub mod clock;
 pub mod command_search;
+pub mod comment_list;
 pub mod context_menu;
 pub mod copying;
 pub mod cursor;

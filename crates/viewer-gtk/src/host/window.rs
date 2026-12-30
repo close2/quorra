@@ -36,7 +36,8 @@ impl Host {
             chrome.selection = selection;
             chrome.matches = matches;
             chrome.highlights = highlights;
-            chrome.focus = focus;
+            // A comment gone to in the list is ringed for a moment, as what the keyboard is on is.
+            chrome.focus = viewer_host::comment_list::in_a_window::ring(&self.state).or(focus);
             chrome.measuring = self.state.showing.measuring.points().to_vec();
             chrome.held = viewer_host::annotating::held_outline(&self.state);
             chrome.scale = self.scale;
@@ -399,7 +400,7 @@ fn surround(widget: &impl IsA<gtk4::Widget>) {
 /// Everything the window is made of, and the callbacks that reach the host from it.
 #[expect(
     clippy::too_many_lines,
-    reason = "one window, built once: the widgets, the strip of open documents, the six panels \
+    reason = "one window, built once: the widgets, the strip of open documents, the seven panels \
               and the signals that reach the host. Splitting it would put half a window's \
               construction in another function and lose the one property it has — that a reader \
               can see the whole widget tree in one place"
@@ -431,10 +432,10 @@ pub(super) fn build_window(
     let (fixed, popups, chrome, overlay) = page_area(chrome_state);
 
     // One notebook page per `viewer_host::Tab`, in that list's own order and with that list's own
-    // wording — six panels rather than the three this host drew until `doc/todo/30`'s item 4, and
-    // a seventh added there appears here without a line changing.
+    // wording — so a panel added there has its page here without a line changing.
     let (tabs, slots) = panel_notebook(Tab::ALL);
     super::panels::fill_the_changes_once_seen(&slots, me);
+    super::comments::read_while_seen(&slots, me);
     tabs.set_size_request(PANEL_WIDTH - 20, -1);
 
     let split = gtk4::Paned::new(gtk4::Orientation::Horizontal);
@@ -1152,10 +1153,10 @@ impl ZoomProbe {
 /// six and the confined window's four (ADR 5189).
 pub(crate) fn panel_notebook(tabs: &[Tab]) -> (gtk4::Notebook, Vec<gtk4::Box>) {
     let notebook = gtk4::Notebook::new();
-    // **Down the side rather than across the top**, and the screen is what decided it: six labels
+    // **Down the side rather than across the top**, and the screen is what decided it: seven labels
     // do not fit across a sidebar, and a `GtkNotebook` that cannot fit its tabs puts the rest
-    // behind scroll arrows — so four of `viewer_host::Tab`'s six panels were reachable only by
-    // pressing an arrow nobody would look for. A vertical strip holds all six at any width this
+    // behind scroll arrows — so most of `viewer_host::Tab`'s panels were reachable only by
+    // pressing an arrow nobody would look for. A vertical strip holds them all at any width this
     // panel would sensibly have. `set_scrollable` stays on regardless, because a theme with a
     // taller font is nobody's to predict.
     notebook.set_tab_pos(gtk4::PositionType::Left);

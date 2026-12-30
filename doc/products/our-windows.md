@@ -60,7 +60,7 @@ After these come the restriction menus, one for each question of `Act::ALL` (`cr
 | menu bar | none; on macOS only the system's application menu | yes `window.cpp:2150` | in the header bar `host/commands.rs:49` | none | in the header bar | none |
 | toolbar | none | ‹ › − + Fit `:2170` | ‹ › − + in the header `window.rs:655` | three text buttons `MainWindow.xaml:16` | as GTK | none |
 | type a page number, a zoom | no | no | no | no | no | no |
-| panels (six, below) | drawn sidebar | tabs at the left `:2070` | notebook `:1110` | list with a chooser | tabs | none |
+| panels (seven, below) | drawn sidebar | tabs at the left `:2070` | notebook `:1110` | list with a chooser | tabs | none |
 | several documents | yes, Ctrl+Tab | strip, hidden for one `:2118` | strip | Ctrl+Tab only; no strip | one document | one document |
 | open a file | typed path (`arrivals.rs:15`), dropped file | dialogue | dialogue | "not in this window yet" | no | no |
 | find | drawn line | bar `:2391` | search bar `host/find.rs:69`, Ctrl+G for next | "not in this window yet" | yes | no |
@@ -71,7 +71,7 @@ After these come the restriction menus, one for each question of `Act::ALL` (`cr
 | notices | card | dialogue `:2749` | dialogue | "not in this window yet" | no | no |
 | context menu | none | none (right and middle button do nothing, checked at `:5555`) | none | none | three entries: attach to the document, attach to a page, remove `confined/annotating.rs:285` | none |
 
-The six panels (`crates/viewer-host/src/panel.rs:2254`): Contents, Pages, Layers, Files, Read (articles), About (properties of the document).
+The seven panels (`viewer_host::Tab`): Contents, Pages, Comments (not in the Windows window), Layers, Files, Read (articles), About (properties of the document).
 
 ## Settings
 

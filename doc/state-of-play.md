@@ -490,6 +490,8 @@ offered and what a line does is `viewer_host::context_menu`'s, off the one table
 **Words are marked, noted and answered where one reads**, in `quorra-qt`, `quorra-gtk` and `quorra`. Beside marked words stands a small bar with the four markings, a note and *Copy*, and it goes with the
 pointer (ADR 11355). A note is read, written, answered and decided in one box beside it, whole in the window, and each thing kept there is one step to undo (ADR 11354). The states have a reader's names
 (ADR 11356). What the bar and the box say and do is `viewer_host::marked_bar`'s and `viewer_host::noting`'s. The confined windows and the Windows window say that they have no box yet.
+The panel *Comments* lists every comment by page and reads along with it; it is searched in one line, and one or several are answered, ticked off, coloured or deleted from it (ADRs 11378 to 11380,
+`viewer_host::comment_list`). A document of thousands of pages fills it page by page, beside the reading.
 
 ### A save into the file, and what was not saved
 
@@ -951,14 +953,14 @@ costs is [`doc/performance.md`](performance.md)'s first section, and the open ha
 and a page for the printer as the file has it (ADR 11248). **A list of the panel with nothing in it is dimmed in its place and says why; Enter in a
 list goes there and gives the keyboard to the page** (ADR 11250).
 
-**And it has chrome, and all three windows have the same six panels**, because the *list* of them is one value every host matches exhaustively on
+**And it has chrome, and all three windows have the same seven panels**, because the *list* of them is one value every host matches exhaustively on
 (`viewer_host::Tab`, ADR 0564), which is what `viewer_host::keys` is for a key press — and a key
 press carries `viewer_host::Modifiers`, so **Control means something** rather than falling through
 to the unmodified row: the conventional bindings — copy, save, print, find, the next document, close
 and open, and Ctrl+Shift+A's archive chooser, which starts on the choice the window already holds (ADR 2001) — are held in one place, `viewer_host::keys`'s
 `ctrl_meaning` (ADR 1985), and an unbound Control means
 nothing at all, threaded through GTK, the Qt bridge's own signature and winit alike (ADR 1192). A sidebar of
-six tabs, drawn in `viewer-ui` with `pdf-font`'s compiled-in Helvetica and a `pdf-render` display
+seven tabs, drawn in `viewer-ui` with `pdf-font`'s compiled-in Helvetica and a `pdf-render` display
 list so that every rasteriser draws it, and in the two native hosts with a `GtkNotebook` of
 `GtkListView`s and a `QTabWidget` of `QTreeView`s: §12.3.3's outline, where a click
 **activates the item** and the document decides whether that is a jump or a URI; §8.11.4.3's

@@ -117,7 +117,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Read Aloud |  |  | missing beneath |  | ADR 10973 |
 | · | | | | | |
 | Side Panel |  | F4 | there | O |  |
-| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758 |
+| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only; *Comments* stands dimmed, with its reason (ADR 11378) | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |

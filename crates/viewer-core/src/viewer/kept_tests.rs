@@ -254,6 +254,7 @@ const fn kind(edit: &Edit) -> &'static str {
         Edit::Reply { .. } => "a reply",
         Edit::State { .. } => "a state",
         Edit::Delete { .. } => "a mark deleted",
+        Edit::Comments { .. } => "several comments changed",
         Edit::Move { .. } => "a mark moved",
         Edit::Resize { .. } => "a mark resized",
         Edit::SetInformation { .. } => "something said of the document",
@@ -262,7 +263,7 @@ const fn kind(edit: &Edit) -> &'static str {
 }
 
 /// How many arms [`kind`] has.
-const KINDS: usize = 17;
+const KINDS: usize = 18;
 
 /// One edit of every kind, each of them one this document takes.
 fn every_edit() -> Vec<Edit> {
@@ -338,6 +339,10 @@ fn every_edit() -> Vec<Edit> {
             annotation: BOX,
             from: (100.0, 100.0),
             to: (110.0, 110.0),
+        },
+        Edit::Comments {
+            annotations: vec![NOTE],
+            deed: crate::CommentDeed::Colour([0.0, 0.5, 1.0]),
         },
         Edit::Delete { annotation: BOX },
         Edit::SetInformation {

@@ -285,6 +285,21 @@ impl Viewer {
         Some(out)
     }
 
+    /// Whether all of a rectangle in the page's default user space is in the window.
+    pub(super) fn is_in_sight(&self, open: &Open, page: usize, rect: [f32; 4]) -> bool {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a viewport's extent in device pixels, far inside an `f32`'s whole numbers"
+        )]
+        let (wide, tall) = (self.viewport.0 as f32, self.viewport.1 as f32);
+        self.device_quad(open, page, rect).is_some_and(|quad| {
+            quad.as_chunks::<2>()
+                .0
+                .iter()
+                .all(|[x, y]| (0.0..=wide).contains(x) && (0.0..=tall).contains(y))
+        })
+    }
+
     /// A point in **default user space**, in device pixels of the viewport.
     ///
     /// Two maps composed, and the second is the one a caller cannot be asked to redo: §7.7.3.3's

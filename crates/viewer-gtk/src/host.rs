@@ -32,7 +32,7 @@
 //! children, each named by what it is (ADR 1906). The launch is `opening`, the loop `react`, the
 //! drawing thread's side `drawing`, and the pictures a frame puts up `stand_in`; §12.4.4's clock
 //! is `presentation`; the window's widgets, title and chrome are `window`, and what a person does
-//! to it is `input`. The strip of documents is `tabs`, the six panels `panels`, the find bar
+//! to it is `input`. The strip of documents is `tabs`, the seven panels `panels`, the find bar
 //! `find`; the controls over the page are `forms`, the popups `notes`, and a note's rich text
 //! `rich_text`. What the window asks a person is `questions`, the dialogue of settings `settings`, the
 //! timer a document's request is looked for on `requests`, and what is printed `printing`.
@@ -98,6 +98,7 @@ mod find;
 mod forms;
 mod fresh_copy;
 pub(crate) use fresh_copy::fresh_copy_chooser;
+mod comments;
 mod input;
 pub(crate) mod media_window;
 mod message_line;
@@ -377,16 +378,19 @@ impl Chrome {
 
 /// What one of [`Tab`](viewer_host::panel::Tab)'s panels turned out to hold.
 ///
-/// Two shapes rather than one, because §12.3.4's is genuinely not a tree: five of the six panels
-/// are a [`panel::PanelRow`] apiece and the sixth is a page count whose pictures are fetched a row
-/// at a time. Collapsing them would mean either a row type carrying a picture nobody else has or a
-/// list of miniatures decoded before anybody looked at one, and `CLAUDE.md` section 2 forbids the second.
+/// Two shapes rather than one, because §12.3.4's is genuinely not a tree: five of the panels are
+/// a [`panel::PanelRow`] apiece, that one is a page count whose pictures are fetched a row at a
+/// time, and the comments fill themselves. Collapsing them would mean either a row type carrying a
+/// picture nobody else has or a list of miniatures decoded before anybody looked at one, and
+/// `CLAUDE.md` section 2 forbids the second.
 #[derive(Debug)]
 enum Panel {
     /// A tree of rows.
     Rows(Vec<panel::PanelRow>),
     /// §12.3.4: how many pages there are. The miniatures come from [`Host::page_sink`].
     Pages(usize),
+    /// Every comment, which fills itself while it is seen ([`comments`]).
+    Comments,
 }
 
 /// The widgets, held so that the loop can put things in them.
@@ -569,6 +573,10 @@ pub struct Host {
     popups_shown: Vec<viewer_core::PopupWindow>,
     /// The box of the note being written or read (ADR 11354).
     note_box: Option<noting::NoteBox>,
+    /// The list of all comments, of the document in front.
+    comments: Option<comments::CommentsPanel>,
+    /// A look at it is on its way.
+    comments_armed: bool,
     /// The bar at the marked words (ADR 11355).
     bar: Option<noting::Bar>,
     /// A press on the page marks words, and its release brings the bar.
@@ -654,9 +662,8 @@ pub struct Host {
 /// Named because Table 29's `FullScreen` needs to put the divider back where it was: hiding the
 /// notebook is not enough on its own, since a `GtkPaned` keeps a position that was set.
 ///
-/// **Three hundred until `viewer_host::Tab` made it six panels**, and the screen is what raised it:
-/// six tab labels and a tree do not share three hundred logical pixels. The tabs went down the
-/// side at the same time, which is where the rest of the answer is.
+/// **The screen is what decided it**: the tab labels and a tree do not share three hundred logical
+/// pixels, although the tabs stand down the side.
 const PANEL_WIDTH: i32 = 380;
 
 /// How far §12.5.6.14's text sits from the edge of its window, in logical pixels.
@@ -727,6 +734,8 @@ impl Host {
                 popups: Vec::new(),
                 popups_shown: Vec::new(),
                 note_box: None,
+                comments: None,
+                comments_armed: false,
                 bar: None,
                 marks_words: false,
                 text_box_editor: None,

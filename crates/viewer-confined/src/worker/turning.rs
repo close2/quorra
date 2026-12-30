@@ -434,6 +434,7 @@ fn may_bring_a_page(command: &Command, until: Until) -> bool {
                     | Command::Find(_)
                     | Command::History(_)
                     | Command::ShowChange(_)
+                    | Command::ShowComment { .. }
                     | Command::Focus(_)
             )
 }

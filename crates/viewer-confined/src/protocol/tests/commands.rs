@@ -306,6 +306,23 @@ fn every_carried_command_round_trips() {
         Command::BackTo(viewer_core::Moment { edits: 7, acts: 1 }),
         Command::TakeOut(viewer_core::Moment { edits: 3, acts: 0 }),
         Command::ShowChange(viewer_core::Moment { edits: 2, acts: 4 }),
+        Command::ShowComment {
+            annotation: ObjectId::new(7, 0),
+            page: 4999,
+        },
+        Command::DrawPale(vec![ObjectId::new(7, 0), ObjectId::new(8, 1)]),
+        Command::Edit(Edit::Comments {
+            annotations: vec![ObjectId::new(7, 0)],
+            deed: viewer_core::CommentDeed::Colour([0.0, 0.5, 1.0]),
+        }),
+        Command::Edit(Edit::Comments {
+            annotations: vec![ObjectId::new(7, 0), ObjectId::new(8, 1)],
+            deed: viewer_core::CommentDeed::State(pdf_model::view::CommentState::Completed),
+        }),
+        Command::Edit(Edit::Comments {
+            annotations: Vec::new(),
+            deed: viewer_core::CommentDeed::Delete,
+        }),
         Command::Redo,
         Command::Extract {
             name: "attachment.txt".to_owned(),

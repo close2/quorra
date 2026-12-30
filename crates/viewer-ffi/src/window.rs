@@ -1998,7 +1998,8 @@ impl NativeWindow for Window {
         };
         let panel = (mode != pdf_model::viewer_preferences::PageMode::FullScreen).then(|| {
             viewer_host::Tab::at_opening(mode, collection.as_ref())
-                .and_then(|tab| i32::try_from(tab.index()).ok())
+                .and_then(crate::tabs::number)
+                .and_then(|tab| i32::try_from(tab).ok())
                 .unwrap_or(-1)
         });
         self.owing.owe(Owed::Chrome(panel));

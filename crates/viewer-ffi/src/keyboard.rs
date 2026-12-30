@@ -453,9 +453,13 @@ impl ActKind {
     pub const fn of(act: WindowAct) -> (Self, f32) {
         let kind = match act {
             WindowAct::ScrollBy(by) => return (Self::ScrollBy, by),
-            WindowAct::ShowPanel(tab) => return (Self::ShowPanel, place(tab.index())),
+            WindowAct::ShowPanel(tab) => match crate::tabs::number(tab) {
+                Some(tab) => return (Self::ShowPanel, place(tab)),
+                // Its row is dimmed (`tabs::NO_LIST`), so nothing asks for it.
+                None => Self::Said,
+            },
             WindowAct::ShowChanges => {
-                return (Self::ShowChanges, place(viewer_host::Tab::Document.index()));
+                return (Self::ShowChanges, place(crate::tabs::DOCUMENT));
             }
             WindowAct::Layout(layout) => {
                 return (

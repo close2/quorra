@@ -37,6 +37,7 @@ use crate::pages;
 pub(super) const SHOWN: &[Tab] = &[
     Tab::Contents,
     Tab::Pages,
+    Tab::Comments,
     Tab::Layers,
     Tab::Files,
     Tab::Articles,

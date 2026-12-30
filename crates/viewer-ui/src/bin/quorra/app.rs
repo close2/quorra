@@ -300,6 +300,10 @@ pub(crate) struct Showing {
     pub(crate) arranging: viewer_host::Annotating,
     /// The box of a note on this document's page, and what was typed there and not kept.
     pub(crate) noting: viewer_host::noting::Noting,
+    /// The list of all its comments (ADR 11378).
+    pub(crate) comments: viewer_host::comment_list::CommentList,
+    /// Where that list is scrolled and what is typed in.
+    pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
     /// The free text rectangle being drawn on this document's page.
     pub(crate) drawing: Option<Drawing>,
     /// The line a file is attached to this document or removed from it by.
@@ -340,6 +344,8 @@ impl Showing {
             list_asked: None,
             arranging: viewer_host::Annotating::default(),
             noting: viewer_host::noting::Noting::default(),
+            comments: viewer_host::comment_list::CommentList::default(),
+            comments_pane: viewer_ui::chrome::CommentsPane::default(),
             drawing: None,
             filing: crate::filing::Filing::default(),
             keeping: viewer_host::keeping::Keeping::default(),
@@ -928,9 +934,19 @@ pub(crate) struct App {
     pub(crate) arranging: viewer_host::Annotating,
     /// The box of a note on this document's page, and what was typed there and not kept.
     pub(crate) noting: viewer_host::noting::Noting,
+    /// The list of all its comments (ADR 11378).
+    pub(crate) comments: viewer_host::comment_list::CommentList,
+    /// Where that list is scrolled and what is typed in.
+    pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
     /// The bar at this document's marked words.
     pub(crate) marked_bar: viewer_host::marked_bar::MarkedBar,
     /// This window's half of the two: the caret, and what has the keyboard.
+    /// When the list of comments is looked at again, and whether it moved since it was drawn.
+    pub(crate) comments_due: Option<std::time::Instant>,
+    /// Likewise.
+    pub(crate) comments_moved: bool,
+    /// When a row of it was last pressed.
+    pub(crate) comments_pressed: Option<std::time::Instant>,
     pub(crate) at_the_note: crate::noting::AtTheNote,
     /// The name a person's notes bear, and whether they were asked for one.
     pub(crate) preferences: viewer_host::Preferences,
@@ -1325,7 +1341,12 @@ impl App {
             drawing: None,
             arranging: viewer_host::Annotating::default(),
             noting: viewer_host::noting::Noting::default(),
+            comments: viewer_host::comment_list::CommentList::default(),
+            comments_pane: viewer_ui::chrome::CommentsPane::default(),
             marked_bar: viewer_host::marked_bar::MarkedBar::default(),
+            comments_due: None,
+            comments_moved: false,
+            comments_pressed: None,
             at_the_note: crate::noting::AtTheNote::default(),
             preferences,
             printing: false,
@@ -1548,6 +1569,8 @@ impl App {
             list_asked: self.list_asked.take(),
             arranging: std::mem::take(&mut self.arranging),
             noting: std::mem::take(&mut self.noting),
+            comments: std::mem::take(&mut self.comments),
+            comments_pane: std::mem::take(&mut self.comments_pane),
             drawing: self.drawing.take(),
             filing: std::mem::take(&mut self.filing),
             keeping: std::mem::take(&mut self.keeping),
@@ -1582,6 +1605,8 @@ impl App {
             list_asked,
             arranging,
             noting,
+            comments,
+            comments_pane,
             drawing,
             filing,
             keeping,
@@ -1611,6 +1636,8 @@ impl App {
         self.list_asked = list_asked;
         self.arranging = arranging;
         self.noting = noting;
+        self.comments = comments;
+        self.comments_pane = comments_pane;
         self.drawing = drawing;
         self.filing = filing;
         self.keeping = keeping;

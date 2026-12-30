@@ -16,7 +16,7 @@ use viewer_host::menu::{self, Does, Entry, Submenu};
 use viewer_host::picture::{PictureSize, picture};
 use viewer_host::ribbon::in_two_lines;
 use viewer_host::tools;
-use viewer_host::{Key, Modifiers, WindowAct};
+use viewer_host::{Key, Modifiers, Tab, WindowAct};
 
 use crate::keyboard::{ActKind, KeyKind, SYSTEM};
 use crate::{Status, Window};
@@ -202,6 +202,9 @@ pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static 
     }
     if wants_a_password(entry) {
         return Some(NO_LINE_FOR_A_PASSWORD);
+    }
+    if matches!(entry.does, Does::Panel(Tab::Comments)) {
+        return Some(crate::tabs::NO_LIST);
     }
     match window {
         Some(window) => entry.dimmed(&window.state),
