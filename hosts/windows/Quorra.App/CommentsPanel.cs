@@ -44,6 +44,7 @@ internal sealed class CommentsPanel
 
     // The least of the rows that stays in sight in a low window, whatever stands over them.
     private const double LeastRows = 160;
+    private const double Between = 6;
 
     // How long after the last key in the search a screen reader is told how many were found.
     private static readonly TimeSpan Rested = TimeSpan.FromMilliseconds(700);
@@ -56,6 +57,7 @@ internal sealed class CommentsPanel
     private readonly Action<string> say;
     private readonly Action toThePage;
 
+    private readonly ScrollViewer over = new();
     private readonly TextBox search = new();
     private readonly StackPanel offers = new();
     private readonly ScrollViewer offered = new() { MaxHeight = OffersTall, Visibility = Visibility.Collapsed };
@@ -110,7 +112,12 @@ internal sealed class CommentsPanel
     /// <summary>How tall the panel is.</summary>
     internal double Height
     {
-        set => room.Height = value;
+        set
+        {
+            room.Height = value;
+            // With large text what stands over the rows would leave them no room: it scrolls instead.
+            over.MaxHeight = Math.Max(value / 2, value - LeastRows - Between);
+        }
     }
 
     internal Visibility Visibility
@@ -166,20 +173,22 @@ internal sealed class CommentsPanel
     private void Fill()
     {
         room.Padding = new Thickness(12, 0, 4, 0);
-        room.RowSpacing = 6;
+        room.RowSpacing = Between;
         offered.Content = offers;
         var switches = new WrapLine();
         switches.Children.Add(pale);
         switches.Children.Add(pin);
-        FrameworkElement[] parts = { search, offered, switches, status, acts, list };
-        foreach (FrameworkElement part in parts)
+        var parts = new StackPanel { Spacing = Between };
+        foreach (FrameworkElement part in new FrameworkElement[] { search, offered, switches, status, acts })
         {
-            Grid.SetRow(part, room.RowDefinitions.Count);
-            room.RowDefinitions.Add(ReferenceEquals(part, list)
-                ? new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = LeastRows }
-                : new RowDefinition { Height = GridLength.Auto });
-            room.Children.Add(part);
+            parts.Children.Add(part);
         }
+        over.Content = parts;
+        room.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        room.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(list, 1);
+        room.Children.Add(over);
+        room.Children.Add(list);
     }
 
     private void TheSearch()

@@ -706,6 +706,9 @@ function Show-Comments([string]$look) {
       $accept = Get-Button $id 'Accept'
       $dumb = @('Accept', 'Reject', 'Delete', 'Yellow', 'Green', 'Blue', 'Red' | Where-Object { -not (Get-Button $id $_ 2).Help })
       Verdict ($chosen.Count -eq 2 -and $null -ne $accept -and $dumb.Count -eq 0) 'Shift and an arrow chooses two, for which there are more buttons, each with a sentence' "$($chosen.Count) chosen; without one: $($dumb -join ', ')"
+      $room = (Get-Over $id 'CommentRows').Element.Current.BoundingRectangle
+      $foot = (Get-Window $id).Element.Current.BoundingRectangle.Bottom
+      Verdict ($room.Height -ge 150 -and $room.Bottom -le $foot) 'the buttons leave the rows their room' "the rows $room, the window down to $foot"
       Shoot "$look-comments-several"
       Press $accept
       Start-Sleep -Milliseconds 900

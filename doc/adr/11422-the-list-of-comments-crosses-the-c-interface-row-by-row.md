@@ -23,6 +23,7 @@ A document of 50 000 comments on 1000 pages is the size this was tried with, on 
 - **The buttons for one comment stand over the rows**, where those for several stand, and not in the chosen row as in the Qt window. A button inside a row of WinUI's list is not reached with the Tab key as a person expects, and a screen reader does not name it with the row.
 - **More than 400 rows that move at once are given to the list together**, and the place in it is kept. One by one, each would be an event of its own for the list.
 - **The arrows are the library's**, because it knows which rows are the names of pages. Page Up and Page Down go eight comments; Home and End go to the ends; Shift takes along what lies between.
+- **The rows keep a room of 160 at least.** With large text the search, the switches and the buttons over them would take all of it, so these scroll.
 - Whoever scrolls the list pins it, with the wheel, the bar or a finger.
 
 ## What follows for a caller

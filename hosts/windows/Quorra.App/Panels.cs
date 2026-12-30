@@ -62,8 +62,8 @@ internal sealed class WindowPanels
         navigation.PaneOpened += (_, _) => guard("a panel opened", Refresh);
         navigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => ShowInPane());
         ShowInPane();
-        navigation.SizeChanged += (_, resized) =>
-            list.Height = comments.Height = Math.Max(0, resized.NewSize.Height - 96);
+        navigation.SizeChanged += (_, _) => Fit();
+        choice.SizeChanged += (_, _) => Fit();
         choice.SelectionChanged += (_, _) =>
         {
             if (!changing) { dirty = true; guard("a panel selected", Refresh); }
@@ -152,6 +152,10 @@ internal sealed class WindowPanels
         });
         over.ShowAt(item);
     }
+
+    // The rows have what the pane's button and the choice over them leave, which is taller with large text.
+    private void Fit() =>
+        list.Height = comments.Height = Math.Max(0, navigation.ActualHeight - 64 - Math.Max(32, choice.ActualHeight));
 
     // A closed pane is a strip as wide as its button, in which a list and its choice are cut to nothing
     // a person can read.
