@@ -320,7 +320,7 @@ fn a_russian_o_key_and_the_menu_reach_what_the_keys_reach() {
         .position(|entry| entry.label == "Layers")
         .expect("the panel's tabs have entries");
     let said = host.ui.status.text();
-    assert!(said.contains("substitute"), "{said}");
+    assert!(said.contains("shown in another font"), "{said}");
     host.choose_command(layers);
     assert!(host.panel_wanted, "the entry shows the panel");
     let shown = host.ui.tabs.current_page();

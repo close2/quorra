@@ -42,14 +42,15 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 const SHOWN: usize = 10;
 
 /// The card's title.
-pub const TITLE: &str = "Print — in the document's output intent, over IPP";
+pub const TITLE: &str = "Print — with the inks of the press the document was made for";
 
 /// What the card says while CUPS is asked for its queues.
 pub const LISTING: &str = "asking this machine's print system (CUPS) for its queues…";
 
-/// What follows a queue that is not the press's, in this window.
-pub const NOT_SENT: &str = "so this window sends it nothing: it has no print path but the \
-                            press's (ADR 8998); choose another queue, or Escape to close";
+/// What follows a queue that is not the press's, in this window, which has no other way to print
+/// (ADR 8998).
+pub const NOT_SENT: &str = "so this window sends it nothing: it prints only with a press's inks; \
+                            choose another queue, or Escape to close";
 
 /// The keys while a queue is chosen.
 const CHOOSING_KEYS: &str = "↑ ↓ queue   ·   Enter to print   ·   Escape to close";
@@ -131,7 +132,8 @@ impl PanelJob {
             (Some(stated), None) if stated > 1 => {
                 let _ = write!(
                     summary,
-                    ", one copy: the document's /NumCopies {stated} is more than a job can carry"
+                    ", one copy: the document asks for {stated}, and that is more than a job can \
+                     carry"
                 );
             }
             _ => {}
@@ -142,7 +144,7 @@ impl PanelJob {
             Some(Sides::TwoSidedShortEdge) => summary.push_str(", two-sided on the short edge"),
             None => {}
         }
-        summary.push_str(", each page at its own size, as §12.2 Table 147 states");
+        summary.push_str(", each page at its own size, as the document asks");
         Self {
             pages,
             template: JobTemplate {

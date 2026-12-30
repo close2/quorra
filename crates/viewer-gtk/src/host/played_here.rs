@@ -301,7 +301,7 @@ fn a_rendition_pauses_resumes_and_stops_the_sound_in_the_gtk_window() {
     turn_until(&host, "said the rendition was stopped", |host| {
         !host.state.title_notes().contains("playing a sound")
     });
-    assert!(status(&host).contains("/OP 1"), "{}", status(&host));
+    assert!(status(&host).contains("was stopped"), "{}", status(&host));
     host.borrow_mut()
         .dispatch(Command::Activate(sounding::STOP));
     assert!(

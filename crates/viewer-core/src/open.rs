@@ -596,6 +596,10 @@ pub(crate) struct Open {
     /// So [`crate::Command::Report`] is what asks, and this is what makes asking twice cost once.
     /// ADR 1044.
     pub(crate) about: OnceLock<crate::notes::About>,
+    /// Whether a window is to keep room for a line about this document ([`crate::facts::foreseen`]),
+    /// once asked. The thread that draws page one early and the window that takes the document in
+    /// both ask, and both are to be told the same: the early drawing is made for the window's size.
+    pub(crate) foreseen: OnceLock<bool>,
     /// The signatures that earlier revisions of the file name, once looked for: a function of the
     /// file alone, so a report judged anew under another policy does not look again (ADR 10466).
     pub(crate) earlier: Arc<OnceLock<pdf_signature::signature::EarlierSignatures>>,
@@ -1781,6 +1785,7 @@ impl Open {
             repairs_said: std::collections::BTreeSet::new(),
             cuts_said: std::collections::BTreeSet::new(),
             about: OnceLock::new(),
+            foreseen: OnceLock::new(),
             earlier: Arc::default(),
             judged: 0,
             reporting: Arc::new(()),

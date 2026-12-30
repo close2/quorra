@@ -111,9 +111,14 @@ pub(crate) fn facts(open: &Open) -> Facts {
 }
 
 /// Whether [`facts`] will hold anything, from what opening the file read and its catalog: no page is
-/// walked and no signature checked.
+/// walked and no signature checked. Found once for a document, since a launch asks twice before page
+/// one (ADR 11305).
 pub(crate) fn foreseen(open: &Open) -> bool {
-    let document: &Document = &open.opened;
+    *open.foreseen.get_or_init(|| foresee(&open.opened))
+}
+
+/// [`foreseen`], read from the file.
+fn foresee(document: &Document) -> bool {
     let form = form(document);
     damage(document) != Damage::None
         || asks_for_a_newer_version(document)

@@ -276,6 +276,7 @@ pub trait PresentationPump: NativeWindow {
         } else {
             ("hidden", "is parked")
         };
+        // exact words: for a trace, which no window shows.
         let held = if state.clock.is_some() {
             "§12.4.4.1's clock"
         } else {

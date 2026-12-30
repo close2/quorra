@@ -106,19 +106,20 @@ fn of_action(document: &Document, entry: &Object, trigger: Trigger) -> Site {
     };
     if has_next {
         return Site::NotRun(format!(
-            "{field_script} is followed by a /Next action, and Tier 0 runs one call of the AF \
-             library and nothing more (RFC 0008, ADR 1579)"
+            "{field_script} is not run (RFC 0008, ADR 1579: it is followed by a /Next action, and \
+             Tier 0 runs one call of the AF library and nothing more)"
         ));
     }
     match Call::parse(&text) {
         Ok(call) => Site::Library(call),
         Err(NotOneCall::Unknown(name)) => Site::NotRun(format!(
-            "{field_script} calls {name}, which is not one of the AF library's functions this \
-             program defines"
+            "{field_script} is not run, because it uses {name}, which this program does not know \
+             (RFC 0008: not one of the AF library's functions)"
         )),
         Err(NotOneCall::Shape) => Site::NotRun(format!(
-            "{field_script} is a script this tier does not run: Tier 0 runs one AF library call \
-             with literal arguments and constructs no ECMAScript engine (RFC 0008, ADR 1579)"
+            "{field_script} is not run (RFC 0008, ADR 1579: a script this tier does not run: Tier \
+             0 runs one AF library call with literal arguments and constructs no ECMAScript \
+             engine)"
         )),
     }
 }

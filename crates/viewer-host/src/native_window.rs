@@ -58,7 +58,8 @@ pub const DOCUMENT: DocumentId = DocumentId(1);
 /// What the title says of a window that has no device lane, every page of which its drawing
 /// thread draws on the processor: ADR 1831's sentence for a window that has only one lane (review
 /// 2342 finding H01, ADR 3984).
-pub const NO_DEVICE_TITLE: &str = "drawn on the processor: this window has no graphics device lane";
+pub const NO_DEVICE_TITLE: &str =
+    "drawn on the processor: this window does not use the graphics card";
 
 /// The window's standing levels, from what the command line set (ADR 1145).
 #[must_use]
@@ -623,7 +624,7 @@ impl WindowState {
             notes.push_str(" — ");
             notes.push_str(crate::video::HOLDING);
         }
-        notes
+        crate::plain::plain(&notes).into_owned()
     }
 
     /// What the window says of a key or a click it refuses because a player holds the reader, or

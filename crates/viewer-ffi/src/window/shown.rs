@@ -468,13 +468,15 @@ impl Window {
     pub(super) fn fit_the_controls(&mut self) {
         match self.shown.fit {
             Some(wanted) => {
-                self.say(&format!("fitting §12.7's controls at {wanted:.3}"));
+                self.say(&format!(
+                    "enlarged so that the fields have room: {wanted:.3} times"
+                ));
                 self.dispatch(Command::Zoom {
                     zoom: viewer_core::Zoom::Scale(wanted),
                     at: None,
                 });
             }
-            None => self.say("every control on this page already fits its /Rect"),
+            None => self.say("every field on this page has room as it is"),
         }
     }
 

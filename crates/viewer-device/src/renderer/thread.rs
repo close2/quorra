@@ -111,7 +111,9 @@ pub(super) fn spawn_with(
             &outgoing,
         );
     }))
-    .map_err(|refused| format!("the page renderer's thread was refused: {refused}"))?;
+    .map_err(|refused| {
+        format!("this computer would not start another thread to draw the pages with: {refused}")
+    })?;
     Ok(Link {
         jobs,
         done,
@@ -642,7 +644,9 @@ mod tests {
         });
         assert_eq!(
             refused.err().as_deref(),
-            Some("the page renderer's thread was refused: no thread to spare")
+            Some(
+                "this computer would not start another thread to draw the pages with: no thread to spare"
+            )
         );
     }
 

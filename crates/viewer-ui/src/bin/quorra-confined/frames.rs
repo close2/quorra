@@ -151,7 +151,7 @@ impl Host {
                 // The page keeps the route it had, which draws it; the sentence says why the
                 // quicker one was not taken.
                 Err(problem) => viewer_host::say!(
-                    "page {}: the worker did not take the {chosen} route: {problem}",
+                    "page {}: it was not drawn by the {chosen} way asked for: {problem}",
                     forecast.page.saturating_add(1)
                 ),
             }

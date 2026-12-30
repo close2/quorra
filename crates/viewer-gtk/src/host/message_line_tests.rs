@@ -164,13 +164,43 @@ fn another_size_gives_back_the_row_of_a_line_that_is_gone() {
         rest();
         assert!(host.borrow().ui.page_area.margin_top() > 0, "nothing moved");
         grow();
-        let host = host.borrow();
-        assert_eq!(host.ui.page_area.margin_top(), 0);
-        let area = host.state.viewport.1;
-        let whole = super::window::device(host.ui.message.around.height(), host.scale);
-        assert_eq!(Some(area), whole, "the page has the whole room");
-        host.ui.window.close();
+        assert_eq!(host.borrow().ui.page_area.margin_top(), 0);
+        turn_until(&host, "gave the page the whole room", |host| {
+            let whole = super::window::device(host.ui.message.around.height(), host.scale);
+            Some(host.state.viewport.1) == whole
+        });
+        host.borrow().ui.window.close();
     }
+}
+
+/// The page has the room of a row that went, though nothing else asks the window to be laid out again: no
+/// picture of the page is taken in while the host is held here. The row goes while GTK gives the window's
+/// parts their new sizes, and what is asked of GTK then it forgets.
+#[gtk4::test]
+fn the_page_takes_the_room_of_a_row_that_went_by_itself() {
+    let host = presented(&document("by-itself", "", true));
+    turn_until(&host, "laid the line out", |host| {
+        host.ui.message.line().is_some_and(|line| line.height() > 0)
+    });
+    rest();
+    let front = {
+        let host = host.borrow();
+        let document = host.state.documents.focused();
+        let front = host.state.messages.front(document).expect("it stands");
+        front.message.number
+    };
+    host.borrow_mut().hide_the_line(front);
+    rest();
+    let window = host.borrow().ui.window.clone();
+    window.set_default_size(window.width().saturating_add(60), window.height());
+    turn_until(&host, "took the row back", |host| {
+        host.ui.page_area.margin_top() == 0
+    });
+    let held = host.borrow();
+    rest();
+    let (page, whole) = (held.ui.page_area.height(), held.ui.message.around.height());
+    assert_eq!(page, whole, "the page has the whole room");
+    window.close();
 }
 
 #[gtk4::test]

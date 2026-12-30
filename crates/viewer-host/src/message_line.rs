@@ -316,7 +316,11 @@ impl Messages {
     /// before.
     ///
     /// A line of the same subject that still stands is replaced by this one, which is the newer word.
-    pub fn raise(&mut self, document: Option<DocumentId>, name: &str, saying: Saying) -> bool {
+    ///
+    /// Its words are made a window's here ([`crate::plain`]), whoever wrote them.
+    pub fn raise(&mut self, document: Option<DocumentId>, name: &str, mut saying: Saying) -> bool {
+        saying.sentence = crate::plain::plain(&saying.sentence).into_owned();
+        saying.longer = crate::plain::plain(&saying.longer).into_owned();
         let new = self.said.insert((document, saying.subject));
         if !new && !saying.subject.comes_again() {
             return false;

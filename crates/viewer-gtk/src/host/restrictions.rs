@@ -200,7 +200,7 @@ pub(super) fn menu_button(me: &Weak<RefCell<Host>>) -> gtk4::MenuButton {
     let button = gtk4::MenuButton::new();
     button.set_label("Restrictions");
     button.set_tooltip_text(Some(
-        "what this reader does with what a document asserts over it (CLAUDE.md's four levels)",
+        "What this program does with what a document asks not to be done with it",
     ));
     let listener = me.clone();
     button.set_create_popup_func(move |_| {

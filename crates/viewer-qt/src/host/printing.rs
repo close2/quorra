@@ -847,7 +847,7 @@ impl Host {
         // document as the person sees it.
         let title = self.title();
         self.say(&format!(
-            "printing to {queue} in the press's colourants, over IPP"
+            "printing to {queue} with the inks of the press the document was made for"
         ));
         // The job spools in the press's colourants, so its pages are drawn for that press
         // (§11.4.7's output device, ADR 9174).

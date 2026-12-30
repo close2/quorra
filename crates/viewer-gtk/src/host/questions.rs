@@ -175,7 +175,12 @@ pub(crate) fn beep(document: &str, sound: pdf_model::view::Sound) -> String {
         display.beep();
         viewer_host::script_timers::played(document, sound, "GDK")
     } else {
-        viewer_host::script_timers::unplayed(document, sound, "GDK has no display to sound")
+        viewer_host::script_timers::unplayed(
+            document,
+            sound,
+            "this system has no display to \
+             sound a bell on",
+        )
     }
 }
 

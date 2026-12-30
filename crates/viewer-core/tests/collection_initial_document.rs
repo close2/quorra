@@ -170,7 +170,7 @@ fn a_d_naming_a_file_that_is_not_a_pdf_keeps_the_container_and_says_so() {
     assert!(
         notes
             .iter()
-            .any(|note| note.contains("notes.txt") && note.contains("cannot be presented")),
+            .any(|note| note.contains("notes.txt") && note.contains("cannot be shown")),
         "the window says why: {notes:?}"
     );
 }
@@ -179,7 +179,7 @@ fn a_d_naming_a_file_that_is_not_a_pdf_keeps_the_container_and_says_so() {
 /// name, and presented once the host's retry brings the password with the container it opened.
 ///
 /// §7.6.4.1: "If this authentication attempt fails, the interactive PDF processor should prompt
-/// for a password." The wrong answers this names: a note that the child "cannot be presented"
+/// for a password." The wrong answers this names: a note that the child "cannot be shown"
 /// where a prompt is owed, a retry that reopens the container, a wrong password that ends the
 /// hold, and a different file sent under the same name answered with the child (ADR 8759). The
 /// child is pdf.js's `issue6010_1.pdf`, one page under the user password `abc`, so the test is
@@ -231,7 +231,7 @@ fn an_initial_document_that_asks_for_a_password_is_asked_about() {
     assert!(
         !said(&first)
             .iter()
-            .any(|note| note.contains("cannot be presented")),
+            .any(|note| note.contains("cannot be shown")),
         "a document that wants a password is not one this reader cannot read"
     );
 
@@ -242,8 +242,7 @@ fn an_initial_document_that_asks_for_a_password_is_asked_about() {
     assert!(
         said(&right)
             .iter()
-            .any(|note| note
-                .contains("presenting the collection's initial document \"a.pdf\" first")),
+            .any(|note| note.contains("showing the collection's initial document \"a.pdf\" first")),
         "the child is presented, not the container reopened: {:?}",
         said(&right)
     );

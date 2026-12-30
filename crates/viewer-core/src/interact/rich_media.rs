@@ -79,9 +79,9 @@ pub(super) fn pressed(open: &Open, annotation: ObjectId, dict: &Dictionary, outc
         ),
         Err(why) => {
             outcome.notes.push(format!(
-                "{subject}'s content is not shown — {why} (ISO 32000-2 §13.7), so the annotation \
-                 keeps its normal appearance, §13.7.2.1's inactive state; the press hands its \
-                 assets over as files to save (ADR 2399)"
+                "{subject}'s content is not shown — {why} , so the page keeps the still picture \
+                 of it; the files it holds are offered to be saved (ISO 32000-2 §13.7, \
+                 §13.7.2.1's inactive state; ADR 2399)"
             ));
             // The view the activation would have invoked is still read, so that a snapshot or
             // state data the file states is said rather than passed over (ADR 3881).
@@ -175,8 +175,8 @@ pub(super) fn raised(
         ),
         Err(why) => {
             outcome.notes.push(format!(
-                "{subject} shows no content — {why} (ISO 32000-2 §13.7), so it keeps its normal \
-                 appearance, §13.7.2.1's inactive state"
+                "{subject} shows no content — {why} , so the page keeps the still picture of it \
+                 (ISO 32000-2 §13.7, §13.7.2.1's inactive state)"
             ));
         }
     }
@@ -235,9 +235,9 @@ fn played(
     // (ADR 3889).
     if snapshot.is_some() {
         outcome.notes.push(format!(
-            "{subject} — the snapshot of the view it invokes (Table 344's /Snapshot) is displayed \
-             in place of its appearance while this window's player holds the clip, fitted in \
-             /Rect at a placement this program chose (ISO 32000-2 §13.7.2.3.5)"
+            "{subject} — the picture the document gives for it is shown while this window plays \
+             the clip, at a size this program chose to fit (ISO 32000-2 §13.7.2.3.5, Table 344's \
+             /Snapshot fitted in /Rect)"
         ));
     }
     outcome.notes.extend(

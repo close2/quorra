@@ -184,7 +184,8 @@ impl Format {
 pub enum Refusal {
     /// Table 240 bit 9 asks for the document, and §7.5.6's update cannot be appended to it.
     #[error(
-        "SubmitForm: Table 240 bit 9 asks for the whole document, which cannot be written: {0}"
+        "SubmitForm: the form asks for the whole document to be sent, and it cannot be written \
+         (Table 240 bit 9 asks for the whole document, which cannot be written: {0})"
     )]
     Unsavable(#[from] crate::view::SaveError),
     /// §12.7.5.3's multipart body has no delimiter its own parts do not contain.
@@ -195,8 +196,9 @@ pub enum Refusal {
     /// contains every delimiter it would try is one no server could split back into parts, and
     /// writing it anyway would hand over a request that silently means something else.
     #[error(
-        "SubmitForm: §12.7.5.3's multipart/form-data body contains every delimiter this \
-         composition can form, so no part boundary would separate it"
+        "SubmitForm: the form cannot be sent, because no mark could be found to keep its parts \
+         apart (§12.7.5.3's multipart/form-data body contains every delimiter this composition \
+         can form, so no part boundary would separate it)"
     )]
     Undelimitable,
     /// An XFA `submit`'s `xdp` or `xml` body cannot be written from the document a save writes,
@@ -518,8 +520,9 @@ fn canonical_dates(
         };
         if not_run {
             owed.push(format!(
-                "Table 240 bit 10's CanonicalFormat: {}'s format or keystroke script is not one call of the \
-                 library, so whether it holds a date is not read and its value is sent as it is",
+                "a date is sent as it was typed and not in the form's own order (Table 240 bit \
+                 10's CanonicalFormat: {}'s format or keystroke script is not one call of the \
+                 library, so whether it holds a date is not read and its value is sent as it is)",
                 entry.name
             ));
         }
@@ -531,8 +534,9 @@ fn canonical_dates(
                 // An empty value states no date, and a field with none is sent as it is.
                 _ if text.trim().is_empty() => {}
                 _ if stated == 0 => owed.push(format!(
-                    "Table 240 bit 10's CanonicalFormat: {}'s picture {picture:?} states no year, which §7.9.4 \
-                     requires of a date, so its value is sent as it is",
+                    "a date is sent as it was typed and not in the form's own order (Table 240 \
+                     bit 10's CanonicalFormat: {}'s picture {picture:?} states no year, which \
+                     §7.9.4 requires of a date, so its value is sent as it is)",
                     entry.name
                 )),
                 Some(moment) => match pdf_date(moment, stated) {
@@ -543,14 +547,16 @@ fn canonical_dates(
                         ));
                     }
                     None => owed.push(format!(
-                        "Table 240 bit 10's CanonicalFormat: {}'s year is outside §7.9.4's four digits, so its \
-                         value is sent as it is",
+                        "a date is sent as it was typed and not in the form's own order (Table \
+                         240 bit 10's CanonicalFormat: {}'s year is outside §7.9.4's four digits, \
+                         so its value is sent as it is)",
                         entry.name
                     )),
                 },
                 None => owed.push(format!(
-                    "Table 240 bit 10's CanonicalFormat: {}'s value {text:?} is not a date under its picture \
-                     {picture:?}, so it is sent as it is",
+                    "a date is sent as it was typed and not in the form's own order (Table 240 \
+                     bit 10's CanonicalFormat: {}'s value {text:?} is not a date under its \
+                     picture {picture:?}, so it is sent as it is)",
                     entry.name
                 )),
             }
@@ -559,8 +565,9 @@ fn canonical_dates(
     }
     if zoneless {
         owed.push(
-            "Table 240 bit 10's CanonicalFormat: a converted date states a time and no offset from UT, because the \
-             field states none, and §7.9.4 reads a date with no UT information as GMT"
+            "a date is sent with a time and without its time zone (Table 240 bit 10's \
+             CanonicalFormat: a converted date states a time and no offset from UT, because the \
+             field states none, and §7.9.4 reads a date with no UT information as GMT)"
                 .to_owned(),
         );
     }
@@ -642,8 +649,9 @@ fn html_body(
         .filter(|charset| !charset.eq_ignore_ascii_case("utf-8"))
     {
         owed.push(format!(
-            "Table 239's /CharSet {charset} is not applied; names and values are written \
-             in UTF-8"
+            "the form is sent in the letters this program always writes (UTF-8), not the ones it \
+             asks for (Table 239's /CharSet {charset} is not applied; names and values are \
+             written in UTF-8)"
         ));
     }
     let placed = flags
@@ -680,9 +688,10 @@ fn html_body(
         // — and the general one goes to the host as a sentence.
         if flags.get_method() {
             owed.push(
-                "Table 240 bit 4's GetMethod asks for an HTTP GET, whose data is a URL \
-                 query with no body; §12.7.5.3's file-select control requires a \
-                 multipart/form-data body, so this is composed as a POST"
+                "the form carries a file, so it is sent in the way that can carry one (Table 240 \
+                 bit 4's GetMethod asks for an HTTP GET, whose data is a URL query with no body; \
+                 §12.7.5.3's file-select control requires a multipart/form-data body, so this is \
+                 composed as a POST)"
                     .to_owned(),
             );
         }
@@ -764,8 +773,9 @@ fn whole_document(
     // submission carries less than the form holds; a person is owed that sentence.
     for name in written.withheld {
         owed.push(format!(
-            "field {name}: a Table 231 bit 14 password, whose value is not written into the \
-             document submitted"
+            "field {name}: it is a password and is left out of the document that is sent (ISO \
+             32000-2: a Table 231 bit 14 password, whose value is not written into the document \
+             submitted)"
         ));
     }
     // Bit 9 keeps bit 4 — "all other flags shall be ignored except GetMethod" — but bit 4 says only
@@ -774,8 +784,9 @@ fn whole_document(
     // the one request that carries it, and the reader is told why (ADR 7697).
     if action.flags.get_method() {
         owed.push(
-            "Table 240 bit 9 with bit 4 (GetMethod): the document is sent by POST, because bit 4 \
-             defines a GET only for field names and values and a GET has no body to carry a PDF"
+            "the whole document is sent in the way that can carry one (Table 240 bit 9 with bit 4 \
+             (GetMethod): the document is sent by POST, because bit 4 defines a GET only for \
+             field names and values and a GET has no body to carry a PDF)"
                 .to_owned(),
         );
     }
@@ -821,8 +832,8 @@ pub fn compose_packaged(
     let written = view.save(document)?;
     for name in &written.withheld {
         owed.push(format!(
-            "field {name}: a Table 231 bit 14 password, whose value is not written into the \
-             data submitted"
+            "field {name}: it is a password and is not sent (ISO 32000-2: a Table 231 bit 14 \
+             password, whose value is not written into the data submitted)"
         ));
     }
     for (name, why) in &written.xfa_unkept {
@@ -898,9 +909,10 @@ fn chosen(
         let shown = &shown_name(document, table, name);
         if field.cyclic {
             owed.push(format!(
-                "field {shown}: its /Parent chain returns to a field it has already passed, so \
-                 it is no hierarchy, §12.7.4.1's inheritance cannot be resolved and neither its \
-                 flags nor its value are known"
+                "field {shown}: it is not sent, because the file does not say clearly what it \
+                 belongs to (ISO 32000-2: its /Parent chain returns to a field it has already \
+                 passed, so it is no hierarchy, §12.7.4.1's inheritance cannot be resolved and \
+                 neither its flags nor its value are known)"
             ));
             continue;
         }
@@ -967,8 +979,9 @@ fn chosen(
                 .unwrap_or(field.flags & FLAG_REQUIRED != 0);
             if required {
                 owed.push(format!(
-                    "field {shown}: Table 227 bit 2 makes it Required, so it shall have a value \
-                     at the time it is exported, and it has none"
+                    "field {shown}: it must be filled in before the form is sent, and it is empty \
+                     (Table 227 bit 2 makes it Required, so it shall have a value at the time it \
+                     is exported, and it has none)"
                 ));
             }
             if flags.include_no_value_fields() {
@@ -1033,16 +1046,16 @@ fn submitted_appearance(
                 }
                 Object::Null => {}
                 _ => owed.push(format!(
-                    "push-button {shown}: its /AP's /{state} is not a stream, which Table 249 \
-                     requires, so it is not submitted"
+                    "push-button {shown}: this button is not sent (ISO 32000-2: its /AP's \
+                     /{state} is not a stream, which Table 249 requires, so it is not submitted)"
                 )),
             }
         }
     }
     if out.is_empty() {
         owed.push(format!(
-            "push-button {shown}: its submitted value is its /AP appearance streams, and it \
-             states none"
+            "push-button {shown}: this button is not sent (ISO 32000-2: its submitted value is \
+             its /AP appearance streams, and it states none)"
         ));
         return None;
     }
@@ -1079,8 +1092,9 @@ fn stated_rich(
     let plain = text_of(value)?;
     let Some(markup) = crate::variable_text::value_text(document, &stated) else {
         owed.push(format!(
-            "field {shown}: its /RV is neither the text string nor the text stream Table 228 \
-             requires, so its rich text is not sent"
+            "field {shown}: it is sent without its formatting (ISO 32000-2: its /RV is neither \
+             the text string nor the text stream Table 228 requires, so its rich text is not \
+             sent)"
         ));
         return None;
     };
@@ -1088,15 +1102,16 @@ fn stated_rich(
         Some(characters) if crate::rich_text::same_characters(&characters, &plain) => Some(markup),
         Some(_) => {
             owed.push(format!(
-                "field {shown}: its /RV, Table 228's rich text string, states other characters \
-                 than the value sent, so the value goes without its formatting"
+                "field {shown}: it is sent without its formatting (ISO 32000-2: its /RV, Table \
+                 228's rich text string, states other characters than the value sent, so the \
+                 value goes without its formatting)"
             ));
             None
         }
         None => {
             owed.push(format!(
-                "field {shown}: its /RV is not well-formed rich text, so its formatting is not \
-                 sent"
+                "field {shown}: it is sent without its formatting (ISO 32000-2: its /RV is not \
+                 well-formed rich text, so its formatting is not sent)"
             ));
             None
         }
@@ -1339,9 +1354,10 @@ fn file_entry(
                 appearance: None,
             }),
             Selected::Elsewhere(pathname) => owed.push(format!(
-                "field {shown}: a file-select control naming {}, a file outside this \
-                 document, whose contents §12.7.5.3 submits as the field's value and \
-                 this process has no filesystem to read",
+                "field {shown}: it names a file outside this document, and that file is not sent \
+                 (ISO 32000-2: a file-select control naming {}, a file outside this document, \
+                 whose contents §12.7.5.3 submits as the field's value and this process has no \
+                 filesystem to read)",
                 pdf_syntax::text_string(&pathname)
             )),
             Selected::Nothing => {}
@@ -1440,8 +1456,9 @@ fn selected_file(
         }
         other => {
             owed.push(format!(
-                "field {shown}: a file-select control whose value is {}, which §7.11.1 makes no \
-                 file specification, so no file is submitted for it",
+                "field {shown}: it names no file, so none is sent (ISO 32000-2: a file-select \
+                 control whose value is {}, which §7.11.1 makes no file specification, so no file \
+                 is submitted for it)",
                 other.type_name()
             ));
             Selected::Nothing
@@ -1540,8 +1557,9 @@ fn resolved(
     }
     if nested > 0 {
         owed.push(format!(
-            "field {shown}: {nested} of the {} items of its value are themselves arrays, where \
-             §12.7.5.4 makes each a text string, so they are not submitted",
+            "field {shown}: some of its choices could not be read and are not sent (ISO 32000-2: \
+             {nested} of the {} items of its value are themselves arrays, where §12.7.5.4 makes \
+             each a text string, so they are not submitted)",
             items.len()
         ));
     }
@@ -1666,16 +1684,18 @@ impl Carried {
         let mut carried = Self::default();
         if flags.get_method() {
             owed.push(
-                "Table 240 bit 4's GetMethod is set against a clear ExportFormat, which the table \
-                 forbids (\"if ExportFormat is clear, this flag shall also be clear\"); the FDF \
-                 is sent by POST"
+                "the form asks to be sent in a way that does not fit together (Table 240 bit 4's \
+                 GetMethod is set against a clear ExportFormat, which the table forbids (\"if \
+                 ExportFormat is clear, this flag shall also be clear\"); the FDF is sent by \
+                 POST)"
                     .to_owned(),
             );
         }
         if flags.submit_coordinates() {
             owed.push(
-                "Table 240 bit 5's SubmitCoordinates \"shall be used only when the ExportFormat \
-                 flag is set\", and it is clear; no coordinates are written into the FDF"
+                "the form asks to be sent in a way that does not fit together (Table 240 bit 5's \
+                 SubmitCoordinates \"shall be used only when the ExportFormat flag is set\", and \
+                 it is clear; no coordinates are written into the FDF)"
                     .to_owned(),
             );
         }
@@ -1705,10 +1725,11 @@ impl Carried {
         let embed = flags.embed_form() && !flags.exclude_f_key();
         if flags.embed_form() && flags.exclude_f_key() {
             owed.push(
-                "Table 240 bit 14's EmbedForm asks that \"the F entry of the submitted FDF shall \
-                 be a file specification containing an embedded file stream\" and bit 12's \
-                 ExclFKey says \"the submitted FDF shall exclude the F entry\"; the exclusion is \
-                 applied and the document is not embedded"
+                "the form asks to be sent in a way that does not fit together (Table 240 bit 14's \
+                 EmbedForm asks that \"the F entry of the submitted FDF shall be a file \
+                 specification containing an embedded file stream\" and bit 12's ExclFKey says \
+                 \"the submitted FDF shall exclude the F entry\"; the exclusion is applied and \
+                 the document is not embedded)"
                     .to_owned(),
             );
         }
@@ -1719,8 +1740,8 @@ impl Carried {
             Ok(written) => written,
             Err(why) => {
                 owed.push(format!(
-                    "Table 240 bits 7 and 14 need §7.5.6's update, which this document cannot be \
-                     given: {why}"
+                    "what was changed in the document cannot be sent along (Table 240 bits 7 and \
+                     14 need §7.5.6's update, which this document cannot be given: {why})"
                 ));
                 return;
             }
@@ -1730,8 +1751,9 @@ impl Carried {
         // [`whole_document`] owes, for the same bytes.
         for name in &written.withheld {
             owed.push(format!(
-                "field {name}: a Table 231 bit 14 password, whose value is not in the document \
-                 bytes this FDF carries"
+                "field {name}: it is a password and is not in the document that is sent (ISO \
+                 32000-2: a Table 231 bit 14 password, whose value is not in the document bytes \
+                 this FDF carries)"
             ));
         }
         if flags.include_append_saves() {
@@ -1744,8 +1766,9 @@ impl Carried {
                     self.differences = Some(appended.to_vec());
                 }
                 _ => owed.push(
-                    "Table 240 bit 7's IncludeAppendSaves: the save appended nothing to the file \
-                     as it was opened, so there is no /Differences stream to write"
+                    "nothing was changed in the document, so no change is sent (Table 240 bit 7's \
+                     IncludeAppendSaves: the save appended nothing to the file as it was opened, \
+                     so there is no /Differences stream to write)"
                         .to_owned(),
                 ),
             }
@@ -1754,11 +1777,12 @@ impl Carried {
             // The gap [`embedded_file_spec`] argues, said out loud: the specification carries the
             // file and cannot name it.
             owed.push(
-                "Table 240 bit 14's EmbedForm: the /F written carries the document as \
-                 §7.11.4's embedded file stream and states no name for it, because Table 43's \
-                 own /F is \"[a] file specification string of the form described in 7.11.2\" — a \
-                 path on this machine, which this crate has none of"
-                    .to_owned(),
+                "the document is sent along without a name (Table 240 bit 14's EmbedForm: the /F \
+                 written carries the document as §7.11.4's embedded file stream and states no \
+                 name for it, because Table 43's own /F is \"[a] file specification string of the \
+                 form described in 7.11.2\" — a path on this machine, which this crate has none \
+                 of)"
+                .to_owned(),
             );
             self.embedded = Some(written.bytes);
         }
@@ -1780,15 +1804,18 @@ impl Carried {
             // Bit 8: "all markup annotations in the underlying PDF document".
             (true, false) => self.annotations = annotations(document, view, owed),
             (true, true) => owed.push(
-                "Table 240 bit 11's ExclNonUserAnnots narrows bit 8's annotations to those whose \
-                 /T \"matches the name of the current user, as determined by the remote server to \
-                 which the form is being submitted\", and no part of this program knows that \
-                 name; the narrowing is applied to all of them, so this FDF carries none"
+                "none of your notes are sent, because which of them are yours is known to the \
+                 server alone (Table 240 bit 11's ExclNonUserAnnots narrows bit 8's annotations \
+                 to those whose /T \"matches the name of the current user, as determined by the \
+                 remote server to which the form is being submitted\", and no part of this \
+                 program knows that name; the narrowing is applied to all of them, so this FDF \
+                 carries none)"
                     .to_owned(),
             ),
             (false, true) => owed.push(
-                "Table 240 bit 11's ExclNonUserAnnots shall be used only when \"the \
-                 IncludeAnnotations flag is set\", and bit 8 is clear; no annotations are written"
+                "the form asks to be sent in a way that does not fit together (Table 240 bit 11's \
+                 ExclNonUserAnnots shall be used only when \"the IncludeAnnotations flag is \
+                 set\", and bit 8 is clear; no annotations are written)"
                     .to_owned(),
             ),
             (false, false) => {}
@@ -1855,9 +1882,10 @@ fn annotations(document: &Document, view: &ViewState, owed: &mut Vec<String>) ->
         }
         let Some(&ordinal) = ordinals.get(&added.page) else {
             owed.push(
-                "Table 240 bit 8: an annotation this reader added belongs to a page this document \
-                 does not hold, so §12.7.8.3.4's required /Page could not be stated for it and \
-                 it is not written"
+                "a note is not sent, because its page is not in this document (Table 240 bit 8: \
+                 an annotation this reader added belongs to a page this document does not hold, \
+                 so §12.7.8.3.4's required /Page could not be stated for it and it is not \
+                 written)"
                     .to_owned(),
             );
             continue;
@@ -1875,16 +1903,17 @@ fn annotations(document: &Document, view: &ViewState, owed: &mut Vec<String>) ->
     }
     if truncated {
         owed.push(format!(
-            "Table 240 bit 8: this document holds more than {MAX_ANNOTATIONS} markup \
-             annotations, which is where the reader of an FDF in this program stops, so the rest \
-             are not written"
+            "there are too many notes to send them all (Table 240 bit 8: this document holds more \
+             than {MAX_ANNOTATIONS} markup annotations, which is where the reader of an FDF in \
+             this program stops, so the rest are not written)"
         ));
     }
     if !dropped.is_empty() {
         let keys: Vec<String> = dropped.into_iter().map(|key| format!("/{key}")).collect();
         owed.push(format!(
-            "Table 240 bit 8: {} left out of the annotations written, because each names an \
-             object of this document and an FDF has no object space of this document's",
+            "some of what the notes carry is not sent (Table 240 bit 8: {} left out of the \
+             annotations written, because each names an object of this document and an FDF has no \
+             object space of this document's)",
             keys.join(", ")
         ));
     }
@@ -2041,7 +2070,8 @@ impl Node {
                     dict.insert(Name::new(&b"AP"[..]), Object::Dictionary(copied));
                 }
                 Err(why) => owed.push(format!(
-                    "push-button {partial}: its /AP appearance is not submitted: {}",
+                    "push-button {partial}: its picture is not sent (ISO 32000-2: its /AP \
+                     appearance is not submitted: {})",
                     why.sentence()
                 )),
             }
@@ -2298,8 +2328,9 @@ fn element(partial: &str, node: Node, depth: usize, owed: &mut Vec<String>, out:
     out.push_str("\">\n");
     if node.file.is_some() {
         owed.push(format!(
-            "field {partial}: a file-select control, whose contents §12.7.5.3 submits as the \
-             field's value and which ISO 19444-1 section 5.4.1 gives XFDF no equivalent for"
+            "field {partial}: it is to hold a file, and this way of sending a form cannot carry \
+             one (ISO 32000-2: a file-select control, whose contents §12.7.5.3 submits as the \
+             field's value and which ISO 19444-1 section 5.4.1 gives XFDF no equivalent for)"
         ));
     } else if let Some(value) = node.value {
         match values_of(&value) {
@@ -2426,44 +2457,51 @@ fn excluded_by_xfdf(flags: crate::action::SubmitFlags, owed: &mut Vec<String>) {
     for (set, why) in [
         (
             flags.export_format(),
-            "Table 240 bit 3's ExportFormat is \"[m]eaningful only if the SubmitPDF and XFDF \
-             flags are clear\", and bit 6 is set; the body is XFDF rather than HTML Form format",
+            "the form asks to be sent in a way that does not fit together (Table 240 bit 3's \
+             ExportFormat is \"[m]eaningful only if the SubmitPDF and XFDF flags are clear\", and \
+             bit 6 is set; the body is XFDF rather than HTML Form format)",
         ),
         (
             flags.get_method(),
-            "Table 240 bit 4's GetMethod is \"meaningful only when the ExportFormat flag is \
-             set\", which bit 6 makes it not; the XFDF is sent by POST",
+            "the form asks to be sent in a way that does not fit together (Table 240 bit 4's \
+             GetMethod is \"meaningful only when the ExportFormat flag is set\", which bit 6 \
+             makes it not; the XFDF is sent by POST)",
         ),
         (
             flags.submit_coordinates(),
-            "Table 240 bit 5's SubmitCoordinates \"shall be used only when the ExportFormat flag \
-             is set\", which bit 6 makes it not; no coordinates are written into the XFDF",
+            "the form asks to be sent in a way that does not fit together (Table 240 bit 5's \
+             SubmitCoordinates \"shall be used only when the ExportFormat flag is set\", which \
+             bit 6 makes it not; no coordinates are written into the XFDF)",
         ),
         (
             flags.include_append_saves(),
-            "Table 240 bit 7's IncludeAppendSaves \"shall be used only when the form is being \
-             submitted in Forms Data Format\"; an XFDF has no /Differences entry to carry the \
-             update in",
+            "the form asks to be sent in a way that does not fit together (Table 240 bit 7's \
+             IncludeAppendSaves \"shall be used only when the form is being submitted in Forms \
+             Data Format\"; an XFDF has no /Differences entry to carry the update in)",
         ),
         (
             flags.include_annotations(),
-            "Table 240 bit 8's IncludeAnnotations \"shall be used only when the form is being \
-             submitted in Forms Data Format\"; this XFDF states field data and no <annots>",
+            "the form asks to be sent in a way that does not fit together (Table 240 bit 8's \
+             IncludeAnnotations \"shall be used only when the form is being submitted in Forms \
+             Data Format\"; this XFDF states field data and no <annots>)",
         ),
         (
             flags.exclude_non_user_annotations(),
-            "Table 240 bit 11's ExclNonUserAnnots \"shall be used only when the form is being \
-             submitted in Forms Data Format\" and with bit 8 set; neither holds here",
+            "the form asks to be sent in a way that does not fit together (Table 240 bit 11's \
+             ExclNonUserAnnots \"shall be used only when the form is being submitted in Forms \
+             Data Format\" and with bit 8 set; neither holds here)",
         ),
         (
             flags.exclude_f_key(),
-            "Table 240 bit 12's ExclFKey \"shall be used only when the form is being submitted \
-             in Forms Data Format\"; no <f> element is written either way",
+            "the form asks to be sent in a way that does not fit together (Table 240 bit 12's \
+             ExclFKey \"shall be used only when the form is being submitted in Forms Data \
+             Format\"; no <f> element is written either way)",
         ),
         (
             flags.embed_form(),
-            "Table 240 bit 14's EmbedForm \"shall be used only when the form is being submitted \
-             in Forms Data Format\"; an XFDF has no file specification to embed the document in",
+            "the form asks to be sent in a way that does not fit together (Table 240 bit 14's \
+             EmbedForm \"shall be used only when the form is being submitted in Forms Data \
+             Format\"; an XFDF has no file specification to embed the document in)",
         ),
     ] {
         if set {
@@ -2774,8 +2812,9 @@ fn multipart(
                     coordinate.to_string().into_bytes(),
                 )),
                 None => owed.push(
-                    "Table 240 bit 5's SubmitCoordinates: the name it writes the coordinates \
-                     under holds a line break, which no part header can carry"
+                    "the form asks where it was clicked, and that is not sent (Table 240 bit 5's \
+                     SubmitCoordinates: the name it writes the coordinates under holds a line \
+                     break, which no part header can carry)"
                         .to_owned(),
                 ),
             }
@@ -2867,8 +2906,9 @@ fn coordinates(
 ) -> Option<Placed> {
     let Some(click) = click else {
         owed.push(
-            "Table 240 bit 5's SubmitCoordinates: the action was not invoked by a click, so there \
-             are no coordinates to transmit"
+            "the form asks where it was clicked, and that is not sent (Table 240 bit 5's \
+             SubmitCoordinates: the action was not invoked by a click, so there are no \
+             coordinates to transmit)"
                 .to_owned(),
         );
         return None;
@@ -2882,8 +2922,9 @@ fn coordinates(
         .and_then(|dict| crate::annotation::rectangle(document, &dict, "Rect"));
     let Some([llx, _, _, ury]) = rect else {
         owed.push(
-            "Table 240 bit 5's SubmitCoordinates: the click was over no widget annotation with a \
-             /Rect, so there is no rectangle to measure the coordinates from"
+            "the form asks where it was clicked, and that is not sent (Table 240 bit 5's \
+             SubmitCoordinates: the click was over no widget annotation with a /Rect, so there is \
+             no rectangle to measure the coordinates from)"
                 .to_owned(),
         );
         return None;
@@ -2892,7 +2933,9 @@ fn coordinates(
     let down = (ury - y).round();
     if !across.is_finite() || !down.is_finite() {
         owed.push(
-            "Table 240 bit 5's SubmitCoordinates: the click names no finite position".to_owned(),
+            "the form asks where it was clicked, and that is not sent (Table 240 bit 5's \
+             SubmitCoordinates: the click names no finite position)"
+                .to_owned(),
         );
         return None;
     }
@@ -2918,8 +2961,9 @@ fn coordinates(
         (None, Some(name)) => Some(name),
         (None, None) => {
             owed.push(
-                "Table 240 bit 5's SubmitCoordinates: the widget pressed belongs to no named \
-                 field, so the coordinates are written without a name"
+                "where the form was clicked is sent without a name (Table 240 bit 5's \
+                 SubmitCoordinates: the widget pressed belongs to no named field, so the \
+                 coordinates are written without a name)"
                     .to_owned(),
             );
             None

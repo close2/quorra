@@ -215,7 +215,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        crate::tell!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
+        crate::trace_line!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
     }
 
     /// A continuation of the line above, carrying no clock because it happened at the same moment.
@@ -223,7 +223,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        crate::tell!("trace: {:9}   {what}", "");
+        crate::trace_line!("trace: {:9}   {what}", "");
     }
 }
 

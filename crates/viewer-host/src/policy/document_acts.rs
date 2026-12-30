@@ -156,15 +156,16 @@ pub fn importing(purpose: viewer_core::Purpose, name: &str, level: ImportedData)
     let named = super::quoted(name);
     match level {
         ImportedData::Refuse => Importing::Refuse(format!(
-            "ImportData: this document asks to read {named} into its form (ISO 32000-2 §12.7.6.4); \
-             not read, because this reader is set to {IMPORT_DATA}{} — {IMPORT_DATA}{} asks first",
+            "ImportData: this document asks to read {named} into its form (ISO 32000-2 \
+             §12.7.6.4); not read, because this reader is set so ({IMPORT_DATA}{}). What This \
+             Document May Do, in the menus, changes that ({IMPORT_DATA}{} asks first)",
             ImportedData::Refuse.as_str(),
             ImportedData::Ask.as_str()
         )),
         ImportedData::Ask => Importing::Ask(asked_to_import(name)),
         ImportedData::Warn => Importing::Read(Some(format!(
             "ImportData: this document read {named} into its form without asking (ISO 32000-2 \
-             §12.7.6.4), because this reader is set to {IMPORT_DATA}{}",
+             §12.7.6.4), because this reader is set so ({IMPORT_DATA}{})",
             ImportedData::Warn.as_str()
         ))),
         ImportedData::Read => Importing::Read(None),
@@ -184,8 +185,9 @@ pub fn asked_to_import(name: &str) -> crate::restriction::Question {
         choice: format!(
             "You have set this reader to ask before a document reads a file into its form \
              ({IMPORT_DATA}{}). \"{}\" reads this one and leaves the level where it is; \"{}\" \
-             reads nothing. {IMPORT_DATA}{} stops the question being asked, and {IMPORT_DATA}{} \
-             stops such a file being read at all.",
+             reads nothing. What This Document May Do, in the menus, changes that \
+             ({IMPORT_DATA}{} stops the question being asked, and {IMPORT_DATA}{} stops such a \
+             file being read at all).",
             ImportedData::Ask.as_str(),
             crate::restriction::GO_AHEAD,
             crate::restriction::DO_NOT,
@@ -236,15 +238,14 @@ pub fn entering_full_screen(level: FullScreen) -> Entering {
     match level {
         FullScreen::Refuse => Entering::Stay(format!(
             "this document asks to open full screen (ISO 32000-2 Table 29's /PageMode \
-             FullScreen); it opens in the window, because this reader is set to {FULL_SCREEN}{} \
-             — p presents full screen when you choose",
+             FullScreen); it opens in the window, because this reader is set so \
+             ({FULL_SCREEN}{}) — p presents full screen when you choose",
             FullScreen::Refuse.as_str()
         )),
         FullScreen::Ask => Entering::Ask(asked_to_enter_full_screen()),
         FullScreen::Warn => Entering::Enter(Some(format!(
-            "this document took the whole screen without asking (ISO 32000-2 Table 29's \
-             /PageMode FullScreen), because this reader is set to {FULL_SCREEN}{} — Escape comes \
-             back",
+            "this document took the whole screen without asking (ISO 32000-2 Table 29's /PageMode \
+             FullScreen), because this reader is set so ({FULL_SCREEN}{}) — Escape comes back",
             FullScreen::Warn.as_str()
         ))),
         FullScreen::Enter => Entering::Enter(None),
@@ -262,8 +263,9 @@ pub fn asked_to_enter_full_screen() -> crate::restriction::Question {
         choice: format!(
             "You have set this reader to ask before a document takes the whole screen \
              ({FULL_SCREEN}{}). \"{}\" presents it full screen and leaves the level where it is; \
-             \"{}\" keeps it in the window. {FULL_SCREEN}{} stops the question being asked, and \
-             {FULL_SCREEN}{} keeps every such document in the window.",
+             \"{}\" keeps it in the window. What This Document May Do, in the menus, changes that \
+             ({FULL_SCREEN}{} stops the question being asked, and {FULL_SCREEN}{} keeps every \
+             such document in the window).",
             FullScreen::Ask.as_str(),
             crate::restriction::GO_AHEAD,
             crate::restriction::DO_NOT,

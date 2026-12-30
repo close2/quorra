@@ -329,9 +329,9 @@ fn a_clip_of_a_type_the_table_does_not_name_is_refused_at_every_level() {
             let Handing::Refuse(said) = &answer else {
                 panic!("{kind:?} at {level:?} is refused, not {answer:?}");
             };
-            let named = kind.unwrap_or("no /CT");
+            let named = kind.unwrap_or("does not say of what kind");
             assert!(
-                said.contains(named) && said.contains("names no type this reader hands a player"),
+                said.contains(named) && said.contains("could start a program"),
                 "{said}"
             );
         }

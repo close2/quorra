@@ -162,7 +162,8 @@ fn a_signatures_signed_revision_opens_and_shows_the_page_as_signed() {
             event,
             Event::Reported { document, notes, .. }
                 if *document == AS_SIGNED
-                    && notes.iter().any(|note| note.contains("Jane Doe") && note.contains("read-only"))
+                    && notes.iter().any(|note| note.contains("Jane Doe") && note.contains("can be \
+                        read and not changed"))
         )),
         "{events:?}"
     );

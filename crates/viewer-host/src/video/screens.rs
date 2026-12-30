@@ -330,8 +330,8 @@ pub fn place(
     match floating.offscreen {
         Offscreen::Ignore => Ok(placed),
         Offscreen::NonViable => Err(format!(
-            "its floating window would stand partly off every monitor at {}, {} and Table 295's \
-             /O 2 says to consider it non-viable",
+            "its window would stand partly off every screen at {}, {}, and the document asks not \
+             to show it then (ISO 32000-2 Table 295's /O 2)",
             outer.x, outer.y
         )),
         Offscreen::OnScreen => {

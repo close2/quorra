@@ -581,6 +581,7 @@ impl std::fmt::Display for LanguageTag {
 /// subtags of one to eight letters or digits joined by hyphens ([`LanguageTag::stated`]).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "{0:?} is not a language tag: ISO 32000-2 §14.9.2.2 makes a language identifier a BCP 47 tag"
+    "{0:?} is not a language tag, which reads like de-AT (ISO 32000-2 §14.9.2.2 makes a language \
+     identifier a BCP 47 tag)"
 )]
 pub struct NotALanguageTag(pub String);

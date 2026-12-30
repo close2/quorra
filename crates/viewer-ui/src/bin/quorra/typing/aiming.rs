@@ -85,8 +85,8 @@ impl App {
                 );
             } else {
                 viewer_host::tell!(
-                    "note: {said} states Table 233 bit 19 clear, so it shall include only a \
-                     drop-down list — the arrows select one of its options, and Space shows them"
+                    "note: {said} takes one of its own entries and nothing typed — the arrows \
+                     choose one, and Space shows them all (ISO 32000-2 Table 233 bit 19 is clear)"
                 );
             }
             return None;

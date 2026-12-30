@@ -438,7 +438,7 @@ fn submissions_that_wait_share_one_bound_over_every_tick() {
                     Event::Reported { notes, .. } => {
                         let full = notes
                             .iter()
-                            .filter(|note| note.contains("so does every submission after it"));
+                            .filter(|note| note.contains("neither is every submission after it"));
                         told = told.saturating_add(full.count());
                     }
                     _ => {}

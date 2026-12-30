@@ -539,8 +539,8 @@ impl Viewer {
                 match request {
                     ScriptRequest::Launch(uri) => {
                         outcome.notes.push(format!(
-                            "a script of the document asks for {uri:?} to be opened, which is \
-                             asked as a link's URI is (ADR 7253)"
+                            "a script of the document asks for {uri:?} to be opened, as a link \
+                             would (ADR 7253)"
                         ));
                         outcome.uris.push(uri);
                     }

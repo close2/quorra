@@ -238,7 +238,8 @@ impl Viewer {
                 events.push(super::layout::damage(viewport));
             }
             return report(
-                "the form XObject clip plays in Table 294's hidden window, so nothing is drawn",
+                "the clip is to play in a hidden window, so nothing is drawn (ISO 32000-2 Table \
+                 294: a form XObject clip)",
                 events,
             );
         };
@@ -340,8 +341,9 @@ impl Viewer {
 fn damaged_attachment(name: &str, damage: pdf_syntax::Damage, kept: usize) -> String {
     if matches!(damage, pdf_syntax::Damage::Unframed) {
         format!(
-            "the embedded file {name:?} decoded whole, {kept} byte(s), as deflate data without the \
-             zlib header and checksum §7.4.4.1 asks it to carry"
+            "the attached file {name:?} was read whole, {kept} byte(s), though it is not wrapped \
+             as it should be (ISO 32000-2 §7.4.4.1 asks for the zlib header and checksum, and \
+             this is bare deflate data)"
         )
     } else if damage.stops_short() {
         format!(
@@ -737,15 +739,15 @@ fn refused(refusal: &pdf_syntax::StreamRefusal) -> String {
     use pdf_syntax::{FilterRefusal, StreamRefusal};
     match refusal {
         StreamRefusal::DecryptionFailed => {
-            "is encrypted, and §7.6's decryption gave no plaintext for it".to_owned()
+            "is encrypted and could not be decrypted (ISO 32000-2 §7.6)".to_owned()
         }
         StreamRefusal::External => {
             "keeps its bytes in an external file (§7.3.8.1), which this program does not open"
                 .to_owned()
         }
         StreamRefusal::Chain(malformed) => format!(
-            "states a /Filter or /DecodeParms in no form Table 5 admits ({malformed:?}), so no \
-             filter was run"
+            "says how it is packed in a way that cannot be read (ISO 32000-2 Table 5's /Filter or \
+             /DecodeParms: {malformed:?}), so it was not unpacked"
         ),
         StreamRefusal::Filter {
             name,
@@ -801,7 +803,7 @@ mod tests {
         );
         assert!(!sentence.contains("does not decode"), "{sentence}");
         assert!(
-            super::refused(&StreamRefusal::DecryptionFailed).contains("decryption"),
+            super::refused(&StreamRefusal::DecryptionFailed).contains("could not be decrypted"),
             "the encryption is its own cause"
         );
     }

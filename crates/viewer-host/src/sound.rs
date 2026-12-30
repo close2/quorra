@@ -907,6 +907,7 @@ impl Thread {
             end.saturating_sub(begin).saturating_mul(channels)
         });
         // §13.3 for a sound object's samples, §13.2.4.2 for a rendition's clip.
+        // exact words: said only inside the brackets that state a source.
         let clause = match played.sound.recording {
             Recording::Samples { .. } => "§13.3",
             Recording::Wave(_) => "§13.2.4.2, a RIFF WAVE clip",
@@ -1092,8 +1093,8 @@ impl Thread {
         let mut said = std::mem::take(&mut feed.said);
         if !playing.auto_play {
             said.push_str(
-                "; it is held at its start, because Table 291's /A is false: \"the media shall be \
-                 initially paused when activated\"",
+                "; it is held at its start, because the document asks for that (ISO 32000-2 Table \
+                 291's /A is false: \"the media shall be initially paused when activated\")",
             );
             self.tell(Heard::Paused(said));
             return;
@@ -1310,9 +1311,8 @@ impl Thread {
         } else {
             let label = sounding.label.clone();
             self.tell(Heard::Unchanged(format!(
-                "{} was not played: {label} is already associated with the screen annotation {} \
-                 {} R and is not paused, and Table 218's /OP 4 then does nothing (ISO 32000-2 \
-                 §12.6.4.14)",
+                "{} was not played: {label} is playing there already (ISO 32000-2 §12.6.4.14, \
+                 Table 218's /OP 4 does nothing then: the screen annotation {} {} R)",
                 played.label, associated.annotation.number, associated.annotation.generation
             )));
         }
@@ -1340,7 +1340,7 @@ impl Thread {
         };
         match (operation, stage) {
             (MediaOperation::Stop, _) => self.silence_saying(
-                ", and its association with the screen annotation removed (ISO 32000-2 \
+                " (ISO 32000-2 \
                  §12.6.4.14, Table 218's /OP 1)",
             ),
             (MediaOperation::Pause, Stage::Sounding | Stage::Frozen) => self.paused(),
@@ -1470,9 +1470,10 @@ impl Thread {
 #[must_use]
 pub fn unassociated(annotation: ObjectId, operation: MediaOperation) -> String {
     format!(
-        "a rendition action's {} (Table 218's /OP {}) had no effect: no rendition this window \
-         plays is associated with the screen annotation {} {} R, and a clip handed to this \
-         machine's player is not within its reach (ISO 32000-2 §12.6.4.14)",
+        "the document asked for a clip to be played on, held or stopped, and that had no effect: \
+         this window plays no such clip, and cannot reach one that was handed to this machine's \
+         player (ISO 32000-2 §12.6.4.14: a rendition action's {}, Table 218's /OP {}; the screen \
+         annotation {} {} R)",
         operation.verb(),
         operation.op(),
         annotation.number,
@@ -1483,8 +1484,9 @@ pub fn unassociated(annotation: ObjectId, operation: MediaOperation) -> String {
 /// The sentence for §12.6.4.14's `operation` on a rendition that is `state`: "there is no effect".
 fn not_in_state(annotation: ObjectId, operation: MediaOperation, state: &str) -> String {
     format!(
-        "a rendition action's {} (Table 218's /OP {}) had no effect: the rendition associated \
-         with the screen annotation {} {} R is {state} (ISO 32000-2 §12.6.4.14)",
+        "the document asked for a clip to be played on, held or stopped, and that had no effect: \
+         the clip is {state} (ISO 32000-2 §12.6.4.14: a rendition action's {}, Table 218's /OP \
+         {}; the screen annotation {} {} R)",
         operation.verb(),
         operation.op(),
         annotation.number,
@@ -1558,8 +1560,9 @@ fn described(playing: &pdf_model::media::Playing) -> Vec<String> {
     }
     if playing.mix {
         said.push(
-            "Table 212's /Mix asks for it to be mixed with any sound already playing, and this \
-             player plays one sound at a time, so any other was stopped"
+            "the document asks for it to be heard together with any sound already playing, and \
+             this player plays one at a time, so any other was stopped (ISO 32000-2 Table 212's \
+             /Mix)"
                 .to_owned(),
         );
     }

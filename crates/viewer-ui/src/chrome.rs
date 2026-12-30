@@ -5370,8 +5370,12 @@ mod tests {
             .map(|(depth, _, note)| (depth, note));
         assert_eq!(
             heading,
-            Some((1.0, "ISO 32000-2 §O.2.1's ef parameter")),
-            "the act heads its levels at the operations' depth, with its clause"
+            Some((
+                1.0,
+                "Opening a file carried inside the document, where the address of the \
+                         document asks for it"
+            )),
+            "the act heads its levels at the operations' depth, with what it is"
         );
         let mut card = RestrictionsCard::default();
         card.toggle(restrictions.rows());

@@ -504,7 +504,7 @@ fn a_copy_of_a_file_whose_catalog_leads_to_no_page_holds_the_pages_shown_and_the
     let copy = Document::open(copy.expect("a copy is written")).expect("it opens");
     assert!(
         said.iter()
-            .any(|note| note.contains("not one the file states")),
+            .any(|note| note.contains("a new list of the 2 page(s)")),
         "{said:?}"
     );
     let pages = pdf_model::Pages::new(&copy);
@@ -663,7 +663,11 @@ fn annotated_in_part(entries: &str) -> Document {
     let (copy, said) = copied_and_said(&mut viewer);
     let copy = Document::open(copy.expect("a copy is written")).expect("it opens");
     assert_eq!(annotations(&copy), [b"FreeText"]);
-    assert!(said.iter().any(|note| note.contains("part of")), "{said:?}");
+    assert!(
+        said.iter()
+            .any(|note| note.contains("what could be read of it")),
+        "{said:?}"
+    );
 
     let mut file = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
@@ -713,7 +717,7 @@ fn annotated_in_part(entries: &str) -> Document {
         events
             .iter()
             .any(|event| matches!(event, Event::Reported { notes, .. }
-            if notes.iter().any(|note| note.contains("part of")))),
+            if notes.iter().any(|note| note.contains("what could be read of it")))),
         "{events:?}"
     );
     saved

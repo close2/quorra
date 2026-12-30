@@ -13,6 +13,11 @@ use viewer_host::trace::Trace;
 
 use super::{ConfinedDevice, ConfinedWindow, Confining, Content};
 
+/// A sentence with the worker's words in it as this window shows it: escaped, and in plain words.
+fn shown_of_the_worker(said: String) -> String {
+    viewer_host::plain::plain(&super::of_the_worker(said)).into_owned()
+}
+
 /// The hostile fan-out `viewer-confined`'s own cancel test draws (ADR 0241), one file for both.
 #[path = "../../../viewer-confined/tests/support/amplification.rs"]
 mod amplification;

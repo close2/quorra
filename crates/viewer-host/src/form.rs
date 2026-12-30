@@ -1066,6 +1066,12 @@ pub fn stepped(selected: &[usize], count: usize, down: bool) -> Option<usize> {
     Some(step.unwrap_or(0).min(last))
 }
 
+/// What a window says of having magnified the page by `wanted` so that its fields have room.
+#[must_use]
+pub fn enlarged(wanted: f32) -> String {
+    format!("enlarged so that the fields have room: {wanted:.3} times")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Clicked, toggling};

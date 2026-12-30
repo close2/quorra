@@ -115,7 +115,7 @@ fn kept(viewer: &Viewer) -> Vec<String> {
 
 /// Whether `note` is the sentence `viewer-core` words a §7.10.5.3 fault in.
 fn is_a_function_fault(note: &str) -> bool {
-    note.starts_with("the document's function met an error for some inputs")
+    note.starts_with("a colour the document works out could not be worked out")
 }
 
 /// Draws the request on the processor, as a tier 1 host does before it answers.

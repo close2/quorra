@@ -1828,7 +1828,8 @@ fn phase_count_first_frame() {
     let path = document_of_the_child();
     let (mut viewer, pages) = open_document(&path, None);
     // Whether the line above the page gets its row is asked twice before page one: by the thread that
-    // draws it early, and by the window that takes the document in (ADR 11214).
+    // draws it early, and by the window that takes the document in (ADR 11214). The viewer finds the
+    // answer once and keeps it (ADR 11305).
     std::hint::black_box(viewer.front_may_have_something_to_say());
     viewer.anticipate().for_each(drop);
     std::hint::black_box(viewer.front_may_have_something_to_say());

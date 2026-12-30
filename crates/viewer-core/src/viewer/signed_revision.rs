@@ -108,10 +108,8 @@ impl Viewer {
         let named = sentence(signature, comparison.stated());
         let updates = comparison.updates_after();
         let note = format!(
-            "this document is shown as {named} signed it — the revision ISO 32000-2 §12.8.1 NOTE 1 \
-             says can be recreated — and is read-only: no edit, save, form reset, import, \
-             submission's answer or script changes it; {updates} incremental update(s) after it \
-             (§7.5.6) are not shown"
+            "this is the document as {named} signed it. It can be read and not changed; {updates} \
+             later save(s) of the file are not shown (ISO 32000-2 §12.8.1 NOTE 1, §7.5.6)"
         );
         // The document the comparison read, and not its bytes for a host to open again: it is open
         // by the key the current one was opened by, so no password is asked and no other bytes can

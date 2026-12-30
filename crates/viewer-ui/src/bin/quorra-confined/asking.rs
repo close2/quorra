@@ -262,10 +262,8 @@ impl Host {
     fn put_on_the_card(&mut self, asked: Asked, words: &viewer_host::Question) {
         let answers = asked.answers();
         self.asked = Some(asked);
-        self.question.ask_with(
-            &viewer_host::question_queue::in_sight(words.clone()),
-            answers,
-        );
+        self.question
+            .ask_with(&viewer_host::question_queue::in_sight(words), answers);
         self.cards.put_up();
         self.card_changed();
     }

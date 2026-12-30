@@ -266,7 +266,7 @@ impl ConfinedWindow {
     ) {
         let copy = self.copy_to.take();
         let Some(handed) = self.file.handed() else {
-            self.say("the worker sent a saved document before it was handed one, and nothing was written");
+            self.say("a saved document arrived before it was asked for, and nothing was written");
             return;
         };
         match write(&self.file, copy.as_deref(), handed) {

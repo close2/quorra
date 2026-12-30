@@ -305,8 +305,8 @@ impl App {
         self.frames.refused_swapchain = true;
         viewer_host::say!("{why}");
         viewer_host::say!(
-            "This window cannot present again until it is restarted. --cpu opens no graphics \
-             driver at all and draws every page on the processor."
+            "This window cannot be drawn again until it is started again (--cpu opens no graphics \
+             driver at all and draws every page on the processor)."
         );
     }
 }

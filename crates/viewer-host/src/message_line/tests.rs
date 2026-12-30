@@ -309,7 +309,7 @@ fn nothing_is_lost() {
         messages.raise(Some(document), "kept.pdf", saying.clone());
         messages.forget(document);
     }
-    let _ = super::kept::printed("note: nothing_is_lost on the terminal".to_owned());
+    super::kept::printed("note: nothing_is_lost on the terminal");
     let kept = so_far();
     for saying in &sayings {
         assert!(

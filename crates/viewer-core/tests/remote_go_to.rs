@@ -210,7 +210,7 @@ fn a_file_the_host_will_not_supply_is_declined_by_name() {
         .collect();
     assert_eq!(
         notes(&events),
-        ["this link declines — GoToR: chapter2.pdf was not supplied".to_owned()],
+        ["this link was not followed — GoToR: chapter2.pdf was not supplied".to_owned()],
         "trap 5: a click that silently did nothing would look like a click on nothing"
     );
     assert!(
@@ -234,7 +234,7 @@ fn a_supplied_file_that_is_not_a_pdf_names_itself() {
     let said = notes(&events);
     assert_eq!(said.len(), 1, "one sentence, not none and not two");
     assert!(
-        said[0].starts_with("this link declines — GoToR: cannot read chapter2.pdf: "),
+        said[0].starts_with("this link was not followed — GoToR: cannot read chapter2.pdf: "),
         "the file is named and so is what went wrong: {}",
         said[0]
     );
@@ -618,8 +618,8 @@ fn a_launched_file_that_is_not_a_pdf_is_not_opened_in_this_reader() {
     assert_eq!(
         notes(&events),
         [
-            "this link declines — Launch: file1.pdf is not a PDF document (§7.5.2's header), so \
-          this reader does not open it (Table 207)"
+            "this link was not followed — Launch: file1.pdf is not a PDF document (§7.5.2's \
+             header), so this reader does not open it (Table 207)"
                 .to_owned()
         ],
     );
@@ -643,7 +643,7 @@ fn a_launch_file_the_host_will_not_supply_is_declined_by_name() {
         .collect();
     assert_eq!(
         notes(&events),
-        ["this link declines — Launch: file1.pdf was not supplied".to_owned()],
+        ["this link was not followed — Launch: file1.pdf was not supplied".to_owned()],
     );
 }
 
@@ -1028,9 +1028,10 @@ fn a_document_reached_by_an_action_goes_on_to_no_further_document() {
         assert_eq!(opened(&events), [DOCUMENT]);
         assert!(!asks(&events), "{events:?}");
         assert!(
-            notes(&events)
-                .iter()
-                .any(|note| note.contains("the document's open action declines — GoToR")),
+            notes(&events).iter().any(|note| note.contains(
+                "what the document asks for as it opens was not done — \
+                    GoToR"
+            )),
             "{events:?}"
         );
     }

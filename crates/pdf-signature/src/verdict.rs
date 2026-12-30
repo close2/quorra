@@ -416,7 +416,8 @@ pub enum Reservation {
     /// The digest matches and the `/ByteRange` leaves bytes besides the signature value outside
     /// it — bytes a reader parses and no digest was taken over (§12.8.1, ADR 3937).
     #[error(
-        "the bytes that signature's /ByteRange leaves out are more than its signature value, so part of what a reader is shown is under no digest (§12.8.1): {why}"
+        "a part of the file is not under that signature, so part of what is shown could be \
+         changed without the signature noticing (ISO 32000-2 §12.8.1: its /ByteRange: {why})"
     )]
     RangeLeavesBytesUnsigned {
         /// What the range leaves out.

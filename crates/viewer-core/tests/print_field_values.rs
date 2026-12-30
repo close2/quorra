@@ -315,7 +315,7 @@ fn a_stored_value_over_an_empty_tx_sequence_is_repaired_and_named() {
     let field = only(&page);
     assert_eq!(field.verdict, Verdict::Printed, "{field:?}");
     assert_eq!(field.printed, "Filled");
-    let said = saying(&page, "drawn from its field's value");
+    let said = saying(&page, "drawn from what is filled in");
     assert_eq!(said.len(), 1, "the repair is named: {:?}", page.reports);
     assert!(said[0].starts_with("page 1: "), "{}", said[0]);
     assert!(said[0].contains("(object 6)"), "{}", said[0]);
@@ -847,7 +847,7 @@ fn a_silent_job_refuses_an_annotation_it_cannot_draw_unless_told_otherwise() {
     assert!(
         lost[0]
             .sentence
-            .contains("page 1: an annotation (object 6)"),
+            .contains("page 1: a note or mark (object 6)"),
         "{lost:?}"
     );
     assert_eq!(

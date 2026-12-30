@@ -1266,8 +1266,8 @@ pub fn unsupported_presentation(collection: &Collection) -> Option<String> {
         return Some(match named.len() {
             0 => "This collection states a navigator that names no layout.".to_owned(),
             _ => format!(
-                "This collection asks to be presented as {}, which Table 160 does not define and \
-                 this panel does not draw; its files are shown as a tree.",
+                "This collection asks to be presented as {}, which this program does not know; \
+                 its files are shown as a tree.",
                 named.join(" or ")
             ),
         });

@@ -938,8 +938,8 @@ pub fn reply(url: &str, response: Response, warned: Option<&crate::Warning>) -> 
     // `fmt::Write for String` never answers `Err`: the discard is that infallibility.
     let _ = write!(
         note,
-        "; this reader shows §12.7.8's form data and PDF documents, and an answer in {media} is \
-         neither"
+        "; this program shows form values and PDF documents, and the server's answer is neither \
+         (ISO 32000-2 §12.7.8: {media})"
     );
     Reply::Say(note)
 }

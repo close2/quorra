@@ -145,7 +145,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        viewer_host::tell!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
+        viewer_host::trace_line!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
     }
 
     /// A continuation of the line above: indented under the message column, and carrying no
@@ -154,7 +154,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        viewer_host::tell!("trace: {:9}   {what}", "");
+        viewer_host::trace_line!("trace: {:9}   {what}", "");
     }
 }
 

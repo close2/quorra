@@ -158,11 +158,11 @@ impl Host {
             drawn.push_str(lost);
         }
         match &self.stopped {
-            Some(said) => viewer_host::terminal::line(format_args!(
+            Some(said) => viewer_host::terminal::title(format_args!(
                 "{mark}{} — {said}{drawn} — confined",
                 self.heading
             )),
-            None => viewer_host::terminal::line(format_args!(
+            None => viewer_host::terminal::title(format_args!(
                 "{mark}{}{loading}{drawn} — confined",
                 self.heading
             )),

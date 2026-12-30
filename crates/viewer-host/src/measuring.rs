@@ -119,7 +119,8 @@ pub fn said(points: usize, traced: Option<&Traced>, located: Option<&Located>) -
         return String::new();
     }
     let Some(traced) = traced else {
-        return "no measuring system here — this page states no §12.9 viewport at that point"
+        return "there is nothing to measure by here: this page states no scale at that point (ISO \
+             32000-2 §12.9)"
             .to_owned();
     };
     let mut parts: Vec<String> = Vec::new();
@@ -382,7 +383,7 @@ fn geospatial_sentence(geospatial: &Geographic, located: Option<&Located>) -> St
                 Some(Ok(Displayed::Geographic(shown))) => {
                     let _ = write!(
                         said,
-                        ", displayed in /DCS as {}",
+                        ", in the map's own way of stating places {}",
                         preferred.position(shown.latitude, shown.longitude)
                     );
                 }
@@ -396,10 +397,10 @@ fn geospatial_sentence(geospatial: &Geographic, located: Option<&Located>) -> St
                         Some(linear) => grid_in(*easting, *northing, *metres_per_unit, linear),
                         None => grid(*easting, *northing, unit),
                     };
-                    let _ = write!(said, ", displayed in /DCS as {shown}");
+                    let _ = write!(said, ", in the map's own way of stating places {shown}");
                 }
                 Some(Err(why)) => {
-                    let _ = write!(said, "; not in /DCS: {why}");
+                    let _ = write!(said, "; not in the map's own way of stating places: {why}");
                 }
                 None => {}
             }
@@ -446,7 +447,10 @@ fn geospatial_sentence(geospatial: &Geographic, located: Option<&Located>) -> St
         }
     }
     for name in &preferred.unlisted {
-        let _ = write!(said, " (/PDU names {name}, a unit Table 269 does not list)");
+        let _ = write!(
+            said,
+            " (the map asks for {name}, a unit this program does not know)"
+        );
     }
     said
 }
@@ -488,7 +492,7 @@ mod tests {
     #[test]
     fn a_viewport_with_no_units_says_so_rather_than_nothing() {
         assert_eq!(said(0, None, None), "");
-        assert!(said(2, None, None).contains("no §12.9 viewport"));
+        assert!(said(2, None, None).contains("no scale"));
         let bare = Traced {
             viewport: None,
             ..Traced::default()
@@ -575,7 +579,7 @@ mod tests {
         };
         let sentence = said(1, Some(&traced), Some(&skewed));
         assert!(sentence.contains("51.500000° N, 0.125000° W"), "{sentence}");
-        assert!(sentence.contains("; not in /DCS: the display system's datum differs"));
+        assert!(sentence.contains("the display system's datum differs"));
         assert!(sentence.contains("depart by up to 0.050000°"), "{sentence}");
     }
 
@@ -605,8 +609,8 @@ mod tests {
         }));
         assert_eq!(
             said(1, Some(&traced), Some(&geographic)),
-            "geospatial, 4 registration point(s) — 47.500000° N, 9.000000° E, displayed in /DCS \
-             as 47.500000° N, 0.500000° W"
+            "geospatial, 4 registration point(s) — 47.500000° N, 9.000000° E, in the map's own \
+             way of stating places 47.500000° N, 0.500000° W"
         );
         let projected = located(Displayed::Projected {
             easting: 500_000.0,
@@ -616,8 +620,8 @@ mod tests {
         });
         assert_eq!(
             said(1, Some(&traced), Some(&projected)),
-            "geospatial, 4 registration point(s) — 47.500000° N, 9.000000° E, displayed in /DCS \
-             as easting 500000.00 Meter, northing 5260729.73 Meter"
+            "geospatial, 4 registration point(s) — 47.500000° N, 9.000000° E, in the map's own \
+             way of stating places easting 500000.00 Meter, northing 5260729.73 Meter"
         );
     }
 
@@ -658,13 +662,13 @@ mod tests {
         };
         assert!(
             preferring(["KM", "SQKM", "DEG"], metres())
-                .ends_with("as easting 500.00000 km, northing 0.00000 km"),
+                .ends_with(" easting 500.00000 km, northing 0.00000 km"),
             "{}",
             preferring(["KM", "SQKM", "DEG"], metres())
         );
         assert!(
             preferring(["USFT", "SQFT", "DEG"], metres())
-                .ends_with("as easting 1640416.67 US survey ft, northing 0.00 US survey ft")
+                .ends_with(" easting 1640416.67 US survey ft, northing 0.00 US survey ft")
         );
         let feet = Some(Displayed::Projected {
             easting: 1_640_416.666_7,
@@ -674,7 +678,7 @@ mod tests {
         });
         assert!(
             preferring(["M", "SQM", "DEG"], feet)
-                .ends_with("as easting 500000.00 m, northing 0.00 m")
+                .ends_with(" easting 500000.00 m, northing 0.00 m")
         );
     }
 
@@ -689,8 +693,8 @@ mod tests {
         }));
         assert_eq!(
             preferring(["M", "SQM", "GRD"], shown),
-            "geospatial, 4 registration point(s) — 52.777778 grad N, 10.000000 grad E, displayed \
-             in /DCS as 52.777778 grad S, 10.000000 grad E"
+            "geospatial, 4 registration point(s) — 52.777778 grad N, 10.000000 grad E, in the \
+             map's own way of stating places 52.777778 grad S, 10.000000 grad E"
         );
         assert!(preferring(["M", "SQM", "DEG"], None).ends_with("47.500000° N, 9.000000° E"));
     }
@@ -742,8 +746,9 @@ mod tests {
     fn an_unlisted_unit_is_said() {
         assert_eq!(
             preferring(["YD", "SQM", "RAD"], None),
-            "geospatial, 4 registration point(s) — 47.500000° N, 9.000000° E (/PDU names YD, a \
-             unit Table 269 does not list) (/PDU names RAD, a unit Table 269 does not list)"
+            "geospatial, 4 registration point(s) — 47.500000° N, 9.000000° E (the map asks for \
+             YD, a unit this program does not know) (the map asks for RAD, a unit this program \
+             does not know)"
         );
     }
 

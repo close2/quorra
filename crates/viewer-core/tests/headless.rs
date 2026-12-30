@@ -673,7 +673,7 @@ fn objects_lost_inside_a_damaged_object_stream_are_said_out_loud() {
     }
     let times = said
         .iter()
-        .filter(|note| note.contains("object stream (§7.5.7) could not be read"))
+        .filter(|note| note.contains("§7.5.7: the object stream decoded only as far as its damage"))
         .count();
     assert_eq!(
         times, 1,
@@ -954,13 +954,15 @@ fn a_rebuild_says_what_it_recovered_from_an_object_stream() {
         said.extend(all.iter().flat_map(|page| page.notes.iter().cloned()));
     }
     assert!(
-        said.iter().any(|note| note.contains("rebuilt by scanning")
-            && note.contains("object stream(s) (§7.5.7)")),
+        said.iter()
+            .any(|note| note.contains("made again by looking through")
+                && note.contains("object stream(s)")),
         "the rebuild says what it entered from the file's object streams: {said:?}"
     );
     assert!(
-        said.iter()
-            .any(|note| note.contains("object stream (§7.5.7) could not be read")),
+        said.iter().any(
+            |note| note.contains("§7.5.7: the object stream decoded only as far as its damage")
+        ),
         "and the object the damage takes is still named, by the account that owns it: {said:?}"
     );
 }
@@ -1651,11 +1653,10 @@ fn a_file_the_document_associates_but_does_not_carry_is_named_when_it_opens() {
         "",
     );
     assert!(
-        outside.iter().any(
-            |note| note.contains("associates a file that is not inside it")
-                && note.contains("../figures/chart.csv")
-                && note.contains("Data")
-        ),
+        outside.iter().any(|note| note
+            .contains("belongs together with a file that is not inside it")
+            && note.contains("../figures/chart.csv")
+            && note.contains("Data")),
         "the file is outside the document and the note says so: {outside:?}"
     );
 
@@ -1672,7 +1673,7 @@ fn a_file_the_document_associates_but_does_not_carry_is_named_when_it_opens() {
     assert!(
         !inside
             .iter()
-            .any(|note| note.contains("associates a file that is not inside it")),
+            .any(|note| note.contains("belongs together with a file that is not inside it")),
         "and it is not also reported as being outside: {inside:?}"
     );
 }
@@ -2015,7 +2016,7 @@ fn a_chain_of_submissions_shares_one_bound_in_bytes() {
             _ => None,
         })
         .flatten()
-        .filter(|note| note.contains("so does every submission after it"))
+        .filter(|note| note.contains("neither is every submission after it"))
         .count();
     assert_eq!(told, 1, "three were declined, and it is said once");
 }

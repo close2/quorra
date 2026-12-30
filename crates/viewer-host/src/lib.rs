@@ -197,6 +197,7 @@ pub mod panel;
 pub mod password;
 pub mod past;
 pub mod picture;
+pub mod plain;
 pub mod policy;
 pub mod popup;
 pub mod preferences;

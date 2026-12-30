@@ -2462,16 +2462,21 @@ fn launch(document: &Document, dict: &Dictionary) -> Action {
 /// standard defines, and reporting it as a refused action would claim knowledge of it.
 fn refused(kind: &[u8]) -> Option<&'static str> {
     Some(match kind {
-        b"GoTo3DView" => "GoTo3DView: clause 13's 3D, excluded by CLAUDE.md principle 5",
+        b"GoTo3DView" => {
+            "GoTo3DView: this program shows no 3D (CLAUDE.md principle 5: clause \
+                          13's 3D)"
+        }
         // Said only where no runner was handed the script (ADR 1752): what ran then is RFC 0008's
         // Tier 0, which runs a field's one-call `AF*` scripts natively and constructs no
         // ECMAScript engine (ADR 1579).
         b"JavaScript" => {
-            "JavaScript: a script this tier does not run — Tier 0 runs a field's one-call AF \
-             library scripts and no ECMAScript"
+            "JavaScript: it is a script, and scripts are not run here (RFC 0008: a script this \
+             tier does not run — Tier 0 runs a field's one-call AF library scripts and no \
+             ECMAScript)"
         }
         b"RichMediaExecute" => {
-            "RichMediaExecute: clause 13's multimedia, excluded by CLAUDE.md principle 5"
+            "RichMediaExecute: this program does not control such a clip (CLAUDE.md principle 5: \
+             clause 13's multimedia)"
         }
         _ => return None,
     })

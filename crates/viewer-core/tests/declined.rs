@@ -40,8 +40,8 @@ fn declined(condition: &str, left: u32) -> Declined {
     Declined::new(
         condition,
         format!(
-            "a mark of 3 pieces, 4×5 pixels from ({left}, 7), was drawn at the library's \
-             sixteenths rather than at its exact area because {condition}"
+            "the fine edges of one shape are drawn a little coarser than the others (ADR 2280: a \
+             mark of 3 pieces, 4×5 pixels from ({left}, 7), because {condition})"
         ),
     )
 }
