@@ -172,6 +172,10 @@ impl Host {
             height: 0.0,
             says: false,
             text: String::new(),
+            dressed: false,
+            paper: 0,
+            ink: 0,
+            mark: 0,
         };
         let Some((annotation, began)) = self.free_text.as_ref() else {
             return gone;
@@ -182,6 +186,8 @@ impl Host {
         let Some(found) = annotating::text_box(&self.state.viewer, *annotation.what()) else {
             return gone;
         };
+        let colours = annotating::colours_of(&self.state.viewer, &found);
+        let named = |[red, green, blue]: [u8; 3]| u32::from_be_bytes([0, red, green, blue]);
         let (x, y, width, height) = found.place;
         crate::bridge::ffi::QtTextBox {
             stands: true,
@@ -191,6 +197,10 @@ impl Host {
             height,
             says: found.text.is_some() && !self.state.text_box_waits(*annotation.what()),
             text: found.text.unwrap_or_else(|| began.clone()),
+            dressed: colours.is_some(),
+            paper: colours.map_or(0, |colours| named(colours.paper)),
+            ink: colours.map_or(0, |colours| named(colours.ink)),
+            mark: colours.map_or(0, |colours| named(colours.mark)),
         }
     }
 

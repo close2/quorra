@@ -182,11 +182,15 @@ impl Viewer {
                 .user_space(open, at)
                 .and_then(|(page, (x, y))| {
                     let object = open.placed_page(page)?;
-                    open.view.free_text_at(&open.document, object, x, y)
+                    let (annotation, text) =
+                        open.view.free_text_at(&open.document, object, x, y)?;
+                    let ink = open.view.free_text_ink(&open.document, object, x, y)?;
+                    Some((annotation, text, ink))
                 })
-                .map_or(Answer::None, |(annotation, text)| Answer::FreeText {
+                .map_or(Answer::None, |(annotation, text, ink)| Answer::FreeText {
                     annotation,
                     text,
+                    ink,
                 }),
             Query::Annotation(holding) => {
                 self.held_annotation(open, holding)

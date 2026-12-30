@@ -829,6 +829,9 @@ pub enum Answer<'a> {
         annotation: ObjectId,
         /// What it says. Empty for one a person has just drawn and not yet typed into.
         text: String,
+        /// The colour its `/DA` sets the text in, red, green and blue, so that an editor over it looks as
+        /// the page will.
+        ink: [f32; 3],
     },
     /// [`Query::Annotation`]'s annotation, and its rectangle as `[x0, y0, … x3, y3]` in device
     /// pixels of the viewport, corners in [`Selected::quads`]' order: top left, top right, bottom

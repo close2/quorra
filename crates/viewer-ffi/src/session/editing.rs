@@ -109,9 +109,9 @@ impl Session {
     /// [`Status::NoAnswer`] where no such annotation covers the point.
     pub fn free_text_at(&self, at: (f32, f32)) -> Result<((u32, u16), String), Status> {
         match self.viewer.query(Query::FreeTextAt { at }) {
-            Answer::FreeText { annotation, text } => {
-                Ok(((annotation.number, annotation.generation), text))
-            }
+            Answer::FreeText {
+                annotation, text, ..
+            } => Ok(((annotation.number, annotation.generation), text)),
             _ => Err(Status::NoAnswer),
         }
     }

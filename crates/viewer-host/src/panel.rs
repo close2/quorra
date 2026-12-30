@@ -305,7 +305,7 @@ impl ItemStyle {
 }
 
 /// WCAG 2.2's relative luminance of an sRGB colour: 0 for black and 1 for white.
-fn luminance(colour: [u8; 3]) -> f32 {
+pub(crate) fn luminance(colour: [u8; 3]) -> f32 {
     let [red, green, blue] = colour.map(|component| {
         let component = f32::from(component) / 255.0;
         if component <= 0.040_45 {
@@ -318,7 +318,7 @@ fn luminance(colour: [u8; 3]) -> f32 {
 }
 
 /// WCAG 2.2's contrast ratio of two luminances, from 1 to 21.
-fn contrast(one: f32, other: f32) -> f32 {
+pub(crate) fn contrast(one: f32, other: f32) -> f32 {
     (one.max(other) + 0.05) / (one.min(other) + 0.05)
 }
 
@@ -602,7 +602,7 @@ fn row_of_item(item: &Item, language: Option<&str>) -> PanelRow {
 }
 
 /// A `DeviceRGB` component in 0.0 to 1.0 as the eight bits a toolkit draws text in.
-fn eight_bits(component: f32) -> u8 {
+pub(crate) fn eight_bits(component: f32) -> u8 {
     // Clamped to 0..=255 first, so the conversion cannot truncate; a NaN clamps to NaN and
     // `as` turns that into 0, which is the table's default black.
     #[expect(

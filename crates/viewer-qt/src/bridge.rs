@@ -548,6 +548,14 @@ pub mod ffi {
         says: bool,
         /// What the box says.
         text: String,
+        /// Whether the three colours are known, each `0xRRGGBB`: where not, the editor keeps its own.
+        dressed: bool,
+        /// The page's colour behind the letters.
+        paper: u32,
+        /// The box's own letters.
+        ink: u32,
+        /// The caret, and what is behind marked words, whose letters are then `paper`.
+        mark: u32,
     }
 
     /// One quadrilateral of interactive chrome, in device pixels of the viewport.

@@ -26,8 +26,10 @@
 //! window, whose viewer is across a pipe, keeps the same state with the answers its worker sent:
 //! one gesture, whichever side of the boundary the document is on.
 
+mod colours;
 mod in_a_window;
 
+pub use colours::{Colours, colours_of};
 pub use in_a_window::{Pointed, box_by_key, carry_out, delete_the_held, held_outline, pointed};
 
 use pdf_syntax::ObjectId;
@@ -471,7 +473,9 @@ impl Annotating {
 #[must_use]
 pub fn free_text_at(viewer: &dyn Answering, at: (f32, f32)) -> Option<(ObjectId, String)> {
     match viewer.query(Query::FreeTextAt { at }) {
-        Answer::FreeText { annotation, text } => Some((annotation, text)),
+        Answer::FreeText {
+            annotation, text, ..
+        } => Some((annotation, text)),
         _ => None,
     }
 }
@@ -484,6 +488,8 @@ pub struct TextBox {
     /// What it says now, or `None` where another annotation lies over its middle and is answered
     /// for instead.
     pub text: Option<String>,
+    /// The colour of its letters, red, green and blue from nought to one, or `None` as [`Self::text`] is.
+    pub ink: Option<[f32; 3]>,
 }
 
 /// Where `annotation` is and what it says, or `None` where the pages shown have it no longer: it was
@@ -495,9 +501,11 @@ pub fn text_box(viewer: &dyn Answering, annotation: ObjectId) -> Option<TextBox>
     let text = free_text_at(viewer, middle)
         .filter(|(under, _)| *under == annotation)
         .map(|(_, text)| text);
+    let ink = colours::ink_of(viewer.query(Query::FreeTextAt { at: middle }), annotation);
     Some(TextBox {
         place: (left, top, right - left, bottom - top),
         text,
+        ink,
     })
 }
 

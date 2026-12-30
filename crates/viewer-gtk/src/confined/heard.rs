@@ -103,7 +103,7 @@ pub(crate) struct Heard {
 }
 
 /// One point [`Query::FreeTextAt`] was asked about, and its answer.
-type FreeTextAt = ((f32, f32), Option<(ObjectId, String)>);
+type FreeTextAt = ((f32, f32), Option<(ObjectId, String, [f32; 3])>);
 
 /// One of §7.11.4's files as the worker listed it, which the files panel's rows read
 /// (ADR 5301).
@@ -597,7 +597,11 @@ impl Heard {
             .iter()
             .map(|&at| {
                 let found = match confined.query(Query::FreeTextAt { at })? {
-                    Reply::FreeText { annotation, text } => Some((annotation, text)),
+                    Reply::FreeText {
+                        annotation,
+                        text,
+                        ink,
+                    } => Some((annotation, text, ink)),
                     _ => None,
                 };
                 Ok((at, found))
@@ -790,9 +794,10 @@ impl Answering for Heard {
                 .iter()
                 .find(|(asked, _)| *asked == at)
                 .and_then(|(_, found)| found.as_ref())
-                .map_or(Answer::None, |(annotation, text)| Answer::FreeText {
+                .map_or(Answer::None, |(annotation, text, ink)| Answer::FreeText {
                     annotation: *annotation,
                     text: text.clone(),
+                    ink: *ink,
                 }),
             // Only the annotations the batch asked about, as the pointer's questions are: a clip
             // started since is placed by the next exchange (ADR 5357).

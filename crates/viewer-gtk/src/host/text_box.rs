@@ -5,7 +5,7 @@
 //! ([`super::NoteEditor`]), and every change goes to the document at once: there is nothing to accept and
 //! nothing a key or a press elsewhere could lose.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::glib;
@@ -22,6 +22,9 @@ use super::{Host, POPUP_PADDING, with};
 /// this window's letters, and a person has to read what they type.
 const LEAST: (f64, f64) = (160.0, 48.0);
 
+/// The editor's class, by which its colours find it.
+const DRESSED: &str = "quorra-text-box";
+
 /// A text box being typed into: which, and the editor over it.
 #[derive(Debug)]
 pub(super) struct TextBoxEditor {
@@ -33,6 +36,10 @@ pub(super) struct TextBoxEditor {
     frame: gtk4::ScrolledWindow,
     /// The text view, which takes the keyboard.
     view: gtk4::TextView,
+    /// The colours of the page and the box, on the view ([`annotating::colours_of`]).
+    dress: gtk4::CssProvider,
+    /// The colours it wears, so that a scroll does not have them read again.
+    colours: Cell<Option<annotating::Colours>>,
     /// What the box says, which the view shows as [`c_text::shown`] has it.
     text: Rc<RefCell<String>>,
     /// The handler that sends what is typed, held while the view is written into.
@@ -46,9 +53,34 @@ impl TextBoxEditor {
         self.view.buffer()
     }
 
+    /// The colours the editor wears.
+    #[cfg(test)]
+    pub(super) fn colours(&self) -> Option<annotating::Colours> {
+        self.colours.get()
+    }
+
     /// Whether the keyboard is in the editor.
     pub(super) fn has_the_keyboard(&self, focused: Option<&gtk4::Widget>) -> bool {
         focused.is_some_and(|focused| focused.is_ancestor(&self.frame))
+    }
+
+    /// The view in the page's paper and the box's ink, with a caret and marked words seen on it.
+    fn wear(&self, colours: annotating::Colours) {
+        if self.colours.replace(Some(colours)) == Some(colours) {
+            return;
+        }
+        let named = |[red, green, blue]: [u8; 3]| format!("rgb({red}, {green}, {blue})");
+        let (paper, ink, mark) = (
+            named(colours.paper),
+            named(colours.ink),
+            named(colours.mark),
+        );
+        // Without the window's backdrop state, so that the box does not change as the window is left.
+        self.dress.load_from_data(&format!(
+            "textview.{DRESSED}, textview.{DRESSED} text {{ background-color: {paper}; \
+               background-image: none; color: {ink}; caret-color: {mark}; }}\
+             textview.{DRESSED} text selection {{ background-color: {mark}; color: {paper}; }}"
+        ));
     }
 
     /// The view given what the box says now, where that is not what it shows: an undo, a redo, a
@@ -81,6 +113,13 @@ impl Host {
         );
         let view = gtk4::TextView::new();
         view.set_wrap_mode(gtk4::WrapMode::WordChar);
+        view.add_css_class(DRESSED);
+        let dress = gtk4::CssProvider::new();
+        gtk4::style_context_add_provider_for_display(
+            &view.display(),
+            &dress,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
         for margin in [
             gtk4::TextView::set_left_margin,
             gtk4::TextView::set_right_margin,
@@ -128,6 +167,8 @@ impl Host {
             sitting: self.state.showing.sitting(),
             frame,
             view: view.clone(),
+            dress,
+            colours: Cell::new(None),
             text: says,
             sends,
         });
@@ -158,6 +199,9 @@ impl Host {
             self.end_the_text_box();
             return;
         };
+        if let Some(colours) = annotating::colours_of(&self.state.viewer, &found) {
+            editor.wear(colours);
+        }
         if let Some(says) = found.text
             && !self.state.text_box_waits(editor.annotation)
         {
@@ -182,6 +226,7 @@ impl Host {
         let Some(editor) = self.text_box_editor.take() else {
             return;
         };
+        gtk4::style_context_remove_provider_for_display(&editor.view.display(), &editor.dress);
         self.ui.fixed.remove(&editor.frame);
         self.ui.page_area.grab_focus();
     }

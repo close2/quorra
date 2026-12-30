@@ -4162,6 +4162,23 @@ void MainWindow::editFreeText()
     editor->setFocus(Qt::MouseFocusReason);
 }
 
+// The editor in the page's paper and the box's ink, whatever the window's own colours are, with marked
+// words that are seen on it. Every group alike: a box looks the same while another window is in front.
+static void dressTextBox(QPlainTextEdit& editor, const QtTextBox& box)
+{
+    const QColor paper = QColor::fromRgb(box.paper);
+    QPalette colours = editor.palette();
+    for (const QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+        colours.setColor(group, QPalette::Base, paper);
+        colours.setColor(group, QPalette::Text, QColor::fromRgb(box.ink));
+        colours.setColor(group, QPalette::Highlight, QColor::fromRgb(box.mark));
+        colours.setColor(group, QPalette::HighlightedText, paper);
+    }
+    if (editor.palette() != colours) {
+        editor.setPalette(colours);
+    }
+}
+
 void MainWindow::placeTextBox()
 {
     if (textBoxEditor_ == nullptr) {
@@ -4176,6 +4193,9 @@ void MainWindow::placeTextBox()
     textBoxEditor_->setGeometry(qRound(box.x / scale), qRound(box.y / scale),
                                 std::max(qRound(box.width / scale), kLeastTextBoxWidth),
                                 std::max(qRound(box.height / scale), kLeastTextBoxHeight));
+    if (box.dressed) {
+        dressTextBox(*textBoxEditor_, box);
+    }
     const QString says = asPlainText(text(box.text));
     if (box.says && typedIn(textBoxEditor_) != says) {
         // An undo, a redo or a refusal: shown, and no change to send.

@@ -735,6 +735,8 @@ pub enum Reply {
         annotation: ObjectId,
         /// What it says.
         text: String,
+        /// The colour of its letters.
+        ink: [f32; 3],
     },
     /// Where a string occurs, one entry per occurrence.
     Found(Vec<Vec<[f32; 8]>>),
