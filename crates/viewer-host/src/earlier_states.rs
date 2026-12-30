@@ -27,6 +27,7 @@ pub fn asked(listed: &Listed) -> ListAsked {
         about: vec![ABOUT.to_owned()],
         rows: rows(listed),
         go: OPEN.to_owned(),
+        other: None,
     }
 }
 

@@ -47,13 +47,7 @@ pub(super) fn any(directory: &Path, path: &Path) -> bool {
 /// A place for the changes made here to the document at `path`: one that is free and holds no list
 /// of another sitting. `None` where there is none left.
 pub(super) fn free(directory: &Path, path: &Path) -> io::Result<Option<Slot>> {
-    let mut maker = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        maker.mode(0o700);
-    }
-    maker.recursive(true).create(directory)?;
+    make(directory)?;
     let _door = door(directory)?;
     for list in places(directory, path) {
         if list.symlink_metadata().is_err()
@@ -63,6 +57,17 @@ pub(super) fn free(directory: &Path, path: &Path) -> io::Result<Option<Slot>> {
         }
     }
     Ok(None)
+}
+
+/// Makes `directory`, for its owner alone, where it is not there.
+pub(crate) fn make(directory: &Path) -> io::Result<()> {
+    let mut maker = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        maker.mode(0o700);
+    }
+    maker.recursive(true).create(directory)
 }
 
 /// The lists for the document at `path` that no window holds.
@@ -87,7 +92,7 @@ fn door(directory: &Path) -> io::Result<File> {
 }
 
 /// `options`, for a file its owner alone may read.
-pub(super) fn for_its_owner(options: &mut OpenOptions) -> &mut OpenOptions {
+pub(crate) fn for_its_owner(options: &mut OpenOptions) -> &mut OpenOptions {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;

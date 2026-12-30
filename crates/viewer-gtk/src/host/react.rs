@@ -270,6 +270,7 @@ impl Host {
                         self.state.trace.since_start()
                     ),
                 );
+                self.first_frame_shown();
                 // The command line's later documents, and not one moment sooner: nothing page one
                 // does not need happens before page one (`CLAUDE.md` section 2).
                 self.later_open_the_next();

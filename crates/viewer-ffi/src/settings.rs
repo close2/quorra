@@ -17,13 +17,15 @@ use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKi
 use crate::status::Status;
 
 /// The words of a window that keeps how the person had it: its size, the form of its tools, where its
-/// saves go, which note about them it still gives, and the two about the file they are kept in. A handle that no such
+/// saves go, which note about them it still gives, whether it remembers files, and the two about the file they are kept in. A handle that no such
 /// window stands behind knows none of them.
-const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 6] = [
+const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 8] = [
     viewer_host::kept_settings::WINDOW_SIZE,
     viewer_host::kept_settings::TOOLS,
     viewer_host::kept_settings::SAVE,
     viewer_host::kept_settings::EARLIER_TEXT,
+    viewer_host::kept_settings::REMEMBER_FILES,
+    viewer_host::kept_settings::PRIVATE,
     viewer_host::kept_settings::AS_DELIVERED,
     viewer_host::kept_settings::SETTINGS,
 ];
@@ -373,6 +375,8 @@ mod tests {
             "--tools=row",
             "--save=beside",
             "--earlier-text-note=off",
+            "--remember-files=on",
+            "--private",
             "--as-delivered",
             "--settings",
         ] {

@@ -102,6 +102,7 @@ impl Up {
                 .collect(),
             row: self.at,
             typed: self.typed.clone(),
+            other: false,
         }
     }
 
@@ -117,7 +118,7 @@ impl Up {
             Some(Role::Shows) => Mark::Tick(self.shows),
             Some(Role::More) => Mark::More(self.more),
             Some(Role::Password) => Mark::Line,
-            Some(Role::Choice) | None => Mark::Nothing,
+            Some(Role::Choice | Role::Gone) | None => Mark::Nothing,
         }
     }
 
@@ -219,6 +220,7 @@ impl ListCard {
                     next
                 }
             }
+            Key::Named(NamedKey::Delete) => return self.go_the_other_way(),
             Key::Named(NamedKey::Home) => 0,
             Key::Named(NamedKey::End) => last,
             _ => return ListPress::Nothing,
@@ -243,6 +245,9 @@ impl ListCard {
         };
         if inside(layout.go) {
             return self.go();
+        }
+        if layout.other.is_some_and(inside) {
+            return self.go_the_other_way();
         }
         if inside(layout.cancel) {
             self.close();
@@ -277,7 +282,7 @@ impl ListCard {
             Some(Role::Tick(ticked)) => *ticked = !*ticked,
             Some(Role::Shows) => up.shows = !up.shows,
             Some(Role::More) => up.more = !up.more,
-            Some(Role::Choice | Role::Password) | None => return ListPress::Nothing,
+            Some(Role::Choice | Role::Gone | Role::Password) | None => return ListPress::Nothing,
         }
         ListPress::Moved
     }
@@ -290,10 +295,24 @@ impl ListCard {
             .map_or(ListPress::Nothing, |up| ListPress::Chosen(up.answer()))
     }
 
+    /// The card taken down by its second button, where it has one.
+    fn go_the_other_way(&mut self) -> ListPress {
+        self.up
+            .take_if(|up| up.asked.other.is_some())
+            .map_or(ListPress::Nothing, |up| {
+                ListPress::Chosen(ListAnswer {
+                    other: true,
+                    ..up.answer()
+                })
+            })
+    }
+
     /// The keys as they are said on the card's last line.
     fn keys(asked: &ListAsked) -> &'static str {
         if asked.has_passwords() {
             "↑ ↓ line   ·   Space ticks   ·   Enter goes on   ·   Escape closes"
+        } else if asked.is_a_choice() && asked.other.is_some() {
+            "↑ ↓ row   ·   Enter opens   ·   Delete forgets   ·   Escape closes"
         } else if asked.is_a_choice() {
             "↑ ↓ row   ·   Enter opens   ·   Escape closes"
         } else if asked.rows.is_empty() {
@@ -359,14 +378,8 @@ impl ListCard {
         let plain = Style::default();
         let mut baseline = layout.card.1 + layout.pad + layout.size;
         for (label, style, ink) in &layout.above {
-            chrome.label(
-                &mut list,
-                label,
-                (left, baseline),
-                layout.size,
-                *style,
-                *ink,
-            );
+            let at = (left, baseline);
+            chrome.label(&mut list, label, at, layout.size, *style, *ink);
             baseline += layout.line;
         }
         for row in layout.shown.clone() {
@@ -389,6 +402,8 @@ impl ListCard {
                 }
                 Mark::Line | Mark::Nothing => {}
             }
+            let gone = up.rows().get(row).map(|row| row.role) == Some(Role::Gone);
+            let title = if gone { DIMMED } else { CARD_INK };
             for (index, label) in lines.iter().enumerate() {
                 let typed = *mark == Mark::Line && index == layout.titles(row);
                 if typed {
@@ -402,7 +417,7 @@ impl ListCard {
                     continue;
                 }
                 let (style, ink) = if index < layout.titles(row) {
-                    (BOLD, CARD_INK)
+                    (BOLD, title)
                 } else {
                     (plain, DIMMED)
                 };
@@ -422,10 +437,14 @@ impl ListCard {
         } else {
             DIMMED
         };
+        let other = layout.other.zip(asked.other.as_deref());
         for (place, says, style, ink) in [
             (layout.go, asked.go.as_str(), BOLD, ink),
             (layout.cancel, CANCEL, plain, CARD_INK),
-        ] {
+        ]
+        .into_iter()
+        .chain(other.map(|(place, says)| (place, says, plain, CARD_INK)))
+        {
             framed(&mut list, place, layout.size / 12.0);
             chrome.text(
                 &mut list,
@@ -495,6 +514,8 @@ struct Layout {
     says: Vec<Label>,
     keys: Vec<Label>,
     go: (f32, f32, f32, f32),
+    /// The second button, where the card has one.
+    other: Option<(f32, f32, f32, f32)>,
     cancel: (f32, f32, f32, f32),
 }
 
@@ -563,8 +584,13 @@ impl Layout {
             chrome.width(&asked.go, size, BOLD) + size * 2.0,
             button,
         );
+        let other = asked.other.as_ref().map(|says| {
+            let across = chrome.width(says, size, Style::default()) + size * 2.0;
+            (left + go.2 + size, buttons, across, button)
+        });
+        let before = other.unwrap_or(go);
         let cancel = (
-            left + go.2 + size,
+            before.0 + before.2 + size,
             buttons,
             chrome.width(CANCEL, size, Style::default()) + size * 2.0,
             button,
@@ -583,6 +609,7 @@ impl Layout {
             says,
             keys,
             go,
+            other,
             cancel,
         }
     }
@@ -685,6 +712,7 @@ mod tests {
                 })
                 .collect(),
             go: "Go On".to_owned(),
+            other: None,
         }
     }
 
@@ -712,6 +740,7 @@ mod tests {
                 ticked: vec![false, true, false],
                 row: 2,
                 typed: Typed::default(),
+                other: false,
             })
         );
         assert!(!card.shown());
@@ -740,6 +769,39 @@ mod tests {
                 ListPress::Chosen(ListAnswer { row: 59, .. })
             ));
         }
+    }
+
+    /// A row that is gone is not opened, and the second button takes it as it takes any other; all
+    /// three buttons are on the card in the narrowest window.
+    #[test]
+    fn a_row_that_is_gone_is_for_the_second_button() {
+        let chrome = Chrome::new().expect("the faces are compiled in");
+        let window = (320, 480, 1.0);
+        let gone = || ListAsked {
+            go: "Open".to_owned(),
+            other: Some("Forget This File".to_owned()),
+            ..asked(2, Role::Gone)
+        };
+        let forgotten = ListPress::Chosen(ListAnswer {
+            row: 1,
+            other: true,
+            ..ListAnswer::default()
+        });
+        let mut card = ListCard::default();
+        card.show(gone());
+        let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), window);
+        let other = layout.other.expect("a second button");
+        assert!(other.0 >= layout.go.0 + layout.go.2);
+        assert!(layout.cancel.0 >= other.0 + other.2);
+        assert!(layout.cancel.0 + layout.cancel.2 <= layout.card.0 + layout.card.2);
+        let go = middle(layout.go);
+        assert_eq!(card.press(&chrome, go, window), ListPress::Nothing);
+        assert_eq!(card.key(&Key::Named(NamedKey::Enter)), ListPress::Moved);
+        assert_eq!(card.press(&chrome, middle(other), window), forgotten);
+        card.show(gone());
+        assert_eq!(card.key(&Key::Named(NamedKey::ArrowDown)), ListPress::Moved);
+        assert_eq!(card.key(&Key::Named(NamedKey::Delete)), forgotten);
+        assert!(!card.shown());
     }
 
     /// Escape and *Cancel* choose nothing.

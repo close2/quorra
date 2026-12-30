@@ -71,7 +71,7 @@ use std::path::{Path, PathBuf};
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Command, DocumentId, FormField};
 use viewer_host::native_window::{
-    Asked, DOCUMENT, Launch, NativeWindow, Refusals, Showing, WindowState,
+    Asked, DOCUMENT, Launch, NativeWindow, OnTheDesktop, Refusals, Showing, WindowState,
 };
 use viewer_host::panel::Tab;
 use viewer_host::trace::{Topic, Trace};
@@ -589,6 +589,16 @@ impl NativeWindow for Host {
 
     fn say(&mut self, what: &str) {
         Self::say(self, what);
+    }
+
+    fn on_the_desktop(&mut self, told: OnTheDesktop) {
+        let (paths, gone) = match told {
+            OnTheDesktop::Opened(path) => (vec![path], false),
+            OnTheDesktop::Forgotten(paths) => (paths, true),
+        };
+        for path in paths {
+            crate::bridge::ffi::tell_the_desktop(&path.to_string_lossy(), gone);
+        }
     }
 
     fn note(&mut self, what: &str) {

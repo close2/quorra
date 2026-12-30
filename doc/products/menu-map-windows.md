@@ -42,8 +42,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
 | Open… |  | Ctrl+O | missing in this window only: there is no file dialogue yet | Ctrl+O |  |
-| Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath |  | ADR 10978 |
-| Reopen Closed Tab |  | Ctrl+Shift+T | missing beneath |  | ADR 10978 |
+| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | dimmed with its reason; it needs a call of the C interface that hands the list over; the system's jump list has nothing yet either |  | ADR 10978, 11402 |
+| Reopen Closed Tab |  | Ctrl+Shift+T | there | Ctrl+Shift+T | ADR 10978, 11404 |
+| Open What Was Open Last Time |  |  | there; nothing of how it looks was seen on Windows yet |  | ADR 10978, 11402 |
+| Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | there |  | ADR 11402 |
 | · | | | | | |
 | Save |  | Ctrl+S | there | Ctrl+S; into the file or beside it, asked once | ADR 10842, 11288 |
 | Save a Copy… |  | Ctrl+Shift+S | there | Ctrl+Shift+S | ADR 10842, 11290 |
@@ -297,7 +299,7 @@ Right click, or the menu key opens the menu of what lies under the pointer. **Fi
 | a layer | Show · Show Only This · — · Rename · Lock · Print It |
 | an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
 | a comment in the panel | Go There · Reply · Done · Delete |
-| a tab | Close Tab · Close the Others · — · Show in File Explorer · Copy the Path · Split ▸ |
+| a tab | Close Tab · Reopen Closed Tab · Open Recent… · Close the Others · — · Show in File Explorer · Copy the Path · Split ▸ |
 | a line of the message bar | what the line itself offers, and Hide It |
 | the row or the task bar | Change the Row… · Hide the Task Bar |
 

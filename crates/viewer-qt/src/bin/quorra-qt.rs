@@ -55,12 +55,32 @@ struct Arguments {
     processor: bool,
 }
 
+/// Why a command line opens no document.
+#[derive(Debug, PartialEq, Eq)]
+enum Stops {
+    /// It names none, which is no mistake.
+    NoDocument {
+        /// What this program takes.
+        usage: String,
+        /// `--quit-after`, which holds for this window too.
+        quit_after: i32,
+    },
+    /// It has this wrong with it.
+    Wrong(String),
+}
+
+impl From<String> for Stops {
+    fn from(wrong: String) -> Self {
+        Self::Wrong(wrong)
+    }
+}
+
 /// Reads the command line onto what the person's file of settings says, or says what is wrong
 /// with it.
 fn arguments(
     mut said: viewer_host::policy::Words,
     words: impl Iterator<Item = String>,
-) -> Result<Arguments, String> {
+) -> Result<Arguments, Stops> {
     let mut documents: Vec<viewer_host::Named> = Vec::new();
     let mut topics = 0;
     let mut widget_appearances = WidgetAppearances::Delegated;
@@ -94,7 +114,7 @@ fn arguments(
                 .parse::<i32>()
                 .map_err(|_| format!("--quit-after: {millis} is not a millisecond count"))?;
         } else if word.starts_with("--") {
-            return Err(format!("{word} is not an option this program has"));
+            return Err(format!("{word} is not an option this program has").into());
         } else {
             // `viewer_host::Named` is the one reading of a document word for three windows,
             // Annex O's fragment and a file with a `#` in its name included.
@@ -105,7 +125,7 @@ fn arguments(
     }
     let mut documents = documents.into_iter();
     let document = documents.next().ok_or_else(|| {
-        format!(
+        let usage = format!(
             "usage: quorra-qt [--trace[=topics]] [--draw-widget-appearances] \
              [{IGNORE_RESTRICTIONS}] [--restrictions=copy:ask,annotate:on] \
              [--links=refuse|ask|warn|open] [--remote-documents=refuse|ask|warn|open] \
@@ -115,7 +135,8 @@ fn arguments(
              [--proxy-pages N] \
              [--cpu] [--quit-after=<ms>] <file.pdf>...",
             viewer_host::ReaderWords::USAGE
-        )
+        );
+        Stops::NoDocument { usage, quit_after }
     })?;
     let (settings, reader) = said.into_parts();
     Ok(Arguments {
@@ -129,6 +150,21 @@ fn arguments(
         proxy_pages,
         processor,
     })
+}
+
+/// Nothing was named: a window to choose it in, and then this program again with what was chosen
+/// (ADR 11405).
+fn without_a_document(
+    keeper: viewer_host::kept_settings::Keeper,
+    typed: &[std::ffi::OsString],
+    quit_after: i32,
+) -> std::process::ExitCode {
+    let start = viewer_qt::choose(viewer_host::start::Start::new(keeper), quit_after);
+    if let Some(refused) = start.goes_on(typed) {
+        viewer_host::say!("{refused}");
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
 }
 
 fn main() -> std::process::ExitCode {
@@ -151,7 +187,11 @@ fn main() -> std::process::ExitCode {
     }
     let arguments = match arguments(start.words(), std::env::args().skip(1)) {
         Ok(arguments) => arguments,
-        Err(complaint) => {
+        Err(Stops::NoDocument { usage, quit_after }) => {
+            viewer_host::say!("{usage}");
+            return without_a_document(start.keeper(), &typed, quit_after);
+        }
+        Err(Stops::Wrong(complaint)) => {
             viewer_host::say!("{complaint}");
             return std::process::ExitCode::FAILURE;
         }
@@ -182,6 +222,7 @@ fn main() -> std::process::ExitCode {
     };
     host.state_mut().keeper = start.keeper();
     host.state_mut().shelf = start.keeper().shelf(viewer_qt::CODEC);
+    host.state_mut().files = start.keeper().files();
     host.retain_pages(arguments.proxy_pages);
     if let Some(lane) = lane {
         host.draw_on_the_device(lane);
@@ -203,7 +244,23 @@ fn main() -> std::process::ExitCode {
 mod tests {
     /// The command line on its own, over no file of settings.
     fn arguments(words: impl Iterator<Item = String>) -> Result<super::Arguments, String> {
-        super::arguments(viewer_host::policy::Words::default(), words)
+        super::arguments(viewer_host::policy::Words::default(), words).map_err(
+            |stops| match stops {
+                super::Stops::Wrong(complaint) => complaint,
+                super::Stops::NoDocument { usage, .. } => usage,
+            },
+        )
+    }
+
+    /// A command line with no document is no mistake: it shows the window to choose one in.
+    #[test]
+    fn a_command_line_without_a_document_is_told_from_a_wrong_one() {
+        let read = |word: &str| {
+            let words = [word.to_owned()].into_iter();
+            super::arguments(viewer_host::policy::Words::default(), words).expect_err("no document")
+        };
+        assert!(matches!(read("--cpu"), super::Stops::NoDocument { .. }));
+        assert!(matches!(read("--no-such-word"), super::Stops::Wrong(_)));
     }
 
     #[test]

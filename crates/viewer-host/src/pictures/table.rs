@@ -77,7 +77,7 @@ pub(super) static TABLE: [Picture; 140] = [
     Picture { command: "Next Page", mirrored: false, menu: &CHEVRON_DOWN_16, row: &CHEVRON_DOWN_20, ribbon: Some(&CHEVRON_DOWN_32) },
     Picture { command: "Note", mirrored: false, menu: &NOTE_ADD_16, row: &NOTE_ADD_20, ribbon: Some(&NOTE_ADD_24) },
     Picture { command: "Notices", mirrored: false, menu: &ALERT_16, row: &ALERT_20, ribbon: None },
-    Picture { command: "Open Recent", mirrored: false, menu: &CLOCK_16, row: &CLOCK_20, ribbon: None },
+    Picture { command: "Open Recent…", mirrored: false, menu: &CLOCK_16, row: &CLOCK_20, ribbon: None },
     Picture { command: "Open as a Folder", mirrored: false, menu: &FOLDER_OPEN_VERTICAL_16, row: &FOLDER_OPEN_VERTICAL_20, ribbon: None },
     Picture { command: "Open…", mirrored: false, menu: &FOLDER_OPEN_16, row: &FOLDER_OPEN_20, ribbon: None },
     Picture { command: "Order of the Tab Key", mirrored: false, menu: &TEXT_NUMBER_LIST_LTR_16, row: &TEXT_NUMBER_LIST_LTR_20, ribbon: None },

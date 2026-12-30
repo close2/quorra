@@ -54,7 +54,9 @@ impl AskedKind {
 
 /// Whether a caller's window has `entry`. *Find a Command…* has a field and a menu of its own there.
 fn has(entry: &Entry) -> bool {
-    entry.acts(SYSTEM) != Some(WindowAct::FindCommand)
+    // Nor can its caller show the list of the last files yet, which the menus say of theirs.
+    let list = viewer_host::menu::Does::Remembered(viewer_host::remembered::Wants::List);
+    entry.acts(SYSTEM) != Some(WindowAct::FindCommand) && entry.does != list
 }
 
 impl Window {

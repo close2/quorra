@@ -121,8 +121,12 @@ mod pictures;
 mod presentation;
 #[path = "quorra/printer.rs"]
 mod printer;
+#[path = "quorra/remembering.rs"]
+mod remembering;
 #[path = "quorra/sidebar.rs"]
 mod sidebar;
+#[path = "quorra/start.rs"]
+mod start;
 #[path = "quorra/surface.rs"]
 mod surface;
 #[path = "quorra/timing.rs"]

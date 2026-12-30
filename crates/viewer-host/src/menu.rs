@@ -59,6 +59,7 @@ use crate::Tab;
 use crate::attaching::Files;
 use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 use crate::native_window::WindowState;
+use crate::remembered::Wants;
 use crate::saving::SaveTo;
 use crate::tools::Form;
 
@@ -324,6 +325,8 @@ pub enum Does {
     UnlockedCopy,
     /// The list of the states the file was saved in, which no key states (ADR 11332).
     EarlierStates,
+    /// One of the commands about the files that are remembered (ADR 11402).
+    Remembered(Wants),
     /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
     WavyUnderline,
     /// §12.5.6.5's link the keyboard is on followed, which no key states.
@@ -372,6 +375,12 @@ pub enum Needs {
     EarlierStates,
     /// A document that opened with a password.
     Password,
+    /// A tab closed in this window.
+    ClosedTab,
+    /// A list of files this window keeps.
+    ListOfFiles,
+    /// That list, and a person who wants it.
+    RememberedFiles,
 }
 
 impl Needs {
@@ -391,6 +400,8 @@ impl Needs {
             Self::Changes => Some("You have changed nothing in this document."),
             Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
             Self::Password => Some(crate::locked::NO_PASSWORD),
+            Self::ClosedTab => Some(crate::remembered::NO_CLOSED_TAB),
+            Self::ListOfFiles | Self::RememberedFiles => Some(crate::remembered::NOT_REMEMBERED),
         }
     }
 
@@ -408,6 +419,9 @@ impl Needs {
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
             Self::Changes => window.viewer.past_count(window.documents.focused()) > 0,
+            Self::ClosedTab => window.files.can_reopen(),
+            Self::ListOfFiles => window.files.has_a_list(),
+            Self::RememberedFiles => window.files.writes(window.look.remember),
             Self::Password => window.kept.holds(window.documents.focused()),
             Self::EarlierStates => window.viewer.states_of(window.documents.focused()) > 1,
             Self::ToUndo | Self::ToRedo => {
@@ -496,6 +510,7 @@ impl Entry {
             | Does::Tools(_)
             | Does::SavesTo(_)
             | Does::FoldTools
+            | Does::Remembered(Wants::Remember)
             | Does::NullFontSubstitute => true,
             Does::Files(_)
             | Does::RotateView(_)
@@ -505,6 +520,7 @@ impl Entry {
             | Does::LockedCopy
             | Does::UnlockedCopy
             | Does::EarlierStates
+            | Does::Remembered(_)
             | Does::WavyUnderline
             | Does::FollowLink
             | Does::Notices => false,
@@ -528,6 +544,7 @@ impl Entry {
             Does::ToolBar => Some(!window.tools.hidden),
             Does::Tools(form) => Some(window.tools.form == form),
             Does::SavesTo(to) => Some(window.look.save == to),
+            Does::Remembered(Wants::Remember) => Some(window.files.writes(window.look.remember)),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::Files(_)
@@ -538,6 +555,7 @@ impl Entry {
             | Does::LockedCopy
             | Does::UnlockedCopy
             | Does::EarlierStates
+            | Does::Remembered(_)
             | Does::WavyUnderline
             | Does::FollowLink
             | Does::Notices => None,
@@ -646,6 +664,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::LockedCopy
         | Does::UnlockedCopy
         | Does::EarlierStates
+        | Does::Remembered(_)
         | Does::WavyUnderline
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
         Does::ToolBar => Chosen {
@@ -732,6 +751,7 @@ pub fn decided(
         Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
         Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
+        Does::Remembered(wants) => Decided::Window(WindowAct::Remembered(wants)),
         Does::WavyUnderline => {
             crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
         }

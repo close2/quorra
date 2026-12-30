@@ -1776,6 +1776,7 @@ fn counted_settings(into: &Path) -> Result<(f64, f64), String> {
             Name::PageLayout => "two-pages-cover-alone-continuous",
             Name::Save => "into-the-file",
             Name::EarlierText => "off",
+            Name::RememberFiles => "on",
             Name::Restriction(_) | Name::Act(_) => "warn",
         };
         let _ = writeln!(text, "{name} = {value}"); // Writing into a string does not fail.

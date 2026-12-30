@@ -5,9 +5,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use super::{
-    AS_DELIVERED, Keeper, LOOKS, Name, RESTS, Rest, SETTINGS, TOOLS, Unread, Value, file, word_of,
+    AS_DELIVERED, Keeper, LOOKS, Name, PRIVATE, RESTS, Rest, SETTINGS, TOOLS, Unread, Value, file,
+    word_of,
 };
 use crate::policy::{RESTRICTIONS, SettingError, Taken, Words};
+use crate::remembered::Remember;
 use crate::restriction::Act;
 use crate::saving::SaveTo;
 use crate::tools::Form;
@@ -36,6 +38,7 @@ impl Delivered {
             Name::PageLayout => Value::PageLayout(PageLayout::SinglePage),
             Name::Save => Value::Save(SaveTo::Ask),
             Name::EarlierText => Value::EarlierText(true),
+            Name::RememberFiles => Value::RememberFiles(Remember::Ask),
             Name::Restriction(_) | Name::Act(_) => in_force(&Words::default(), name, self),
         }
     }
@@ -52,6 +55,7 @@ fn in_force(words: &Words, name: Name, delivered: Delivered) -> Value {
         Name::PageLayout => look.layout.map(Value::PageLayout),
         Name::Save => Some(Value::Save(look.save)),
         Name::EarlierText => Some(Value::EarlierText(!look.earlier_text_known)),
+        Name::RememberFiles => Some(Value::RememberFiles(look.remember)),
         Name::Restriction(operation) => Some(Value::Restriction(
             operation,
             settings.restrictions.level(operation),
@@ -90,6 +94,7 @@ pub fn at_launch(typed: &[OsString], delivered: Delivered) -> AtLaunch {
     } else {
         AtLaunch::from(file::place(), delivered)
     };
+    start.keeper.private = typed.iter().any(|word| word == PRIVATE);
     if let Some(rest) = &mut start.keeper.rest {
         rest.typed = RESTS
             .into_iter()
@@ -190,7 +195,7 @@ impl AtLaunch {
         let (words, stated) = whole.stated(typed)?;
         let mut list = match &self.keeper.path {
             Some(path) => format!(
-                "The file of settings is {}\nWhat is about saving is in {}\n",
+                "The file of settings is {}\nWhat is about saving and about your files is in {}\n",
                 path.display(),
                 super::later(path).display()
             ),

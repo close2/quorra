@@ -23,11 +23,11 @@ For `quorra`:
 
 | | entries |
 |---|---|
-| there | 0 |
+| there | 4 |
 | there elsewhere | 49 |
 | missing in this window only | 2 |
 | missing, though beneath it is there | 31 |
-| missing beneath | 58 |
+| missing beneath | 56 |
 
 ## The list of commands
 
@@ -38,8 +38,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
 | Open… |  | Ctrl+O | there elsewhere: by its key only | not in this window | Ctrl+O |  |
-| Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath | missing |  | ADR 10978 |
-| Reopen Closed Tab |  | Ctrl+Shift+T | missing beneath | missing |  | ADR 10978 |
+| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | there | dimmed with its reason |  | ADR 10978, 11402 |
+| Reopen Closed Tab |  | Ctrl+Shift+T | there | dimmed with its reason | Ctrl+Shift+T | ADR 10978, 11404 |
+| Open What Was Open Last Time |  |  | there | dimmed with its reason |  | ADR 10978, 11402 |
+| Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | there | dimmed with its reason |  | ADR 11402 |
 | · | | | | | | |
 | Save |  | Ctrl+S | there | there | Ctrl+S; into this file or beside it, asked once | ADR 10842, 11288 |
 | Save a Copy… |  | Ctrl+Shift+S | there | there |  | ADR 10842, 11290 |
@@ -274,7 +276,7 @@ The bars are there, each with the tools of its list that exist, but for *Pages*,
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right · Find a Command…*), marked words (*Copy · Highlight · Underline · Strike Out · Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right · Find a Command…*), marked words (*Copy · Highlight · Underline · Strike Out · Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field being typed into (*Cut · Copy · Paste*) and a tab (*Close Tab · Reopen Closed Tab · Open Recent…*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|
@@ -292,7 +294,7 @@ Right click, or the menu key opens the menu of what lies under the pointer. **Si
 | a layer | Show · Show Only This · — · Rename · Lock · Print It |
 | an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
 | a comment in the panel | Go There · Reply · Done · Delete |
-| a tab | Close Tab · Close the Others · — · Show in File Explorer · Copy the Path · Split ▸ |
+| a tab | Close Tab · Reopen Closed Tab · Open Recent… · Close the Others · — · Show in File Explorer · Copy the Path · Split ▸ |
 | a line of the message bar | what the line itself offers, and Hide It |
 | the row or the task bar | Change the Row… · Hide the Task Bar |
 

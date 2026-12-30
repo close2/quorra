@@ -1241,6 +1241,7 @@ impl App {
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
+            viewer_host::WindowAct::Remembered(wants) => self.wanted_of_the_files(wants),
             // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
             // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
             // what closes it and sends `Find::Stop`.

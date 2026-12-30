@@ -517,6 +517,12 @@ back only into the bytes it was made in; words typed into a field that hides the
 none unless the person says so. `viewer_host::left_unsaved`. All of it in Qt, GTK, `quorra` and the Windows window, where the file's name is
 taken by the same steps (ADRs 11320, 11321), and on a card with a yes and a no in the two windows of a locked worker.
 
+**The last files, and the page one stopped at, are remembered after a yes** (ADRs 11402 to 11406), asked once on the line above the page and
+switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What Was Open Last Time*, *Forget This File* and *Forget All Files*; the
+page is offered and never gone to; `--private` remembers nothing and says so in the title. Nothing of it is looked for before the first frame.
+Started without a document, the Qt, GTK and own-drawn windows show *Open…*, a place to drop a file and the last files, and start again with what was
+chosen. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows; behind the C interface all but the list and that window.
+
 ### What a person chose, kept for the next window
 
 `viewer_host::kept_settings` is one text file: the window's size, the form of the tools, the arrangement

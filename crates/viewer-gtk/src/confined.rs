@@ -1367,6 +1367,7 @@ impl ConfinedWindow {
             | WindowAct::LockedCopy
             | WindowAct::UnlockedCopy
             | WindowAct::EarlierStates
+            | WindowAct::Remembered(_)
             | WindowAct::Notices
             | WindowAct::FindCommand
             | WindowAct::GoToPage

@@ -164,6 +164,7 @@ impl App {
 
     /// `closing` goes ahead: nothing that closes is unsaved, or the person wants it so.
     pub(crate) fn let_the_changes_go(&mut self, closing: Closing) {
+        self.remember_where_it_closed(closing);
         self.keeping.closes();
         if closing == Closing::Window {
             for parked in self.documents.every_parked_mut() {

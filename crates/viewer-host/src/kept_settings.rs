@@ -5,9 +5,10 @@
 //! arrangement of the pages, and the levels a person changed for what a document restricts and for
 //! what it may ask this machine to do. (The colours of the page are a line here when a window can
 //! show a page in other colours.) What page one does not need, the two answers a person gives about
-//! saving, lies in a second file of the same form beside it, `settings-saving.txt`, which is read once page one is
-//! up ([`Keeper::the_rest`], ADR 11288). **Nothing about a document is in either**: [`Value`] has no variant that holds a text, so there is none to write a
-//! name or a place into.
+//! saving and the one about remembering their files, lies in a second file of the same form beside
+//! it, `settings-saving.txt`, which is read once page one is up ([`Keeper::the_rest`], ADR 11288).
+//! **Nothing about a document is in either**: [`Value`] has no variant that holds a text, so there is
+//! none to write a name or a place into.
 //!
 //! # The file
 //!
@@ -55,6 +56,7 @@ use crate::policy::{
     REMOTE_DOCUMENTS, SCRIPTS, SUBMISSIONS,
 };
 use crate::printing::PRINT_LOSSES;
+use crate::remembered::Remember;
 use crate::restriction::{Act, ActLevel};
 use crate::saving::SaveTo;
 use crate::tools::Form;
@@ -83,6 +85,13 @@ pub const SAVE: &str = "--save=";
 /// 10842 point 4).
 pub const EARLIER_TEXT: &str = "--earlier-text-note=";
 
+/// The word for whether the files a person opens are remembered, `ask`, `on` or `off` (ADR 11402).
+pub const REMEMBER_FILES: &str = "--remember-files=";
+
+/// The word that starts a private window: nothing of what is opened in it is remembered, whatever
+/// [`REMEMBER_FILES`] says. The settings are read and kept as ever (ADR 11403).
+pub const PRIVATE: &str = "--private";
+
 /// The three words page one needs that are no level, with what each sets.
 const LOOKS: [(&str, Name); 3] = [
     (WINDOW_SIZE, Name::WindowSize),
@@ -90,8 +99,12 @@ const LOOKS: [(&str, Name); 3] = [
     (PAGE_LAYOUT, Name::PageLayout),
 ];
 
-/// The two words page one does not need.
-const RESTS: [(&str, Name); 2] = [(SAVE, Name::Save), (EARLIER_TEXT, Name::EarlierText)];
+/// The three words page one does not need.
+const RESTS: [(&str, Name); 3] = [
+    (SAVE, Name::Save),
+    (EARLIER_TEXT, Name::EarlierText),
+    (REMEMBER_FILES, Name::RememberFiles),
+];
 
 /// The second file, beside the one at `path` and named after it.
 fn later(path: &Path) -> PathBuf {
@@ -117,6 +130,8 @@ pub struct Look {
     pub save: SaveTo,
     /// Whether the person wants no more word that the earlier text is still in a file they saved.
     pub earlier_text_known: bool,
+    /// Whether the files the person opens are remembered: where the switch *Remember Files* stands.
+    pub remember: Remember,
 }
 
 /// What a setting is the setting of.
@@ -132,6 +147,8 @@ pub enum Name {
     Save,
     /// [`EARLIER_TEXT`].
     EarlierText,
+    /// [`REMEMBER_FILES`].
+    RememberFiles,
     /// The window's level for one thing a document may restrict.
     Restriction(Operation),
     /// The level of one thing a document may ask this machine to do.
@@ -151,6 +168,8 @@ pub enum Value {
     Save(SaveTo),
     /// Whether a save says that the earlier text is still in the file.
     EarlierText(bool),
+    /// Whether files are remembered.
+    RememberFiles(Remember),
     /// A level over what a document restricts.
     Restriction(Operation, RestrictionLevel),
     /// A level of what a document may ask this machine to do.
@@ -231,6 +250,18 @@ const fn save_word(to: SaveTo) -> &'static str {
     }
 }
 
+/// The three answers about remembering.
+const REMEMBERS: [Remember; 3] = [Remember::Ask, Remember::On, Remember::Off];
+
+/// Whether files are remembered, as a person writes it.
+const fn remember_word(remember: Remember) -> &'static str {
+    match remember {
+        Remember::Ask => "ask",
+        Remember::On => "on",
+        Remember::Off => "off",
+    }
+}
+
 /// A thing said or not, as a person writes it.
 const fn switch_word(on: bool) -> &'static str {
     if on { "on" } else { "off" }
@@ -264,7 +295,7 @@ impl Name {
     /// Whether page one does without it, so that it lies in the second file.
     #[must_use]
     pub const fn waits_for_page_one(self) -> bool {
-        matches!(self, Self::Save | Self::EarlierText)
+        matches!(self, Self::Save | Self::EarlierText | Self::RememberFiles)
     }
 
     /// The setting of the second file `word` names.
@@ -300,6 +331,7 @@ impl Name {
             Self::PageLayout => LAYOUTS.map(layout_word).join(", "),
             Self::Save => SAVES.map(save_word).join(", "),
             Self::EarlierText => [true, false].map(switch_word).join(", "),
+            Self::RememberFiles => REMEMBERS.map(remember_word).join(", "),
             Self::Restriction(_) => [Level::Off, Level::On, Level::Ask, Level::Warn]
                 .map(Level::as_str)
                 .join(", "),
@@ -340,6 +372,10 @@ impl Name {
                 .into_iter()
                 .find(|on| switch_word(*on) == text)
                 .map(Value::EarlierText),
+            Self::RememberFiles => REMEMBERS
+                .into_iter()
+                .find(|remember| remember_word(*remember) == text)
+                .map(Value::RememberFiles),
             Self::Restriction(operation) => {
                 Level::parse(text).map(|level| Value::Restriction(operation, window_level(level)))
             }
@@ -360,6 +396,7 @@ impl fmt::Display for Name {
             Self::PageLayout => formatter.write_str(bare(PAGE_LAYOUT)),
             Self::Save => formatter.write_str(bare(SAVE)),
             Self::EarlierText => formatter.write_str(bare(EARLIER_TEXT)),
+            Self::RememberFiles => formatter.write_str(bare(REMEMBER_FILES)),
             Self::Restriction(operation) => {
                 write!(formatter, "{RESTRICTION}{}", operation.word())
             }
@@ -388,6 +425,7 @@ impl Value {
             Self::PageLayout(_) => Name::PageLayout,
             Self::Save(_) => Name::Save,
             Self::EarlierText(_) => Name::EarlierText,
+            Self::RememberFiles(_) => Name::RememberFiles,
             Self::Restriction(operation, _) => Name::Restriction(operation),
             Self::Act(level) => Name::Act(level.act()),
         }
@@ -401,6 +439,7 @@ impl Value {
             Self::PageLayout(layout) => look.layout = Some(layout),
             Self::Save(to) => look.save = to,
             Self::EarlierText(on) => look.earlier_text_known = !on,
+            Self::RememberFiles(remember) => look.remember = remember,
             Self::Restriction(..) | Self::Act(_) => {}
         }
     }
@@ -412,7 +451,8 @@ impl Value {
             | Self::Tools(_)
             | Self::PageLayout(_)
             | Self::Save(_)
-            | Self::EarlierText(_) => self.put_look(look),
+            | Self::EarlierText(_)
+            | Self::RememberFiles(_) => self.put_look(look),
             Self::Restriction(operation, level) => {
                 settings.restrictions = settings.restrictions.with(operation, level);
             }
@@ -440,6 +480,7 @@ impl fmt::Display for Value {
             Self::PageLayout(layout) => formatter.write_str(layout_word(*layout)),
             Self::Save(to) => formatter.write_str(save_word(*to)),
             Self::EarlierText(on) => formatter.write_str(switch_word(*on)),
+            Self::RememberFiles(remember) => formatter.write_str(remember_word(*remember)),
             Self::Restriction(_, level) => formatter.write_str(level.level().as_str()),
             Self::Act(level) => formatter.write_str(level.as_str()),
         }
@@ -491,6 +532,8 @@ pub struct Keeper {
     owed: Vec<String>,
     /// The second file while it is unread.
     rest: Option<Rest>,
+    /// Whether the window was started with [`PRIVATE`].
+    private: bool,
 }
 
 /// The second file, not read yet, and what a person typed at this start that stands before it.
@@ -507,6 +550,17 @@ impl Keeper {
     pub fn shelf(&self, codec: crate::left_unsaved::Codec) -> Option<crate::left_unsaved::Shelf> {
         self.path.as_ref()?;
         crate::left_unsaved::Shelf::of_this_person(codec)
+    }
+
+    /// What this window remembers of the files opened in it: nothing on the disk for a window as
+    /// delivered, which keeps nothing of the person's, and for a private one (ADR 11403).
+    #[must_use]
+    pub fn files(&self) -> crate::remembered::Files {
+        let here = !self.private && self.path.is_some();
+        crate::remembered::Files::kept_at(
+            here.then(crate::remembered::place).flatten(),
+            self.private,
+        )
     }
 
     /// Keeps `value`, or takes the setting's line out where `value` is what this program was
@@ -558,7 +612,7 @@ impl Keeper {
             Err(unread) => (
                 Vec::new(),
                 vec![format!(
-                    "your settings about saving were not read, and saving is as delivered: {unread}"
+                    "your settings about saving and about remembering files were not read, and both are as delivered: {unread}"
                 )],
             ),
         }

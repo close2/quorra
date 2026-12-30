@@ -302,6 +302,7 @@ impl Host {
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
+            viewer_host::WindowAct::Remembered(wants) => self.ask_what_is_wanted(wants),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             // With nothing typed there is nothing to look for again, so the bar asks what.
             viewer_host::WindowAct::FindAgain { backward } => {

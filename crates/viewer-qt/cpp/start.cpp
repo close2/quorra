@@ -1,0 +1,306 @@
+// The window of a program started without a document (ADR 11405): Open…, a place to drop a file, and
+// the last documents. What it shows and what each press means is Rust's.
+
+#include "host.h"
+#include "parts.h"
+#include "recent.h"
+
+#include <cstddef>
+#include <functional>
+#include <utility>
+
+#include <QApplication>
+#include <QDialog>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFont>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
+#include <QMimeData>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QStyle>
+#include <QTimer>
+#include <QToolButton>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include "viewer-qt/src/bridge.cxx.h"
+
+namespace quorra_qt {
+
+namespace {
+
+/// Where each of `start_words()` stands.
+enum Word : std::size_t { kTitle, kOpen, kDrop, kLastFiles, kLastTime, kForgetOne, kForgetAll };
+
+/// How wide the column is where the window is wider.
+constexpr int kColumn = 560;
+
+rust::Str str(const QByteArray& utf8)
+{
+    return rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size()));
+}
+
+QLabel* wrapped(const QString& words, QWidget* parent)
+{
+    QLabel* label = plainLabel(words, parent);
+    label->setWordWrap(true);
+    return label;
+}
+
+/// A label whose words are fainter than those about it.
+QLabel* faint(const QString& words, QWidget* parent)
+{
+    QLabel* label = wrapped(words, parent);
+    label->setForegroundRole(QPalette::PlaceholderText);
+    return label;
+}
+
+/// A `QDialog` for what a dialogue does with keys: Enter presses the button that has them, Escape
+/// closes.
+class StartWindow : public QDialog
+{
+public:
+    explicit StartWindow(Starting& start) : QDialog(nullptr, Qt::Window), start_(start), words_(start_words())
+    {
+        setWindowTitle(word(kTitle));
+        setAcceptDrops(true);
+        resize(720, 640);
+        setMinimumWidth(300);
+        auto* whole = new QVBoxLayout(this);
+        whole->setContentsMargins(0, 0, 0, 0);
+        auto* scrolled = new QScrollArea(this);
+        scrolled->setFrameShape(QFrame::NoFrame);
+        scrolled->setWidgetResizable(true);
+        scrolled->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        whole->addWidget(scrolled);
+        auto* page = new QWidget(scrolled);
+        scrolled->setWidget(page);
+        auto* across = new QHBoxLayout(page);
+        across->setContentsMargins(24, 24, 24, 24);
+        across->addStretch(1);
+        auto* column = new QWidget(page);
+        column->setMaximumWidth(kColumn);
+        across->addWidget(column, 100);
+        across->addStretch(1);
+        auto* down = new QVBoxLayout(column);
+        down->setContentsMargins(0, 0, 0, 0);
+        down->setSpacing(12);
+
+        auto* open = new QPushButton(QIcon::fromTheme(QStringLiteral("document-open")), word(kOpen), column);
+        QFont large = open->font();
+        large.setPointSizeF(large.pointSizeF() * 1.3);
+        open->setFont(large);
+        open->setMinimumSize(240, 56);
+        open->setDefault(true);
+        down->addWidget(open, 0, Qt::AlignHCenter);
+        connect(open, &QPushButton::clicked, this, [this] { chooseAFile(); });
+        auto* drop = faint(word(kDrop), column);
+        drop->setAlignment(Qt::AlignHCenter);
+        down->addWidget(drop);
+        if (const QString about = text(start_.says()); !about.isEmpty()) {
+            auto* label = wrapped(about, column);
+            label->setAlignment(Qt::AlignHCenter);
+            down->addWidget(label);
+        }
+        says_ = wrapped(QString(), column);
+        says_->hide();
+        down->addWidget(says_);
+        remembered_ = new QVBoxLayout;
+        remembered_->setSpacing(4);
+        down->addLayout(remembered_);
+        down->addStretch(1);
+        list();
+
+        new QShortcut(QKeySequence::Open, this, [this] { chooseAFile(); });
+        new QShortcut(QKeySequence::Close, this, [this] { close(); });
+        open->setFocus();
+    }
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if (event->mimeData()->hasUrls()) {
+            event->acceptProposedAction();
+        }
+    }
+
+    void dropEvent(QDropEvent* event) override
+    {
+        QByteArray named;
+        for (const QUrl& url : event->mimeData()->urls()) {
+            named += url.toString(QUrl::FullyEncoded).toUtf8() + '\n';
+        }
+        event->acceptProposedAction();
+        const QString refused = text(start_.dropped(str(named)));
+        if (refused.isEmpty()) {
+            close();
+        } else {
+            say(refused);
+        }
+    }
+
+private:
+    [[nodiscard]] QString word(Word which) const { return text(words_[which]); }
+
+    void say(const QString& what)
+    {
+        says_->setText(what);
+        says_->setVisible(!what.isEmpty());
+    }
+
+    void chooseAFile()
+    {
+        const QString chosen = QFileDialog::getOpenFileName(
+            this, word(kOpen), QString(), QStringLiteral("PDF documents (*.pdf *.PDF);;All files (*)"));
+        if (chosen.isEmpty()) {
+            return;
+        }
+        start_.open(str(chosen.toUtf8()));
+        close();
+    }
+
+    /// Shows the last documents, or nothing where there are none.
+    void list()
+    {
+        delete listed_;
+        listed_ = nullptr;
+        const rust::Vec<rust::String> rows = start_.rows();
+        if (rows.empty()) {
+            return;
+        }
+        listed_ = new QWidget(this);
+        auto* down = new QVBoxLayout(listed_);
+        down->setContentsMargins(0, 12, 0, 0);
+        down->setSpacing(4);
+        auto* over = plainLabel(word(kLastFiles), listed_);
+        QFont bold = over->font();
+        bold.setBold(true);
+        over->setFont(bold);
+        down->addWidget(over);
+        for (std::size_t row = 0; row * 2 + 1 < rows.size(); ++row) {
+            down->addLayout(line(row, text(rows[row * 2]), text(rows[row * 2 + 1])));
+        }
+        down->addSpacing(8);
+        if (start_.has_a_last_time()) {
+            auto* again = new QPushButton(word(kLastTime), listed_);
+            connect(again, &QPushButton::clicked, this, [this] {
+                start_.open_last_time();
+                close();
+            });
+            down->addWidget(again);
+        }
+        auto* all = new QPushButton(word(kForgetAll), listed_);
+        all->setFlat(true);
+        connect(all, &QPushButton::clicked, this, [this] {
+            say(text(start_.forget_all()));
+            forgotten();
+        });
+        down->addWidget(all);
+        remembered_->addWidget(listed_);
+    }
+
+    /// One document: a button as wide as the column that opens it, and one that forgets it.
+    QHBoxLayout* line(std::size_t row, const QString& name, const QString& when)
+    {
+        auto* across = new QHBoxLayout;
+        auto* open = new QPushButton(listed_);
+        open->setFlat(true);
+        open->setAccessibleName(name);
+        open->setAccessibleDescription(when);
+        open->setToolTip(plainTip(name));
+        open->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+        auto* down = new QVBoxLayout(open);
+        down->setContentsMargins(10, 6, 10, 6);
+        down->setSpacing(2);
+        auto* title = wrapped(name, open);
+        QFont bold = title->font();
+        bold.setBold(true);
+        title->setFont(bold);
+        auto* below = faint(when, open);
+        for (QLabel* label : {title, below}) {
+            label->setAttribute(Qt::WA_TransparentForMouseEvents);
+            down->addWidget(label);
+        }
+        const int tall = down->heightForWidth(kColumn - 60);
+        open->setMinimumHeight(tall > 0 ? tall : down->sizeHint().height());
+        if (start_.gone(row)) {
+            open->setEnabled(false);
+        }
+        connect(open, &QPushButton::clicked, this, [this, row] {
+            if (start_.choose(row)) {
+                close();
+            } else {
+                later();
+            }
+        });
+        across->addWidget(open, 1);
+        auto* forget = new QToolButton(listed_);
+        forget->setAutoRaise(true);
+        forget->setIcon(QIcon::fromTheme(QStringLiteral("edit-delete-remove"),
+                                         style()->standardIcon(QStyle::SP_TitleBarCloseButton)));
+        forget->setToolTip(plainTip(word(kForgetOne)));
+        forget->setAccessibleName(QStringLiteral("%1: %2").arg(word(kForgetOne), name));
+        connect(forget, &QToolButton::clicked, this, [this, row] {
+            say(text(start_.forget(row)));
+            forgotten();
+        });
+        across->addWidget(forget);
+        return across;
+    }
+
+    void forgotten()
+    {
+        for (const rust::String& path : start_.take_forgotten()) {
+            desktopForgets(text(path));
+        }
+        later();
+    }
+
+    /// `list`, once the button that asked for it has had its press.
+    void later()
+    {
+        QTimer::singleShot(0, this, [this] { list(); });
+    }
+
+    Starting& start_;
+    rust::Vec<rust::String> words_;
+    QLabel* says_ = nullptr;
+    QVBoxLayout* remembered_ = nullptr;
+    QWidget* listed_ = nullptr;
+};
+
+} // namespace
+
+void tell_the_desktop(rust::Str path, bool gone)
+{
+    const QString named = QString::fromUtf8(path.data(), static_cast<qsizetype>(path.size()));
+    if (gone) {
+        desktopForgets(named);
+    } else {
+        // Once the window has nothing more pressing: this is told as the first page goes up, and the
+        // library is loaded for it.
+        QTimer::singleShot(0, qApp, [named] { desktopRemembers(named); });
+    }
+}
+
+void run_qt_start(Starting& start, std::int32_t quit_after)
+{
+    static char program[] = "pdf-viewer-qt";
+    static char* argv[] = {program, nullptr};
+    static int argc = 1;
+    QApplication app(argc, argv);
+    StartWindow window(start);
+    window.show();
+    if (quit_after > 0) {
+        QTimer::singleShot(quit_after, &app, &QCoreApplication::quit);
+    }
+    QApplication::exec();
+}
+
+} // namespace quorra_qt

@@ -45,6 +45,7 @@ use crate::host::{
     Host, command_not_found, command_prompt, in_two_lines, leader_cycles, no_page_field,
     outline_ink, reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
 };
+use crate::start::{Starting, start_words};
 
 /// The generated bridge.
 ///
@@ -1128,6 +1129,35 @@ pub mod ffi {
         /// (`viewer_host::ItemStyle::ink_on`).
         fn outline_ink(ink: u32, ground: u32) -> u32;
 
+        /// The window of a program started without a document, as `cpp/start.cpp` shows it (ADR 11405).
+        type Starting;
+
+        /// The words of that window that never change: its title, *Open…*, what stands beneath it, what
+        /// stands over the last documents, and its three other buttons.
+        fn start_words() -> Vec<String>;
+        /// The sentence beneath *Open…*, or nothing.
+        fn says(self: &Starting) -> String;
+        /// The last documents, two lines for each: its name and what is said of it.
+        fn rows(self: &Starting) -> Vec<String>;
+        /// Whether the document in `row` is not where it was.
+        fn gone(self: &Starting, row: usize) -> bool;
+        /// Whether the window before this one had documents that can be opened again.
+        fn has_a_last_time(self: &Starting) -> bool;
+        /// The document in `row` was chosen; whether it is there to be opened.
+        fn choose(self: &mut Starting, row: usize) -> bool;
+        /// The file at `path` was chosen in the system's dialogue.
+        fn open(self: &mut Starting, path: &str);
+        /// These addresses were dropped, one a line: the sentence that refuses them, or nothing.
+        fn dropped(self: &mut Starting, named: &str) -> String;
+        /// What was open last time was chosen.
+        fn open_last_time(self: &mut Starting);
+        /// The document in `row` is to be forgotten: the sentence that says so.
+        fn forget(self: &mut Starting, row: usize) -> String;
+        /// All of them are: the sentence that says so.
+        fn forget_all(self: &mut Starting) -> String;
+        /// The places the last of those two took out of the list.
+        fn take_forgotten(self: &mut Starting) -> Vec<String>;
+
         /// One document, one viewer, and everything a window needs to draw it.
         type Host;
 
@@ -1719,8 +1749,8 @@ pub mod ffi {
         /// Each row's sentence, beside its name.
         fn list_sentences(self: &Host) -> Vec<String>;
         /// What each row is: 0 one of a list to choose from, 1 a tick, 2 a line for a password, 3 the
-        /// tick that shows the passwords, 4 what brings the rest into sight; and 16 more for a row that
-        /// is out of sight until then.
+        /// tick that shows the passwords, 4 what brings the rest into sight, 5 one of a list that cannot be
+        /// chosen any more; and 16 more for a row that is out of sight until then.
         fn list_roles(self: &Host) -> Vec<u8>;
         /// What stands in the dialogue now: for each tick 1 where it is set, and the lines for
         /// passwords from the top, with a line's end between them.
@@ -1731,9 +1761,13 @@ pub mod ffi {
         fn list_good(self: &Host) -> bool;
         /// What the button says that takes the answer.
         fn list_go(self: &Host) -> String;
+        /// What a second button says; empty where there is none.
+        fn list_other(self: &Host) -> String;
+        /// The dialogue stands on this row, for `list_good`.
+        fn list_on(self: &mut Host, row: i32);
         /// The row chosen, negative for a dialogue closed without an answer; what stood in it is what
-        /// `list_typed` said last.
-        fn list_answer(self: &mut Host, row: i32);
+        /// `list_typed` said last. `other` where the second button closed it.
+        fn list_answer(self: &mut Host, row: i32, other: bool);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next
@@ -1951,6 +1985,13 @@ pub mod ffi {
         /// is a millisecond count after which the application quits by itself and is what makes
         /// an `Xvfb` run terminate; zero means never, which is what a person gets.
         fn run_qt_host(host: Box<Host>, quit_after: i32) -> i32;
+
+        /// Shows the window of a program started without a document until one is chosen in it or it is
+        /// closed; `start` holds what was (ADR 11405).
+        fn run_qt_start(start: &mut Starting, quit_after: i32);
+
+        /// Puts the document at `path` in KDE's list of files, or takes it out (ADR 11406).
+        fn tell_the_desktop(path: &str, gone: bool);
 
         /// The window built around `host` on Qt's offscreen platform and checked from inside: one
         /// sentence per failed check (`cpp/host.h`). `chosen` is an existing file for the

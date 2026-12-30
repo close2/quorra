@@ -358,6 +358,7 @@ impl Window {
         let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
         window.state.keeper = settings.keeper();
         window.state.shelf = window.state.keeper.shelf(CODEC);
+        window.state.files = window.state.keeper.files();
         Ok(window)
     }
 
@@ -1108,6 +1109,7 @@ impl Window {
                     self.state.trace.since_start()
                 ),
             );
+            self.first_frame_shown();
             self.later_open_the_next();
             self.settle();
         }
@@ -1328,6 +1330,11 @@ impl Window {
             }
             WindowAct::CleanCopy => return (self.ask_for_a_clean_copy(), 0.0),
             WindowAct::UnlockedCopy => return (self.ask_for_an_unlocked_copy(), 0.0),
+            // The list alone is a dialogue a caller has no call for ([`crate::menu::not_here`]).
+            WindowAct::Remembered(wants) => {
+                let _list = self.remembered(wants);
+                return (ActKind::Nothing, 0.0);
+            }
             WindowAct::SaveCopy => {
                 self.copying = None;
                 return ActKind::of(act);

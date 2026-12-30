@@ -1296,6 +1296,22 @@ impl Viewer {
             .map(|open| open.document.bytes().clone())
     }
 
+    /// The page of `document` that shows, from zero, and how many it has: of a document in front or
+    /// behind, where [`crate::Query::CurrentPage`] answers for the one in front.
+    #[must_use]
+    pub fn page_of(&self, document: DocumentId) -> Option<(usize, usize)> {
+        self.documents
+            .get(&document)
+            .map(|open| (open.page_index, open.page_count))
+    }
+
+    /// The two strings of `document`'s file identifier, ISO 32000-2 §14.4, where its trailer states
+    /// them: by them a host knows a file again that has another name by now.
+    #[must_use]
+    pub fn identifier_of(&self, document: DocumentId) -> Option<[Vec<u8>; 2]> {
+        pdf_syntax::serialize::file_identifier(&self.documents.get(&document)?.document)
+    }
+
     /// What a window may have to tell a person about `document`, in values and not in sentences
     /// (ADR 11213). Its signatures are among them once [`Command::Report`] was answered.
     ///

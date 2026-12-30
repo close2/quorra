@@ -262,6 +262,8 @@ impl App {
             Reply::PutBack => self.want_the_changes_back(),
             Reply::ThrowAway => self.throw_the_changes_away(),
             Reply::KeepAnyway => self.keep_the_changes_anyway(),
+            Reply::RememberFiles(on) => self.remember_files(on),
+            Reply::GoToPage(page) => self.go_where_the_person_stopped(page),
         }
     }
 

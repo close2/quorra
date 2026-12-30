@@ -45,6 +45,7 @@ is not in it, and a fault everybody shares would pass.
 | learn who signed, and whether to believe it | 0; it is said | find a command whose name I do not know | 2 |
 | send this without its past (ADR 11330) | 4 with saving; by mouse 5 in GNOME's one menu | read the file as it was before a save (ADR 11332) | 4 |
 | read what a signer signed (ADR 11339) | 1 | send this so that only one person can open it (ADR 11375) | 5 with saving; by mouse 6 in GNOME's one menu |
+| open again what I had yesterday, the program started from its icon (ADR 11405) | 2 | | |
 
 4. A figure here is changed by an amendment that says why, not by the round that missed it.
 

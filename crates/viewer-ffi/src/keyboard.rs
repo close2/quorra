@@ -489,8 +489,11 @@ impl ActKind {
             // The caller asks for a place for either, and the window knows which it is
             // (`Window::save_copy`, ADR 11330).
             WindowAct::SaveCopy | WindowAct::CleanCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
-            // Dimmed in a caller's window, so no caller is handed it (ADRs 11332, 11375).
-            WindowAct::EarlierStates | WindowAct::LockedCopy => Self::Nothing,
+            // Dimmed in a caller's window, or carried out by the window itself, so no caller is handed
+            // it (ADRs 11332, 11375, 11402).
+            WindowAct::EarlierStates | WindowAct::LockedCopy | WindowAct::Remembered(_) => {
+                Self::Nothing
+            }
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,

@@ -350,6 +350,71 @@ pub fn earlier_text() -> Saying {
     )
 }
 
+/// The first page of a person who has not said whether their files are remembered (ADR 11402).
+#[must_use]
+pub fn remember_files() -> Saying {
+    saying(
+        Subject::RememberFiles,
+        Kind::CanBeDone,
+        "Remember the files you open, and the page you stopped at in each?",
+        "Remembered files are listed under Open Recent, in the File menu. The list lies on this machine \
+         alone, and holds where each file is, the page and the time, and nothing that stands in the file. \
+         If you say yes, the desktop's own list of recent files is told of them too. Nothing is written \
+         until you do. Remembered Files, in the File menu, changes it later and forgets one file or all.",
+        [
+            Some(Act::reply("Remember", Reply::RememberFiles(true))),
+            Some(Act::reply("Do Not Remember", Reply::RememberFiles(false))),
+        ],
+    )
+}
+
+/// The answer, or the switch moved.
+#[must_use]
+pub fn remembers(on: bool) -> Saying {
+    if on {
+        saying(
+            Subject::RememberFiles,
+            Kind::Done,
+            "The files you open are remembered from now on.",
+            "Open Recent, in the File menu, lists them.",
+            [None, None],
+        )
+    } else {
+        saying(
+            Subject::RememberFiles,
+            Kind::Done,
+            "No more files are remembered.",
+            "What was remembered before is still there until Forget All Files, in the File menu, takes it \
+             away.",
+            [None, None],
+        )
+    }
+}
+
+/// `sentence` about the files that are remembered, or are not.
+#[must_use]
+pub fn of_the_files(sentence: &str) -> Saying {
+    saying(
+        Subject::RememberFiles,
+        Kind::Done,
+        sentence,
+        "",
+        [None, None],
+    )
+}
+
+/// The page, from zero, a person stopped at the last time.
+#[must_use]
+pub fn stopped_at(page: usize) -> Saying {
+    saying(
+        Subject::StoppedAt,
+        Kind::CanBeDone,
+        format!("You were on page {}.", page.saturating_add(1)),
+        "It is the page you left this file at the last time.",
+        [Some(Act::reply("Go There", Reply::GoToPage(page))), None],
+    )
+}
+
 /// What a copy is called in the lines about it.
 const fn called(copying: &Copying) -> &'static str {
     match copying {

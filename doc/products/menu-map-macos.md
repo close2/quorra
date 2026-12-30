@@ -52,8 +52,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
 | Open… |  | ⌘O | there elsewhere: by its key only | not in this window | ⌘O |  |
-| Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath | missing |  | ADR 10978 |
-| Reopen Closed Tab |  | ⇧⌘T | missing beneath | missing |  | ADR 10978 |
+| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | missing: the C interface hands no list over | missing |  | ADR 10978, 11402 |
+| Reopen Closed Tab |  | ⇧⌘T | missing in this window only | missing |  | ADR 10978, 11404 |
+| Open What Was Open Last Time |  |  | missing in this window only | missing |  | ADR 10978, 11402 |
+| Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | missing in this window only | missing |  | ADR 11402 |
 | · | | | | | | |
 | Save |  | ⌘S | there elsewhere: by its key only | by its key | ⌘S; writes a new file beside the old | ADR 10842, 11288 |
 | Save a Copy… |  | ⇧⌘S | missing beneath | missing |  | ADR 10842, 11290 |
@@ -314,7 +316,7 @@ Control-click opens the menu of what lies under the pointer. **None of them is t
 | a layer | Show · Show Only This · — · Rename · Lock · Print It |
 | an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
 | a comment in the panel | Go There · Reply · Done · Delete |
-| a tab | Close Tab · Close the Others · — · Show in Finder · Copy the Path · Split ▸ |
+| a tab | Close Tab · Reopen Closed Tab · Open Recent… · Close the Others · — · Show in Finder · Copy the Path · Split ▸ |
 | a line of the message bar | what the line itself offers, and Hide It |
 | the row or the task bar | Change the Row… · Hide the Task Bar |
 

@@ -123,7 +123,7 @@ fn part(bytes: &[u8]) -> Option<(Prefix, &[u8])> {
 }
 
 /// `bytes` under the name `path`, whole or not at all, readable by their owner alone.
-pub(super) fn put(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn put(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     let beside = path.with_extension("new");
     // One left by a window that was killed between the two steps; under the lock it is nobody's.

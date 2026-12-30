@@ -29,6 +29,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::LockedCopy => Meaning::Window(WindowAct::LockedCopy),
         Does::UnlockedCopy => Meaning::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Meaning::Window(WindowAct::EarlierStates),
+        Does::Remembered(wants) => Meaning::Window(WindowAct::Remembered(wants)),
         Does::WavyUnderline => {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
@@ -190,9 +191,22 @@ fn a_chord_shown_beside_a_file_command_is_that_command_s() {
 /// **The label is pinned to what it does**: a row moved to another command fails here rather than
 /// leaving a menu entry that says one thing and does another.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line for each entry of the table"
+)]
 fn each_label_names_what_it_does() {
     let expected = [
         ("Open…", "Window(OpenDocument)"),
+        ("Open Recent…", "Window(Remembered(List))"),
+        ("Reopen Closed Tab", "Window(Remembered(ReopenTab))"),
+        (
+            "Open What Was Open Last Time",
+            "Window(Remembered(LastTime))",
+        ),
+        ("Remember Files", "Window(Remembered(Remember))"),
+        ("Forget This File", "Window(Remembered(ForgetThis))"),
+        ("Forget All Files", "Window(Remembered(ForgetAll))"),
         ("Save", "Send(Save)"),
         ("Save a Copy…", "Window(SaveCopy)"),
         ("Save a Clean Copy…", "Window(CleanCopy)"),

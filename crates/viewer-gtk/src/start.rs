@@ -1,0 +1,278 @@
+//! The window of `quorra-gtk` started without a document (ADR 11405): *Open…*, a place to drop a file,
+//! and the last documents. What it shows and what each press means is [`viewer_host::start`]'s.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+use gtk4::{gdk, gio, glib, pango};
+use viewer_host::start::{
+    DROP_HERE, FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, OPEN, Start, TITLE, lines,
+};
+
+/// How wide the column is where the window is wider.
+const COLUMN: i32 = 520;
+
+/// The room about it.
+const ROOM: i32 = 24;
+
+/// Shows the window until a document is chosen in it, or it is closed; `start` holds what was.
+///
+/// The application is one of its own, over before the document's begins.
+pub fn choose(start: &Rc<RefCell<Start>>) -> glib::ExitCode {
+    let app = gtk4::Application::new(Some("org.pdfviewer.gtk"), gio::ApplicationFlags::NON_UNIQUE);
+    let shown = Rc::clone(start);
+    app.connect_activate(move |app| show(app, &shown));
+    app.run_with_args(&[] as &[&str])
+}
+
+/// The parts that change while the window is up.
+struct Window {
+    shown: gtk4::ApplicationWindow,
+    start: Rc<RefCell<Start>>,
+    /// Everything about the last documents.
+    remembered: gtk4::Box,
+    /// What came of a press that opened nothing.
+    says: gtk4::Label,
+}
+
+fn show(app: &gtk4::Application, start: &Rc<RefCell<Start>>) {
+    let window = gtk4::ApplicationWindow::new(app);
+    window.set_title(Some(TITLE));
+    window.set_default_size(720, 640);
+    let column = gtk4::Box::new(gtk4::Orientation::Vertical, ROOM / 2);
+    for set in [
+        gtk4::Box::set_margin_top,
+        gtk4::Box::set_margin_bottom,
+        gtk4::Box::set_margin_start,
+        gtk4::Box::set_margin_end,
+    ] {
+        set(&column, ROOM);
+    }
+    column.set_halign(gtk4::Align::Center);
+    column.set_size_request(280, -1);
+
+    let open = gtk4::Button::with_label(OPEN);
+    open.add_css_class("suggested-action");
+    open.add_css_class("pill");
+    open.set_size_request(240, 56);
+    open.set_halign(gtk4::Align::Center);
+    column.append(&open);
+    let drop = words(DROP_HERE);
+    drop.set_xalign(0.5);
+    drop.add_css_class("dim-label");
+    column.append(&drop);
+    let about = start.borrow().says();
+    if !about.is_empty() {
+        let about = words(about);
+        about.set_xalign(0.5);
+        column.append(&about);
+    }
+    let says = words("");
+    says.set_visible(false);
+    column.append(&says);
+    let remembered = gtk4::Box::new(gtk4::Orientation::Vertical, ROOM / 4);
+    column.append(&remembered);
+
+    let scrolled = gtk4::ScrolledWindow::new();
+    scrolled.set_hscrollbar_policy(gtk4::PolicyType::Never);
+    scrolled.set_child(Some(&column));
+    window.set_child(Some(&scrolled));
+
+    let me = Rc::new(Window {
+        shown: window,
+        start: Rc::clone(start),
+        remembered,
+        says,
+    });
+    me.list();
+    let clicked = Rc::clone(&me);
+    open.connect_clicked(move |_| clicked.choose_a_file());
+    let dropped = Rc::clone(&me);
+    let target = gtk4::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    target.connect_drop(move |_, value, _, _| {
+        let Ok(files) = value.get::<gdk::FileList>() else {
+            return false;
+        };
+        let named: Vec<String> = files.files().iter().map(|file| file.uri().into()).collect();
+        let answer = dropped.start.borrow_mut().dropped(&named);
+        match answer {
+            Ok(()) => dropped.shown.close(),
+            Err(why) => dropped.say(&why),
+        }
+        true
+    });
+    me.shown.add_controller(target);
+    let pressed = Rc::clone(&me);
+    let keys = gtk4::EventControllerKey::new();
+    keys.connect_key_pressed(move |_, key, _, held| {
+        if key == gdk::Key::o && held.contains(gdk::ModifierType::CONTROL_MASK) {
+            pressed.choose_a_file();
+        } else if key == gdk::Key::Escape
+            || (key == gdk::Key::w && held.contains(gdk::ModifierType::CONTROL_MASK))
+        {
+            pressed.shown.close();
+        } else {
+            return glib::Propagation::Proceed;
+        }
+        glib::Propagation::Stop
+    });
+    me.shown.add_controller(keys);
+    open.grab_focus();
+    me.shown.present();
+}
+
+impl Window {
+    /// Shows the last documents, or nothing where there are none.
+    fn list(self: &Rc<Self>) {
+        while let Some(child) = self.remembered.first_child() {
+            self.remembered.remove(&child);
+        }
+        let (rows, last_time) = {
+            let start = self.start.borrow();
+            let rows: Vec<(bool, [String; 2])> = start
+                .listed()
+                .iter()
+                .map(|row| (row.gone, lines(row)))
+                .collect();
+            (rows, start.has_a_last_time())
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let over = words(LAST_FILES);
+        over.add_css_class("heading");
+        over.set_margin_top(ROOM);
+        self.remembered.append(&over);
+        let list = gtk4::ListBox::new();
+        list.set_selection_mode(gtk4::SelectionMode::None);
+        list.add_css_class("rich-list");
+        list.set_size_request(280, -1);
+        list.update_property(&[gtk4::accessible::Property::Label(LAST_FILES)]);
+        for (index, (gone, [name, when])) in rows.into_iter().enumerate() {
+            list.append(&self.row(index, gone, &name, &when));
+        }
+        let me = Rc::clone(self);
+        list.connect_row_activated(move |_, row| {
+            if let Ok(row) = usize::try_from(row.index()) {
+                me.choose(row);
+            }
+        });
+        self.remembered.append(&list);
+
+        let buttons = gtk4::Box::new(gtk4::Orientation::Vertical, ROOM / 4);
+        buttons.set_margin_top(ROOM / 2);
+        if last_time {
+            let button = gtk4::Button::with_label(LAST_TIME);
+            let me = Rc::clone(self);
+            button.connect_clicked(move |_| {
+                me.start.borrow_mut().open_last_time();
+                me.shown.close();
+            });
+            buttons.append(&button);
+        }
+        let button = gtk4::Button::with_label(FORGET_ALL);
+        button.add_css_class("flat");
+        let me = Rc::clone(self);
+        button.connect_clicked(move |_| {
+            let every = me.start.borrow_mut().every_place();
+            let said = me.start.borrow_mut().forget_all();
+            crate::recent::forget(&every);
+            me.say(&said);
+            me.later_list();
+        });
+        buttons.append(&button);
+        self.remembered.append(&buttons);
+    }
+
+    fn row(self: &Rc<Self>, index: usize, gone: bool, name: &str, when: &str) -> gtk4::ListBoxRow {
+        let across = gtk4::Box::new(gtk4::Orientation::Horizontal, ROOM / 4);
+        let both = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        both.set_hexpand(true);
+        let title = words(name);
+        title.add_css_class("heading");
+        let below = words(when);
+        below.add_css_class("dim-label");
+        both.append(&title);
+        both.append(&below);
+        if gone {
+            both.add_css_class("dim-label");
+        }
+        across.append(&both);
+        let forget = gtk4::Button::from_icon_name("window-close-symbolic");
+        forget.add_css_class("flat");
+        forget.set_valign(gtk4::Align::Center);
+        forget.set_tooltip_text(Some(FORGET_ONE));
+        forget.update_property(&[gtk4::accessible::Property::Label(FORGET_ONE)]);
+        let me = Rc::clone(self);
+        forget.connect_clicked(move |_| {
+            let path = me
+                .start
+                .borrow()
+                .listed()
+                .get(index)
+                .map(|row| row.path.clone());
+            let said = me.start.borrow_mut().forget(index);
+            crate::recent::forget(path.as_slice());
+            me.say(&said);
+            me.later_list();
+        });
+        across.append(&forget);
+        let row = gtk4::ListBoxRow::new();
+        row.set_child(Some(&across));
+        row.set_activatable(!gone);
+        row.update_property(&[gtk4::accessible::Property::Label(&format!(
+            "{name}. {when}"
+        ))]);
+        row
+    }
+
+    /// [`Self::list`], once the button that asked for it has had its press.
+    fn later_list(self: &Rc<Self>) {
+        let me = Rc::clone(self);
+        glib::idle_add_local_once(move || me.list());
+    }
+
+    fn choose(self: &Rc<Self>, row: usize) {
+        let there = self.start.borrow_mut().choose(row);
+        if there {
+            self.shown.close();
+        } else {
+            self.later_list();
+        }
+    }
+
+    fn choose_a_file(self: &Rc<Self>) {
+        let dialog = gtk4::FileDialog::new();
+        dialog.set_modal(true);
+        let me = Rc::clone(self);
+        dialog.open(Some(&self.shown), gio::Cancellable::NONE, move |chosen| {
+            match crate::controls::chooser_answered(chosen) {
+                Ok(Some(path)) => me.opens(path),
+                Ok(None) => {}
+                Err(said) => me.say(&said),
+            }
+        });
+    }
+
+    fn opens(&self, path: PathBuf) {
+        self.start.borrow_mut().open(path);
+        self.shown.close();
+    }
+
+    fn say(&self, what: &str) {
+        self.says.set_text(what);
+        self.says.set_visible(!what.is_empty());
+    }
+}
+
+/// Words on lines of their own, as wide as the column.
+fn words(said: &str) -> gtk4::Label {
+    let label = gtk4::Label::new(Some(said));
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(pango::WrapMode::WordChar);
+    label.set_max_width_chars(COLUMN / 8);
+    label
+}

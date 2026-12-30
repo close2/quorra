@@ -204,7 +204,7 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
     let mut proxy_pages = crate::stale::PROXY_PAGES;
     let mut supersample = 2_u32;
     let mut coverage = CoverageChoice::Auto;
-    let mut arguments = typed.into_iter();
+    let mut arguments = typed.iter().cloned();
     while let Some(argument) = arguments.next() {
         if argument == "--licences" || argument == "--licenses" {
             print_licences();
@@ -299,7 +299,15 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
         .map(|word| viewer_host::Named::from_argument(word));
     let Some(viewer_host::Named { path, fragment }) = documents.next() else {
         usage();
-        std::process::exit(2);
+        std::process::exit(
+            match crate::start::without_a_document(start.keeper(), &typed) {
+                Ok(()) => 0,
+                Err(refused) => {
+                    viewer_host::say!("{refused}");
+                    2
+                }
+            },
+        );
     };
     let also = documents.collect();
 
@@ -566,7 +574,8 @@ fn policy_usage() {
 /// The words of the person's file of settings, and of what it holds beside the levels above.
 fn kept_usage() {
     use viewer_host::kept_settings::{
-        AS_DELIVERED, EARLIER_TEXT, PAGE_LAYOUT, SAVE, SETTINGS, WINDOW_SIZE,
+        AS_DELIVERED, EARLIER_TEXT, PAGE_LAYOUT, PRIVATE, REMEMBER_FILES, SAVE, SETTINGS,
+        WINDOW_SIZE,
     };
     viewer_host::say!("  {WINDOW_SIZE}W");
     eprintln!("                the window's first size, as 1000x800. A size you give the window");
@@ -582,6 +591,12 @@ fn kept_usage() {
     viewer_host::say!("  {EARLIER_TEXT}S");
     eprintln!("                whether a save says that what was in the file before is still in");
     eprintln!("                it: S is on or off, and on is the default.");
+    viewer_host::say!("  {REMEMBER_FILES}R");
+    eprintln!("                whether the files you open and the page you stop at are");
+    eprintln!("                remembered: R is ask, on or off. ask is the default, and what you");
+    eprintln!("                answer is kept.");
+    viewer_host::say!("  {PRIVATE}");
+    eprintln!("                remember nothing of what is opened in this window.");
     viewer_host::say!("  {AS_DELIVERED}");
     eprintln!("                read no settings of yours and keep none: the program as it came.");
     viewer_host::say!("  {SETTINGS}");

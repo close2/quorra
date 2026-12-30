@@ -154,3 +154,24 @@ fn what_cannot_be_done_is_left_out() {
         Thing::Page
     );
 }
+
+/// A tab's menu names what can be opened again beside what closes it; the window leaves out what it has
+/// not to hand.
+#[test]
+fn a_tab_s_menu_has_what_was_closed() {
+    let named = |closed: bool| -> Vec<&str> {
+        offer(&Marked, Thing::Tab(0), &|entry| {
+            closed || entry.needs != Needs::ClosedTab
+        })
+        .groups
+        .concat()
+        .into_iter()
+        .map(|line| ENTRIES[line].label)
+        .collect()
+    };
+    assert_eq!(
+        named(true),
+        ["Close Tab", "Reopen Closed Tab", "Open Recent…"]
+    );
+    assert_eq!(named(false), ["Close Tab", "Open Recent…"]);
+}

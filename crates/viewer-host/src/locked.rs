@@ -112,6 +112,7 @@ impl Told {
             ),
             rows,
             go: GO.to_owned(),
+            other: None,
         }
     }
 
@@ -126,6 +127,7 @@ impl Told {
             ),
             rows: Vec::new(),
             go: GO.to_owned(),
+            other: None,
         }
     }
 }

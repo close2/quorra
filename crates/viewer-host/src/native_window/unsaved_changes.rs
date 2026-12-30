@@ -227,6 +227,7 @@ pub(super) fn kept_anyway(window: &mut (impl NativeWindow + ?Sized)) {
 
 /// `closing` goes ahead: nothing that closes is unsaved, or the person wants it so.
 pub(super) fn closes(state: &mut WindowState, closing: Closing) {
+    super::remembering::closes(state, closing);
     state.showing.keeping.closes();
     if closing == Closing::Window {
         for parked in state.documents.every_parked_mut() {

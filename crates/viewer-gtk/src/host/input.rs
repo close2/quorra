@@ -430,6 +430,11 @@ impl Host {
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
+            viewer_host::WindowAct::Remembered(wants) => {
+                if let Some(of) = self.remembered(wants) {
+                    self.ask_a_list(of);
+                }
+            }
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
