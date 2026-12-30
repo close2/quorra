@@ -1359,6 +1359,7 @@ impl App {
             height: height.saturating_sub(self.room.row()).max(1),
             scale,
         });
+        self.place_window();
         self.redraw();
     }
 
