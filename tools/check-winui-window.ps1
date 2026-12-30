@@ -740,6 +740,26 @@ function Show-Comments([string]$look) {
       Type-Keys '{ESC}'
       $null = Test-Gone $id 'NoteBox'
     }
+    Step "the menu of a comment in $look" {
+      $row = Get-Change $id '*word 2*'
+      $at = $row.Element.Current.BoundingRectangle
+      [Quorra.Hand]::Click([int]($at.Left + $at.Width / 2), [int]($at.Top + 12), $true)
+      $menu = Read-Under $id 'For this comment'
+      $chosen = Get-Marked $id
+      Verdict ((Test-Lines $menu @('Reply', 'Done', 'Delete')) -and $chosen.Count -eq 1 -and $chosen[0].Name -like '*word 2*') `
+        'the right button on a row chooses it and offers what the buttons do' "$($menu.Found); $(($chosen | ForEach-Object Name) -join ', ')"
+      Shoot "$look-comments-menu"
+      (Get-Pattern (Get-Line $menu 'Done') ([System.Windows.Automation.TogglePattern])).Toggle()
+      $done = Get-Change $id '*word 2*Done*'
+      Verdict ($null -ne $done) 'Done in it ticks that comment off' "'$($done.Name)'"
+      Click-On (Get-Change $id '*word 3*')
+      Type-Keys '+{DOWN}'
+      [Quorra.Hand]::MenuKey()
+      Start-Sleep -Milliseconds 600
+      $menu = Read-Under $id 'For these comments'
+      Verdict (Test-Lines $menu @('Accept', 'Reject', 'Delete')) 'the menu key asks for all that are chosen' $menu.Found
+      Type-Keys '{ESC}'
+    }
     Step "a comment deleted in $look" {
       Click-On (Get-Change $id '*word 6*')
       Type-Keys '{DELETE}'
@@ -1864,6 +1884,58 @@ try {
 } finally {
   if (-not $behind.HasExited) { Stop-Process -Id $id -Force }
   Remove-Item $locked -ErrorAction SilentlyContinue
+}
+
+# A copy with a password, through the system's own dialogue for a file, which is a window of another program.
+$open = Join-Path ([IO.Path]::GetTempPath()) 'quorra-to-be-locked.pdf'
+$copy = Join-Path ([IO.Path]::GetTempPath()) 'quorra-locked-copy.pdf'
+New-Document $open
+Remove-Item $copy -ErrorAction SilentlyContinue
+$from = Start-Window "`"$open`""
+$id = $from.Id
+$again = $null
+try {
+  Step 'a copy with a password is saved' {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 60
+    Run-Command $id 'copy with a password'
+    $null = Wait-For $id { $_.Name -eq 'Password' -and $_.Kind -eq 'Edit' }
+    Type-Keys 'nineteen herons{TAB}'
+    Type-Keys 'nineteen herons'
+    Press (Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' })
+    # The dialogue has the keyboard in the line for the name, whichever program it belongs to.
+    $line = $null
+    for ($try = 0; $try -lt 40 -and $null -eq $line; $try++) {
+      Start-Sleep -Milliseconds 500
+      try {
+        $one = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($one.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' -and $one.Current.ClassName -eq 'Edit') { $line = $one }
+      } catch { }
+    }
+    Shoot 'locked-copy-place'
+    Verdict ($null -ne $line) 'the system asks where the copy goes' "the keyboard at $(Get-Focus)"
+    $line.GetCurrentPattern($value::Pattern).SetValue($copy)
+    Type-Keys '{ENTER}'
+    for ($try = 0; $try -lt 40 -and -not ((Test-Path $copy) -and (Get-Item $copy).Length); $try++) { Start-Sleep -Milliseconds 500 }
+    $bytes = if (Test-Path $copy) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($copy)) } else { '' }
+    Verdict ($bytes -match '/Encrypt' -and -not $bytes.Contains('harbour lights')) 'the copy is there and locked' "$($bytes.Length) bytes"
+    Verdict (-not [IO.File]::ReadAllText($open).Contains('/Encrypt')) 'and the file it was made from is as it was' "$((Get-Item $open).Length) bytes"
+    Shoot 'locked-copy-saved'
+  }
+  Step 'a copy with a password is opened' {
+    $script:again = Start-Window "`"$copy`""
+    $id = $script:again.Id
+    $line = Wait-For $id { $_.Name -eq 'Password' -and $_.Kind -eq 'Edit' } 60
+    Verdict ($null -ne $line) 'the copy asks for its password' "the keyboard at $(Get-Focus)"
+    $line.Element.SetFocus()
+    Type-Keys 'nineteen herons{ENTER}'
+    $next = Wait-For $id { $_.Name -eq 'Next Page' -and $_.Kind -eq 'Button' } 30
+    $still = Wait-For $id { $_.Name -eq 'Password' -and $_.Kind -eq 'Edit' } 1
+    Verdict ($null -ne $next -and $null -eq $still) 'and opens with it' "asked again: $($null -ne $still)"
+    Shoot 'locked-copy-opened'
+  }
+} finally {
+  foreach ($one in $from, $again) { if ($null -ne $one -and -not $one.HasExited) { Stop-Process -Id $one.Id -Force } }
+  Remove-Item $open, $copy -ErrorAction SilentlyContinue
 }
 
 # The last files: the question once, the list, the place one stopped at, and a window without a document, which

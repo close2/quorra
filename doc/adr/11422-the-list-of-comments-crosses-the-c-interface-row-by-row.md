@@ -30,6 +30,6 @@ A document of 50 000 comments on 1000 pages is the size this was tried with, on 
 
 - The chosen rows are given and taken as runs, first and how many, so *all of them* is one pair of numbers.
 - A comment pointed at has a ring on the page. It is among the marks the caller already draws, and `quorra_window_comment_ring` says where it is.
-- A row of the list has no menu on a right click yet.
+- A row of the list has a menu, which the caller makes of the acts it is told ([11445](11445-the-menu-of-a-comment-s-row-on-windows-is-made-of-the-buttons-over-the-rows.md)).
 
 Twenty-one functions; no structure changes, and no act is new.

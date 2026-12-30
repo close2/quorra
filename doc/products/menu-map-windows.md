@@ -309,7 +309,7 @@ Right click, or the menu key opens the menu of what lies under the pointer. **Fi
 | an entry of the contents | Go There · — · Rename · Set to This Place · Add One Beneath · — · Delete |
 | a layer | Show · Show Only This · — · Rename · Lock · Print It |
 | an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
-| a comment in the panel | Go There · Reply · Done · Delete |
+| a comment in the panel | Reply · Done · Change · Delete; for several Done · Accept · Reject · Delete · four colours (there; ADR 11445). Choosing the row already goes there |
 | a tab | Close Tab · Reopen Closed Tab · Open Recent… · Close the Others · — · Show in File Explorer · Copy the Path · Split ▸ |
 | a line of the message bar | what the line itself offers, and Hide It |
 | the row or the task bar | Change the Row… · Hide the Task Bar |

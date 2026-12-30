@@ -278,6 +278,7 @@ internal sealed class CommentsPanel
         list.SelectionChanged += (_, _) => Asked();
         list.DoubleTapped += (_, _) => commit("a comment opened", open => open.OpenComment());
         list.PreviewKeyDown += (_, e) => e.Handled = Pressed(e.Key);
+        list.ContextRequested += (_, e) => guard("the menu of a comment", () => MenuAsked(e));
         // Whoever scrolls the list is reading it, so it stays where it is brought: with the wheel, with the
         // bar at its edge and with a finger.
         list.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => Hold()), true);
@@ -625,6 +626,71 @@ internal sealed class CommentsPanel
         {
             TakeTheKeyboard();
         }
+    }
+
+    // The menu of a row, by the right button, a long press or the menu key: what the buttons over the rows do,
+    // for the rows that are chosen. A row that is not one of them is chosen first, as by a click (ADR 11445).
+    private void MenuAsked(ContextRequestedEventArgs e)
+    {
+        if (Above<ListViewItem>(e.OriginalSource) is not ListViewItem item)
+        {
+            return;
+        }
+        e.Handled = true;
+        int row = list.IndexFromContainer(item);
+        if (row < 0)
+        {
+            return;
+        }
+        if (!chosen.Any(run => row >= run.First && row < run.First + run.Many))
+        {
+            commit("a comment chosen for its menu", open => open.ChooseComments(new List<RowsRun> { new(row, 1) }));
+        }
+        bool pointed = e.TryGetPosition(item, out Windows.Foundation.Point at);
+        // The library's answer to the choice comes first: it says which acts there are.
+        list.DispatcherQueue.TryEnqueue(() => guard("the menu of a comment shown", () =>
+        {
+            if (actsShown.Count == 0 || (list.ContainerFromIndex(row) as ListViewItem) is not ListViewItem now)
+            {
+                return;
+            }
+            var where = new FlyoutShowOptions();
+            if (pointed)
+            {
+                where.Position = at;
+            }
+            MenuOfActs().ShowAt(now, where);
+        }));
+    }
+
+    private MenuFlyout MenuOfActs()
+    {
+        var menu = new MenuFlyout();
+        foreach (CommentAct act in actsShown)
+        {
+            BoxButton button = act.Button;
+            MenuFlyoutItem line = button.On is bool on ? new ToggleMenuFlyoutItem { IsChecked = on } : new MenuFlyoutItem();
+            line.Text = button.Label;
+            // As on the buttons: one that can do nothing now can still be reached, since its tip says why.
+            line.Opacity = button.Enabled ? 1.0 : CommandLook.Dimmed;
+            AutomationProperties.SetItemStatus(line, button.Enabled ? string.Empty : "Unavailable");
+            Tells(line, button.Tip);
+            line.Click += (_, _) =>
+            {
+                if (button.Enabled)
+                {
+                    commit("comments acted on", open => open.ActOnComments(button.Which));
+                }
+                else
+                {
+                    say(button.Tip);
+                }
+            };
+            menu.Items.Add(line);
+        }
+        string name = chosen.Sum(run => run.Many) > 1 ? "For these comments" : "For this comment";
+        menu.Opened += (_, _) => PointerMenu.Name<MenuFlyoutPresenter>(menu.Items[0], name);
+        return menu;
     }
 
     // Whether the keyboard is on `one` or in it.
