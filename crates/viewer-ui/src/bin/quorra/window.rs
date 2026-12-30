@@ -317,6 +317,15 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // What a person changed is written down a few seconds later (ADR 11291).
+        if let Some(due) = self.look_at_the_unsaved_changes() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         // A line for something done goes in its time (ADR 11213).
         if let Some(due) = self.look_at_the_line() {
             let flow = match event_loop.control_flow() {
@@ -1211,6 +1220,7 @@ impl App {
             // §7.11.4's three file commands, each on a typed line where the toolkit windows put a
             // dialogue (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(),
             // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
             // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
             // what closes it and sends `Find::Stop`.
@@ -1266,11 +1276,9 @@ impl App {
             // sends no `Command::Delegate` and places no toolkit control: what it draws is the
             // widget's own appearance stream, which is inside that rectangle by construction. So
             // the answer is the same one the native hosts give for a page whose controls all fit.
-            viewer_host::WindowAct::FitControls => tell!(
-                "note: every §12.7 control on this page already fits its /Rect — this host draws \
-                 the widget's own appearance rather than placing a toolkit control, so there is \
-                 no minimum size to magnify for"
-            ),
+            viewer_host::WindowAct::FitControls => {
+                tell!("note: every field on this page has room as it is");
+            }
             // §12.5.6.6: whether the next drag draws a text box is a mode this host is in, and
             // `viewer-core` has no opinion about chrome by construction (rule 5). The command
             // goes out on the *release*, with both corners.

@@ -313,7 +313,8 @@ impl Host {
                         page::thumbnail(image)
                             .inspect_err(|error| {
                                 viewer_host::say!(
-                                    "note: cannot show page {index}'s /Thumb: {error}"
+                                    "note: the small picture of page {index} cannot be shown: \
+                                     {error}"
                                 );
                             })
                             .ok()

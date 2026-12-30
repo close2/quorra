@@ -390,7 +390,7 @@ fn a_floating_window_of_its_own_shows_the_clip_in_the_gtk_window() {
     assert!(
         said.borrow()
             .iter()
-            .any(|line| line.contains("which the window manager places")),
+            .any(|line| line.contains("where the system puts it")),
         "{:?}",
         said.borrow()
     );
@@ -422,7 +422,7 @@ fn a_full_screen_window_goes_on_the_monitor_its_specifier_names_in_the_gtk_windo
     assert!(
         said.borrow()
             .iter()
-            .any(|line| line.contains("shown full screen on") && line.contains("greatest area")),
+            .any(|line| line.contains("shown on the whole of")),
         "{:?}",
         said.borrow()
     );

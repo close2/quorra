@@ -48,6 +48,9 @@ mod arranging;
 mod arranging_tests;
 #[cfg(test)]
 mod asker_tests;
+mod changes;
+#[cfg(test)]
+mod changes_tests;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -350,6 +353,7 @@ impl Window {
     ) -> Result<Self, Status> {
         let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
         window.state.keeper = settings.keeper();
+        window.state.shelf = window.state.keeper.shelf(CODEC);
         Ok(window)
     }
 
@@ -572,9 +576,6 @@ impl Window {
             self.after_the_gesture(pointed);
             self.settle();
             return (ActKind::Nothing, 0.0);
-        }
-        if Self::is_the_copy_s_chord(key, held) {
-            return (ActKind::SaveCopy, 0.0);
         }
         // The page has the keyboard: a control the caller placed over it that has it keeps its own
         // keys, and does not pass them here.
@@ -1322,6 +1323,7 @@ impl Window {
                 return ActKind::of(act);
             }
             WindowAct::Find
+            | WindowAct::SaveCopy
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges
@@ -1549,6 +1551,13 @@ impl Window {
     }
 }
 
+/// How a command becomes bytes in the list of what a person has not saved: as it crosses to a confined
+/// worker (ADR 11291).
+const CODEC: viewer_host::left_unsaved::Codec = viewer_host::left_unsaved::Codec {
+    encode: viewer_confined::wire::encode_command,
+    decode: viewer_confined::wire::decode_command,
+};
+
 /// What the window says of a key it kept until its page was there and that then came to an act the caller
 /// carries out: the caller has long been answered that there is none.
 const KEPT_FOR_THE_CALLER: &str = "the page this key was for had still to be read; press it again";
@@ -1557,9 +1566,7 @@ const KEPT_FOR_THE_CALLER: &str = "the page this key was for had still to be rea
 /// what a window prints: this library prints nothing, so its sentences are kept where they are owed.
 fn keep_for_the_notices(what: &str) {
     if !what.is_empty() {
-        let _ = viewer_host::message_line::kept::printed(viewer_host::terminal::line(
-            format_args!("{what}"),
-        )); // What it gives back is the line for a terminal.
+        viewer_host::message_line::kept::printed(what);
     }
 }
 
@@ -1579,8 +1586,9 @@ impl NativeWindow for Window {
             return;
         }
         keep_for_the_notices(what);
+        let what = viewer_host::plain::plain(what).into_owned();
         what.clone_into(&mut self.status);
-        self.owing.owe(Owed::Said(what.to_owned()));
+        self.owing.owe(Owed::Said(what));
     }
 
     /// Kept for the list of notices where the caller shows a line above the page, which says the same
@@ -1595,6 +1603,10 @@ impl NativeWindow for Window {
 
     fn message_row(&self) -> u32 {
         self.line.height
+    }
+
+    fn bar_row(&self) -> u32 {
+        self.line.bar
     }
 
     /// The caller reads the row after each call and gives the page's area its new size; the page is

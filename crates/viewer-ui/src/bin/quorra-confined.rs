@@ -107,6 +107,8 @@ mod exchange;
 mod frames;
 #[path = "quorra-confined/input.rs"]
 mod input;
+#[path = "quorra-confined/left_unsaved.rs"]
+mod left_unsaved;
 #[path = "quorra-confined/permissions.rs"]
 mod permissions;
 #[path = "quorra-confined/pricing.rs"]
@@ -373,6 +375,8 @@ struct Host {
     /// The editing commands sent for the document, which a worker that replaces a dead one is sent
     /// again (ADR 9821).
     kept: viewer_host::kept_edits::KeptEdits,
+    /// The list of what is not saved, for after a crash (ADR 10983).
+    left: viewer_host::left_unsaved::ByQuestion,
     /// §12.9's measuring mode and its points, shared with the other windows' rule for when a
     /// press is a point (ADR 1191).
     measuring: viewer_host::Measuring,
@@ -514,6 +518,7 @@ impl Host {
             zoom_wheel: viewer_host::ZoomWheel::default(),
             edits: viewer_host::unsaved::Edits::default(),
             kept: viewer_host::kept_edits::KeptEdits::default(),
+            left: viewer_host::left_unsaved::ByQuestion::default(),
             measuring: viewer_host::Measuring::default(),
             cursor: (0.0, 0.0),
             print: printing::Print::default(),
@@ -682,6 +687,7 @@ impl ApplicationHandler<Woken> for Host {
         if !self.busy() && !self.held.is_empty() {
             self.release_held();
         }
+        self.look_at_the_list();
         self.make_again();
         let mut changed = false;
         // A page the processor drew whole, and a window of one it draws as the window shows it
@@ -774,7 +780,9 @@ impl Host {
     /// The drawing thread is joined on the way out; a hostile page still on it would hold the join
     /// for as long as it liked, so it is taken back first.
     fn leave(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(said) = self.closing_said() {
+        if self.left.closes(&self.kept, &self.file) {
+            viewer_host::say!("note: {}", viewer_host::left_unsaved::WRITTEN_DOWN);
+        } else if let Some(said) = self.closing_said() {
             viewer_host::say!("note: {said}");
         }
         if let Some(said) = self
@@ -825,6 +833,7 @@ impl Host {
                 .job
                 .is_some()
                 .then_some(viewer_host::printing::POLL),
+            self.left.interval(),
         ]
         .into_iter()
         .flatten()
@@ -870,6 +879,7 @@ fn main() {
         viewer_host::say!("note: {owed}");
     }
     let mut host = Host::launched_with(arguments, began);
+    host.left.shelf = keeper.shelf(left_unsaved::CODEC);
     host.keeper = keeper;
     host.anticipate();
     let event_loop = EventLoop::<Woken>::with_user_event()

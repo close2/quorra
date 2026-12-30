@@ -663,6 +663,9 @@ pub enum WindowAct {
     /// A window act for [`Self::OpenDocument`]'s reason: the file the save is written to is the
     /// window's, and what crosses is [`viewer_core::Command::SaveRevocation`]. ADR 4216.
     SaveRevocation,
+    /// Ask where a copy of the document with what the person added goes, and write it there (ADR
+    /// 10842 point 2). A window act because the question is a dialogue of the window's own.
+    SaveCopy,
     /// Open the next of the document's signatures' signed revisions in a tab of its own, titled
     /// with the signature and read-only (`doc/questions/A1198`, ADR 3992).
     ///
@@ -1003,6 +1006,13 @@ pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Op
             Meaning::Send(Command::RotateView(RotateView::Right))
         }
         Key::C => Meaning::Window(WindowAct::Copy),
+        // Where the copy goes is asked in a dialogue, which goes away while a presentation is running.
+        Key::S if held.shift => {
+            if matches!(mode, Mode::Presenting) {
+                return None;
+            }
+            Meaning::Window(WindowAct::SaveCopy)
+        }
         Key::S => Meaning::Send(Command::Save),
         // §7.6.4.2's bit 3 is asked by the message this act sends once the window knows what
         // sheet the person chose; the key names the job (ADR 1180).

@@ -172,11 +172,12 @@ fn encode_deed(writer: &mut Writer, deed: &Deed) {
         Deed::Attached { file } => {
             writer.u8(k::ATTACHED).str(file);
         }
-        Deed::Information { key, value } => {
+        Deed::Information { key, value, stated } => {
             writer
                 .u8(k::INFORMATION)
                 .str(key)
-                .option_str(value.as_deref());
+                .option_str(value.as_deref())
+                .bool(*stated);
         }
         Deed::MetadataTakenOut { name } => {
             writer.u8(k::METADATA_TAKEN_OUT).str(name);
@@ -260,6 +261,7 @@ fn decode_deed(reader: &mut Reader<'_>, outermost: bool) -> Result<Deed, Protoco
         k::INFORMATION => Deed::Information {
             key: reader.string("an entry of the document's information")?,
             value: reader.option_string("what that entry says")?,
+            stated: reader.bool("whether the file says something there")?,
         },
         k::METADATA_TAKEN_OUT => Deed::MetadataTakenOut {
             name: reader.string("a property's name")?,
@@ -385,6 +387,7 @@ mod tests {
             Deed::Information {
                 key: "Title".to_owned(),
                 value: Some("a".to_owned()),
+                stated: true,
             },
             Deed::MetadataTakenOut {
                 name: "b".to_owned(),

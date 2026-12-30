@@ -6,9 +6,10 @@
 //! all three hosts make and are stated once in `viewer_host::policy`; what stays here is the
 //! sentence a person in a terminal reads, because that part is this window's.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use viewer_core::Purpose;
+use viewer_host::message_line::{Reply, Subject, about};
 
 use crate::app::App;
 
@@ -120,19 +121,31 @@ impl App {
         }
     }
 
-    /// §7.5.6's update of `document`, written beside it rather than over it or an earlier update, by
-    /// the writer every window uses (ADR 4031). Answers whether the bytes are on disk, which is
+    /// §7.5.6's update of a `document` that has no file of its own, written beside the one it came
+    /// from, by the writer every window uses (ADR 4031), or as the copy asked for. Answers whether the bytes are on disk, which is
     /// what takes the unsaved mark off (ADR 8415).
     pub(crate) fn write_saved(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) -> bool {
         let Some(path) = self.path_of(document) else {
             viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return false;
         };
-        self.said_of_a_save(viewer_host::saving::saved(&path, bytes))
+        let said = match self.copy_place(document) {
+            Some(place) => viewer_host::saving::copied(&place, bytes),
+            None => viewer_host::saving::saved(&path, bytes),
+        };
+        self.said_of_a_save(said)
     }
 
-    /// [`Self::write_saved`], for a document on disk: its file is copied from the handle the viewer
-    /// reads it by, and the update written after it (ADR 10158).
+    /// The place chosen for the save of `document` that is being written, once.
+    fn copy_place(&mut self, document: viewer_core::DocumentId) -> Option<PathBuf> {
+        self.copy_to
+            .take_if(|(copied, _)| *copied == document)
+            .map(|(_, place)| place)
+    }
+
+    /// A document on disk saved: its file is copied from the handle the viewer reads it by, and the
+    /// update written after it (ADR 10158), into the file itself, beside it or as a copy
+    /// (`viewer_host::saving::save_update`, ADR 11289).
     pub(crate) fn write_appended(
         &mut self,
         document: viewer_core::DocumentId,
@@ -143,14 +156,112 @@ impl App {
             viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return false;
         };
-        self.said_of_a_save(viewer_host::saving::appended(&path, &original, update))
+        if let Some(place) = self.copy_place(document) {
+            let said = viewer_host::saving::copied_with_an_update(&place, &original, update);
+            return self.said_of_a_save(said);
+        }
+        self.messages.withdraw(Some(document), Subject::WhereToSave);
+        let to = self.look.save;
+        let Some(keeping) = self.keeping_of(document) else {
+            return false;
+        };
+        let stands = keeping.stands.as_ref();
+        match viewer_host::saving::save_update(&path, &original, update, to, stands) {
+            Ok(landed) => {
+                if landed.whither == viewer_host::saving::Whither::Into {
+                    keeping.stands.clone_from(&landed.stands);
+                }
+                self.raise(about::landed(&landed));
+                viewer_host::tell!("{}", landed.sentence());
+                self.say_what_is_still_there(document);
+                true
+            }
+            Err(refusal) => self.said_of_a_save(Err(refusal)),
+        }
+    }
+
+    /// What the window holds of `document`, in front or parked.
+    pub(crate) fn keeping_of(
+        &mut self,
+        document: viewer_core::DocumentId,
+    ) -> Option<&mut viewer_host::keeping::Keeping> {
+        if self.documents.focused() == document {
+            return Some(&mut self.keeping);
+        }
+        self.documents
+            .parked_mut(document)
+            .map(|showing| &mut showing.keeping)
+    }
+
+    /// After a save: that what was changed or taken away is still in the file, until the person
+    /// wants no more word of it (ADR 11290).
+    fn say_what_is_still_there(&mut self, document: viewer_core::DocumentId) {
+        if !self.look.earlier_text_known
+            && viewer_host::past::leaves_earlier_text(&self.viewer.past(document))
+        {
+            let front = self.documents.focused();
+            self.messages.withdraw(Some(front), Subject::Saved);
+            self.raise(about::earlier_text());
+        }
+    }
+
+    /// Reads what the person keeps about saving, where nothing has yet: page one is up, or a save came
+    /// before it.
+    pub(crate) fn read_the_rest_of_the_settings(&mut self) {
+        for said in self.keeper.the_rest(&mut self.look) {
+            viewer_host::say!("note: {said}");
+        }
+    }
+
+    /// Whether this save has to wait, because nobody has said yet where saves go: then the question
+    /// stands in the line, and its answer makes the save (ADR 11288).
+    pub(crate) fn asks_where(&mut self) -> bool {
+        self.read_the_rest_of_the_settings();
+        let front = self.documents.focused();
+        let file = self.viewer.file_of(front);
+        if self.copy_to.is_some()
+            || self.presenting.full_screen()
+            || !viewer_host::keeping::asks_where(self.look.save, self.dirty, file.as_ref())
+        {
+            return false;
+        }
+        self.save_held_for = Some(front);
+        self.raise(about::where_to_save());
+        true
+    }
+
+    /// The person answered a line that asks something.
+    pub(crate) fn replied(&mut self, reply: Reply) {
+        let front = self.documents.focused();
+        match reply {
+            Reply::SaveTo(to) => {
+                self.save_goes(to);
+                if self.save_held_for.take() == Some(front) {
+                    self.dispatch(viewer_core::Command::Save);
+                }
+            }
+            Reply::EarlierTextKnown => {
+                self.look.earlier_text_known = true;
+                self.messages.withdraw(Some(front), Subject::EarlierText);
+                self.keep_setting(viewer_host::kept_settings::Value::EarlierText(false));
+            }
+            Reply::PutBack => self.want_the_changes_back(),
+            Reply::ThrowAway => self.throw_the_changes_away(),
+            Reply::KeepAnyway => self.keep_the_changes_anyway(),
+        }
+    }
+
+    /// Saves go to `to` from now on.
+    pub(crate) fn save_goes(&mut self, to: viewer_host::saving::SaveTo) {
+        self.look.save = to;
+        let front = self.documents.focused();
+        self.messages.withdraw(Some(front), Subject::WhereToSave);
+        self.keep_setting(viewer_host::kept_settings::Value::Save(to));
     }
 
     /// Says what a save came to, and answers whether the bytes are on disk.
-    fn said_of_a_save(&mut self, said: Result<String, String>) -> bool {
-        self.raise(viewer_host::message_line::about::written(
-            said.as_deref().map_err(String::as_str),
-        ));
+    pub(crate) fn said_of_a_save(&mut self, said: Result<String, String>) -> bool {
+        self.raise(about::written(said.as_deref().map_err(String::as_str)));
         match said {
             Ok(said) => {
                 viewer_host::tell!("{said}");

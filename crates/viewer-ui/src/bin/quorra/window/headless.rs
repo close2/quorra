@@ -40,6 +40,8 @@ mod pcm_stream;
 mod held_annotation;
 #[path = "headless/replaced_file.rs"]
 mod replaced_file;
+#[path = "headless/saving.rs"]
+mod saving;
 #[path = "headless/searches.rs"]
 mod searches;
 
@@ -55,6 +57,8 @@ mod context_menu;
 mod kept_settings;
 #[path = "headless/keys_everybody_knows.rs"]
 mod keys_everybody_knows;
+#[path = "headless/left_unsaved.rs"]
+mod left_unsaved;
 #[path = "headless/message_line.rs"]
 mod message_line;
 #[path = "headless/signature_report.rs"]
@@ -181,7 +185,11 @@ fn launched(
         ahead: None,
         instancing: None,
         launch,
-        look: viewer_host::kept_settings::Look::default(),
+        // Somebody who has said where saves go, which `saving` asks about.
+        look: viewer_host::kept_settings::Look {
+            save: viewer_host::saving::SaveTo::Beside,
+            ..Default::default()
+        },
         keeper: viewer_host::kept_settings::Keeper::default(),
     })
 }

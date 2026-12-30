@@ -279,7 +279,10 @@ pub(super) fn a_window_opening_beside(
     )
     .expect("the committed document is on disk");
     let app = super::test_application::registered();
-    Host::open(&app, opening, Trace::off(Instant::now()))
+    let host = Host::open(&app, opening, Trace::off(Instant::now()));
+    // Somebody who has said where saves go: the question is the tests' that are about it.
+    host.borrow_mut().state.look.save = viewer_host::saving::SaveTo::Beside;
+    host
 }
 
 /// **The Cyrillic `щ` and the panel's menu entry each move the panel**, as `o` does; without its
@@ -321,7 +324,7 @@ fn a_russian_o_key_and_the_menu_reach_what_the_keys_reach() {
         .position(|entry| entry.label == "Layers")
         .expect("the panel's tabs have entries");
     let said = host.ui.status.text();
-    assert!(said.contains("substitute"), "{said}");
+    assert!(said.contains("shown in another font"), "{said}");
     host.choose_command(layers);
     assert!(host.panel_wanted, "the entry shows the panel");
     let shown = host.ui.tabs.current_page();

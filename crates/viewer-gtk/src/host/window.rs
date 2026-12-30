@@ -58,8 +58,11 @@ impl Host {
         if what.is_empty() {
             return;
         }
-        let what = &viewer_host::untrusted::said(what, viewer_host::untrusted::SENTENCE_BYTES);
         viewer_host::tell!("note: {what}");
+        let what = &viewer_host::untrusted::said(
+            &viewer_host::plain::plain(what),
+            viewer_host::untrusted::SENTENCE_BYTES,
+        );
         self.ui.status.set_text(what);
         // The label ellipsizes at the end, so a long sentence loses its tail — and the longest
         // sentence this window says is the one that names the way out of a refusal, whose tail is
@@ -77,7 +80,7 @@ impl Host {
         let lane = self.state.title_notes();
         self.ui
             .window
-            .set_title(Some(&viewer_host::terminal::line(format_args!(
+            .set_title(Some(&viewer_host::terminal::title(format_args!(
                 "{mark}{} — {}{lane}",
                 self.named(),
                 self.state.showing.caption
@@ -245,9 +248,9 @@ impl Host {
 /// GTK 4 removed the call that placed a top-level window, and on Wayland no client places its own
 /// window at all; the position is the platform's. A departure the toolkit made rather than one this
 /// program decided, and said once when the document opens rather than dropped (ADR 1429).
-pub(super) const NO_POSITION_TO_SET: &str = "this document asks for its window in the centre of the screen \
-                                  (§12.2's /CenterWindow); GTK 4 gives a program no way to place \
-                                  its own window, so it stays where the platform put it";
+pub(super) const NO_POSITION_TO_SET: &str = "this document asks for its window in the centre of \
+     the screen (§12.2's /CenterWindow), and this system lets no program place its own window, so \
+     it stays where the platform put it";
 
 pub(super) fn named(path: &Path) -> String {
     viewer_host::documents::label(path)

@@ -16,11 +16,14 @@
 use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKind};
 use crate::status::Status;
 
-/// The words of a window that keeps how the person had it: its size, the form of its tools, and the two
-/// about the file they are kept in. A handle that no such window stands behind knows none of them.
-const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 4] = [
+/// The words of a window that keeps how the person had it: its size, the form of its tools, where its
+/// saves go, which note about them it still gives, and the two about the file they are kept in. A handle that no such
+/// window stands behind knows none of them.
+const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 6] = [
     viewer_host::kept_settings::WINDOW_SIZE,
     viewer_host::kept_settings::TOOLS,
+    viewer_host::kept_settings::SAVE,
+    viewer_host::kept_settings::EARLIER_TEXT,
     viewer_host::kept_settings::AS_DELIVERED,
     viewer_host::kept_settings::SETTINGS,
 ];
@@ -234,11 +237,10 @@ impl Stated {
     /// directory that is not one, a level its word does not take; the sentence is
     /// [`Self::refusal`], and nothing changes.
     pub fn take(&mut self, word: &str, next: Option<&str>) -> Result<usize, Status> {
-        if self.kept.is_none()
-            && OF_A_WINDOW_THAT_KEEPS_ITS_LOOK
-                .iter()
-                .any(|own| word.starts_with(own))
-        {
+        let for_a_kept_look = OF_A_WINDOW_THAT_KEEPS_ITS_LOOK
+            .iter()
+            .any(|own| word.starts_with(own));
+        if self.kept.is_none() && for_a_kept_look {
             return Ok(0);
         }
         let mut rest = next.into_iter();
@@ -369,6 +371,8 @@ mod tests {
             "--window-size=800x600",
             "--window-size=wide",
             "--tools=row",
+            "--save=beside",
+            "--earlier-text-note=off",
             "--as-delivered",
             "--settings",
         ] {

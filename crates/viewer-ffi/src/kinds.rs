@@ -1195,11 +1195,19 @@ pub enum RowKind {
     Extract = 2,
     /// A row that does nothing — §8.11.4.3's leading text string is a heading, not a layer.
     Inert = 3,
+    /// A line of *What I Changed*: `quorra_window_change` goes to where it was done.
+    ShowChange = 4,
+    /// Everything after that line taken back, or everything up to it done again.
+    BackTo = 5,
+    /// That line taken out by itself.
+    TakeOut = 6,
+    /// The list written out, for the clipboard.
+    CopyChanges = 7,
 }
 
 impl RowKind {
     /// How many kinds this build has.
-    pub const COUNT: u32 = 4;
+    pub const COUNT: u32 = 8;
 
     /// The kind for a number, or `None` for one this build does not define.
     #[must_use]
@@ -1209,6 +1217,10 @@ impl RowKind {
             1 => Self::Toggle,
             2 => Self::Extract,
             3 => Self::Inert,
+            4 => Self::ShowChange,
+            5 => Self::BackTo,
+            6 => Self::TakeOut,
+            7 => Self::CopyChanges,
             _ => return None,
         })
     }
@@ -1221,6 +1233,10 @@ impl RowKind {
             Self::Toggle => "Toggle\0",
             Self::Extract => "Extract\0",
             Self::Inert => "Inert\0",
+            Self::ShowChange => "ShowChange\0",
+            Self::BackTo => "BackTo\0",
+            Self::TakeOut => "TakeOut\0",
+            Self::CopyChanges => "CopyChanges\0",
         }
     }
 

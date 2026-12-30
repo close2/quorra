@@ -20,8 +20,8 @@ impl Host {
             self.start_the_clock();
             self.dispatch(Command::Present(PresentationMode::On));
             self.say(
-                "presenting full screen (§7.7.2's FullScreen page mode) — §12.4.4's /Dur advances \
-                 the page, its /Trans is drawn, and Escape comes back",
+                "This is shown on the whole screen. Pages turn by themselves where the document \
+                 says so. Escape comes back.",
             );
         } else {
             self.stop_the_clock();
@@ -31,7 +31,10 @@ impl Host {
             // goes back is what the reader had — a choice rather than a reading (ADR 0470).
             match self.state.presenting.on_exit() {
                 Some(mode) => {
-                    self.say(&format!("§12.2's /NonFullScreenPageMode asks for {mode:?}"));
+                    self.say(&format!(
+                        "This is shown in its window again, in the way the document \
+                         asks for (ISO 32000-2 §12.2's /NonFullScreenPageMode: {mode:?})"
+                    ));
                     self.panel_asked = viewer_host::Tab::of_page_mode(mode);
                     self.panel_shown = self.panel_asked.is_some();
                 }

@@ -235,6 +235,60 @@ fn a_worker_that_dies_over_unsaved_work_is_followed_by_one_that_has_it() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// **A window that ends with changes in it leaves them written down, and the next one puts them back**
+/// (ADRs 10983, 11293), behind what a save put into the file: unsaved again, with their undo.
+#[gtk4::test]
+fn what_a_window_that_ended_had_not_saved_is_put_back_by_the_next() {
+    use viewer_host::left_unsaved::{Asks, ByQuestion, Shelf};
+    let directory = std::env::temp_dir().join(format!("confined-left-{}", std::process::id()));
+    let shelf = || {
+        ByQuestion::on(Some(Shelf {
+            directory: directory.clone(),
+            codec: crate::CODEC,
+        }))
+    };
+    let path = written("unsaved-left", &a_form());
+    let window = a_window(&path);
+    window.borrow_mut().left = shelf();
+    let into = viewer_host::saving::SaveTo::IntoTheFile;
+    window.borrow().strip.save.set(into);
+    turn_until(&window, "showed page one", |window| shown(window, 0));
+    edit(&window, "Grace");
+    window.borrow_mut().dispatch(Command::Save);
+    settled(&window);
+    turn_until(&window, "was saved", |window| !window.edits.unsaved());
+    edit(&window, "Hedy");
+    window.borrow_mut().closes(unsaved::Closing::Window);
+    assert_eq!(
+        said(&window).as_deref(),
+        Some(viewer_host::left_unsaved::WRITTEN_DOWN)
+    );
+    drop(window);
+
+    let window = a_window(&path);
+    window.borrow_mut().left = shelf();
+    turn_until(&window, "found the list", |window| {
+        window.strip.questions.standing.get()
+    });
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Grace"));
+    let next = window.borrow().workers.saturating_add(1);
+    let answered = window.borrow_mut().left.answered(Asks::PutBack, true);
+    assert_eq!(answered, viewer_host::left_unsaved::Answered::PutBack);
+    window.borrow_mut().keep_looking_at_the_list();
+    turn_until(&window, "put them back", |window| {
+        window.workers == next && window.file.is_open() && !window.kept.is_restoring()
+    });
+    settled(&window);
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Hedy"));
+    assert!(title(&window).starts_with(unsaved::MARK));
+    assert!(window.borrow_mut().pressed(Key::z, ModifierType::empty()));
+    settled(&window);
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Grace"));
+    assert!(!window.borrow().edits.unsaved(), "as the file is");
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// **Edits are not made in a file that changed under them** (ADR 9823): the window opens the file
 /// as it is now, says which changes it did not make again, and its title loses the mark and says
 /// the loss until there is an edit again.

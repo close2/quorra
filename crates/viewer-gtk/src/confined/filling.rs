@@ -46,6 +46,14 @@ use crate::controls::{self, FieldChange, OnAControl, Placed};
 /// Where each control stands in the overlay, in logical pixels, which `get-child-position` reads.
 pub(super) type Positions = Rc<RefCell<Vec<(gtk4::Widget, (f64, f64))>>>;
 
+/// Where the controls placed over `overlay`'s page stand: it asks these, and the window moves them.
+pub(super) fn placed_in(overlay: &gtk4::Overlay) -> Positions {
+    let positions = Positions::default();
+    let placing = Rc::clone(&positions);
+    overlay.connect_get_child_position(move |_, child| position_of(&placing, child));
+    positions
+}
+
 /// The overlay's placement of a control: its corner as [`Positions`] states it, at the size it asks
 /// for, which [`controls::place`] made at least its widget's `/Rect`. `None` for every other child,
 /// which the overlay places itself.

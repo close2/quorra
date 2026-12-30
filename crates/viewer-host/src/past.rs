@@ -141,6 +141,56 @@ const fn state(state: CommentState) -> &'static str {
     }
 }
 
+/// Whether something of `past` that stands changed or took away what the file itself says: §7.5.6
+/// leaves that in the file, where another program can find it (ADR 11290).
+#[must_use]
+pub fn leaves_earlier_text(past: &[PastEntry]) -> bool {
+    let stands = |entry: &&PastEntry| !entry.taken_back && !entry.taken_out;
+    // What the person put there themselves and changed or took away again was never in the file.
+    let was_their_own = |at: Moment| {
+        past.iter().filter(stands).any(|entry| {
+            entry.held_by == Some(HeldBy::Later(at))
+                && matches!(
+                    entry.step.deed,
+                    Deed::Marked { .. }
+                        | Deed::TextBox { .. }
+                        | Deed::Note { .. }
+                        | Deed::Reply { .. }
+                        | Deed::Attached { .. }
+                )
+        })
+    };
+    past.iter()
+        .filter(stands)
+        .filter(|entry| !was_their_own(entry.at))
+        .any(|entry| match &entry.step.deed {
+            Deed::Filled { from, .. } => !from.trim().is_empty(),
+            Deed::Information { stated, .. } => *stated,
+            Deed::TextBoxText { .. }
+            | Deed::MetadataTakenOut { .. }
+            | Deed::NoteText { .. }
+            | Deed::Deleted(_)
+            | Deed::Detached { .. } => true,
+            Deed::Secret { .. }
+            | Deed::Ticked { .. }
+            | Deed::Picked { .. }
+            | Deed::FileChosen { .. }
+            | Deed::GivenUp { .. }
+            | Deed::Marked { .. }
+            | Deed::TextBox { .. }
+            | Deed::Note { .. }
+            | Deed::Reply { .. }
+            | Deed::State(_)
+            | Deed::Moved(_)
+            | Deed::Resized(_)
+            | Deed::Attached { .. }
+            | Deed::Imported
+            | Deed::ByTheDocument
+            | Deed::TakenOut { .. }
+            | Deed::Saved => false,
+        })
+}
+
 /// What was done and where, in one sentence without its full stop.
 #[must_use]
 pub fn sentence(step: &Step) -> String {
@@ -192,7 +242,7 @@ fn within(step: &Step, most: usize) -> String {
         Deed::Moved(what) => format!("{}{on} moved", thing(*what)),
         Deed::Resized(what) => format!("{}{on} made another size", thing(*what)),
         Deed::Attached { file } => format!("File{} attached{on}", with(file, most)),
-        Deed::Information { key, value } => {
+        Deed::Information { key, value, .. } => {
             let what = crate::about::spoken(key);
             match value {
                 Some(value) if !value.is_empty() => {

@@ -286,6 +286,7 @@ mod tests {
                 reasons: "It asks.".to_owned(),
                 choice: "Go ahead?".to_owned(),
             },
+            viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
             Rc::new(move |proceed| given.set(Some(proceed))),
         );
         let dialog = gtk4::Window::list_toplevels()

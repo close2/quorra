@@ -4325,6 +4325,8 @@ pub struct QuestionCard {
     /// 1628): the title naming the document, the keys that answer it, and the entry an
     /// `app.response` is typed into.
     script: Option<ScriptAsked>,
+    /// What the two keys do, where the question says so itself.
+    answers: Option<viewer_host::restriction::Answers>,
 }
 
 /// A script's question as [`QuestionCard`] holds it.
@@ -4352,6 +4354,17 @@ impl QuestionCard {
         self.shown = true;
         self.reasons.clone_from(&words.reasons);
         self.choice.clone_from(&words.choice);
+        self.answers = None;
+    }
+
+    /// [`Self::ask`], where the two keys do what `answers` say (ADR 11126, sentence 4).
+    pub fn ask_with(
+        &mut self,
+        words: &viewer_host::Question,
+        answers: viewer_host::restriction::Answers,
+    ) {
+        self.ask(words);
+        self.answers = Some(answers);
     }
 
     /// Puts a script's question up: `app.alert`'s message with the keys for its buttons, or
@@ -4417,18 +4430,18 @@ impl QuestionCard {
         self.reasons = String::new();
         self.choice = String::new();
         self.script = None;
+        self.answers = None;
     }
 
     /// The line that names each key and the answer it gives.
     fn keys(&self) -> String {
-        match &self.script {
-            Some(asked) => asked.keys.clone(),
-            None => format!(
-                "Enter — {}   ·   Escape — {}",
-                viewer_host::restriction::GO_AHEAD,
-                viewer_host::restriction::DO_NOT
-            ),
+        if let Some(asked) = &self.script {
+            return asked.keys.clone();
         }
+        let answers = self
+            .answers
+            .unwrap_or(viewer_host::restriction::Answers::GO_AHEAD_OR_NOT); // not a repair: the card's usual two.
+        format!("Enter — {}   ·   Escape — {}", answers.yes, answers.no)
     }
 
     /// The card's lines in a window `tall` device pixels high, each with whether it is this program's own,
@@ -5388,8 +5401,12 @@ mod tests {
             .map(|(depth, _, note)| (depth, note));
         assert_eq!(
             heading,
-            Some((1.0, "ISO 32000-2 §O.2.1's ef parameter")),
-            "the act heads its levels at the operations' depth, with its clause"
+            Some((
+                1.0,
+                "Opening a file carried inside the document, where the address of the \
+                         document asks for it"
+            )),
+            "the act heads its levels at the operations' depth, with what it is"
         );
         let mut card = RestrictionsCard::default();
         card.toggle(restrictions.rows());

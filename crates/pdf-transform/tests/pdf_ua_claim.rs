@@ -1605,3 +1605,74 @@ fn a_link_whose_page_stays_behind_loses_its_destination_and_keeps_the_claim() {
         assert_eq!(link_entries(&output), expected);
     }
 }
+
+/// A walk over a validator that stands still (ADR 11306), with a shell script in its place.
+#[cfg(target_os = "linux")]
+mod standing_still {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    /// A program that stands in for veraPDF: `body` is its shell script.
+    fn stand_in(name: &str, body: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stand-in-{name}"));
+        if directory.exists() {
+            std::fs::remove_dir_all(&directory).expect("the last run's directory is removed");
+        }
+        std::fs::create_dir_all(&directory).expect("a directory of its own");
+        let program = directory.join("verapdf");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\ncd '{}'\n{body}\n", directory.display()),
+        )
+        .expect("the script is written");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("and may be run");
+        (program, directory)
+    }
+
+    /// Whether the process whose number is in `file` is still there and not merely unreaped.
+    fn runs(file: &Path) -> bool {
+        let number = std::fs::read_to_string(file).expect("the worker wrote its number");
+        std::fs::read_to_string(format!("/proc/{}/stat", number.trim()))
+            .is_ok_and(|stat| !stat.contains(") Z "))
+    }
+
+    /// **A validator that stands still is ended with the worker it started, and asked once more**
+    /// (ADR 11306): the walk goes on with the second try's answers.
+    #[test]
+    fn a_validator_that_stands_still_once_is_ended_and_asked_again() {
+        let (program, directory) = stand_in(
+            "once",
+            "if [ ! -e worker ]; then sleep 600 & echo $! > worker; wait; fi\n\
+         echo 'PASS /a b.pdf ua1'\necho 'FAIL /c.pdf ua1'\necho '  FAIL 7.1-1'",
+        );
+        let files = ["/a b.pdf", "/c.pdf", "/d.pdf"].map(PathBuf::from);
+        let answers =
+            super::shared::verapdf::asked(&program, "ua1", &files, Duration::from_secs(3))
+                .expect("the program is there");
+        assert_eq!(answers.len(), 2);
+        assert_eq!(answers[Path::new("/a b.pdf")], Vec::<String>::new());
+        assert_eq!(answers[Path::new("/c.pdf")], ["7.1-1"]);
+        assert_eq!(
+            super::shared::verapdf::unanswered(&files, &answers),
+            [Path::new("/d.pdf")],
+            "a file without a verdict is named and not taken as answered"
+        );
+        assert!(!runs(&directory.join("worker")), "the worker ended with it");
+    }
+
+    /// **A validator that stands still twice fails the walk by name**: its files have no answer.
+    #[test]
+    #[should_panic(expected = "stood still twice")]
+    fn a_validator_that_stands_still_twice_fails_the_walk() {
+        let (program, _) = stand_in("twice", "exec sleep 600");
+        super::shared::verapdf::asked(
+            &program,
+            "ua1",
+            &[PathBuf::from("/a.pdf")],
+            Duration::from_millis(300),
+        );
+    }
+}

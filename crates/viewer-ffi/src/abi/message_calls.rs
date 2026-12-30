@@ -22,6 +22,21 @@ pub unsafe extern "C" fn quorra_window_message_measured(window: *mut Window, hei
     Status::Ok.code()
 }
 
+/// The caller's bar of a task is `height` device pixels tall, or will be, and stands over the room above
+/// the page. Said when the message line's is.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_bar_measured(window: *mut Window, height: u32) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    window.bar_measured(height);
+    Status::Ok.code()
+}
+
 /// Asked after every call: whether other lines stand than at the last asking, how many there are, and
 /// how far down the page's area is to begin in device pixels.
 ///

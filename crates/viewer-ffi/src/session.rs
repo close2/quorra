@@ -1111,7 +1111,7 @@ mod tests {
                     events.kind(*index) == Ok(EventKind::Reported)
                         && events
                             .describe(*index)
-                            .is_ok_and(|said| said.ends_with("the union's budget"))
+                            .is_ok_and(|said| said.contains("the union's budget"))
                 })
                 .count()
         };

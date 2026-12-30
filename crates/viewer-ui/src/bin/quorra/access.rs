@@ -50,6 +50,7 @@ impl App {
             // platform, a struct with no adapter in it at all — so what came "up" there was a
             // tree with nowhere to publish it. The line now asks `shortfall`, which is the same
             // function the note came from, so the two cannot disagree again.
+            // exact words: for a trace, which no window shows.
             let said = match viewer_accessibility::Bridge::shortfall() {
                 None => "accessibility bridge up",
                 Some(_) => {

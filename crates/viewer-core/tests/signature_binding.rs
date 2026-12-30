@@ -173,7 +173,7 @@ fn a_change_a_certification_does_not_permit_withholds_the_word() {
     assert!(!notes.contains("is locally valid"), "{notes}");
     assert!(
         notes.contains("that signature is not called valid here")
-            && notes.contains("§12.8.2.2's Table 257 does not permit"),
+            && notes.contains("not allowed by the document's author"),
         "{notes}"
     );
 }
@@ -215,7 +215,7 @@ fn a_locked_field_changed_after_signing_withholds_the_word_and_is_named() {
     };
     let notes = report(&locking("PadesFixture"));
     assert!(
-        notes.contains("FieldMDP transform locks (PadesFixture)"),
+        notes.contains("fields that signature locks (PadesFixture)"),
         "{notes}"
     );
     assert!(
@@ -224,7 +224,7 @@ fn a_locked_field_changed_after_signing_withholds_the_word_and_is_named() {
     );
     assert!(!notes.contains("is locally valid"), "{notes}");
     let notes = report(&locking("Other"));
-    assert!(!notes.contains("FieldMDP transform locks ("), "{notes}");
+    assert!(!notes.contains("fields that signature locks ("), "{notes}");
 }
 
 /// **A signed field whose `/Lock` states Table 236's `/P 1` withholds the word from a change after
@@ -300,13 +300,10 @@ fn an_update_that_drops_perms_does_not_lift_the_certification() {
     assert!(!notes.contains("is locally valid"), "{notes}");
     assert!(!notes.contains("that signature is valid"), "{notes}");
     assert!(
-        notes.contains("§12.8.2.2's Table 257 does not permit"),
+        notes.contains("not allowed by the document's author"),
         "{notes}"
     );
-    assert!(
-        notes.contains("a later revision no longer names it in the permissions dictionary"),
-        "{notes}"
-    );
+    assert!(notes.contains("a later save took out"), "{notes}");
 }
 
 /// The same with `/Perms` kept: the restriction was always read where the current catalog still
@@ -319,10 +316,10 @@ fn an_update_that_keeps_perms_is_ranked_as_before() {
     );
     assert!(!notes.contains("is locally valid"), "{notes}");
     assert!(
-        notes.contains("§12.8.2.2's Table 257 does not permit"),
+        notes.contains("not allowed by the document's author"),
         "{notes}"
     );
-    assert!(!notes.contains("a later revision"), "{notes}");
+    assert!(!notes.contains("a later save took"), "{notes}");
 }
 
 /// **A looser `/P` restated after signing does not loosen the certification** (review 2387 Y02).
@@ -366,7 +363,7 @@ fn a_looser_level_restated_after_signing_does_not_loosen_it() {
     let notes = report_under(&bytes, CERTIFIED_ANCHOR);
     assert!(!notes.contains("is locally valid"), "{notes}");
     assert!(
-        notes.contains("§12.8.2.2's Table 257 does not permit"),
+        notes.contains("not allowed by the document's author"),
         "{notes}"
     );
     assert!(notes.contains("a later revision restates it at"), "{notes}");
@@ -431,7 +428,7 @@ fn a_signature_dictionary_rewritten_without_its_transforms_keeps_the_certificati
     assert!(!notes.contains("is locally valid"), "{notes}");
     assert!(!notes.contains("that signature is valid"), "{notes}");
     assert!(
-        notes.contains("§12.8.2.2's Table 257 does not permit"),
+        notes.contains("not allowed by the document's author"),
         "{notes}"
     );
     assert!(
@@ -439,7 +436,7 @@ fn a_signature_dictionary_rewritten_without_its_transforms_keeps_the_certificati
         "the reason shown is the signer's: {notes}"
     );
     assert!(
-        notes.contains("a later revision rewrote that signature's dictionary"),
+        notes.contains("a later save wrote that signature's details anew"),
         "{notes}"
     );
 }
@@ -489,7 +486,7 @@ fn an_update_that_cannot_be_compared_withholds_the_word_and_keeps_the_certificat
     assert!(!notes.contains("is locally valid"), "{notes}");
     assert!(notes.contains("a certification signature"), "{notes}");
     assert!(
-        notes.contains("§12.8.2.2's Table 257 does not permit"),
+        notes.contains("not allowed by the document's author"),
         "{notes}"
     );
     for bytes in [broken, unchained] {
@@ -500,10 +497,7 @@ fn an_update_that_cannot_be_compared_withholds_the_word_and_keeps_the_certificat
             notes.contains("a certification signature"),
             "what was signed is read from the signed bytes: {notes}"
         );
-        assert!(
-            notes.contains("not compared with the revision it signed"),
-            "{notes}"
-        );
+        assert!(notes.contains("is not known to this program"), "{notes}");
     }
 }
 
@@ -669,7 +663,7 @@ fn a_page_changed_after_signing_is_never_called_unchanged() {
 fn an_update_that_changes_nothing_is_told_as_no_change() {
     let notes = report(&updated(&[(4, signature_with(""))]));
     assert!(
-        notes.contains("nothing that §12.8.2.2's Table 257 counts as a change to the document"),
+        notes.contains("nothing that counts as a change to the document"),
         "{notes}"
     );
     let notes = report(&updated(&[]));
@@ -700,7 +694,7 @@ fn the_signer_is_named_by_the_certificate_and_not_by_the_file() {
         "{notes}"
     );
     assert!(
-        notes.contains("the file calls that signer \"The Director, Example Ltd..\" in /Name"),
+        notes.contains("the file calls that signer \"The Director, Example Ltd..\""),
         "{notes}"
     );
     assert!(!report(PADES_VALID).contains("the file calls that signer"));
@@ -718,7 +712,7 @@ fn a_document_time_stamp_is_not_judged_as_a_persons_signature() {
     assert!(!notes.contains("is not called valid"), "{notes}");
     assert!(notes.contains("signature is locally valid"), "{notes}");
     assert!(
-        notes.contains("nothing that §12.8.2.2's Table 257 counts as a change to the document"),
+        notes.contains("nothing that counts as a change to the document"),
         "{notes}"
     );
     assert!(

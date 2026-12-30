@@ -199,7 +199,7 @@ fn no_directory_is_refused_even_at_send() {
     let (said, _) = owed(&mut window);
     assert!(
         said.iter()
-            .any(|line| line.contains("not fetched") && line.contains("--trusted-lists")),
+            .any(|line| line.contains("not fetched") && line.contains("nowhere to keep them")),
         "{said:?}"
     );
     assert!(window.state.refresher.interval().is_none(), "no thread");

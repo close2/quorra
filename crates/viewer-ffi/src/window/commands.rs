@@ -27,11 +27,6 @@ impl Window {
         (act, by, true)
     }
 
-    /// Whether `key` is the chord of *Save a Copy…*, whose place the caller's dialogue asks for.
-    pub(super) fn is_the_copy_s_chord(key: Key, held: Modifiers) -> bool {
-        viewer_host::menu::SAVE_A_COPY.chord(SYSTEM) == Some((key, held))
-    }
-
     /// A person chose the row at `index` of the menus, or pressed its button: what its chord means,
     /// done or handed back as [`Self::press`] does.
     ///
@@ -39,7 +34,7 @@ impl Window {
     ///
     /// [`Status::OutOfRange`] where the menus have no such row.
     pub fn choose(&mut self, index: usize) -> Result<(ActKind, f32), Status> {
-        let entry = *menu::rows().get(index).ok_or(Status::OutOfRange)?;
+        let entry = menu::rows().get(index).ok_or(Status::OutOfRange)?;
         let answer = self.choose_entry(entry);
         self.settle();
         Ok(answer)
@@ -50,9 +45,6 @@ impl Window {
         if let Some(held) = self.state.held() {
             self.say(held);
             return (ActKind::Nothing, 0.0);
-        }
-        if entry.is_the_copy() {
-            return (ActKind::SaveCopy, 0.0);
         }
         let chosen = viewer_host::menu::chosen(SYSTEM, &mut self.state, entry);
         let answer = self.act_on(chosen.decided);
@@ -275,7 +267,9 @@ mod tests {
     #[test]
     fn a_caller_without_a_window_is_told_what_opens_one() {
         let states = menu::states(None);
-        assert_eq!(states.len(), ENTRIES.len() + 1);
+        // Where Save goes is no choice in a window whose system has no way built of putting a file in place.
+        assert_eq!(states.len(), menu::rows().len());
+        assert_eq!(states.len(), ENTRIES.len());
         let usable: Vec<_> = states
             .iter()
             .zip(menu::rows())
@@ -283,7 +277,7 @@ mod tests {
             .map(|(_, entry)| entry.label)
             .collect();
         assert_eq!(usable, ["Open…", "Find a Command…", "Third-Party Notices"]);
-        let print = menu::rows()[row("Print…")];
+        let print = &menu::rows()[row("Print…")];
         assert!(menu::reason(None, print).is_some_and(|said| said.contains("No document")));
         let chosen = menu::chosen_without_a_document;
         assert_eq!(chosen(row("Open…")), Ok(ActKind::OpenDocument));
@@ -306,7 +300,7 @@ mod tests {
     #[test]
     fn a_row_says_its_chord_and_its_picture() {
         use crate::menu::MenuTextKind;
-        let said = |label: &str, kind: MenuTextKind| kind.of(menu::rows()[row(label)]);
+        let said = |label: &str, kind: MenuTextKind| kind.of(&menu::rows()[row(label)]);
         assert_eq!(said("Save a Copy…", MenuTextKind::Chord), "Ctrl+Shift+S");
         assert_eq!(said("Details…", MenuTextKind::Heading), "File");
         assert_eq!(said("Single Page", MenuTextKind::Submenu), "Page Layout");
@@ -452,7 +446,7 @@ mod tests {
         }
         let (dimmed, why) = (0..menu::rows().len())
             .find_map(|index| {
-                let why = menu::reason(Some(&window), menu::rows()[index])?;
+                let why = menu::reason(Some(&window), &menu::rows()[index])?;
                 Some((index, why))
             })
             .expect("something needs what this document has not");

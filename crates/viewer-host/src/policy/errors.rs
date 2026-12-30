@@ -113,8 +113,8 @@ pub enum SettingError {
     /// [`SEPARATIONS`] given *ask* or *warn* by a host with no command line
     /// ([`super::Settings::set`]): a preference with two settings has no question to put.
     #[error(
-        "{SEPARATIONS}: §10.8.3's simulation is a preference with two settings, on and off, and \
-         has no level between them"
+        "{SEPARATIONS}: the simulation of a printing press is a preference with two settings, on \
+         and off, and has no level between them"
     )]
     NoLevelBetween,
 }
@@ -344,8 +344,8 @@ pub enum ChooserRefusal {
 pub enum ExtractionRefusal {
     /// A URI's fragment asked for the file (§O.2.1), not a person.
     #[error(
-        "the URI's fragment asked for this embedded file rather than a person, so it was not \
-         written to disk — open it from the files panel to extract it (ISO 32000-2 §O.2.1)"
+        "the address this document was opened with asked for this file and not a person, so it \
+         was not written to disk — open it from the files panel to extract it (ISO 32000-2 §O.2.1)"
     )]
     Fragment,
     /// An annotation offered the file (§12.5.6.15), and storing it is the person's next act.

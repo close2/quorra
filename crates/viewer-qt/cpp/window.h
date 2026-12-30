@@ -705,6 +705,8 @@ private:
     /// whose file the Rust side attaches, or a list of the attached files' names whose choice it
     /// removes (ADR 4147).
     void chooseFiles(unsigned char files);
+    // The place of a copy, asked in Qt's own dialogue, which asks before a file is written over.
+    void chooseACopy();
     /// §12.5.6.6's text box typed into where it stands: an editor over it on the page, every change
     /// sent at once, so that Escape and a press beside it lose nothing (ADR 11313).
     void editFreeText();

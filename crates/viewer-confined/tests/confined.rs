@@ -2152,7 +2152,7 @@ fn a_type_1_grids_fault_crosses_after_a_worker_drawn_window() {
     let is_a_fault = |event: &Event| {
         matches!(event, Event::Reported { page: Some(0), notes, .. }
         if notes.iter().any(|note| {
-            note.starts_with("the document's function met an error for some inputs")
+            note.starts_with("a colour the document works out could not be worked out")
         }))
     };
     let mut confined = Confined::start().expect("a confined viewer starts");

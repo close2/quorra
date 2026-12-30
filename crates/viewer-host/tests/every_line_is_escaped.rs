@@ -28,7 +28,7 @@ const READ: [&str; 5] = [
 const EXEMPT: [(&str, &str); 5] = [
     ("tests", "a test's own words, to whoever runs it"),
     ("deep_names.rs", "a test's own words, to whoever runs it"),
-    ("viewer-host/src/terminal.rs", "the two macros"),
+    ("viewer-host/src/terminal.rs", "the three macros"),
     (
         "viewer-confined/src/bin/pdf-view-worker.rs",
         "a worker's standard error is the pipe its host reads and escapes (`pdf_sandbox`)",

@@ -135,6 +135,7 @@ use accesskit::{
 use pdf_model::quoting::{ADDRESS, quoted_within};
 use pdf_model::structure::{ArtifactKind, Nonstandard, StandardType, TextDecoration, TextPosition};
 use viewer_core::{AccessibilityNode, LineAlignment, LinkTarget};
+use viewer_host::plain::plain;
 use viewer_host::untrusted;
 
 /// The window, and the root of the tree.
@@ -703,11 +704,11 @@ fn elements(
         }
         let mut description: Vec<String> = Vec::new();
         if let Some((name, reason)) = mapping.unmapped {
-            description.push(unmapped(&name, reason));
+            description.push(plain(&unmapped(&name, reason)).into_owned());
         } else if let Some(note) = mapping.note.filter(|_| printed.is_none()) {
             // What the platform's vocabulary could not carry, in the description rather than in
             // the name: it is about the *reading* of the cell and not what the cell says.
-            description.push(note.to_owned());
+            description.push(plain(note).into_owned());
         }
         // §14.8.5.7's `/Summary` — "[a] summary of the table's purpose and structure", written
         // "[f]or use in non-visual rendering such as speech or braille" — on the same channel
@@ -931,7 +932,7 @@ fn unstructured(
             in_drawing_order(text.order)
         ),
     };
-    say(&mut sentence, &said);
+    say(&mut sentence, &plain(&said));
     out.push((id, sentence));
     roots.push(id);
     // **The page's text, as runs directly under the page node** (`doc/questions/A1193`, ADR
@@ -999,8 +1000,8 @@ const NO_STRUCTURE: &str = "this document states no logical structure (ISO 32000
 const fn in_drawing_order(order: viewer_core::DrawnOrder) -> &'static str {
     match order {
         viewer_core::DrawnOrder::PageContent => {
-            "the page's text follows in the order the page draws it, §14.8.2.5.1's page content \
-             order, which the document's author did not state as a reading order"
+            "the page's text follows in the order it was drawn on the page, which its author did \
+             not state as an order for reading (ISO 32000-2 §14.8.2.5.1's page content order)"
         }
         viewer_core::DrawnOrder::ArticleThreads => {
             "the page's text follows in the order of the document's article threads (§12.4.3), \
@@ -1539,8 +1540,8 @@ fn flows_to(built: &mut Node, band: Band, next: Option<&Vec<usize>>, published: 
 fn unmapped(name: &str, reason: Nonstandard) -> String {
     match reason {
         Nonstandard::Undefined => format!(
-            "structure type {name}, which ISO 32000-2 §14.8.4 does not define and this \
-             document's role map does not map"
+            "a kind of its own called {name}, which this document does not explain (ISO 32000-2 \
+             §14.8.4 does not define it and the role map does not map it)"
         ),
         Nonstandard::MathMl => format!(
             "MathML element {name} (ISO 32000-2 §14.8.6.3, a namespace that needs no role map)"
@@ -2019,7 +2020,7 @@ fn reports(
     let mut said = 0_usize;
     for note in view.reports.iter().take(MOST_REPORTS) {
         let mut item = Node::new(Role::Label);
-        say(&mut item, note);
+        say(&mut item, &plain(note));
         children.push(push_report(out, band, &mut said, item));
     }
     let more = view.reports.len().saturating_sub(MOST_REPORTS);
@@ -2038,8 +2039,8 @@ fn reports(
         say(
             &mut item,
             &format!(
-                "{replaced} character(s) U+0000 in what this page is read as were replaced by \
-                 U+FFFD: an assistive technology's bus cannot carry them"
+                "{replaced} character(s) of this page cannot be handed to a screen reader, and a \
+                 mark stands in their place"
             ),
         );
         children.push(push_report(out, band, &mut said, item));

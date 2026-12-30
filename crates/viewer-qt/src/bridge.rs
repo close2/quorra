@@ -680,6 +680,10 @@ pub mod ffi {
         /// to the next press on a page, and `3` the list of `detach_names` whose answer is
         /// `detach_chosen`; `0` is none. A flag for `choose_document`'s reason (ADR 4147).
         files: u8,
+        /// The dialogue of *Save a Copy…* should be put up: `copy_title` and `copy_start` are what it
+        /// says and starts on, and the place chosen goes to `copy_chosen`. A flag for
+        /// `choose_document`'s reason (ADR 11288).
+        copy: bool,
         /// §12.5.6.6's editor should be put up on the free text annotation just drawn or pressed:
         /// `free_text` is what it says now and where it stands, and every change goes to
         /// `set_free_text` at once (ADR 11313).
@@ -1693,6 +1697,12 @@ pub mod ffi {
         fn open_chosen(self: &mut Host, path: &str);
         /// Where that dialogue starts: the directory of the document in front.
         fn chooser_directory(self: &Host) -> String;
+        /// The title of the dialogue `QtUpdate::copy` asked for.
+        fn copy_title(self: &Host) -> String;
+        /// The file that dialogue starts on.
+        fn copy_start(self: &Host) -> String;
+        /// The place a person chose for the copy. Empty for a dialogue dismissed.
+        fn copy_chosen(self: &mut Host, path: &str);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next

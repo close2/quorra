@@ -52,6 +52,8 @@ pub(super) struct Shown {
     /// The file the two above were told of: another file's are other controls, however alike its
     /// fields, and the caller is told so (ADR 9603).
     told_of: Option<viewer_host::native_window::Sitting>,
+    /// Whether the caller shows the panel *What I Changed* stands in ([`Window::changes_in_sight`]).
+    pub(super) changes: bool,
     /// The fields whose last change waited when the caller was last told of the controls: once one is
     /// made or given up the caller reads the values again (ADR 10263).
     waiting: Vec<pdf_model::view::QualifiedName>,
@@ -78,7 +80,11 @@ impl Window {
             Tab::Pages => nothing(self.reads().page_count() == Ok(0)),
             Tab::Files => nothing(self.reads().attachments().map_or(0, |files| files.len()) == 0),
             Tab::Contents if self.state.preparing.is_some() => None,
-            Tab::Contents | Tab::Layers | Tab::Articles | Tab::Document => {
+            Tab::Document => {
+                let filled = |panel: crate::panels::Panel| !panel.is_empty();
+                nothing(!self.document_panel().is_ok_and(filled))
+            }
+            Tab::Contents | Tab::Layers | Tab::Articles => {
                 viewer_host::panel::rows(tab, &self.state.viewer)
                     .and_then(|rows| viewer_host::panel::why_empty(tab, &rows))
             }
@@ -367,10 +373,12 @@ impl Window {
     /// The panels the window owes, as the one record that names those to be built again: once
     /// the core has the window's document in front, since the caller asks as soon as it is told.
     pub(super) fn owe_the_panels(&mut self) {
+        self.owe_the_list_of_changes();
         let owed = self.state.take_the_panels_owed();
         if owed.is_empty() {
             return;
         }
+        self.told_of_the_changes(&owed);
         if owed.len() == viewer_host::Tab::ALL.len() {
             self.state.panels_built();
         }
@@ -460,13 +468,15 @@ impl Window {
     pub(super) fn fit_the_controls(&mut self) {
         match self.shown.fit {
             Some(wanted) => {
-                self.say(&format!("fitting §12.7's controls at {wanted:.3}"));
+                self.say(&format!(
+                    "enlarged so that the fields have room: {wanted:.3} times"
+                ));
                 self.dispatch(Command::Zoom {
                     zoom: viewer_core::Zoom::Scale(wanted),
                     at: None,
                 });
             }
-            None => self.say("every control on this page already fits its /Rect"),
+            None => self.say("every field on this page has room as it is"),
         }
     }
 

@@ -156,14 +156,17 @@ impl Events {
             ),
             Event::OpenUri { uri, .. } => format!("a link asks for {uri}"),
             Event::Submit { submission, .. } => format!(
-                "§12.7.6.2 asks for {} field(s) to be sent to {}",
+                "the form asks for {} field(s) to be sent to {} (ISO 32000-2 §12.7.6.2)",
                 submission.fields, submission.url
             ),
             Event::NeedsFile { name, purpose, .. } => {
                 format!("the document asks for the file {name:?} ({purpose:?})")
             }
             Event::Transition { transition, .. } => {
-                format!("§12.4.4 asks for the transition {:?}", transition.style)
+                format!(
+                    "the page change {:?} is asked for (ISO 32000-2 §12.4.4)",
+                    transition.style
+                )
             }
             Event::Dirty { dirty, .. } => {
                 if *dirty {
@@ -237,7 +240,7 @@ impl Events {
                 "{} character(s) copied, in {}",
                 logical.as_ref().unwrap_or(page_order).chars().count(),
                 if logical.is_some() {
-                    "§14.8.2.5's logical content order"
+                    "the document's reading order (ISO 32000-2 §14.8.2.5's logical content order)"
                 } else {
                     "page content order"
                 }

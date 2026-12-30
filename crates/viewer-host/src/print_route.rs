@@ -51,9 +51,10 @@ const LOCAL_CUPS: &str = "ipp://localhost:631/printers/";
 /// CUPS-Get-Printers: the same port's root.
 const LOCAL_CUPS_SERVER: &str = "ipp://localhost:631/";
 
-/// The words a toolkit's print dialogue offers the press's route under, which both windows use.
-pub const OFFER: &str = "Print in the document's output intent: send this printer a PDF in its \
-                         press's colourants (ISO 32000-2 §14.11.5), each page at its own size";
+/// The words a toolkit's print dialogue offers the press's route under, which both windows use: the
+/// printer is sent a PDF in the colourants of the document's output intent (ISO 32000-2 §14.11.5).
+pub const OFFER: &str = "Send this printer the inks of the press the document was made for, each \
+                         page at its own size";
 
 /// What a job says where the dialogue chose the current page or a selection.
 pub const NOT_CURRENT: &str = "printing through the dialogue, as the screen shows the page: the \

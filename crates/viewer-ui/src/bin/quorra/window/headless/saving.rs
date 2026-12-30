@@ -1,0 +1,196 @@
+//! Where a save goes (ADRs 11288 to 11290): asked once, into the file or beside it, and a copy where the
+//! person says; and what a save leaves in the file, said until the person wants no more word of it.
+
+use std::path::{Path, PathBuf};
+
+use viewer_core::{Command, Query};
+use viewer_host::message_line::{ActDoes, Reply, Subject};
+use viewer_host::saving::SaveTo;
+use winit::keyboard::{Key, NamedKey};
+
+use super::{file_of, value_of, window_on};
+use crate::app::App;
+
+/// A directory of its own with a form of one field in it, whose value is `value`.
+fn desk(name: &str, value: &str) -> (PathBuf, PathBuf) {
+    let directory = std::env::temp_dir().join(format!("saving-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("a directory");
+    let document = directory.join("form.pdf");
+    let field = format!(
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (name) /V ({value}) \
+         /DA (/Helv 12 Tf 0 g) /Rect [20 300 220 330] >>"
+    );
+    let form = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] \
+         /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] >>",
+        &field,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ]);
+    std::fs::write(&document, form).expect("the document");
+    (directory, document)
+}
+
+/// A window whose person has not said where saves go, with `text` typed into the field.
+fn typed(document: &Path, text: &str) -> App {
+    let mut app = window_on(document, viewer_host::ReaderWords::default());
+    app.look.save = SaveTo::Ask;
+    app.first_page_seen();
+    app.pressed(&Key::Named(NamedKey::Tab));
+    for letter in text.chars() {
+        app.pressed(&Key::Character(letter.to_string().as_str()));
+    }
+    app
+}
+
+/// What the person answered in an earlier window stands in this one, also where the save comes before
+/// page one; and the file read for page one says nothing of it.
+#[test]
+fn an_answer_kept_is_not_asked_for_again() {
+    let (directory, document) = desk("kept-answer", "old");
+    let settings = directory.join("settings.txt");
+    let start = || {
+        viewer_host::kept_settings::AtLaunch::of(
+            settings.clone(),
+            viewer_ui::window_size::DELIVERED,
+        )
+    };
+    let mut app = window_on(&document, viewer_host::ReaderWords::default());
+    app.look.save = SaveTo::Ask;
+    app.keeper = start().keeper();
+    app.save_goes(SaveTo::Beside);
+    assert!(!settings.exists(), "page one's file has nothing of it");
+
+    let mut next = window_on(&document, viewer_host::ReaderWords::default());
+    next.look = start().words().reader().look;
+    next.keeper = start().keeper();
+    assert_eq!(next.look.save, SaveTo::Ask, "not read yet");
+    next.dirty = true;
+    assert!(!next.asks_where());
+    assert_eq!(next.look.save, SaveTo::Beside);
+    drop(std::fs::remove_dir_all(directory));
+}
+
+/// The line's subject and the answers it offers.
+fn line(app: &App) -> Option<(Subject, Vec<Reply>)> {
+    let saying = &app.messages.front(app.documents.focused())?.message.saying;
+    let replies = saying.acts.iter().flatten();
+    let replies = replies.filter_map(|act| match act.does {
+        ActDoes::Reply(reply) => Some(reply),
+        _ => None,
+    });
+    Some((saying.subject, replies.collect()))
+}
+
+/// The files beside the document, by name.
+fn files(directory: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(directory)
+        .expect("the directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .into_string()
+                .expect("text")
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_first_save_asks_and_the_answer_makes_it_and_stands() {
+    let (directory, document) = desk("asks", "");
+    let before = std::fs::read(&document).expect("the document");
+    let mut app = typed(&document, "Ada");
+    app.dispatch(Command::Save);
+    assert!(app.dirty, "nothing is saved yet");
+    assert_eq!(files(&directory), ["form.pdf"]);
+    let both = [SaveTo::IntoTheFile, SaveTo::Beside].map(Reply::SaveTo);
+    assert_eq!(line(&app), Some((Subject::WhereToSave, both.to_vec())));
+
+    app.replied(Reply::SaveTo(SaveTo::IntoTheFile));
+    assert!(!app.dirty);
+    assert_eq!(files(&directory), ["form.pdf"], "into the file");
+    let saved = std::fs::read(&document).expect("saved");
+    assert!(saved.starts_with(&before) && saved.len() > before.len());
+
+    // The document goes on being the one open: its field, and the changes an undo takes back.
+    assert_eq!(value_of(&app, "name").as_deref(), Some("Ada"));
+    app.dispatch(Command::Undo);
+    assert!(app.dirty, "the file holds what was taken back");
+    app.dispatch(Command::Redo);
+    assert!(!app.dirty);
+    app.dispatch(Command::Undo);
+    app.dispatch(Command::Save);
+    assert!(!app.dirty, "and nobody is asked again");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_file_somebody_else_changed_is_never_written_over() {
+    let (directory, document) = desk("changed", "");
+    let mut app = typed(&document, "Ada");
+    app.look.save = SaveTo::IntoTheFile;
+    let theirs = b"%PDF-1.7 another program put this here";
+    std::fs::write(directory.join("new.pdf"), theirs).expect("theirs");
+    std::fs::rename(directory.join("new.pdf"), &document).expect("in its place");
+    app.dispatch(Command::Save);
+    assert_eq!(std::fs::read(&document).expect("theirs"), theirs);
+    assert_eq!(files(&directory), ["form.edited.pdf", "form.pdf"]);
+    assert!(matches!(line(&app), Some((Subject::SavedBeside, _))));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_copy_goes_where_it_is_said_and_asks_nothing() {
+    let (directory, document) = desk("copy", "");
+    let before = std::fs::read(&document).expect("the document");
+    let mut app = typed(&document, "Ada");
+    let place = directory.join("a copy.pdf");
+    app.copy_to = Some((app.documents.focused(), place.clone()));
+    app.dispatch(Command::Save);
+    assert_eq!(std::fs::read(&document).expect("the document"), before);
+    assert!(
+        std::fs::read(&place)
+            .expect("the copy")
+            .starts_with(&before)
+    );
+    assert_eq!(files(&directory), ["a copy.pdf", "form.pdf"]);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// §7.5.6's update leaves what was there: said where something was, and not where nothing was.
+#[test]
+fn what_stays_in_the_file_is_said_until_nobody_wants_to_know() {
+    let (directory, document) = desk("earlier", "her old name");
+    let mut app = typed(&document, "x");
+    app.look.save = SaveTo::IntoTheFile;
+    app.dispatch(Command::Save);
+    let said = |app: &App| {
+        let front = app.documents.focused();
+        let all = app.messages.all(front);
+        all.iter()
+            .any(|message| message.saying.subject == Subject::EarlierText)
+    };
+    assert!(said(&app));
+    app.replied(Reply::EarlierTextKnown);
+    assert!(!said(&app));
+    app.pressed(&Key::Character("y"));
+    app.dispatch(Command::Save);
+    assert!(!said(&app));
+    let _ = std::fs::remove_dir_all(&directory);
+
+    let (directory, document) = desk("nothing-earlier", "");
+    let mut app = typed(&document, "x");
+    app.look.save = SaveTo::IntoTheFile;
+    app.dispatch(Command::Save);
+    assert!(!said(&app), "the field was empty");
+    assert!(matches!(
+        app.viewer.query(Query::Dirty),
+        viewer_core::Answer::Dirty(false)
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+}

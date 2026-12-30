@@ -244,8 +244,9 @@ pub fn offers_machine_fonts(said: bool) -> bool {
 #[must_use]
 pub fn refused(notes: &[String]) -> String {
     format!(
-        "{} — this reader is obeying that; {IGNORE_RESTRICTIONS} turns it off (CLAUDE.md: a \
-         document's restrictions are the reader's to set)",
+        "{} — this program keeps to that; What This Document May Do, in the menus, changes it \
+         (CLAUDE.md: a document's restrictions are the reader's to set; {IGNORE_RESTRICTIONS} \
+         turns it off)",
         notes.join("; ")
     )
 }
@@ -257,8 +258,8 @@ pub fn refused(notes: &[String]) -> String {
 #[must_use]
 pub fn warned(notes: &[String]) -> String {
     format!(
-        "{} — this reader is set to warn rather than obey (CLAUDE.md: a document's restrictions \
-         are the reader's to set)",
+        "{} — this program was told to say so and not to stop you (CLAUDE.md: a document's \
+         restrictions are the reader's to set)",
         notes.join("; ")
     )
 }
@@ -278,8 +279,8 @@ pub fn warned(notes: &[String]) -> String {
 #[must_use]
 pub fn unanswerable(notes: &[String]) -> String {
     format!(
-        "{} — this window cannot ask yet, so it answered no; {IGNORE_RESTRICTIONS} turns the \
-         restriction off",
+        "{} — this window cannot ask yet, so it answered no. What This Document May Do, in the \
+         menus, changes it ({IGNORE_RESTRICTIONS} turns the restriction off)",
         notes.join("; ")
     )
 }
@@ -744,16 +745,17 @@ const fn what_would_happen(purpose: Purpose, beside: bool) -> &'static str {
         // one as plainly as to a document: a program is started never (ADR 1358), and a document
         // that is not a PDF is `--launched-documents=`'s to hand over or keep (ADR 2171).
         Purpose::LaunchDocument if beside => {
-            "This reader would open that file beside the one you are reading, in a tab of its own, \
-             because the launch action asks for a new window or that one has changes that are not \
-             saved — if it is a PDF. A program it starts \
-             never; any other file it hands to this machine's own handler only as \
-             --launched-documents= says (ISO 32000-2 §12.6.4.6, Table 207)."
+            "This reader would open that file beside the one you are reading, in a tab of its \
+             own, because the launch action asks for a new window or that one has changes that \
+             are not saved — if it is a PDF. A program it starts never; any other file it hands \
+             to this machine's own handler only where you let it (--launched-documents=) (ISO \
+             32000-2 §12.6.4.6, Table 207)."
         }
         Purpose::LaunchDocument => {
-            "This reader would open that file in place of the one you are reading — if it is a PDF. \
-             A program it starts never; any other file it hands to this machine's own handler only \
-             as --launched-documents= says (ISO 32000-2 §12.6.4.6, Table 207)."
+            "This reader would open that file in place of the one you are reading — if it is a \
+             PDF. A program it starts never; any other file it hands to this machine's own \
+             handler only where you let it (--launched-documents=) (ISO 32000-2 §12.6.4.6, Table \
+             207)."
         }
     }
 }
@@ -870,8 +872,8 @@ pub enum Sending {
 pub fn may_submit(submission: &Submission, level: Submissions) -> Sending {
     if scheme_of(&submission.url).is_none() {
         return Sending::Refuse(
-            "Table 239's /F states no scheme this reader could read, so it names no Web server \
-             (ISO 32000-2 §12.7.6.2, RFC 3986 section 3.1)"
+            "the address the form is to be sent to does not say how, so nothing can be sent (ISO \
+             32000-2 §12.7.6.2, Table 239's /F, RFC 3986 section 3.1)"
                 .to_owned(),
         );
     }
@@ -1397,18 +1399,17 @@ fn closed(note: String, warned: Option<&crate::Warning>, onward: Onward) -> crat
     let mut said = crate::Said::with(note, warned);
     said.push_str(match onward {
         Onward::ToValidation => {
-            ". §12.8.3.4.4 also requires a signature handler to enforce the policy's constraints: \
-             the copy goes on to this document's validation, which enforces them from it where it \
-             is bound to the signature and says what came of them"
+            ". The rules in it are applied to the signature when this document is checked, and \
+             what came of it is said then (ISO 32000-2 §12.8.3.4.4)"
         }
         Onward::NoCopy => {
-            ". §12.8.3.4.4 also requires a signature handler to enforce the policy's constraints, \
-             and none was enforced from that URL, because no copy came from it"
+            ". The rules in it were not applied to the signature, because it could not be fetched \
+             (ISO 32000-2 §12.8.3.4.4)"
         }
         Onward::ByTheCaller => {
-            ". §12.8.3.4.4 also requires a signature handler to enforce the policy's constraints: \
-             they are enforced from this copy once it is handed on to this document's validation, \
-             which binds it to the signature and says what came of them"
+            ". The rules in it are applied to the signature when this document is checked, and \
+             what came of it is said then (ISO 32000-2 §12.8.3.4.4: once this copy is handed on \
+             to the validation)"
         }
     });
     said
@@ -1623,8 +1624,8 @@ pub enum Opening {
 pub fn may_open_uri(uri: &str, level: Links, opener: &str) -> Opening {
     if !pdf_model::uri::is_absolute(uri) {
         return Opening::Refuse(
-            "it is still a relative reference and names no resource: the document states no /Base \
-             and this window could not name its own location (ISO 32000-2 §12.6.4.8)"
+            "the link says only where to go from the document's own address, and this window does \
+             not know that address (ISO 32000-2 §12.6.4.8: a relative reference, and no /Base)"
                 .to_owned(),
         );
     }
@@ -1644,15 +1645,15 @@ pub fn may_open_uri(uri: &str, level: Links, opener: &str) -> Opening {
     }
     match level {
         Links::Refuse => Opening::Refuse(format!(
-            "this reader is set to open nothing itself ({LINKS}{}); {LINKS}{} puts the URI to you \
-             first",
+            "this reader is set to open nothing itself ({LINKS}{}). What This Document May Do, in \
+             the menus, changes that ({LINKS}{} asks first)",
             Links::Refuse.as_str(),
             Links::Ask.as_str()
         )),
         Links::Ask => Opening::Ask(asked_to_open(uri, opener)),
         Links::Warn => Opening::Warn(format!(
-            "it was handed to {opener} without asking you first, because this reader is \
-             set to {LINKS}{}",
+            "it was handed to {opener} without asking you first, because this reader is set so \
+             ({LINKS}{})",
             Links::Warn.as_str()
         )),
         Links::Open => Opening::Proceed,
@@ -1698,14 +1699,15 @@ pub fn asked_to_open(uri: &str, opener: &str) -> crate::restriction::Question {
         reasons: under_its_host(
             uri,
             &format!(
-                "A link in this document asks to open {shown}. This reader would hand that URI to \
-             {opener}, which starts whichever program this machine opens that scheme with."
+                "A link in this document asks to open {shown}. This reader would hand that \
+                 address to {opener}, which starts the program this machine has for it."
             ),
         ),
         choice: format!(
             "You have set this reader to ask before opening a link ({LINKS}{}). \"{}\" opens this \
-             one and leaves the level where it is; \"{}\" leaves it unopened. {LINKS}{} stops the \
-             question being asked, and {LINKS}{} stops links being opened at all.",
+             one and leaves the level where it is; \"{}\" leaves it unopened. What This Document \
+             May Do, in the menus, changes that ({LINKS}{} stops the question being asked, and \
+             {LINKS}{} stops links being opened at all).",
             Links::Ask.as_str(),
             crate::restriction::GO_AHEAD,
             crate::restriction::DO_NOT,
@@ -2005,9 +2007,9 @@ pub fn separations_note(simulating: bool) -> String {
 #[must_use]
 pub fn guidelines_note(shown: bool) -> String {
     if shown {
-        "page-boundary guidelines are on: each crop, bleed, trim and art box the page defines is \
-         outlined in the style its /BoxColorInfo states, or else black, blue, green and red \
-         (ISO 32000-2 §14.11.2.2)"
+        "page-boundary guidelines are on: the lines along which this page is to be cut, trimmed \
+         and printed over are drawn where it states them, in its own colours or else black, blue, \
+         green and red (ISO 32000-2 §14.11.2.2's /BoxColorInfo)"
             .to_owned()
     } else {
         "page-boundary guidelines are off (ISO 32000-2 §14.11.2.2)".to_owned()
@@ -2224,8 +2226,9 @@ pub fn remote(
             purpose,
             name,
             Some(&format!(
-                "this reader is set to open no file a document names ({REMOTE_DOCUMENTS}{}); \
-                 {REMOTE_DOCUMENTS}{} puts the file to you first",
+                "this reader is set to open no file a document names ({REMOTE_DOCUMENTS}{}). What \
+                 This Document May Do, in the menus, changes that ({REMOTE_DOCUMENTS}{} asks \
+                 first)",
                 RemoteDocuments::Refuse.as_str(),
                 RemoteDocuments::Ask.as_str()
             )),
@@ -2237,8 +2240,8 @@ pub fn remote(
         RemoteDocuments::Warn => Remote::Supply {
             path,
             note: Some(crate::Warning::new(format!(
-                "it was opened without asking you first, because this reader is set to \
-                 {REMOTE_DOCUMENTS}{}",
+                "it was opened without asking you first, because this reader is set so \
+                 ({REMOTE_DOCUMENTS}{})",
                 RemoteDocuments::Warn.as_str()
             ))),
         },
@@ -2305,8 +2308,9 @@ pub fn asked_to_open_remote(
         choice: format!(
             "You have set this reader to ask before opening a file a document names \
              ({REMOTE_DOCUMENTS}{}). \"{}\" opens this one and leaves the level where it is; \
-             \"{}\" leaves it unopened. {REMOTE_DOCUMENTS}{} stops the question being asked, and \
-             {REMOTE_DOCUMENTS}{} stops such a file being opened at all.",
+             \"{}\" leaves it unopened. What This Document May Do, in the menus, changes that \
+             ({REMOTE_DOCUMENTS}{} stops the question being asked, and {REMOTE_DOCUMENTS}{} stops \
+             such a file being opened at all).",
             RemoteDocuments::Ask.as_str(),
             crate::restriction::GO_AHEAD,
             crate::restriction::DO_NOT,
@@ -2801,9 +2805,8 @@ pub fn scripts_answered(proceed: bool) -> String {
 /// to start beside it and hand across, which its wire does not carry; and it has no dialogue for
 /// *ask* to put. So it runs no document script at any word, and says so rather than take a word it
 /// would not obey (ADR 1616).
-pub const SCRIPTS_PINNED: &str = "quorra-confined runs no document script: its level for scripts is pinned to off, because its \
-     viewer is confined in a worker that a script runner cannot be handed to (RFC 0008 section \
-     6.3, ADR 1616)";
+pub const SCRIPTS_PINNED: &str = "this window runs none of a document's scripts, and that cannot \
+     be changed here (RFC 0008 section 6.3, ADR 1616)";
 
 /// What this reader does when §O.2.1's `ef` asks it to open an embedded document.
 ///
@@ -2910,8 +2913,9 @@ pub fn may_open_extracted(asked: Extraction, name: &str, level: EmbeddedDocument
         EmbeddedDocuments::Refuse => Unpacking::Refuse(embedded_note(
             name,
             Some(&format!(
-                "this reader is set to open no embedded document a URI names ({OPENING_EMBEDDED}: \
-                 {}); {} puts the file to you first (ISO 32000-2 §O.2.1)",
+                "this reader is set to open no file carried in a document where an address names \
+                 it: {}. What This Document May Do, in the menus, changes that; {} asks you first \
+                 (ISO 32000-2 §O.2.1)",
                 EmbeddedDocuments::Refuse.as_str(),
                 EmbeddedDocuments::Ask.as_str()
             )),
@@ -2940,8 +2944,8 @@ pub const OPENING_EMBEDDED: &str = "opening an embedded document";
 pub fn asked_to_open_embedded(name: &str) -> crate::restriction::Question {
     crate::restriction::Question {
         reasons: format!(
-            "The fragment of the URI this document was opened with asks to open {}, a file \
-             carried inside it (ISO 32000-2 §O.2.1's ef). It would open in a tab of its own.",
+            "The address this document was opened with asks to open {}, a file carried inside it \
+             (ISO 32000-2 §O.2.1's ef). It would open in a tab of its own.",
             shown_in_a_question(name)
         ),
         choice: format!(

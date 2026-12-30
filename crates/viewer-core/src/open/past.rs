@@ -406,6 +406,9 @@ impl Open {
                 Deed::Information {
                     key: key.clone(),
                     value: value.as_deref().map(carried),
+                    stated: pdf_model::metadata::stating::stated_information(&self.document)
+                        .iter()
+                        .any(|entry| entry.key == *key && entry.value.is_some()),
                 },
                 Vec::new(),
             ),

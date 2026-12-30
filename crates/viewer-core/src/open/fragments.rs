@@ -55,7 +55,8 @@ impl Open {
             }
             if let Some(reason) = parameter.unhonoured() {
                 notes.push(format!(
-                    "this URI's fragment asks for `{}`, which this program does not do: {reason}",
+                    "the address this document was opened with asks for `{}`, which this program \
+                     does not do: {reason}",
                     parameter.name()
                 ));
                 continue;
@@ -85,15 +86,16 @@ impl Open {
         for (name, count) in stated {
             if count > PARAMETERS_PER_KIND {
                 notes.push(format!(
-                    "this URI's fragment states `{name}` {count} times, and this reader honours \
-                     the first {PARAMETERS_PER_KIND} of a kind and not the other {}",
+                    "the address this document was opened with states `{name}` {count} times, and \
+                     this reader honours the first {PARAMETERS_PER_KIND} of a kind and not the \
+                     other {}",
                     count.saturating_sub(PARAMETERS_PER_KIND)
                 ));
             }
         }
         for unread in &fragment.unread {
             notes.push(format!(
-                "this URI's fragment says `{}`, which is {}",
+                "the address this document was opened with says `{}`, which is {}",
                 unread.name,
                 unread.reason.as_str()
             ));
@@ -112,7 +114,8 @@ impl Open {
                     self.go_to(index);
                 } else {
                     notes.push(format!(
-                        "this URI's fragment asks for page {number} and this document has {}",
+                        "the address this document was opened with asks for page {number} and \
+                         this document has {}",
                         self.page_count
                     ));
                 }
@@ -135,7 +138,8 @@ impl Open {
                     self.focus = Some(id);
                 } else {
                     notes.push(format!(
-                        "this URI's fragment names the comment {}, which page {} does not carry",
+                        "the address this document was opened with names the comment {}, which \
+                         page {} does not carry",
                         text(name),
                         self.page_index.saturating_add(1)
                     ));
@@ -179,8 +183,9 @@ impl Open {
                 // one `search` take the budget the parameters of one kind do.
                 if words.len() > PARAMETERS_PER_KIND {
                     notes.push(format!(
-                        "this URI's fragment searches for {} words, and this reader searches for \
-                         the first {PARAMETERS_PER_KIND} and not the other {}",
+                        "the address this document was opened with searches for {} words, and \
+                         this reader searches for the first {PARAMETERS_PER_KIND} and not the \
+                         other {}",
                         words.len(),
                         words.len().saturating_sub(PARAMETERS_PER_KIND)
                     ));
@@ -204,15 +209,15 @@ impl Open {
                 ) {
                     Some(searching) => {
                         notes.push(format!(
-                            "this URI's fragment asks for a search for `{spelt}`, which is \
-                             running: {} page(s) to read",
+                            "the address this document was opened with asks for a search for \
+                             `{spelt}`, which is running: {} page(s) to read",
                             searching.remaining
                         ));
                         self.searching = Some(searching);
                     }
                     None => notes.push(format!(
-                        "this URI's fragment asks for a search for `{spelt}`, which names nothing \
-                         to look for in a document of {} page(s)",
+                        "the address this document was opened with asks for a search for \
+                         `{spelt}`, which names nothing to look for in a document of {} page(s)",
                         self.page_count
                     )),
                 }
@@ -265,13 +270,14 @@ impl Open {
         // keeps the magnification it has, which is what a zoom of zero means below.
         if factor < 0.0 {
             notes.push(format!(
-                "this URI's fragment asks for a zoom of {percent}%, which is no \
-                 magnification, so the page keeps the one it has"
+                "the address this document was opened with asks for a zoom of {percent}%, which \
+                 is no magnification, so the page keeps the one it has"
             ));
         } else if factor > 0.0 && !(ZOOM_RANGE.0..=ZOOM_RANGE.1).contains(&factor) {
             notes.push(format!(
-                "this URI's fragment asks for a zoom of {percent}%, and this reader \
-                 magnifies between {}% and {}%, so the page opens at the nearer of the two",
+                "the address this document was opened with asks for a zoom of {percent}%, and \
+                 this reader magnifies between {}% and {}%, so the page opens at the nearer of \
+                 the two",
                 ZOOM_RANGE.0 * 100.0,
                 ZOOM_RANGE.1 * 100.0
             ));
@@ -339,14 +345,14 @@ impl Open {
         let format = pdf_model::action::data_format(&file);
         if matches!(format, DataFormat::Fdf | DataFormat::Xfdf) {
             notes.push(format!(
-                "this URI's fragment asks for the form data in {file}, which the host is being \
-                 asked for"
+                "the address this document was opened with asks for the form data in {file}, \
+                 which the host is being asked for"
             ));
             self.fragment_import = Some(ImportData { file, format });
         } else {
             notes.push(format!(
-                "this URI's fragment asks for the form data in {file}, which is neither \
-                 §12.7.8's FDF nor ISO 19444-1's XFDF, and no other data format is read"
+                "the address of this document asks for form values from {file}, which holds none \
+                 this program can read (ISO 32000-2 §12.7.8: neither FDF nor ISO 19444-1's XFDF)"
             ));
         }
     }
@@ -362,8 +368,8 @@ impl Open {
         );
         let Some(destination) = destination else {
             notes.push(format!(
-                "this URI's fragment names the destination {}, which this document does not \
-                 define",
+                "the address this document was opened with names the destination {}, which this \
+                 document does not define",
                 text(name)
             ));
             return;
@@ -378,8 +384,8 @@ impl Open {
             // A destination naming a page in another file (§12.3.2.2's remote form) or naming
             // nothing. Its view still stands: it says how to look at whatever page is showing.
             notes.push(format!(
-                "this URI's fragment names the destination {}, which does not name a page of \
-                 this document",
+                "the address this document was opened with names the destination {}, which does \
+                 not name a page of this document",
                 text(name)
             ));
         }
@@ -406,8 +412,8 @@ impl Open {
         // wants to know that it matched nothing.
         self.go_to(0);
         notes.push(format!(
-            "this URI's fragment names the structure element {}, which identifies no page here, \
-             so the first page is shown",
+            "the address this document was opened with names the structure element {}, which \
+             identifies no page here, so the first page is shown",
             text(id)
         ));
     }

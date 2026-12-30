@@ -46,7 +46,11 @@ impl LineState {
 impl App {
     /// Raises `saying` about the document in front.
     pub(crate) fn raise(&mut self, saying: Saying) {
-        let document = self.documents.focused();
+        self.raise_about(self.documents.focused(), saying);
+    }
+
+    /// Raises `saying` about `document`, in front or behind.
+    pub(crate) fn raise_about(&mut self, document: DocumentId, saying: Saying) {
         let name = self.documents.label_of(document);
         self.messages.raise(Some(document), &name, saying);
         self.redraw();
@@ -74,6 +78,7 @@ impl App {
     pub(crate) fn first_page_seen(&mut self) {
         self.messages.page_seen(self.documents.focused());
         self.say_what_stands();
+        self.ask_what_was_left();
     }
 
     /// The lines the document's own state makes, each once.
@@ -415,6 +420,7 @@ impl App {
                             self.do_the_command(entry);
                         }
                     }
+                    ActDoes::Reply(reply) => self.replied(reply),
                     ActDoes::Notices => {
                         let all = self.messages.all(self.documents.focused());
                         let sentence = all

@@ -10,6 +10,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use super::{Kind, Saying};
+use crate::plain::plain;
+use crate::untrusted::{SENTENCE_BYTES, said};
 
 /// The most notices kept. The oldest go first.
 pub const MOST_KEPT: usize = 1000;
@@ -25,7 +27,7 @@ pub struct Notice {
     /// The line that stood above the page, and the document it was about; `None` for a line of the
     /// terminal.
     pub line: Option<Line>,
-    /// The longer words, or what the terminal says.
+    /// The longer words, or what the terminal says, as a window words it ([`crate::plain`]).
     pub words: String,
     /// How many times in a row it was said.
     pub times: u32,
@@ -109,24 +111,27 @@ impl Kept {
     }
 }
 
-/// Keeps a line of the terminal as it was printed, and gives it back to be printed.
+/// Keeps what the terminal is given, in the words a window shows it in ([`crate::plain`]).
 ///
 /// A window marks a sentence with `note: ` for whoever reads its output line by line, and a list of
-/// notices needs no such mark.
-#[must_use]
-pub fn printed(line: String) -> String {
-    let words = line.strip_prefix("note: ").unwrap_or(&line);
+/// notices needs no such mark. The words are made plain before a bound cuts them, which could cut a
+/// source from the bracket that closes it.
+pub fn printed(line: &str) {
+    let words = plain(line);
+    let words = said(
+        words.strip_prefix("note: ").unwrap_or(&words),
+        SENTENCE_BYTES,
+    );
     if !words.is_empty() {
         with(|kept| {
             kept.keep(Notice {
                 at: SystemTime::now(),
                 line: None,
-                words: words.to_owned(),
+                words,
                 times: 1,
             });
         });
     }
-    line
 }
 
 /// Keeps what stands above the page.

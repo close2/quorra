@@ -3876,6 +3876,9 @@ void MainWindow::applyUpdates()
         QTimer::singleShot(0, this, [this, files] { chooseFiles(files); });
     }
     placeTextBox();
+    if (update.copy) {
+        QTimer::singleShot(0, this, [this] { chooseACopy(); });
+    }
     if (update.free_text) {
         QTimer::singleShot(0, this, [this] { editFreeText(); });
     }
@@ -3952,6 +3955,21 @@ void MainWindow::chooseFiles(unsigned char files)
     Busy guard(busy_);
     const QByteArray utf8 = chosen.toUtf8();
     host_->attach_chosen(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())), files == 2);
+    applyUpdates();
+}
+
+void MainWindow::chooseACopy()
+{
+    if (busy_) {
+        return;
+    }
+    const QString chosen = QFileDialog::getSaveFileName(
+        this, text(host_->copy_title()), text(host_->copy_start()),
+        QStringLiteral("PDF documents (*.pdf *.PDF);;All files (*)"));
+    // An empty answer is a dialogue dismissed, which the host forgets the question for.
+    Busy guard(busy_);
+    const QByteArray utf8 = chosen.toUtf8();
+    host_->copy_chosen(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
     applyUpdates();
 }
 
@@ -6129,7 +6147,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         if (shortcuts != 0) {
             fail(QStringLiteral("%1 command entries install a shortcut").arg(shortcuts));
         }
-        const QStringList menusInside = {QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
+        const QStringList menusInside = {QStringLiteral("Save Goes"), QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
                                          QStringLiteral("Panel"),
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),

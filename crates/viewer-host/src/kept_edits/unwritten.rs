@@ -26,8 +26,9 @@ pub(super) struct Unwritten {
     done: Vec<u64>,
     /// The steps undone, the next to be done again last.
     undone: Vec<u64>,
-    /// The field whose typing the last step is: more of it is the same step to an undo (ADR 7933).
-    typing: Option<QualifiedName>,
+    /// The field being typed into, and how many steps were done before the typing. Each value typed is
+    /// a step to an undo until the typing is committed, and all of them are one from then on (ADR 7933).
+    typing: Option<(QualifiedName, usize)>,
     /// Whether the document went over several steps at once. A moment is counted in edits and not
     /// in these steps, so which of them it stands at is not known, and an undo or a redo from there
     /// leads to a state no number here names.
@@ -51,6 +52,22 @@ impl Unwritten {
         self.state() != self.written
     }
 
+    /// The document as it stands is on the disk.
+    pub(super) fn is_on_the_disk(&mut self) {
+        self.typing = None;
+        self.written = self.state();
+    }
+
+    /// How many steps are done since the state that is on the disk; all of them where that state was
+    /// taken back.
+    pub(super) fn steps(&self) -> usize {
+        let written = self
+            .written
+            .and_then(|written| self.done.iter().position(|step| *step == written));
+        let before = written.map_or(0, |at| at.saturating_add(1));
+        self.done.len().saturating_sub(before)
+    }
+
     /// A step that is not a field's typing.
     pub(super) fn changed(&mut self) {
         self.typing = None;
@@ -59,27 +76,30 @@ impl Unwritten {
         self.undone.clear();
     }
 
-    /// `field` was typed into: a step, or more of the one the last typing began.
+    /// `field` was typed into.
     pub(super) fn typed(&mut self, field: &QualifiedName) {
-        if self.typing.as_ref() == Some(field) {
-            self.done.pop();
-        }
+        let typing = self
+            .typing
+            .take_if(|(typed, _)| typed == field)
+            .unwrap_or_else(|| (field.clone(), self.done.len()));
         self.changed();
-        self.typing = Some(field.clone());
+        self.typing = Some(typing);
     }
 
     /// `field` was committed, which ends its typing and changes nothing by itself.
     pub(super) fn committed(&mut self, field: &QualifiedName) {
-        if self.typing.as_ref() == Some(field) {
-            self.typing = None;
+        if let Some((_, before)) = self.typing.take_if(|(typed, _)| typed == field)
+            && self.done.len() > before
+        {
+            // The last value is the one the typing came to.
+            self.done.drain(before..self.done.len().saturating_sub(1));
         }
     }
 
     /// `field`'s typing was given up.
     pub(super) fn cancelled(&mut self, field: &QualifiedName) {
-        if self.typing.as_ref() == Some(field) {
-            self.typing = None;
-            self.done.pop();
+        if let Some((_, before)) = self.typing.take_if(|(typed, _)| typed == field) {
+            self.done.truncate(before);
         }
     }
 
@@ -88,8 +108,9 @@ impl Unwritten {
         if self.leapt {
             return self.changed();
         }
-        self.typing = None;
         self.undone.extend(self.done.pop());
+        self.typing
+            .take_if(|(_, before)| self.done.len() <= *before);
     }
 
     /// The last step taken back was given back.
@@ -97,7 +118,6 @@ impl Unwritten {
         if self.leapt {
             return self.changed();
         }
-        self.typing = None;
         self.done.extend(self.undone.pop());
     }
 

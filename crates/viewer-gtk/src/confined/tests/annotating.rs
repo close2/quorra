@@ -272,10 +272,9 @@ fn an_attached_file_is_removed_through_the_worker_as_in_process() {
 
     window.borrow_mut().ask_for_files(Files::Detach);
     super::turn_until(&window, "said there is nothing to remove", |window| {
-        window
-            .said
-            .as_deref()
-            .is_some_and(|said| said.contains(attaching::NOTHING_TO_DETACH))
+        window.said.as_deref().is_some_and(|said| {
+            said.contains(&*viewer_host::plain::plain(attaching::NOTHING_TO_DETACH))
+        })
     });
     assert!(!window.borrow().arranging.typing.removal_owed);
 }

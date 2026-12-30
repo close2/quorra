@@ -150,6 +150,8 @@ pub enum Deed {
         key: String,
         /// What it says now, or `None` where it was taken out.
         value: Option<String>,
+        /// Whether the file as it was opened says something there, which a save leaves in it.
+        stated: bool,
     },
     /// A property taken out of what the metadata says of the document.
     MetadataTakenOut {

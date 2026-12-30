@@ -77,6 +77,7 @@ impl Host {
                     });
                 }
             });
+            // exact words: for a trace, which no window shows.
             let said = match Bridge::shortfall() {
                 None => "accessibility bridge up",
                 Some(_) => {

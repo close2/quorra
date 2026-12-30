@@ -69,7 +69,7 @@ pub struct Window<'a> {
     pub title: &'a str,
     /// Table 166's `/M`, as a person reads it, at the right of the title bar.
     ///
-    /// [`crate::stamp`]'s answer, which is §7.9.4's date where the string parses as one and the
+    /// [`crate::stamp()`]'s answer, which is §7.9.4's date where the string parses as one and the
     /// file's own characters where it does not — the table makes displaying it in *any* format a
     /// `shall`, so a string this program cannot parse is still shown.
     ///

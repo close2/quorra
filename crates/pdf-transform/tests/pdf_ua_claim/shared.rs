@@ -12,12 +12,18 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 
 use pdf_model::pdfua::{self, Claim, Settlement, Unshown};
 use pdf_model::xmp::Xmp;
 use pdf_syntax::Document;
 use pdf_transform::{Refusal, Report};
+
+#[path = "verapdf.rs"]
+pub(crate) mod verapdf;
+
+use verapdf::{unanswered, verapdf};
 
 /// Which part a fixture claims.
 #[derive(Clone, Copy)]
@@ -350,54 +356,6 @@ fn flavour(part: u32) -> &'static str {
     if part == 2 { "ua2" } else { "ua1" }
 }
 
-/// What veraPDF said of each file it was given at `flavour`: the identifiers of the rules it
-/// failed, empty where it passed the file. A file absent from the map is one veraPDF did not
-/// answer for, which the caller names as such. `None` is veraPDF not being on this machine.
-///
-/// veraPDF is evidence about this tree's reading, never the definition of a part (`CLAUDE.md`
-/// principle 5): where it and `pdfua::check` disagree, the clause decides, and the verdict is
-/// written beside the gate.
-fn verapdf(flavour: &str, files: &[PathBuf]) -> Option<BTreeMap<PathBuf, Vec<String>>> {
-    let mut answered = BTreeMap::new();
-    // One process per few hundred files: its start costs seconds, and a command line has a length.
-    // Each of veraPDF's worker JVMs takes a quarter of the machine's memory as its heap ceiling
-    // unless told otherwise, and four of them on the corpus's larger files passed the walk's
-    // 6 GiB tree bound on their own; three of a gigabyte each leave the walk its room. The bound is
-    // `JAVA_TOOL_OPTIONS`, which every JVM reads, the workers veraPDF starts included; a caller's
-    // own stands.
-    let java = std::env::var("JAVA_TOOL_OPTIONS").unwrap_or_else(|_| "-Xmx1g".to_owned());
-    for chunk in files.chunks(200) {
-        let done = Command::new("verapdf")
-            .env("JAVA_TOOL_OPTIONS", &java)
-            .args(["--flavour", flavour, "--format", "text", "--verbose"])
-            .args(["--processes", "3"])
-            .args(chunk)
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&done.stdout);
-        let mut current: Option<PathBuf> = None;
-        for line in text.lines() {
-            if let Some(rule) = line.strip_prefix("  FAIL ") {
-                if let Some(file) = &current {
-                    answered
-                        .entry(file.clone())
-                        .or_insert_with(Vec::new)
-                        .push(rule.trim().to_owned());
-                }
-            } else if let Some(rest) = line
-                .strip_prefix("PASS ")
-                .or_else(|| line.strip_prefix("FAIL "))
-            {
-                let path = rest.rsplit_once(' ').map_or(rest, |(path, _)| path);
-                let path = PathBuf::from(path);
-                answered.entry(path.clone()).or_insert_with(Vec::new);
-                current = Some(path);
-            }
-        }
-    }
-    Some(answered)
-}
-
 /// The three outcomes `doc/todo/81` section 3 names, counted for one operation, and the refusals,
 /// which write no file and so no claim.
 #[derive(Default)]
@@ -502,6 +460,19 @@ pub(crate) fn walk<J: Sync>(
         println!("pdf-ua-corpus: veraPDF is not on PATH here; nothing to walk");
         return;
     };
+    // An input nobody answered for would be judged by our own check alone, in silence.
+    for (part, answers) in [("1", &vera_one), ("2", &vera_two)] {
+        let without = unanswered(&inputs, answers);
+        println!(
+            "pdf-ua-corpus: inputs without an answer from veraPDF for part {part}: {} of {}",
+            without.len(),
+            inputs.len()
+        );
+        assert!(
+            without.is_empty(),
+            "veraPDF gave no verdict for part {part} on {without:#?}"
+        );
+    }
     let mut walked: Vec<(PathBuf, u32, Vec<u8>)> = Vec::new();
     let mut disagreements = Vec::new();
     let mut claiming = [0_usize; 2];
@@ -702,6 +673,11 @@ pub(crate) fn walk<J: Sync>(
             .map(|(file, ..)| file.clone())
             .collect();
         let read = verapdf(flavour(part), &files).expect("veraPDF answered for the inputs");
+        println!(
+            "pdf-ua-corpus: outputs without an answer from veraPDF for part {part}: {} of {}",
+            unanswered(&files, &read).len(),
+            files.len()
+        );
         for (file, operation, _, described, rewrites) in
             awaiting.iter().filter(|(_, _, of, ..)| *of == part)
         {

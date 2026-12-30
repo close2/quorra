@@ -133,6 +133,8 @@ mod tools;
 mod trace;
 #[path = "quorra/typing.rs"]
 mod typing;
+#[path = "quorra/unsaved_changes.rs"]
+mod unsaved_changes;
 #[path = "quorra/window.rs"]
 mod window;
 

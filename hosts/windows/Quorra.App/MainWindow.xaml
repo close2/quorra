@@ -68,7 +68,6 @@
             </StackPanel>
             <StackPanel x:Name="Tools" Visibility="Collapsed" Padding="8,0,8,4" Spacing="4" AutomationProperties.Name="Tools">
                 <Grid x:Name="ToolRow" />
-                <Grid x:Name="TaskBar" />
             </StackPanel>
             <!-- The sentence stands last and is shortened, so that a narrow window still has every button. -->
             <Grid x:Name="Find" Padding="8,0,8,4" ColumnSpacing="4"
@@ -104,8 +103,15 @@
                     <ListView x:Name="PanelRows" IsItemClickEnabled="True" SelectionMode="None" />
                 </StackPanel>
             </NavigationView.PaneCustomContent>
-        <!-- The page, and the line above it: over the strip at its top, or in a row the page leaves it. -->
+        <!-- The page, and above it the bar of the task and the line: over the strip at its top, or in the room
+             the page leaves them. The bar is written first, so that Tab goes from it to the page. -->
         <Grid x:Name="PageRoom" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Border x:Name="TaskOver" Canvas.ZIndex="1" VerticalAlignment="Top" Visibility="Collapsed"
+            Padding="8,4" BorderThickness="0,0,0,1" AutomationProperties.Name="Task"
+            Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <Grid x:Name="TaskBar" />
+        </Border>
         <local:PageArea
             x:Name="Area"
             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"

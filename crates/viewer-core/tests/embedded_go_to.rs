@@ -194,7 +194,7 @@ fn a_root_the_host_will_not_supply_is_declined_by_name() {
         .collect();
     assert_eq!(
         notes(&events),
-        ["this link declines — GoToE: target.pdf was not supplied".to_owned()],
+        ["this link was not followed — GoToE: target.pdf was not supplied".to_owned()],
         "the file the document named, so a person can tell which one was missing"
     );
     assert!(
@@ -218,7 +218,7 @@ fn a_supplied_file_that_is_not_a_pdf_names_itself() {
     let said = notes(&events);
     assert_eq!(said.len(), 1, "one sentence, got {said:?}");
     assert!(
-        said[0].starts_with("this link declines — GoToE: cannot read target.pdf: "),
+        said[0].starts_with("this link was not followed — GoToE: cannot read target.pdf: "),
         "the name and the reader's own reason, got {said:?}"
     );
 }

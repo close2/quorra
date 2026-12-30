@@ -224,7 +224,7 @@ fn a_rendition_pauses_resumes_and_stops_the_sound_in_the_qt_window() {
 
     host.dispatch(Command::Activate(sounding::STOP));
     timer_until(&mut host, "said the rendition was stopped", |host| {
-        host.message.contains("/OP 1")
+        host.message.contains("was stopped")
     });
     assert!(
         !host.title().contains("playing a sound"),

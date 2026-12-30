@@ -288,6 +288,7 @@ impl Host {
             // A file command on its chord: the same dialogue its menu entry asks for, through the
             // same flag (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             // With nothing typed there is nothing to look for again, so the bar asks what.
             viewer_host::WindowAct::FindAgain { backward } => {
@@ -348,13 +349,13 @@ impl Host {
             // be built from the key alone. `viewer-gtk` answers the same way.
             viewer_host::WindowAct::FitControls => match self.fit_magnification {
                 Some(wanted) => {
-                    self.say(&format!("fitting §12.7's controls at {wanted:.3}"));
+                    self.say(&viewer_host::form::enlarged(wanted));
                     self.dispatch(Command::Zoom {
                         zoom: Zoom::Scale(wanted),
                         at: None,
                     });
                 }
-                None => self.say("every control on this page already fits its /Rect"),
+                None => self.say("every field on this page has room as it is"),
             },
             // §12.5.6.6's annotation is authored by dragging a rectangle and then typing into it:
             // the drag is `viewer_host::Annotating`'s and the typing is Qt's own editor (ADR 4148).

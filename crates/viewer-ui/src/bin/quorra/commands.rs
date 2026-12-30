@@ -95,6 +95,10 @@ impl App {
             );
             return;
         }
+        if let Does::SavesTo(to) = entry.does {
+            self.save_goes(to);
+            return;
+        }
         if matches!(entry.does, Does::ToolBar) {
             self.show_or_hide_the_tools();
             return;
@@ -154,6 +158,7 @@ impl App {
     pub(crate) fn command_is_on(&self, entry: &Entry) -> bool {
         match entry.does {
             Does::Layout(layout) => self.layout == layout,
+            Does::SavesTo(to) => self.look.save == to,
             Does::ToolBar => !self.tool_state.tools.hidden,
             Does::NullFontSubstitute => self.null_font_substitute,
             _ => false,

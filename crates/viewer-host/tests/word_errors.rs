@@ -52,8 +52,8 @@ fn a_preference_given_a_level_between_is_its_own_variant() {
     assert_eq!(
         refused.to_string(),
         format!(
-            "{SEPARATIONS}: §10.8.3's simulation is a preference with two settings, on and off, \
-             and has no level between them"
+            "{SEPARATIONS}: the simulation of a printing press is a preference with two settings, \
+             on and off, and has no level between them"
         )
     );
     assert_eq!(
@@ -174,8 +174,8 @@ fn a_value_its_own_reader_refuses_is_that_readers_variant() {
     );
     assert_eq!(
         refused.to_string(),
-        "--typing-language \"no tag\": \"no tag\" is not a language tag: ISO 32000-2 §14.9.2.2 \
-         makes a language identifier a BCP 47 tag"
+        "--typing-language \"no tag\": \"no tag\" is not a language tag, which reads like \
+         de-AT (ISO 32000-2 §14.9.2.2 makes a language identifier a BCP 47 tag)"
     );
 }
 

@@ -275,8 +275,8 @@ impl Viewer {
                         document: id,
                         page: None,
                         notes: vec![format!(
-                            "{name:?} was taken out of the /EmbeddedFiles tree, but the file is \
-                             still in the document, because it is still named by {homes} (ISO \
+                            "{name:?} was taken out of the list of attached files, but the file \
+                             is still in the document, because it is still named by {homes} (ISO \
                              32000-2 §7.11.4.1)"
                         )],
                     });
@@ -1318,9 +1318,9 @@ fn appended_pages(id: DocumentId, unwritten: usize, without: Vec<String>) -> Vec
             document: id,
             page: None,
             notes: vec![format!(
-                "{unwritten} page(s) the imported form data added are shown here and were not \
-                 written to the file, because the document's last page names no node of its page \
-                 tree that lists it (ISO 32000-2 §12.7.8.3.3)"
+                "{unwritten} page(s) that came with the form's values are shown here and were not \
+                 written to the file, because the file does not say where its last page belongs \
+                 (ISO 32000-2 §12.7.8.3.3)"
             )],
         });
     }
@@ -1360,15 +1360,14 @@ fn page_tree_written(
     let mut notes = Vec::new();
     if let Some(tree) = tree {
         notes.push(format!(
-            "this file's page tree leads to no page, so the copy states one this program wrote \
-             over the {} page(s) it found by searching, in the order they are shown here and not \
-             one the file states (ISO 32000-2 §7.7.3)",
+            "this file does not say where its pages are, so the copy has a new list of the {} \
+             page(s) that were found, in the order they are shown here (ISO 32000-2 §7.7.3)",
             tree.pages
         ));
         if tree.catalog {
             notes.push(
-                "this file's /Root names no document catalog, so the copy's is this program's as \
-                 well and holds the page tree alone (ISO 32000-2 §7.7.2)"
+                "this file's list of what it holds could not be found, so the copy has a new one \
+                 with the pages alone (ISO 32000-2 §7.7.2: its /Root names no document catalog)"
                     .to_owned(),
             );
         }
@@ -1381,8 +1380,8 @@ fn page_tree_written(
         .collect();
     notes.extend(numbers.into_iter().map(|number| {
         format!(
-            "this file states only part of the dictionary of page {number}, and the page was \
-             written as the entries that could be read (ISO 32000-2 §7.3.7)"
+            "page {number} of this file is damaged, and it was written with what could be read of \
+             it (ISO 32000-2 §7.3.7)"
         )
     }));
     (!notes.is_empty()).then_some(Event::Reported {
@@ -1612,8 +1611,8 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
             if !pdf_model::view::is_file_select(&open.document, field) =>
         {
             format!(
-                "field {field:?} does not set Table 231 bit 21 FileSelect, so it is not a \
-                     file-select control (ISO 32000-2 §12.7.5.3) — no file was chosen for it"
+                "field {field:?} is not one that takes a file, so no file was chosen for it (ISO \
+                 32000-2 §12.7.5.3, Table 231 bit 21 FileSelect)"
             )
         }
         // §12.5.6.4's note is the one annotation whose text a window retypes; any other is
@@ -1683,10 +1682,7 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
         crate::command::Edit::Detach { name }
             if !open.view.attachment_named(&open.document, name) =>
         {
-            format!(
-                "this document's /EmbeddedFiles tree names no file called {name:?} — \
-                     nothing was detached"
-            )
+            format!("no file called {name:?} is attached to this document — nothing was detached")
         }
         crate::command::Edit::SetInformation { key, value } => {
             return says_nothing_new(open, |view| {
@@ -2255,8 +2251,9 @@ fn unsigned_notes(unsigning: &pdf_syntax::serialize::Unsigning) -> Vec<String> {
         .collect();
     if unsigning.removes_permissions() {
         notes.push(
-            "the copy states no /Perms: its certification and usage-rights signatures were \
-             computed over this document's bytes (ISO 32000-2 §12.8.2.2, §12.8.2.3)"
+            "the copy no longer carries its author's word on what may be changed, nor any rights \
+             given to readers: both were signed for this document and not for a copy (ISO 32000-2 \
+             §12.8.2.2, §12.8.2.3's /Perms)"
                 .to_owned(),
         );
     }

@@ -49,7 +49,7 @@ fn a_link_says_first_which_host_it_goes_to() {
     let first = "The host this goes to: \u{2068}evil.example\u{2069}\n";
     let asked = asked_to_open(&uri, viewer_host::URI_HANDLER);
     assert!(asked.reasons.starts_with(first));
-    let put = viewer_host::question_queue::in_sight(asked);
+    let put = viewer_host::question_queue::in_sight(&asked);
     assert!(put.reasons.starts_with(first));
     assert!(put.reasons.contains("are left out here"));
 }

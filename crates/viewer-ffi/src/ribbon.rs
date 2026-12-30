@@ -8,7 +8,7 @@
 //! **A window without a document has a ribbon too**, and no [`Window`](crate::Window) to keep its state: its caller
 //! keeps the [`RibbonState`] and hands it in, so that there is one rule for both.
 
-use viewer_host::menu::{SAVE_A_COPY, Task};
+use viewer_host::menu::Task;
 use viewer_host::ribbon::{self, Group, Reach, Shape, Widths};
 use viewer_host::tools::{Body, Form, Place, Tools};
 
@@ -285,7 +285,7 @@ pub(crate) fn places(list: RibbonKind, tab: u32, group: usize) -> Option<Vec<(Pl
     let of = |pick: fn(Group) -> Vec<Place>| groups(tab)?.into_iter().nth(group).map(pick);
     let places = match list {
         RibbonKind::Line => ribbon::line(),
-        RibbonKind::File => return Some(file_menu()),
+        RibbonKind::File => file_menu(),
         RibbonKind::Large => of(|group| group.large)?,
         RibbonKind::Small => of(|group| group.small)?,
         RibbonKind::Behind => of(|group| group.behind)?,
@@ -294,21 +294,14 @@ pub(crate) fn places(list: RibbonKind, tab: u32, group: usize) -> Option<Vec<(Pl
     Some(places.into_iter().map(placed).collect())
 }
 
-/// The *File* menu with *Save a Copy…* beneath *Save*, as [`menu::rows`] has it: the one row that
-/// stands beside the shared table.
-fn file_menu() -> Vec<(PlaceKind, usize)> {
-    let copy = menu::rows()
-        .iter()
-        .position(|entry| entry.label == SAVE_A_COPY.label);
-    let mut rows = Vec::new();
-    for place in ribbon::file_menu(&[]) {
-        let (kind, row) = placed(place);
-        rows.push((kind, row));
-        if kind == PlaceKind::Command && copy == Some(row.saturating_add(1)) {
-            rows.extend(copy.map(|copy| (PlaceKind::Command, copy)));
-        }
-    }
-    rows
+/// The *File* menu, without the menu inside it whose rows [`menu::rows`] leaves out.
+fn file_menu() -> Vec<Place> {
+    let mut places = ribbon::file_menu(&[]);
+    places.retain(|place| match place {
+        Place::Menu(menu) => menu::rows().iter().any(|row| row.within == Some(*menu)),
+        _ => true,
+    });
+    places
 }
 
 /// The letter at `index` of the tab at `at`, with what it reaches.

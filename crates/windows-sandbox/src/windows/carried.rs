@@ -26,7 +26,8 @@ use windows::Win32::Security::{
     SetKernelObjectSecurity, SetSecurityDescriptorControl,
 };
 use windows::Win32::Storage::FileSystem::{
-    FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, WIN32_FIND_STREAM_DATA,
+    BY_HANDLE_FILE_INFORMATION, FindClose, FindFirstStreamW, FindNextStreamW,
+    FindStreamInfoStandard, GetFileInformationByHandle, WIN32_FIND_STREAM_DATA,
 };
 use windows::core::{BOOL, PCWSTR};
 
@@ -235,6 +236,37 @@ fn entries(list: *const ACL) -> Result<(u32, Vec<u8>), Error> {
     let bytes =
         unsafe { std::slice::from_raw_parts(list.cast::<u8>().add(size_of::<ACL>()), entries) };
     Ok((size.AceCount, bytes.to_vec()))
+}
+
+/// Which file a handle leads to, as far as Windows can say it, and how many names that file has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileIdentity {
+    /// The volume's serial number.
+    pub volume: u32,
+    /// The file's number on it. On `ReFS` two files may have the same one
+    /// (<https://learn.microsoft.com/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information>),
+    /// so a caller that must not take one file for another compares more than this.
+    pub number: u64,
+    /// How many names lead to the file: more than one where somebody made a hard link.
+    pub names: u32,
+}
+
+/// The [`FileIdentity`] of `file`.
+///
+/// # Errors
+///
+/// The [`CallError`](crate::CallError) of the call that failed.
+pub fn file_identity(file: &std::fs::File) -> Result<FileIdentity, Error> {
+    let mut found = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is `file`'s own and open across the call, and the record is one to write,
+    // alive.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &raw mut found) }
+        .map_err(failed("GetFileInformationByHandle"))?;
+    Ok(FileIdentity {
+        volume: found.dwVolumeSerialNumber,
+        number: u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow),
+        names: found.nNumberOfLinks,
+    })
 }
 
 /// The names of the streams the file at `path` has beside its bytes, as a path spells them after

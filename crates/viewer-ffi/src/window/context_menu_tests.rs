@@ -86,7 +86,7 @@ fn lines(window: &mut Window, asked: Asked) -> (Vec<Vec<&'static str>>, usize) {
 }
 
 fn row(label: &str) -> usize {
-    let named = |entry: &&viewer_host::menu::Entry| entry.label == label;
+    let named = |entry: &viewer_host::menu::Entry| entry.label == label;
     menu::rows()
         .iter()
         .position(named)

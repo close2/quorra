@@ -421,6 +421,7 @@ impl Host {
             viewer_host::WindowAct::OpenDocument => self.choose_a_document(),
             // A file command on its chord: the same dialogue its menu entry asks for (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.choose_a_copy(),
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
@@ -487,13 +488,13 @@ impl Host {
             // every platform control fits the `/Rect` the document states for it.
             viewer_host::WindowAct::FitControls => match self.fit_magnification {
                 Some(wanted) => {
-                    self.say(&format!("fitting §12.7's controls at {wanted:.3}"));
+                    self.say(&viewer_host::form::enlarged(wanted));
                     self.dispatch(Command::Zoom {
                         zoom: Zoom::Scale(wanted),
                         at: None,
                     });
                 }
-                None => self.say("every control on this page already fits its /Rect"),
+                None => self.say("every field on this page has room as it is"),
             },
             // §12.5.6.6's annotation is authored by dragging a rectangle and then typing into it:
             // the drag is `viewer_host::Annotating`'s and the typing is a `GtkTextView` (ADR 4148).

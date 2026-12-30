@@ -204,7 +204,9 @@ impl Host {
             return;
         }
         viewer_host::tell!("note: {what}");
-        what.clone_into(&mut self.message);
+        viewer_host::plain::plain(what)
+            .as_ref()
+            .clone_into(&mut self.message);
         self.update.status = true;
     }
 }

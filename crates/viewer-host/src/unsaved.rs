@@ -34,11 +34,11 @@ impl Closing {
         match self {
             Self::Window => {
                 "the window closed with unsaved changes, which were not written: Control + S \
-                 writes them beside the file"
+                 saves them"
             }
             Self::Tab => {
                 "the document closed with unsaved changes, which were not written: Control + S \
-                 writes them beside the file"
+                 saves them"
             }
         }
     }
@@ -87,7 +87,7 @@ pub fn question(closing: Closing, unsaved: &[String]) -> Option<crate::Question>
         ),
         choice: format!(
             "\"{}\" — {what} and the changes are not written. \"{}\" — nothing closes, and \
-             Control + S writes the changes beside the file",
+             Control + S saves the changes",
             crate::restriction::GO_AHEAD,
             crate::restriction::DO_NOT,
         ),

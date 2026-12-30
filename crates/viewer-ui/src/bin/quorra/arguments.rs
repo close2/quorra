@@ -565,7 +565,9 @@ fn policy_usage() {
 
 /// The words of the person's file of settings, and of what it holds beside the levels above.
 fn kept_usage() {
-    use viewer_host::kept_settings::{AS_DELIVERED, PAGE_LAYOUT, SETTINGS, WINDOW_SIZE};
+    use viewer_host::kept_settings::{
+        AS_DELIVERED, EARLIER_TEXT, PAGE_LAYOUT, SAVE, SETTINGS, WINDOW_SIZE,
+    };
     viewer_host::say!("  {WINDOW_SIZE}W");
     eprintln!("                the window's first size, as 1000x800. A size you give the window");
     eprintln!("                yourself is kept for the next one.");
@@ -574,6 +576,12 @@ fn kept_usage() {
     eprintln!("                single-page, continuous, two-pages, two-pages-continuous,");
     eprintln!("                two-pages-cover-alone or two-pages-cover-alone-continuous. The one");
     eprintln!("                you change to with l is kept for the next window.");
+    viewer_host::say!("  {SAVE}W");
+    eprintln!("                where Save writes: W is ask, into-the-file or beside. ask is the");
+    eprintln!("                default, and what you answer is kept.");
+    viewer_host::say!("  {EARLIER_TEXT}S");
+    eprintln!("                whether a save says that what was in the file before is still in");
+    eprintln!("                it: S is on or off, and on is the default.");
     viewer_host::say!("  {AS_DELIVERED}");
     eprintln!("                read no settings of yours and keep none: the program as it came.");
     viewer_host::say!("  {SETTINGS}");

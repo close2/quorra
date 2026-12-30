@@ -87,3 +87,10 @@ fn a_window_of_any_other_handle_keeps_nothing() {
     assert_eq!(window.closes_at((640, 480)), None);
     assert!(Stated::kept(true, DELIVERED).window_size().is_none());
 }
+
+/// Where a save goes is a word for a handle that keeps its settings.
+#[test]
+fn a_handle_that_keeps_takes_the_word_for_saves() {
+    let mut kept = Stated::kept(true, DELIVERED);
+    assert_eq!(kept.take("--save=beside", None), Ok(1));
+}

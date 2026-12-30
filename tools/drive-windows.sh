@@ -2549,10 +2549,10 @@ scripts_levels() {
     if [ "$WINDOW" = quorra-confined ]; then
         scripts_typed "$form" on; scripts_second
         seen=$(scripts_saved "$form")
-        if [ "$seen" = '12.5 7 None nothing' ] && [ "$(said 'its level for scripts is pinned to off')" -gt 0 ]; then
+        if [ "$seen" = '12.5 7 None nothing' ] && [ "$(said 'runs none of a document.s scripts, and that cannot be changed here')" -gt 0 ]; then
             verdict 40-scripts-off works "pinned: --scripts on said and declined; saved $seen"
         else
-            verdict 40-scripts-off wrong "saved ${seen:-nothing}; pinned said $(said 'pinned to off'): $LOG"
+            verdict 40-scripts-off wrong "saved ${seen:-nothing}; pinned said $(said 'runs none of a document.s scripts'): $LOG"
         fi
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
         return
@@ -5923,7 +5923,7 @@ union_declined() {
     wait_for 20 said_since 0 "$said_pattern"
     case "$WINDOW" in
         quorra) title_pattern="incomplete: [0-9]* item(s) not drawn" ;;
-        *) title_pattern="marks drawn at the library's sixteenths on page 1" ;;
+        *) title_pattern="fine edges drawn a little coarser on page 1" ;;
     esac
     wait_for 5 eval 'title | grep -q -- "$title_pattern"'
     shot "$step"
@@ -5934,7 +5934,7 @@ union_declined() {
     sleep 2
     control=$(title)
     grep -q -- "$said_pattern" "$LOG" && quiet=no
-    printf '%s' "$control" | grep -q -- "sixteenths\|incomplete" && quiet=no
+    printf '%s' "$control" | grep -q -- "coarser\|incomplete" && quiet=no
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
     if [ -z "$said" ]; then
         verdict "$step" wrong "planted, the window never said the decline: $LOG"

@@ -202,7 +202,7 @@ pub fn offered() -> Vec<Offered> {
 
 /// What the chooser is called, in all three windows: its card's first line and the dialogues'
 /// title.
-pub const CHOOSING_TITLE: &str = "Convert to ISO 19005 (PDF/A)";
+pub const CHOOSING_TITLE: &str = "Convert to an Archive File (PDF/A)";
 
 /// What the chooser says under its title: what a profile is (ADR 1942), so that nobody reads
 /// one as an instruction.
@@ -539,9 +539,9 @@ fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
     };
     if !contribution.departures.is_empty() {
         lines.push(format!(
-            "cannot convert: the profile {name:?} departs from ISO 19005, which a window does not do; \
-             quorra-transform archive --depart-from-the-standard says so at its call site \
-             (doc/rfc/0007 section 4.7.3)"
+            "this cannot be converted: the profile {name:?} leaves out something the archive \
+             standard asks for, which a window does not do (ISO 19005: quorra-transform archive \
+             --depart-from-the-standard does it)"
         ));
         return None;
     }

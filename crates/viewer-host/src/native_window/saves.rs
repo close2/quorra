@@ -1,0 +1,149 @@
+//! Where a save of a document goes, and what is said of it: ADRs 11288 to 11290 for the windows on
+//! [`NativeWindow`].
+
+use std::path::PathBuf;
+
+use viewer_core::{Appended, Command, DocumentId, SaveNumber};
+
+use super::NativeWindow;
+use crate::kept_settings::Value;
+use crate::message_line::{Subject, about};
+use crate::saving::{Landed, SaveTo, Whither, copied_with_an_update, save_update};
+
+/// Whether `command` is a save that has to wait, because nobody has said yet where saves go: then
+/// the question stands in the line, and its answer makes the save.
+///
+/// A window without the line has nothing to ask with, and its saves go beside the document. So does what
+/// has no file of its own to be written into, and a copy goes where the person said.
+pub(super) fn asks_where(window: &mut (impl NativeWindow + ?Sized), command: &Command) -> bool {
+    if !matches!(command, Command::Save) || window.message_row() == 0 {
+        return false;
+    }
+    read_the_rest(window);
+    let state = window.state_mut();
+    let front = state.documents.focused();
+    let file = state.viewer.file_of(front);
+    if state.copy_to.is_some()
+        || state.presenting.full_screen()
+        || !crate::keeping::asks_where(state.look.save, state.showing.dirty, file.as_ref())
+    {
+        return false;
+    }
+    state.save_held_for = Some(state.asker(front));
+    window.raise(Some(front), about::where_to_save());
+    true
+}
+
+/// Reads what the person keeps about saving, where nothing has yet: page one is up, or a save came
+/// before it ([`crate::kept_settings::Keeper::the_rest`]).
+pub(super) fn read_the_rest(window: &mut (impl NativeWindow + ?Sized)) {
+    let state = window.state_mut();
+    for said in state.keeper.the_rest(&mut state.look) {
+        window.note(&said);
+    }
+}
+
+/// The person said where saves go: kept, and the save that asked is made.
+pub(super) fn goes(window: &mut (impl NativeWindow + ?Sized), to: SaveTo) {
+    let state = window.state_mut();
+    state.look.save = to;
+    let front = state.documents.focused();
+    state.messages.withdraw(Some(front), Subject::WhereToSave);
+    window.keep(Value::Save(to));
+    window.make_the_held_save();
+}
+
+/// Writes `update` of `document`, whose own file is at `path`: into it, beside it, or as the copy
+/// that was asked for.
+pub(super) fn written(
+    window: &mut (impl NativeWindow + ?Sized),
+    (document, save): (DocumentId, SaveNumber),
+    path: &std::path::Path,
+    update: &Appended,
+) {
+    let Some(original) = window.state().viewer.file_of(document) else {
+        window.written((document, save), Err(crate::asker::ASKER_GONE.to_owned()));
+        return;
+    };
+    if let Some(place) = window.copy_place(document) {
+        let said = copied_with_an_update(&place, &original, update);
+        window.written((document, save), said);
+        return;
+    }
+    let state = window.state_mut();
+    let to = state.look.save;
+    state
+        .messages
+        .withdraw(Some(document), Subject::WhereToSave);
+    let stands = showing(state, document).and_then(|showing| showing.keeping.stands.clone());
+    match save_update(path, &original, update, to, stands.as_ref()) {
+        Ok(landed) => {
+            window.dispatch(Command::Written { document, save });
+            on_the_disk(window, document, landed);
+        }
+        Err(refusal) => window.written((document, save), Err(refusal)),
+    }
+}
+
+/// A save that is on the disk: said, and kept in mind for the next one.
+fn on_the_disk(window: &mut (impl NativeWindow + ?Sized), document: DocumentId, landed: Landed) {
+    window.raise(Some(document), about::landed(&landed));
+    window.say(&landed.sentence());
+    say_what_is_still_there(window, document);
+    if landed.whither == Whither::Into
+        && let Some(showing) = showing(window.state_mut(), document)
+    {
+        showing.keeping.stands = landed.stands;
+    }
+}
+
+/// After a save: that what was changed or taken away is still in the file, until the person wants
+/// no more word of it (ADR 11290).
+pub(super) fn say_what_is_still_there(
+    window: &mut (impl NativeWindow + ?Sized),
+    document: DocumentId,
+) {
+    let state = window.state();
+    if !state.look.earlier_text_known
+        && window.message_row() > 0
+        && crate::past::leaves_earlier_text(&state.viewer.past(document))
+    {
+        window
+            .state_mut()
+            .messages
+            .withdraw(Some(document), Subject::Saved);
+        window.raise(Some(document), about::earlier_text());
+    }
+}
+
+/// What the window holds of `document`, in front or parked.
+pub(super) fn showing(
+    state: &mut super::WindowState,
+    document: DocumentId,
+) -> Option<&mut super::Showing> {
+    if state.documents.focused() == document {
+        Some(&mut state.showing)
+    } else {
+        state.documents.parked_mut(document)
+    }
+}
+
+/// The name a dialogue for a copy starts with, and the directory it opens in: beside the document
+/// and not the document itself, so that a person who only agrees does not aim at it.
+#[must_use]
+pub fn copy_begins(path: &std::path::Path) -> (Option<PathBuf>, String) {
+    let directory = path
+        .parent()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .map(std::path::Path::to_owned);
+    (
+        directory,
+        crate::saving::named_after(path, ".edited.pdf").unwrap_or_default(),
+    )
+}
+
+/// The title of that dialogue.
+pub const COPY_TITLE: &str = "Save a copy of this document";
+
+/// What is said where another document took the front while that dialogue was up.
+pub const COPY_OF_ANOTHER: &str = "Another document is in front by now, so no copy was written.";

@@ -180,7 +180,7 @@ pub(crate) fn replace(target: &Path, original: &File, bytes: &[u8]) -> Result<()
         carry(&place, original, &file)?;
         #[cfg(windows)]
         if let Some(temporary) = &named {
-            carry_streams(&place, target, temporary)?;
+            windows_sandbox::carry_streams(target, temporary).map_err(not_carried(&place))?;
         }
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -209,9 +209,17 @@ pub(crate) fn replace(target: &Path, original: &File, bytes: &[u8]) -> Result<()
     written
 }
 
+/// A new file at `temporary`, refused if anything is there already, and made with the attributes of the document, by a handle that may be given its access
+/// list ([`windows_sandbox::create_like`]).
+#[cfg(windows)]
+fn new_named(temporary: &Path, carried: &std::fs::Metadata) -> io::Result<File> {
+    windows_sandbox::create_like(temporary, carried)
+}
+
 /// A new file at `temporary`, refused if anything is there already — a planted symbolic link
 /// to somebody else's file is refused rather than followed — and created with the document's
 /// mode, so the bytes are never readable by anybody the document is not readable by.
+#[cfg(not(windows))]
 fn new_named(temporary: &Path, carried: &std::fs::Metadata) -> io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -220,45 +228,10 @@ fn new_named(temporary: &Path, carried: &std::fs::Metadata) -> io::Result<File> 
         use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
         options.mode(carried.permissions().mode() & 0o7777);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
-        // Held only by what creates the file, so asked for here: a list or a label may be given
-        // through this handle whatever the list then says about opening another.
-        options
-            .access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER)
-            .attributes(carried.file_attributes() & CREATED_WITH);
-    }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     let _ = carried;
     options.open(temporary)
 }
-
-/// `winnt.h`'s `GENERIC_READ`.
-#[cfg(windows)]
-const GENERIC_READ: u32 = 0x8000_0000;
-
-/// `winnt.h`'s `GENERIC_WRITE`.
-#[cfg(windows)]
-const GENERIC_WRITE: u32 = 0x4000_0000;
-
-/// `winnt.h`'s `WRITE_DAC`: the access list may be set.
-#[cfg(windows)]
-const WRITE_DAC: u32 = 0x0004_0000;
-
-/// `winnt.h`'s `WRITE_OWNER`, which setting an integrity label takes.
-#[cfg(windows)]
-const WRITE_OWNER: u32 = 0x0008_0000;
-
-/// `winnt.h`'s `FILE_ATTRIBUTE_ENCRYPTED`.
-#[cfg(windows)]
-const ENCRYPTED: u32 = 0x4000;
-
-/// The attributes the replacement is created with where the document has them: hidden (0x2),
-/// system (0x4), archive (0x20), not indexed (0x2000) and encrypted, the last of which can be given
-/// at no later moment. Read-only is not among them, and is given by [`carry`].
-#[cfg(windows)]
-const CREATED_WITH: u32 = 0x2 | 0x4 | 0x20 | 0x2000 | ENCRYPTED;
 
 /// A file with no name in the document's directory, where Linux can make one and can later name
 /// it.
@@ -326,7 +299,7 @@ fn carry(place: &Place<'_>, original: &File, file: &File) -> Result<(), Failed> 
     #[cfg(target_os = "linux")]
     carry_extended(place, original, file)?;
     #[cfg(windows)]
-    carry_guards(place, original, file)?;
+    windows_sandbox::carry_guards(original, file).map_err(not_carried(place))?;
     #[cfg(not(any(unix, windows)))]
     let _ = place;
     // Set again after the open, because the open's mode passed through the umask: what is
@@ -335,72 +308,10 @@ fn carry(place: &Place<'_>, original: &File, file: &File) -> Result<(), Failed> 
     Ok(())
 }
 
-/// Gives `file` the access list and the integrity label of `original`, each read back, and holds it
-/// to the document's encryption, which it was created with or never will have.
+/// [`Unkept`] of what `windows_sandbox` could not carry.
 #[cfg(windows)]
-fn carry_guards(place: &Place<'_>, original: &File, file: &File) -> Result<(), Failed> {
-    use std::os::windows::fs::MetadataExt as _;
-    use windows_sandbox::{Guard, Guarded};
-
-    let had = original.metadata()?.file_attributes() & ENCRYPTED;
-    if had & !file.metadata()?.file_attributes() != 0 {
-        return Err(unkept(
-            place,
-            String::from("the encryption"),
-            io::Error::other("the file system made the new file without it"),
-        ));
-    }
-    for (guard, words) in [
-        (Guard::AccessList, "the access list"),
-        (Guard::IntegrityLabel, "the integrity label"),
-    ] {
-        let given = Guarded::of(original, guard)
-            .and_then(|guarded| guarded.give(file))
-            .map_err(|error| unkept(place, String::from(words), io::Error::other(error)))?;
-        if !given {
-            return Err(unkept(
-                place,
-                String::from(words),
-                io::Error::other("the file system answered another one when it was read back"),
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Copies every named stream of the document at `target` onto the file at `temporary`, once that
-/// has the document's access list.
-#[cfg(windows)]
-fn carry_streams(place: &Place<'_>, target: &Path, temporary: &Path) -> Result<(), Failed> {
-    /// The stream `name` of the file at `path`, as a path spells it.
-    fn stream(path: &Path, name: &std::ffi::OsStr) -> PathBuf {
-        let mut spelled = path.as_os_str().to_owned();
-        spelled.push(name);
-        PathBuf::from(spelled)
-    }
-
-    let names = windows_sandbox::stream_names(target).map_err(|error| {
-        unkept(
-            place,
-            String::from("the named streams"),
-            io::Error::other(error),
-        )
-    })?;
-    for name in names {
-        let copied = File::open(stream(target, &name)).and_then(|mut from| {
-            let mut to = File::create(stream(temporary, &name))?;
-            io::copy(&mut from, &mut to)?;
-            to.sync_all()
-        });
-        copied.map_err(|error| {
-            unkept(
-                place,
-                format!("the named stream `{}`", name.to_string_lossy()),
-                error,
-            )
-        })?;
-    }
-    Ok(())
+fn not_carried(place: &Place<'_>) -> impl FnOnce(windows_sandbox::NotCarried) -> Failed {
+    |refused| unkept(place, refused.what, refused.error)
 }
 
 /// Copies every extended attribute `original` lists onto `file`.
