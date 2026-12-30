@@ -500,7 +500,9 @@ extern "C" {
 #define QUORRA_ACT_SAID               40u /* the caller's list of what was said, quorra_notices_read */
 #define QUORRA_ACT_GO_TO_PAGE         41u /* the keyboard into the field with the page's number */
 #define QUORRA_ACT_SHOW_CHANGES       42u /* the panel in `by`, a QUORRA_TAB_*, the keyboard on its first quorra_panel_change row */
-#define QUORRA_ACT_COUNT 43u
+#define QUORRA_ACT_CLEAN_COPY         43u /* the list of what to leave out put up: quorra_window_list_read */
+#define QUORRA_ACT_EARLIER_STATES     44u /* the list of a file's earlier states put up, by the same call */
+#define QUORRA_ACT_COUNT 45u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -642,7 +644,10 @@ extern "C" {
 #define QUORRA_ROW_BACK_TO      5u /* everything after that line taken back, or up to it done again */
 #define QUORRA_ROW_TAKE_OUT     6u /* that line taken out by itself */
 #define QUORRA_ROW_COPY_CHANGES 7u /* the list written out: a QUORRA_OWED_CLIPBOARD record */
-#define QUORRA_ROW_KIND_COUNT 8u
+#define QUORRA_ROW_TYPE         8u /* a field of About: a line to type in, beginning with quorra_panel_name's words */
+#define QUORRA_ROW_SAY          9u /* one thing to do about a field: an answer it offers, or its own words taken out */
+#define QUORRA_ROW_SAVE_KNOWN   10u /* what the file is known by written beside it */
+#define QUORRA_ROW_KIND_COUNT 11u
 
 /*
  * Which string a `which` argument asks for. One argument rather than a function per string,
@@ -2128,7 +2133,8 @@ int32_t quorra_panel_action(const quorra_panel *panel, size_t row, uint32_t *kin
                           uint16_t *generation, bool *on, bool *locked);
 /* Whether the row is the name of those after it, which a caller sets apart by its look. */
 int32_t quorra_panel_heading(const quorra_panel *panel, size_t row, bool *heading);
-/* The /EmbeddedFiles key quorra_extract takes, for a QUORRA_ROW_EXTRACT row. */
+/* The /EmbeddedFiles key quorra_extract takes, for a QUORRA_ROW_EXTRACT row; the words the line to type in
+ * begins with, for a QUORRA_ROW_TYPE row; and empty for any other. */
 int32_t quorra_panel_name(const quorra_panel *panel, size_t row, char *out, size_t cap,
                         size_t *needed);
 /* One run of the languages a row's label is in: the byte it starts at into `start` (may be
@@ -2682,6 +2688,8 @@ typedef struct quorra_settings quorra_settings;
 typedef struct quorra_notice_list quorra_notice_list;
 /* The commands something typed may mean, freed with quorra_commands_free. */
 typedef struct quorra_commands quorra_commands;
+/* A dialogue that is a list, quorra_window_list_read's, released with quorra_list_free. */
+typedef struct quorra_list quorra_list;
 
 /* The acts a document asks of this machine, each at a QUORRA_LEVEL_*. */
 #define QUORRA_POLICY_LINKS              0u  /* §12.6.4.8: a URI handed to another program */
@@ -3075,6 +3083,14 @@ int32_t quorra_panel_change(const quorra_panel *panel, size_t row, uint32_t *edi
 /* A row of the list was acted on: its QUORRA_ROW_*, and what it is about, which QUORRA_ROW_COPY_CHANGES
  * reads nothing of. QUORRA_WRONG_KIND for a row of another list. */
 int32_t quorra_window_change(quorra_window *window, uint32_t kind, uint32_t edits, uint32_t acts);
+/* The row at `row` of `panel` was acted on, one of QUORRA_ROW_TYPE, SAY and SAVE_KNOWN, which only
+ * quorra_window_properties_read's panel has: ISO 32000-2 §14.3's title, author, subject and keywords. `typed`
+ * is what a person typed for the first, which leaves the document without that field where it is empty, and is
+ * NULL for the other two. Whether the document allows it is decided as for any change, and one that was made
+ * is taken back by Undo. The panel is the caller's as before, and is out of date once this has answered (ADR
+ * 11388). QUORRA_WRONG_KIND for a row of another kind. */
+int32_t quorra_window_panel_act(quorra_window *window, const quorra_panel *panel, size_t row,
+                                const char *typed);
 int32_t quorra_window_articles_read(const quorra_window *window, quorra_panel **panel);
 /* Why the list of a panel is empty, `tab` a QUORRA_TAB_*: what its tab is dimmed for and says to who
  * rests on it, and what stands in the list. QUORRA_NO_ANSWER where it is not empty, or is not known to
@@ -3390,6 +3406,31 @@ int32_t quorra_window_menu_choose(quorra_window *window, size_t index, uint32_t 
  * `window` NULL it takes only the chord of a row that can be used without a document. */
 int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift, bool command,
                                  bool alt, uint32_t *act, float *by, bool *taken);
+/* THE TWO DIALOGUES THAT ARE A LIST. For QUORRA_ACT_CLEAN_COPY and QUORRA_ACT_EARLIER_STATES a caller puts
+ * up a dialogue with these words and these rows and decides nothing itself (ADRs 11330, 11332 and 11389).
+ * quorra_window_list_read reads the list for the document in front: QUORRA_WRONG_KIND for another act,
+ * QUORRA_NO_ANSWER without a document. */
+#define QUORRA_LIST_TITLE        0u /* the dialogue's title */
+#define QUORRA_LIST_ABOUT        1u /* the sentences over the list, one on a line */
+#define QUORRA_LIST_GO           2u /* what the button says that takes the answer */
+#define QUORRA_LIST_ROW          3u /* a row's name */
+#define QUORRA_LIST_ROW_SENTENCE 4u /* the sentence under it */
+int32_t quorra_window_list_read(const quorra_window *window, uint32_t act, quorra_list **list);
+void quorra_list_free(quorra_list *list);
+size_t quorra_list_len(const quorra_list *list);
+/* Whether the row is a tick, and whether it starts ticked. The rows of one list are all ticks, or one of
+ * them is chosen. */
+int32_t quorra_list_tick(const quorra_list *list, size_t row, bool *is_tick, bool *ticked);
+/* `part` is a QUORRA_LIST_*, and `row` is read for the last two. Two-call idiom. */
+int32_t quorra_list_text(const quorra_list *list, uint32_t part, size_t row, char *out, size_t cap,
+                         size_t *needed);
+/* The answer: a byte for each row of ticks, 0 for no, or the row chosen. `*act` is what the caller does
+ * next: QUORRA_ACT_SAVE_COPY for the place of a clean copy, which quorra_window_copy_name and
+ * quorra_window_save_copy are then about, and else QUORRA_ACT_NOTHING. A state chosen opens in a tab of its
+ * own, to be read. Where another document took the front since the list was read nothing is done, which is
+ * said. QUORRA_OUT_OF_RANGE for an answer that is not one to this list. */
+int32_t quorra_window_list_answer(quorra_window *window, const quorra_list *list, const uint8_t *ticked,
+                                  size_t count, size_t row, uint32_t *act);
 /* QUORRA_ACT_SAVE_COPY's answer: the document with its edits written as another file at `path`, the
  * place the person chose. The file it was opened from stays as it is, and its own path is refused.
  * `shown` is quorra_window_document_shown's as the dialogue opened; where another document is in

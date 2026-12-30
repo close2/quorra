@@ -3295,7 +3295,7 @@ pub trait NativeWindow {
         if open {
             self.say(&format!(
                 "{} is open here, so the copy needs another name; nothing was written",
-                place.display()
+                crate::place::shown(&place)
             ));
             return;
         }

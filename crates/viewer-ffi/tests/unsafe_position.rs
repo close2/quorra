@@ -194,11 +194,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // page and the list of notices, ADR 11274 one for an empty panel, and ADR 11275 six for the
     // settings a window keeps. ADR 11314 adds one for the line to offer as a title. ADR 11322 adds five
     // for the list of what was changed and the words of undo and redo, and ADR 11323 one for the bar of a
-    // task.
-    assert_eq!(no_mangle, 563, "one `#[unsafe(no_mangle)]` per entry point");
+    // task. ADR 11388 adds one for the fields of About and ADR
+    // 11389 six for the two dialogues that are a list.
+    assert_eq!(no_mangle, 570, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 548,
-        "540 `unsafe` entry points and eight helpers"
+        signatures, 555,
+        "547 `unsafe` entry points and eight helpers"
     );
 }
 

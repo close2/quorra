@@ -94,6 +94,7 @@
 //!   draws, the two scopes it edits, and the question the *ask* level puts. The levels are one
 //!   clause's and the widget is a toolkit's; 48 menu entries written three times would be three
 //!   answers to every question about wording, order and what a tick means (ADR 1145).
+//! - [`place`] — a path as a person writes it, for a sentence, a label or a list (ADR 11387).
 //! - [`policy`] — §12.7.6.4's import-data file, under the narrowest policy that still performs the
 //!   action, and §O.2.1's embedded file, which a URI may name and a person may not have.
 //!   `viewer_core`'s rule 2 is that the crate has no filesystem, so this is where that rule reaches
@@ -206,6 +207,7 @@ pub mod panel;
 pub mod password;
 pub mod past;
 pub mod picture;
+pub mod place;
 pub mod plain;
 pub mod policy;
 pub mod popup;

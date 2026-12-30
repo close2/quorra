@@ -410,7 +410,7 @@ pub fn saved_beside(viewer: &dyn Answering, path: &Path) -> String {
         text.as_bytes(),
         Some(path),
     ) {
-        Ok(to) => format!("The list is in {}.", to.display()),
+        Ok(to) => format!("The list is in {}.", crate::place::shown(&to)),
         Err(refused) => format!("The list was not saved: {refused}"),
     }
 }

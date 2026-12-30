@@ -78,6 +78,25 @@ internal sealed unsafe partial class QuorraWindow
     internal void ActOnAChange(PanelRow row) => Library.Check("quorra_window_change",
         Native.quorra_window_change(handle, row.Kind, row.Change?.Edits ?? 0, row.Change?.Acts ?? 0));
 
+    /// <summary>A row of About acted on, with what was <paramref name="typed"/> into a field. False where the
+    /// list has another row at <paramref name="place"/> by now, and nothing was done.</summary>
+    internal bool ActOnAbout(PanelRow row, int place, string? typed)
+    {
+        nint panel = 0;
+        int status = Native.quorra_window_properties_read(handle, &panel);
+        if (status == Native.QUORRA_NO_ANSWER) return false;
+        Library.Check("quorra_window_properties_read", status);
+        try
+        {
+            if (place < 0 || (nuint)place >= Native.quorra_panel_len(panel)
+                || RowAt(panel, (nuint)place) != row with { Folds = false }) return false;
+            Library.Check("quorra_window_panel_act",
+                Native.quorra_window_panel_act(handle, panel, (nuint)place, typed));
+            return true;
+        }
+        finally { Native.quorra_panel_free(panel); }
+    }
+
     private static PastChange? ChangeOf(nint panel, nuint row)
     {
         uint edits = 0, acts = 0, stands = 0;
@@ -118,28 +137,29 @@ internal sealed unsafe partial class QuorraWindow
         try
         {
             var rows = new List<PanelRow>();
-            for (nuint index = 0; index < Native.quorra_panel_len(panel); index++)
-            {
-                nuint at = index;
-                uint depth = 0, kind = 0, number = 0;
-                ushort generation = 0;
-                byte expanded = 0, on = 0, locked = 0, heading = 0;
-                Library.Check("quorra_panel_heading", Native.quorra_panel_heading(panel, at, &heading));
-                Library.Check("quorra_panel_depth", Native.quorra_panel_depth(panel, at, &depth, &expanded));
-                Library.Check("quorra_panel_action", Native.quorra_panel_action(panel, at, &kind, &number,
-                    &generation, &on, &locked));
-                string title = Library.ReadText("quorra_panel_text",
-                    (into, cap, needed) => Native.quorra_panel_text(panel, at, 0, into, cap, needed));
-                string detail = Library.ReadTextOrNone("quorra_panel_text",
-                    (into, cap, needed) => Native.quorra_panel_text(panel, at, 1, into, cap, needed)) ?? string.Empty;
-                string? name = kind == Native.QUORRA_ROW_EXTRACT ? Library.ReadText("quorra_panel_name",
-                    (into, cap, needed) => Native.quorra_panel_name(panel, at, into, cap, needed)) : null;
-                rows.Add(new PanelRow(title, detail, depth, expanded != 0, kind, number, generation,
-                    on != 0, locked != 0, name, heading != 0, ChangeOf(panel, at)));
-            }
+            for (nuint index = 0; index < Native.quorra_panel_len(panel); index++) rows.Add(RowAt(panel, index));
             return rows;
         }
         finally { Native.quorra_panel_free(panel); }
+    }
+
+    private static PanelRow RowAt(nint panel, nuint at)
+    {
+        uint depth = 0, kind = 0, number = 0;
+        ushort generation = 0;
+        byte expanded = 0, on = 0, locked = 0, heading = 0;
+        Library.Check("quorra_panel_heading", Native.quorra_panel_heading(panel, at, &heading));
+        Library.Check("quorra_panel_depth", Native.quorra_panel_depth(panel, at, &depth, &expanded));
+        Library.Check("quorra_panel_action", Native.quorra_panel_action(panel, at, &kind, &number,
+            &generation, &on, &locked));
+        string title = Library.ReadText("quorra_panel_text",
+            (into, cap, needed) => Native.quorra_panel_text(panel, at, 0, into, cap, needed));
+        string detail = Library.ReadTextOrNone("quorra_panel_text",
+            (into, cap, needed) => Native.quorra_panel_text(panel, at, 1, into, cap, needed)) ?? string.Empty;
+        string? name = kind is Native.QUORRA_ROW_EXTRACT or Native.QUORRA_ROW_TYPE ? Library.ReadText("quorra_panel_name",
+            (into, cap, needed) => Native.quorra_panel_name(panel, at, into, cap, needed)) : null;
+        return new PanelRow(title, detail, depth, expanded != 0, kind, number, generation,
+            on != 0, locked != 0, name, heading != 0, ChangeOf(panel, at));
     }
 
     private List<PanelRow> Outline()

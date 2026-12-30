@@ -1,8 +1,9 @@
-//! *What I Changed*, and what undo and redo say they will do, called from C (ADR 11322).
+//! *What I Changed*, what undo and redo say they will do, and the fields of *About*, called from C (ADRs
+//! 11322 and 11388).
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::copy_out;
+use super::shared::{copy_out, owned_text};
 use crate::kinds::RowKind;
 use crate::menu::MenuTextKind;
 use crate::panels::{Panel, StandsKind};
@@ -109,6 +110,32 @@ pub unsafe extern "C" fn quorra_window_change(
         return Status::WrongKind.code();
     };
     match window.act_on_a_change(kind, viewer_core::Moment { edits, acts }) {
+        Ok(()) => Status::Ok.code(),
+        Err(status) => status.code(),
+    }
+}
+
+/// The row at `row` of `panel` was acted on, one of `QUORRA_ROW_TYPE`, `QUORRA_ROW_SAY` and
+/// `QUORRA_ROW_SAVE_KNOWN`. `typed` is what a person typed into a field, and null for the other two.
+///
+/// # Safety
+///
+/// See the module documentation. `panel` is a live handle this window handed over; `typed` is null or
+/// NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_panel_act(
+    window: *mut Window,
+    panel: *const Panel,
+    row: usize,
+    typed: *const c_char,
+) -> c_int {
+    let (Some(window), Some(panel)) = (window.as_mut(), panel.as_ref()) else {
+        return Status::NullArgument.code();
+    };
+    let Ok(typed) = owned_text(typed) else {
+        return Status::NotUtf8.code();
+    };
+    match window.act_on_a_row(panel, row, typed.as_deref()) {
         Ok(()) => Status::Ok.code(),
         Err(status) => status.code(),
     }

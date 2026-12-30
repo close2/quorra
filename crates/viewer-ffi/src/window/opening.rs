@@ -41,7 +41,7 @@ impl std::fmt::Display for NotUtf8 {
         write!(
             f,
             "its path {} is not UTF-8, which is what this window can tell its host",
-            self.0.display()
+            viewer_host::place::shown(&self.0)
         )
     }
 }

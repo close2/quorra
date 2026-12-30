@@ -693,6 +693,27 @@ public sealed partial class MainWindow : Window
         ToThePage();
     }
 
+    // The dialogue that is a list, and what its answer leaves this window to do: the place of a clean copy.
+    private async Task AskAList(QuorraWindow over, uint act)
+    {
+        if (Area.XamlRoot is null)
+        {
+            return;
+        }
+        using AskedList asked = over.ListOf(act);
+        uint next = Native.QUORRA_ACT_NOTHING;
+        if (await ListDialogue.Ask(Area.XamlRoot, asked) is (IReadOnlyList<bool> ticks, int row))
+        {
+            Commit("a list answered", open => next = open.Answered(asked, ticks, row));
+        }
+        if (next == Native.QUORRA_ACT_SAVE_COPY)
+        {
+            await SaveCopy(over);
+            return;
+        }
+        ToThePage();
+    }
+
     // A file of a kind chosen in the system's dialogue, or null where it was dismissed.
     private async Task<string?> ChosenFile(string kind)
     {
@@ -1143,7 +1164,15 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_SAVE_COPY:
                 Begin("a copy", () => SaveCopy(open));
                 return;
+            case Native.QUORRA_ACT_CLEAN_COPY:
+            case Native.QUORRA_ACT_EARLIER_STATES:
+                Begin("a list to answer", () => AskAList(open, act));
+                return;
             case Native.QUORRA_ACT_GO_TO_PAGE:
+                // Tools that were hidden stand again by now, and a field is given the keyboard once it is
+                // laid out.
+                Settle();
+                Root.UpdateLayout();
                 tools.TypeAPage();
                 return;
             case Native.QUORRA_ACT_FIND:

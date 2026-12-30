@@ -15,7 +15,6 @@ use super::Window;
 use crate::Status;
 use crate::kinds::RowKind;
 use crate::menu::{self, MenuTextKind};
-use crate::panels::Panel;
 
 impl Window {
     /// The panel that holds the list is on the caller's screen and turned to, or is no longer: where it
@@ -42,22 +41,6 @@ impl Window {
         }
     }
 
-    /// §14.3's information of the document in front, and beneath it, where the panel is in sight, what the
-    /// person changed.
-    ///
-    /// # Errors
-    ///
-    /// [`Status::NoAnswer`] where no document is focused.
-    pub fn document_panel(&self) -> Result<Panel, Status> {
-        let mut panel = self.reads().properties()?;
-        if self.shown.changes {
-            let document = self.state.documents.focused();
-            let lines = viewer_host::past::lines(&self.state.viewer, document);
-            panel.goes_on_with(&viewer_host::past::rows(&lines));
-        }
-        Ok(panel)
-    }
-
     /// A row of the list was acted on: `kind` one of its four, `at` what the row is about.
     ///
     /// # Errors
@@ -69,7 +52,13 @@ impl Window {
             RowKind::BackTo => Some(Command::BackTo(at)),
             RowKind::TakeOut => Some(Command::TakeOut(at)),
             RowKind::CopyChanges => None,
-            RowKind::Activate | RowKind::Toggle | RowKind::Extract | RowKind::Inert => {
+            RowKind::Activate
+            | RowKind::Toggle
+            | RowKind::Extract
+            | RowKind::Inert
+            | RowKind::Type
+            | RowKind::Say
+            | RowKind::SaveKnown => {
                 return Err(Status::WrongKind);
             }
         };

@@ -5,7 +5,8 @@
 # its keys and with a finger, on a small document this script writes. So are the line above the page (ADR
 # 11272), the turned view (11273) and the side panel (11274), and the bar of a task (11323). Saving, What I
 # Changed and what was not saved (ADRs 11320 to 11322) are asked about on a document of their own, one window of
-# which is ended by its number with a change in it. Every window but those the settings are about is
+# which is ended by its number with a change in it. A file somebody signed has the clean copy, the earlier
+# states and the menu over a signature asked of it (ADRs 11330, 11332 and 11388). Every window but those the settings are about is
 # started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
 # its lists of unsaved changes are put aside for those and put back (ADR 11275).
 #
@@ -1092,6 +1093,12 @@ try {
     Press $undo
     $has = Read-Field $id 'Hedy'
     Verdict ($has -eq 'Hedy') 'and Undo brings it back' "the field has '$has'"
+    Type-Keys '^y'
+    $has = Read-Field $id 'Grace'
+    Verdict ($has -eq 'Grace') 'Ctrl+Y takes it out again, which the field shows' "the field has '$has'"
+    Type-Keys '^z'
+    $has = Read-Field $id 'Hedy'
+    Verdict ($has -eq 'Hedy') 'and Ctrl+Z brings it back' "the field has '$has'"
     Set-Clipboard -Value 'nothing yet'
     Click-On (Get-Change $id 'Copy the List')
     $copied = (Get-Clipboard) -join '; '
@@ -1170,6 +1177,127 @@ try {
   if (-not $empty.HasExited) { Stop-Process -Id $id -Force }
 }
 
+# A letter somebody signed, and commented on since: two states of one file, a signature with a menu, and
+# something to leave out of a copy that is sent.
+$signed = Join-Path ([IO.Path]::GetTempPath()) 'quorra-signed-letter.pdf'
+Copy-Item (Join-Path $PSScriptRoot '../crates/pdf-signature/tests/fixtures/signed/16-valid-then-comment-added.pdf') $signed
+
+# The name in the window's own bar, waited for.
+function Get-Title([int]$process, [string]$wanted) {
+  $deadline = (Get-Date).AddSeconds(20)
+  do {
+    $name = try { (Get-Window $process).Name } catch { '' }
+    if ($name -like $wanted) { break }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+  $name
+}
+
+# What a document says of itself typed into its row, the page's field asked for, and what a signed file adds:
+# the ticks of a clean copy, its earlier states and the menu over its signature (ADRs 11312, 11330, 11332 and
+# 11388).
+function Show-Papers([string]$look) {
+  $window = Start-Window "`"$things`""
+  $id = $window.Id
+  try {
+    $null = Get-Spot $id 0 0
+    Set-Size $id $wide 760
+    Step "Go to Page in $look" {
+      Push $id 600 40
+      Run-Command $id 'go to page'
+      $focus = Get-Focus
+      Verdict ($focus -eq "Edit 'Page'") 'Go to Page puts the keyboard into the field with the number' "the keyboard at $focus"
+      Type-Keys '2{ENTER}'
+      $back = Wait-For $id { $_.Name -eq 'Back' -and $_.Kind -eq 'Button' -and $_.Status -ne 'Unavailable' }
+      Verdict ($null -ne $back) 'and after it Back can be pressed' "'$($back.Name)' $($back.Status)"
+      Press $back
+      $page = Read-Page $id
+      $ahead = Wait-For $id { $_.Name -eq 'Forward' -and $_.Kind -eq 'Button' -and $_.Status -ne 'Unavailable' }
+      Verdict ($page.Words -eq '1' -and $null -ne $ahead) 'which goes back, and then Forward can' "page '$($page.Words)', '$($ahead.Name)' $($ahead.Status)"
+    }
+    Step "About in $look" {
+      Push $id 600 40
+      Run-Command $id 'about'
+      $title = Get-Change $id 'Title:*'
+      Verdict ($null -ne $title) 'About has a row for the title' "'$($title.Name)'"
+      Click-On $title
+      $line = Wait-For $id { $_.Name -eq 'Title' -and $_.Kind -eq 'Edit' }
+      $focus = Get-Focus
+      Verdict ($null -ne $line -and $focus -eq "Edit 'Title'") 'a click on it puts up a line with the keyboard in it' "the keyboard at $focus"
+      Type-Keys 'Harbour Lights'
+      Shoot "$look-about-typed"
+      Type-Keys '{ENTER}'
+      $title = Get-Change $id 'Title:*Harbour Lights*'
+      $focus = Get-Focus
+      Verdict ($null -ne $title -and $focus -like "ListItem 'Title:*") 'Enter makes that the title and gives the row the keyboard again' "'$($title.Name)', the keyboard at $focus"
+      Shoot "$look-about"
+      Type-Keys '^z'
+      $title = Get-Change $id 'Title:*nothing yet*'
+      Verdict ($null -ne $title) 'and Ctrl+Z takes it back, which the row shows' "'$($title.Name)'"
+      Click-On $title
+      $null = Wait-For $id { $_.Name -eq 'Title' -and $_.Kind -eq 'Edit' }
+      Type-Keys 'Not This{ESC}'
+      $title = Get-Change $id 'Title:*'
+      Verdict ($title.Name -like '*nothing yet*') 'Escape leaves it as it was' "'$($title.Name)'"
+    }
+  } finally {
+    if (-not $window.HasExited) { Stop-Process -Id $id -Force }
+  }
+
+  $window = Start-Window "`"$signed`""
+  $id = $window.Id
+  try {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 120
+    Set-Size $id $wide 760
+    Step "a clean copy in $look" {
+      Run-Command $id 'save a clean copy'
+      $kinds = { $_.Kind -eq 'CheckBox' }
+      $null = Wait-For $id $kinds
+      $ticks = @(Read-Elements $id | Where-Object $kinds)
+      Verdict ($ticks.Count -eq 3 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
+        'a clean copy asks with three ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
+      Shoot "$look-clean-copy"
+      Type-Keys '{ESC}'
+    }
+    Step "earlier states in $look" {
+      Run-Command $id 'earlier states'
+      $newest = Get-Change $id '*the file as it is on the disk*'
+      $states = @(Read-Elements $id | Where-Object { $_.Kind -eq 'ListItem' -and $_.Name -match '^\d+: ' })
+      Verdict ($null -ne $newest -and $states.Count -ge 2) 'the states of the file are listed, the newest first' (($states | ForEach-Object Name) -join ', ')
+      Shoot "$look-earlier-states"
+      (Get-Pattern $states[-1] $selection).Select()
+      Press (Wait-For $id { $_.Name -eq 'Open' -and $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' })
+      $title = Get-Title $id '*in state 1*'
+      Verdict ($title -like '*in state 1 (read-only)*') 'the one that is chosen opens under a name that says which it is' "'$title'"
+      Shoot "$look-earlier-state"
+      Run-Command $id 'close tab'
+      $title = Get-Title $id '*signed-letter.pdf ? page*'
+      Verdict ($title -like '*signed-letter.pdf ? page*') 'and closed again the file itself is in front' "'$title'"
+    }
+    Step "the menu over a signature in $look" {
+      $line = $null
+      for ($at = 0; $at -lt 4 -and $null -eq $line; $at++) {
+        Type-Keys '{TAB}'
+        [Quorra.Hand]::MenuKey()
+        Start-Sleep -Milliseconds 600
+        $line = Wait-For $id { $_.Name -eq 'Show the Signed Version' -and $_.Kind -eq 'MenuItem' } 2
+        if ($null -eq $line) { Type-Keys '{ESC}' }
+      }
+      Verdict ($null -ne $line) 'the menu key on a signature offers what was signed' "'$($line.Name)' after $at time(s) Tab"
+      Shoot "$look-menu-signature"
+      Press $line
+      $title = Get-Title $id '*signed it*'
+      Verdict ($title -like '*signed it (read-only)*') 'it opens under a name that says whose it is' "'$title'"
+      $said = Get-Text $id '*signed*'
+      Verdict ($null -ne $said) 'with a line above it that says what is shown' "'$($said.Name)'"
+      Shoot "$look-as-signed"
+    }
+  } finally {
+    if (-not $window.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Papers 'light'
+
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
@@ -1239,6 +1367,7 @@ function Show-Look([string]$look) {
   } finally {
     if (-not $window.HasExited) { Stop-Process -Id $id -Force }
   }
+  Show-Papers $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

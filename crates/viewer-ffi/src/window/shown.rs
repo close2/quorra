@@ -113,10 +113,8 @@ impl Window {
             Tab::Pages => nothing(self.reads().page_count() == Ok(0)),
             Tab::Files => nothing(self.reads().attachments().map_or(0, |files| files.len()) == 0),
             Tab::Contents if self.state.preparing.is_some() => None,
-            Tab::Document => {
-                let filled = |panel: crate::panels::Panel| !panel.is_empty();
-                nothing(!self.document_panel().is_ok_and(filled))
-            }
+            // The four a person says of a document stand there whether it says them or not.
+            Tab::Document => nothing(self.reads().properties().is_err()),
             Tab::Contents | Tab::Layers | Tab::Articles => {
                 viewer_host::panel::rows(tab, &self.state.viewer)
                     .and_then(|rows| viewer_host::panel::why_empty(tab, &rows))

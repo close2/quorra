@@ -93,7 +93,7 @@ pub(super) fn still_waiting(waiting: &super::elsewhere::Waiting) -> Saying {
         .document
         .as_deref()
         .map_or_else(String::new, |path| {
-            format!("The file: {}. ", path.display())
+            format!("The file: {}. ", crate::place::shown(path))
         });
     about::left_unsaved(
         format!("{what} to {to} from {when} {were} never saved{and}."),

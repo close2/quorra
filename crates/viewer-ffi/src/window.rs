@@ -34,6 +34,9 @@
 //! chooser, a script's question and a print let through — are records the caller answers, the
 //! window asking each as every window asks it (ADR 2121).
 
+mod about;
+#[cfg(test)]
+mod about_tests;
 #[cfg(test)]
 mod activated_tests;
 mod annotating;
@@ -73,6 +76,9 @@ mod kept_pixels_tests;
 mod kept_settings;
 #[cfg(test)]
 mod kept_settings_tests;
+mod lists;
+#[cfg(test)]
+mod lists_tests;
 #[cfg(test)]
 mod made_again_tests;
 mod message_line;
@@ -136,6 +142,7 @@ use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
 pub use context_menu::AskedKind;
+pub use lists::{AskedList, ListTextKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
@@ -232,7 +239,7 @@ pub struct Window {
     choosing: Option<viewer_host::archiving::Choosing>,
     /// The clean copy whose place the caller was asked for, `None` where the place is a plain
     /// copy's (ADR 11330).
-    clean_copy: Option<viewer_host::clean::Choosing>,
+    clean_copy: Option<viewer_host::clean::Without>,
     /// A script's question while it is out, and when the window last looked for its withdrawal:
     /// answered once by [`Self::answer_script`], or withdrawn by the core past its wait (ADR 1643).
     script: Option<(DocumentId, viewer_core::ScriptQuestion, std::time::Instant)>,
@@ -1326,12 +1333,22 @@ impl Window {
                 self.presentation(matches!(act, WindowAct::LeaveFullScreen));
                 return ActKind::of(act);
             }
-            WindowAct::CleanCopy => return (self.ask_for_a_clean_copy(), 0.0),
+            // Tools the person hid come back for it; those the document hid do not, which is said here so
+            // that no caller finds out by itself (ADR 11312).
+            WindowAct::GoToPage => {
+                self.state.tools.hidden = false;
+                if !self.state.presenting.chrome().tool_bar {
+                    self.say(viewer_host::tools::NO_PAGE_FIELD);
+                    return (ActKind::Nothing, 0.0);
+                }
+                return ActKind::of(act);
+            }
             WindowAct::SaveCopy => {
                 self.clean_copy = None;
                 return ActKind::of(act);
             }
             WindowAct::Find
+            | WindowAct::CleanCopy
             | WindowAct::EarlierStates
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
@@ -1339,7 +1356,6 @@ impl Window {
             | WindowAct::Restrictions
             | WindowAct::Notices
             | WindowAct::FindCommand
-            | WindowAct::GoToPage
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument
@@ -1426,7 +1442,7 @@ impl Window {
             Err(error) => {
                 self.say(&format!(
                     "cannot keep {} open for a second attempt: {error}",
-                    path.display()
+                    viewer_host::place::shown(&path)
                 ));
                 return None;
             }
