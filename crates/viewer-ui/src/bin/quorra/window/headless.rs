@@ -55,6 +55,8 @@ mod kept_settings;
 mod keys_everybody_knows;
 #[path = "headless/message_line.rs"]
 mod message_line;
+#[path = "headless/places_told.rs"]
+mod places_told;
 #[path = "headless/signature_report.rs"]
 mod signature_report;
 #[path = "headless/the_panel_of_the_document_in_front.rs"]

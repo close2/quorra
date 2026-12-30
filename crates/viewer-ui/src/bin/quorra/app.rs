@@ -1011,12 +1011,8 @@ pub(crate) struct App {
     /// Whether an assistive technology was attending when [`App::attend`] last looked, which is
     /// when the window's place on the screen began to be asked for (ADR 10298).
     pub(crate) attended: bool,
-    /// The page and viewport last handed to it, so that one is not rebuilt per frame.
-    ///
-    /// A scroll and a zoom leave the structure alone; a page turn replaces it, and a resize moves
-    /// every rectangle in it. Those are the two things this remembers, and everything else a
-    /// person does costs the bridge nothing.
-    pub(crate) spoken: Option<viewer_accessibility::Showing>,
+    /// The page last handed to it and where it was, so that one is not rebuilt per frame.
+    pub(crate) spoken: Option<crate::access::Spoken>,
     /// The card last handed to it in the page's place, or `None` where the page is what it says.
     pub(crate) card_spoken: Option<viewer_accessibility::Asked>,
     /// What wakes this event loop from a thread that is not in it.
@@ -1339,12 +1335,25 @@ impl App {
     /// Where the page's viewport begins in the window, in device pixels: right of the panel and beneath
     /// the row of the line above the page (ADR 11213).
     pub(crate) fn corner(&self) -> (f32, f32) {
+        // Before there is a window nothing is drawn at any scale, the panel neither.
+        self.viewport_in(self.window().unwrap_or((0, 0, 0.0))).0
+    }
+
+    /// The page's viewport in a window of `window`'s extent and scale: where it begins and how large
+    /// it is.
+    pub(crate) fn viewport_in(&self, window: (u32, u32, f32)) -> ((f32, f32), (u32, u32)) {
+        let (width, height, scale) = window;
+        let (left, top) = (self.panel.inset(scale), self.room.row());
         #[expect(
             clippy::cast_precision_loss,
             reason = "a panel's width and a line's height in pixels, which are hundreds"
         )]
-        let corner = (self.inset() as f32, self.room.row() as f32);
-        corner
+        let corner = (left as f32, top as f32);
+        let size = (
+            width.saturating_sub(left).max(1),
+            height.saturating_sub(top).max(1),
+        );
+        (corner, size)
     }
 
     /// Tells the core how much of the window is the page's, after the panel or the line above the page
@@ -1359,7 +1368,6 @@ impl App {
             height: height.saturating_sub(self.room.row()).max(1),
             scale,
         });
-        self.place_window();
         self.redraw();
     }
 

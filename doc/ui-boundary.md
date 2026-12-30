@@ -232,8 +232,8 @@ Each needed a channel that already existed; the shared decision is in `viewer-ho
 - §12.9's rubber band, drawn by each window over `Query::Measure`'s points (ADR 1264).
 - AT-SPI's actions, which resolve to places `Command::Scroll` and `Command::Pointer` already take
   (ADR 0425).
-- Where the viewport sits in the window: `Reading::at` in `quorra-gtk`, a fact about the toolkit's
-  layout (ADR 1516).
+- Where the viewport sits in the window: `Reading::at` in every window that publishes, a fact about the
+  toolkit's layout (ADR 1516) and in `quorra` about the panel and the line it draws itself.
 - `viewer_host::Documents`, the strip of tabs every window has (ADRs 1263, 1264).
 
 **A password may be asked about a file a host supplied, and the answer goes to that file.** Table

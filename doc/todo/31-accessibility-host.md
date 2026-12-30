@@ -58,8 +58,8 @@ appearance stream named by `/Stm` or `/StmOwn` is one of those streams (ADRs 048
   §12.7.4.3's text across the confined pipe too. A text field publishes it as a text run below the
   control, with each character's box from §12.7.4.3's layout (`AccessibilityNode::value_lines`), and
   a choice field publishes its options as items, the chosen ones selected (ADRs 1489, 1501). In
-  `quorra-gtk` and `quorra-qt` the document's node is placed in the window at the page area's origin.
-  So its characters lie inside the toolkit's own field, and in `quorra-gtk` it is the node that
+  every window the document's node is placed in the window at the page area's origin.
+  So its characters lie inside the field a person sees, and in `quorra-gtk` it is the node that
   answers `GetCharacterExtents` (ADRs 1516, 1528).
 
 `tools/drive-windows.sh` brings up one private AT-SPI bus for the whole drive (ADR 1453). It asks

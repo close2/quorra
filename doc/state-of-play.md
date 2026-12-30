@@ -1642,8 +1642,9 @@ reopens ticked in every window (ADR 1453). A field's characters are placed where
 them, so a client asking where a character of a value lies is answered by the document's own node
 (ADR 1501), and that node carries the page area's place in the window as its transform, so its
 answer lies inside the field a person types into — in GTK's window too, whose own entry answers no
-character's box at all (ADR 1516), and in Qt's, whose node is placed by the page area the window
-reports rather than by its frame (ADR 1528). The one
+character's box at all (ADR 1516), in Qt's, whose node is placed by the page area the window
+reports rather than by its frame (ADR 1528), and in the window that draws its own panel and line,
+whose node is placed right of the one and beneath the other. The one
 async runtime this tree has is confined
 to that crate, it is Linux-only in its own manifest, and the adapter is created **after** the first
 frame is presented. ADR 0214.
