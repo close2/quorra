@@ -1019,7 +1019,7 @@ impl App {
 
     /// Every server's answer that has arrived: imported, opened beside, or said (ADR 1291).
     pub(crate) fn take_the_answers(&mut self) {
-        self.look_for_the_clean_copy();
+        self.look_for_the_made_copy();
         // A conversion's thread wakes this loop the same way, and its report is said here
         // (ADR 1954).
         for arrived in self.converter.collect() {
@@ -2585,8 +2585,8 @@ impl App {
             return false;
         };
         let said = match self.copy_place(document) {
-            Some(copy) if copy.clean.is_some() => {
-                self.make_the_clean_copy(copy, Ok(bytes.into()));
+            Some(copy) if copy.copying.is_some() => {
+                self.make_the_copy(copy, Ok(bytes.into()));
                 return false;
             }
             Some(copy) => viewer_host::saving::copied(&copy.place, bytes),

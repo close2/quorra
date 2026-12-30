@@ -57,11 +57,9 @@ pub(super) fn written(
         return Ok(());
     }
     let document = match protect {
-        Some(protect) => Document::open_with_password(
-            bytes.to_vec(),
-            Limits::DEFAULT,
-            protect.owner_password.reveal(),
-        ),
+        Some(protect) => {
+            Document::open_with_password(bytes.to_vec(), Limits::DEFAULT, protect.opens_with())
+        }
         None => Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT),
     }
     .map_err(|error| format!("the written file does not open again: {error}"))?;

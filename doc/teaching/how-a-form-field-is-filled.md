@@ -780,7 +780,7 @@ would leave out something the person did is refused whole and nothing is written
    reader's work marked unsaved (ADR 8415). Either way the line above the page says which it was
    (`crates/viewer-host/src/message_line/about.rs::landed` and `written`, ADR 11213), and after a value was replaced it says that
    the earlier one is still in the file (ADR 11290), with *Save a Clean Copy…* as its answer: the same bytes go to a confined worker instead,
-   which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). The word goes to the file the bytes were made of, and not to
+   which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). *Save a Copy with a Password…* goes the same way (ADR 11375). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes

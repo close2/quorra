@@ -1232,9 +1232,11 @@ pub trait NativeWindow {
     }
 
     /// The dialogue `of` for the document in front.
-    fn list_asked(&self, of: ListOf) -> crate::list_dialogue::ListAsked {
+    fn list_asked(&self, of: &ListOf) -> crate::list_dialogue::ListAsked {
         match of {
             ListOf::CleanCopy(choosing) => choosing.asked(),
+            ListOf::LockedCopy(told) => told.asked(),
+            ListOf::UnlockedCopy(told) => told.asked_without(),
             ListOf::EarlierStates => {
                 let state = self.state();
                 crate::earlier_states::asked(
@@ -3218,7 +3220,7 @@ pub trait NativeWindow {
                 "the document saved is no longer open, so nothing was written".to_owned()
             })
             .and_then(|path| match self.copy_place(document) {
-                Some(copy) if copy.clean.is_some() => {
+                Some(copy) if copy.copying.is_some() => {
                     clean_copies::make(self, copy, Ok(bytes.into()));
                     Ok(None)
                 }
@@ -3256,7 +3258,7 @@ pub trait NativeWindow {
                 "the document copied is no longer open, so nothing was written".to_owned()
             })
             .and_then(|path| match self.copy_place(document) {
-                Some(copy) if copy.clean.is_some() => {
+                Some(copy) if copy.copying.is_some() => {
                     clean_copies::make(self, copy, Ok(bytes.into()));
                     Ok(None)
                 }
@@ -3284,10 +3286,28 @@ pub trait NativeWindow {
         self.save_as(place, None);
     }
 
-    /// The document in front written at `place` without its past, and without what is ticked (ADR
-    /// 11330): the bytes a save writes go to the worker that makes it. The document stays unsaved.
-    fn save_a_clean_copy(&mut self, place: PathBuf, without: pdf_transform::clean::Without) {
-        self.save_as(place, Some(without));
+    /// The document in front written at `place` as `copying` says: the bytes a save writes go to the
+    /// worker that makes the copy of them (ADRs 11330, 11375). The document stays unsaved.
+    fn save_a_made_copy(&mut self, place: PathBuf, copying: crate::clean::Copying) {
+        self.save_as(place, Some(copying));
+    }
+
+    /// The dialogue of *Save a Copy with a Password…* for the document in front, or where `without`
+    /// that of *Save a Copy without a Password…*; `None` where the document is not to be changed and
+    /// this reader's level is to obey that, which the window has then said (ADR 11373).
+    fn locked_copy_of_the_front(&mut self, without: bool) -> Option<ListOf> {
+        match clean_copies::told(self.state()) {
+            Ok(told) if without => Some(ListOf::UnlockedCopy(told)),
+            Ok(told) => Some(ListOf::LockedCopy(told)),
+            Err(why) => {
+                for reason in &why {
+                    self.say(reason);
+                }
+                let front = self.state().documents.focused();
+                self.raise(Some(front), crate::message_line::about::not_allowed(&why));
+                None
+            }
+        }
     }
 
     /// The dialogue of *Save a Clean Copy…* for the document in front.
@@ -3295,8 +3315,8 @@ pub trait NativeWindow {
         ListOf::CleanCopy(clean_copies::choosing(self.state()))
     }
 
-    /// [`Self::save_a_copy`], or where `clean` says so [`Self::save_a_clean_copy`].
-    fn save_as(&mut self, place: PathBuf, clean: Option<pdf_transform::clean::Without>) {
+    /// [`Self::save_a_copy`], or where `copying` says so [`Self::save_a_made_copy`].
+    fn save_as(&mut self, place: PathBuf, copying: Option<crate::clean::Copying>) {
         let state = self.state_mut();
         let front = state.documents.focused();
         let open = crate::saving::is_the_file(&state.showing.path, &place)
@@ -3314,7 +3334,7 @@ pub trait NativeWindow {
         self.state_mut().copy_to = Some(crate::clean::CopyTo {
             document: front,
             place,
-            clean,
+            copying,
         });
         self.dispatch(Command::Save);
     }

@@ -4,7 +4,7 @@
 
 use viewer_core::{Answer, Query};
 use viewer_host::asker::ASKER_GONE;
-use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListOf, ListRow};
+use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListOf, ListRow, Role, Typed};
 use viewer_host::native_window::{NativeWindow as _, Sitting};
 
 use super::Window;
@@ -73,8 +73,10 @@ impl AskedList {
     ///
     /// [`Status::OutOfRange`] past the rows.
     pub fn tick(&self, row: usize) -> Result<(bool, bool), Status> {
-        let ticked = self.row(row)?.ticked;
-        Ok((ticked.is_some(), ticked.unwrap_or(false)))
+        Ok(match self.row(row)?.role {
+            Role::Tick(ticked) => (true, ticked),
+            _ => (false, false),
+        })
     }
 
     /// The words of `part`; `row` is read for the two that are a row's.
@@ -113,8 +115,8 @@ impl Window {
             return Err(Status::NoAnswer);
         }
         Ok(AskedList {
+            asked: self.list_asked(&of),
             of,
-            asked: self.list_asked(of),
             sitting: self.state.showing.sitting(),
         })
     }
@@ -135,23 +137,26 @@ impl Window {
         ticked: Vec<bool>,
         row: usize,
     ) -> Result<ActKind, Status> {
-        let answered = if list.asked.is_ticks() {
-            ticked.len() == list.len()
-        } else {
+        let answered = if list.asked.is_a_choice() {
             row < list.len()
+        } else {
+            ticked.len() == list.len()
         };
         if !answered {
             return Err(Status::OutOfRange);
         }
         let mut next = ActKind::Nothing;
         if self.state.showing.sitting() == list.sitting {
-            let answer = ListAnswer { ticked, row };
-            match list.of {
-                ListOf::CleanCopy(choosing) => {
-                    self.clean_copy = Some(choosing.answered(&answer));
-                    next = ActKind::SaveCopy;
-                }
-                ListOf::EarlierStates => self.earlier_state_chosen(&answer),
+            let answer = ListAnswer {
+                ticked,
+                row,
+                typed: Typed::default(),
+            };
+            if list.of == ListOf::EarlierStates {
+                self.earlier_state_chosen(&answer);
+            } else if let Some(copying) = list.of.copying(&answer) {
+                self.copying = Some(copying);
+                next = ActKind::SaveCopy;
             }
         } else {
             self.say(ASKER_GONE);

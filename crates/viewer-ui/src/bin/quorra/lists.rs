@@ -1,9 +1,10 @@
-//! The two dialogues of this window that are a list on a card: *Save a Clean Copy…* (ADR 11330) and
-//! *Earlier States…* (ADR 11332). The words and what they mean are `viewer_host`'s, as in every window.
+//! The dialogues of this window that are a list on a card: *Save a Clean Copy…* (ADR 11330), *Earlier
+//! States…* (ADR 11332), and the copies with a password and without one (ADR 11375). The words and what they mean are `viewer_host`'s, as in every window.
 
 use viewer_core::DocumentId;
 use viewer_host::clean::{Choosing, CopyTo};
 use viewer_host::list_dialogue::{ListAsked, ListOf};
+use viewer_host::locked::Told;
 use viewer_host::message_line::about;
 use viewer_host::{clean, earlier_states};
 use viewer_ui::chrome::ListPress;
@@ -15,11 +16,31 @@ impl App {
     /// *Save a Clean Copy…*: the ticks. The line for the place follows them.
     pub(crate) fn ask_for_a_clean_copy(&mut self) {
         let front = self.documents.focused();
-        let choosing = Choosing::of(
-            clean::is_signed(&self.viewer),
-            self.kept.lend(front).is_some(),
-        );
+        let choosing = Choosing::of(clean::is_signed(&self.viewer), self.kept.holds(front));
         self.put_up_the_list(ListOf::CleanCopy(choosing), choosing.asked());
+    }
+
+    /// *Save a Copy with a Password…*, or where `without` the one that leaves it out: nothing is asked
+    /// where the document is not to be changed, and that is said (ADR 11373).
+    pub(crate) fn ask_for_a_lock(&mut self, without: bool) {
+        let told = Told::of(
+            clean::is_signed(&self.viewer),
+            self.kept.holds(self.documents.focused()),
+            self.viewer
+                .allowed(pdf_model::restriction::Operation::Modify),
+        );
+        match told {
+            Ok(told) if without => {
+                self.put_up_the_list(ListOf::UnlockedCopy(told), told.asked_without());
+            }
+            Ok(told) => self.put_up_the_list(ListOf::LockedCopy(told), told.asked()),
+            Err(why) => {
+                for reason in &why {
+                    viewer_host::tell!("note: {}", crate::said(reason));
+                }
+                self.raise(about::not_allowed(&why));
+            }
+        }
     }
 
     /// *Earlier States…*: the states the file in front was saved in.
@@ -71,15 +92,12 @@ impl App {
             viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return;
         }
-        match asks {
-            ListOf::CleanCopy(choosing) => {
-                self.ask_for_a_copy(Some(choosing.answered(&answer)));
-            }
-            ListOf::EarlierStates => {
-                let many = self.viewer.states_of(document);
-                if let Some(state) = earlier_states::answered(&answer, many) {
-                    self.show_earlier_state(document, state);
-                }
+        if let Some(copying) = asks.copying(&answer) {
+            self.ask_for_a_copy(Some(copying));
+        } else if asks == ListOf::EarlierStates {
+            let many = self.viewer.states_of(document);
+            if let Some(state) = earlier_states::answered(&answer, many) {
+                self.show_earlier_state(document, state);
             }
         }
     }
@@ -102,25 +120,28 @@ impl App {
             .draw(self.chrome.as_ref()?, (width, height, scale))
     }
 
-    /// Makes the clean copy `copy` of `bytes`, which a save of the document would have written.
-    pub(crate) fn make_the_clean_copy(
+    /// Makes the copy `copy`, clean or with a password or without one, of `bytes`, which a save of the document would have written.
+    pub(crate) fn make_the_copy(
         &mut self,
         copy: CopyTo,
         bytes: Result<pdf_syntax::FileBytes, String>,
     ) {
+        let Some(copying) = copy.copying.clone() else {
+            return;
+        };
         let password = self.kept.lend(copy.document);
         let wake = self.conversion_waker();
         let started = bytes.and_then(|bytes| self.cleaner.start(copy, bytes, password, wake));
         let saying = match started {
-            Ok(()) => about::cleaning(),
-            Err(why) => about::no_clean_copy(&why),
+            Ok(()) => about::copy_begun(&copying),
+            Err(why) => about::no_copy(&copying, &why),
         };
         viewer_host::tell!("note: {}", crate::said(&saying.sentence));
         self.raise(saying);
     }
 
-    /// The clean copy that has come, written and said.
-    pub(crate) fn look_for_the_clean_copy(&mut self) {
+    /// The copy that has come, written and said.
+    pub(crate) fn look_for_the_made_copy(&mut self) {
         let Some(finished) = self.cleaner.collect() else {
             return;
         };
@@ -135,13 +156,13 @@ impl App {
         self.raise(saying);
     }
 
-    /// Whether `notes` say that there was nothing to save, while the save is the first step of a clean
-    /// copy.
+    /// Whether `notes` say that there was nothing to save, while the save is the first step of a copy
+    /// the worker makes.
     pub(crate) fn is_only_the_first_step(&self, document: DocumentId, notes: &[String]) -> bool {
         notes == [viewer_core::NOTHING_TO_SAVE]
             && self
                 .copy_to
                 .as_ref()
-                .is_some_and(|copy| copy.document == document && copy.clean.is_some())
+                .is_some_and(|copy| copy.document == document && copy.copying.is_some())
     }
 }

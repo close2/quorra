@@ -586,9 +586,7 @@ fn copy_of(
     let written = Protect::write(protect, &assembly, version, options, &mut bytes)
         .map_err(|error| Refusal::Assembly(format!("the mended copy: {error}")))?;
     let copy = match protect {
-        Some(protect) => {
-            Document::open_with_password(bytes, budget.limits, protect.owner_password.reveal())
-        }
+        Some(protect) => Document::open_with_password(bytes, budget.limits, protect.opens_with()),
         None => Document::open_with_limits(bytes, budget.limits),
     }
     .map_err(|error| Refusal::Assembly(format!("the mended copy does not open: {error}")))?;

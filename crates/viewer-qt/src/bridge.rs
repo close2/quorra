@@ -1827,13 +1827,22 @@ pub mod ffi {
         fn list_rows(self: &Host) -> Vec<String>;
         /// Each row's sentence, beside its name.
         fn list_sentences(self: &Host) -> Vec<String>;
-        /// Whether the rows are ticks, none of them set at first.
-        fn list_is_ticks(self: &Host) -> bool;
+        /// What each row is: 0 one of a list to choose from, 1 a tick, 2 a line for a password, 3 the
+        /// tick that shows the passwords, 4 what brings the rest into sight; and 16 more for a row that
+        /// is out of sight until then.
+        fn list_roles(self: &Host) -> Vec<u8>;
+        /// What stands in the dialogue now: for each tick 1 where it is set, and the lines for
+        /// passwords from the top, with a line's end between them.
+        fn list_typed(self: &mut Host, ticked: &[u8], lines: &str);
+        /// What is said of it, under the rows.
+        fn list_says(self: &Host) -> String;
+        /// Whether the button takes it.
+        fn list_good(self: &Host) -> bool;
         /// What the button says that takes the answer.
         fn list_go(self: &Host) -> String;
-        /// The row chosen, negative for a dialogue closed without an answer, and for each row 1 where
-        /// it is ticked.
-        fn list_answer(self: &mut Host, row: i32, ticked: &[u8]);
+        /// The row chosen, negative for a dialogue closed without an answer; what stood in it is what
+        /// `list_typed` said last.
+        fn list_answer(self: &mut Host, row: i32);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next

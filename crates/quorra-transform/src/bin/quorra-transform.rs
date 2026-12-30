@@ -32,6 +32,9 @@
 //! quorra-transform repair      in.pdf -o out.pdf
 //! quorra-transform repair      in.pdf --check
 //! quorra-transform clean       in.pdf --without-notes --without-who-and-when -o out.pdf
+//! quorra-transform protect     in.pdf -o out.pdf
+//! quorra-transform protect     in.pdf --owner --forbid copy,change -o out.pdf
+//! quorra-transform protect     in.pdf --none -o out.pdf
 //! quorra-transform archive     in.pdf --to 4 -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --authorise image-smoothing -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --or-else-to 4 -o out.pdf
@@ -52,9 +55,9 @@
 //!
 //! **Passwords never appear on the command line.** An argv password is visible in `/proc` and in
 //! every shell history, so there is no `--password` flag — deliberately, and this sentence is
-//! why its absence is a decision. `--password-fd <n>` reads one line from an open descriptor,
-//! which is what a script hands over; an interactive prompt that suppresses echo needs a
-//! terminal-mode dependency this tree has not taken, and `doc/todo/57` names it.
+//! why its absence is a decision. A script hands one over by `--password-fd <n>`, one line from an
+//! open descriptor, or by `--password-file <file>`, a file's one line. A person at a terminal is
+//! asked, and nothing of what they type is shown; nobody is ever asked in a script (ADR 11374).
 
 #![forbid(unsafe_code)]
 
@@ -71,6 +74,7 @@ use pdf_archive_convert::{
 use pdf_model::icc::Identification;
 use pdf_transform::attachments::{Action, AttachmentsPlan, OnPage, Payload, parse_iso_8601};
 use pdf_transform::clean::{CleanPlan, Without};
+use pdf_transform::confined::AskedFor;
 use pdf_transform::images::ImagesPlan;
 use pdf_transform::merge::{Input, MergePlan};
 use pdf_transform::optimize::{OptimizePlan, SmallerPlan};
@@ -78,6 +82,7 @@ use pdf_transform::optimize_images::ImageRecompression;
 use pdf_transform::pages::{Angle, Edit, PagesPlan};
 use pdf_transform::passwords::PasswordList;
 use pdf_transform::pattern::Pattern;
+use pdf_transform::protect::{Lock, ProtectPlan, Withheld};
 use pdf_transform::range::Selection;
 use pdf_transform::redact::{OnRefusal, RedactPlan};
 use pdf_transform::render::{ImageFormat, RenderPlan, Sizing, parse_boundary};
@@ -152,6 +157,22 @@ enum Failure {
     /// The password descriptor could not be read.
     #[error("--password-fd {0}: cannot be read ({1})")]
     Password(u32, std::io::Error),
+    /// A file with a password could not be read, or holds none.
+    #[error("{} {}: {because}", .flag, .named.display())]
+    PasswordFile {
+        /// The flag that names it.
+        flag: &'static str,
+        /// The file.
+        named: PathBuf,
+        /// Why not, which says nothing of what is in it.
+        because: std::io::Error,
+    },
+    /// A password for the copy is needed, and nobody was there to type it or somebody would not.
+    #[error(
+        "a {0} password for the copy is needed: type it at a terminal, or hand it over with \
+         --encrypt-{1}-fd or --encrypt-{1}-file"
+    )]
+    NoNewPassword(&'static str, &'static str),
     /// The list of passwords could not be read, or is none.
     #[error("--password-list {}: {because}", .named.display())]
     PasswordList {
@@ -180,7 +201,17 @@ impl Failure {
         match self {
             Self::Usage(_) | Self::Configuration(_) => Exit::Usage,
             Self::Unreadable(..) | Self::PasswordList { unread: true, .. } => Exit::Unreadable,
-            Self::Password(..) | Self::PasswordList { .. } | Self::Answer(_) => Exit::Error,
+            // A file that is there and holds no password is wrong; one that cannot be read is missing.
+            Self::PasswordFile { because, .. }
+                if because.kind() != std::io::ErrorKind::InvalidData =>
+            {
+                Exit::Unreadable
+            }
+            Self::Password(..)
+            | Self::PasswordFile { .. }
+            | Self::PasswordList { .. }
+            | Self::Answer(_) => Exit::Error,
+            Self::NoNewPassword(..) => Exit::PasswordNeeded,
             Self::Refused(refusal) => refusal.exit(),
             Self::CouldNotRun(_) => Exit::CouldNotRun,
         }
@@ -275,6 +306,10 @@ const VALUED: &[&str] = &[
     "--password-list",
     "--encrypt-owner-fd",
     "--encrypt-user-fd",
+    "--password-file",
+    "--encrypt-owner-file",
+    "--encrypt-user-file",
+    "--forbid",
     "--restrictions",
     "--report",
     "--max-pixels",
@@ -387,6 +422,12 @@ const KNOWN: &[&str] = &[
     "--password-list",
     "--encrypt-owner-fd",
     "--encrypt-user-fd",
+    "--password-file",
+    "--encrypt-owner-file",
+    "--encrypt-user-file",
+    "--none",
+    "--owner",
+    "--forbid",
     "--restrictions",
     "--report",
     "--max-pixels",
@@ -444,6 +485,9 @@ const EVERY_VERB: &[&str] = &[
     "--remedy-sites",
     "--encrypt-owner-fd",
     "--encrypt-user-fd",
+    "--password-file",
+    "--encrypt-owner-file",
+    "--encrypt-user-file",
     "--or-else-to",
 ];
 
@@ -490,6 +534,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
         ],
         "redact" => &["--image-samples", "--partial-output"],
         "repair" => &["--check", "--anyway"],
+        "protect" => &["--none", "--owner", "--forbid"],
         "clean" => &[
             "--without-notes",
             "--without-who-and-when",
@@ -891,6 +936,7 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     print_heavy_pages(io, &arguments, report)?;
     print_pictures(io, &arguments, report)?;
     print_the_clean_copy(io, report);
+    print_the_password(io, report);
     // A removed PDF/UA identification is a loss the output embodies, said where a warning is.
     for settled in &report.accessibility {
         if let Some(loss) = settled.settlement.loss() {
@@ -1424,49 +1470,7 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
             .map_err(|error| Failure::Usage(format!("-o: {error}")))
     };
     let plan = match arguments.verb.as_str() {
-        "render" => {
-            let dpi = arguments.parsed::<f32>(&["--dpi"])?;
-            let scale_to = arguments.value(&["--scale-to"]);
-            let size = match (dpi, scale_to) {
-                (Some(_), Some(_)) => {
-                    return Err(Failure::Usage(
-                        "--dpi and --scale-to are two answers to one question".to_owned(),
-                    ));
-                }
-                (Some(dpi), None) if dpi > 0.0 && dpi.is_finite() => Sizing::Dpi(dpi),
-                (Some(dpi), None) => {
-                    return Err(Failure::Usage(format!(
-                        "--dpi {dpi}: not a positive number"
-                    )));
-                }
-                (None, Some(fit)) => sizing_from(fit)?,
-                (None, None) => Sizing::Dpi(150.0),
-            };
-            let format = image_format(arguments)?;
-            let page_box = match arguments.value(&["--page-box"]) {
-                None => None,
-                Some(word) => Some(parse_boundary(word).ok_or_else(|| {
-                    Failure::Usage(format!(
-                        "--page-box takes media, crop, bleed, trim or art, not {word:?}"
-                    ))
-                })?),
-            };
-            Ok(Plan::Render(RenderPlan {
-                source: 0,
-                pages,
-                size,
-                format,
-                page_box,
-                annotations: !arguments.switch("--no-annotations"),
-                names: names("render")?,
-                // Stated rather than asked of the machine, because the bytes written must be the
-                // plan's: RFC 0002 section 9's first layer makes the same sources under the same
-                // plan the same bytes, and a page's pixels follow its strip count (ADR 0219).
-                // Sixteen is what every machine of sixteen CPUs or more already drew, and the count
-                // `tests/gate.rs` measures its floor at (ADR 1769).
-                strips: Some(render_cpu::MAX_STRIPS),
-            }))
-        }
+        "render" => render_plan(arguments, pages, names("render")?),
         "images" => {
             let list_only = arguments.switch("--list");
             Ok(Plan::Images(ImagesPlan {
@@ -1495,6 +1499,15 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
         "optimize" => optimize_job(arguments, output, || names("optimize")),
         "redact" => redact_plan(arguments, names("redact")?).map(Plan::Redact),
         "repair" => repair_plan(arguments, output, || names("repair")).map(Plan::Repair),
+        "protect" => Ok(Plan::Protect(ProtectPlan {
+            source: 0,
+            names: names("protect")?,
+            lock: if arguments.switch("--none") {
+                Lock::Removed
+            } else {
+                Lock::New
+            },
+        })),
         "clean" => Ok(Plan::Clean(CleanPlan {
             source: 0,
             names: names("clean")?,
@@ -1517,6 +1530,51 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
         other => Err(Failure::Usage(format!("no such verb: {other:?}"))),
     };
     plan.map(Job::Seam)
+}
+
+/// `render`: the size, the format and the box of each picture.
+fn render_plan(arguments: &Arguments, pages: Selection, names: Pattern) -> Result<Plan, Failure> {
+    let dpi = arguments.parsed::<f32>(&["--dpi"])?;
+    let scale_to = arguments.value(&["--scale-to"]);
+    let size = match (dpi, scale_to) {
+        (Some(_), Some(_)) => {
+            return Err(Failure::Usage(
+                "--dpi and --scale-to are two answers to one question".to_owned(),
+            ));
+        }
+        (Some(dpi), None) if dpi > 0.0 && dpi.is_finite() => Sizing::Dpi(dpi),
+        (Some(dpi), None) => {
+            return Err(Failure::Usage(format!(
+                "--dpi {dpi}: not a positive number"
+            )));
+        }
+        (None, Some(fit)) => sizing_from(fit)?,
+        (None, None) => Sizing::Dpi(150.0),
+    };
+    let format = image_format(arguments)?;
+    let page_box = match arguments.value(&["--page-box"]) {
+        None => None,
+        Some(word) => Some(parse_boundary(word).ok_or_else(|| {
+            Failure::Usage(format!(
+                "--page-box takes media, crop, bleed, trim or art, not {word:?}"
+            ))
+        })?),
+    };
+    Ok(Plan::Render(RenderPlan {
+        source: 0,
+        pages,
+        size,
+        format,
+        page_box,
+        annotations: !arguments.switch("--no-annotations"),
+        names,
+        // Stated rather than asked of the machine, because the bytes written must be the
+        // plan's: RFC 0002 section 9's first layer makes the same sources under the same
+        // plan the same bytes, and a page's pixels follow its strip count (ADR 0219).
+        // Sixteen is what every machine of sixteen CPUs or more already drew, and the count
+        // `tests/gate.rs` measures its floor at (ADR 1769).
+        strips: Some(render_cpu::MAX_STRIPS),
+    }))
 }
 
 /// `archive`: the target, and the losses the caller has authorised.
@@ -3095,18 +3153,18 @@ fn open_inputs(
             arguments.positional.len()
         )));
     }
-    let mut password = arguments.parsed::<u32>(&["--password-fd"])?;
+    let mut password = handed_over(io, arguments, "--password-fd", "--password-file")?;
     if password.is_some() && wanted > 1 {
         return Err(Failure::Usage(
-            "--password-fd opens one document, and this merge reads several; a password is one \
-             file's"
+            "--password-fd and --password-file open one document, and this merge reads several; a \
+             password is one file's"
                 .to_owned(),
         ));
     }
     let mut list = arguments.value(&["--password-list"]).map(PathBuf::from);
     if password.is_some() && list.is_some() {
         return Err(Failure::Usage(
-            "--password-fd and --password-list: a document is opened with one password or tried \
+            "--password-fd or --password-file, and --password-list: a document is opened with one password or tried \
              with a list, not both; put the one in the list"
                 .to_owned(),
         ));
@@ -3120,12 +3178,51 @@ fn open_inputs(
             .document(&path)
             .map_err(|error| Failure::Unreadable(path.clone(), error))?;
         sources.push(match (password.take(), list.take()) {
-            (Some(fd), _) => Source::with_password(bytes, password_from(io, fd)?),
+            (Some(password), _) => Source::with_password(bytes, password),
             (None, Some(named)) => Source::with_passwords(bytes, password_list_from(io, named)?),
-            (None, None) => Source::new(bytes),
+            (None, None) => asked_to_open(io, &path, &bytes)?,
         });
     }
     Ok(sources)
+}
+
+/// The source `bytes` are, and where they need a password and a person is at a terminal, the one that
+/// person types, asked for three times at most (ADR 11063). Where nobody is there, or none of the
+/// three opened it, the run says that a password is needed, as it does for a script.
+fn asked_to_open(
+    io: &mut dyn World,
+    path: &Path,
+    bytes: &pdf_syntax::FileBytes,
+) -> Result<Source, Failure> {
+    let limits = Budget::default().limits;
+    let locked = |source: &Source| {
+        matches!(
+            source.document(limits),
+            Err(Refusal::PasswordRequired { .. })
+        )
+    };
+    let source = Source::new(bytes.clone());
+    if !io.is_terminal() || !locked(&source) {
+        return Ok(source);
+    }
+    for _ in 0..terminal_password::ATTEMPTS {
+        let Some(typed) = typed(io, &AskedFor::ToOpen(path.to_owned()))? else {
+            break;
+        };
+        let source = Source::with_password(bytes.clone(), typed);
+        if !locked(&source) {
+            return Ok(source);
+        }
+        errln!(io, "This password does not open it.");
+    }
+    Ok(source)
+}
+
+/// What a person typed for `which`; `None` where nobody is there or they would not say.
+fn typed(io: &mut dyn World, which: &AskedFor) -> Result<Option<Secret>, Failure> {
+    io.ask_for_password(which)
+        .map(|typed| typed.map(Secret::from))
+        .map_err(|error| Failure::Answer(error.to_string()))
 }
 
 /// `attachments`: exactly one of its five actions, from the flags.
@@ -3352,8 +3449,11 @@ fn protection(
     arguments: &Arguments,
     job: &Job,
 ) -> Result<Option<Protect>, Failure> {
-    let owner = arguments.parsed::<u32>(&["--encrypt-owner-fd"])?;
-    let user = arguments.parsed::<u32>(&["--encrypt-user-fd"])?;
+    let owner = handed_over(io, arguments, "--encrypt-owner-fd", "--encrypt-owner-file")?;
+    let user = handed_over(io, arguments, "--encrypt-user-fd", "--encrypt-user-file")?;
+    if let Job::Seam(Plan::Protect(plan)) = job {
+        return new_passwords(io, arguments, plan.lock, user, owner);
+    }
     if owner.is_none() && user.is_none() {
         return Ok(None);
     }
@@ -3373,36 +3473,157 @@ fn protection(
         )
     ) {
         return Err(Failure::Usage(
-            "--encrypt-owner-fd and --encrypt-user-fd apply to split, merge, pages, optimize, \
-             redact and repair, which are the verbs that write a whole file"
+            "--encrypt-owner-fd, --encrypt-user-fd and their -file forms apply to split, merge, \
+             pages, optimize, redact and repair, and to protect: the verbs that write a whole file"
                 .to_owned(),
         ));
     }
     Ok(Some(Protect {
         // §7.6.4.1: the empty string is the default user password, which every reader tries
         // first, so a file given only an owner password opens without a prompt.
-        user_password: match user {
-            Some(fd) => password_from(io, fd)?,
-            None => Secret::new(),
-        },
-        owner_password: match owner {
-            Some(fd) => password_from(io, fd)?,
-            None => Secret::new(),
-        },
+        user_password: user.unwrap_or_default(),
+        owner_password: owner.unwrap_or_default(),
         access: Access::ALL,
         encrypt_metadata: true,
     }))
 }
 
+/// `protect`'s passwords: handed over, or typed twice by a person at a terminal, who hears how long
+/// guessing takes (ADRs 11063, 11372).
+fn new_passwords(
+    io: &mut dyn World,
+    arguments: &Arguments,
+    lock: Lock,
+    user: Option<Secret>,
+    owner: Option<Secret>,
+) -> Result<Option<Protect>, Failure> {
+    let forbidden = arguments.value(&["--forbid"]);
+    let second = owner.is_some() || arguments.switch("--owner");
+    if lock == Lock::Removed {
+        if user.is_some() || second || forbidden.is_some() {
+            return Err(Failure::Usage(
+                "--none writes a copy without a password, so it takes no new one and forbids nothing"
+                    .to_owned(),
+            ));
+        }
+        return Ok(None);
+    }
+    if forbidden.is_some() && !second {
+        return Err(Failure::Usage(
+            "--forbid asks something of whoever opens the copy with the first password, and only a \
+             second one, --owner, lets anybody do it after all"
+                .to_owned(),
+        ));
+    }
+    let access = Withheld::access(
+        &forbidden
+            .map(Withheld::read)
+            .transpose()
+            .map_err(|word| {
+                Failure::Usage(format!(
+                    "--forbid takes {} with commas between them, not {word:?}",
+                    Withheld::ALL.map(Withheld::word).join(", ")
+                ))
+            })?
+            .unwrap_or_default(),
+    );
+    let user_password = match user {
+        Some(user) => user,
+        None => chosen(
+            io,
+            [&AskedFor::New, &AskedFor::NewAgain],
+            ("new", "user"),
+            "",
+        )?,
+    };
+    let owner_password = match owner {
+        Some(owner) => owner,
+        None if second => chosen(
+            io,
+            [&AskedFor::Second, &AskedFor::SecondAgain],
+            ("second", "owner"),
+            user_password.reveal(),
+        )?,
+        None => Secret::new(),
+    };
+    Ok(Some(Protect {
+        user_password,
+        owner_password,
+        access,
+        encrypt_metadata: true,
+    }))
+}
+
+/// A password a person chooses, typed twice, three times at most; `other` is one it may not be.
+fn chosen(
+    io: &mut dyn World,
+    [first, again]: [&AskedFor; 2],
+    (which, flag): (&'static str, &'static str),
+    other: &str,
+) -> Result<Secret, Failure> {
+    use pdf_transform::{guessing, protect};
+    for _ in 0..terminal_password::ATTEMPTS {
+        let Some(password) = typed(io, first)? else {
+            break;
+        };
+        let why_not = if password.reveal() == other && !other.is_empty() {
+            Some(protect::SAME)
+        } else {
+            protect::why_not(password.reveal())
+        };
+        if let Some(why_not) = why_not {
+            errln!(io, "{why_not}");
+            continue;
+        }
+        errln!(io, "{}", guessing::sentence(password.reveal()));
+        if let Some(beware) = protect::beware(password.reveal()) {
+            errln!(io, "{beware}");
+        }
+        let Some(repeated) = typed(io, again)? else {
+            break;
+        };
+        if repeated.reveal() == password.reveal() {
+            return Ok(password);
+        }
+        errln!(io, "{}", protect::DIFFERENT);
+    }
+    Err(Failure::NoNewPassword(which, flag))
+}
+
+/// The password a script handed over by the descriptor `by_number` or the file `by_name`, of which it
+/// may name one.
+fn handed_over(
+    io: &mut dyn World,
+    arguments: &Arguments,
+    by_number: &'static str,
+    by_name: &'static str,
+) -> Result<Option<Secret>, Failure> {
+    let number = arguments.parsed::<u32>(&[by_number])?;
+    match (number, arguments.value(&[by_name])) {
+        (Some(_), Some(_)) => Err(Failure::Usage(format!(
+            "{by_number} and {by_name} both hand over one password; name one of them"
+        ))),
+        (Some(number), None) => password_from(io, number).map(Some),
+        (None, Some(named)) => {
+            let named = PathBuf::from(named);
+            io.read(&named, Reading::Bytes)
+                .and_then(terminal_password::from_bytes)
+                .map(Some)
+                .map_err(|because| Failure::PasswordFile {
+                    flag: by_name,
+                    named,
+                    because,
+                })
+        }
+        (None, None) => Ok(None),
+    }
+}
+
 /// One line from an open descriptor, without its line ending — what a script hands over.
 fn password_from(io: &mut dyn World, fd: u32) -> Result<Secret, Failure> {
-    let mut line = io
-        .password(fd)
-        .map_err(|error| Failure::Password(fd, error))?;
-    while line.ends_with(['\n', '\r']) {
-        line.pop();
-    }
-    Ok(Secret::from(line))
+    io.password(fd)
+        .map(Secret::from)
+        .map_err(|error| Failure::Password(fd, error))
 }
 
 /// The list of passwords `named` holds.
@@ -3416,6 +3637,25 @@ fn password_list_from(io: &mut dyn World, named: PathBuf) -> Result<PasswordList
         because,
         unread,
     })
+}
+
+/// What `protect` found when it opened its copy again.
+fn print_the_password(io: &mut dyn World, report: &Report) {
+    for output in &report.outputs {
+        if let pdf_transform::Origin::Protected { locked, .. } = &output.origin {
+            errln!(
+                io,
+                "{}: {}",
+                output.name,
+                if *locked {
+                    "opened again with the password, and not without it. Nobody can open this copy \
+                     without it. We cannot either."
+                } else {
+                    "opened again without a password. Anybody can open this copy."
+                }
+            );
+        }
+    }
 }
 
 /// A repair's account on stderr, where stdout carries the copy: what a file lost is for a person
@@ -3525,6 +3765,7 @@ verbs:
                                      it a refused page writes no file at all
   repair       a damaged document saved whole, and what was lost said   -o out.pdf | --check
   clean        one document without what it still says of its past   -o out.pdf
+  protect      a copy that opens only with a password, or one that needs none   -o out.pdf
   archive      one document converted to ISO 19005 (PDF/A)   --to <target> -o out.pdf
   attachments  embedded files (ISO 32000-2 §7.11.4), from the name tree, the catalog's
                /AF and every page's file attachment annotations
@@ -3728,6 +3969,19 @@ clean:
   --smaller-pictures         and with the pictures at 150 dots an inch where they have more
   A password stays, the same one. A signature no longer holds in the copy, and this is said.
   Attached files go along as they are, whatever they say of their own past.
+
+protect:
+  the document as it stands, written as a new file under a password (AES with 256 bits, ISO 32000-2
+  §7.6.4). Nobody can open this copy without it. We cannot either. At a terminal the password is
+  asked for twice and not shown; in a script it comes by --encrypt-user-fd or --encrypt-user-file,
+  and without one the exit status is 8. The copy is opened again, with its password and without one,
+  before the run says that it is written. A signature no longer holds in the copy, and this is said.
+  --none                 a copy that needs no password, of a document that needs one
+  --owner                a second password, which opens the copy with nothing held back; asked for as
+                         the first is, or handed over by --encrypt-owner-fd or --encrypt-owner-file
+  --forbid <list>        what the first password alone does not allow: print, copy, change, fill,
+                         with commas between; needs the second password. Every program decides for
+                         itself whether it keeps to this, and many let the reader switch it off
 
 archive:
   --to <target>            2b, 2u, 2a (ISO 19005-2), 4, 4f, 4e (ISO 19005-4). Required: which
@@ -3955,9 +4209,13 @@ options for every verb:
   --quiet-warnings      exit 0 rather than 3 on a warning
   --password-fd <n>     read the password, one line, from descriptor n;
                         there is no --password, because argv is public
+  --password-file <file>  read the password, one line, from a file. With neither, a person at a
+                        terminal is asked, three times at most; a script never is, and ends
+                        with status 8 where a document needs a password
   --encrypt-owner-fd <n>  encrypt the output (ISO 32000-2 §7.6.4, /V 5 /R 6) with the
-  --encrypt-user-fd <n>   owner and user passwords read from those descriptors;
-                        split, merge, pages, optimize, redact and repair only
+  --encrypt-user-fd <n>   owner and user passwords read from those descriptors, or from the
+  --encrypt-owner-file <file>, --encrypt-user-file <file>   files named;
+                        split, merge, pages, optimize, redact, repair and protect only
   --in-process          parse the document in this process, unconfined, rather than in the
                         confined worker quorra-transform-worker (the default; ADR 2140)
   --replace-input       let -o name an input (the same file by any path or link), which is

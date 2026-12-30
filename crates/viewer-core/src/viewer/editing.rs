@@ -7,7 +7,7 @@ use pdf_syntax::ObjectId;
 use super::authorizing::deliver;
 use super::layout::damage;
 use super::pointer::is_widget;
-use super::{DocumentId, Standing, Viewer};
+use super::{Allowed, DocumentId, Standing, Viewer};
 #[cfg(doc)]
 use crate::Command;
 #[cfg(doc)]
@@ -874,6 +874,23 @@ impl Viewer {
             field,
             annotation,
         )
+    }
+
+    /// What the document in front says against `operation` and what this reader's level makes of it, for
+    /// an operation a window carries out itself: `Self::standing` asked before it begins, where every
+    /// other one asks when a command arrives.
+    #[must_use]
+    pub fn allowed(&self, operation: pdf_model::restriction::Operation) -> Allowed {
+        let Some(document) = self.focused else {
+            return Allowed::Freely;
+        };
+        match self.standing(document, operation, None, None) {
+            Standing::Proceed => Allowed::Freely,
+            Standing::Warn(_) => Allowed::Warned,
+            Standing::Ask(_) => Allowed::Asked,
+            Standing::Refuse(Event::Refused { notes, .. }) => Allowed::Refused(notes),
+            Standing::Refuse(_) => Allowed::Refused(Vec::new()),
+        }
     }
 
     /// `pdf_model::restriction::decide` at a stated level, worded.

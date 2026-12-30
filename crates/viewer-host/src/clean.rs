@@ -2,7 +2,8 @@
 //!
 //! `pdf_transform::clean` writes the copy and reads it again, in `quorra-transform-worker` and never
 //! in the window's own process. This module holds what a window asks a person first ([`Choosing`])
-//! and the run ([`Cleaner`]); what is said of the finished copy is in
+//! and the run ([`Cleaner`]), which makes the copies with a password and without one too
+//! ([`crate::locked`]); what is said of the finished copy is in
 //! [`crate::message_line::about`]. A window adds the dialogue and nothing else.
 //!
 //! The bytes that go to the worker are those a save would write, so the copy holds what the person
@@ -15,7 +16,8 @@ use std::path::{Path, PathBuf};
 pub use pdf_transform::clean::Without;
 use viewer_core::DocumentId;
 
-use crate::list_dialogue::{ListAnswer, ListAsked, ListRow};
+use crate::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
+use crate::locked::NewLock;
 use crate::message_line::{Saying, about};
 
 pub use runner::{Cleaner, Finished, Made};
@@ -32,6 +34,46 @@ pub const PLACE_TITLE: &str = "Save a clean copy of this document";
 /// The command as the one table names it.
 pub const COMMAND: &str = "Save a Clean Copy…";
 
+/// What a copy is that the worker makes of the bytes a save would write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Copying {
+    /// One without its past, and without what is ticked.
+    Clean(Without),
+    /// One that opens with a password ([`crate::locked`]).
+    Locked(NewLock),
+    /// One that needs none, of a document that does.
+    Unlocked,
+}
+
+impl Copying {
+    /// What the dialogue for the place is called.
+    #[must_use]
+    pub const fn place_title(&self) -> &'static str {
+        match self {
+            Self::Clean(_) => PLACE_TITLE,
+            Self::Locked(_) => "Save this document with a password",
+            Self::Unlocked => "Save this document without a password",
+        }
+    }
+
+    /// The directory that dialogue opens in, and the name it starts with: beside the document at
+    /// `path`, and never the document's own.
+    #[must_use]
+    pub fn begins(&self, path: &Path) -> (Option<PathBuf>, String) {
+        let directory = path
+            .parent()
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .map(Path::to_owned);
+        let ending = match self {
+            Self::Clean(_) => ".clean.pdf",
+            Self::Locked(_) => ".with-password.pdf",
+            Self::Unlocked => ".without-password.pdf",
+        };
+        let name = crate::saving::named_after(path, ending).unwrap_or_default();
+        (directory, name)
+    }
+}
+
 /// Where a copy that was asked for goes, and what it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyTo {
@@ -39,8 +81,8 @@ pub struct CopyTo {
     pub document: DocumentId,
     /// The place the person chose.
     pub place: PathBuf,
-    /// What a clean copy leaves out; `None` for a copy that is the document as a save writes it.
-    pub clean: Option<Without>,
+    /// What the worker makes of it; `None` for a copy that is the document as a save writes it.
+    pub copying: Option<Copying>,
 }
 
 /// One tick of the dialogue.
@@ -133,7 +175,8 @@ impl Choosing {
                 .map(|(tick, ticked)| ListRow {
                     title: tick.label.to_owned(),
                     sentence: tick.sentence.to_owned(),
-                    ticked: Some(ticked),
+                    role: Role::Tick(ticked),
+                    further: false,
                 })
                 .collect(),
             go: GO.to_owned(),
@@ -173,9 +216,10 @@ pub fn is_signed(viewer: &viewer_core::Viewer) -> bool {
 /// Writes a finished copy at the place the person chose, and answers what is said of it.
 #[must_use]
 pub fn landed(finished: &Finished) -> Saying {
+    let copying = &finished.copying;
     let made = match &finished.made {
-        Err(why) => return about::no_clean_copy(why),
-        Ok(None) => return about::cleaning_stopped(),
+        Err(why) => return about::no_copy(copying, why),
+        Ok(None) => return about::copy_stopped(copying),
         Ok(Some(made)) => made,
     };
     let name = finished
@@ -183,23 +227,9 @@ pub fn landed(finished: &Finished) -> Saying {
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     match crate::saving::copied(&finished.place, &made.bytes) {
-        Ok(_) => about::clean_copy(&name, made),
-        Err(why) => about::no_clean_copy(&why),
+        Ok(_) => about::copy_made(copying, &name, made),
+        Err(why) => about::no_copy(copying, &why),
     }
-}
-
-/// The directory the dialogue for the place opens in, and the name it starts with: beside the
-/// document, and never the document's own.
-#[must_use]
-pub fn begins(path: &Path) -> (Option<PathBuf>, String) {
-    let directory = path
-        .parent()
-        .filter(|directory| !directory.as_os_str().is_empty())
-        .map(Path::to_owned);
-    (
-        directory,
-        crate::saving::named_after(path, ".clean.pdf").unwrap_or_default(),
-    )
 }
 
 #[cfg(test)]
@@ -260,7 +290,8 @@ mod tests {
     /// The place begins beside the document and not on it.
     #[test]
     fn the_place_begins_beside_the_document() {
-        let (directory, name) = begins(Path::new("/home/letters/report.pdf"));
+        let (directory, name) =
+            Copying::Clean(Without::default()).begins(Path::new("/home/letters/report.pdf"));
         assert_eq!(directory.as_deref(), Some(Path::new("/home/letters")));
         assert_eq!(name, "report.clean.pdf");
     }

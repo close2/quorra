@@ -26,6 +26,8 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Meaning::Window(WindowAct::ShowChanges),
         Does::CleanCopy => Meaning::Window(WindowAct::CleanCopy),
+        Does::LockedCopy => Meaning::Window(WindowAct::LockedCopy),
+        Does::UnlockedCopy => Meaning::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Meaning::Window(WindowAct::EarlierStates),
         Does::InTheBox(button) => Meaning::Window(WindowAct::InTheBox(button)),
         Does::State(state) => Meaning::Window(WindowAct::Decide(state)),
@@ -193,6 +195,8 @@ fn each_label_names_what_it_does() {
         ("Save", "Send(Save)"),
         ("Save a Copy…", "Window(SaveCopy)"),
         ("Save a Clean Copy…", "Window(CleanCopy)"),
+        ("Save a Copy with a Password…", "Window(LockedCopy)"),
+        ("Save a Copy without a Password…", "Window(UnlockedCopy)"),
         ("Print…", "Window(Print)"),
         ("Details…", "Window(ShowPanel(Document))"),
         ("Next Document", "Window(NextDocument)"),
@@ -314,7 +318,9 @@ fn the_inner_words_are_gone() {
 /// one character.
 #[test]
 fn a_name_is_short_and_written_as_a_name() {
-    let small = ["a", "an", "the", "to", "for", "of", "or", "in", "with"];
+    let small = [
+        "a", "an", "the", "to", "for", "of", "or", "in", "with", "without",
+    ];
     let labels = ENTRIES
         .iter()
         .map(|entry| entry.label)

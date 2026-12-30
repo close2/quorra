@@ -51,7 +51,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Save a Copy… |  | Ctrl+Shift+S | there | Ctrl+Shift+S | ADR 10842, 11290 |
 | Save Goes ▸ | Into This File; Beside It |  | there |  | ADR 11288, 11320 |
 | Save a Clean Copy… |  |  | there, with its three ticks |  | ADR 10842, 11329, 11330, 11389 |
-| Save a Copy with a Password… |  |  | missing in every window; beneath it is there |  | ADR 10974 |
+| Save a Copy with a Password… |  |  | dimmed with its reason; it needs calls of the C interface for the typed password and for the sentence under it |  | ADR 10974, 11370, 11373, 11375 |
+| Save a Copy without a Password… |  |  | there; dimmed with its reason for a document that opened without one |  | ADR 10974, 11370, 11373, 11375 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) |  | ADR 10963, 10964, 10958 |
 | · | | | | | |
 | Print… |  | Ctrl+P | there elsewhere: the key shows a preview; choosing a printer is missing in this window only | Ctrl+P | ADR 11061, 11067 |

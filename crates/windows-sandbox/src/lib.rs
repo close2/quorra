@@ -32,6 +32,7 @@
 //! - `Guarded` and `stream_names`: what a file carries besides its bytes, and `create_like`,
 //!   `carry_guards` and `carry_streams`, which give it to the file that replaces a document, for
 //!   `pdf-vfs` and for a save into the open file (ADRs 10486, 11320).
+//! - `QuietConsole`: a console that shows nothing while a password is typed (ADR 11374).
 //! - `file_identity`: which file a handle leads to and how many names it has.
 //! - [`spawn_apart`]: an ordinary program started while no worker's pipe ends are inheritable (ADR
 //!   9740).
@@ -59,8 +60,8 @@ pub use replacing::{NotCarried, carry_guards, carry_streams, create_like};
 
 #[cfg(windows)]
 pub use windows::{
-    Ceilings, FileIdentity, Guard, Guarded, Job, Layers, NotStarted, SharedSection, SharedView,
-    Started, allow_processor_time, container_may_run, enables_privilege, exit, exited,
+    Ceilings, FileIdentity, Guard, Guarded, Job, Layers, NotStarted, QuietConsole, SharedSection,
+    SharedView, Started, allow_processor_time, container_may_run, enables_privilege, exit, exited,
     file_identity, in_app_container, job_admits_no_other_process, job_memory_ceiling,
     job_processor_time, module_path, opens_device_context, own_processor_time, peak, process_id,
     processor_time, start, stream_names, token_is_elevated, token_is_restricted, win32k_refused,

@@ -58,6 +58,8 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSignalBlocker>
+#include <QToolButton>
 #include <QListView>
 #include <QListWidget>
 #include <QMouseEvent>
@@ -3916,39 +3918,100 @@ void MainWindow::askAList()
     }
     const rust::Vec<rust::String> names = host_->list_rows();
     const rust::Vec<rust::String> sentences = host_->list_sentences();
+    const rust::Vec<std::uint8_t> roles = host_->list_roles();
     const auto sentence = [&sentences](std::size_t row) {
         return row < sentences.size() ? text(sentences[row]) : QString();
     };
+    // `list_roles`' numbers.
+    constexpr std::uint8_t kChoice = 0;
+    constexpr std::uint8_t kPassword = 2;
+    constexpr std::uint8_t kShows = 3;
+    constexpr std::uint8_t kMore = 4;
+    constexpr std::uint8_t kFurther = 16;
     QList<QCheckBox*> ticks;
+    QList<QLineEdit*> lines;
     QListWidget* rows = nullptr;
-    if (host_->list_is_ticks()) {
-        for (std::size_t row = 0; row < names.size(); ++row) {
+    QCheckBox* shows = nullptr;
+    QToolButton* more = nullptr;
+    // The rows that `more` brings into sight, in a widget of their own.
+    auto* further = new QWidget(&dialog);
+    auto* furtherColumn = new QVBoxLayout(further);
+    furtherColumn->setContentsMargins(0, 0, 0, 0);
+    further->hide();
+    for (std::size_t row = 0; row < names.size() && row < roles.size(); ++row) {
+        const bool isFurther = (roles[row] & kFurther) != 0;
+        QWidget* parent = isFurther ? further : &dialog;
+        QVBoxLayout* into = isFurther ? furtherColumn : column;
+        const auto role = static_cast<std::uint8_t>(roles[row] & ~kFurther);
+        const QString below = sentence(row);
+        int indent = 0;
+        if (role == kChoice) {
+            if (rows == nullptr) {
+                rows = new QListWidget(&dialog);
+                rows->setWordWrap(true);
+                rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+                column->addWidget(rows, 1);
+            }
+            rows->addItem(text(names[row]) + QStringLiteral("\n") + below);
+            continue;
+        }
+        if (role == kMore) {
+            more = new QToolButton(parent);
+            more->setText(text(names[row]));
+            more->setCheckable(true);
+            more->setAutoRaise(true);
+            more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            more->setArrowType(Qt::RightArrow);
+            // A tool button takes no Tab by itself, and this one is on the way to what it hides.
+            more->setFocusPolicy(Qt::StrongFocus);
+            into->addWidget(more);
+            into->addWidget(further);
+            continue;
+        }
+        if (role == kPassword) {
+            auto* name = plainLabel(text(names[row]), parent);
+            auto* line = new QLineEdit(parent);
+            line->setEchoMode(QLineEdit::Password);
+            line->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhNoPredictiveText |
+                                      Qt::ImhNoAutoUppercase | Qt::ImhSensitiveData);
+            line->setAccessibleName(text(names[row]));
+            line->setAccessibleDescription(below);
+            name->setBuddy(line);
+            into->addWidget(name);
+            into->addWidget(line);
+            lines.append(line);
+        } else {
             // An ampersand in a name is an ampersand, and not the mark of a key.
-            auto* tick = new QCheckBox(text(names[row]).replace(QLatin1Char('&'), QLatin1String("&&")), &dialog);
-            QFont bold = tick->font();
-            bold.setBold(true);
-            tick->setFont(bold);
-            auto* below = plainLabel(sentence(row), &dialog);
-            below->setWordWrap(true);
+            auto* tick = new QCheckBox(text(names[row]).replace(QLatin1Char('&'), QLatin1String("&&")), parent);
+            tick->setAccessibleDescription(below);
+            into->addWidget(tick);
+            if (role == kShows) {
+                shows = tick;
+            } else {
+                QFont bold = tick->font();
+                bold.setBold(true);
+                tick->setFont(bold);
+                ticks.append(tick);
+            }
             // Under the words of the tick, and not under its box.
             const QStyle* style = dialog.style();
-            below->setIndent(style->pixelMetric(QStyle::PM_IndicatorWidth) +
-                             style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing));
-            tick->setAccessibleDescription(below->text());
-            column->addWidget(tick);
-            column->addWidget(below);
-            ticks.append(tick);
+            indent = style->pixelMetric(QStyle::PM_IndicatorWidth) +
+                     style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing);
         }
-    } else {
-        rows = new QListWidget(&dialog);
-        for (std::size_t row = 0; row < names.size(); ++row) {
-            rows->addItem(text(names[row]) + QStringLiteral("\n") + sentence(row));
+        if (!below.isEmpty()) {
+            auto* words = plainLabel(below, parent);
+            words->setWordWrap(true);
+            words->setIndent(indent);
+            into->addWidget(words);
         }
-        rows->setCurrentRow(0);
-        rows->setWordWrap(true);
-        rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        column->addWidget(rows, 1);
     }
+    if (rows != nullptr) {
+        rows->setCurrentRow(0);
+    }
+    auto* says = plainLabel(QString(), &dialog);
+    says->setWordWrap(true);
+    says->setVisible(!lines.isEmpty());
+    column->addWidget(says);
     auto* buttons = new QDialogButtonBox(&dialog);
     QPushButton* go = buttons->addButton(text(host_->list_go()), QDialogButtonBox::AcceptRole);
     buttons->addButton(QDialogButtonBox::Cancel);
@@ -3963,23 +4026,74 @@ void MainWindow::askAList()
     constexpr int kNarrowest = 280;
     constexpr int kWide = 520;
     const int wide = qBound(kNarrowest, width(), kWide);
-    dialog.resize(wide, column->hasHeightForWidth() ? column->totalHeightForWidth(wide)
-                                                    : dialog.sizeHint().height());
+    const auto fit = [&dialog, column](int across) {
+        column->activate();
+        dialog.resize(across, column->hasHeightForWidth() ? column->totalHeightForWidth(across)
+                                                          : dialog.sizeHint().height());
+    };
+    // What stands in the dialogue, told at every key: the sentence under the rows is about it.
+    const auto tell = [this, &ticks, &lines, says, go] {
+        std::vector<std::uint8_t> ticked;
+        for (const QCheckBox* tick : std::as_const(ticks)) {
+            ticked.push_back(tick->isChecked() ? 1 : 0);
+        }
+        QByteArray typed;
+        for (qsizetype line = 0; line < lines.size(); ++line) {
+            if (line > 0) {
+                typed.append('\n');
+            }
+            QByteArray one = lines[line]->text().toUtf8();
+            typed.append(one);
+            one.fill('\0');
+        }
+        host_->list_typed(rust::Slice<const std::uint8_t>(ticked.data(), ticked.size()),
+                          rust::Str(typed.constData(), static_cast<std::size_t>(typed.size())));
+        typed.fill('\0');
+        says->setText(text(host_->list_says()));
+        go->setEnabled(host_->list_good());
+    };
+    for (QLineEdit* line : std::as_const(lines)) {
+        connect(line, &QLineEdit::textChanged, &dialog, [&tell, &fit, &dialog] {
+            tell();
+            fit(dialog.width());
+        });
+    }
+    for (QCheckBox* tick : std::as_const(ticks)) {
+        connect(tick, &QCheckBox::toggled, &dialog, tell);
+    }
+    if (shows != nullptr) {
+        connect(shows, &QCheckBox::toggled, &dialog, [&lines](bool shown) {
+            for (QLineEdit* line : std::as_const(lines)) {
+                line->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
+            }
+        });
+    }
+    if (more != nullptr) {
+        connect(more, &QToolButton::toggled, &dialog, [further, more, &fit, &dialog](bool open) {
+            further->setVisible(open);
+            more->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+            fit(dialog.width());
+        });
+    }
+    tell();
+    fit(wide);
     if (rows != nullptr) {
         rows->setFocus();
+    } else if (!lines.isEmpty()) {
+        lines.first()->setFocus();
     } else if (!ticks.isEmpty()) {
         ticks.first()->setFocus();
     }
     const PressedAt only(dialog);
     const bool answered = dialog.exec() == QDialog::Accepted;
-    std::vector<std::uint8_t> ticked;
-    for (const QCheckBox* tick : std::as_const(ticks)) {
-        ticked.push_back(tick->isChecked() ? 1 : 0);
-    }
     const int row = rows != nullptr ? rows->currentRow() : 0;
+    // `askForAPassword`'s reason: what the widgets keep is emptied as far as a host can reach it.
+    for (QLineEdit* line : std::as_const(lines)) {
+        const QSignalBlocker untold(line);
+        line->clear();
+    }
     Busy guard(busy_);
-    host_->list_answer(answered ? row : -1,
-                       rust::Slice<const std::uint8_t>(ticked.data(), ticked.size()));
+    host_->list_answer(answered ? row : -1);
     applyUpdates();
 }
 

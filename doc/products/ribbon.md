@@ -88,7 +88,7 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 
 ### File, Alt F
 
-A menu and not a tab, with words and small pictures: New Window (Window New), Open… (Folder Open), Open Recent (Clock), Reopen Closed Tab (Tab Desktop Arrow Left), Save (Save), Save a Copy… (Save Copy), Save a Clean Copy… (Broom), Save a Copy with a Password… (Lock Closed), Export (Share), Print… (Print), Print Several… (Print Add), Details… (Info), Show in File Manager (Folder), Next Document (Tab Desktop), Close Tab (Dismiss), Settings… (Settings), Keys (Keyboard), Help (Question Circle), Find a Command… (Lightbulb), Notices (Alert), Third-Party Notices (Scales), About Quorra (words).
+A menu and not a tab, with words and small pictures: New Window (Window New), Open… (Folder Open), Open Recent (Clock), Reopen Closed Tab (Tab Desktop Arrow Left), Save (Save), Save a Copy… (Save Copy), Save a Clean Copy… (Broom), Save a Copy with a Password… (Lock Closed), Save a Copy without a Password… (Lock Open), Export (Share), Print… (Print), Print Several… (Print Add), Details… (Info), Show in File Manager (Folder), Next Document (Tab Desktop), Close Tab (Dismiss), Settings… (Settings), Keys (Keyboard), Help (Question Circle), Find a Command… (Lightbulb), Notices (Alert), Third-Party Notices (Scales), About Quorra (words).
 
 On what is held (a drawing, a picture, marked words) one group more stands at the right end of the open tab: its colour, width, letter and place, as ADRs 10808 and 10831 have it. It never changes the tab.
 

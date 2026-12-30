@@ -492,9 +492,13 @@ impl ActKind {
             WindowAct::Preferences => Self::Preferences,
             WindowAct::FetchRevocation => Self::FetchRevocation,
             WindowAct::SaveRevocation => Self::SaveRevocation,
-            WindowAct::SaveCopy => Self::SaveCopy,
+            // The caller asks for a place, and the window knows that the copy is one without a password
+            // (`Window::save_copy`, ADR 11375).
+            WindowAct::SaveCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
+            // Dimmed in a caller's window, so no caller is handed it (ADR 11375).
+            WindowAct::LockedCopy => Self::Nothing,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,

@@ -47,6 +47,7 @@ raster-compare = { path = "crates/raster-compare", version = "0.1.0" }
 print-job = { path = "crates/print-job", version = "0.1.0" }
 # The Windows print system, and the print job as a library `quorra_print_*` drives (ADRs 4525, 4585).
 print-windows = { path = "crates/print-windows", version = "0.1.0" }
+terminal-password = { path = "crates/terminal-password", version = "0.1.0" }
 test-scenes = { path = "crates/test-scenes", version = "0.1.0" }
 pdfref = { path = "tools/pdfref", version = "0.1.0" }
 conformance = { path = "tools/conformance", version = "0.1.0" }

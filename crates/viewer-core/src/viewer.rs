@@ -1459,6 +1459,20 @@ impl Viewer {
     }
 }
 
+/// What a document's restrictions and the reader's level for them make of an operation a window
+/// carries out itself ([`Viewer::allowed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Allowed {
+    /// Nothing withholds it, or this reader has turned that off.
+    Freely,
+    /// It is done, and the person is told that the document asks that it is not.
+    Warned,
+    /// The person is asked before it is done.
+    Asked,
+    /// It is not done, for these reasons.
+    Refused(Vec<String>),
+}
+
 /// What the policy said about an edit, with the words a host will need already chosen.
 ///
 /// `Verdict` one crate down, with the sentences attached: the reading is `pdf-model`'s and the

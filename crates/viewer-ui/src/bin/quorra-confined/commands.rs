@@ -87,6 +87,8 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::SaveRevocation
         | WindowAct::SaveCopy
         | WindowAct::CleanCopy
+        | WindowAct::LockedCopy
+        | WindowAct::UnlockedCopy
         | WindowAct::EarlierStates
         | WindowAct::SignedRevision
         | WindowAct::Files(_) => false,
@@ -284,6 +286,7 @@ impl Host {
             Needs::Nothing
             | Needs::Changes
             | Needs::EarlierStates
+            | Needs::Password
             | Needs::MarkedWords
             | Needs::HeldThing
             | Needs::OpenBox

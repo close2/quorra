@@ -130,8 +130,8 @@ impl App {
             return false;
         };
         let said = match self.copy_place(document) {
-            Some(copy) if copy.clean.is_some() => {
-                self.make_the_clean_copy(copy, Ok(bytes.into()));
+            Some(copy) if copy.copying.is_some() => {
+                self.make_the_copy(copy, Ok(bytes.into()));
                 return false;
             }
             Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
@@ -162,9 +162,9 @@ impl App {
             return false;
         };
         if let Some(copy) = self.copy_place(document) {
-            if copy.clean.is_some() {
+            if copy.copying.is_some() {
                 let whole = viewer_host::saving::with_an_update(&original, update);
-                self.make_the_clean_copy(copy, whole);
+                self.make_the_copy(copy, whole);
                 return false;
             }
             let said = viewer_host::saving::copied_with_an_update(&copy.place, &original, update);

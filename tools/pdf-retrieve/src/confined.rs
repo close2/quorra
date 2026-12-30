@@ -21,6 +21,8 @@
 
 use std::path::Path;
 
+use pdf_syntax::Secret;
+
 /// The name of the worker program, **without the platform's executable suffix**.
 ///
 /// A separate executable rather than this one re-invoked with a flag, for the reason
@@ -33,7 +35,7 @@ pub const WORKER_PROGRAM: &str = "quorra-retrieve-worker";
 pub const WORKER_PATH_VARIABLE: &str = "QUORRA_RETRIEVE_WORKER";
 
 /// The greeting's eight bytes, which say the program on the other end is this one.
-pub const MAGIC: &[u8; 8] = b"QRETRV01";
+pub const MAGIC: &[u8; 8] = b"QRETRV02";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).
@@ -49,6 +51,9 @@ pub mod kind {
     pub const ANSWER: u8 = 2;
     /// Worker to host: why there is no answer, as a sentence.
     pub const REFUSED: u8 = 3;
+    /// Worker to host: the document opens only with a password this question did not bring, as a
+    /// sentence.
+    pub const LOCKED: u8 = 4;
 }
 
 /// How the document travels in an [`kind::ASK`] frame.
@@ -76,6 +81,9 @@ pub enum Unanswered {
     /// question addressed what it does not hold. The sentence is the one `--in-process` says.
     #[error("{0}")]
     Refused(String),
+    /// The document opens only with a password, and none was sent or the one sent does not open it.
+    #[error("{0}")]
+    PasswordRequired(String),
     /// The worker answered with a frame this protocol does not define.
     #[error(
         "the confined worker answered with a frame of kind {0}, which this protocol does not define"
@@ -93,13 +101,19 @@ pub struct Answered {
 }
 
 /// Asks a confined worker the question `command` and `arguments` name, the words after the path,
-/// of the document at `path`, which this process opens and does not parse.
+/// of the document at `path`, which this process opens and does not parse. `password` opens it
+/// where it needs one.
 ///
 /// # Errors
 ///
 /// See [`Unanswered`]; a file this process cannot open is [`crate::Error::Unreadable`]'s
 /// sentence, as the in-process route words it.
-pub fn ask(path: &Path, command: &str, arguments: &[String]) -> Result<Answered, Unanswered> {
+pub fn ask(
+    path: &Path,
+    command: &str,
+    arguments: &[String],
+    password: Option<&Secret>,
+) -> Result<Answered, Unanswered> {
     let bytes = pdf_syntax::FileBytes::on_disk(path).map_err(|error| {
         Unanswered::Refused(crate::Error::Unreadable(path.to_owned(), error).to_string())
     })?;
@@ -136,14 +150,19 @@ pub fn ask(path: &Path, command: &str, arguments: &[String]) -> Result<Answered,
     for argument in arguments {
         push_text(&mut payload, argument);
     }
+    push_text(&mut payload, password.map_or("", Secret::reveal));
     if descriptor.is_some() {
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         payload.extend_from_slice(&length.to_le_bytes());
     } else {
         payload.extend_from_slice(&bytes.read(0..bytes.len()));
     }
-    let (answered, answer) = host.exchange(kind::ASK, &payload, descriptor)?;
+    let exchanged = host.exchange(kind::ASK, &payload, descriptor);
+    // The frame held the password, so it is wiped as a `Secret` is.
+    payload.fill(0);
+    std::hint::black_box(&mut payload);
     drop(payload);
+    let (answered, answer) = exchanged?;
     let confinement = host.confinement();
     match answered {
         kind::ANSWER => Ok(Answered {
@@ -151,6 +170,9 @@ pub fn ask(path: &Path, command: &str, arguments: &[String]) -> Result<Answered,
             confinement,
         }),
         kind::REFUSED => Err(Unanswered::Refused(
+            String::from_utf8_lossy(&answer).into_owned(),
+        )),
+        kind::LOCKED => Err(Unanswered::PasswordRequired(
             String::from_utf8_lossy(&answer).into_owned(),
         )),
         other => Err(Unanswered::Unexpected(other)),
@@ -178,6 +200,8 @@ pub struct Question<'a> {
     pub path: &'a str,
     /// The words after the path, as the command line gave them.
     pub arguments: Vec<String>,
+    /// The password the document is to be opened with, empty where none was given.
+    pub password: &'a str,
     /// The document's bytes, where they crossed in the frame; `None` where a descriptor came
     /// beside it, which is then `length` bytes long.
     pub bytes: Option<&'a [u8]>,
@@ -201,6 +225,7 @@ pub fn decode(payload: &[u8]) -> Option<Question<'_>> {
         arguments.push(argument.to_owned());
         rest = after;
     }
+    let (password, rest) = take_text(rest)?;
     match how {
         carried::DESCRIPTOR => {
             let length: [u8; 8] = rest.try_into().ok()?;
@@ -208,6 +233,7 @@ pub fn decode(payload: &[u8]) -> Option<Question<'_>> {
                 command,
                 path,
                 arguments,
+                password,
                 bytes: None,
                 length: u64::from_le_bytes(length),
             })
@@ -216,6 +242,7 @@ pub fn decode(payload: &[u8]) -> Option<Question<'_>> {
             command,
             path,
             arguments,
+            password,
             bytes: Some(rest),
             length: u64::try_from(rest.len()).ok()?,
         }),
@@ -249,6 +276,7 @@ mod tests {
         push_text(&mut bytes, "a.pdf");
         push_count(&mut bytes, 1);
         push_text(&mut bytes, "2b");
+        push_text(&mut bytes, "a password");
         bytes.extend_from_slice(b"%PDF-1.7");
         let question = decode(&bytes).expect("a question");
         assert_eq!(
@@ -256,6 +284,7 @@ mod tests {
                 question.command,
                 question.path,
                 question.arguments.as_slice(),
+                question.password,
                 question.bytes,
                 question.length
             ),
@@ -263,6 +292,7 @@ mod tests {
                 "archive-check",
                 "a.pdf",
                 &["2b".to_owned()][..],
+                "a password",
                 Some(&b"%PDF-1.7"[..]),
                 8
             )
@@ -274,6 +304,7 @@ mod tests {
         push_count(&mut described, 2);
         push_text(&mut described, "9.6.5.4");
         push_text(&mut described, "--annotations");
+        push_text(&mut described, "");
         described.extend_from_slice(&42_u64.to_le_bytes());
         let question = decode(&described).expect("a question");
         assert_eq!(

@@ -318,6 +318,10 @@ pub enum Does {
     WhatIChanged,
     /// The dialogue of *Save a Clean Copy…*, which no key states (ADR 11330).
     CleanCopy,
+    /// The dialogue of *Save a Copy with a Password…*, which no key states (ADR 11375).
+    LockedCopy,
+    /// The one of *Save a Copy without a Password…*, which no key states (ADR 11375).
+    UnlockedCopy,
     /// The list of the states the file was saved in, which no key states (ADR 11332).
     EarlierStates,
     /// A button of the open note's box ([`crate::noting::Button`]), which no key states: in the box it
@@ -371,6 +375,8 @@ pub enum Needs {
     Changes,
     /// A file that was saved more than once, and still holds what it was before.
     EarlierStates,
+    /// A document that opened with a password.
+    Password,
 }
 
 impl Needs {
@@ -390,6 +396,7 @@ impl Needs {
             Self::ToRedo => Some("There is nothing taken back that could be done again."),
             Self::Changes => Some("You have changed nothing in this document."),
             Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
+            Self::Password => Some(crate::locked::NO_PASSWORD),
         }
     }
 
@@ -408,6 +415,7 @@ impl Needs {
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
             Self::Changes => window.viewer.past_count(window.documents.focused()) > 0,
+            Self::Password => window.kept.holds(window.documents.focused()),
             Self::EarlierStates => window.viewer.states_of(window.documents.focused()) > 1,
             Self::ToUndo | Self::ToRedo => {
                 let document = window.documents.focused();
@@ -501,6 +509,8 @@ impl Entry {
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::CleanCopy
+            | Does::LockedCopy
+            | Does::UnlockedCopy
             | Does::EarlierStates
             | Does::InTheBox(_)
             | Does::State(_)
@@ -533,6 +543,8 @@ impl Entry {
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::CleanCopy
+            | Does::LockedCopy
+            | Does::UnlockedCopy
             | Does::EarlierStates
             | Does::InTheBox(_)
             | Does::State(_)
@@ -640,6 +652,8 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::Panel(_)
         | Does::WhatIChanged
         | Does::CleanCopy
+        | Does::LockedCopy
+        | Does::UnlockedCopy
         | Does::EarlierStates
         | Does::InTheBox(_)
         | Does::State(_)
@@ -730,6 +744,8 @@ pub fn decided(
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
         Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
+        Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
+        Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
         Does::InTheBox(button) => Decided::Window(WindowAct::InTheBox(button)),
         Does::State(state) => Decided::Window(WindowAct::Decide(state)),

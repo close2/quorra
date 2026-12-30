@@ -175,7 +175,7 @@ pub use pdf_syntax::Secret;
 pub use pdf_syntax::write::{Appended, Prefix};
 pub use select::find_in_text;
 pub use viewer::{
-    AheadRead, Anticipated, Anticipating, Arrived, Did, DocumentId, EarlierState, Foreseen,
-    InFront, Listed, MAX_PIXELS, NOTHING_TO_SAVE, ReadAhead, ReadOut, Reader, RenderToken,
-    SIGNATURES_BEING_CHECKED, Viewer,
+    AheadRead, Allowed, Anticipated, Anticipating, Arrived, Did, DocumentId, EarlierState,
+    Foreseen, InFront, Listed, MAX_PIXELS, NOTHING_TO_SAVE, ReadAhead, ReadOut, Reader,
+    RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };

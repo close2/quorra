@@ -683,6 +683,11 @@ pub enum WindowAct {
     /// The dialogue of *Save a Clean Copy…* ([`crate::clean::Choosing`]), and then the one for its place.
     /// No key states it; the *File* menu does (ADR 11330).
     CleanCopy,
+    /// The dialogue of *Save a Copy with a Password…* ([`crate::locked::Told::asked`]), and then the one
+    /// for its place. No key states it; the *File* menu does (ADR 11375).
+    LockedCopy,
+    /// The same for *Save a Copy without a Password…*.
+    UnlockedCopy,
     /// Open the next of the document's signatures' signed revisions in a tab of its own, titled
     /// with the signature and read-only (`doc/questions/A1198`, ADR 3992).
     ///
