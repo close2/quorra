@@ -424,12 +424,14 @@ pub enum ActKind {
     SaveCopy = 39,
     /// Put up *Notices*, the list of everything the program said: `quorra_notices_read` (ADR 11272).
     Said = 40,
+    /// Show the panel that holds *What I Changed*, with the keyboard on the newest line (ADR 11322).
+    ShowChanges = 41,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 41;
+    pub const COUNT: u32 = 42;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -439,9 +441,8 @@ impl ActKind {
         let kind = match act {
             WindowAct::ScrollBy(by) => return (Self::ScrollBy, by),
             WindowAct::ShowPanel(tab) => return (Self::ShowPanel, place(tab.index())),
-            // The list stands under this tab in the windows that have it.
             WindowAct::ShowChanges => {
-                return (Self::ShowPanel, place(viewer_host::Tab::Document.index()));
+                return (Self::ShowChanges, place(viewer_host::Tab::Document.index()));
             }
             WindowAct::Layout(layout) => {
                 return (
@@ -535,6 +536,7 @@ impl ActKind {
             38 => Self::FindCommand,
             39 => Self::SaveCopy,
             40 => Self::Said,
+            41 => Self::ShowChanges,
             _ => return None,
         })
     }
@@ -584,6 +586,7 @@ impl ActKind {
             Self::FindCommand => "FindCommand\0",
             Self::SaveCopy => "SaveCopy\0",
             Self::Said => "Said\0",
+            Self::ShowChanges => "ShowChanges\0",
         }
     }
 

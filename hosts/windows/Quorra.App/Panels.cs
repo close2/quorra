@@ -1,11 +1,13 @@
 // Read only the visible panel. Thumbnails are decoded only for realized page rows.
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -24,6 +26,8 @@ internal sealed class WindowPanels
     private readonly Action<string, Action> guard;
     private readonly Action<string, Action<QuorraWindow>> commit;
     private readonly List<PanelRow> rows = new();
+    // What of them is unfolded, as the list has it, so that a change leaves the rest where it is.
+    private readonly ObservableCollection<PanelRow> visible = new();
     private readonly HashSet<PanelRow> collapsed = new(ReferenceEqualityComparer.Instance);
     private bool labels;
     private bool changing;
@@ -31,6 +35,9 @@ internal sealed class WindowPanels
     private bool available = true;
     // Whether the key now down in the list is Enter, which goes where a click only shows.
     private bool entered;
+    // The list the rows are of, and whether the library knows the one of the changes to be in sight.
+    private int listed = -1;
+    private bool changesInSight;
 
     internal WindowPanels(NavigationView navigation, ComboBox choice, ListView list, TextBlock empty,
         Func<QuorraWindow?> window, Action<string, Action> guard,
@@ -75,6 +82,12 @@ internal sealed class WindowPanels
                 }
                 else if (row.Kind == Native.QUORRA_ROW_EXTRACT && row.Name is string name)
                     commit("an attachment extracted", open => open.Extract(name));
+                else if (row.Kind is Native.QUORRA_ROW_SHOW_CHANGE or Native.QUORRA_ROW_BACK_TO
+                    or Native.QUORRA_ROW_TAKE_OUT or Native.QUORRA_ROW_COPY_CHANGES)
+                {
+                    commit("a change acted on", open => open.ActOnAChange(row));
+                    if (goes && row.Kind == Native.QUORRA_ROW_SHOW_CHANGE) toThePage();
+                }
             }
         };
     }
@@ -87,6 +100,18 @@ internal sealed class WindowPanels
         choice.Visibility = open;
         list.Visibility = empty.Text.Length == 0 ? open : Visibility.Collapsed;
         empty.Visibility = empty.Text.Length == 0 ? Visibility.Collapsed : open;
+        guard("the list of changes", Sight);
+    }
+
+    // Whether anybody sees What I Changed, which the library keeps up while somebody does.
+    private void Sight()
+    {
+        bool now = navigation.IsPaneOpen && choice.SelectedIndex == (int)Native.QUORRA_TAB_DOCUMENT;
+        if (now != changesInSight && window() is QuorraWindow open)
+        {
+            changesInSight = now;
+            open.ChangesInSight(now);
+        }
     }
 
     internal void SetAvailable(bool shown, bool open, int? panel)
@@ -119,6 +144,13 @@ internal sealed class WindowPanels
         if (available) SetAvailable(true, true, tab);
     }
 
+    /// <summary>The panel of What I Changed, with the keyboard on the newest line.</summary>
+    internal void ShowTheChanges(int tab)
+    {
+        Show(tab);
+        if (rows.Find(row => row.Change is not null) is PanelRow newest) TakeKeyboard(newest);
+    }
+
     /// <summary>The panels the record names are read again. The one shown stays as it was scrolled and
     /// folded where it is not among them, and another is read when it is chosen (ADR 9827).</summary>
     internal void Changed(IReadOnlyList<bool> remade)
@@ -132,6 +164,7 @@ internal sealed class WindowPanels
 
     private void Refresh()
     {
+        Sight();
         if (!navigation.IsPaneOpen || window() is not QuorraWindow open) return;
         if (!labels)
         {
@@ -146,8 +179,9 @@ internal sealed class WindowPanels
         Dim();
         if (!dirty) return;
         uint tab = checked((uint)choice.SelectedIndex);
+        List<PanelRow> before = listed == choice.SelectedIndex ? new(rows) : new();
+        listed = choice.SelectedIndex;
         rows.Clear();
-        collapsed.Clear();
         if (tab == Native.QUORRA_TAB_PAGES)
         {
             // Enumerating indices does not read page dictionaries or decode thumbnails.
@@ -155,11 +189,28 @@ internal sealed class WindowPanels
         }
         else
         {
-            rows.AddRange(open.Panel(tab));
-            foreach (PanelRow row in rows) if (!row.Expanded) collapsed.Add(row);
+            TakeRows(open.Panel(tab), before);
             ShowRows();
         }
         dirty = false;
+    }
+
+    // The rows read anew. One that says what it said is the same row, and one about the same change is
+    // folded as that one was.
+    private void TakeRows(List<PanelRow> read, List<PanelRow> before)
+    {
+        var folded = new HashSet<PanelRow>(collapsed, ReferenceEqualityComparer.Instance);
+        collapsed.Clear();
+        foreach (PanelRow row in read)
+        {
+            int same = before.FindIndex(old => old == row);
+            PanelRow now = same < 0 ? row : before[same];
+            PanelRow? was = same >= 0 ? now
+                : before.Find(old => old.Depth == row.Depth && row.Change is not null && row.Change.IsAbout(old.Change));
+            if (same >= 0) before.RemoveAt(same);
+            if (was is null ? !now.Expanded : folded.Contains(was)) collapsed.Add(now);
+            rows.Add(now);
+        }
     }
 
     // The names of the lists, each an entry of its own so that one can be dimmed.
@@ -192,22 +243,62 @@ internal sealed class WindowPanels
 
     private void ShowRows()
     {
-        var visible = new List<PanelRow>();
+        var shown = new List<PanelRow>();
         uint? hiddenBelow = null;
         foreach (PanelRow row in rows)
         {
             if (hiddenBelow is uint depth && row.Depth > depth) continue;
             hiddenBelow = null;
-            visible.Add(row);
+            shown.Add(row);
             if (collapsed.Contains(row)) hiddenBelow = row.Depth;
         }
-        list.ItemsSource = visible;
+        if (!ReferenceEquals(list.ItemsSource, visible))
+        {
+            visible.Clear();
+            foreach (PanelRow row in shown) visible.Add(row);
+            list.ItemsSource = visible;
+            return;
+        }
+        PanelRow? held = WithTheKeyboard(out int place);
+        int first = 0;
+        while (first < shown.Count && first < visible.Count && ReferenceEquals(shown[first], visible[first])) first++;
+        int last = 0;
+        while (last < shown.Count - first && last < visible.Count - first
+            && ReferenceEquals(shown[^(last + 1)], visible[^(last + 1)])) last++;
+        while (visible.Count > first + last) visible.RemoveAt(first);
+        for (int at = first; at < shown.Count - last; at++) visible.Insert(at, shown[at]);
+        // The keyboard stays with the change it was at, and else at its place in the list.
+        if (held is not null && !shown.Exists(row => ReferenceEquals(row, held)) && shown.Count > 0)
+        {
+            TakeKeyboard(shown.Find(row => held.Change?.IsAbout(row.Change) == true)
+                ?? shown[Math.Min(place, shown.Count - 1)]);
+        }
     }
+
+    // The row that has the keyboard, itself or by what stands in it.
+    private PanelRow? WithTheKeyboard(out int place)
+    {
+        place = -1;
+        var at = list.XamlRoot is null ? null : FocusManager.GetFocusedElement(list.XamlRoot) as DependencyObject;
+        while (at is not null and not ListViewItem) at = VisualTreeHelper.GetParent(at);
+        if (at is not ListViewItem item || list.ItemFromContainer(item) is not PanelRow row) return null;
+        place = list.IndexFromContainer(item);
+        return row;
+    }
+
+    // The keyboard on a row, once the list has laid it out.
+    private void TakeKeyboard(PanelRow row) => list.DispatcherQueue.TryEnqueue(() => guard("a panel row reached", () =>
+    {
+        list.ScrollIntoView(row);
+        list.UpdateLayout();
+        (list.ContainerFromItem(row) as Control)?.Focus(FocusState.Keyboard);
+    }));
 
     private void Paint(ContainerContentChangingEventArgs args)
     {
         if (args.ItemContainer.ContentTemplateRoot is not StackPanel content) return;
         content.Children.Clear();
+        content.Opacity = 1;
         if (args.InRecycleQueue || window() is not QuorraWindow open) return;
         args.Handled = true;
         if (args.Item is int page)
@@ -230,19 +321,23 @@ internal sealed class WindowPanels
             return;
         }
         if (args.Item is not PanelRow row) return;
-        AutomationProperties.SetName(args.ItemContainer, row.Title);
-        var line = new StackPanel { Orientation = Orientation.Horizontal,
-            Margin = new Thickness(Math.Min(row.Depth, 16) * 12, 0, 0, 0), Spacing = 4 };
-        int index = rows.FindIndex(candidate => ReferenceEquals(candidate, row));
-        if (index >= 0 && index + 1 < rows.Count && rows[index + 1].Depth > row.Depth)
+        // What the look of a line of What I Changed says to the eye is in its second line in words.
+        AutomationProperties.SetName(args.ItemContainer,
+            row.Change is null || row.Detail.Length == 0 ? row.Title : $"{row.Title}, {row.Detail}");
+        var line = new Grid { Margin = new Thickness(Math.Min(row.Depth, 16) * 12, 0, 0, 0), ColumnSpacing = 4 };
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.Opacity = row.Change?.Stands == Native.QUORRA_STANDS_TAKEN_BACK ? 0.6 : 1;
+        if (row.Folds)
         {
-            var fold = new Button { Content = collapsed.Contains(row) ? "▸" : "▾",
-                Padding = new Thickness(4) };
+            var fold = new Button { Padding = new Thickness(4), VerticalAlignment = VerticalAlignment.Top };
             fold.Click += (_, _) => guard("a panel branch folded", () =>
             {
                 if (!collapsed.Remove(row)) collapsed.Add(row);
+                Folded(fold, row);
                 ShowRows();
             });
+            Folded(fold, row);
             line.Children.Add(fold);
         }
         if (row.Kind == Native.QUORRA_ROW_TOGGLE)
@@ -250,11 +345,33 @@ internal sealed class WindowPanels
             var toggle = new CheckBox { Content = row.Title, IsChecked = row.On, IsEnabled = !row.Locked };
             toggle.Checked += (_, _) => commit("a layer enabled", current => current.SetGroup(row, true));
             toggle.Unchecked += (_, _) => commit("a layer disabled", current => current.SetGroup(row, false));
+            Grid.SetColumn(toggle, 1);
             line.Children.Add(toggle);
         }
-        else line.Children.Add(Text(row.Title));
+        else
+        {
+            TextBlock title = Text(row.Title);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            if (row.Heading) title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            if (row.Change?.Stands == Native.QUORRA_STANDS_TAKEN_OUT)
+                title.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
+            Grid.SetColumn(title, 1);
+            line.Children.Add(title);
+        }
         content.Children.Add(line);
-        if (row.Detail.Length > 0) content.Children.Add(Text(row.Detail));
+        if (row.Detail.Length > 0)
+        {
+            TextBlock detail = Text(row.Detail);
+            if (row.Change is not null || row.Depth > 0) detail.Margin = line.Margin;
+            content.Children.Add(detail);
+        }
+    }
+
+    private void Folded(Button fold, PanelRow row)
+    {
+        bool shut = collapsed.Contains(row);
+        fold.Content = shut ? "▸" : "▾";
+        AutomationProperties.SetName(fold, shut ? $"Unfold {row.Title}" : $"Fold {row.Title}");
     }
 
     private static TextBlock Text(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };

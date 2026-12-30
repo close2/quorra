@@ -88,6 +88,11 @@ sha2.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
 
+# The same on Windows, where it is an access list and named streams, and the calls are `unsafe`: how many
+# names a file has, and what one carries, given to the file that takes its place (ADR 11320).
+[target.'cfg(windows)'.dependencies]
+windows-sandbox.workspace = true
+
 [dev-dependencies]
 # `tests/audio_in_use.rs`, the instrument that measures the sound path in use (ADR 3441): a named
 # pipe made, opened without waiting and shrunk to one page, which is the stand-in device's buffer.

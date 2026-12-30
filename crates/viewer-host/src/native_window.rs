@@ -1213,12 +1213,6 @@ pub trait NativeWindow {
         0
     }
 
-    /// Whether a save may go into the document's own file here, so that the person is asked where saves go
-    /// (ADR 11288). A window on a system whose way of putting a file in place is not built saves beside it.
-    fn saves_into_the_file(&self) -> bool {
-        true
-    }
-
     /// Makes the page's area shorter by a row for the line, or as tall as it was. The size the area has
     /// then is told as any other, and the page is scrolled on by
     /// [`crate::message_line::room::Change::by`] where it is `scrolled` at this moment.

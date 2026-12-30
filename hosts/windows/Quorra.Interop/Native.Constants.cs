@@ -285,7 +285,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_FIND_COMMAND = 38;
     internal const uint QUORRA_ACT_SAVE_COPY = 39;
     internal const uint QUORRA_ACT_SAID = 40;
-    internal const uint QUORRA_ACT_COUNT = 41;
+    internal const uint QUORRA_ACT_SHOW_CHANGES = 41;
+    internal const uint QUORRA_ACT_COUNT = 42;
 
     internal const uint QUORRA_MENU_HEADING = 0;
     internal const uint QUORRA_MENU_LABEL = 1;
@@ -304,6 +305,7 @@ internal static partial class Native
     internal const uint QUORRA_MENU_WORDS = 4;
     internal const uint QUORRA_MENU_TOOL = 8;
     internal const uint QUORRA_MENU_HOLDS = 16;
+    internal const uint QUORRA_MENU_STEPS = 32;
     internal const uint QUORRA_MENU_DIMMED = 1;
     internal const uint QUORRA_MENU_TICKED = 2;
     internal const uint QUORRA_MENU_LIT = 4;
@@ -381,7 +383,11 @@ internal static partial class Native
     internal const uint QUORRA_ROW_TOGGLE = 1;
     internal const uint QUORRA_ROW_EXTRACT = 2;
     internal const uint QUORRA_ROW_INERT = 3;
-    internal const uint QUORRA_ROW_KIND_COUNT = 4;
+    internal const uint QUORRA_ROW_SHOW_CHANGE = 4;
+    internal const uint QUORRA_ROW_BACK_TO = 5;
+    internal const uint QUORRA_ROW_TAKE_OUT = 6;
+    internal const uint QUORRA_ROW_COPY_CHANGES = 7;
+    internal const uint QUORRA_ROW_KIND_COUNT = 8;
 
     internal const uint QUORRA_TEXT_QUALIFIED = 0;
     internal const uint QUORRA_TEXT_SHOWN = 1;
@@ -689,6 +695,9 @@ internal static partial class Native
     internal const uint QUORRA_MESSAGE_KIND_MAY_BE_WRONG = 1;
     internal const uint QUORRA_MESSAGE_KIND_CAN_BE_DONE = 2;
     internal const uint QUORRA_MESSAGE_KIND_DONE = 3;
+    internal const uint QUORRA_STANDS_DONE = 0;
+    internal const uint QUORRA_STANDS_TAKEN_BACK = 1;
+    internal const uint QUORRA_STANDS_TAKEN_OUT = 2;
     internal const uint QUORRA_NOTICE_DOCUMENT = 0;
     internal const uint QUORRA_NOTICE_SENTENCE = 1;
     internal const uint QUORRA_NOTICE_WORDS = 2;

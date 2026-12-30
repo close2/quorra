@@ -167,7 +167,7 @@ pub use kinds::{
     ScriptTextKind, ScriptsKind, SelectKind, ShortfallKind, TextKind, ZoomKind,
 };
 pub use menu::{MenuFlags, MenuTextKind};
-pub use panels::{Outline, OutlineStyle, Panel};
+pub use panels::{Outline, OutlineStyle, Panel, StandsKind};
 pub use printing::{PrintFindingKind, PrintLosses};
 pub use reads::Reads;
 pub use ribbon::{ReachKind, RibbonKind, RibbonState, RibbonStep, RibbonTextKind, ShapeKind};

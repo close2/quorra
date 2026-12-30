@@ -6549,6 +6549,7 @@ dependencies = [
  "render-cpu",
  "serde_json",
  "tempfile",
+ "viewer-confined",
  "viewer-core",
  "viewer-host",
 ]
@@ -6608,6 +6609,7 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "viewer-core",
+ "windows-sandbox",
 ]
 
 [[package]]

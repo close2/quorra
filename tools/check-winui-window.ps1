@@ -3,9 +3,11 @@
 # 11172, 11173, 11204, 11205). Keys are typed only where a key is what is asked about: the letters of Alt,
 # Alt+Q and Enter in the list. The menu under the pointer (ADR 11232) is asked for with the pointer, with
 # its keys and with a finger, on a small document this script writes. So are the line above the page (ADR
-# 11272), the turned view (11273) and the side panel (11274). Every window but those the settings are about is
-# started as delivered, so that none depends on what an earlier one kept; the settings file of this account is
-# put aside for those and put back (ADR 11275).
+# 11272), the turned view (11273) and the side panel (11274), and the bar of a task (11323). Saving, What I
+# Changed and what was not saved (ADRs 11320 to 11322) are asked about on a document of their own, one window of
+# which is ended by its number with a change in it. Every window but those the settings are about is
+# started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
+# its lists of unsaved changes are put aside for those and put back (ADR 11275).
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -309,6 +311,40 @@ function Push([int]$process, [double]$x, [double]$y, [switch]$Right) {
 function Type-Keys([string]$keys) {
   [System.Windows.Forms.SendKeys]::SendWait($keys)
   Start-Sleep -Milliseconds 600
+}
+
+# Words into the field for text of that page, and the keyboard back to the page, which ends the typing.
+function Fill([int]$process, [string]$words) {
+  $field = Wait-For $process { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60
+  $field.Element.SetFocus()
+  (Get-Pattern $field $value).SetValue($words)
+  Push $process 600 40
+}
+function Read-Field([int]$process) {
+  (Get-Pattern (Wait-For $process { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60) $value).Current.Value
+}
+function Get-Button([int]$process, [string]$like, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $like -and $_.Kind -eq 'Button' } $seconds
+}
+function Get-Text([int]$process, [string]$like, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $like -and $_.Kind -eq 'Text' } $seconds
+}
+# A command by its words, from the list of all of them.
+function Run-Command([int]$process, [string]$words) {
+  Type-Keys '%q'
+  (Get-Pattern (Wait-For $process { $_.Name -eq 'Find a Command' -and $_.Kind -eq 'Edit' }) $value).SetValue($words)
+  Start-Sleep -Milliseconds 500
+  Type-Keys '{ENTER}'
+  Start-Sleep -Milliseconds 500
+}
+# A row of the list What I Changed.
+function Get-Change([int]$process, [string]$like, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $like -and $_.Kind -eq 'ListItem' } $seconds
+}
+function Click-On($one) {
+  $at = $one.Element.Current.BoundingRectangle
+  [Quorra.Hand]::Click([int]($at.Left + $at.Width / 2), [int]($at.Top + 12), $false)
+  Start-Sleep -Milliseconds 900
 }
 
 # The menu that is open under a name: its lines, and where it is.
@@ -852,6 +888,36 @@ try {
     $inner = @(Read-Elements $id | Where-Object Name -match 'quorra_[a-z]|Exception' | ForEach-Object Name)
     Verdict ($inner.Count -eq 0) 'and the window shows nobody the name of an inner function' ($inner -join ', ')
   }
+
+  # The row and the bar of a task: the page stays where it is, whichever task is taken up.
+  Step 'the bar of a task' {
+    Push $id 600 40
+    Type-Keys '{F4}'
+    Press (Wait-For $id { $_.Name -eq 'Small in One Row' -and $_.Kind -eq 'Button' })
+    $null = Wait-For $id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' }
+    Start-Sleep -Seconds 1
+    $task = Wait-For $id { $_.Name -eq 'Task' -and $_.Kind -eq 'ComboBox' }
+    foreach ($name in 'Comment', 'Edit', 'Pages', 'Form', 'Sign', 'Document') {
+      $before = Get-Spot $id 60 110
+      $buttons = @(Read-Elements $id | Where-Object Kind -eq 'Button' | ForEach-Object Name)
+      (Get-Pattern $task $expand).Expand()
+      (Get-Pattern (Wait-For $id { $_.Name -eq $name -and $_.Kind -eq 'ListItem' }) $selection).Select()
+      (Get-Pattern $task $expand).Collapse()
+      Start-Sleep -Milliseconds 900
+      $after = Get-Spot $id 60 110
+      $new = @(Read-Elements $id | Where-Object Kind -eq 'Button' | ForEach-Object Name | Where-Object { $_ -and $_ -notin $buttons })
+      Verdict ($new.Count -gt 0) "the task $name has a bar" ($new -join ', ')
+      Verdict ($before.Y -eq $after.Y -and $before.X -eq $after.X) 'and the page stays where it is' `
+        "the field from $($before.X), $($before.Y) to $($after.X), $($after.Y)"
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'and the bar ends inside the window' $inside.Found
+      Shoot "task-$($name.ToLowerInvariant())"
+    }
+    Push $id 600 40
+    Type-Keys '+{F6}+{F6}'
+    $at = Get-Focus
+    Verdict ($at -like 'Button*' -or $at -like 'MenuItem*') 'Shift+F6 goes from the page to the bar above it' $at
+  }
 } finally {
   if (-not $told.HasExited) { Stop-Process -Id $id -Force }
   else { Verdict $false 'the window with the line is still there at the end' "it exited with $($told.ExitCode)" }
@@ -871,6 +937,17 @@ function Get-Size($window) {
 $settings = Join-Path $env:LOCALAPPDATA 'quorra\settings.txt'
 $aside = "$settings.aside-by-the-check"
 if (Test-Path $settings) { Move-Item $settings $aside }
+# Where a save goes is kept in a file of its own.
+$saving = Join-Path $env:LOCALAPPDATA 'quorra\settings-saving.txt'
+$savingAside = "$saving.aside-by-the-check"
+if (Test-Path $saving) { Move-Item $saving $savingAside }
+$unsaved = Join-Path $env:LOCALAPPDATA 'quorra\unsaved'
+$unsavedAside = "$unsaved.aside-by-the-check"
+if (Test-Path $unsaved) { Move-Item $unsaved $unsavedAside }
+$mine = Join-Path ([IO.Path]::GetTempPath()) 'quorra-to-be-saved.pdf'
+$besideMine = Join-Path ([IO.Path]::GetTempPath()) 'quorra-to-be-saved.edited*.pdf'
+Remove-Item $besideMine -ErrorAction SilentlyContinue
+New-Document $mine
 $open = @()
 try {
   Step 'the size kept' {
@@ -929,10 +1006,127 @@ try {
     $lines = @(Get-Content $list)
     Verdict ($asked.ExitCode -eq 0 -and $lines.Count -gt 3) '--settings lists the settings and opens no window' "it ended with $($asked.ExitCode): $($lines -join '; ')"
   }
+
+  # A person who has said nothing yet: the file of settings is a new one.
+  if (Test-Path $settings) { Remove-Item $settings }
+  if (Test-Path $saving) { Remove-Item $saving }
+  $one = Start-Window "`"$mine`"" -Kept
+  $open += $one
+  $id = $one.Id
+  Step 'the first save' {
+    $null = Wait-For $id { $_.Name -eq 'Read' -and $_.Kind -eq 'TabItem' } 120
+    Set-Size $id $wide 760
+    $before = [IO.File]::ReadAllBytes($mine)
+    Fill $id 'Ada'
+    Type-Keys '^s'
+    $into = Get-Button $id 'Into This File'
+    $next = Get-Button $id 'Beside It'
+    Verdict ($null -ne $into -and $null -ne $next) 'the first save asks where saves go' "'$($into.Name)' and '$($next.Name)'"
+    Shoot 'save-asks'
+    Verdict ([IO.File]::ReadAllBytes($mine).Length -eq $before.Length) 'and writes nothing before the answer' "$($before.Length) bytes"
+    Press $into
+    $said = Get-Text $id 'Saved*'
+    $after = [IO.File]::ReadAllBytes($mine)
+    $begins = $after.Length -gt $before.Length -and [Linq.Enumerable]::SequenceEqual([byte[]]$after[0..($before.Length - 1)], $before)
+    Verdict ($null -ne $said -and $begins -and [Text.Encoding]::Latin1.GetString($after).Contains('(Ada)')) `
+      'Into This File writes behind everything that was in the file' "'$($said.Name)', $($before.Length) bytes and then $($after.Length)"
+    Shoot 'saved'
+    $kept = if (Test-Path $saving) { (Get-Content $saving) -join '; ' } else { 'no file' }
+    Verdict ($kept -match 'into-the-file') 'and the answer is kept' $kept
+  }
+  Step 'a save of a file another program holds' {
+    $holds = [IO.File]::Open($mine, 'Open', 'Read', 'ReadWrite')
+    try {
+      $before = [IO.File]::ReadAllBytes($mine).Length
+      Fill $id 'Grace'
+      Type-Keys '^s'
+      $said = Get-Text $id 'The file itself was left as it is.*'
+      $asked = Get-Button $id 'Into This File' 1
+      $written = @(Get-ChildItem $besideMine)
+      Verdict ($null -ne $said -and $null -eq $asked -and $written.Count -eq 1 -and [IO.File]::ReadAllBytes($mine).Length -eq $before) `
+        'it goes beside the file, which stays as it is, and nothing is asked again' "'$($said.Name)'; $($written.Name -join ', ')"
+      Shoot 'saved-beside'
+      Press (Get-Button $id 'Why[?]')
+      $why = Get-Text $id '*another program has it open*'
+      Verdict ($null -ne $why) 'and says why' "'$($why.Name)'"
+      Type-Keys '{ESC}'
+    } finally { $holds.Dispose() }
+  }
+  Step 'What I Changed' {
+    Push $id 600 40
+    Fill $id 'Hedy'
+    Run-Command $id 'what i changed'
+    $line = Get-Change $id '*Hedy*'
+    $focus = Get-Focus
+    Verdict ($null -ne $line -and $focus -like 'ListItem*Hedy*') 'the command shows the list with the keyboard on the newest line' "'$($line.Name)', the keyboard at $focus"
+    Shoot 'what-i-changed'
+    $undo = Wait-For $id { $_.Name -eq 'Undo' -and $_.Kind -eq 'Button' }
+    Verdict ($undo.Help -like 'Takes back:*Hedy*') 'Undo says what it will take back' "'$($undo.Help)'"
+    Press (Get-Button $id 'Unfold *Hedy*')
+    $out = Get-Change $id 'Take This One Out'
+    Shoot 'what-i-changed-open'
+    Click-On $out
+    $line = Get-Change $id '*Hedy*taken out*'
+    $has = Read-Field $id
+    Verdict ($null -ne $line -and $has -eq 'Grace') 'a change taken out of the middle is gone from the page and struck through in the list' "'$($line.Name)'; the field has '$has'"
+    $undo = Wait-For $id { $_.Name -eq 'Undo' -and $_.Kind -eq 'Button' }
+    Press $undo
+    $has = Read-Field $id
+    Verdict ($has -eq 'Hedy') 'and Undo brings it back' "the field has '$has'"
+    Set-Clipboard -Value 'nothing yet'
+    Click-On (Get-Change $id 'Copy the List')
+    $copied = (Get-Clipboard) -join '; '
+    Verdict ($copied -like '*Hedy*') 'the list is copied as text' $copied
+    Shoot 'what-i-changed-after'
+  }
+  Step 'a window that is ended with a change in it' {
+    # Written three seconds after the change, by a thread of its own.
+    $deadline = (Get-Date).AddSeconds(20)
+    do { Start-Sleep -Seconds 1; $lists = @(Get-ChildItem $unsaved -Filter '*.list' -ErrorAction SilentlyContinue) }
+    while ($lists.Count -eq 0 -and (Get-Date) -lt $deadline)
+    Verdict ($lists.Count -gt 0) 'what is not saved is written down' "$($lists.Count) file(s) in $unsaved"
+    $few = 'S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $may = @(foreach ($place in @($unsaved) + $lists.FullName) {
+        (Get-Acl $place).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }
+      }) | Sort-Object -Unique
+    Verdict (-not ($may | Where-Object { $_ -notin $few })) 'where nobody but the person, the system and its administrators may look' ($may -join ', ')
+    Stop-Process -Id $id -Force
+    $null = $one.WaitForExit(20000)
+
+    $script:again = Start-Window "`"$mine`"" -Kept
+    $script:open += $again
+    $script:id = $again.Id
+    $back = Get-Button $id 'Put * Back' 120
+    $look = Get-Button $id 'Look First'
+    $away = Get-Button $id 'Throw Away'
+    Verdict ($null -ne $back -and $null -ne $look -and $null -ne $away) 'the next window offers it, to be put back, looked at or thrown away' `
+      "'$($back.Name)', '$($look.Name)', '$($away.Name)'"
+    Verdict ((Read-Field $id) -eq 'Ada') 'over the file as it was saved' "the field has '$(Read-Field $id)'"
+    Shoot 'left-unsaved'
+    Press $back
+    $deadline = (Get-Date).AddSeconds(20)
+    do { Start-Sleep -Milliseconds 500; $has = Read-Field $id } while ($has -ne 'Hedy' -and (Get-Date) -lt $deadline)
+    Verdict ($has -eq 'Hedy') 'and puts it back' "the field has '$has'"
+    Push $id 600 40
+    Type-Keys '^s'
+    $null = Get-Text $id 'Saved*'
+    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($mine))
+    Start-Sleep -Seconds 1
+    $left = @(Get-ChildItem $unsaved -Filter '*.list' -ErrorAction SilentlyContinue)
+    Verdict ($text.Contains('(Hedy)') -and $left.Count -eq 0) 'and a save writes it into the file, after which nothing is kept' "$($left.Count) file(s) left"
+    Shoot 'put-back'
+    Close-Window $again
+    Wait-Until-Closed $again
+  }
 } finally {
   $open | Where-Object { -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force }
+  if (Test-Path $unsaved) { Remove-Item $unsaved -Recurse }
+  if (Test-Path $unsavedAside) { Move-Item $unsavedAside $unsaved }
+  Remove-Item $mine, $besideMine -ErrorAction SilentlyContinue
   if (Test-Path $settings) { Remove-Item $settings }
   if (Test-Path $aside) { Move-Item $aside $settings }
+  if (Test-Path $saving) { Remove-Item $saving }
+  if (Test-Path $savingAside) { Move-Item $savingAside $saving }
 }
 
 $empty = Start-Window @()
@@ -1001,9 +1195,24 @@ function Show-Look([string]$look) {
       Shoot "$look-menu-words"
       Type-Keys '{ESC}'
     }
+    Step "a save and What I Changed in $look" {
+      Fill $id 'Ada'
+      Type-Keys '^s'
+      $null = Get-Button $id 'Into This File'
+      Shoot "$look-save-asks"
+      Run-Command $id 'what i changed'
+      $null = Get-Change $id '*Ada*'
+      Shoot "$look-what-i-changed"
+      Push $id 600 40
+      Type-Keys '{F4}'
+    }
     Step "the row in $look" {
       Press (Wait-For $id { $_.Name -eq 'Small in One Row' -and $_.Kind -eq 'Button' })
       $null = Wait-For $id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' }
+      $task = Wait-For $id { $_.Name -eq 'Task' -and $_.Kind -eq 'ComboBox' }
+      (Get-Pattern $task $expand).Expand()
+      (Get-Pattern (Wait-For $id { $_.Name -eq 'Comment' -and $_.Kind -eq 'ListItem' }) $selection).Select()
+      (Get-Pattern $task $expand).Collapse()
     }
     Shoot "$look-row"
   } finally {

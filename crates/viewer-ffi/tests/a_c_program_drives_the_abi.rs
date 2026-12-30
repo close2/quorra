@@ -421,7 +421,7 @@ fn what_it_printed(said: &str) {
         // the name it gives a number it does not define, and the refusal an enumeration this ABI
         // *takes* answers with are the whole of what C has in place of a build failure — so they
         // are asserted rather than printed.
-        "control kinds 8 (header 8), row kinds 4 (header 4), unknown is unknown",
+        "control kinds 8 (header 8), row kinds 8 (header 8), unknown is unknown",
         "an undefined pointer action: the message at that index is not of the kind this accessor \
          reads",
         // The note states no optional content and no `/EmbeddedFiles` tree. Both answer an
@@ -482,7 +482,7 @@ fn what_it_printed(said: &str) {
         // header's, the acts the windows' keys come to, the markup key's sentence with nothing
         // selected, and Space on the push-button the Tab key reached — whose §12.7.6.2 submission
         // owes Table 240 bit 11, set without bit 8, as a sentence beside the request.
-        "keys 49 (header 49), acts 41 (header 41), unknown is unknown",
+        "keys 49 (header 49), acts 42 (header 42), unknown is unknown",
         "keyboard: Down scrolls 60.0, Control + F is Find, F presenting is Nothing, Control + T is \
          Nothing, Escape warned is AbortDrawing",
         "keyboard: H with nothing selected says \"Select some text on the page first",

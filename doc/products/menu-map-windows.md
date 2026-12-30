@@ -21,15 +21,17 @@ The window shows the shared table's menus, the plain row of tools, a find bar, *
 
 Since ADRs [11272](../adr/11272-the-line-above-the-page-crosses-the-c-interface.md) to [11275](../adr/11275-the-windows-window-keeps-its-settings-in-the-same-file.md) it has what the other windows have of these, too: the line above the page with *Hide It* and *Notices*, the turned view with its fields, empty lists in the panel that say why, and its size, tools, page layout and levels kept in one file (`hosts/windows/Quorra.App/MessageLine.cs`, `Notices.cs`, `Panels.cs`, `Stated.cs`). It has no strip of tabs yet.
 
+Since ADRs [11320](../adr/11320-on-windows-a-save-takes-the-file-s-name-as-elsewhere.md) to [11323](../adr/11323-the-bar-of-a-task-stands-over-the-room-above-the-page.md) it saves into the file as the others do, offers after a crash what was not saved, lists *What I Changed*, says what *Undo* and *Redo* will do, and has the bar of a task over the page, which stays where it is. The rows of these below are as they are now.
+
 ## How much of it is there
 
 | | entries |
 |---|---|
-| there | 4 |
-| there elsewhere | 43 |
+| there | 10 |
+| there elsewhere | 40 |
 | missing in this window only | 6 |
-| missing, though beneath it is there | 31 |
-| missing beneath | 57 |
+| missing, though beneath it is there | 30 |
+| missing beneath | 55 |
 
 ## The menus
 
@@ -43,9 +45,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath |  | ADR 10978 |
 | Reopen Closed Tab |  | Ctrl+Shift+T | missing beneath |  | ADR 10978 |
 | · | | | | | |
-| Save |  | Ctrl+S | there elsewhere: by its key only | Ctrl+S; writes a new file beside the old | ADR 10842, 11288 |
-| Save a Copy… |  | Ctrl+Shift+S | missing beneath |  | ADR 10842, 11290 |
-| Save Goes ▸ | Into This File; Beside It |  | missing: no way of putting a file in place is built for its system |  | ADR 11288 |
+| Save |  | Ctrl+S | there | Ctrl+S; into the file or beside it, asked once | ADR 10842, 11288 |
+| Save a Copy… |  | Ctrl+Shift+S | there | Ctrl+Shift+S | ADR 10842, 11290 |
+| Save Goes ▸ | Into This File; Beside It |  | there |  | ADR 11288, 11320 |
 | Save a Clean Copy… |  |  | missing; beneath only partly: the writer is in `quorra-transform` |  | ADR 10842 |
 | Save a Copy with a Password… |  |  | missing in every window; beneath it is there |  | ADR 10974 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) |  | ADR 10963, 10964, 10958 |
@@ -64,9 +66,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
-| Undo |  | Ctrl+Z | there elsewhere: by its key only | Z; does not say what | ADR 10840 |
-| Redo |  | Ctrl+Y, Ctrl+Shift+Z | there elsewhere: by its key only | Y | ADR 10840 |
-| What I Changed |  |  | missing beneath: a list in the panel |  | ADR 10840 |
+| Undo |  | Ctrl+Z | there; says what it will do | Z | ADR 10840, 11322 |
+| Redo |  | Ctrl+Y, Ctrl+Shift+Z | there; says what it will do | Y | ADR 10840, 11322 |
+| What I Changed |  |  | there: a list in the panel |  | ADR 10840, 11322 |
 | · | | | | | |
 | Cut |  | Ctrl+X | missing beneath |  | ADR 10841 |
 | Copy |  | Ctrl+C | there elsewhere: by its key only | Ctrl+C |  |
@@ -318,7 +320,7 @@ A page inside the window, as Windows does it, with the six headings at its left.
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
 | Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
 |  | memory for decoded pictures | there; forgotten when the window closes | 4191 |
-|  | save into the file, or beside it | missing beneath: always beside | 10842 |
+|  | save into the file, or beside it | there: asked once, then *Save Goes*; kept | 10842, 11320 |
 
 ## Outside the window
 

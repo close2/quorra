@@ -764,7 +764,7 @@ would leave out something the person did is refused whole and nothing is written
    one that was opened any more. `quorra` calls it from
    `crates/viewer-ui/src/bin/quorra/files.rs::write_appended`, the toolkits from
    `crates/viewer-host/src/native_window/saves.rs::written`, and both writers sync the file and its directory
-   before they answer. The document goes on being read through the file that was opened, so a second save writes one update
+   before they answer, on Windows the file alone, which has no call for the other (ADR 11320). The document goes on being read through the file that was opened, so a second save writes one update
    over the same producer's bytes and not another behind the first. A window with a dialogue for *Save a Copy…* writes the same bytes at the place the person
    chose instead, never over a document open in it (`saving.rs::copied_with_an_update`, ADR 11172). The copy is refused where another program has written to the file since it was opened, or
    where its bytes are not the ones the digest was taken of (`write.rs::Prefix::copy`). A document held in memory has
@@ -829,7 +829,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11320, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

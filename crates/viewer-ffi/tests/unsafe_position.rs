@@ -192,11 +192,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // and ADR 11205 six for the list of commands. ADR 11232 adds seven for the menu under the pointer,
     // and ADR 11251 one for the words that lie turned. ADR 11272 adds twelve for the line above the
     // page and the list of notices, ADR 11274 one for an empty panel, and ADR 11275 six for the
-    // settings a window keeps.
-    assert_eq!(no_mangle, 556, "one `#[unsafe(no_mangle)]` per entry point");
+    // settings a window keeps. ADR 11322 adds five for the list of what was changed and the words of
+    // undo and redo, and ADR 11323 one for the bar of a task.
+    assert_eq!(no_mangle, 562, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 541,
-        "533 `unsafe` entry points and eight helpers"
+        signatures, 547,
+        "539 `unsafe` entry points and eight helpers"
     );
 }
 

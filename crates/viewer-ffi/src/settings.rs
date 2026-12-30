@@ -16,20 +16,17 @@
 use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKind};
 use crate::status::Status;
 
-/// The words of a window that keeps how the person had it: its size, the form of its tools, which note
-/// about its saves it still gives, and the two about the file they are kept in. A handle that no such
+/// The words of a window that keeps how the person had it: its size, the form of its tools, where its
+/// saves go, which note about them it still gives, and the two about the file they are kept in. A handle that no such
 /// window stands behind knows none of them.
-const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 5] = [
+const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 6] = [
     viewer_host::kept_settings::WINDOW_SIZE,
     viewer_host::kept_settings::TOOLS,
+    viewer_host::kept_settings::SAVE,
     viewer_host::kept_settings::EARLIER_TEXT,
     viewer_host::kept_settings::AS_DELIVERED,
     viewer_host::kept_settings::SETTINGS,
 ];
-
-/// The word for where a save goes, which no handle takes: a save of a window behind this interface goes
-/// beside the file whatever is said (ADR 11288).
-const NOT_FOLLOWED_HERE: &str = viewer_host::kept_settings::SAVE;
 
 /// What a host stated, and the sentence its last word was refused with.
 #[derive(Debug, Default)]
@@ -232,7 +229,7 @@ impl Stated {
     ///
     /// The words that only a window which keeps its own look can follow are none of the words unless
     /// the handle is [`Self::kept`]'s: a caller told that one was taken would believe in a size or a form
-    /// of the tools it never gets (ADR 11240). `--save=` is none of them for any handle.
+    /// of the tools it never gets (ADR 11240).
     ///
     /// # Errors
     ///
@@ -243,7 +240,7 @@ impl Stated {
         let for_a_kept_look = OF_A_WINDOW_THAT_KEEPS_ITS_LOOK
             .iter()
             .any(|own| word.starts_with(own));
-        if word.starts_with(NOT_FOLLOWED_HERE) || (self.kept.is_none() && for_a_kept_look) {
+        if self.kept.is_none() && for_a_kept_look {
             return Ok(0);
         }
         let mut rest = next.into_iter();

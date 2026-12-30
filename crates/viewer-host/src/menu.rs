@@ -62,7 +62,7 @@ use crate::native_window::WindowState;
 use crate::saving::SaveTo;
 use crate::tools::Form;
 
-pub use beyond::{NO_DOCUMENT, row_of, rows_of_the_c_interface};
+pub use beyond::NO_DOCUMENT;
 pub use table::ENTRIES;
 
 /// A heading of the menus, in the order they are shown.

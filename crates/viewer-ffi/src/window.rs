@@ -48,6 +48,9 @@ mod arranging;
 mod arranging_tests;
 #[cfg(test)]
 mod asker_tests;
+mod changes;
+#[cfg(test)]
+mod changes_tests;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -350,6 +353,7 @@ impl Window {
     ) -> Result<Self, Status> {
         let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
         window.state.keeper = settings.keeper();
+        window.state.shelf = window.state.keeper.shelf(CODEC);
         Ok(window)
     }
 
@@ -1537,6 +1541,13 @@ impl Window {
     }
 }
 
+/// How a command becomes bytes in the list of what a person has not saved: as it crosses to a confined
+/// worker (ADR 11291).
+const CODEC: viewer_host::left_unsaved::Codec = viewer_host::left_unsaved::Codec {
+    encode: viewer_confined::wire::encode_command,
+    decode: viewer_confined::wire::decode_command,
+};
+
 /// What the window says of a key it kept until its page was there and that then came to an act the caller
 /// carries out: the caller has long been answered that there is none.
 const KEPT_FOR_THE_CALLER: &str = "the page this key was for had still to be read; press it again";
@@ -1585,10 +1596,8 @@ impl NativeWindow for Window {
         self.line.height
     }
 
-    /// The windows behind this interface are on a system whose way of putting a file in place is not
-    /// built, so their saves go beside the document and nothing is asked.
-    fn saves_into_the_file(&self) -> bool {
-        false
+    fn bar_row(&self) -> u32 {
+        self.line.bar
     }
 
     /// The caller reads the row after each call and gives the page's area its new size; the page is

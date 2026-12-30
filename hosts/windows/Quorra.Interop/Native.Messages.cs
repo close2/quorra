@@ -30,6 +30,10 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_window_bar_measured(nint window, uint height);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_window_message_hold(nint window, [MarshalAs(UnmanagedType.U1)] bool held);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

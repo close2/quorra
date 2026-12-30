@@ -1,5 +1,5 @@
 // The tools in either of their forms: what both share, and the row of buttons above the page with the bar
-// of the task beneath it (ADRs 11173, 11204). The ribbon is Ribbon.cs. What stands
+// of the task over the room above the page (ADRs 11173, 11204 and 11323). The ribbon is Ribbon.cs. What stands
 // where, what goes behind *more* in a narrow window, what the fields show and what a person typed into
 // one means are the library's answers, the same the Qt and the GTK window show.
 
@@ -196,6 +196,7 @@ internal sealed class WindowTools
 {
     private readonly Grid rowLine;
     private readonly Grid barLine;
+    private readonly Border barOver;
     private readonly ToolLine row;
     private readonly ToolLine bar;
     private readonly Ribbon ribbon;
@@ -212,6 +213,8 @@ internal sealed class WindowTools
     private byte[] states = Array.Empty<byte>();
     private int built = -1;
     private double room;
+    private double barRoom;
+    private bool rowStands;
     private bool showing;
     // Which form stands: true for the ribbon, null for none yet.
     private bool? large;
@@ -220,12 +223,13 @@ internal sealed class WindowTools
     private (int Row, long At) pressed = (-1, 0);
 
     /// <summary>The tools, whose <paramref name="leave"/> gives the page the keyboard again.</summary>
-    internal WindowTools(Grid rowLine, Grid barLine, Ribbon ribbon, CommandList list,
+    internal WindowTools(Grid rowLine, Grid barLine, Border barOver, Ribbon ribbon, CommandList list,
         Func<QuorraWindow?> window, Action<int> choose, Action<string, Action<QuorraWindow>> commit,
         Action leave)
     {
         this.rowLine = rowLine;
         this.barLine = barLine;
+        this.barOver = barOver;
         this.ribbon = ribbon;
         this.list = list;
         this.window = window;
@@ -437,6 +441,44 @@ internal sealed class WindowTools
         Fit();
     }
 
+    /// <summary>The same for the bar of the task, which is as wide as the page's room.</summary>
+    internal void SetBarRoom(double width)
+    {
+        if (width == barRoom)
+        {
+            return;
+        }
+        barRoom = width;
+        if (large == false && width > 0)
+        {
+            bar.Fit(width);
+        }
+    }
+
+    /// <summary>Whether the row of tools has its room, without which the bar of a task has none.</summary>
+    internal void RowStands(bool stands)
+    {
+        rowStands = stands;
+        ShowTheBar();
+    }
+
+    // The bar shown or put away. Whoever had the keyboard there has it in the page afterwards.
+    private void ShowTheBar()
+    {
+        Visibility now = rowStands && large == false && bar.Any ? Visibility.Visible : Visibility.Collapsed;
+        if (barOver.Visibility == now)
+        {
+            return;
+        }
+        bool ours = barOver.XamlRoot is XamlRoot root
+            && Faces.IsWithin(FocusManager.GetFocusedElement(root) as DependencyObject, barOver);
+        barOver.Visibility = now;
+        if (ours && now == Visibility.Collapsed)
+        {
+            leave();
+        }
+    }
+
     /// <summary>The form that stands made again, for text of another size.</summary>
     internal void MakeAgain()
     {
@@ -461,7 +503,10 @@ internal sealed class WindowTools
         else if (large == false)
         {
             row.Fit(room);
-            bar.Fit(room);
+            if (barRoom > 0)
+            {
+                bar.Fit(barRoom);
+            }
         }
     }
 
@@ -518,7 +563,7 @@ internal sealed class WindowTools
         foreach ((ButtonBase button, Command command) in buttons)
         {
             byte state = now[command.Row];
-            CommandLook.Show(button, command, state, WhyNot);
+            CommandLook.Show(button, command, state, Words);
             // A press turned the button itself, whether or not the command took anything up.
             if (button is ToggleButton held)
             {
@@ -544,7 +589,7 @@ internal sealed class WindowTools
         built = task;
         Forget(button => barLine.Children.Contains(button));
         bar.Build(task);
-        barLine.Visibility = bar.Any ? Visibility.Visible : Visibility.Collapsed;
+        ShowTheBar();
         return true;
     }
 
@@ -620,12 +665,12 @@ internal sealed class WindowTools
                 ? Within(command.Submenu)
                 : new[] { command with { Submenu = string.Empty, Shape = shape } });
         }
-        rows.Show(states, WhyNot);
+        rows.Show(states, Words);
     }
 
     private IEnumerable<Command> Within(string submenu) => commands.Where(one => one.Submenu == submenu);
 
-    private string? WhyNot(int about) => QuorraWindow.WhyNot(window(), about);
+    private WordsNow Words => new(window);
 
     private ButtonBase ButtonFor(Command command, object face)
     {

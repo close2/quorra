@@ -6,6 +6,7 @@
     reason = "test code: a helper that cannot do its part fails the test that called it"
 )]
 
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
@@ -79,6 +80,7 @@ fn left_alone(landed: &Landed, document: &Path, holds: &str, reason: &str) {
 #[test]
 fn a_save_goes_into_the_file_and_the_next_one_in_its_place() {
     let (directory, document, opened) = a_document("twice");
+    #[cfg(unix)]
     std::fs::set_permissions(&document, std::fs::Permissions::from_mode(0o640)).expect("set");
     let first = save(&document, &opened, "\none", None);
     assert_eq!(first.whither, Whither::Into);
@@ -87,6 +89,9 @@ fn a_save_goes_into_the_file_and_the_next_one_in_its_place() {
     let second = save(&document, &opened, "\ntwo", first.stands.as_ref());
     assert_eq!(second.whither, Whither::Into);
     assert_eq!(read(&document), "%PDF-1.7 the producer's\ntwo");
+    // What says that the document has a place of its own, asked of the file whose name is gone.
+    assert!(opened.metadata().expect("asked").is_some());
+    #[cfg(unix)]
     assert_eq!(document.metadata().expect("there").mode() & 0o777, 0o640);
     assert_eq!(names_in(&directory), ["form.pdf"]);
 }
@@ -121,9 +126,9 @@ fn a_save_stopped_before_the_swap_leaves_the_document_and_the_next_one_goes_on()
     assert_eq!(names_in(&directory), ["form.pdf"]);
 }
 
-/// A side file another window is writing is its own, and so is a link somebody put at that name.
+/// A side file another window is writing is its own.
 #[test]
-fn a_side_file_in_use_and_a_link_in_its_place_are_not_written_to() {
+fn a_side_file_in_use_is_not_written_to() {
     let (directory, document, opened) = a_document("in-use");
     let side = directory.join(format!("form.pdf{SIDE}"));
     let held = std::fs::File::create(&side).expect("theirs");
@@ -136,7 +141,14 @@ fn a_side_file_in_use_and_a_link_in_its_place_are_not_written_to() {
         "another window",
     );
     drop(held);
-    std::fs::remove_file(&side).expect("gone");
+}
+
+/// So is what a link leads to that somebody put at that name.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_side_files_place_is_not_followed() {
+    let (directory, document, opened) = a_document("link-in-the-way");
+    let side = directory.join(format!("form.pdf{SIDE}"));
     let elsewhere = directory.join("elsewhere");
     std::fs::write(&elsewhere, b"not ours").expect("written");
     std::os::unix::fs::symlink(&elsewhere, &side).expect("a link");
@@ -161,6 +173,7 @@ fn a_file_somebody_else_changed_is_left_alone() {
 
     let (_, document, opened) = a_document("changed-between");
     let first = save(&document, &opened, "\none", None);
+    #[cfg(unix)]
     std::fs::set_permissions(&document, std::fs::Permissions::from_mode(0o600)).expect("set");
     let second = save(&document, &opened, "\ntwo", first.stands.as_ref());
     assert_eq!(
@@ -213,6 +226,7 @@ fn a_file_with_a_second_name_is_left_alone() {
 }
 
 /// Through a symbolic link the file it leads to is written, and the link stays one.
+#[cfg(unix)]
 #[test]
 fn a_symbolic_link_stays_one_and_its_file_is_written() {
     let (directory, document, _) = a_document("link");
@@ -228,6 +242,7 @@ fn a_symbolic_link_stays_one_and_its_file_is_written() {
 
 /// A file that may only be read is left alone although its directory could take another; in a
 /// directory that takes none nothing is written, and the sentence says both reasons.
+#[cfg(unix)]
 #[test]
 fn a_read_only_file_goes_beside_and_a_read_only_folder_takes_nothing() {
     let mode = |path: &Path, mode| {
@@ -262,6 +277,7 @@ fn a_read_only_file_goes_beside_and_a_read_only_folder_takes_nothing() {
 }
 
 /// What somebody attached to the file is on the new one.
+#[cfg(unix)]
 #[test]
 fn what_is_attached_to_the_file_goes_with_it() {
     use rustix::fs::{XattrFlags, getxattr, setxattr};
@@ -287,4 +303,83 @@ fn beside_the_file_is_what_it_always_was() {
     assert_eq!(landed.whither, Whither::Beside(None));
     assert_eq!(read(&document), "%PDF-1.7 the producer's");
     assert_eq!(read(&landed.path), "%PDF-1.7 the producer's\none");
+}
+
+/// Windows' own: a program that has the document open and does not let it be deleted or written to
+/// keeps it, whichever of the two it refuses, and the person is told that it is held.
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_holds_is_left_alone() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
+    for shared in [FILE_SHARE_READ, FILE_SHARE_READ | FILE_SHARE_WRITE] {
+        let (directory, document, opened) = a_document(&format!("held-{shared}"));
+        let theirs = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(shared)
+            .open(&document)
+            .expect("theirs");
+        let landed = save(&document, &opened, "\none", None);
+        left_alone(
+            &landed,
+            &document,
+            "%PDF-1.7 the producer's",
+            "another program has it open",
+        );
+        assert_eq!(names_in(&directory), ["form.edited.pdf", "form.pdf"]);
+        drop(theirs);
+        let landed = save(&document, &opened, "\ntwo", None);
+        assert_eq!(landed.whither, Whither::Into);
+    }
+}
+
+/// The access list, the stream that says where a file came from and the attributes are on the new file.
+/// One that is read-only is left alone.
+#[cfg(windows)]
+#[test]
+fn what_windows_keeps_of_a_file_goes_with_it() {
+    use std::os::windows::fs::MetadataExt as _;
+    use windows_sandbox::{Guard, Guarded};
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 2;
+    let (directory, document, _) = a_document("carried");
+    let mark = directory.join("form.pdf:Zone.Identifier");
+    std::fs::write(&mark, b"[ZoneTransfer]\r\nZoneId=3\r\n").expect("a mark");
+    for (program, words) in [
+        // The guests of this machine, who are nobody here.
+        ("icacls", &["/deny", "*S-1-5-32-546:(R)", "/Q"][..]),
+        ("attrib", &["+H"][..]),
+    ] {
+        let mut command = std::process::Command::new(program);
+        let ran = if program == "attrib" {
+            command.args(words).arg(&document).status()
+        } else {
+            command.arg(&document).args(words).status()
+        };
+        assert!(ran.expect("it runs").success(), "{program}");
+    }
+    let list = |path: &Path| {
+        let file = std::fs::File::open(path).expect("opened");
+        Guarded::of(&file, Guard::AccessList).expect("read")
+    };
+    let before = list(&document);
+    let opened = FileBytes::on_disk(&document).expect("opened");
+    let landed = save(&document, &opened, "\none", None);
+    assert_eq!(landed.whither, Whither::Into);
+    assert!(list(&document).says_as(&before).expect("compared"));
+    assert_eq!(read(&mark), "[ZoneTransfer]\r\nZoneId=3\r\n");
+    let attributes = document.metadata().expect("there").file_attributes();
+    assert_ne!(attributes & FILE_ATTRIBUTE_HIDDEN, 0);
+
+    let (_, document, opened) = a_document("read-only");
+    let mut only_read = document.metadata().expect("there").permissions();
+    only_read.set_readonly(true);
+    std::fs::set_permissions(&document, only_read).expect("set");
+    let landed = save(&document, &opened, "\none", None);
+    left_alone(
+        &landed,
+        &document,
+        "%PDF-1.7 the producer's",
+        "may not be written",
+    );
 }
