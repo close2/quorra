@@ -285,27 +285,6 @@ impl Host {
         }
     }
 
-    /// The annotation author the preferences dialogue starts on (ADR 4191).
-    pub(crate) fn preference_author(&self) -> String {
-        self.state.preferences.author_text()
-    }
-
-    /// The memo budget the preferences dialogue starts on, in mebibytes (ADR 4191).
-    pub(crate) fn preference_memo(&self) -> String {
-        self.state.preferences.memo_text()
-    }
-
-    /// The language the preferences dialogue starts on, as a tag a save would state (ADR 4991).
-    pub(crate) fn preference_typing(&self) -> String {
-        self.state.preferences.typing_text()
-    }
-
-    /// The preferences dialogue's three entries as the reader accepted them (ADRs 4191, 4991).
-    pub(crate) fn preferences_set(&mut self, author: &str, memo: &str, typing: &str) {
-        use viewer_host::native_window::NativeWindow;
-        self.preferences_chosen_with_typing(author, memo, typing);
-    }
-
     /// The language question's title, what it asks and its two answers' labels, a line each: the
     /// words every window puts (ADR 5125).
     #[expect(

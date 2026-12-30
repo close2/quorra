@@ -948,8 +948,8 @@ function Get-Size($window) {
 $settings = Join-Path $env:LOCALAPPDATA 'quorra\settings.txt'
 $aside = "$settings.aside-by-the-check"
 if (Test-Path $settings) { Move-Item $settings $aside }
-# Where a save goes is kept in a file of its own.
-$saving = Join-Path $env:LOCALAPPDATA 'quorra\settings-saving.txt'
+# What page one does not need, where a save goes among it, is kept in a file of its own.
+$saving = Join-Path $env:LOCALAPPDATA 'quorra\settings-more.txt'
 $savingAside = "$saving.aside-by-the-check"
 if (Test-Path $saving) { Move-Item $saving $savingAside }
 $unsaved = Join-Path $env:LOCALAPPDATA 'quorra\unsaved'

@@ -234,7 +234,7 @@ mkdir -p "$FIXTURES"
 export XDG_CONFIG_HOME="$OUT/config"
 rm -rf "$XDG_CONFIG_HOME"
 mkdir -p "$XDG_CONFIG_HOME/quorra"
-echo 'save = beside' > "$XDG_CONFIG_HOME/quorra/settings-saving.txt"
+echo 'save = beside' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
 RESULTS="$OUT/results.tsv"
 : > "$RESULTS"
 XVFB=""
@@ -1268,6 +1268,52 @@ for index in range(desktop.get_child_count()):
 sys.exit(1)
 PY
 
+cat > "$OUT/hold.py" <<'PY'
+# hold.py PID NAME choose|held: chooses the showing line NAME of a list in any window of the process, or says
+# whether the keyboard is in the showing control NAME. GTK 4 gives no control the keyboard over this bus, so
+# the keyboard goes there by Tab and this is asked after each.
+import sys
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+pid, name = int(sys.argv[1]), sys.argv[2]
+def named(node):
+    # Qt's list of choices is named by its value here and by its label in a relation.
+    return [node.get_name()] + [
+        relation.get_target(at).get_name() for relation in node.get_relation_set()
+        if relation.get_relation_type() == Atspi.RelationType.LABELLED_BY
+        for at in range(relation.get_n_targets())]
+def find(node, depth, held):
+    if node is None or depth > 40:
+        return None
+    try:
+        states = node.get_state_set()
+        if (states.contains(Atspi.StateType.SHOWING) and node.get_role_name() != "label"
+                and name in named(node)
+                and (not held or states.contains(Atspi.StateType.FOCUSED))):
+            return node
+        for index in range(node.get_child_count()):
+            found = find(node.get_child_at_index(index), depth + 1, held)
+            if found is not None:
+                return found
+    except gi.repository.GLib.Error:
+        return None
+    return None
+desktop = Atspi.get_desktop(0)
+for index in range(desktop.get_child_count()):
+    application = desktop.get_child_at_index(index)
+    if application is None or application.get_process_id() != pid:
+        continue
+    found = find(application, 0, sys.argv[3] == "held")
+    if found is None:
+        continue
+    if sys.argv[3] == "held":
+        sys.exit(0)
+    rows = found.get_parent().get_selection_iface()
+    sys.exit(0 if rows and rows.select_child(found.get_index_in_parent()) else 1)
+sys.exit(1)
+PY
+
 WINDOW=""     # which of the three is being driven
 LOG=""        # its standard output
 STEP=0
@@ -1944,22 +1990,25 @@ drive() {
     click $PAGES_TAB; asked PAGE_ROW3 '*' "Page 3"; click $PAGE_ROW3; shot 14-pages-panel; expect_title 14-pages-panel "page 3 of 3"
 
     # The four levels (CLAUDE.md principle 3), and print.
-    # A toolkit's menu maps from its event loop and `quorra`'s card is drawn, and neither says when.
+    # A toolkit's dialogue maps from its event loop and `quorra`'s card is drawn, and neither says when.
     click $PAGE; key r; sleep 1; shot 15-restrictions
     if [ "$WINDOW" = quorra ]; then
-        # The card is drawn rather than published, so it is driven instead: the second row sets
-        # copy to "on", which the core's trace states, and the first sets it back.
-        key Down; key Return; wait_for 10 said_since 0 'restrictions in this window copy:On'
-        if [ "$(said 'restrictions in this window copy:On')" -gt 0 ]; then
-            verdict 15-restrictions works "the card's second row set copy to on"
+        # The card is drawn rather than published, so it is driven instead: the row for copying gets the
+        # level after the setting's, which the core's trace states, and then the setting's again.
+        key Down Down Down Down Right
+        if wait_for 10 said_since 0 'restrictions for this document'; then
+            verdict 15-restrictions works "a row of the card set a level of this document"
         else
             verdict 15-restrictions wrong "r put up no card that sets a level"
         fi
-        key Up; key Return
+        key Left
     elif [ "$(xdotool search --onlyvisible --pid "$APP" | wc -l)" -gt 1 ]; then
-        verdict 15-restrictions works "r put the menu up: look at 15-restrictions.window1.png"
+        verdict 15-restrictions works "r put the dialogue up: look at 15-restrictions.window1.png"
+        # Away again by its own keyboard, since what follows is the document window's.
+        xdotool windowfocus --sync "$(xdotool search --onlyvisible --pid "$APP" | tail -1)" 2>/dev/null
+        xdotool key Escape
     else
-        verdict 15-restrictions wrong "r put no menu up"
+        verdict 15-restrictions wrong "r put no dialogue up"
     fi
     key Escape; key Escape
     # GTK's is the platform's print dialogue; `quorra` and Qt have no printer and say so (ADR 1180).
@@ -4553,64 +4602,59 @@ launching(sys.argv[1] + "/drive-launch-text.pdf", "drive-launched.txt")
 launching(sys.argv[1] + "/drive-launch-program.pdf", "drive-launched.desktop")
 PY4
 }
-# A live menu choice must change the policy used by the next launch action, not only its tick.
+# A level changed in the settings must be the next launch action's, and not only the row's.
 launch_menu() {
-    local step=95-launch-menu mark X Y WIDTH HEIGHT
+    local step=95-launch-menu X Y WIDTH HEIGHT
+    if [ "$WINDOW" != quorra ] && [ "$WINDOW" != quorra-confined ] && [ -z "$A11Y" ]; then
+        verdict "$step" "not offered" "no row of the settings can be found: $NO_BUS"
+        return
+    fi
     launch_fixtures
     launch "$FIXTURES/drive-launch-text.pdf" --remote-documents=open --launched-documents=refuse
-    mark=$(lines)
-    key r
-    if [ "$WINDOW" = quorra ]; then
-        # The card's last level is the last act's, and `Act::ALL` puts six acts of four levels after
-        # launched documents: their 24, then `open` and `warn`, are above the end.
-        xdotool key --clearmodifiers --delay 10 --repeat 300 Down
-        xdotool key --clearmodifiers --delay 10 --repeat 26 Up
-        key Return
-    elif [ "$WINDOW" = quorra-confined ]; then
-        # `permissions::OFFERED` puts three acts after it.
-        xdotool key --clearmodifiers --delay 10 --repeat 300 Down
-        xdotool key --clearmodifiers --delay 10 --repeat 14 Up
-        key Return
-    elif [ "$WINDOW" = quorra-gtk ]; then
-        # GTK's submenu widgets do not expose an AT-SPI action; use their keyboard path.
-        key Down Down Return
-        shot "$step-machine"
-        # Each GTK submenu initially focuses its back row, before the selectable entries.
-        key Down Down Down Down Return
-        shot "$step-operation"
-        key Down Down Return
+    key ctrl+comma
+    if [ "$WINDOW" = quorra ] || [ "$WINDOW" = quorra-confined ]; then
+        # The third page's row for a file opened in another program: its last but six, before the
+        # buttons under them, *As Delivered* and *Close*. Right goes from refuse to ask.
+        key Next Next End
+        xdotool key --clearmodifiers --delay 10 --repeat 8 Up
+        key Right
+        shot "$step"
+        key Escape
     else
-        local label machine="What a document may ask this machine to do"
-        local operation="opening a launched document in another program"
-        [ "$WINDOW" = quorra-gtk ] && machine="$machine — for every document in this window"
-        [ "$WINDOW" = quorra-qt ] && operation="$operation (ISO 32000-2 §12.6.4.6's launch action; programs are always refused)"
-        for label in "$machine" "$operation" ask; do
-            if ! wait_for 10 timeout 20 python3 "$OUT/press.py" "$APP" '*' "$label"; then
-                shot "$step-unreached"
-                verdict "$step" wrong "menu item could not be activated: $label"
-                kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
-                return
-            fi
-        done
+        # The page by its name, then Tab until assistive technology says that the keyboard is in the row's
+        # list: its first word is refuse and its second ask.
+        local dialogue
+        dialogue=$(xdotool search --onlyvisible --pid "$APP" | tail -1)
+        in_the_dialogue() {
+            xdotool windowfocus --sync "$dialogue" 2>/dev/null
+            xdotool key --delay 100 "$@"
+        }
+        reach_the_row() {
+            for _ in $(seq 1 60); do
+                timeout 20 python3 "$OUT/hold.py" "$APP" "Opening a file in another program" held && return 0
+                in_the_dialogue Tab
+            done
+            return 1
+        }
+        if ! wait_for 10 timeout 20 python3 "$OUT/hold.py" "$APP" "What a Document May Do" choose \
+                || ! reach_the_row; then
+            shot "$step-unreached"
+            verdict "$step" wrong "the settings have no row for a file in another program: $LOG"
+            kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+            return
+        fi
+        # GTK's list opens; Qt's changes as it stands.
+        if [ "$WINDOW" = quorra-gtk ]; then in_the_dialogue space Down Return; else in_the_dialogue Down; fi
+        sleep 1
+        shot "$step"
+        in_the_dialogue Escape
     fi
-    shot "$step"
-    if ! wait_for 10 said_since "$mark" 'opening a launched document in another program is now ask'; then
-        verdict "$step" wrong "menu choice was not acknowledged: $LOG"
-    else
-        # AT-SPI activates Qt's action without closing its parent menus. Dismiss each before
-        # the page click; drawn cards need one Escape and a toolkit's nesting needs three.
-        if [ "$WINDOW" = quorra ] || [ "$WINDOW" = quorra-confined ]; then
-            key Escape
-        else
-            key Escape Escape Escape
-        fi
-        eval "$(xdotool getwindowgeometry --shell "$(main_window)" | grep -E '^(X|Y|WIDTH|HEIGHT)=')"
-        MARK=$(lines)
-        xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1
-        sleep 1.3
-        if link_answer "$step" no 'Launch: declined — you answered'; then
-            verdict "$step" works "menu changed refuse to ask; the next launch asked and obeyed no"
-        fi
+    eval "$(xdotool getwindowgeometry --shell "$(main_window)" | grep -E '^(X|Y|WIDTH|HEIGHT)=')"
+    MARK=$(lines)
+    xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1
+    sleep 1.3
+    if link_answer "$step" no 'Launch: declined — you answered'; then
+        verdict "$step" works "the settings changed refuse to ask; the next launch asked and obeyed no"
     fi
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
 }

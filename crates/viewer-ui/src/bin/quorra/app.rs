@@ -690,12 +690,12 @@ pub(crate) struct App {
     pub(crate) password: viewer_ui::chrome::PasswordCard,
     /// `CLAUDE.md`'s *ask* level, over the page, for the same reason one line up.
     pub(crate) question: viewer_ui::chrome::QuestionCard,
-    /// `CLAUDE.md`'s four levels, as the menu this window draws for itself.
+    /// The settings, and what this document may do, on a card this window draws for itself (ADR 11346).
     ///
-    /// The `r` key puts it up. A window with no menu bar is still a window a reader must be able
+    /// The `r` key puts the second up. A window with no menu bar is still a window a reader must be able
     /// to turn a document's restrictions off in, which `CLAUDE.md` says shall always be possible
     /// (ADR 1145).
-    pub(crate) menu: viewer_ui::chrome::RestrictionsCard,
+    pub(crate) menu: viewer_ui::chrome::SettingsCard,
     /// The row of tools, the bar of the task and the tool in the hand (ADRs 10752, 11297).
     pub(crate) tool_state: crate::tools::ToolState,
     /// *Find a Command…*, which in this window without menus is the menu (ADRs 10761, 11166).
@@ -745,6 +745,11 @@ pub(crate) struct App {
     /// The reader's words for whom this reader believes, which the trusted lists' fetch writes
     /// into and reads again (ADR 2886).
     pub(crate) trusting: viewer_host::Trusting,
+    /// The words the reader said, as the settings have them now: what a change of one of them is told the
+    /// viewer beside (`settings.rs`).
+    pub(crate) reader: viewer_host::ReaderWords,
+    /// Whether another window changed a setting since this one looked, once it listens (ADR 11347).
+    pub(crate) settings_news: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The trusted lists' refresh, on a thread of its own that wakes this loop when it is done —
     /// collected where a server's answer is (ADR 2886).
     pub(crate) refresher: viewer_host::trusted_list_fetch::Refresher,
@@ -1087,6 +1092,8 @@ pub(crate) struct Launching {
     pub(crate) standing: viewer_host::Restrictions,
     /// [`App::archive`]'s value.
     pub(crate) archive: Option<viewer_core::Archiving>,
+    /// [`App::reader`]'s value.
+    pub(crate) reader: viewer_host::ReaderWords,
     /// [`App::trusting`]'s value.
     pub(crate) trusting: viewer_host::Trusting,
     /// [`App::typing_language`]'s value.
@@ -1138,6 +1145,7 @@ impl App {
             standing,
             archive,
             trusting,
+            reader,
             typing_language,
             separations,
             chrome,
@@ -1250,7 +1258,7 @@ impl App {
             catalog_due: false,
             password: viewer_ui::chrome::PasswordCard::default(),
             question: viewer_ui::chrome::QuestionCard::default(),
-            menu: viewer_ui::chrome::RestrictionsCard::default(),
+            menu: viewer_ui::chrome::SettingsCard::default(),
             commands: viewer_ui::chrome::CommandCard::default(),
             context_menu: None,
             tool_state: crate::tools::ToolState::default(),
@@ -1269,6 +1277,8 @@ impl App {
             kept: viewer_host::password::Kept::new(),
             converter: viewer_host::archiving::Converter::new(),
             trusting,
+            reader,
+            settings_news: None,
             typing_language,
             refresher: viewer_host::trusted_list_fetch::Refresher::new(),
             asked: None,
@@ -2453,12 +2463,14 @@ impl App {
         self.layout = layout;
         viewer_host::tell!("{}", viewer_host::layout_note(layout));
         self.dispatch(Command::Layout(self.layout));
+        self.look.layout = Some(layout);
+        self.dispatch(Command::LayoutWhereUnstated(layout));
         self.keep_setting(viewer_host::kept_settings::Value::PageLayout(layout));
     }
 
     /// What the person changed goes into their file of settings, or the terminal has why it does
     /// not (ADR 11240).
-    pub(crate) fn keep_setting(&self, value: viewer_host::kept_settings::Value) {
+    pub(crate) fn keep_setting(&mut self, value: viewer_host::kept_settings::Value) {
         if let Some(said) = self.keeper.keep_or_say(value) {
             viewer_host::tell!("note: {said}");
         }

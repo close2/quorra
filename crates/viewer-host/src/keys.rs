@@ -899,7 +899,7 @@ pub fn meaning(
         // held while a presentation runs (ADR 2309), so the row stays then (ADR 2886).
         Key::T if shift => Meaning::Window(WindowAct::TrustedLists),
         // The revocation status fetched, on Shift for `Print`'s reason: `r` unshifted is the
-        // restrictions menu. Before the row that takes `r` away while a presentation runs, since
+        // what this document may do. Before the row that takes `r` away while a presentation runs, since
         // the question this asks is held as the trusted lists' is (ADR 4216).
         Key::R if shift => Meaning::Window(WindowAct::FetchRevocation),
         Key::T => Meaning::Window(WindowAct::FreeText),
@@ -1957,7 +1957,7 @@ mod tests {
     }
 
     /// Shift + R fetches the signers' revocation status and Ctrl + Shift + R saves what was fetched
-    /// into the document; `r` alone is still the restrictions menu and Ctrl + R means nothing
+    /// into the document; `r` alone is still what this document may do and Ctrl + R means nothing
     /// (ADR 4216).
     #[test]
     fn shift_r_fetches_the_revocation_status_and_control_saves_it() {

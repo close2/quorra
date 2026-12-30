@@ -17,13 +17,14 @@ use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKi
 use crate::status::Status;
 
 /// The words of a window that keeps how the person had it: its size, the form of its tools, where its
-/// saves go, which note about them it still gives, and the two about the file they are kept in. A handle that no such
-/// window stands behind knows none of them.
-const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 6] = [
+/// saves go, which note about them it still gives, whether it shows words that have no typeface, and the
+/// two about the file they are kept in. A handle that no such window stands behind knows none of them.
+const OF_A_WINDOW_THAT_KEEPS_ITS_LOOK: [&str; 7] = [
     viewer_host::kept_settings::WINDOW_SIZE,
     viewer_host::kept_settings::TOOLS,
     viewer_host::kept_settings::SAVE,
     viewer_host::kept_settings::EARLIER_TEXT,
+    viewer_host::kept_settings::FONT_SUBSTITUTE,
     viewer_host::kept_settings::AS_DELIVERED,
     viewer_host::kept_settings::SETTINGS,
 ];
@@ -136,7 +137,8 @@ impl Stated {
     /// it was not is answered, for a caller to say wherever it still can.
     #[must_use]
     pub fn closes_at(&self, size: (u32, u32)) -> Option<String> {
-        self.kept.as_ref()?.keeper.closes_at(size)
+        // On a copy: a window that closes keeps nothing more, and a C caller's handle stays as it is.
+        self.kept.as_ref()?.keeper.clone().closes_at(size)
     }
 
     /// Each setting, its value and where that is from, a line each.
@@ -284,7 +286,7 @@ impl Stated {
 
     /// Whether a revocation status nobody could establish is accepted, as
     /// `--accept-unknown-revocation` says it is.
-    pub const fn accept_unknown_revocation(&mut self, accept: bool) {
+    pub fn accept_unknown_revocation(&mut self, accept: bool) {
         self.words.accept_unknown_revocation(accept);
     }
 

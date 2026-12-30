@@ -198,7 +198,7 @@ fn each_label_names_what_it_does() {
         ("Details…", "Window(ShowPanel(Document))"),
         ("Next Document", "Window(NextDocument)"),
         ("Close Tab", "Window(CloseDocument)"),
-        ("Preferences…", "Window(Preferences)"),
+        ("Settings…", "Window(Preferences)"),
         ("Undo", "Send(Undo)"),
         ("Redo", "Send(Redo)"),
         ("What I Changed", "Window(ShowChanges)"),
@@ -266,7 +266,7 @@ fn each_label_names_what_it_does() {
         ("Attach a File…", "Window(Files(AttachToDocument))"),
         ("Earlier States…", "Window(EarlierStates)"),
         ("Remove an Attached File…", "Window(Files(Detach))"),
-        ("What This Document May Do", "Window(Restrictions)"),
+        ("What This Document May Do…", "Window(Restrictions)"),
         ("Find a Command…", "Window(FindCommand)"),
         ("Third-Party Notices", "Window(Notices)"),
     ];
@@ -496,7 +496,7 @@ fn three_entries_are_about_the_program() {
         .collect();
     assert_eq!(
         of_the_program,
-        ["Preferences…", "Notices", "Third-Party Notices"]
+        ["Settings…", "Notices", "Third-Party Notices"]
     );
 }
 

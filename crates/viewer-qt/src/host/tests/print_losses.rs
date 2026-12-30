@@ -14,27 +14,28 @@ fn a_stamp_with_no_appearance() -> Vec<u8> {
     ])
 }
 
-/// `level` picked out of the restrictions menu as a person picks it: the print-loss act is a row
-/// under the machine's acts with its four levels, and the tick moves to the one chosen (ADR 4829).
-fn chosen_from_the_menu(host: &mut Host, level: viewer_host::printing::PrintLosses) {
-    let rows = host.state.restrictions.rows();
-    assert!(
-        rows.iter().any(|row| matches!(
-            row,
-            viewer_host::Row::Act { label, .. }
-                if *label == viewer_host::Act::PrintingWithLosses.label()
-        )),
-        "the act heads its levels in the menu"
-    );
-    let wanted = viewer_host::ActLevel::PrintLosses(level);
-    let index = rows
+/// `level` chosen in the settings as a person chooses it (ADR 4829).
+fn chosen_in_the_settings(host: &mut Host, level: viewer_host::printing::PrintLosses) {
+    use viewer_host::native_window::NativeWindow as _;
+    use viewer_host::settings_dialogue::{Given, Holds, Which};
+    let name = viewer_host::kept_settings::Name::Act(viewer_host::Act::PrintingWithLosses);
+    let row = host
+        .settings_pages(Which::Settings)
+        .into_iter()
+        .flat_map(|page| page.rows)
+        .find(|row| row.name == name)
+        .expect("the act has a row");
+    let Holds::Choice { words, .. } = row.holds else {
+        panic!("its levels are words to choose from");
+    };
+    let at = words
         .iter()
-        .position(|row| matches!(row, viewer_host::Row::ActLevel(entry) if entry.level == wanted))
-        .expect("every level of the act is a row");
-    host.chose_restriction(index);
-    let menu = host.restriction_menu();
-    assert!(menu[index].chosen, "the tick is on the level chosen");
-    assert_eq!(menu[index].label, level.as_str());
+        .position(|word| word.eq_ignore_ascii_case(level.as_str()))
+        .expect("every level of the act is a word");
+    assert_eq!(
+        host.setting_given(Which::Settings, name, Given::Word(at)),
+        Ok(())
+    );
     assert_eq!(host.state.restrictions.print_losses(), level);
 }
 
@@ -49,7 +50,7 @@ fn printing(label: &str, bytes: &[u8], level: viewer_host::printing::PrintLosses
     std::fs::write(&path, bytes).expect("the document is written");
     let mut host = opened(&path);
     std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
-    chosen_from_the_menu(&mut host, level);
+    chosen_in_the_settings(&mut host, level);
     host.key(0x50, true, false, false);
     assert!(
         host.take_update().print_dialogue,

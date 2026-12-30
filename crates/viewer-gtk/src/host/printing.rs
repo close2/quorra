@@ -1626,7 +1626,7 @@ const NAMED_PAPER_TOLERANCE: f64 = 72.0 / 25.4;
 /// What the dialogue's own tab says where the scaling is held.
 const HELD_TAB: &str = "This document enforces its print scaling (ISO 32000-2 §12.2, Table 147's \
                         /Enforce) and your level obeys it, so the scale is locked to the scaling \
-                        it states. The level is yours to change in the restrictions menu.";
+                        it states. The level is yours to change in the settings.";
 
 /// Said where the dialogue could not be found to lock: the job is held all the same.
 const UNLOCKED: &str = "the print dialogue's scale could not be locked; the print keeps the \

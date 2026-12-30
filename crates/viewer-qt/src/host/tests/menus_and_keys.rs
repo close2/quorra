@@ -132,52 +132,66 @@ fn the_null_font_toggle_draws_the_text_in_the_substitute() {
     assert!(with > 0, "A738: the substitute draws the text");
 }
 
-/// **The preferences entry puts Qt's dialogue up**, and what the dialogue hands back sets the
-/// annotation author, the memo budget and the language the reader types in, saying so without
-/// repeating the name; a budget that is no number or a language that is no tag is said and changes
-/// none (ADRs 4191, 4991). Before, none was reachable from the window.
+/// The menu's entry asks for the dialogue of settings, what is done in a row of it holds in the window at
+/// once, and what is no value of the row is answered with why and changes nothing (ADR 11346).
 #[test]
-fn the_preferences_entry_asks_for_the_dialogue_and_its_answer_sets_both() {
+fn a_row_of_the_settings_is_done_at_once() {
     let mut host = opened(&super::committed());
     let entry = viewer_host::menu::ENTRIES
         .iter()
-        .position(|entry| entry.label == "Preferences…")
-        .expect("the File menu carries the preferences");
+        .position(|entry| entry.label == "Settings…")
+        .expect("the File menu carries the settings");
     host.take_update();
     host.choose_command(entry);
     assert!(
-        host.take_update().preferences,
+        host.take_update().settings,
         "the entry asks for the dialogue"
     );
-    assert_eq!(host.preference_author(), "");
-    assert_eq!(host.preference_memo(), "64");
-    assert_eq!(
-        host.preference_typing(),
-        host.state.preferences.typing_text(),
-        "the language's entry starts on what a save would state"
-    );
-    host.preferences_set("Ada Reader", "8", "de-AT");
-    assert_eq!(host.preference_author(), "Ada Reader");
-    assert_eq!(host.preference_memo(), "8");
-    assert_eq!(host.preference_typing(), "de-AT");
-    assert!(host.status().contains("8 MiB"), "{}", host.status());
-    assert!(host.status().contains("de-AT"), "{}", host.status());
-    assert!(!host.status().contains("Ada"), "{}", host.status());
-    host.preferences_set("Grace", "lots", "en-GB");
-    assert_eq!(host.preference_author(), "Ada Reader");
-    assert_eq!(
-        host.preference_typing(),
-        "de-AT",
-        "a refused dialogue changes none"
-    );
-    assert!(host.status().contains("not a budget"), "{}", host.status());
-    host.preferences_set("Grace", "8", "not a tag");
-    assert_eq!(host.preference_author(), "Ada Reader");
-    assert!(
-        host.status().contains("--typing-language"),
-        "{}",
-        host.status()
-    );
+    let place = |host: &mut Host, title: &str| {
+        let pages = host.settings_dialogue(false).pages;
+        pages
+            .iter()
+            .enumerate()
+            .find_map(|(page, of)| {
+                let row = of.rows.iter().position(|row| row.title == title)?;
+                Some((page, row))
+            })
+            .expect("the row")
+    };
+    let (page, author) = place(&mut host, "Name on your comments");
+    assert_eq!(host.setting_done(false, page, author, 0, "Ada Reader"), "");
+    let (memory_page, memory) = place(&mut host, "Memory for pictures");
+    assert_eq!(host.setting_done(false, memory_page, memory, 0, "8"), "");
+    assert_ne!(host.setting_done(false, memory_page, memory, 0, "lots"), "");
+    let shown = host.settings_dialogue(false);
+    assert_eq!(shown.pages[page].rows[author].text, "Ada Reader");
+    assert_eq!(shown.pages[memory_page].rows[memory].text, "8");
+    assert_eq!(host.state.preferences.author_text(), "Ada Reader");
+    assert_eq!(host.state.preferences.memo_text(), "8");
+    host.settings_as_delivered(false, page);
+    assert_eq!(host.state.preferences.author_text(), "");
+    assert_eq!(host.state.preferences.memo_text(), "8", "another page's");
+}
+
+/// The levels of the document in front are its own dialogue, whose first word is the setting's; what is
+/// chosen there is chosen for this document, and the way on leads to the settings (ADRs 1145, 11346).
+#[test]
+fn what_this_document_may_do_is_a_dialogue_of_its_own() {
+    let mut host = opened(&super::committed());
+    host.take_update();
+    host.key(0x52, false, false, false);
+    assert!(host.take_update().menu, "the key asks for it");
+    host.settings_go_up(true);
+    let shown = host.settings_dialogue(true);
+    assert_eq!(shown.pages.len(), 1);
+    let row = &shown.pages[0].rows[0];
+    assert_eq!((row.chosen, row.words.len()), (0, 5), "{row:?}");
+    assert_ne!(shown.leads, "");
+    assert_eq!(host.setting_done(true, 0, 0, 2, ""), "");
+    assert_eq!(host.settings_dialogue(true).pages[0].rows[0].chosen, 2);
+    let general = host.settings_dialogue(false);
+    let of_every_one = &general.pages[shown.leads_to].rows[0];
+    assert_eq!(of_every_one.value, "Off", "the setting stands as it was");
 }
 
 /// **A refused save asks Qt for the save chooser** with the refusal and both copies (ADRs 4219

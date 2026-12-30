@@ -661,9 +661,14 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             Decided::Nothing.into()
         }
         Does::NullFontSubstitute => {
-            window.null_font_substitute = !window.null_font_substitute;
+            let on = !window.null_font_substitute;
+            window.null_font_substitute = on;
+            let kept = crate::kept_settings::Value::FontSubstitute(on);
             Chosen {
-                said: Some(null_font_note(window.null_font_substitute)),
+                said: window
+                    .keeper
+                    .keep_or_say(kept)
+                    .or_else(|| Some(null_font_note(on))),
                 ..Decided::Send(Command::NullFontSubstitute(window.null_font_substitute)).into()
             }
         }

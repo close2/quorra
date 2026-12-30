@@ -133,7 +133,7 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
             "Attach a File…",
             "Earlier States…",
             "[Line]",
-            "What This Document May Do"
+            "What This Document May Do…"
         ]
     );
     assert_eq!(

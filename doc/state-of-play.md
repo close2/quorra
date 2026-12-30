@@ -515,11 +515,19 @@ gone from its folder and after a year otherwise (ADR 11364).
 
 ### What a person chose, kept for the next window
 
-`viewer_host::kept_settings` is one text file: the window's size, the form of the tools, the arrangement
-of a document that states none, and each level the person changed. Where a save goes lies in a second one, `settings-saving.txt`, read once page one is up (ADR 11288). All the windows over `viewer-host`
-that a person starts from a command line read it once under their words, write one line as it is
-changed and the size as they close; `--as-delivered` does neither and `--settings` prints the list. The
-window over the C interface is handed no file. ADRs 11240, 11241.
+`viewer_host::kept_settings` is a text file, `settings.txt`: the window's size, the form of the tools, the arrangement
+of a document that states none, and each level the person changed. The rest lies in a second one, `settings-more.txt`, read once
+page one is up (ADR 11347). A window started from a command line reads them once under its words, writes one line as it is
+changed and the size as it closes; `--as-delivered` does neither and `--settings` prints the list with where each value is from. The
+window over the C interface is handed no file unless its host asks. ADRs 11240, 11241.
+
+**One dialogue holds them** (ADR 11346), by Ctrl+, or *Settings…*: `viewer_host::settings_dialogue` says its pages, rows, words and
+what is fixed, and Qt, GTK and the drawn windows draw it. A change holds at once, in every open window: each hears the file change
+once its page one is up. *As Delivered* on each page is the way back.
+
+**An organisation's file** (ADR 11348), `/etc/quorra/settings.txt`, gives defaults and fixes what a document may ask of the machine
+and whom to believe; a fixed row says *Set by your organisation*. A document's own restrictions are never fixed. A file others may
+write, or one that cannot be read, is said, and holds everything that can be fixed at its strictest.
 
 ### A document's restrictions, in every window's menu
 

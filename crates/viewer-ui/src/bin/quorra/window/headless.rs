@@ -180,6 +180,7 @@ fn launched(
         standing: standing(),
         archive: None,
         trusting,
+        reader: viewer_host::ReaderWords::default(),
         typing_language: viewer_host::typing::Typing::default(),
         separations: false,
         chrome: None,

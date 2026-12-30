@@ -475,12 +475,8 @@ impl Host {
             viewer_host::WindowAct::Notices => self.show_notices(),
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
             viewer_host::WindowAct::GoToPage => self.type_a_page(),
-            // **From the idle queue**: `popup` runs the button's create-popup hook synchronously,
-            // and that hook fills the menu through the host this call is holding — so asked from
-            // here it found the host busy, the menu stayed empty and `r` opened nothing (ADR 1453).
             viewer_host::WindowAct::Restrictions => {
-                let menu = self.ui.menu.clone();
-                glib::idle_add_local_once(move || menu.popup());
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::ThisDocument, 0);
             }
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();

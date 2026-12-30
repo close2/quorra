@@ -27,7 +27,7 @@ Save · Save a Copy… · Print… · Details… — File ▸ · Edit ▸ · Vie
 | New Window | Ctrl+N | missing beneath | | ADR 10760 |
 | Open Recent ▸ | | missing beneath | | ADR 10978 |
 | · | | | | |
-| Preferences (elsewhere *Preferences…*) | Ctrl+, | there elsewhere: in *Document* | Ctrl+Shift+P | ADR 10754 |
+| Preferences (elsewhere *Settings…*) | Ctrl+, | there elsewhere: *Settings…* in *Document* | Ctrl+, and Ctrl+Shift+P | ADR 10754, 11346 |
 | Keyboard Shortcuts (elsewhere *Keys*) | Ctrl+? | missing beneath | | ADR 10756 |
 | Help | F1 | missing beneath | | ADR 10751 |
 | Notices | | there | | ADR 10759, 11213 |
@@ -43,8 +43,8 @@ How the state is said: **there**; **there elsewhere** (in another menu, or by a 
 
 | | entries |
 |---|---|
-| there | 33 |
-| there elsewhere | 18 |
+| there | 34 |
+| there elsewhere | 17 |
 | missing in this window only | 0 |
 | missing, though beneath it is there | 31 |
 | missing beneath | 58 |
@@ -246,7 +246,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Earlier States… |  |  | there |  | ADR 10842, 11071, 11332 |
 | Open as a Folder |  |  | missing in every window; beneath it is there |  | ADR 11070 |
 | · | | | | | |
-| What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: as own menus beside the four | R, and a menu for each question | ADR 10754 |
+| What This Document May Do… | a row for each thing it forbids: As in Settings, Off, On, Ask, Warn | R | there | R | ADR 10754, 11346 |
 | My Tasks ▸ | tasks kept from a dialogue |  | missing beneath |  | ADR 11050 |
 
 *Find a Command…* (Alt+Q) stands at the foot of ⋮, and is there; the rest of *Help* is in ☰.
@@ -311,21 +311,22 @@ A preferences window with pages; each change holds at once, no *Apply*.
 | page | setting | ours today | ADR |
 |---|---|---|---|
 | Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
-|  | Page layout for documents that ask for none | missing beneath; the layouts are there | 10754 |
+|  | Page layout for documents that ask for none | there; kept | 10754, 11241, 11346 |
 |  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
-|  | Draw text without a font in a substitute | there elsewhere: a tick in *View* | 4141 |
-| Comments and Forms | Name on comments | there; forgotten when the window closes | 4191 |
-|  | Language typed in forms | there; forgotten when the window closes | 4991 |
+|  | Draw text without a font in a substitute | there; kept | 4141, 11347 |
+| Comments and Forms | Name on comments | there; kept | 4191, 11347 |
+|  | Language typed in forms | there; kept | 4991, 11347 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there elsewhere: menus beside the four; asked for one document and gone with it | 1145 |
-| Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
+| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there; kept, with the ten things a document may ask of this machine | 1145, 11240, 11346 |
+| Signatures | whom to believe; ask issuers; time server | there: the two folders, and what holds when an issuer does not answer; kept. Asking issuers is under *What a Document May Do*. Missing beneath: a time server | 10910, 10912, 10922, 11347 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
 | Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
-|  | memory for decoded pictures | there; forgotten when the window closes | 4191 |
-|  | save into the file, or beside it | missing beneath: always beside | 10842 |
+|  | memory for decoded pictures | there; kept | 4191, 11347 |
+|  | save into the file, or beside it | there; kept | 10842, 11288 |
+|  | the note that earlier text is still in the file; the language you read | there; kept | 11290, 11347 |
 
 ## The confined window
 
-`quorra-gtk --confined` has the same menu bar with fewer entries that work (`crates/viewer-gtk/src/confined.rs:1302`). It gets the same menus. **There today**: copy, find, panel, print, archive and its stop, text box, hold, delete, attached files, stop drawing, Rotate View. **Missing in this window only**: Open, Next Document, Close Tab, Preferences, What This Document May Do, Notices, Present, Page Layout, Fit Fields, Measure, the print preview aids, Show the Signed Version, Ask the Issuers. What stays closed is dimmed, and its tip says *not in the confined window* (ADR 10761).
+`quorra-gtk --confined` has the same menu bar with fewer entries that work (`crates/viewer-gtk/src/confined.rs:1302`). It gets the same menus. **There today**: settings, copy, find, panel, print, archive and its stop, text box, hold, delete, attached files, stop drawing, Rotate View. **Missing in this window only**: Open, Next Document, Close Tab, What This Document May Do, Notices, Present, Page Layout, Fit Fields, Measure, the print preview aids, Show the Signed Version, Ask the Issuers. What stays closed is dimmed, and its tip says *not in the confined window* (ADR 10761).

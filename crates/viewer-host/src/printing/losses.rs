@@ -256,8 +256,8 @@ fn held(decision: Decision) -> Held {
                 choice: plain(&format!(
                     "You have set this reader to ask before printing a page that is missing a \
                      mark ({PRINT_LOSSES}{}). \"{GO_AHEAD}\" prints the job as it is and leaves \
-                     the level where it is; \"{DO_NOT}\" prints nothing. What This Document May \
-                     Do, in the menus, changes that ({PRINT_LOSSES}{} prints and says so without \
+                     the level where it is; \"{DO_NOT}\" prints nothing. The settings, \
+                     under What a Document May Do, change that ({PRINT_LOSSES}{} prints and says so without \
                      asking, and {PRINT_LOSSES}{} refuses every such job).",
                     PrintLosses::Ask.as_str(),
                     PrintLosses::Warn.as_str(),

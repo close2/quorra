@@ -1736,23 +1736,72 @@ fn phase_count_open() {
 }
 
 /// **Phase `count-settings`**: the one read of settings on the launch path, for counting (ADR
-/// 11240): the file at the path the parent names read, each line made a level or a look, and the
-/// words a command line is read onto made of them.
+/// 11240): the file at the path the parent names read and the organisation's file beside it (ADR
+/// 11348), each line made a level or a look, and the words a command line is read onto made of them.
 ///
-/// Prints how many bytes the file has, so that a start that read nothing cannot pass for one that
+/// Prints how many bytes the two files have, so that a start that read nothing cannot pass for one that
 /// read every setting (trap 16).
 fn phase_count_settings() {
     let path = document_of_the_child();
-    let start =
-        viewer_host::kept_settings::AtLaunch::of(path.clone(), viewer_ui::window_size::DELIVERED);
+    let company = the_company_of(&path);
+    // Whoever runs the gate stands for the administrator, and a folder nobody can ask about for one
+    // whose file is not believed, which the count below says.
+    #[cfg(unix)]
+    let owner = path
+        .parent()
+        .and_then(|folder| std::fs::metadata(folder).ok())
+        .map_or(0, |folder| std::os::unix::fs::MetadataExt::uid(&folder));
+    // A system without owners asks nothing about one.
+    #[cfg(not(unix))]
+    let owner = 0;
+    let start = viewer_host::kept_settings::AtLaunch::of_a_company(
+        path.clone(),
+        &viewer_host::kept_settings::company::Place {
+            path: company.clone(),
+            owner,
+        },
+        viewer_ui::window_size::DELIVERED,
+    );
     let words = start.words();
     assert_eq!(
         words.reader().look.window_size.is_some(),
         path.exists(),
         "the settings read are the file's"
     );
-    let bytes = std::fs::metadata(&path).map_or(0, |file| file.len());
-    measured(&[("pages", bytes.to_string())]);
+    // Asked of the words, as a window asks, so that nothing is copied for the count's sake.
+    assert_eq!(
+        words.settings().links == viewer_host::Links::Refuse,
+        company.exists(),
+        "what the organisation fixed stands"
+    );
+    let bytes = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
+    measured(&[(
+        "pages",
+        bytes(&path).saturating_add(bytes(&company)).to_string(),
+    )]);
+}
+
+/// Where `count-settings` finds the organisation's file for the person's at `path`.
+fn the_company_of(path: &Path) -> PathBuf {
+    path.with_extension("company")
+}
+
+/// Takes the right to write `paths` from everybody but their owner, since an organisation's file that
+/// others may write is not believed and a build's directory may be a group's.
+fn only_the_owner_writes(paths: &[&Path]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    for path in paths {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        permissions.set_mode(permissions.mode() & !0o022);
+        std::fs::set_permissions(path, permissions)?;
+    }
+    // Where files have no such rights there is nothing to take, only whether they are there to ask.
+    #[cfg(not(unix))]
+    for path in paths {
+        std::fs::metadata(path)?;
+    }
+    Ok(())
 }
 
 /// How many thousand instructions a start with every setting changed executes beyond one that finds
@@ -1774,13 +1823,19 @@ fn counted_settings(into: &Path) -> Result<(f64, f64), String> {
             Name::WindowSize => "1234x987",
             Name::Tools => "ribbon",
             Name::PageLayout => "two-pages-cover-alone-continuous",
-            Name::Save => "into-the-file",
-            Name::EarlierText => "off",
             Name::Restriction(_) | Name::Act(_) => "warn",
+            other => {
+                return Err(format!(
+                    "{other} is on page one's path and has no value here"
+                ));
+            }
         };
         let _ = writeln!(text, "{name} = {value}"); // Writing into a string does not fail.
     }
+    let company = "fixed links = refuse\nreason links = \"Written by the test\"\n";
     let counted = std::fs::write(&full, text)
+        .and_then(|()| std::fs::write(the_company_of(&full), company))
+        .and_then(|()| only_the_owner_writes(&[&directory, &the_company_of(&full)]))
         .map_err(|error| format!("no file of settings: {error}"))
         .and_then(|()| counted_kinstructions("count-settings", &full, into))
         .and_then(|(with, _, said)| {

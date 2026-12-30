@@ -34,7 +34,7 @@
 //! is `presentation`; the window's widgets, title and chrome are `window`, and what a person does
 //! to it is `input`. The strip of documents is `tabs`, the six panels `panels`, the find bar
 //! `find`; the controls over the page are `forms`, the popups `notes`, and a note's rich text
-//! `rich_text`. What the window asks a person is `questions`, the levels menu `restrictions`, the
+//! `rich_text`. What the window asks a person is `questions`, the dialogue of settings `settings`, the
 //! timer a document's request is looked for on `requests`, and what is printed `printing`.
 
 use std::cell::{Cell, RefCell};
@@ -109,7 +109,6 @@ mod panels;
 pub(crate) mod pictures;
 #[cfg(test)]
 mod played_here;
-mod preferences;
 mod presentation;
 pub(crate) mod pressed_at;
 pub(crate) mod printing;
@@ -118,9 +117,9 @@ mod react;
 #[cfg(test)]
 mod replaced_file;
 mod requests;
-mod restrictions;
 mod ribbon;
 mod rich_text;
+mod settings;
 #[cfg(test)]
 mod shown_here;
 mod sounds;
@@ -158,7 +157,9 @@ pub(crate) fn require_the_view_worker() {
 /// The scale a page is drawn at and the extent it is shown at, which the confined window reads as
 /// this one does (ADR 2250).
 pub(crate) use find::find_bar;
-pub(crate) use questions::{beep, password_window, question_window, script_window};
+pub(crate) use questions::{
+    beep, closes_on_escape, password_window, question_window, script_window,
+};
 use window::build_window;
 pub(crate) use window::{chrome_layer, logical, panel_notebook, surface_scale};
 
@@ -171,7 +172,7 @@ pub(crate) use window::{chrome_layer, logical, panel_notebook, surface_scale};
 /// length that thread owns the context, so GTK's own thread panics at its next local source. A
 /// loop that owns its context throughout, as `gtk4::Application::run` does, never meets either; a
 /// loop that turns it one iteration at a time meets both. The priority is `invoke`'s own.
-fn on_gtk_s_thread(call: fn()) {
+pub(crate) fn on_gtk_s_thread(call: fn()) {
     glib::idle_add_full(glib::Priority::DEFAULT, move || {
         call();
         glib::ControlFlow::Break
@@ -450,18 +451,13 @@ struct Ui {
     tools: tools::ToolWidgets,
     /// The key table's command menus, which are what §12.2's `/HideMenubar` hides here.
     ///
-    /// Apart from [`Ui::menu`] because the flag reaches one and not the other: the commands are
+    /// Apart from [`Ui::levels`] because the flag reaches one and not the other: the commands are
     /// the producer's to hide, every one still on its key, and the levels are the reader's
     /// (A2234, ADR 6189).
     commands: commands::CommandMenus,
-    /// The restrictions menu, which no document hides: §12.2's `/HideMenubar` takes
-    /// [`Ui::commands`] and leaves this (ADR 6189).
-    ///
-    /// Separate from [`Ui::tools`] because the two flags are different sentences: a document asking for no tool bar has not
-    /// asked for the reader's own policy to be unreachable. Its contents are built when it is
-    /// opened and never before — `CLAUDE.md` section 2's rule, and the levels it ticks are a
-    /// function of a policy that can change between one opening and the next.
-    menu: gtk4::MenuButton,
+    /// *What This Document May Do*, which stands here while §12.2's `/HideMenubar` has taken
+    /// [`Ui::commands`]: no document hides the reader's own levels (ADR 6189).
+    levels: gtk4::Button,
     /// The separator and the status label, which are §12.2's `/HideWindowUI`.
     status_bar: gtk4::Box,
     /// Trap 5's channel reaching a person: what the page could not draw, and what was refused.
@@ -473,6 +469,8 @@ struct Ui {
     find: gtk4::SearchBar,
     /// The string in it.
     find_entry: gtk4::SearchEntry,
+    /// The dialogues of settings that are up.
+    settings: Vec<crate::settings::Dialogue>,
 }
 
 /// One document, one window, and the loop between them.
@@ -842,7 +840,20 @@ impl NativeWindow for Host {
     }
 
     fn offer_preferences(&mut self) {
-        self.put_up_the_preferences();
+        self.put_up_the_settings(viewer_host::settings_dialogue::Which::Settings, 0);
+    }
+
+    fn hears_the_settings(&mut self) -> Option<Box<dyn FnMut() -> bool + Send>> {
+        Some(crate::settings::hears(&self.me, |host| {
+            host.try_borrow_mut().is_ok_and(|mut host| {
+                host.settings_heard();
+                true
+            })
+        }))
+    }
+
+    fn settings_moved(&mut self) {
+        self.show_the_settings_anew();
     }
 
     fn offer_fresh_copy(&mut self, question: &viewer_host::saving::FreshCopyQuestion) {
