@@ -1329,6 +1329,13 @@ pub struct Placed {
     /// What finds the lines of a page asks it, because two boxes one under the other are one line
     /// in this mode and two in the other (ADR 9764).
     pub vertical: bool,
+    /// How much of the box's height stands under the baseline: from (0, descent) this share of the
+    /// way to (0, ascent) is ISO 32000-2 §9.2.4's glyph origin.
+    ///
+    /// The box is the font's own reach, so its foot is as far under the baseline as the font reaches,
+    /// and the feet of two fonts on one line stand apart. What asks whether two glyphs stand on one
+    /// line asks for the baseline (ADR 11418).
+    pub baseline: f32,
 }
 
 /// Whether a code's content is on the page as far as ISO 32000-2 §8.11's optional content

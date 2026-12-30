@@ -206,8 +206,9 @@ the font and the paint for the whole string (ADR 8645).
    interpreter skip it whole, and it does, except for a redaction, which asks it to enter such a
    form hidden so its codes are placed like a hidden section's
    (`ViewState::enter_hidden_forms`, ADR 9423;
-   `a_form_on_a_layer_that_is_off_is_cut_rather_than_refused`). Each `Placed` also records its `presence`, and whether
-   it was shown in vertical writing. A hidden code is
+   `a_form_on_a_layer_that_is_off_is_cut_rather_than_refused`). Each `Placed` also records its `presence`, whether
+   it was shown in vertical writing, and which share of its box stands under the baseline
+   (`crates/pdf-model/src/content/text/readback.rs::baseline_share`, ADR 11418). A hidden code is
    `Presence::HiddenByOptionalContent`, and a mode 3 code is `Shown`, because §9.3.6's invisible text
    is content the page shows. Stage 3 reads the presence to keep a pointer off what the screen does not
    show (ADR 7125).
@@ -271,7 +272,7 @@ flowchart LR
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-font/src/loading/codes.rs`,
 `crates/pdf-font/src/loading/opening.rs`, `crates/pdf-font/src/metrics.rs`, `crates/pdf-model/src/type3.rs`, `crates/pdf-transform/src/redact.rs`,
 `crates/pdf-transform/tests/redact.rs`, `crates/pdf-model/tests/text_layer.rs`, ADR 0118,
-ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758, ADR 9322, ADR 9423, ADR 9482, ADR 9608, ADR 10001, ADR 10098 and ADR 10218. Redraw it when the readback stops being written by the drawing
+ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758, ADR 9322, ADR 9423, ADR 9482, ADR 9608, ADR 10001, ADR 10098, ADR 10218 and ADR 11418. Redraw it when the readback stops being written by the drawing
 pass, when §9.10.2's methods change order, when the word gap stops being decided per font at the
 page's end, or when the text layer stops carrying one entry per code.
 
@@ -487,7 +488,11 @@ glyph's own height rather than `joins`' hundredth of a unit — under `joins` a 
 falls into a run per syllable, which a highlight does not show and a caret moving through seven
 "lines" does — and they are measured along the glyph's own baseline, so a line turned on the page, a
 right-to-left line and, where the text layer says a code was shown in §9.7.4.3's vertical writing, a
-column are each one line. An element's items are read in the order its `/K` names them, which is
+column are each one line. What has to agree is the baseline itself, which each `Placed` states as a
+share of its box's height, and not the foot of the box: the foot is as far down as the font reaches, so
+a word in italics or in a smaller size would leave the line it stands in. A mark set smaller and raised
+or lowered beside a word, a footnote's number or an index, is in the word's line too (ADR 11418).
+An element's items are read in the order its `/K` names them, which is
 §14.8.2.5.1's, whatever order the page drew them in (ADR 9764). `crates/viewer-core/src/viewer/geometry.rs::device_lines` hands those lines to the
 accessibility tree, for a screen reader's text interface, and speaks the `/ActualText` section once:
 the `k` and the `-` are one character `c` whose box covers both glyphs, so the paragraph's first
@@ -555,7 +560,7 @@ flowchart TD
 `crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
 ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232, ADR 11248, ADR 11266, ADR 11354 and ADR 11355, `crates/viewer-host/src/noting.rs`, `crates/viewer-host/src/marked_bar.rs`. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232, ADR 11248, ADR 11266, ADR 11354, ADR 11355 and ADR 11418, `crates/viewer-host/src/noting.rs`, `crates/viewer-host/src/marked_bar.rs`. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

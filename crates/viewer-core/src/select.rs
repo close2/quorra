@@ -304,11 +304,19 @@ impl Frame {
         (start.min(end), start.max(end))
     }
 
-    /// Where a box's foot is, square to the baseline.
-    fn foot(&self, quad: [f32; 8]) -> f32 {
-        quad[0] * self.up.0 + quad[1] * self.up.1
+    /// Where a glyph's baseline is, square to this one's ([`Placed::baseline`]).
+    fn baseline(&self, glyph: &Placed) -> f32 {
+        let (quad, share) = (glyph.quad, glyph.baseline);
+        let at = |x: f32, y: f32| x * self.up.0 + y * self.up.1;
+        let foot = at(quad[0], quad[1]);
+        foot + share * (at(quad[6], quad[7]) - foot)
     }
 }
+
+/// What share of the larger box's height a box is at most, to be set smaller than it: letters of
+/// one size stand on one baseline or on two lines, and only a smaller one is a raised or lowered
+/// mark. A choice, as two fonts of one size differ in reach by about a tenth (ADR 11418).
+const SET_SMALLER: f32 = 0.9;
 
 /// Whether a glyph continues the *line* the one before it is on, and which way that line runs.
 ///
@@ -324,8 +332,14 @@ impl Frame {
 /// available that scales with the text, and **along the glyph's own baseline**, because a line
 /// turned on the page is one line (ADR 9764):
 ///
-/// - **the same baseline** within a twentieth of the height, rather than exactly. Two glyphs of
-///   one line set in faces of slightly different metrics do not share a corner to the last bit.
+/// - **the same baseline** within a twentieth of the height, rather than exactly. The baseline and
+///   not the foot of the box: the foot is as far down as the font reaches, so a word in another
+///   font or another size stands on the line with its foot off it (ADR 11418).
+/// - **or a mark raised or lowered beside it**: one of the two set smaller ([`SET_SMALLER`]), no
+///   further off the baseline than half the larger one's height, and not over it. A footnote's
+///   number, an exponent and an index are read where they stand. Half is the measure the readback's
+///   own line break takes for such a mark (ADR 9482), and what stands over a letter, a limit or
+///   the line above, is not beside it.
 /// - **no further apart than one height, and no further overlapped than half of one.** A gap of a
 ///   height is the widest inter-word space that is still a space; an overlap of half a glyph is
 ///   more than tracking and more than kerning, and is text drawn over text.
@@ -337,7 +351,7 @@ impl Frame {
 ///
 /// **Vertical writing runs down the page** ([`Placed::vertical`], §9.7.4.3), so there the glyphs
 /// are centred on one another and each stands below the one before. How far below is measured from
-/// foot to foot and not between the boxes: a glyph's box is as high as its font's ascent and
+/// baseline to baseline and not between the boxes: a glyph's box is as high as its font's ascent and
 /// descent, the step is what the font's vertical metrics state, and neither is the other's.
 ///
 /// It is deliberately not [`joins`] with looser numbers: a selection's merge is a statement about
@@ -349,13 +363,18 @@ fn continues(previous: &Placed, entry: &Placed, taken: &mut Option<Course>) -> b
     let (start, end) = frame.across(previous.quad);
     let (next_start, next_end) = frame.across(entry.quad);
     let centre = f32::midpoint(next_start, next_end);
-    let below = frame.foot(previous.quad) - frame.foot(entry.quad);
+    let below = frame.baseline(previous) - frame.baseline(entry);
     if previous.vertical && entry.vertical {
         let centred = (centre - f32::midpoint(start, end)).abs() <= height / 4.0;
         return centred && below > height / 20.0 && below < height * 2.0;
     }
+    let over = (start..=end).contains(&centre);
     if below.abs() > height / 20.0 {
-        return false;
+        let other = Frame::of(entry.quad).height;
+        let (small, large) = (height.min(other), height.max(other));
+        if over || small > large * SET_SMALLER || below.abs() > large / 2.0 {
+            return false;
+        }
     }
     let near = |gap: f32| gap > -height / 2.0 && gap < height;
     let (onward, back) = (next_start - end, start - next_end);
@@ -363,7 +382,6 @@ fn continues(previous: &Placed, entry: &Placed, taken: &mut Option<Course>) -> b
         Some(Course::Onward) => near(onward),
         Some(Course::Back) => near(back) || near(onward),
         None => {
-            let over = (start..=end).contains(&centre);
             if near(onward) && (over || onward.abs() <= back.abs()) {
                 *taken = (!over).then_some(Course::Onward);
                 true
@@ -1436,6 +1454,7 @@ mod tests {
                     ],
                     presence: Presence::Shown,
                     vertical: false,
+                    baseline: 0.0,
                 }
             })
             .collect()
@@ -1637,6 +1656,7 @@ mod tests {
                     quad: [left, 0.0, left + 10.0, 0.0, left + 10.0, 12.0, left, 12.0],
                     presence: Presence::Shown,
                     vertical: false,
+                    baseline: 0.0,
                 }
             })
             .collect()
@@ -1838,6 +1858,7 @@ mod tests {
                     ],
                     presence: Presence::Shown,
                     vertical: false,
+                    baseline: 0.0,
                 }
             })
             .collect();
@@ -1873,24 +1894,28 @@ mod tests {
                 quad: quad(0.0, 100.0),
                 presence: Presence::Shown,
                 vertical: false,
+                baseline: 0.0,
             },
             Placed {
                 span: 2..4,
                 quad: quad(10.0, 100.0),
                 presence: Presence::Shown,
                 vertical: false,
+                baseline: 0.0,
             },
             Placed {
                 span: 5..7,
                 quad: quad(10.0, 80.0),
                 presence: Presence::Shown,
                 vertical: false,
+                baseline: 0.0,
             },
             Placed {
                 span: 7..9,
                 quad: quad(0.0, 80.0),
                 presence: Presence::Shown,
                 vertical: false,
+                baseline: 0.0,
             },
         ];
         let order = Order::of(text, &placed, false);
@@ -1924,6 +1949,7 @@ mod tests {
                         Presence::Shown
                     },
                     vertical: false,
+                    baseline: 0.0,
                 }
             })
             .collect();
@@ -2007,6 +2033,7 @@ mod tests {
                 quad,
                 presence: Presence::Shown,
                 vertical: false,
+                baseline: 0.0,
             })
             .collect()
     }
@@ -2172,12 +2199,14 @@ mod tests {
                 quad: [0.0, 0.0, 10.0, 0.0, 10.0, 12.0, 0.0, 12.0],
                 presence: Presence::Shown,
                 vertical: false,
+                baseline: 0.0,
             },
             Placed {
                 span: 4..6,
                 quad: [10.0, 0.0, 20.0, 0.0, 20.0, 12.0, 10.0, 12.0],
                 presence: Presence::Shown,
                 vertical: false,
+                baseline: 0.0,
             },
         ];
         let order = Order::of(text, &placed, false);
