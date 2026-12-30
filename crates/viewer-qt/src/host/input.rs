@@ -233,6 +233,19 @@ impl Host {
         self.choose_command(index);
     }
 
+    /// The page magnified until every control on it has room for its words.
+    fn fit_the_controls(&mut self) {
+        let Some(wanted) = self.fit_magnification else {
+            self.say("every field on this page has room as it is");
+            return;
+        };
+        self.say(&viewer_host::form::enlarged(wanted));
+        self.dispatch(Command::Zoom {
+            zoom: Zoom::Scale(wanted),
+            at: None,
+        });
+    }
+
     /// The half of the key table that is a widget's rather than a message.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule applied
@@ -271,7 +284,9 @@ impl Host {
             // A file command on its chord: the same dialogue its menu entry asks for, through the
             // same flag (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
-            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(),
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
+            viewer_host::WindowAct::CleanCopy => self.ask_a_list(self.clean_copy_of_the_front()),
+            viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             // With nothing typed there is nothing to look for again, so the bar asks what.
             viewer_host::WindowAct::FindAgain { backward } => {
@@ -325,16 +340,7 @@ impl Host {
             viewer_host::WindowAct::Layout(layout) => self.lay_out(layout),
             // What `w` sends depends on what this page's controls measured, so the command cannot
             // be built from the key alone. `viewer-gtk` answers the same way.
-            viewer_host::WindowAct::FitControls => match self.fit_magnification {
-                Some(wanted) => {
-                    self.say(&viewer_host::form::enlarged(wanted));
-                    self.dispatch(Command::Zoom {
-                        zoom: Zoom::Scale(wanted),
-                        at: None,
-                    });
-                }
-                None => self.say("every field on this page has room as it is"),
-            },
+            viewer_host::WindowAct::FitControls => self.fit_the_controls(),
             // §12.5.6.6's annotation is authored by dragging a rectangle and then typing into it:
             // the drag is `viewer_host::Annotating`'s and the typing is Qt's own editor (ADR 4148).
             viewer_host::WindowAct::FreeText => {

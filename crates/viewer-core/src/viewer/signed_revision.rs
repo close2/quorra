@@ -120,7 +120,7 @@ impl Viewer {
         let mut view = Open::around(comparison.into_signed_revision());
         // Marked before anything is asked about it, so that a view held for §12.11.6's question is as
         // read-only after the `yes` as one opened at once (ADR 10041).
-        view.signed_view = Some(named);
+        view.signed_view = Some(format!("as {named} signed it"));
         self.take_in(
             id,
             Arriving::of(view, None, Route::Host, Some(note)),
@@ -140,7 +140,7 @@ impl Viewer {
             document: id,
             operation,
             notes: vec![format!(
-                "this view shows the document as {named} signed it and is read-only; open the \
+                "this view shows the document {named} and is read-only; open the \
                  file itself for {}",
                 operation.as_str()
             )],

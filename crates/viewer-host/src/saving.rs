@@ -517,6 +517,35 @@ pub fn copied_with_an_update(
     put_at(place, length, put)
 }
 
+/// The document an update makes, in memory: `original` itself where the update appends nothing.
+///
+/// # Errors
+///
+/// As [`copied_with_an_update`]'s.
+pub fn with_an_update(
+    original: &pdf_syntax::file::FileBytes,
+    update: &viewer_core::Appended,
+) -> Result<pdf_syntax::file::FileBytes, String> {
+    update
+        .prefix
+        .stands_in(original)
+        .map_err(|refusal| format!("{refusal}; nothing was written"))?;
+    if update.section.is_empty() && update.prefix.length == original.len() {
+        return Ok(original.clone());
+    }
+    let length = update.prefix.length.saturating_add(update.section.len());
+    let mut whole = Vec::new();
+    whole
+        .try_reserve_exact(length)
+        .map_err(|error| format!("{length} bytes do not fit in memory: {error}"))?;
+    update
+        .prefix
+        .copy(original, &mut whole)
+        .map_err(|refusal| format!("{refusal}; nothing was written"))?;
+    whole.extend_from_slice(&update.section);
+    Ok(whole.into())
+}
+
 /// `length` bytes written by `put` to `place`, over whatever file stands there: into a new file
 /// beside it first, which takes the name once the disk holds it whole, so that a write that fails
 /// leaves the file that was there.

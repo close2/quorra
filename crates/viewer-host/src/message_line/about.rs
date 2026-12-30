@@ -391,9 +391,88 @@ pub fn earlier_text() -> Saying {
          nothing is lost. A program that looks for it can show the earlier text. Think of that before you \
          send the file to somebody who should not read it.",
         [
+            Act::command(crate::clean::COMMAND, crate::clean::COMMAND),
             Some(Act::reply("Do Not Say This Again", Reply::EarlierTextKnown)),
-            Some(Act::notices("Why?")),
         ],
+    )
+}
+
+/// A clean copy is being made (ADR 11330).
+#[must_use]
+pub fn cleaning() -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::CanBeDone,
+        "A clean copy is being made.",
+        "It is written whole and then read again, which takes a while for a large file. You can go on \
+         working. Nothing is on the disk until it is finished.",
+        [Some(Act::reply("Stop", Reply::StopCleanCopy)), None],
+    )
+}
+
+/// The clean copy was stopped (ADR 11330).
+#[must_use]
+pub fn cleaning_stopped() -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::Done,
+        "No clean copy was made: you stopped it.",
+        "Nothing was written, and this document is as it was.",
+        [None, None],
+    )
+}
+
+/// The clean copy is on the disk as `name`: how large it is and how large the document, and what it
+/// still says of its past, where it does (ADR 11330).
+#[must_use]
+pub fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
+    let size = pdf_transform::smaller::size;
+    let sizes = format!(
+        "{}, the document is {}",
+        size(made.bytes.len()),
+        size(made.before)
+    );
+    let name = said(name, NAME_BYTES);
+    let files = match made.files {
+        0 => String::new(),
+        1 => " One attached file is in it, as it was put there.".to_owned(),
+        many => format!(" {many} attached files are in it, as they were put there."),
+    };
+    if made.left.is_empty() {
+        return saying(
+            Subject::CleanCopy,
+            Kind::Done,
+            format!("The clean copy is written: {sizes}."),
+            format!(
+                "It is called {name}.{files} It was read again after it was written. It has no earlier \
+                 state, nothing that no page leads to, and nothing of what you ticked. An attached \
+                 file, a picture and the text itself were not searched for names."
+            ),
+            [None, None],
+        );
+    }
+    saying(
+        Subject::CleanCopy,
+        Kind::MayBeWrong,
+        format!("The copy is written and is not clean: {sizes}."),
+        format!(
+            "It is called {name}.{files} It was read again after it was written, and this is still in \
+             it: {}.",
+            made.left.join("; ")
+        ),
+        [Some(Act::notices("What Is Left")), None],
+    )
+}
+
+/// No clean copy was made, and `why` (ADR 11330).
+#[must_use]
+pub fn no_clean_copy(why: &str) -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::MayBeWrong,
+        "No clean copy was made. This document is as it was.",
+        why,
+        [Some(Act::notices("Why?")), None],
     )
 }
 

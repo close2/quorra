@@ -72,6 +72,7 @@ mod context_menu_tests;
 mod drawing;
 #[cfg(test)]
 mod early_zoom_tests;
+mod lists;
 #[cfg(test)]
 mod note_editor_tests;
 mod observation;

@@ -316,6 +316,10 @@ pub enum Does {
     Panel(Tab),
     /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
     WhatIChanged,
+    /// The dialogue of *Save a Clean Copy…*, which no key states (ADR 11330).
+    CleanCopy,
+    /// The list of the states the file was saved in, which no key states (ADR 11332).
+    EarlierStates,
     /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
     WavyUnderline,
     /// §12.5.6.5's link the keyboard is on followed, which no key states.
@@ -360,6 +364,8 @@ pub enum Needs {
     ToRedo,
     /// A list of what was changed, with what was taken back in it.
     Changes,
+    /// A file that was saved more than once, and still holds what it was before.
+    EarlierStates,
 }
 
 impl Needs {
@@ -377,6 +383,7 @@ impl Needs {
             Self::ToUndo => Some("There is no change to take back."),
             Self::ToRedo => Some("There is nothing taken back that could be done again."),
             Self::Changes => Some("You have changed nothing in this document."),
+            Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
         }
     }
 
@@ -394,6 +401,7 @@ impl Needs {
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
             Self::Changes => window.viewer.past_count(window.documents.focused()) > 0,
+            Self::EarlierStates => window.viewer.states_of(window.documents.focused()) > 1,
             Self::ToUndo | Self::ToRedo => {
                 let document = window.documents.focused();
                 let (undo, redo) = window.viewer.undo_and_redo(document);
@@ -485,6 +493,8 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
+            | Does::CleanCopy
+            | Does::EarlierStates
             | Does::WavyUnderline
             | Does::FollowLink
             | Does::Notices => false,
@@ -514,6 +524,8 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
+            | Does::CleanCopy
+            | Does::EarlierStates
             | Does::WavyUnderline
             | Does::FollowLink
             | Does::Notices => None,
@@ -618,6 +630,8 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::RotateView(_)
         | Does::Panel(_)
         | Does::WhatIChanged
+        | Does::CleanCopy
+        | Does::EarlierStates
         | Does::WavyUnderline
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
         Does::ToolBar => Chosen {
@@ -700,6 +714,8 @@ pub fn decided(
         Does::RotateView(asked) => Decided::Send(Command::RotateView(asked)),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
+        Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
+        Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
         Does::WavyUnderline => {
             crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
         }

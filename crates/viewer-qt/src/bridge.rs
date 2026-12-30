@@ -652,6 +652,9 @@ pub mod ffi {
         /// says and starts on, and the place chosen goes to `copy_chosen`. A flag for
         /// `choose_document`'s reason (ADR 11288).
         copy: bool,
+        /// The dialogue that is a list should be put up: `list_title` to `list_go` are what it shows, and
+        /// what comes back is `list_answer`. A flag for `choose_document`'s reason (ADRs 11330, 11332).
+        list: bool,
         /// §12.5.6.6's editor should be put up on the free text annotation just drawn or pressed:
         /// `free_text` is what it says now, and the accepted text goes to `set_free_text`
         /// (ADR 4148).
@@ -1665,6 +1668,21 @@ pub mod ffi {
         fn copy_start(self: &Host) -> String;
         /// The place a person chose for the copy. Empty for a dialogue dismissed.
         fn copy_chosen(self: &mut Host, path: &str);
+        /// The title of the dialogue `QtUpdate::list` asked for.
+        fn list_title(self: &Host) -> String;
+        /// The sentences over the list.
+        fn list_about(self: &Host) -> Vec<String>;
+        /// The rows' names.
+        fn list_rows(self: &Host) -> Vec<String>;
+        /// Each row's sentence, beside its name.
+        fn list_sentences(self: &Host) -> Vec<String>;
+        /// Whether the rows are ticks, none of them set at first.
+        fn list_is_ticks(self: &Host) -> bool;
+        /// What the button says that takes the answer.
+        fn list_go(self: &Host) -> String;
+        /// The row chosen, negative for a dialogue closed without an answer, and for each row 1 where
+        /// it is ticked.
+        fn list_answer(self: &mut Host, row: i32, ticked: &[u8]);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next

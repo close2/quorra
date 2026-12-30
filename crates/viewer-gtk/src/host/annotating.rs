@@ -225,9 +225,19 @@ pub(crate) fn choose_a_copy(
     path: &Path,
     chosen: impl FnOnce(Result<PathBuf, String>) + 'static,
 ) {
-    let (directory, name) = saves::copy_begins(path);
+    choose_a_place(parent, saves::COPY_TITLE, saves::copy_begins(path), chosen);
+}
+
+/// `gtk4::FileDialog` called `title` for the place of a file to write, starting in the directory and
+/// with the name `begins` gives.
+pub(super) fn choose_a_place(
+    parent: &gtk4::Window,
+    title: &str,
+    (directory, name): (Option<PathBuf>, String),
+    chosen: impl FnOnce(Result<PathBuf, String>) + 'static,
+) {
     let dialog = gtk4::FileDialog::new();
-    dialog.set_title(saves::COPY_TITLE);
+    dialog.set_title(title);
     dialog.set_modal(true);
     dialog.set_initial_name(Some(&name));
     if let Some(directory) = directory {

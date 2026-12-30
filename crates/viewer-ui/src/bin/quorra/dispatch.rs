@@ -578,7 +578,7 @@ impl App {
     }
 
     /// What a conversion's thread calls when it has something to say: this loop, woken.
-    fn conversion_waker(&self) -> viewer_host::archiving::Wake {
+    pub(crate) fn conversion_waker(&self) -> viewer_host::archiving::Wake {
         self.waker.clone().map(|waker| -> Box<dyn Fn() + Send> {
             Box::new(move || {
                 // A loop that has already exited has nobody to wake, and the report it would have
@@ -634,6 +634,7 @@ impl App {
     pub(crate) fn stop_archiving(&mut self) {
         match self.converter.stop() {
             Some(said) => viewer_host::tell!("note: {said}"),
+            None if self.cleaner.stop() => {}
             None => self.dispatch(Command::Select(viewer_core::Selection::None)),
         }
     }
@@ -1004,6 +1005,7 @@ impl App {
 
     /// Every server's answer that has arrived: imported, opened beside, or said (ADR 1291).
     pub(crate) fn take_the_answers(&mut self) {
+        self.look_for_the_clean_copy();
         // A conversion's thread wakes this loop the same way, and its report is said here
         // (ADR 1954).
         for arrived in self.converter.collect() {
@@ -1380,6 +1382,9 @@ answers in two places"
                     viewer_host::tell!("note: this document has unsaved changes");
                 }
             }
+            Event::Reported {
+                document, notes, ..
+            } if self.is_only_the_first_step(document, &notes) => {}
             Event::Reported { page, notes, .. } => {
                 for note in &notes {
                     viewer_host::tell!("note: {}", crate::said(note));
@@ -1387,7 +1392,15 @@ answers in two places"
                 self.say_what_was_reported(page, &notes);
                 self.retitle();
             }
-            Event::Refused { notes, .. } => {
+            Event::Refused {
+                document,
+                operation,
+                notes,
+            } => {
+                // A copy that may not be made is over: the next save is not one of it.
+                if operation == pdf_model::restriction::Operation::Save {
+                    self.copy_place(document);
+                }
                 Self::say_refused(&notes);
                 self.raise(viewer_host::message_line::about::not_allowed(&notes));
             }
@@ -2556,7 +2569,15 @@ impl App {
             );
             return false;
         };
-        match viewer_host::saving::fresh_copy(&path, bytes) {
+        let said = match self.copy_place(document) {
+            Some(copy) if copy.clean.is_some() => {
+                self.make_the_clean_copy(copy, Ok(bytes.into()));
+                return false;
+            }
+            Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
+            None => viewer_host::saving::fresh_copy(&path, bytes),
+        };
+        match said {
             Ok(said) => {
                 viewer_host::tell!("{said}");
                 true

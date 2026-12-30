@@ -188,7 +188,7 @@ What follows is why each later addition passed the test.
   for its end with `FRAME_READ_ON` when it has nothing else to say (ADR 10620).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF46`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF47`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
 the question of a frame began to say whether the host holds the pages just left and the answer to carry the changed part
 of a page's pixels (ADRs 11198, 11199), and before that when

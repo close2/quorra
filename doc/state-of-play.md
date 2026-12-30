@@ -492,8 +492,18 @@ offered and what a line does is `viewer_host::context_menu`'s, off the one table
 **Ctrl+S writes into the open file or beside it, as the person says once** (ADR 11288): §7.5.6's update behind the producer's
 bytes in a new file that takes the document's name when the disk holds it, and beside it where the file has another name, may not
 be written or was changed by somebody else (ADR 11289). The document goes on being the one open, with its undo list. *Save a Copy…*,
-Ctrl+Shift+S, writes the same bytes under a name. One line says after a save that what was replaced is still in the file (ADR 11290).
+Ctrl+Shift+S, writes the same bytes under a name. One line says after a save that what was replaced is still in the file, and has *Save a Clean Copy…* as its answer (ADRs 11290, 11330).
 `viewer_host::saving`.
+
+***Save a Clean Copy…* writes the document whole, without its past** (ADRs 11329, 11330): no earlier state, nothing that no page leads to,
+no program's private data and no old small pictures; and where a person ticks it without the notes, without who and when, or with smaller
+pictures. `quorra-transform-worker` makes it, opens it again and looks through it before the line calls it clean and gives both sizes.
+A password stays on it, a signature does not hold and is said to beforehand. `pdf_transform::clean`, the verb `clean`, `viewer_host::clean`.
+Layers hidden now stay in it, and so do attached files. Behind the C interface it is there without the ticks.
+
+***Earlier States…* lists the ends of the file's updates**, each with its day where the document says one and what the save did, and opens
+one in a tab of its own to be read (ADR 11332). `pdf_syntax::Document::ends`, `viewer_core::Viewer::earlier_states`. Not in the confined
+windows and not behind the C interface, where the row is dimmed and says so.
 
 **What was changed and not saved is there after a crash** (ADRs 10983, 11291 to 11293): the list of commands lies in the person's own
 state directory a few seconds after a change, readable by them alone, and is offered at the next opening once page one is up. It is put

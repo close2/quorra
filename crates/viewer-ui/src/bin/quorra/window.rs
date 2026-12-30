@@ -803,6 +803,12 @@ impl App {
             }
             return;
         }
+        if self.list_card.shown() {
+            if self.cards.on_the_screen(self.card_up()) {
+                self.pressed_the_list(at, element);
+            }
+            return;
+        }
         if self.archive_card.shown() {
             // Pressed at the page, before the list was on the screen.
             if !self.cards.on_the_screen(self.card_up()) {
@@ -1011,6 +1017,10 @@ impl App {
             self.menu_key(key);
             return;
         }
+        if card == Some(Card::List) {
+            self.list_key(key);
+            return;
+        }
         // And the archive card, for the menu's reason (ADR 1966).
         if card == Some(Card::Archive) {
             self.archive_key(key);
@@ -1087,7 +1097,10 @@ impl App {
         } else if self.password.shown {
             Some(Card::Password)
         } else {
-            self.archive_card.shown().then_some(Card::Archive)
+            self.list_card
+                .shown()
+                .then_some(Card::List)
+                .or_else(|| self.archive_card.shown().then_some(Card::Archive))
         }
     }
 
@@ -1211,7 +1224,9 @@ impl App {
             // §7.11.4's three file commands, each on a typed line where the toolkit windows put a
             // dialogue (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
-            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(),
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
+            viewer_host::WindowAct::CleanCopy => self.ask_for_a_clean_copy(),
+            viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
             // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
             // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
             // what closes it and sends `Find::Stop`.

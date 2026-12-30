@@ -82,6 +82,8 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::FetchRevocation
         | WindowAct::SaveRevocation
         | WindowAct::SaveCopy
+        | WindowAct::CleanCopy
+        | WindowAct::EarlierStates
         | WindowAct::SignedRevision
         | WindowAct::Files(_) => false,
     }
@@ -274,6 +276,7 @@ impl Host {
             Needs::ToRedo => self.steps.as_ref().is_none_or(|steps| steps.redo.is_some()),
             Needs::Nothing
             | Needs::Changes
+            | Needs::EarlierStates
             | Needs::MarkedWords
             | Needs::HeldThing
             | Needs::AnotherDocument

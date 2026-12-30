@@ -132,6 +132,7 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
             "Make an Archive Copy…",
             "[Line]",
             "Attach a File…",
+            "Earlier States…",
             "[Line]",
             "What This Document May Do"
         ]

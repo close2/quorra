@@ -6026,7 +6026,7 @@ done_in() {
 errands() {
     local -x XDG_CONFIG_HOME="$OUT/errands-config"
     local field size width find mark box="" line put_down went found markup made typed undone fits
-    local yes="" asked_in
+    local yes="" asked_in clean go=""
     # Where each control is in a window of 1380 by 900, measured, since the row stands still there.
     case "$WINDOW" in
         quorra)     field="160 18"; size="480 18"; width="535 82"; find="1161 18"; mark="551 18"
@@ -6110,6 +6110,31 @@ errands() {
     begin; open_the_search; by_typing width; done_in a-command-mouse 2 "$fits"
     key ctrl+9
     begin; by_chord alt+q; by_typing width; done_in a-command-key 2 "$fits"
+
+    # Sent without its past (ADR 11330): the command, the dialogue with nothing ticked, the place it
+    # offers. GNOME's one menu has the headings a click deeper than a row of menus has.
+    in_front() { asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
+                 xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5; }
+    by_enter() { in_front; one_step; xdotool key --delay 300 Return; sleep 1.5; }
+    clean='The clean copy is written'
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
+    begin
+    case "$WINDOW" in
+        quorra)     by_click 1360 18; by_typing clean; by_click 487 552 ;;
+        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 210; go="434 308" ;;
+        quorra-qt)  by_click 18 9; by_click 95 97; go="358 228" ;;
+    esac
+    if [ "$WINDOW" != quorra ]; then
+        in_front; one_step; xdotool mousemove --window "$asked_in" $go click 1; sleep 1.5
+    fi
+    by_enter
+    done_in without-its-past-mouse "$([ "$WINDOW" = quorra-gtk ] && echo 5 || echo 4)" "$clean"
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
+    begin; by_chord alt+q; in_front; by_typing clean; by_enter; by_enter
+    done_in without-its-past-key 4 "$clean"
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
     }
 
     launch "$FIXTURES/drive-signed.pdf"

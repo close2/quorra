@@ -109,6 +109,8 @@ pub enum Subject {
     PageDiffers,
     /// Something was not written.
     NotSaved,
+    /// A clean copy is being made, or was.
+    CleanCopy,
     /// Something was saved, and not into the file itself.
     SavedBeside,
     /// Something was not done, since the document forbids it.
@@ -151,6 +153,7 @@ impl Subject {
                 | Self::NotAllowed
                 | Self::HelperMissing
                 | Self::Saved
+                | Self::CleanCopy
                 | Self::DoneAnyway
         )
     }
@@ -183,6 +186,8 @@ pub enum Reply {
     SaveTo(SaveTo),
     /// That the earlier text is still in a file is not said again (ADR 11290).
     EarlierTextKnown,
+    /// The clean copy being made is stopped, and nothing is written of it (ADR 11330).
+    StopCleanCopy,
     /// What was not saved is done again (ADR 11293).
     PutBack,
     /// What was not saved is thrown away.

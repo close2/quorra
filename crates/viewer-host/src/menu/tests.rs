@@ -25,6 +25,8 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::RotateView(asked) => Meaning::Send(viewer_core::Command::RotateView(asked)),
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Meaning::Window(WindowAct::ShowChanges),
+        Does::CleanCopy => Meaning::Window(WindowAct::CleanCopy),
+        Does::EarlierStates => Meaning::Window(WindowAct::EarlierStates),
         Does::WavyUnderline => {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
@@ -191,6 +193,7 @@ fn each_label_names_what_it_does() {
         ("Open…", "Window(OpenDocument)"),
         ("Save", "Send(Save)"),
         ("Save a Copy…", "Window(SaveCopy)"),
+        ("Save a Clean Copy…", "Window(CleanCopy)"),
         ("Print…", "Window(Print)"),
         ("Details…", "Window(ShowPanel(Document))"),
         ("Next Document", "Window(NextDocument)"),
@@ -260,6 +263,7 @@ fn each_label_names_what_it_does() {
         ("Choose the Archive Kind…", "Window(ChooseArchive)"),
         ("Stop the Conversion", "Window(StopArchive)"),
         ("Attach a File…", "Window(Files(AttachToDocument))"),
+        ("Earlier States…", "Window(EarlierStates)"),
         ("Remove an Attached File…", "Window(Files(Detach))"),
         ("What This Document May Do", "Window(Restrictions)"),
         ("Find a Command…", "Window(FindCommand)"),

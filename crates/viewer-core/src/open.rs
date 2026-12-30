@@ -415,12 +415,15 @@ pub(crate) struct Open {
     /// the credential takes them, and a reopen without one drops them with the document it
     /// replaces (`viewer::authorizing`).
     pub(crate) authorizing: Vec<Withheld>,
-    /// Which signature's signed revision this document is, where it was opened as one, in the
-    /// sentence [`crate::Query::Signatures`] names it with (`doc/questions/A1198`, ADR 3992).
+    /// Which earlier state of another document this one is, where it was opened as one: *as* a
+    /// signature *signed it* (`doc/questions/A1198`, ADR 3992), or *as it was after* a save (ADR
+    /// 11332).
     ///
     /// `Some` makes the document read-only: every edit and every save is refused, because what
-    /// it shows is the document as that signature signed it and nothing after.
+    /// it shows is the document as it stood then and nothing after.
     pub(crate) signed_view: Option<String>,
+    /// Where the states of [`Self::opened`] end, once somebody asked.
+    pub(crate) ends: OnceLock<Vec<usize>>,
     /// The sheet of a print operation that has been granted, or nothing.
     ///
     /// **`Some` is §8.11.4.5's "duration of the print operation"**, and the two things that end
@@ -1762,6 +1765,7 @@ impl Open {
             asking: None,
             authorizing: Vec::new(),
             signed_view: None,
+            ends: OnceLock::new(),
             printing: None,
             restrictions: crate::RestrictionOverride::NONE,
             log: Vec::new(),

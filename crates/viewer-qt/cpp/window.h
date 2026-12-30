@@ -705,6 +705,8 @@ private:
     void chooseFiles(unsigned char files);
     // The place of a copy, asked in Qt's own dialogue, which asks before a file is written over.
     void chooseACopy();
+    /// The dialogue that is a list: ticks, or rows of which one is chosen (ADRs 11330, 11332).
+    void askAList();
     /// §12.5.6.6's editor: Qt's own multi-line editor on what the annotation says now, whose
     /// accepted text is what it says next (ADR 4148).
     void editFreeText();

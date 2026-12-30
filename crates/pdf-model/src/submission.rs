@@ -1921,7 +1921,8 @@ fn annotations(document: &Document, view: &ViewState, owed: &mut Vec<String>) ->
 }
 
 /// Whether Table 171's `Markup` column says `Yes` of this dictionary's `/Subtype`.
-pub(crate) fn is_markup(document: &Document, annotation: &Dictionary) -> bool {
+#[must_use]
+pub fn is_markup(document: &Document, annotation: &Dictionary) -> bool {
     document
         .get_key(annotation, "Subtype")
         .as_name()

@@ -3807,6 +3807,9 @@ void MainWindow::applyUpdates()
     if (update.copy) {
         QTimer::singleShot(0, this, [this] { chooseACopy(); });
     }
+    if (update.list) {
+        QTimer::singleShot(0, this, [this] { askAList(); });
+    }
     if (update.free_text) {
         QTimer::singleShot(0, this, [this] { editFreeText(); });
     }
@@ -3894,6 +3897,89 @@ void MainWindow::chooseACopy()
     Busy guard(busy_);
     const QByteArray utf8 = chosen.toUtf8();
     host_->copy_chosen(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    applyUpdates();
+}
+
+void MainWindow::askAList()
+{
+    if (busy_) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(text(host_->list_title()));
+    dialog.setModal(true);
+    auto* column = new QVBoxLayout(&dialog);
+    for (const rust::String& words : host_->list_about()) {
+        auto* about = plainLabel(text(words), &dialog);
+        about->setWordWrap(true);
+        column->addWidget(about);
+    }
+    const rust::Vec<rust::String> names = host_->list_rows();
+    const rust::Vec<rust::String> sentences = host_->list_sentences();
+    const auto sentence = [&sentences](std::size_t row) {
+        return row < sentences.size() ? text(sentences[row]) : QString();
+    };
+    QList<QCheckBox*> ticks;
+    QListWidget* rows = nullptr;
+    if (host_->list_is_ticks()) {
+        for (std::size_t row = 0; row < names.size(); ++row) {
+            // An ampersand in a name is an ampersand, and not the mark of a key.
+            auto* tick = new QCheckBox(text(names[row]).replace(QLatin1Char('&'), QLatin1String("&&")), &dialog);
+            QFont bold = tick->font();
+            bold.setBold(true);
+            tick->setFont(bold);
+            auto* below = plainLabel(sentence(row), &dialog);
+            below->setWordWrap(true);
+            // Under the words of the tick, and not under its box.
+            const QStyle* style = dialog.style();
+            below->setIndent(style->pixelMetric(QStyle::PM_IndicatorWidth) +
+                             style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing));
+            tick->setAccessibleDescription(below->text());
+            column->addWidget(tick);
+            column->addWidget(below);
+            ticks.append(tick);
+        }
+    } else {
+        rows = new QListWidget(&dialog);
+        for (std::size_t row = 0; row < names.size(); ++row) {
+            rows->addItem(text(names[row]) + QStringLiteral("\n") + sentence(row));
+        }
+        rows->setCurrentRow(0);
+        rows->setWordWrap(true);
+        rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        column->addWidget(rows, 1);
+    }
+    auto* buttons = new QDialogButtonBox(&dialog);
+    QPushButton* go = buttons->addButton(text(host_->list_go()), QDialogButtonBox::AcceptRole);
+    buttons->addButton(QDialogButtonBox::Cancel);
+    go->setDefault(true);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (rows != nullptr) {
+        connect(rows, &QListWidget::itemActivated, &dialog, &QDialog::accept);
+    }
+    column->addWidget(buttons);
+    // A window narrower than this has the dialogue narrower too.
+    constexpr int kNarrowest = 280;
+    constexpr int kWide = 520;
+    const int wide = qBound(kNarrowest, width(), kWide);
+    dialog.resize(wide, column->hasHeightForWidth() ? column->totalHeightForWidth(wide)
+                                                    : dialog.sizeHint().height());
+    if (rows != nullptr) {
+        rows->setFocus();
+    } else if (!ticks.isEmpty()) {
+        ticks.first()->setFocus();
+    }
+    const PressedAt only(dialog);
+    const bool answered = dialog.exec() == QDialog::Accepted;
+    std::vector<std::uint8_t> ticked;
+    for (const QCheckBox* tick : std::as_const(ticks)) {
+        ticked.push_back(tick->isChecked() ? 1 : 0);
+    }
+    const int row = rows != nullptr ? rows->currentRow() : 0;
+    Busy guard(busy_);
+    host_->list_answer(answered ? row : -1,
+                       rust::Slice<const std::uint8_t>(ticked.data(), ticked.size()));
     applyUpdates();
 }
 

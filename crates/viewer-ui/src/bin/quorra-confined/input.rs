@@ -451,6 +451,8 @@ impl Host {
             | WindowAct::FetchRevocation
             | WindowAct::SaveRevocation
             | WindowAct::SaveCopy
+            | WindowAct::CleanCopy
+            | WindowAct::EarlierStates
             | WindowAct::SignedRevision
             | WindowAct::Files(_) => viewer_host::say!("note: {NOT_IN_THIS_WINDOW}"),
         }
