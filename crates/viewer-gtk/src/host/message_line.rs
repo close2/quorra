@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Weak;
 use std::time::Instant;
+use viewer_host::native_window::NativeWindow as _;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, glib, pango};
@@ -206,12 +207,25 @@ impl Host {
             self.dress_the_line();
             self.ui.message.around.add_overlay(&line);
             self.ui.message.line = Some(line);
+            self.stand_the_line_beneath_the_bar();
         }
         if had_the_keyboard {
             let next = self.ui.message.line.as_ref();
             if !next.is_some_and(|line| line.child_focus(gtk4::DirectionType::TabForward)) {
                 self.ui.page_area.grab_focus();
             }
+        }
+    }
+
+    /// The line stands beneath the bar of the task, where one does.
+    pub(super) fn stand_the_line_beneath_the_bar(&self) {
+        let tools = &self.ui.tools;
+        if let Some(line) = &self.ui.message.line {
+            line.set_margin_top(if tools.bar.get_visible() {
+                tools.bar_height()
+            } else {
+                0
+            });
         }
     }
 
@@ -365,6 +379,10 @@ impl Host {
     pub(super) fn do_what_the_line_offers(&mut self, does: ActDoes, sentence: &str) {
         match does {
             ActDoes::Command(entry) => self.choose_command(entry),
+            ActDoes::Reply(reply) => {
+                self.replied(reply);
+                self.show_the_line();
+            }
             ActDoes::Notices => self.show_what_was_said(Some(sentence)),
         }
     }
@@ -372,6 +390,11 @@ impl Host {
     /// How tall the line's row is, in device pixels.
     pub(super) fn row_of_the_line(&self) -> u32 {
         super::window::device(self.ui.message.height(), self.scale).unwrap_or(0)
+    }
+
+    /// How tall the row of the task's bar is, in device pixels.
+    pub(super) fn row_of_the_bar(&self) -> u32 {
+        super::window::device(self.ui.tools.bar_height(), self.scale).unwrap_or(0)
     }
 
     /// Makes the page's area as much shorter as `change` says. The size arrives by itself, and the page

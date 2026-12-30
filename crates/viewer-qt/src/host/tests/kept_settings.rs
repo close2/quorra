@@ -6,6 +6,7 @@ use viewer_host::kept_settings::{AtLaunch, Name};
 use viewer_host::menu::{Does, ENTRIES};
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::restriction::{Act, Row};
+use viewer_host::saving::SaveTo;
 use viewer_host::tools::Form;
 
 use super::Host;
@@ -58,6 +59,14 @@ fn the_window_is_as_the_person_left_it() {
         .expect("the row");
     host.chose_restriction(refuses);
     host.window_closes_at(700, 500);
+    // Where saves go lies beside it, and is read once page one is up (ADR 11288).
+    let about_saving =
+        file.with_file_name(format!("quorra-qt-kept-{}-saving.txt", std::process::id()));
+    std::fs::write(&about_saving, "save = beside\n").expect("the second file");
+    assert_eq!(host.state.look.save, SaveTo::Ask);
+    host.first_page_seen();
+    assert_eq!(host.state.look.save, SaveTo::Beside);
+    drop(std::fs::remove_file(about_saving));
 
     let kept = std::fs::read_to_string(&file).expect("the settings");
     assert_eq!(

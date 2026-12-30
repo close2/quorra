@@ -46,7 +46,11 @@ impl LineState {
 impl App {
     /// Raises `saying` about the document in front.
     pub(crate) fn raise(&mut self, saying: Saying) {
-        let document = self.documents.focused();
+        self.raise_about(self.documents.focused(), saying);
+    }
+
+    /// Raises `saying` about `document`, in front or behind.
+    pub(crate) fn raise_about(&mut self, document: DocumentId, saying: Saying) {
         let name = self.documents.label_of(document);
         self.messages.raise(Some(document), &name, saying);
         self.redraw();
@@ -74,6 +78,7 @@ impl App {
     pub(crate) fn first_page_seen(&mut self) {
         self.messages.page_seen(self.documents.focused());
         self.say_what_stands();
+        self.ask_what_was_left();
     }
 
     /// The lines the document's own state makes, each once.
@@ -143,13 +148,26 @@ impl App {
         }
     }
 
-    /// How tall the row above the page is to be, in device pixels.
+    /// How tall the row above the page is to be, in device pixels: the tools', and the bar's and the
+    /// line's where there are such.
     fn row_wanted(&self) -> u32 {
         if self.messages.wants_room(self.documents.focused()) {
-            self.line_to_come()
-        } else {
-            0
+            return self.line_to_come();
         }
+        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        let bar = self.bar_height();
+        let row = if bar > 0.0 {
+            self.above_the_line(scale) + bar
+        } else {
+            self.tools_height()
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "two rows of buttons and a strip in this window, which are hundreds of pixels"
+        )]
+        let row = row.ceil() as u32;
+        row
     }
 
     /// How tall the row is that a document with something to say has above its page, in device pixels.
@@ -171,16 +189,27 @@ impl App {
             clippy::cast_sign_loss,
             reason = "a line's height and a strip's in this window, which are hundreds of pixels"
         )]
-        let row = (self.above_the_line(place.scale) + height).ceil() as u32;
+        let row = (self.above_the_line(place.scale) + self.bar_height() + height).ceil() as u32;
         row
     }
 
-    /// How much of the window's top is the strip of open documents', which the line stands beneath.
+    /// How much of the window's top is the tools' and the strip of open documents'.
     fn above_the_line(&self, scale: f32) -> f32 {
-        if self.strip_shown() {
+        let strip = if self.strip_shown() {
             self.strip.height(scale)
         } else {
             0.0
+        };
+        self.tools_height() + strip
+    }
+
+    /// Where the bar of the task begins: beneath the strip of documents and what lies over it.
+    pub(crate) fn above_the_bar(&self, scale: f32) -> f32 {
+        let above = self.above_the_line(scale);
+        if self.find.shown || self.typed_line_is_up() {
+            above.max(self.tools_height() + viewer_ui::chrome::find_height(scale))
+        } else {
+            above
         }
     }
 
@@ -195,13 +224,9 @@ impl App {
             self.inset() as f32,
             width.saturating_sub(self.inset()) as f32,
         );
-        let mut top = self.above_the_line(scale);
-        if self.find.shown {
-            top = top.max(viewer_ui::chrome::find_height(scale));
-        }
         Some(LinePlace {
             left,
-            top,
+            top: self.above_the_bar(scale) + self.bar_height(),
             width: wide,
             scale,
         })
@@ -395,6 +420,7 @@ impl App {
                             self.do_the_command(entry);
                         }
                     }
+                    ActDoes::Reply(reply) => self.replied(reply),
                     ActDoes::Notices => {
                         let all = self.messages.all(self.documents.focused());
                         let sentence = all

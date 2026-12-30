@@ -217,6 +217,19 @@ pub mod wire {
         protocol::decode_answer_reusing(bytes, &mut held)
     }
 
+    /// One command as the bytes a confined worker reads: what a list of unsaved changes is written
+    /// in (ADR 11291). `None` for one that stays on this side.
+    #[must_use]
+    pub fn encode_command(command: &Command) -> Option<Vec<u8>> {
+        protocol::encode_command(command).ok()
+    }
+
+    /// The command those bytes are; `None` where they are none.
+    #[must_use]
+    pub fn decode_command(bytes: &[u8]) -> Option<Command> {
+        protocol::decode_command(bytes).ok()
+    }
+
     /// Reads one command, as a confined worker reads it.
     ///
     /// # Errors

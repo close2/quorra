@@ -328,8 +328,8 @@ impl KeyKind {
 
 /// What is left for the window to do once the library has acted on a press: `QUORRA_ACT_*`.
 ///
-/// **Answered, so it is named and counted**, as a control kind is. Four values are not
-/// `viewer_host::WindowAct`s: [`Self::SaveCopy`], [`Self::Said`], [`Self::Nothing`], for a press that needed nothing of the window —
+/// **Answered, so it is named and counted**, as a control kind is. Three values are not
+/// `viewer_host::WindowAct`s: [`Self::Said`], [`Self::Nothing`], for a press that needed nothing of the window —
 /// a key with no meaning, or one whose command the library has already sent — and [`Self::Say`],
 /// for a press the window owes the person a sentence about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -477,6 +477,7 @@ impl ActKind {
             WindowAct::Preferences => Self::Preferences,
             WindowAct::FetchRevocation => Self::FetchRevocation,
             WindowAct::SaveRevocation => Self::SaveRevocation,
+            WindowAct::SaveCopy => Self::SaveCopy,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,

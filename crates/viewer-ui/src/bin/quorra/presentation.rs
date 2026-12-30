@@ -294,10 +294,10 @@ impl App {
 
     /// Puts the window in the state [`viewer_host::Presenting`] says the document asked for.
     ///
-    /// Three of [`viewer_host::Chrome`]'s four fields have nothing to hide in this host and one
-    /// has three: winit draws no menu bar, no tool bar and no scroll bars, so what Table 29's "any
-    /// other window visible" reaches here is the sidebar, the find bar and the About card. The
-    /// three it cannot obey are said out loud once by [`App::report_unobeyable_chrome`] rather
+    /// Two of [`viewer_host::Chrome`]'s four fields have nothing to hide in this host: it draws no
+    /// menu bar and no scroll bars. Table 29's "any other window visible" reaches the sidebar, the
+    /// find bar and the About card, and the row of tools goes with `/HideToolbar` (ADR 11297). The
+    /// two it cannot obey are said out loud once by [`App::report_unobeyable_chrome`] rather
     /// than dropped, which is trap 5 in an interface.
     pub(crate) fn apply_chrome(&mut self) {
         let chrome = self.presenting.chrome();
@@ -319,14 +319,15 @@ impl App {
         }
         // The page's viewport is the window less the panel, so a panel that appeared or went is a
         // resize as far as the core is concerned — and this also redraws.
+        self.give_the_line_its_row();
         self.resize_page();
     }
 
     /// Says which of §12.2's flags this window has no chrome to obey.
     ///
     /// Once, when the document opens, and only for what it actually asked for: a document that
-    /// says nothing gets no line. Table 147's three are a tool bar, a menu bar and the window's
-    /// own scroll bars and navigation controls, and this window draws none of the three — its
+    /// says nothing gets no line. Of Table 147's three this window has the tool bar, and draws no
+    /// menu bar and no scroll bars or navigation controls — its
     /// panel, find bar and cards are Table 29's "other window", and its restriction levels are a
     /// card a key opens rather than a menu bar. That is a fact about this window rather than a
     /// reading, and it is not what the other two windows do: they hide their tool bars, status line
@@ -336,7 +337,6 @@ impl App {
             return;
         };
         let asked: Vec<&str> = [
-            (preferences.hide_toolbar, "the row of tools"),
             (preferences.hide_menubar, "the menus"),
             (preferences.hide_window_ui, "the window's other controls"),
         ]

@@ -54,6 +54,15 @@ PageRoom::PageRoom(QWidget* page) : page_(page)
     page_->setParent(this);
 }
 
+void PageRoom::setBar(QWidget* bar)
+{
+    bar_ = bar;
+    bar_->setParent(this);
+    // It may lie over the page, so it has the window's own ground.
+    bar_->setAutoFillBackground(true);
+    bar_->hide();
+}
+
 void PageRoom::setLine(QWidget* line)
 {
     if (line_ != nullptr) {
@@ -108,8 +117,15 @@ void PageRoom::resizeEvent(QResizeEvent* event)
 void PageRoom::place()
 {
     page_->setGeometry(0, row_, width(), std::max(1, height() - row_));
+    int above = 0;
+    if (bar_ != nullptr && !bar_->isHidden()) {
+        above = bar_->sizeHint().height();
+        bar_->setGeometry(0, 0, width(), above);
+        bar_->raise();
+    }
     if (line_ != nullptr) {
-        line_->setGeometry(0, 0, width(), std::max(row_, lineHeight()));
+        line_->setGeometry(0, above, width(), std::max(row_ - above, lineHeight()));
+        line_->raise();
     }
 }
 

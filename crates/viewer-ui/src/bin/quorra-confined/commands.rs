@@ -81,6 +81,7 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::TrustedLists
         | WindowAct::FetchRevocation
         | WindowAct::SaveRevocation
+        | WindowAct::SaveCopy
         | WindowAct::SignedRevision
         | WindowAct::Files(_) => false,
     }
@@ -213,6 +214,10 @@ impl Host {
 
     /// Carries `entry` out.
     pub(crate) fn do_the_command(&mut self, entry: &Entry) {
+        if let Does::SavesTo(to) = entry.does {
+            self.save_goes(to);
+            return;
+        }
         match meant(entry) {
             Decided::Send(Command::Save) => self.ask_to_save(),
             Decided::Send(command) => self.dispatch(command),
@@ -220,6 +225,12 @@ impl Host {
             // Said by nothing else here: a mark needs words marked, and a dimmed line is not chosen.
             _ => viewer_host::say!("note: {ELSEWHERE}"),
         }
+    }
+
+    /// Saves go to `to` from now on.
+    pub(crate) fn save_goes(&mut self, to: viewer_host::saving::SaveTo) {
+        self.reader.look.save = to;
+        self.keep(viewer_host::kept_settings::Value::Save(to));
     }
 
     /// The lines of the list now. With nothing typed, what this window has comes before what it has not,
@@ -250,7 +261,7 @@ impl Host {
             Decided::Send(Command::Select(Selection::All | Selection::None)) => false,
             Decided::Send(_) => true,
             Decided::Window(act) => has(act),
-            _ => false,
+            _ => matches!(entry.does, Does::SavesTo(_)),
         };
         if !here {
             return Some(ELSEWHERE);

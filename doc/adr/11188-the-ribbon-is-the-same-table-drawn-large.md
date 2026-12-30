@@ -1,6 +1,6 @@
 # 11188 — The ribbon is the same table drawn large, and the letters of Alt are its own
 
-Status: accepted, 2026-12-29; built for Windows by [11204](11204-the-ribbon-crosses-the-c-interface-and-stands-first-on-windows.md), point 9 amended there by [11205](11205-the-list-of-commands-crosses-the-c-interface-and-the-row-has-its-field.md). Session 3479. Builds the large form of ADR [11127](11127-the-tools-come-in-two-forms-large-with-words-or-small-in-a-row.md) for the GTK and the
+Status: accepted, 2026-12-29; point 3 amended by [11296](11296-a-tasks-bar-lies-over-the-page-until-the-page-moves-anyway.md): both forms have the same tasks; built for Windows by [11204](11204-the-ribbon-crosses-the-c-interface-and-stands-first-on-windows.md), point 9 amended there by [11205](11205-the-list-of-commands-crosses-the-c-interface-and-the-row-has-its-field.md). Session 3479. Builds the large form of ADR [11127](11127-the-tools-come-in-two-forms-large-with-words-or-small-in-a-row.md) for the GTK and the
 Qt window, beside the row of [11164](11164-the-row-and-its-bars-are-one-description-and-two-toolkits.md), which stays as it was. Amends 11127 (points 1, 2, 8 and 9), 10751 (point 1),
 11128 (point 6) and 11166 (*Left open*). Clause: ISO 32000-2 §12.2 (`/HideToolbar`). Context: `doc/questions/A2948`. Code: `crates/viewer-host/src/ribbon.rs`,
 `crates/viewer-gtk/src/host/ribbon.rs`, `crates/viewer-qt/cpp/ribbon.cpp`, `crates/viewer-qt/src/host/ribbon.rs`.

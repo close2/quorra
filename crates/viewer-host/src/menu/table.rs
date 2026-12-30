@@ -14,6 +14,7 @@ use super::{Chord, Chords, Does, Entry, Heading, Needs, Picture, Submenu, Task, 
 use crate::Tab;
 use crate::attaching::Files;
 use crate::keys::{Key, Modifiers, Waiting};
+use crate::saving::SaveTo;
 use crate::tools::Form;
 
 /// The same chord on every system.
@@ -74,6 +75,14 @@ const PANEL: Submenu = Submenu {
     also: &["sidebar", "navigation pane"],
 };
 
+/// Where a save goes (ADR 11288).
+const SAVE_GOES: Submenu = Submenu {
+    label: "Save Goes",
+    tip: "Chooses whether Save writes into the file you opened or into another one beside it.",
+    picture: Picture::Words,
+    also: &["save settings", "overwrite", "where to save"],
+};
+
 /// The two forms the tools have (ADR 11127).
 const TOOLS: Submenu = Submenu {
     label: "Tools",
@@ -121,7 +130,7 @@ pub const ENTRIES: &[Entry] = &[
         within: None,
         line: true,
         label: "Save",
-        tip: "Writes what you added into the file and leaves the rest of it as it was.",
+        tip: "Writes what you changed to the disk and leaves the rest of the document as it was.",
         does: CHORD,
         chords: everywhere(Key::S, Modifiers::CTRL),
         task: Task::File,
@@ -130,6 +139,54 @@ pub const ENTRIES: &[Entry] = &[
         row: Some(10),
         picture: Picture::Family("Save"),
         also: &["store", "write", "keep"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::File,
+        within: None,
+        line: false,
+        label: "Save a Copy…",
+        tip: "Writes the document with what you added as another file, where you say.",
+        does: CHORD,
+        chords: everywhere(Key::S, Modifiers::CTRL_SHIFT),
+        task: Task::File,
+        group: "",
+        weight: Weight::Menu,
+        row: None,
+        picture: Picture::Family("Save Copy"),
+        also: &["save as", "duplicate", "export"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::File,
+        within: Some(&SAVE_GOES),
+        line: false,
+        label: "Into This File",
+        tip: "Save writes into the file you opened, behind everything that was in it.",
+        does: Does::SavesTo(SaveTo::IntoTheFile),
+        chords: nowhere(),
+        task: Task::File,
+        group: "",
+        weight: Weight::Menu,
+        row: None,
+        picture: Picture::Words,
+        also: &["overwrite", "same file", "in place"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::File,
+        within: Some(&SAVE_GOES),
+        line: false,
+        label: "Beside It",
+        tip: "Save leaves the file as it is and writes another one next to it.",
+        does: Does::SavesTo(SaveTo::Beside),
+        chords: nowhere(),
+        task: Task::File,
+        group: "",
+        weight: Weight::Menu,
+        row: None,
+        picture: Picture::Words,
+        also: &["new file", "keep the original", "next to it"],
         needs: Needs::Nothing,
     },
     Entry {

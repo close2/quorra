@@ -352,7 +352,8 @@ pub(super) fn sized<W: NativeWindow + ?Sized>(
         return Joining::Done;
     }
     window.dispatch(resize);
-    // Another size moves the page anyway, so the line's row is what the lines want now (ADR 11214).
+    // Another size moves the page anyway, so the row above it is what is wanted there now (ADRs 11214,
+    // 11296).
     if another {
         window.settle_the_room(false);
     }

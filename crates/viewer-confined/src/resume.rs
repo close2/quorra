@@ -150,6 +150,17 @@ impl Resuming {
         self.memory.again()
     }
 
+    /// Where a worker is started again though none died: the window let the last one go to have the
+    /// document opened as it was earlier. It spends nothing of the budget, which is for failures.
+    #[must_use]
+    pub const fn by_choice(&self) -> Reopen {
+        Reopen {
+            view: self.view,
+            attempt: 1,
+            of: RESTARTS,
+        }
+    }
+
     /// What to do about `problem`, and the spending of a start if that is the answer.
     ///
     /// **Only [`ConfinedError::WorkerDied`] is worth another worker**, and every other arm is a

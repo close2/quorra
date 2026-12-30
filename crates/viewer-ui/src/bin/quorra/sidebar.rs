@@ -14,23 +14,25 @@ use viewer_ui::winit_input::wheel_travel;
 use crate::app::{App, at};
 use crate::typing::Typing;
 
+use viewer_host::tools::Aim;
+
 impl App {
     /// The panel's own display list for this frame, or `None` when there is nothing to draw.
     ///
     /// Rebuilt per frame rather than kept: it is a few hundred glyph fills against the page's
     /// tens of thousands, and a cache would be one more thing that can disagree with the scroll
     /// position.
-    pub(crate) fn panel_list(&self, height: u32) -> Option<pdf_render::DisplayList> {
+    pub(crate) fn panel_list(&self) -> Option<pdf_render::DisplayList> {
         let chrome = self.chrome.as_ref()?;
         if !self.panel.shown {
             return None;
         }
-        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        let (height, scale) = self.panel_extent()?;
         let layers = self.layers();
-        Some(
-            self.panel
-                .draw(chrome, self.content(&layers), height, scale),
-        )
+        let panel = self
+            .panel
+            .draw(chrome, self.content(&layers), height, scale);
+        Some(viewer_ui::chrome::moved_down(panel, self.tools_height()))
     }
 
     /// The About card's display list for this frame, or `None` when it is not shown.
@@ -161,7 +163,7 @@ impl App {
             return;
         };
         self.page_count = count;
-        let Some((_, height, scale)) = self.window() else {
+        let Some((height, scale)) = self.panel_extent() else {
             return;
         };
         let wanted = self.panel.visible_pages(count, height, scale);
@@ -215,9 +217,7 @@ impl App {
                 viewer_host::past::rows(&viewer_host::past::lines(&self.viewer, document))
             },
         };
-        let (height, scale) = self
-            .window()
-            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let (height, scale) = self.panel_extent().unwrap_or((0, 1.0));
         let mut panel = std::mem::take(&mut self.panel);
         panel.follow_the_line(line, self.content(&layers), height, scale);
         self.panel = panel;
@@ -228,9 +228,7 @@ impl App {
     pub(crate) fn show_the_changes(&mut self) {
         self.panel.show(viewer_host::Tab::Document);
         self.fill_the_changes();
-        let (height, scale) = self
-            .window()
-            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let (height, scale) = self.panel_extent().unwrap_or((0, 1.0));
         let layers = self.layers();
         let mut panel = std::mem::take(&mut self.panel);
         panel.enter_the_changes(self.content(&layers), height, scale);
@@ -269,7 +267,7 @@ impl App {
     /// window region shall be dedicated to the file navigation view" — and taken back the moment
     /// the document states something else, so nothing survives a second document (ADR 1252).
     pub(crate) fn fill_collection_previews(&mut self) {
-        let Some((_, height, scale)) = self.window() else {
+        let Some((height, scale)) = self.panel_extent() else {
             return;
         };
         #[expect(
@@ -330,7 +328,7 @@ impl App {
         // The struct is written out here rather than built by `content`: `self.panel` is
         // borrowed mutably, and only a *field* borrow of the other three is disjoint from it.
         let moved = self.panel.hover(
-            at(self.cursor),
+            self.in_the_panel(),
             Content {
                 outline: &self.outline,
                 layers: &layers,
@@ -403,13 +401,16 @@ impl App {
         // §12.5.6.5's activation region or the page's text, asked at pointer speed — which is
         // why each is a query rather than a command with an event coming back (ADR 2856).
         if let Some(state) = self.state.as_ref() {
-            state
-                .window
-                .set_cursor(match viewer_host::Under::at(&self.viewer, point) {
+            state.window.set_cursor(match self.aim() {
+                // A tool in the hand has the press, whatever is under it.
+                Aim::Point => winit::window::CursorIcon::Crosshair,
+                Aim::Thing => winit::window::CursorIcon::Grab,
+                Aim::Nothing => match viewer_host::Under::at(&self.viewer, point) {
                     viewer_host::Under::Link => winit::window::CursorIcon::Pointer,
                     viewer_host::Under::Text => winit::window::CursorIcon::Text,
                     viewer_host::Under::Nothing => winit::window::CursorIcon::Default,
-                });
+                },
+            });
         }
     }
 
@@ -422,7 +423,7 @@ impl App {
         // before the command goes out.
         let layers = self.layers();
         let hit = self.panel.click(
-            at(self.cursor),
+            self.in_the_panel(),
             Content {
                 outline: &self.outline,
                 layers: &layers,
@@ -538,9 +539,7 @@ impl App {
             _ => return false,
         };
         // A window not yet up has no height for a list to scroll in.
-        let (height, scale) = self
-            .window()
-            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let (height, scale) = self.panel_extent().unwrap_or((0, 1.0));
         let layers = self.layers();
         let mut panel = std::mem::take(&mut self.panel);
         let hit = panel.step(step, self.content(&layers), height, scale);
@@ -588,6 +587,10 @@ impl App {
             self.redraw();
             return;
         }
+        // The tools have nothing to scroll, and the page beneath them is not what was pointed at.
+        if self.tool_at(at(self.cursor)).is_some() {
+            return;
+        }
         // Ctrl is a magnification of the *page*, and the sidebar has no scale to change — so a
         // notch over the sidebar still zooms the page, with **no anchor**: there is no point of
         // the page under the pointer to hold, and `None` is the core's word for that. A whole
@@ -601,7 +604,7 @@ impl App {
             return;
         }
         if self.over_panel() {
-            let Some((_, height, _)) = window else {
+            let Some((height, _)) = self.panel_extent() else {
                 return;
             };
             let layers = self.layers();

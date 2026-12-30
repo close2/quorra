@@ -1768,11 +1768,14 @@ fn counted_settings(into: &Path) -> Result<(f64, f64), String> {
     std::fs::create_dir_all(&directory).map_err(|error| format!("no directory: {error}"))?;
     let (full, absent) = (directory.join("settings.txt"), directory.join("none.txt"));
     let mut text = String::new();
-    for name in Name::all() {
+    // The settings that wait for page one lie in a file this read does not open.
+    for name in Name::all().filter(|name| !name.waits_for_page_one()) {
         let value = match name {
             Name::WindowSize => "1234x987",
             Name::Tools => "ribbon",
             Name::PageLayout => "two-pages-cover-alone-continuous",
+            Name::Save => "into-the-file",
+            Name::EarlierText => "off",
             Name::Restriction(_) | Name::Act(_) => "warn",
         };
         let _ = writeln!(text, "{name} = {value}"); // Writing into a string does not fail.

@@ -34,7 +34,9 @@ fn a_host() -> Host {
 /// while the thread is still inside `dlopen` — a SIGSEGV on exit, or a hang on the loader's lock
 /// (trap 338).
 fn a_host_at(path: &str) -> Host {
-    let host = Host::new(PathBuf::from(path), 0, true, false, Instant::now());
+    let mut host = Host::new(PathBuf::from(path), 0, true, false, Instant::now());
+    // Somebody who has said where saves go, which a first save asks about.
+    host.reader.look.save = viewer_host::saving::SaveTo::Beside;
     assert!(host.instancing.is_none(), "a test host loads no driver");
     host
 }

@@ -21,6 +21,9 @@ impl App {
     /// A queue rather than recursion, because reacting to an event may produce a command — a
     /// password supplied, a file read — and a chain of those is a loop rather than a stack.
     pub(crate) fn dispatch(&mut self, command: Command) {
+        if matches!(command, Command::Save) && self.asks_where() {
+            return;
+        }
         self.pump(VecDeque::from([command]));
     }
 
@@ -486,11 +489,16 @@ impl App {
             // While a read is out no second one is handed out, so what comes past the test above
             // is handled whole and what it uncovers waits for `Self::take_the_turn`.
             self.moved_beside_the_read |= out && viewer_host::loading::uncovers(&command);
-            let events: Vec<Event> = if !out && viewer_host::loading::may_turn(&command) {
-                self.turn(command)
-            } else {
-                self.viewer.handle(command).collect()
-            };
+            let recorded = self.goes_on_record(&command);
+            // Changes made again are each done whole before the next.
+            let again = self.keeping.is_putting_back();
+            let mut events: Vec<Event> =
+                if !out && !again && viewer_host::loading::may_turn(&command) {
+                    self.turn(command)
+                } else {
+                    self.viewer.handle(command).collect()
+                };
+            self.came_of_it(recorded.as_ref(), &mut events);
             self.prepare_what_waits();
             if let Some(described) = described {
                 self.trace.say(
@@ -1093,6 +1101,7 @@ answers in two places"
                     // An embedded file that took the tab comes under no name of its own, and what was
                     // put to the document before it goes as it does for one that does (ADR 10372).
                     self.put_the_keyboard_away();
+                    self.keeping.another_file();
                 }
                 self.let_go_of_the_document();
                 viewer_host::tell!("{}: {pages} page(s)", self.title);

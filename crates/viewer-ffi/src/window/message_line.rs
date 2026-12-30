@@ -194,6 +194,10 @@ impl Window {
                 .get(entry)
                 .map(|entry| self.choose_entry(entry)),
             Some(ActDoes::Notices) => Some((ActKind::Said, 0.0)),
+            Some(ActDoes::Reply(reply)) => {
+                self.replied(reply);
+                None
+            }
             None => None,
         };
         self.settle();

@@ -256,6 +256,11 @@ impl<T> Documents<T> {
 
     /// What the host keeps about every document that is not in front, for a fact of the window's
     /// that ends something in each of them.
+    pub fn every_parked(&self) -> impl Iterator<Item = &T> {
+        self.tabs.iter().filter_map(|tab| tab.parked.as_ref())
+    }
+
+    /// [`Self::every_parked`], to be changed.
     pub fn every_parked_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.tabs.iter_mut().filter_map(|tab| tab.parked.as_mut())
     }

@@ -127,10 +127,14 @@ mod surface;
 mod timing;
 #[path = "quorra/title.rs"]
 mod title;
+#[path = "quorra/tools.rs"]
+mod tools;
 #[path = "quorra/trace.rs"]
 mod trace;
 #[path = "quorra/typing.rs"]
 mod typing;
+#[path = "quorra/unsaved_changes.rs"]
+mod unsaved_changes;
 #[path = "quorra/window.rs"]
 mod window;
 

@@ -648,6 +648,10 @@ pub mod ffi {
         /// to the next press on a page, and `3` the list of `detach_names` whose answer is
         /// `detach_chosen`; `0` is none. A flag for `choose_document`'s reason (ADR 4147).
         files: u8,
+        /// The dialogue of *Save a Copy…* should be put up: `copy_title` and `copy_start` are what it
+        /// says and starts on, and the place chosen goes to `copy_chosen`. A flag for
+        /// `choose_document`'s reason (ADR 11288).
+        copy: bool,
         /// §12.5.6.6's editor should be put up on the free text annotation just drawn or pressed:
         /// `free_text` is what it says now, and the accepted text goes to `set_free_text`
         /// (ADR 4148).
@@ -1526,7 +1530,9 @@ pub mod ffi {
         fn message_act(self: &mut Host, number: u64, act: usize);
         /// The line was laid out this many device pixels tall.
         fn message_measured(self: &mut Host, height: u32);
-        /// How tall the row is that the line has of its own, in device pixels.
+        /// The bar of a task is this many logical pixels tall.
+        fn bar_measured(self: &mut Host, height: u32);
+        /// How tall the row is that the bar and the line have of their own, in device pixels.
         fn message_row(self: &Host) -> u32;
         /// Which of `viewer_host::Tab`'s panels to turn to, as a tab index, answered once for each
         /// time a document asks: §7.7.2 when it opens and §12.2's `/NonFullScreenPageMode` when
@@ -1653,6 +1659,12 @@ pub mod ffi {
         fn open_chosen(self: &mut Host, path: &str);
         /// Where that dialogue starts: the directory of the document in front.
         fn chooser_directory(self: &Host) -> String;
+        /// The title of the dialogue `QtUpdate::copy` asked for.
+        fn copy_title(self: &Host) -> String;
+        /// The file that dialogue starts on.
+        fn copy_start(self: &Host) -> String;
+        /// The place a person chose for the copy. Empty for a dialogue dismissed.
+        fn copy_chosen(self: &mut Host, path: &str);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next

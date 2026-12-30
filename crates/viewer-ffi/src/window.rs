@@ -564,9 +564,6 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
-        if Self::is_the_copy_s_chord(key, held) {
-            return (ActKind::SaveCopy, 0.0);
-        }
         // The page has the keyboard: a control the caller placed over it that has it keeps its own
         // keys, and does not pass them here.
         let page = viewer_host::Keyboard::Page;
@@ -1313,6 +1310,7 @@ impl Window {
                 return ActKind::of(act);
             }
             WindowAct::Find
+            | WindowAct::SaveCopy
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges
@@ -1584,6 +1582,12 @@ impl NativeWindow for Window {
 
     fn message_row(&self) -> u32 {
         self.line.height
+    }
+
+    /// The windows behind this interface are on a system whose way of putting a file in place is not
+    /// built, so their saves go beside the document and nothing is asked.
+    fn saves_into_the_file(&self) -> bool {
+        false
     }
 
     /// The caller reads the row after each call and gives the page's area its new size; the page is

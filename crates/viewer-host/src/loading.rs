@@ -298,11 +298,11 @@ pub struct Window {
     pub height: u32,
     /// How much of its width the core is not told about — a panel's — in device pixels.
     pub inset: u32,
-    /// How much of its height, at the top, the core is not told about — the line's that says something
-    /// above the page — in device pixels.
+    /// How much of its height, at the top, the core is not told about — the tools' and the line's that says
+    /// something above the page — in device pixels.
     pub row: u32,
-    /// While a document opens: how tall the row is that the window gives above page one to a document
-    /// that will have something to say, and to no other. Only the thread that opens the document knows
+    /// While a document opens: how tall [`Self::row`] is for a document that will have something to say,
+    /// and for no other. Only the thread that opens the document knows
     /// which it is, so it settles [`Self::row`] itself (ADR 11214). `None` once a document is there.
     pub line: Option<u32>,
     /// Its scale factor.
@@ -315,7 +315,7 @@ impl Window {
     pub const fn holding(self, something_to_say: bool) -> Self {
         match self.line {
             Some(line) => Self {
-                row: if something_to_say { line } else { 0 },
+                row: if something_to_say { line } else { self.row },
                 line: None,
                 ..self
             },
@@ -1367,21 +1367,22 @@ mod tests {
 
     /// A document's row above page one is known to the drawing before anything is drawn: a form's page
     /// is drawn ahead for the window less its line, and a page of a document with nothing to say for the
-    /// whole of it, so both are what the first frame asks for (ADR 11214).
+    /// window less what stands above every page, so both are what the first frame asks for (ADRs 11214,
+    /// 11296).
     #[test]
     fn the_window_is_the_one_the_document_that_opens_will_have() {
         let told = Window {
             width: 600,
             height: 800,
             inset: 0,
-            row: 44,
-            line: Some(40),
+            row: 40,
+            line: Some(66),
             scale: 1.0,
         };
-        assert_eq!(told.holding(true).viewport(), (600, 760));
-        assert_eq!(told.holding(false).viewport(), (600, 800));
+        assert_eq!(told.holding(true).viewport(), (600, 734));
+        assert_eq!(told.holding(false).viewport(), (600, 760));
         let standing = Window { line: None, ..told };
-        assert_eq!(standing.holding(true).viewport(), (600, 756));
+        assert_eq!(standing.holding(true).viewport(), (600, 760));
     }
 
     /// A page read inside [`GLIMPSE_AFTER`] — every page a launch gate measures — is read on the

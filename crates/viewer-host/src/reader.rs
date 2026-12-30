@@ -186,9 +186,10 @@ impl ReaderWords {
          [--recipient-key <file>] [--accept-phased-out-suites] [--real-time-revocation] \
          [--annotation-author <name>] [--document-memo <MiB>] [--proxy <http://host:port>] \
          [--window-size=<width>x<height>] [--tools=ribbon|row] [--page-layout=<layout>] \
+         [--save=ask|into-the-file|beside] [--earlier-text-note=on|off] \
          [--as-delivered] [--settings]";
 
-    /// Takes `word` if it is one of the eighteen, reading the value after it from `rest`.
+    /// Takes `word` if it is one of [`Self::USAGE`]'s, reading the value after it from `rest`.
     ///
     /// `Ok(false)` where `word` is none of them, which leaves it to the window's own parser.
     ///

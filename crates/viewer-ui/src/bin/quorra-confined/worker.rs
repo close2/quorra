@@ -157,7 +157,7 @@ impl Host {
 
     /// What went with the worker whether another is started or not: the prompt about a file it held,
     /// and the button it was told is down.
-    fn the_worker_is_gone(&mut self) {
+    pub(crate) fn the_worker_is_gone(&mut self) {
         self.on_button = None;
         // The edits are made again and the focus is not, so typing goes on without it.
         self.typing_goes_on = self.typing.is_some();

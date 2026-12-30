@@ -203,6 +203,7 @@ fn main() -> glib::ExitCode {
         };
         let host = Host::open(app, opening, trace);
         host.borrow_mut().state_mut().keeper = start.keeper();
+        host.borrow_mut().state_mut().shelf = start.keeper().shelf(viewer_gtk::CODEC);
         host.borrow_mut().retain_pages(arguments.proxy_pages);
         if let Some(lane) = lane.take() {
             host.borrow_mut().draw_on_the_device(lane);

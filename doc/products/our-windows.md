@@ -94,7 +94,7 @@ The six panels (`crates/viewer-host/src/panel.rs:2254`): Contents, Pages, Layers
 
 ## In no window and not beneath it
 
-Dark pages; reading aloud; files opened lately; a reader's own bookmarks; the last place in a document kept; Save As with a name of one's choice (a save goes beside the document under a new name, `crates/viewer-host/src/saving.rs`); a search for commands; a toolbar one can change; keys one can change; two parts of a document side by side; snapshot; settings that outlive the window.
+Dark pages; reading aloud; files opened lately; a reader's own bookmarks; the last place in a document kept; a search for commands; a toolbar one can change; keys one can change; two parts of a document side by side; snapshot; settings that outlive the window.
 
 ## What a person will stumble over
 

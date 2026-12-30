@@ -20,6 +20,7 @@ use crate::unsaved::{self, Closing};
 pub(super) fn may_close<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> bool {
     let document = window.state().documents.focused();
     let Some(words) = unsaved::question(closing, &unsaved_in(window, closing)) else {
+        super::unsaved_changes::closes(window.state_mut(), closing);
         return true;
     };
     if window.state().close_asked {
@@ -59,6 +60,7 @@ pub(super) fn answered<W: NativeWindow + ?Sized>(
         window.bring_to_front(document, &mut queue);
         window.drain(queue);
     }
+    super::unsaved_changes::closes(window.state_mut(), closing);
     window.close_unasked(closing);
 }
 

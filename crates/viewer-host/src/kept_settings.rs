@@ -1,11 +1,12 @@
 //! The one small file of settings: what a person changed, kept from one start to the next (ADRs
 //! 10754, 10988, 11240).
 //!
-//! It holds five things and nothing else, which `CLAUDE.md` principle 2 names: the window's size,
-//! the form of the tools, the arrangement of the pages, and the levels a person changed for what a
-//! document restricts and for what it may ask this machine to do. (The fifth, the colours of the
-//! page, is a line here when a window can show a page in other colours.) **Nothing about a
-//! document is in it**: [`Value`] has no variant that holds a text, so there is none to write a
+//! It holds what `CLAUDE.md` principle 2 names: the window's size, the form of the tools, the
+//! arrangement of the pages, and the levels a person changed for what a document restricts and for
+//! what it may ask this machine to do. (The colours of the page are a line here when a window can
+//! show a page in other colours.) What page one does not need, the two answers a person gives about
+//! saving, lies in a second file of the same form beside it, `settings-saving.txt`, which is read once page one is
+//! up ([`Keeper::the_rest`], ADR 11288). **Nothing about a document is in either**: [`Value`] has no variant that holds a text, so there is none to write a
 //! name or a place into.
 //!
 //! # The file
@@ -43,7 +44,7 @@ pub(crate) use launch::look;
 pub use launch::{AtLaunch, Delivered, at_launch};
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pdf_model::restriction::{Level, Operation};
 use pdf_model::viewer_preferences::PageLayout;
@@ -55,6 +56,7 @@ use crate::policy::{
 };
 use crate::printing::PRINT_LOSSES;
 use crate::restriction::{Act, ActLevel};
+use crate::saving::SaveTo;
 use crate::tools::Form;
 
 /// The word that starts a window as this program was delivered: the file of settings is neither
@@ -73,12 +75,30 @@ pub const TOOLS: &str = "--tools=";
 /// The word for the arrangement of a document that asks for none (Table 29's `/PageLayout`).
 pub const PAGE_LAYOUT: &str = "--page-layout=";
 
-/// The three words that are no level, with what each sets.
+/// The word for where *Save* puts what a person changed, `ask`, `into-the-file` or `beside` (ADR
+/// 11288).
+pub const SAVE: &str = "--save=";
+
+/// The word for whether a save says that the earlier text is still in the file, `on` or `off` (ADR
+/// 10842 point 4).
+pub const EARLIER_TEXT: &str = "--earlier-text-note=";
+
+/// The three words page one needs that are no level, with what each sets.
 const LOOKS: [(&str, Name); 3] = [
     (WINDOW_SIZE, Name::WindowSize),
     (TOOLS, Name::Tools),
     (PAGE_LAYOUT, Name::PageLayout),
 ];
+
+/// The two words page one does not need.
+const RESTS: [(&str, Name); 2] = [(SAVE, Name::Save), (EARLIER_TEXT, Name::EarlierText)];
+
+/// The second file, beside the one at `path` and named after it.
+fn later(path: &Path) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_owned(); // not a repair: a file has a name.
+    name.push("-saving.txt");
+    path.with_file_name(name)
+}
 
 /// The smallest and the largest side a window's size is taken at, in points. Under the first there
 /// is no page to see and no edge to take hold of; past the second no screen is.
@@ -93,6 +113,10 @@ pub struct Look {
     pub tools: Option<Form>,
     /// The arrangement of a document that states none: `None` for Table 29's default.
     pub layout: Option<PageLayout>,
+    /// Where *Save* writes.
+    pub save: SaveTo,
+    /// Whether the person wants no more word that the earlier text is still in a file they saved.
+    pub earlier_text_known: bool,
 }
 
 /// What a setting is the setting of.
@@ -104,6 +128,10 @@ pub enum Name {
     Tools,
     /// [`PAGE_LAYOUT`].
     PageLayout,
+    /// [`SAVE`].
+    Save,
+    /// [`EARLIER_TEXT`].
+    EarlierText,
     /// The window's level for one thing a document may restrict.
     Restriction(Operation),
     /// The level of one thing a document may ask this machine to do.
@@ -119,6 +147,10 @@ pub enum Value {
     Tools(Form),
     /// The arrangement of a document that states none.
     PageLayout(PageLayout),
+    /// Where *Save* writes.
+    Save(SaveTo),
+    /// Whether a save says that the earlier text is still in the file.
+    EarlierText(bool),
     /// A level over what a document restricts.
     Restriction(Operation, RestrictionLevel),
     /// A level of what a document may ask this machine to do.
@@ -187,6 +219,23 @@ const fn form_word(form: Form) -> &'static str {
     }
 }
 
+/// The three places of a save.
+const SAVES: [SaveTo; 3] = [SaveTo::Ask, SaveTo::IntoTheFile, SaveTo::Beside];
+
+/// Where a save goes, as a person writes it.
+const fn save_word(to: SaveTo) -> &'static str {
+    match to {
+        SaveTo::Ask => "ask",
+        SaveTo::IntoTheFile => "into-the-file",
+        SaveTo::Beside => "beside",
+    }
+}
+
+/// A thing said or not, as a person writes it.
+const fn switch_word(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
 /// `pdf_model`'s level as the window's.
 const fn window_level(level: Level) -> RestrictionLevel {
     match level {
@@ -200,8 +249,10 @@ const fn window_level(level: Level) -> RestrictionLevel {
 impl Name {
     /// Every setting, in the order they are printed.
     pub fn all() -> impl Iterator<Item = Self> {
-        [Self::WindowSize, Self::Tools, Self::PageLayout]
+        LOOKS
             .into_iter()
+            .chain(RESTS)
+            .map(|(_, name)| name)
             .chain(Act::ALL.into_iter().map(Self::Act))
             .chain(
                 RestrictionPolicy::OPERATIONS
@@ -210,7 +261,21 @@ impl Name {
             )
     }
 
-    /// The setting `word` names, as the file writes it.
+    /// Whether page one does without it, so that it lies in the second file.
+    #[must_use]
+    pub const fn waits_for_page_one(self) -> bool {
+        matches!(self, Self::Save | Self::EarlierText)
+    }
+
+    /// The setting of the second file `word` names.
+    fn read_later(word: &str) -> Option<Self> {
+        RESTS
+            .into_iter()
+            .find(|(known, _)| bare(known) == word)
+            .map(|(_, name)| name)
+    }
+
+    /// The setting `word` names, as the first file writes it.
     fn read(word: &str) -> Option<Self> {
         if let Some(operation) = word.strip_prefix(RESTRICTION) {
             return RestrictionPolicy::operation_named(operation).map(Self::Restriction);
@@ -233,6 +298,8 @@ impl Name {
             ),
             Self::Tools => FORMS.map(form_word).join(", "),
             Self::PageLayout => LAYOUTS.map(layout_word).join(", "),
+            Self::Save => SAVES.map(save_word).join(", "),
+            Self::EarlierText => [true, false].map(switch_word).join(", "),
             Self::Restriction(_) => [Level::Off, Level::On, Level::Ask, Level::Warn]
                 .map(Level::as_str)
                 .join(", "),
@@ -265,6 +332,14 @@ impl Name {
                 .into_iter()
                 .find(|layout| layout_word(*layout) == text)
                 .map(Value::PageLayout),
+            Self::Save => SAVES
+                .into_iter()
+                .find(|to| save_word(*to) == text)
+                .map(Value::Save),
+            Self::EarlierText => [true, false]
+                .into_iter()
+                .find(|on| switch_word(*on) == text)
+                .map(Value::EarlierText),
             Self::Restriction(operation) => {
                 Level::parse(text).map(|level| Value::Restriction(operation, window_level(level)))
             }
@@ -283,6 +358,8 @@ impl fmt::Display for Name {
             Self::WindowSize => formatter.write_str(bare(WINDOW_SIZE)),
             Self::Tools => formatter.write_str(bare(TOOLS)),
             Self::PageLayout => formatter.write_str(bare(PAGE_LAYOUT)),
+            Self::Save => formatter.write_str(bare(SAVE)),
+            Self::EarlierText => formatter.write_str(bare(EARLIER_TEXT)),
             Self::Restriction(operation) => {
                 write!(formatter, "{RESTRICTION}{}", operation.word())
             }
@@ -309,17 +386,33 @@ impl Value {
             Self::WindowSize(..) => Name::WindowSize,
             Self::Tools(_) => Name::Tools,
             Self::PageLayout(_) => Name::PageLayout,
+            Self::Save(_) => Name::Save,
+            Self::EarlierText(_) => Name::EarlierText,
             Self::Restriction(operation, _) => Name::Restriction(operation),
             Self::Act(level) => Name::Act(level.act()),
+        }
+    }
+
+    /// Puts it into `look`, where it is a value of that and no level.
+    const fn put_look(self, look: &mut Look) {
+        match self {
+            Self::WindowSize(width, height) => look.window_size = Some((width, height)),
+            Self::Tools(form) => look.tools = Some(form),
+            Self::PageLayout(layout) => look.layout = Some(layout),
+            Self::Save(to) => look.save = to,
+            Self::EarlierText(on) => look.earlier_text_known = !on,
+            Self::Restriction(..) | Self::Act(_) => {}
         }
     }
 
     /// Puts it into what a window starts with.
     pub(crate) fn put(self, settings: &mut crate::Settings, look: &mut Look) {
         match self {
-            Self::WindowSize(width, height) => look.window_size = Some((width, height)),
-            Self::Tools(form) => look.tools = Some(form),
-            Self::PageLayout(layout) => look.layout = Some(layout),
+            Self::WindowSize(..)
+            | Self::Tools(_)
+            | Self::PageLayout(_)
+            | Self::Save(_)
+            | Self::EarlierText(_) => self.put_look(look),
             Self::Restriction(operation, level) => {
                 settings.restrictions = settings.restrictions.with(operation, level);
             }
@@ -345,6 +438,8 @@ impl fmt::Display for Value {
             Self::WindowSize(width, height) => write!(formatter, "{width}x{height}"),
             Self::Tools(form) => formatter.write_str(form_word(*form)),
             Self::PageLayout(layout) => formatter.write_str(layout_word(*layout)),
+            Self::Save(to) => formatter.write_str(save_word(*to)),
+            Self::EarlierText(on) => formatter.write_str(switch_word(*on)),
             Self::Restriction(_, level) => formatter.write_str(level.level().as_str()),
             Self::Act(level) => formatter.write_str(level.as_str()),
         }
@@ -394,9 +489,26 @@ pub struct Keeper {
     sized: Option<(u32, u32)>,
     /// What reading the file left to tell the person.
     owed: Vec<String>,
+    /// The second file while it is unread.
+    rest: Option<Rest>,
+}
+
+/// The second file, not read yet, and what a person typed at this start that stands before it.
+#[derive(Debug, Clone, Default)]
+struct Rest {
+    /// The settings that were typed.
+    typed: Vec<Name>,
 }
 
 impl Keeper {
+    /// Where this person's unsaved changes are written down, in `codec`'s encoding; `None` for a window
+    /// as delivered, which keeps nothing of the person's (ADR 11291).
+    #[must_use]
+    pub fn shelf(&self, codec: crate::left_unsaved::Codec) -> Option<crate::left_unsaved::Shelf> {
+        self.path.as_ref()?;
+        crate::left_unsaved::Shelf::of_this_person(codec)
+    }
+
     /// Keeps `value`, or takes the setting's line out where `value` is what this program was
     /// delivered with: the file holds what the person changed and nothing else.
     ///
@@ -407,8 +519,49 @@ impl Keeper {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let line = (value != self.delivered.value(value.name())).then_some(value);
-        file::change(path, value.name(), line)
+        let name = value.name();
+        let line = (value != self.delivered.value(name)).then_some(value);
+        if name.waits_for_page_one() {
+            file::change(&later(path), name, line)
+        } else {
+            file::change(path, name, line)
+        }
+    }
+
+    /// Reads what page one did not need into `look`, the first time it is asked: once page one is up,
+    /// and before a save, which may come sooner. Answers what the window says of it.
+    #[must_use]
+    pub fn the_rest(&mut self, look: &mut Look) -> Vec<String> {
+        let Some(rest) = self.rest.take() else {
+            return Vec::new();
+        };
+        let (values, said) = self.rest_of_the_values();
+        for value in values {
+            if !rest.typed.contains(&value.name()) {
+                value.put_look(look);
+            }
+        }
+        said
+    }
+
+    /// What the second file says, and what is wrong with it.
+    fn rest_of_the_values(&self) -> (Vec<Value>, Vec<String>) {
+        let Some(path) = self.path.as_deref().map(later) else {
+            return (Vec::new(), Vec::new());
+        };
+        match file::read(&path) {
+            Ok(None) => (Vec::new(), Vec::new()),
+            Ok(Some(bytes)) => {
+                let (values, troubles) = file::values(&bytes, Name::read_later);
+                (values, launch::told(&path, &troubles).into_iter().collect())
+            }
+            Err(unread) => (
+                Vec::new(),
+                vec![format!(
+                    "your settings about saving were not read, and saving is as delivered: {unread}"
+                )],
+            ),
+        }
     }
 
     /// [`Self::keep`], with the sentence a window says where it was not kept.

@@ -320,9 +320,32 @@ impl Host {
         );
     }
 
+    /// Where saves go, answered: kept, and the save that asked is made (ADR 11288).
+    pub(crate) fn where_to_save_answered(&mut self, into: bool) {
+        self.save_goes(viewer_host::keeping::answered(into));
+        self.ask_to_save();
+    }
+
+    /// Reads what the person keeps about saving, where nothing has yet: page one is up, or a save came
+    /// before it.
+    pub(crate) fn read_the_rest_of_the_settings(&mut self) {
+        for said in self.keeper.the_rest(&mut self.reader.look) {
+            viewer_host::say!("note: {said}");
+        }
+    }
+
     /// Sends the reader's save to the worker.
     pub(crate) fn ask_to_save(&mut self) {
         if self.stopped.is_some() {
+            return;
+        }
+        self.read_the_rest_of_the_settings();
+        let to = self.reader.look.save;
+        if viewer_host::keeping::asks_where(to, self.edits.unsaved(), self.file.handed()) {
+            self.put_the_question(
+                crate::asking::Asked::WhereToSave,
+                &viewer_host::keeping::question(),
+            );
             return;
         }
         self.dispatch(Command::Save);
@@ -340,21 +363,24 @@ impl Host {
         save: (viewer_core::DocumentId, viewer_core::SaveNumber),
         bytes: &[u8],
     ) -> String {
-        self.write_the_save(save, |path, handed| {
-            viewer_host::saving::saved_update(path, handed, bytes)
+        self.write_the_save(save, |file, handed| {
+            viewer_host::saving::saved_update(file.path(), handed, bytes).map(|said| (said, None))
         })
     }
 
     /// [`Self::write_saved`], for a document this window opened on disk: the worker sent what the
     /// update appends and nothing of the document, and the file the worker was handed is copied
-    /// here under it, by `viewer_host::saving::appended` (ADR 10158).
+    /// here under it, by `viewer_host::saving::save_update`, into the file itself or beside it (ADRs
+    /// 10158, 11289).
     pub(crate) fn write_appended(
         &mut self,
         save: (viewer_core::DocumentId, viewer_core::SaveNumber),
         update: &viewer_core::Appended,
     ) -> String {
-        self.write_the_save(save, |path, handed| {
-            viewer_host::saving::appended(path, handed, update)
+        let to = self.reader.look.save;
+        self.write_the_save(save, |file, handed| {
+            viewer_host::saving::save_update(file.path(), handed, update, to, file.stands())
+                .map(|landed| (landed.sentence(), landed.stands))
         })
     }
 
@@ -369,19 +395,27 @@ impl Host {
         self.put_down(save, said)
     }
 
-    /// The save the reader asked for, written by `write` from the document's path and the file the
+    /// The save the reader asked for, written by `write` from the document's file and the bytes the
     /// worker was handed.
     fn write_the_save(
         &mut self,
         save: (viewer_core::DocumentId, viewer_core::SaveNumber),
-        write: impl FnOnce(&std::path::Path, &pdf_syntax::FileBytes) -> Result<String, String>,
+        write: impl FnOnce(
+            &viewer_host::open_file::OpenFile,
+            &pdf_syntax::FileBytes,
+        ) -> Result<(String, Option<viewer_host::saving::AsSaved>), String>,
     ) -> String {
         let Some(handed) = self.file.handed() else {
             return "note: the confined viewer sent a saved document before it was handed one, and \
                     nothing was written"
                 .to_owned();
         };
-        let said = write(self.file.path(), handed);
+        let said = write(&self.file, handed).map(|(said, stands)| {
+            if stands.is_some() {
+                self.file.saved_into(stands);
+            }
+            said
+        });
         self.put_down(save, said)
     }
 

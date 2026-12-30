@@ -78,6 +78,15 @@ pdf-archive-convert.workspace = true
 # spawn a worker program include, finds it by the sandbox's own search (ADR 4750). Already in the
 # tree under `confined-transport`.
 pdf-sandbox.workspace = true
+# The digest that says whether a file is still the one this program wrote, and whether the document
+# a list of unsaved changes was made in is the one open (ADRs 11289, 11291). `pdf-syntax`'s own.
+sha2.workspace = true
+
+# A document saved into its own file is another file under the same name, and what somebody attached to
+# the first — a tag, a comment, who else may read it — goes with the name only where it is copied
+# (ADR 11289). The sandbox's own crate; the standard library reads no extended attribute.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 # `tests/audio_in_use.rs`, the instrument that measures the sound path in use (ADR 3441): a named

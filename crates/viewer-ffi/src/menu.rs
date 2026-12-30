@@ -48,7 +48,8 @@ impl MenuFlags {
 }
 
 /// The rows, in the order the menus show them.
-static ROWS: LazyLock<Vec<&'static Entry>> = LazyLock::new(|| menu::with_a_copy().collect());
+static ROWS: LazyLock<Vec<&'static Entry>> =
+    LazyLock::new(|| menu::rows_of_the_c_interface().collect());
 
 /// The rows of the menus, heading by heading.
 pub(crate) fn rows() -> &'static [&'static Entry] {

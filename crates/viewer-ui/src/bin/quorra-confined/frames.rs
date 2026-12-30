@@ -314,6 +314,8 @@ impl Host {
             for command in viewer_host::report::owed() {
                 self.dispatch(command);
             }
+            self.read_the_rest_of_the_settings();
+            self.left.first_page_is_up(&self.file);
         }
     }
 

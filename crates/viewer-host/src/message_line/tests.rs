@@ -8,6 +8,8 @@ use viewer_core::{Command, Damage, DocumentId, Facts, RotateView, SignedBy, Sign
 
 use super::kept::{Kept, Line, MOST_KEPT, Notice, ago, so_far};
 use super::room::{Change, Room, moves_the_page, scrolls};
+use crate::saving::{Landed, Whither};
+
 use super::{ActDoes, Kind, Messages, STANDS_FOR, Saying, Subject, about};
 
 const ONE: DocumentId = DocumentId(1);
@@ -88,7 +90,35 @@ fn every_saying() -> Vec<Saying> {
         about::slower_way("page 3 on the processor"),
         about::only_the_view_is_turned("Only the view is turned, and the file stays as it is."),
         about::helper_missing("the sound helper was not found"),
+        about::where_to_save(),
+        about::earlier_text(),
+        about::not_kept(),
+        about::left_unsaved(
+            "Two changes made an hour ago were not saved.".to_owned(),
+            "words".to_owned(),
+            Some("Put Them Back"),
+        ),
+        about::left_unsaved(
+            "Two changes made an hour ago were not saved.".to_owned(),
+            "words".to_owned(),
+            None,
+        ),
     ]);
+    all.extend(
+        [
+            Whither::Into,
+            Whither::Beside(None),
+            Whither::Beside(Some("it has another name".to_owned())),
+        ]
+        .map(|whither| {
+            about::landed(&Landed {
+                path: "letter.pdf".into(),
+                length: 7,
+                whither,
+                stands: None,
+            })
+        }),
+    );
     all
 }
 

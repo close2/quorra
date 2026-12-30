@@ -82,7 +82,7 @@ fn done() -> Saying {
         kind: Kind::Done,
         sentence: "Saved.".to_owned(),
         longer: String::new(),
-        acts: [None, None],
+        acts: [None, None, None],
     }
 }
 
@@ -181,7 +181,7 @@ fn the_longer_words_are_in_the_list_of_notices() {
         Saying {
             longer: words.to_owned(),
             sentence: "Something is said here.".to_owned(),
-            acts: [Some(Act::notices("Why?")), None],
+            acts: [Some(Act::notices("Why?")), None, None],
             ..done()
         },
     );
@@ -199,6 +199,48 @@ fn the_longer_words_are_in_the_list_of_notices() {
     assert!(kept.at > 0);
     window.message_hide(number);
     assert_eq!(window.message_act(number, 0), (ActKind::Nothing, 0.0));
+}
+
+/// A save here goes beside the document and is not asked about, and an answer to a line is carried out by
+/// the window: the one about the earlier text is not said again (ADRs 11288, 11290).
+#[test]
+fn a_save_asks_nothing_and_a_reply_is_the_window_s() {
+    let mut window = opened("reply", true, ROW);
+    window.dispatch(Command::Edit(viewer_core::Edit::SetField {
+        field: pdf_model::view::QualifiedName::root("name"),
+        value: viewer_core::Entered::Text("Ada".to_owned()),
+    }));
+    window.dispatch(Command::Save);
+    let subjects = |window: &Window| -> Vec<Subject> {
+        let messages = window.messages();
+        messages
+            .iter()
+            .map(|message| message.saying.subject)
+            .collect()
+    };
+    assert_eq!(subjects(&window).first(), Some(&Subject::Saved));
+    assert!(!subjects(&window).contains(&Subject::WhereToSave));
+    let sentence = window.message_text(0, MessageTextKind::Sentence, 0);
+    let sentence = sentence.expect("a line");
+    let name = sentence
+        .strip_prefix("Saved beside the file, as ")
+        .and_then(|rest| rest.strip_suffix('.'))
+        .expect("where it went");
+    std::fs::remove_file(std::env::temp_dir().join(name)).expect("the save is there");
+
+    let front = window.state.documents.focused();
+    window.raise(
+        Some(front),
+        viewer_host::message_line::about::earlier_text(),
+    );
+    let at = subjects(&window)
+        .iter()
+        .position(|subject| *subject == Subject::EarlierText)
+        .expect("the line");
+    let (number, ..) = window.message(at).expect("the line");
+    assert_eq!(window.message_act(number, 0), (ActKind::Nothing, 0.0));
+    assert!(window.state.look.earlier_text_known);
+    assert!(!subjects(&window).contains(&Subject::EarlierText));
 }
 
 /// The menus' *Notices* asks the caller for the same list.

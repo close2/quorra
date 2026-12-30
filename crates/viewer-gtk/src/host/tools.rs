@@ -215,6 +215,9 @@ impl ToolWidgets {
         let bar = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         bar.append(&over);
         bar.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+        bar.set_valign(gtk4::Align::Start);
+        // It may lie over the page, so it has the window's own ground.
+        bar.add_css_class("background");
         bar.set_visible(false);
         Self {
             start: line(),
@@ -280,6 +283,11 @@ impl ToolWidgets {
             .set_visible(small && self.task.get().is_some_and(|task| task != read));
         self.ribbon
             .set_visible(visible && self.form.get() == Form::Large);
+    }
+
+    /// How tall the bar is in logical pixels, or will be once it is laid out.
+    pub(super) fn bar_height(&self) -> i32 {
+        self.bar.height().max(BAR_HEIGHT.saturating_add(1))
     }
 
     /// Which things of the bar its width has room for; the rest go behind *more*.
@@ -862,6 +870,7 @@ impl Host {
         }
         // The words beside a field and the tool in the hand take room in the line of tabs.
         self.ui.tools.ribbon.fit();
+        self.stand_the_line_beneath_the_bar();
     }
 
     /// The tools change to `form`: the fields move into it, and the other's rooms are empty.

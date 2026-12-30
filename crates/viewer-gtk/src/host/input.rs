@@ -409,6 +409,7 @@ impl Host {
             viewer_host::WindowAct::OpenDocument => self.choose_a_document(),
             // A file command on its chord: the same dialogue its menu entry asks for (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.choose_a_copy(),
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
@@ -474,9 +475,7 @@ impl Host {
             // every platform control fits the `/Rect` the document states for it.
             viewer_host::WindowAct::FitControls => match self.fit_magnification {
                 Some(wanted) => {
-                    self.say(&format!(
-                        "enlarged so that the fields have room: {wanted:.3} times"
-                    ));
+                    self.say(&viewer_host::form::enlarged(wanted));
                     self.dispatch(Command::Zoom {
                         zoom: Zoom::Scale(wanted),
                         at: None,

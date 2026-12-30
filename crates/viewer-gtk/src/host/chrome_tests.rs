@@ -275,7 +275,10 @@ pub(super) fn a_window_opening_beside(
     )
     .expect("the committed document is on disk");
     let app = super::test_application::registered();
-    Host::open(&app, opening, Trace::off(Instant::now()))
+    let host = Host::open(&app, opening, Trace::off(Instant::now()));
+    // Somebody who has said where saves go: the question is the tests' that are about it.
+    host.borrow_mut().state.look.save = viewer_host::saving::SaveTo::Beside;
+    host
 }
 
 /// **The Cyrillic `щ` and the panel's menu entry each move the panel**, as `o` does; without its

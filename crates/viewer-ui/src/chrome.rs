@@ -61,6 +61,7 @@ mod panel_keys;
 mod print;
 mod rich;
 mod spoken;
+mod tools;
 
 pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
@@ -70,6 +71,7 @@ pub use message_line::{
 };
 pub use print::{a_page, print_card};
 pub use spoken::panel_aloud;
+pub use tools::{StripPlace, TOOLS_HEIGHT, ToolPart, ToolStrip, TypedField, moved_down};
 
 /// How wide the panel is, in logical pixels.
 ///
@@ -4292,6 +4294,8 @@ pub struct QuestionCard {
     /// 1628): the title naming the document, the keys that answer it, and the entry an
     /// `app.response` is typed into.
     script: Option<ScriptAsked>,
+    /// What the two keys do, where the question says so itself.
+    answers: Option<viewer_host::restriction::Answers>,
 }
 
 /// A script's question as [`QuestionCard`] holds it.
@@ -4319,6 +4323,17 @@ impl QuestionCard {
         self.shown = true;
         self.reasons.clone_from(&words.reasons);
         self.choice.clone_from(&words.choice);
+        self.answers = None;
+    }
+
+    /// [`Self::ask`], where the two keys do what `answers` say (ADR 11126, sentence 4).
+    pub fn ask_with(
+        &mut self,
+        words: &viewer_host::Question,
+        answers: viewer_host::restriction::Answers,
+    ) {
+        self.ask(words);
+        self.answers = Some(answers);
     }
 
     /// Puts a script's question up: `app.alert`'s message with the keys for its buttons, or
@@ -4384,18 +4399,18 @@ impl QuestionCard {
         self.reasons = String::new();
         self.choice = String::new();
         self.script = None;
+        self.answers = None;
     }
 
     /// The line that names each key and the answer it gives.
     fn keys(&self) -> String {
-        match &self.script {
-            Some(asked) => asked.keys.clone(),
-            None => format!(
-                "Enter — {}   ·   Escape — {}",
-                viewer_host::restriction::GO_AHEAD,
-                viewer_host::restriction::DO_NOT
-            ),
+        if let Some(asked) = &self.script {
+            return asked.keys.clone();
         }
+        let answers = self
+            .answers
+            .unwrap_or(viewer_host::restriction::Answers::GO_AHEAD_OR_NOT); // not a repair: the card's usual two.
+        format!("Enter — {}   ·   Escape — {}", answers.yes, answers.no)
     }
 
     /// The card's lines in a window `tall` device pixels high, each with whether it is this program's own,

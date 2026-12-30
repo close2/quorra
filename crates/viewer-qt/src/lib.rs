@@ -98,6 +98,13 @@ mod page;
 
 pub use host::{DELIVERED, Host, HostError, device_lane};
 
+/// How a command becomes bytes in the list of what a person has not saved: as it crosses to a confined
+/// worker (ADR 11291).
+pub const CODEC: viewer_host::left_unsaved::Codec = viewer_host::left_unsaved::Codec {
+    encode: viewer_confined::wire::encode_command,
+    decode: viewer_confined::wire::decode_command,
+};
+
 /// Builds the Qt window around a host, shows it, and runs the application.
 ///
 /// Blocks until the window is closed or `quit_after` milliseconds have passed, whichever comes

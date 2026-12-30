@@ -968,8 +968,8 @@ impl Host {
         }
     }
 
-    /// F6: the keyboard goes from the tools to the side panel, to the page, to the line above it and round again, and
-    /// backwards with Shift.
+    /// F6: the keyboard goes from the tools to the bar of the task, to the side panel, to the page, to the
+    /// line above it and round again, and backwards with Shift.
     fn go_round(&mut self, backwards: bool) {
         let tools = &self.ui.tools;
         let large = self.state.tools.form == Form::Large;
@@ -980,6 +980,7 @@ impl Host {
         };
         let stops: Vec<gtk4::Widget> = [
             first.clone(),
+            tools.bar.clone().upcast(),
             self.ui.tabs.clone().upcast(),
             self.ui.page_area.clone().upcast(),
         ]

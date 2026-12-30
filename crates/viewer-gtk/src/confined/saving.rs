@@ -10,9 +10,9 @@
 //! each exchange while the document holds an unsaved edit.
 //!
 //! **The broker writes, the worker never opens a path.** `Event::Appended` carries what the update
-//! appends across the pipe and nothing of the document, and [`viewer_host::saving::appended`]
-//! copies the file the worker was handed and writes the update after it, beside the document and
-//! never over it (ADRs 4031, 10158). A document held in memory has no file to copy, and its
+//! appends across the pipe and nothing of the document, and [`viewer_host::saving::save_update`]
+//! copies the file the worker was handed and writes the update after it, into the document's own
+//! file or beside it (ADRs 10158, 11289). A document held in memory has no file to copy, and its
 //! `Event::Saved` is the file whole, which [`viewer_host::saving::saved_update`] writes only where
 //! it begins with the document's own bytes, as §7.5.6 makes every update do (review 2385's W01, ADR
 //! 4039): a worker's answer is untrusted, and `quorra-confined` checks it the same way (ADR 5415).
@@ -21,6 +21,11 @@
 use gtk4::prelude::*;
 use viewer_core::{Answer, Command, Query};
 use viewer_host::answering::Answering as _;
+use viewer_host::keeping;
+use viewer_host::kept_settings::Value;
+use viewer_host::native_window::saves;
+use viewer_host::open_file::OpenFile;
+use viewer_host::saving::AsSaved;
 use viewer_host::typing::Step;
 
 use super::ConfinedWindow;
@@ -30,6 +35,9 @@ impl ConfinedWindow {
     /// A person asked to save: the clock, the language where it is stated, and the save, to the
     /// worker in that order — or the save held while the person is asked.
     pub(super) fn save(&mut self) {
+        if self.asks_where() {
+            return;
+        }
         let reads = matches!(
             self.heard.query(Query::SaveReadsTypingLanguage),
             Answer::SaveReadsTypingLanguage(true)
@@ -54,6 +62,84 @@ impl ConfinedWindow {
                 self.say("the save waits for the language you type in; answer the question first");
             }
         }
+    }
+
+    /// Reads what the person keeps about saving, where no tab has yet: page one is up, or a save came
+    /// before it.
+    pub(super) fn read_the_rest_of_the_settings(&mut self) {
+        let mut look = viewer_host::kept_settings::Look {
+            save: self.strip.save.get(),
+            ..Default::default()
+        };
+        let said = self.strip.keeper.borrow_mut().the_rest(&mut look);
+        self.strip.save.set(look.save);
+        for said in said {
+            self.say(&said);
+        }
+    }
+
+    /// Whether this save has to wait, because nobody has said yet where saves go: the question is
+    /// put, and its answer is kept and makes the save (ADR 11288).
+    fn asks_where(&mut self) -> bool {
+        self.read_the_rest_of_the_settings();
+        if self.copy_to.is_some()
+            || !keeping::asks_where(
+                self.strip.save.get(),
+                self.edits.unsaved(),
+                self.file.handed(),
+            )
+        {
+            return false;
+        }
+        let me = self.me.clone();
+        let standing = self.kept.standing();
+        let answer = std::rc::Rc::new(move |into: bool| {
+            later(&me, move |window| {
+                let to = keeping::answered(into);
+                window.strip.save.set(to);
+                let kept = window.strip.keeper.borrow().keep_or_say(Value::Save(to));
+                if let Some(said) = kept {
+                    window.say(&said);
+                }
+                if window.kept.standing() == standing {
+                    window.save();
+                } else {
+                    window.say(viewer_host::asker::ASKER_GONE);
+                }
+            });
+        });
+        self.put_the_question_of(
+            keeping::QUESTION_TITLE,
+            &keeping::question(),
+            keeping::ANSWERS,
+            answer,
+        );
+        true
+    }
+
+    /// *Save a Copy…*: the in-process window's dialogue, which is this process's, for the document
+    /// here now and for no other that took its place while the dialogue was up (ADR 9993).
+    pub(super) fn ask_for_a_copy(&mut self) {
+        let me = self.me.clone();
+        let standing = self.kept.standing();
+        crate::host::annotating::choose_a_copy(
+            self.window.upcast_ref(),
+            self.file.path(),
+            move |chosen| {
+                later(&me, move |window| match chosen {
+                    Ok(place) if window.kept.standing() == standing => {
+                        if viewer_host::saving::is_the_file(window.file.path(), &place) {
+                            window.say("that file is open here, so the copy needs another name; nothing was written");
+                            return;
+                        }
+                        window.copy_to = Some(place);
+                        window.save();
+                    }
+                    Ok(_) => window.say(saves::COPY_OF_ANOTHER),
+                    Err(said) => window.say(&said),
+                });
+            },
+        );
     }
 
     /// The language question, over this window, its answers given back to this document.
@@ -139,40 +225,60 @@ impl ConfinedWindow {
         save: (viewer_core::DocumentId, viewer_core::SaveNumber),
         bytes: &[u8],
     ) {
-        self.write_the_save(save, |path, handed| {
-            viewer_host::saving::saved_update(path, handed, bytes)
+        self.write_the_save(save, |file, copy, handed| {
+            match copy {
+                Some(place) => viewer_host::saving::copied_update(place, handed, bytes),
+                None => viewer_host::saving::saved_update(file.path(), handed, bytes),
+            }
+            .map(|said| (said, None))
         });
     }
 
     /// `Event::Appended`: [`Self::saved`], for a document this window opened on disk. The worker
-    /// sent what the update appends, and [`viewer_host::saving::appended`] copies the file it was
-    /// handed under it (ADR 10158).
+    /// sent what the update appends, and [`viewer_host::saving::save_update`] copies the file it was
+    /// handed under it, into the file itself or beside it (ADRs 10158, 11289).
     fn appended(
         &mut self,
         save: (viewer_core::DocumentId, viewer_core::SaveNumber),
         update: &viewer_core::Appended,
     ) {
-        self.write_the_save(save, |path, handed| {
-            viewer_host::saving::appended(path, handed, update)
+        let to = self.strip.save.get();
+        self.write_the_save(save, |file, copy, handed| {
+            if let Some(place) = copy {
+                let said = viewer_host::saving::copied_with_an_update(place, handed, update)?;
+                return Ok((said, None));
+            }
+            viewer_host::saving::save_update(file.path(), handed, update, to, file.stands())
+                .map(|landed| (landed.sentence(), landed.stands))
         });
     }
 
-    /// The save the person asked for, written by `write` from the document's path and the file the
-    /// worker was handed.
+    /// The save the person asked for, written by `write` from the document's file, the place chosen
+    /// for a copy where one was, and the bytes the worker was handed.
     fn write_the_save(
         &mut self,
         (document, save): (viewer_core::DocumentId, viewer_core::SaveNumber),
-        write: impl FnOnce(&std::path::Path, &pdf_syntax::FileBytes) -> Result<String, String>,
+        write: impl FnOnce(
+            &OpenFile,
+            Option<&std::path::Path>,
+            &pdf_syntax::FileBytes,
+        ) -> Result<(String, Option<AsSaved>), String>,
     ) {
+        let copy = self.copy_to.take();
         let Some(handed) = self.file.handed() else {
             self.say("a saved document arrived before it was asked for, and nothing was written");
             return;
         };
-        let said = write(self.file.path(), handed);
-        if said.is_ok() {
-            self.kept.saved(save);
-            self.dispatch(Command::Written { document, save });
+        match write(&self.file, copy.as_deref(), handed) {
+            Ok((said, stands)) => {
+                if stands.is_some() {
+                    self.file.saved_into(stands);
+                }
+                self.kept.saved(save);
+                self.dispatch(Command::Written { document, save });
+                self.say(&said);
+            }
+            Err(refusal) => self.say(&refusal),
         }
-        self.say(&said.unwrap_or_else(|refusal| refusal));
     }
 }

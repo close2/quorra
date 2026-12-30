@@ -168,6 +168,7 @@ impl App {
         }
         let started = std::time::Instant::now();
         let mut stages = Stages::default();
+        let mut first = false;
         let outcome = self.present(&mut stages);
         stages.total = started.elapsed();
         if matches!(outcome, Some(Rendered::Presented | Rendered::Raster(_))) {
@@ -176,6 +177,7 @@ impl App {
             if !self.launched {
                 self.launched = true;
                 self.arrival_due = true;
+                first = true;
             }
             self.launch.arrived(self.trace, &stages);
             // **After the timeline is closed, never before it.** Everything the accessibility
@@ -203,6 +205,10 @@ impl App {
         if stages.presented {
             self.cadence.presented(std::time::Instant::now());
             self.settle_cadence();
+            // The tools, which page one's frame went without.
+            if first {
+                self.redraw();
+            }
         }
         let outcome_said = match (&outcome, stages.approximated) {
             (None, Some(from)) => from.word().to_owned(),
