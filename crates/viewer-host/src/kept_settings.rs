@@ -326,7 +326,7 @@ fn line(text: &str) -> Option<&str> {
     .then_some(text)
 }
 
-/// `text` between quotation marks, as the file writes a text ([`file`]'s module reads it back).
+/// `text` between quotation marks, as the file writes a text ([`mod@file`]'s module reads it back).
 fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }

@@ -730,7 +730,7 @@ would leave out something the person did is refused whole and nothing is written
    host's `/M` only on what a person made or retyped, ADR 7989, and on what a person made a
    `/CreationDate` at the same instant and an `/NM` of its own, ADR 9376), a free text note
    of the file's own that a person retyped (`write_retypings`), every annotation a person moved,
-   resized or deleted, or an import replaced under its Table 166 `/NM` (ADR 8357)
+   resized, gave another colour (ADR 11380) or deleted, or an import replaced under its Table 166 `/NM` (ADR 8357)
    (`write_rearrangements`: the annotation again under its own number, or the
    page's `/Annots` without it, its objects marked free and its §14.7.5.3 object reference taken out
    of its structure element — found through its `/StructParent`, or searched for from the root where
