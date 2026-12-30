@@ -201,6 +201,7 @@ internal static class ListDialogue
         try
         {
             ContentDialogResult result = await card.ShowAsync();
+            form.Tell();
             return result == ContentDialogResult.Primary ? (form.Ticked, 0) : null;
         }
         finally
@@ -250,6 +251,7 @@ internal static class ListDialogue
         private readonly AskedList asked;
         private readonly List<CheckBox> ticks = new();
         private readonly List<PasswordBox> lines = new();
+        private readonly List<(int At, PasswordBox Line)> told = new();
 
         internal Form(AskedList asked, IReadOnlyList<ListedRow> rows, StackPanel column, Func<string, Style> look)
         {
@@ -290,6 +292,16 @@ internal static class ListDialogue
             Judged?.Invoke(good);
         }
 
+        /// <summary>What stands in the lines, told once more: WinUI says that one changed only once it has
+        /// drawn it, which can be after Enter was pressed in it.</summary>
+        internal void Tell()
+        {
+            foreach ((int at, PasswordBox line) in told)
+            {
+                asked.Type(at, line.Password);
+            }
+        }
+
         /// <summary>The lines are emptied, so that they hold nothing until they are collected.</summary>
         internal void Forget()
         {
@@ -326,6 +338,7 @@ internal static class ListDialogue
                         }
                     };
                     lines.Add(line);
+                    told.Add((at, line));
                     var words = new StackPanel { Spacing = 4 };
                     words.Children.Add(Words(row.Title));
                     if (row.Sentence.Length > 0)

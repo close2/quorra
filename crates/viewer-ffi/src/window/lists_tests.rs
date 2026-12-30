@@ -27,6 +27,10 @@ fn opened(test: &str) -> (Window, PathBuf) {
     let path = directory.join("letter.pdf");
     std::fs::write(&path, SIGNED).expect("the document");
     let mut window = on(&path);
+    // The first resize joins the open for a while only, which a busy machine can be longer than.
+    until(&mut window, "the document opens", |window| {
+        window.state.awaiting.is_none()
+    });
     let _ = said(&mut window);
     (window, directory)
 }

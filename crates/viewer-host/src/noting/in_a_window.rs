@@ -2,7 +2,7 @@
 //! C interface's.
 
 use pdf_syntax::ObjectId;
-use viewer_core::{Answer, PointerAction, PopupWindow, Query};
+use viewer_core::{Answer, Edit, PointerAction, PopupWindow, Query};
 
 use super::{Came, NO_BOX, Noting, Shown, beside_the_marking};
 use crate::answering::Answering;
@@ -109,13 +109,26 @@ pub fn named<W: NativeWindow + ?Sized>(window: &mut W, act: WindowAct) -> bool {
 /// `act` chosen for `comment` in the menu under the pointer: the comment's box is put up, and the act is
 /// done in it.
 pub fn for_a_note<W: NativeWindow + ?Sized>(window: &mut W, comment: ObjectId, act: WindowAct) {
+    box_of(window, comment);
+    named(window, act);
+}
+
+/// `deed` was asked of what is chosen in the list, of which `comment` is the first, by a person without a
+/// name: that comment's box is put up and asks for it ([`Noting::ask_for_a_name`]).
+pub fn for_a_name<W: NativeWindow + ?Sized>(window: &mut W, comment: ObjectId, deed: Edit) {
+    box_of(window, comment);
+    let came = window.state_mut().showing.noting.ask_for_a_name(deed);
+    carry(window, came);
+}
+
+/// The box of `comment` is put up.
+fn box_of<W: NativeWindow + ?Sized>(window: &mut W, comment: ObjectId) {
     let state = window.state_mut();
     let came = state.showing.noting.open_on(&state.viewer, comment);
     carry(window, came);
     let state = window.state_mut();
     let popups = crate::popup::open(&state.viewer);
     state.showing.noting.follow(&state.viewer, &popups);
-    named(window, act);
 }
 
 /// `n`: with words marked, a box for a note beside them; otherwise the tool is taken up, or put down,

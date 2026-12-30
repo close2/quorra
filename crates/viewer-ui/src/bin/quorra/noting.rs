@@ -628,6 +628,16 @@ impl App {
         self.note_named(act);
     }
 
+    /// `deed` was asked of what is chosen in the list by a person without a name: the box of `comment`, the
+    /// first of them, asks for it and then does the deed.
+    pub(crate) fn name_for(&mut self, comment: pdf_syntax::ObjectId, deed: viewer_core::Edit) {
+        self.at_the_box(|noting, viewer, _| noting.open_on(viewer, comment));
+        self.at_the_box(|noting, viewer, _| {
+            noting.follow(viewer, &viewer_host::popup::open(viewer));
+            noting.ask_for_a_name(deed)
+        });
+    }
+
     /// Whether `command` marks everything, which brings the bar for the keyboard.
     pub(crate) fn marks_all(command: &Command) -> bool {
         matches!(command, Command::Select(Selection::All))

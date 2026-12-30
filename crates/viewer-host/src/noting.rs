@@ -31,8 +31,8 @@ pub(crate) mod reading;
 mod tests;
 
 pub use in_a_window::{
-    at_the_box, beside_the_popups, carry, clicked, for_a_note, named, note_by_key, pressed_beside,
-    shown, tool_by_key,
+    at_the_box, beside_the_popups, carry, clicked, for_a_name, for_a_note, named, note_by_key,
+    pressed_beside, shown, tool_by_key,
 };
 pub use place::{MARGIN, beside, beside_the_marking, free_of};
 pub use reading::{Line, state_said, thread};
@@ -91,8 +91,9 @@ pub enum Writing {
 pub enum Then {
     /// An answer is written.
     Reply,
-    /// This state is set.
-    State(CommentState),
+    /// What was asked for is done: one state for one comment, or for all that were chosen
+    /// ([`Noting::ask_for_a_name`]).
+    Deed,
 }
 
 /// The box's buttons.
@@ -250,6 +251,8 @@ struct Open {
     seen: Option<PopupWindow>,
     /// A box opened by name rather than by a click waits for its popup.
     awaited: bool,
+    /// What is done once the name is given, which may be about more comments than this one.
+    deed: Option<Edit>,
     /// The new note is about the words that are marked, which stay in sight.
     of_words: bool,
 }
@@ -338,6 +341,7 @@ impl Noting {
             held: String::new(),
             seen,
             awaited,
+            deed: None,
             of_words: false,
         });
     }
@@ -362,6 +366,7 @@ impl Noting {
         if let Some(open) = &mut self.open {
             self.stage = self.stage.wrapping_add(1);
             open.writing = None;
+            open.deed = None;
             open.text.clear();
             open.held.clear();
         }
@@ -571,6 +576,7 @@ impl Noting {
         };
         let text = std::mem::take(&mut open.text);
         let empty = text.trim().is_empty();
+        let deed = open.deed.take();
         match (writing, open.about) {
             (Writing::Note, About::New(place)) => {
                 self.open = None;
@@ -605,7 +611,7 @@ impl Noting {
                     said: None,
                 }
             }
-            (Writing::Name(then), About::Comment(to)) => {
+            (Writing::Name(then), About::Comment(_)) => {
                 let mut send: Vec<Command> =
                     preferences.name_the_reader(&text).into_iter().collect();
                 match then {
@@ -613,16 +619,16 @@ impl Noting {
                         self.write(Writing::Reply, String::new());
                         Came { send, said: None }
                     }
-                    Then::State(_) if empty => {
+                    Then::Deed if empty => {
                         self.read();
                         Came {
                             send,
                             said: Some(NAMELESS),
                         }
                     }
-                    Then::State(state) => {
+                    Then::Deed => {
                         self.read();
-                        send.push(Command::Edit(Edit::State { to, state }));
+                        send.extend(deed.map(Command::Edit));
                         Came { send, said: None }
                     }
                 }
@@ -719,14 +725,30 @@ impl Noting {
                 said: Some(NO_BOX),
             };
         };
+        let deed = Edit::State { to, state };
         if preferences.author_text().is_empty() {
-            self.write(Writing::Name(Then::State(state)), String::new());
-            return Came::default();
+            return self.ask_for_a_name(deed);
         }
         Came {
-            send: vec![Command::Edit(Edit::State { to, state })],
+            send: vec![Command::Edit(deed)],
             said: None,
         }
+    }
+
+    /// The box asks whose name `deed` is to be in, and does it when the name is kept. `deed` is whole, so
+    /// that what was asked of several comments is done to all of them and not to the box's alone.
+    pub fn ask_for_a_name(&mut self, deed: Edit) -> Came {
+        if !self.is_on_a_comment() {
+            return Came {
+                send: Vec::new(),
+                said: Some(NO_BOX),
+            };
+        }
+        self.write(Writing::Name(Then::Deed), String::new());
+        if let Some(open) = &mut self.open {
+            open.deed = Some(deed);
+        }
+        Came::default()
     }
 
     /// The box as a window draws it, or nothing where none is up or its comment is not there yet.

@@ -717,10 +717,9 @@ function Show-Comments([string]$look) {
       Type-Keys 'Cleo{ENTER}'
       Type-Keys '{ESC}'
       $null = Test-Gone $id 'NoteBox'
-      Press (Get-Button $id 'Accept')
-      $one = Get-Change $id '*word 3*Accepted*'
-      $other = Get-Change $id '*word 4*Accepted*'
-      Verdict ($null -ne $one -and $null -ne $other) 'and marks them both, which their rows say' "'$($one.Name)', '$($other.Name)'"
+      $one = Get-Change $id '*word 3*Accepted*Cleo*'
+      $other = Get-Change $id '*word 4*Accepted*Cleo*'
+      Verdict ($null -ne $one -and $null -ne $other) 'and marks them both in the whole of that name once it is given, which their rows say' "'$($one.Name)', '$($other.Name)'"
       Shoot "$look-comments-accepted"
     }
     Step "a comment ticked and opened in $look" {
@@ -758,7 +757,9 @@ function Show-Comments([string]$look) {
       Start-Sleep -Milliseconds 900
       Verdict ([bool]$pale.Help) 'and a switch, which says what it does, draws the others pale on the page' "$($pale.Help)"
       Shoot "$look-comments-search"
-      if ($offer) { Press $offer }
+      # The ways to go on are there while somebody is at the search, which the switch was not.
+      (Get-Over $id 'CommentSearch').Element.SetFocus()
+      Press (Get-Button $id 'By Ben*')
       Start-Sleep -Milliseconds 700
       $typed = (Get-Pattern (Get-Over $id 'CommentSearch') $value).Current.Value
       Verdict ($typed -eq 'by:Ben ') 'a way that is taken stands in the search' "'$typed'"

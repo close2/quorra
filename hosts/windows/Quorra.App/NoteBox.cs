@@ -210,16 +210,18 @@ internal sealed class NoteBox
         }
         bool hadIt = box is not null && area.XamlRoot is not null
             && Faces.IsWithin(FocusManager.GetFocusedElement(area.XamlRoot) as DependencyObject, box);
-        if (box is not null)
-        {
-            area.OverLayer.Children.Remove(box);
-        }
+        Border? before = box;
         read?.Dispose();
         read = now;
         box = null;
         reads = null;
         row = null;
+        // First of all, since taking the box away takes the keyboard from its field, which is no box's now.
         field = null;
+        if (before is not null)
+        {
+            area.OverLayer.Children.Remove(before);
+        }
         first = null;
         if (now is null)
         {
@@ -325,7 +327,7 @@ internal sealed class NoteBox
         foreach (BoxButton button in shown.Buttons)
         {
             ButtonBase made = Button(button,
-                () => commit("a button of the box", open => open.NoteBoxPress(button.Which)), say);
+                () => Take("a button of the box", open => open.NoteBoxPress(button.Which)), say);
             // Beneath the box: over the button it would lie on the words that are read. WinUI shows it to whom
             // the keyboard is on it, too.
             ToolTipService.SetPlacement(made, PlacementMode.Bottom);
@@ -357,12 +359,12 @@ internal sealed class NoteBox
         if (keeps)
         {
             e.Handled = true;
-            commit("the note kept", open => open.NoteBoxPress(Native.QUORRA_BOX_BUTTON_KEEP));
+            Take("the note kept", open => open.NoteBoxPress(Native.QUORRA_BOX_BUTTON_KEEP));
         }
         else if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
-            commit("the box left", open => open.NoteBoxLeave());
+            Take("the box left", open => open.NoteBoxLeave());
         }
     }
 
@@ -453,14 +455,26 @@ internal sealed class NoteBox
         }
         AutomationProperties.SetName(typed, shown.FieldLabel);
         AutomationProperties.SetAutomationId(typed, "NoteField");
-        typed.TextChanged += (_, _) => guard("a note typed", () =>
-        {
-            if (ReferenceEquals(typed, field))
-            {
-                window()?.NoteBoxTyped(typed.Text.ReplaceLineEndings("\n"));
-            }
-        });
+        typed.TextChanged += (_, _) => TellTheWords(typed);
+        // A press on the page keeps the words, and it can come before their event too.
+        typed.LosingFocus += (_, _) => TellTheWords(typed);
         return typed;
+    }
+
+    // What stands in the field, told to the library. WinUI says that a text changed only once it has drawn
+    // it, so a key or a button that takes the words tells them first, or their last letter would be missing.
+    private void TellTheWords(TextBox? typed) => guard("a note typed", () =>
+    {
+        if (typed is not null && ReferenceEquals(typed, field))
+        {
+            window()?.NoteBoxTyped(typed.Text.ReplaceLineEndings("\n"));
+        }
+    });
+
+    private void Take(string what, Action<QuorraWindow> take)
+    {
+        TellTheWords(field);
+        commit(what, take);
     }
 
     /// <summary>A button about a comment, here and in the list of them: <paramref name="press"/> where it can

@@ -287,8 +287,8 @@ fn several_are_deleted_in_one_step() {
     assert_eq!(past.len(), 1, "one step to undo");
 }
 
-/// Whoever has no name yet is asked for one before a state is set; the rows then say the state, in what is
-/// drawn and in what a screen reader says.
+/// Whoever has no name yet is asked for one before a state is set, and then every one that was chosen has it,
+/// in one step to undo; the rows say the state, in what is drawn and in what a screen reader says.
 #[test]
 fn a_state_waits_for_a_name_and_stands_in_the_rows() {
     let mut window = opened("states", &[&["one", "two"]]);
@@ -301,8 +301,9 @@ fn a_state_waits_for_a_name_and_stands_in_the_rows() {
     window.note_box_typed("Cleo");
     window.note_box_press(BoxButtonKind::Keep);
     window.note_box_leave();
-    window.comments_act(CommentActKind::Accept);
     caller.looks(&mut window);
+    let past = viewer_host::past::lines(&window.state.viewer, window.state.documents.focused());
+    assert_eq!(past.len(), 1, "one step to undo");
     for row in [1, 2] {
         for part in [CommentTextKind::Said, CommentTextKind::Spoken] {
             let words = said(&window, row, part);
