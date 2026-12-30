@@ -50,8 +50,9 @@ internal sealed class WindowPanels
         this.window = window;
         this.guard = guard;
         this.commit = commit;
+        // The keyboard's frame lies on the edges of a row, so what a row says keeps off them.
         list.ItemTemplate = (DataTemplate)XamlReader.Load(
-            "<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><StackPanel /></DataTemplate>");
+            "<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><StackPanel Padding=\"0,4\" /></DataTemplate>");
         navigation.PaneOpened += (_, _) => guard("a panel opened", Refresh);
         navigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => ShowInPane());
         ShowInPane();
@@ -358,13 +359,17 @@ internal sealed class WindowPanels
             Grid.SetColumn(title, 1);
             line.Children.Add(title);
         }
-        content.Children.Add(line);
         if (row.Detail.Length > 0)
         {
+            // Beneath the words it belongs to, and not beneath the button that folds.
+            line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             TextBlock detail = Text(row.Detail);
-            if (row.Change is not null || row.Depth > 0) detail.Margin = line.Margin;
-            content.Children.Add(detail);
+            Grid.SetColumn(detail, 1);
+            Grid.SetRow(detail, 1);
+            line.Children.Add(detail);
         }
+        content.Children.Add(line);
     }
 
     private void Folded(Button fold, PanelRow row)

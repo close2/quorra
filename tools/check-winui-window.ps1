@@ -323,11 +323,13 @@ function Fill([int]$process, [string]$words) {
 function Read-Field([int]$process) {
   (Get-Pattern (Wait-For $process { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60) $value).Current.Value
 }
-function Get-Button([int]$process, [string]$like, [int]$seconds = 12) {
-  Wait-For $process { $_.Name -like $like -and $_.Kind -eq 'Button' } $seconds
+# What these three look for is not called $like: Wait-For runs the block they give it, and there that name is
+# Wait-For's own, the block itself.
+function Get-Button([int]$process, [string]$called, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'Button' } $seconds
 }
-function Get-Text([int]$process, [string]$like, [int]$seconds = 12) {
-  Wait-For $process { $_.Name -like $like -and $_.Kind -eq 'Text' } $seconds
+function Get-Text([int]$process, [string]$called, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'Text' } $seconds
 }
 # A command by its words, from the list of all of them.
 function Run-Command([int]$process, [string]$words) {
@@ -338,8 +340,8 @@ function Run-Command([int]$process, [string]$words) {
   Start-Sleep -Milliseconds 500
 }
 # A row of the list What I Changed.
-function Get-Change([int]$process, [string]$like, [int]$seconds = 12) {
-  Wait-For $process { $_.Name -like $like -and $_.Kind -eq 'ListItem' } $seconds
+function Get-Change([int]$process, [string]$called, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'ListItem' } $seconds
 }
 function Click-On($one) {
   $at = $one.Element.Current.BoundingRectangle
@@ -897,7 +899,7 @@ try {
     $null = Wait-For $id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' }
     Start-Sleep -Seconds 1
     $task = Wait-For $id { $_.Name -eq 'Task' -and $_.Kind -eq 'ComboBox' }
-    foreach ($name in 'Comment', 'Edit', 'Pages', 'Form', 'Sign', 'Document') {
+    foreach ($name in 'Comment', 'Edit', 'Form', 'Sign', 'Document') {
       $before = Get-Spot $id 60 110
       $buttons = @(Read-Elements $id | Where-Object Kind -eq 'Button' | ForEach-Object Name)
       (Get-Pattern $task $expand).Expand()
@@ -914,9 +916,9 @@ try {
       Shoot "task-$($name.ToLowerInvariant())"
     }
     Push $id 600 40
-    Type-Keys '+{F6}+{F6}'
+    Type-Keys '+{F6}'
     $at = Get-Focus
-    Verdict ($at -like 'Button*' -or $at -like 'MenuItem*') 'Shift+F6 goes from the page to the bar above it' $at
+    Verdict ($at -in ($new | ForEach-Object { "Button '$_'" })) 'Shift+F6 goes from the page to the bar above it' $at
   }
 } finally {
   if (-not $told.HasExited) { Stop-Process -Id $id -Force }
@@ -1059,6 +1061,15 @@ try {
     $line = Get-Change $id '*Hedy*'
     $focus = Get-Focus
     Verdict ($null -ne $line -and $focus -like 'ListItem*Hedy*') 'the command shows the list with the keyboard on the newest line' "'$($line.Name)', the keyboard at $focus"
+    if ($line) {
+      $row = $line.Element.Current.BoundingRectangle
+      $text = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+      $says = @($line.Element.FindAll('Descendants', $text) | Where-Object { $_.Current.Name -match 'Hedy|^Page' } | ForEach-Object { $_.Current.BoundingRectangle })
+      Verdict ($says.Count -eq 2 -and $says[0].Left -eq $says[1].Left -and $says[1].Bottom -le $row.Bottom - 2) `
+        'its second line begins beneath the first and ends inside the row' `
+        "$(($says | ForEach-Object { "from $($_.Left) down to $($_.Bottom)" }) -join ', ') in a row down to $($row.Bottom)"
+    }
     Shoot 'what-i-changed'
     $undo = Wait-For $id { $_.Name -eq 'Undo' -and $_.Kind -eq 'Button' }
     Verdict ($undo.Help -like 'Takes back:*Hedy*') 'Undo says what it will take back' "'$($undo.Help)'"
@@ -1080,7 +1091,8 @@ try {
     Shoot 'what-i-changed-after'
   }
   Step 'a window that is ended with a change in it' {
-    # Written three seconds after the change, by a thread of its own.
+    # Written three seconds after the change, by a thread of its own; there may be one of an earlier change.
+    Start-Sleep -Seconds 5
     $deadline = (Get-Date).AddSeconds(20)
     do { Start-Sleep -Seconds 1; $lists = @(Get-ChildItem $unsaved -Filter '*.list' -ErrorAction SilentlyContinue) }
     while ($lists.Count -eq 0 -and (Get-Date) -lt $deadline)

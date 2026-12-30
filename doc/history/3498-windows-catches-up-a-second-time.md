@@ -14,8 +14,16 @@
 - **Left.** Nobody has seen the window yet: the check's new lines and photographs are CI's. The strip of tabs, title and author, and the shorter errands are not in it. On Windows a power cut in the moment after the swap
   may bring back the old file, whole (ADR 11320).
 
+- **CI's first look at the window**: 117 lines held and 10 did not. All ten were the check's own and not the window's. Three of its helpers called what they look for `$like`, which inside `Wait-For` is that function's own block, so they
+  found nothing that was there; and it asked for a task *Pages*, which no window offers yet. The photographs showed one fault of the window: the second line of a change stood beneath the button that
+  unfolds it, and the keyboard's frame cut it. It stands beneath the sentence now and off the frame, and the check has a line for it.
+
 **Gates.** On `1c0704e01` with this round's changes. Clippy with every target and warnings as errors over `viewer-ffi`, `-host`, `-qt`, `-gtk`, `-ui`, `windows-sandbox` and `pdf-vfs`, rustdoc over the four of them this round
 edits, the Windows lint, formatting and `tools/dotnet-check.sh`: exit 0. The tests of those four crates: 1495 run, 1494 passed; the one is the C program's count of row kinds and acts, which wanted the new numbers and passed with them.
 On a Windows 11 machine, cross-built: the save's and the kept list's tests 12 run, 12 passed; the window's behind the C interface about both, the list of changes, the line and the bar 14 run, 14 passed; `windows-sandbox` 4 run, 4 passed. There
 too the window's own project builds with its markup, exit 0, and `check-winui-window.ps1` parses without an error. The documents' tests: 612 run, 610 passed; the two wanted this paragraph and the teaching stages read, and passed once they were. Not run: the
 window itself and its check, which need a desktop and are CI's; the tests of the Qt, GTK and own-drawn windows, which were linted alone; every walk and the clocks.
+
+On the joined tree with `train-4` (3496's plain words): clippy over the viewer crates, the Windows lint and `tools/dotnet-check.sh`, exit 0; `viewer-host`, `-ffi` and `-core` 2574 run, 2574 passed, `plain_words` among them; Qt, GTK and
+own-drawn under Xvfb 909 run, 908 passed, the one being GTK's `shift_a_converts_in_the_worker_and_shift_escape_ends_it`, which passed alone three times of three; the documents' tests 612 run, 612 passed. The mended window's project was built with
+its markup on the Windows 11 machine, exit 0; the mended check parses there, and its three helpers find what they are given where the old one finds nothing. The check itself has not run again.
