@@ -182,7 +182,7 @@ pub use status::Status;
 pub use tabs::{TABS, number as number_of_a_tab};
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
-    AskedKind, AskedList, ListTextKind, Listed, ListedKind, MessageKind, MessageTextKind,
-    NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, Repainted, Said, WheelKind, Window,
-    WindowChrome, WindowExtents, WindowPlacement,
+    AskedKind, AskedList, BarKind, BoxButtonKind, BoxTextKind, ListTextKind, Listed, ListedKind,
+    MessageKind, MessageTextKind, NoteBox, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo,
+    Repainted, Said, WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement,
 };

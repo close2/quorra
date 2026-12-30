@@ -39,6 +39,7 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_matches", "Matches"),
     ("quorra_thumbnail", "Miniature"),
     ("quorra_popups", "Popups"),
+    ("quorra_note_box", "NoteBox"),
     ("quorra_structure", "Structure"),
     ("quorra_collection", "Collection"),
     ("quorra_preparation", "viewer_core::Preparation"),

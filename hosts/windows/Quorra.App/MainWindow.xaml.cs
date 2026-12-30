@@ -47,6 +47,8 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherQueueTimer timer;
     private readonly PageControls controls;
     private readonly PageNotes notes;
+    private readonly NoteBox noteBox;
+    private readonly MarkedBar markedBar;
     private readonly WindowDialogs dialogs;
     private readonly WindowPanels panels;
     private readonly ChromeState chrome = new();
@@ -163,7 +165,11 @@ public sealed partial class MainWindow : Window
         notes = new PageNotes(
             Area.NoteLayer,
             note => Commit("a popup closed", open => open.Activate(note.Number, note.Generation)),
+            note => Commit("a note opened", open => open.OpenNote(note.Number, note.Generation)),
             Log);
+        noteBox = new NoteBox(Area, FreeOfRows, Look, () => system.TextScaleFactor, () => window, Guard, Commit, Say,
+            ToThePage);
+        markedBar = new MarkedBar(Area, FreeOfRows, Look, () => commands, Commit, FromAMenu, ToThePage);
         timer = DispatcherQueue.CreateTimer();
         timer.IsRepeating = false;
         timer.Tick += (_, _) => Guard("the timer", () =>
@@ -318,6 +324,26 @@ public sealed partial class MainWindow : Window
             beside.Clear();
         }
         Settle();
+        if (window is QuorraWindow still)
+        {
+            noteBox.Place(still, now);
+        }
+    }
+
+    // The part of the page nothing of the window's lies over, in its logical pixels: beneath the bar of the
+    // task and the line, where they stand over the strip at its top.
+    private Rect FreeOfRows()
+    {
+        double top = 0;
+        foreach (FrameworkElement lies in new FrameworkElement[] { TaskOver, MessageOver })
+        {
+            if (lies.Visibility == Visibility.Visible)
+            {
+                top = Math.Max(top, lies.TransformToVisual(Area)
+                    .TransformBounds(new Rect(0, 0, lies.ActualWidth, lies.ActualHeight)).Bottom);
+            }
+        }
+        return new Rect(0, top, Area.ActualWidth, Math.Max(0, Area.ActualHeight - top));
     }
 
     // What the window owes, until it owes nothing, then its timer armed or stopped.
@@ -521,6 +547,12 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_POPUPS:
                 notes.Show(open.Popups(), scale);
+                break;
+            case Native.QUORRA_OWED_NOTE_BOX:
+                noteBox.Show(open, scale);
+                break;
+            case Native.QUORRA_OWED_MARKED_BAR:
+                markedBar.Become(open, owed.Changed, scale);
                 break;
             case Native.QUORRA_OWED_CLIPBOARD:
                 Copy(owed.Text);

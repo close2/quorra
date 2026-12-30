@@ -2134,7 +2134,7 @@ pub unsafe extern "C" fn quorra_window_popups_read(
     let (Some(window), Some(popups)) = (window.as_ref(), popups.as_mut()) else {
         return Status::NullArgument.code();
     };
-    hand_over(window.reads().popups(), popups)
+    hand_over(window.popups(), popups)
 }
 
 /// The shapes covering what is selected, in device pixels of the viewport, drawn over the frames

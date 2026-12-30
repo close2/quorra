@@ -118,11 +118,17 @@ pub enum OwedKind {
     /// Another window of this person's changed a setting: a list of settings that is up is read again,
     /// `quorra_window_list_again` (ADR 11347).
     Settings = 25,
+    /// The box of a note came, went, says something else or stands elsewhere:
+    /// `quorra_window_note_box_read` (ADR 11421).
+    NoteBox = 26,
+    /// The bar at the marked words comes, goes or is given the keyboard, `quorra_owed_marked_bar`
+    /// says which (ADR 11421).
+    MarkedBar = 27,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 26;
+    pub const COUNT: u32 = 28;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -160,6 +166,8 @@ impl OwedKind {
             23 => Self::FreeText,
             24 => Self::Close,
             25 => Self::Settings,
+            26 => Self::NoteBox,
+            27 => Self::MarkedBar,
             _ => return None,
         })
     }
@@ -194,6 +202,8 @@ impl OwedKind {
             Self::FreeText => "free text\0",
             Self::Close => "close\0",
             Self::Settings => "settings\0",
+            Self::NoteBox => "note box\0",
+            Self::MarkedBar => "marked bar\0",
         }
     }
 }
@@ -295,6 +305,10 @@ pub(crate) enum Owed {
     Close,
     /// The settings read again.
     Settings,
+    /// The box of a note read again.
+    NoteBox,
+    /// What becomes of the bar at the marked words.
+    MarkedBar(super::noting::BarKind),
 }
 
 impl Owed {
@@ -328,6 +342,8 @@ impl Owed {
             Self::FreeText(_) => OwedKind::FreeText,
             Self::Close => OwedKind::Close,
             Self::Settings => OwedKind::Settings,
+            Self::NoteBox => OwedKind::NoteBox,
+            Self::MarkedBar(_) => OwedKind::MarkedBar,
         }
     }
 
@@ -360,7 +376,9 @@ impl Owed {
             | Self::Popups
             | Self::Close
             | Self::Settings
-            | Self::Strip => None,
+            | Self::Strip
+            | Self::NoteBox
+            | Self::MarkedBar(_) => None,
         }
     }
 }
@@ -420,7 +438,7 @@ impl Owing {
                     None => self.records.push(Owed::Panels(later)),
                 }
             }
-            Owed::Place | Owed::Popups | Owed::Strip | Owed::Settings
+            Owed::Place | Owed::Popups | Owed::Strip | Owed::Settings | Owed::NoteBox
                 if self.records.contains(&owed) => {}
             Owed::Title(title) => {
                 match self
@@ -431,6 +449,12 @@ impl Owing {
                     Some(record) => *record = Owed::Title(title),
                     None => self.records.push(Owed::Title(title)),
                 }
+            }
+            Owed::MarkedBar(kind) => {
+                // What came last stands: a bar that comes and goes again is not made for nothing.
+                self.records
+                    .retain(|record| !matches!(record, Owed::MarkedBar(_)));
+                self.records.push(Owed::MarkedBar(kind));
             }
             owed => self.records.push(owed),
         }
@@ -589,6 +613,18 @@ impl Owing {
             None => Err(crate::Status::OutOfRange),
             Some(Owed::Script { question, .. }) => Ok(question),
             Some(_) => Err(crate::Status::WrongKind),
+        }
+    }
+
+    /// What becomes of the bar at the marked words, as the record at `index` says.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document`], for a kind that is not the bar's.
+    pub fn marked_bar(&self, index: usize) -> Result<super::noting::BarKind, crate::Status> {
+        match self.records.get(index).ok_or(crate::Status::OutOfRange)? {
+            Owed::MarkedBar(kind) => Ok(*kind),
+            _ => Err(crate::Status::WrongKind),
         }
     }
 
@@ -751,6 +787,8 @@ mod tests {
             OwedKind::FreeText => Owed::FreeText(words()),
             OwedKind::Close => Owed::Close,
             OwedKind::Settings => Owed::Settings,
+            OwedKind::NoteBox => Owed::NoteBox,
+            OwedKind::MarkedBar => Owed::MarkedBar(super::super::noting::BarKind::Comes),
         }
     }
 

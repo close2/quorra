@@ -234,6 +234,16 @@ public static void Click(int x, int y, bool right) {
   System.Threading.Thread.Sleep(80);
   mouse_event(right ? 0x10u : 0x4u, 0, 0, 0, UIntPtr.Zero);
 }
+public static void Drag(int x, int y, int toX, int toY) {
+  SetCursorPos(x, y);
+  System.Threading.Thread.Sleep(150);
+  mouse_event(0x2u, 0, 0, 0, UIntPtr.Zero);
+  for (int step = 1; step <= 8; step++) {
+    SetCursorPos(x + (toX - x) * step / 8, y + (toY - y) * step / 8);
+    System.Threading.Thread.Sleep(40);
+  }
+  mouse_event(0x4u, 0, 0, 0, UIntPtr.Zero);
+}
 public static void MenuKey() {
   keybd_event(0x5D, 0, 1, UIntPtr.Zero);
   keybd_event(0x5D, 0, 3, UIntPtr.Zero);
@@ -516,6 +526,89 @@ function Show-Settings([int]$id, [string]$look) {
   }
 }
 
+# Something that lies over the page, by the name this program gave it; nothing where it has gone.
+function Get-Over([int]$process, [string]$which, [int]$seconds = 6) {
+  Wait-For $process { try { $_.Element.Current.AutomationId -eq $which } catch { $false } } $seconds
+}
+function Test-Gone([int]$process, [string]$which) {
+  for ($look = 0; $look -lt 10; $look++) {
+    if ($null -eq (Get-Over $process $which 0)) { return $true }
+    Start-Sleep -Milliseconds 300
+  }
+  $false
+}
+
+# The bar at marked words and the box of a note (ADR 11421): with the mouse and with the keyboard alone.
+function Show-Notes([int]$id, [string]$look) {
+  Step "the bar at marked words in $look" {
+    Push $id 600 40
+    Type-Keys '^a'
+    $bar = Get-Over $id 'MarkedBar'
+    $menu = Read-Under $id 'For the marked words'
+    Verdict ($bar.Kind -eq 'ToolBar' -and (Test-Lines $menu 'Highlight', 'Underline', 'Strike Out', 'Note', 'Copy')) `
+      'a small bar with its commands comes beside words that were marked' $menu.Found
+    $dumb = @($menu.Lines | Where-Object { -not $_.Element.Current.HelpText })
+    Verdict ($dumb.Count -eq 0) 'each of which says what it will do' (($dumb | ForEach-Object Name) -join ', ')
+    $words = @{ Top = (Get-Spot $id 60 262).Y; Foot = (Get-Spot $id 60 236).Y }
+    Verdict ($menu.Room.Bottom -le $words.Top -or $menu.Room.Top -ge $words.Foot) 'it covers none of the words' `
+      "the bar from $($menu.Room.Top) to $($menu.Room.Bottom), the words from $($words.Top) to $($words.Foot)"
+    Shoot "$look-marked-bar"
+    Type-Keys '{TAB}'
+    $focus = Get-Focus
+    Verdict ($focus -eq "Button 'Highlight'") 'Tab goes into it' "the keyboard at $focus"
+    Type-Keys '{ESC}'
+    Verdict (Test-Gone $id 'MarkedBar') 'and Escape takes it away' "the keyboard at $(Get-Focus)"
+  }
+  Step "a note beside marked words in $look" {
+    Push $id 600 40
+    Type-Keys '^a'
+    Type-Keys 'n'
+    $box = Get-Over $id 'NoteBox'
+    Start-Sleep -Milliseconds 500
+    $focus = Get-Focus
+    Verdict ($box.Name -eq 'New note' -and $focus -eq "Edit 'Note'") 'N puts up the box of a new note with the keyboard in it' "'$($box.Name)', the keyboard at $focus"
+    Type-Keys 'ask Ada'
+    $has = (Get-Pattern (Get-Over $id 'NoteField') $value).Current.Value
+    Verdict ($has -eq 'ask Ada') 'which holds what is typed and no more' "'$has'"
+    Shoot "$look-new-note"
+    Type-Keys '^{ENTER}'
+    Verdict (Test-Gone $id 'NoteBox') 'Ctrl+Enter keeps it and the box goes' "the keyboard at $(Get-Focus)"
+  }
+  Step "the box of a comment in $look" {
+    Push $id 600 40
+    Push $id 370 175
+    $box = Get-Over $id 'NoteBox'
+    Start-Sleep -Milliseconds 500
+    $focus = Get-Focus
+    Verdict ($box.Kind -eq 'Group' -and $box.Name -like 'Comment*' -and $focus -eq "Button 'Reply'") `
+      'a click on a comment opens its box, with the keyboard on its first button' "$($box.Kind) '$($box.Name)', the keyboard at $focus"
+    $inside = $box.Element.Current.BoundingRectangle
+    $edge = (Get-Window $id).Element.Current.BoundingRectangle
+    Verdict ($inside.Left -ge $edge.Left -and $inside.Right -le $edge.Right -and $inside.Bottom -le $edge.Bottom) `
+      'the box stands inside the window' "the box $inside, the window $edge"
+    Shoot "$look-note-box"
+    Type-Keys '{ENTER}'
+    Start-Sleep -Milliseconds 500
+    if ((Get-Focus) -like "Edit 'Your name*") { Type-Keys 'Ada{ENTER}'; Start-Sleep -Milliseconds 500 }
+    $focus = Get-Focus
+    Verdict ($focus -eq "Edit 'Your answer'") 'Reply asks for the answer, after a name where there is none yet' "the keyboard at $focus"
+    Type-Keys 'the tide is in'
+    Shoot "$look-note-answer"
+    Type-Keys '^{ENTER}'
+    $said = Get-Text $id 'the tide is in'
+    Verdict ($null -ne $said) 'and the answer stands in the box' "'$($said.Name)'"
+    $toggle = [System.Windows.Automation.TogglePattern]
+    $done = { $_.Name -eq 'Done' -and $_.Kind -eq 'CheckBox' }
+    (Get-Pattern (Wait-For $id $done) $toggle).Toggle()
+    Start-Sleep -Milliseconds 900
+    $state = (Get-Pattern (Wait-For $id $done) $toggle).Current.ToggleState
+    Verdict ("$state" -eq 'On') 'Done marks the comment as dealt with' "$state"
+    Shoot "$look-note-done"
+    Type-Keys '{ESC}'
+    Verdict (Test-Gone $id 'NoteBox') 'and Escape closes the box' "the keyboard at $(Get-Focus)"
+  }
+}
+
 # The menu that is open under a name: its lines, and where it is.
 function Read-Under([int]$process, [string]$name, [int]$seconds = 6) {
   $menu = Wait-For $process { $_.Name -eq $name } $seconds
@@ -785,6 +878,18 @@ try {
     Shoot 'menu-words-find'
     $words.Element.SetFocus()
     Type-Keys '{ESC}'
+  }
+  Step 'the bar and the mouse' {
+    Push $id 600 40
+    $from = Get-Spot $id 62 248
+    $to = Get-Spot $id 200 248
+    [Quorra.Hand]::Drag($from.X, $from.Y, $to.X, $to.Y)
+    $bar = Get-Over $id 'MarkedBar'
+    Verdict ($null -ne $bar) 'words marked with the mouse bring the bar beside them' "$($bar.Kind) '$($bar.Name)'"
+    Shoot 'marked-bar-mouse'
+    $away = Get-Spot $id 600 40
+    [Quorra.Hand]::Drag($away.X, $away.Y, $away.X, $away.Y)
+    Verdict (Test-Gone $id 'MarkedBar') 'which goes with the pointer or a press' ''
   }
   Step 'the menu of a comment' {
     Push $id 600 40
@@ -1431,6 +1536,7 @@ function Show-Papers([string]$look) {
       Verdict ($title.Name -like '*nothing yet*') 'Escape leaves it as it was' "'$($title.Name)'"
     }
     Show-Settings $id $look
+    Show-Notes $id $look
   } finally {
     if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }

@@ -574,6 +574,10 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
                 fresh.Add(again != 0);
             }
         }
+        if (kind == Native.QUORRA_OWED_MARKED_BAR)
+        {
+            Library.Check("quorra_owed_marked_bar", Native.quorra_owed_marked_bar(owed, index, &changed));
+        }
         int? panel = null;
         if (kind == Native.QUORRA_OWED_CHROME)
         {

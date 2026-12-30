@@ -84,6 +84,9 @@ mod made_again_tests;
 mod message_line;
 #[cfg(test)]
 mod message_line_tests;
+mod noting;
+#[cfg(test)]
+mod noting_tests;
 mod opening;
 #[cfg(test)]
 mod opening_tests;
@@ -144,6 +147,7 @@ pub use chrome::WindowChrome;
 pub use context_menu::AskedKind;
 pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
+pub use noting::{BarKind, BoxButtonKind, BoxTextKind, NoteBox};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
 pub use placement::{WindowExtents, WindowPlacement};
@@ -255,6 +259,8 @@ pub struct Window {
     pub(crate) look: Option<viewer_host::tools::Look>,
     /// The menu under the pointer that is open, or was closed with nothing chosen (ADR 11232).
     context_menu: Option<viewer_host::context_menu::Opened>,
+    /// The words being marked, which a bar is to come for (ADR 11421).
+    marking: noting::Marking,
     /// Why what was typed last into the page's or the size's field meant nothing; empty where it
     /// did.
     typed_wrong: String,
@@ -346,6 +352,7 @@ impl Window {
             typed_wrong: String::new(),
             line: message_line::Line::default(),
             context_menu: None,
+            marking: noting::Marking::default(),
             #[cfg(test)]
             holding: false,
         })
@@ -409,6 +416,9 @@ impl Window {
     pub fn resize(&mut self, width: u32, height: u32, scale: f32) -> Result<(), Status> {
         if width == 0 || height == 0 || !scale.is_finite() || scale <= 0.0 {
             return Err(Status::OutOfRange64);
+        }
+        if (width, height) != self.state.viewport {
+            self.put_the_bar_away();
         }
         self.scale = scale;
         // The caller's tick looks at a document still opening, so nothing is armed for it here.
@@ -573,6 +583,16 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
+        // Then the bar at the marked words, the box of a note and the tool: one step a press.
+        if matches!(key, viewer_host::Key::Escape) {
+            if self.key_at_the_bar(key, true) {
+                return (ActKind::Nothing, 0.0);
+            }
+            if self.state.showing.noting.is_open() {
+                self.note_box_leave();
+                return (ActKind::Nothing, 0.0);
+            }
+        }
         // The tool in the hand takes Escape next, and the task's bar after it, one step a press; the
         // selection stays.
         if matches!(key, viewer_host::Key::Escape) && self.step_back() {
@@ -586,6 +606,17 @@ impl Window {
         {
             self.after_the_gesture(pointed);
             self.settle();
+            return (ActKind::Nothing, 0.0);
+        }
+        let plain = held == viewer_host::Modifiers::default();
+        // The same with the *Note* tool puts a note there, whose box comes with it.
+        if matches!(key, viewer_host::Key::Enter) && plain && viewer_host::noting::tool_by_key(self)
+        {
+            self.owe_what_moved();
+            self.settle();
+            return (ActKind::Nothing, 0.0);
+        }
+        if self.key_at_the_bar(key, plain) {
             return (ActKind::Nothing, 0.0);
         }
         // The page has the keyboard: a control the caller placed over it that has it keeps its own
@@ -634,17 +665,21 @@ impl Window {
     /// caller's.
     fn act_on(&mut self, decided: viewer_host::Decided) -> (ActKind, f32) {
         match decided {
-            viewer_host::Decided::Activate { annotation, .. }
-            | viewer_host::Decided::Comment(annotation) => {
+            viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
+            viewer_host::Decided::Comment(comment) => self.open_the_box_of(comment),
             viewer_host::Decided::Send(command) => {
                 // A save asked for now is beside the document, whatever became of a copy asked for
                 // before it.
                 if matches!(command, Command::Save) {
                     self.state.copy_to = None;
                 }
+                let marked = matches!(command, Command::Select(viewer_core::Selection::All));
                 self.dispatch(command);
+                if marked {
+                    self.words_were_marked(viewer_host::marked_bar::By::TheKeyboard);
+                }
             }
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
@@ -674,6 +709,7 @@ impl Window {
         if self.state.held().is_some() {
             return;
         }
+        self.put_the_bar_away();
         self.dispatch(Command::Scroll { dx, dy });
         self.settle();
     }
@@ -711,6 +747,7 @@ impl Window {
         } else {
             viewer_core::Zoom::Out
         };
+        self.put_the_bar_away();
         for _ in 0..steps.unsigned_abs() {
             self.dispatch(Command::Zoom { zoom, at: Some(at) });
         }
@@ -750,7 +787,7 @@ impl Window {
                 self.repaint();
             }
         } else {
-            self.dispatch(Command::Pointer { at, action });
+            self.on_the_page(at, action);
         }
         let over = matches!(
             self.state.viewer.query(Query::LinkAt(at)),
@@ -758,6 +795,21 @@ impl Window {
         );
         self.settle();
         over
+    }
+
+    /// An event of the pointer that is the page's: it may bring up the box of a comment, and mark words.
+    fn on_the_page(&mut self, at: (f32, f32), action: viewer_core::PointerAction) {
+        use viewer_core::PointerAction;
+        match action {
+            PointerAction::Moved => self.the_pointer_leaves_the_bar(at),
+            PointerAction::Released => viewer_host::noting::clicked(&mut self.state, at),
+            PointerAction::Pressed => self.marking.pressed = true,
+            PointerAction::Dragged => {}
+        }
+        self.dispatch(Command::Pointer { at, action });
+        if action == PointerAction::Released && std::mem::take(&mut self.marking.pressed) {
+            self.words_were_marked(viewer_host::marked_bar::By::ThePointer(at));
+        }
     }
 
     /// What the keyboard holds, told to the core where it changed since it was last told: a
@@ -832,6 +884,7 @@ impl Window {
             // The fields of the document left are finished with while the core has it in front
             // (ADR 9752).
             self.leave_the_fields();
+            self.put_the_bar_away();
         }
         if self.take_the_front(id, false) {
             self.state.panels.owe_every();
@@ -1328,9 +1381,7 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
-            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => {
-                self.say(crate::menu::NO_BOX);
-            }
+            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {

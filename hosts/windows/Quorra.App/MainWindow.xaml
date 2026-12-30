@@ -28,6 +28,13 @@
                 <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- The box of a note and the bar at the marked words (NoteBox.cs, MarkedBar.cs). -->
+            <Style x:Key="OverThePage" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
             <!-- The line above the page (MessageLine.cs), in the colours WinUI gives the kinds of its InfoBar. -->
             <Style x:Key="MessageInforms" TargetType="Grid">
                 <Setter Property="Background" Value="{ThemeResource InfoBarInformationalSeverityBackgroundBrush}" />

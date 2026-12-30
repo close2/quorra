@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        579,
+        597,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -241,6 +241,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_window(&mut expected);
     the_menus_and_the_tools(&mut expected);
     the_ribbon(&mut expected);
+    the_box_of_a_note(&mut expected);
     the_settings(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
@@ -854,6 +855,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("F9", KeyKind::F9),
         ("Q", KeyKind::Q),
         ("N", KeyKind::N),
+        ("J", KeyKind::J),
     ] {
         expected.insert(format!("QUORRA_KEY_{name}"), kind as i64);
     }
@@ -1039,6 +1041,41 @@ fn the_settings(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
+/// The texts, fields and buttons of a note's box, and what becomes of the bar at the marked words
+/// (ADR 11421). The fields are what `NoteBox::field` answers.
+fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{BarKind, BoxButtonKind, BoxTextKind};
+    for (name, value) in [
+        ("BOX_NAME", BoxTextKind::Name as i64),
+        ("BOX_WHO", BoxTextKind::Who as i64),
+        ("BOX_WHEN", BoxTextKind::When as i64),
+        ("BOX_WORDS", BoxTextKind::Words as i64),
+        ("BOX_STATES", BoxTextKind::States as i64),
+        ("BOX_MORE", BoxTextKind::More as i64),
+        ("BOX_FIELD_LABEL", BoxTextKind::FieldLabel as i64),
+        ("BOX_FIELD_TEXT", BoxTextKind::FieldText as i64),
+        ("BOX_ANSWER_WHO", BoxTextKind::AnswerWho as i64),
+        ("BOX_ANSWER_WHEN", BoxTextKind::AnswerWhen as i64),
+        ("BOX_ANSWER_WORDS", BoxTextKind::AnswerWords as i64),
+        ("BOX_ANSWER_STATES", BoxTextKind::AnswerStates as i64),
+        ("BOX_BUTTON_LABEL", BoxTextKind::ButtonLabel as i64),
+        ("BOX_BUTTON_TIP", BoxTextKind::ButtonTip as i64),
+        ("BOX_FIELD_NONE", 0),
+        ("BOX_FIELD_LINES", 1),
+        ("BOX_FIELD_LINE", 2),
+        ("BOX_BUTTON_REPLY", BoxButtonKind::Reply as i64),
+        ("BOX_BUTTON_DONE", BoxButtonKind::Done as i64),
+        ("BOX_BUTTON_CHANGE", BoxButtonKind::Change as i64),
+        ("BOX_BUTTON_KEEP", BoxButtonKind::Keep as i64),
+        ("BOX_BUTTON_CLOSE", BoxButtonKind::Close as i64),
+        ("MARKED_BAR_GOES", BarKind::Goes as i64),
+        ("MARKED_BAR_COMES", BarKind::Comes as i64),
+        ("MARKED_BAR_ENTERED", BarKind::Entered as i64),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
+}
+
 /// The ribbon's lists, words, shapes, steps and what its letters reach (ADR 11204).
 fn the_ribbon(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::{ReachKind, RibbonKind, RibbonStep, RibbonTextKind, ShapeKind};
@@ -1132,6 +1169,8 @@ fn the_window(expected: &mut BTreeMap<String, i64>) {
         ("FREE_TEXT", OwedKind::FreeText),
         ("CLOSE", OwedKind::Close),
         ("SETTINGS", OwedKind::Settings),
+        ("NOTE_BOX", OwedKind::NoteBox),
+        ("MARKED_BAR", OwedKind::MarkedBar),
     ] {
         expected.insert(format!("QUORRA_OWED_{name}"), i64::from(kind.code()));
     }

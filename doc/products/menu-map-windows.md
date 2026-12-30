@@ -29,6 +29,8 @@ Since ADR [11419](../adr/11419-the-settings-cross-the-c-interface-as-the-list-th
 
 Since ADR [11420](../adr/11420-a-password-crosses-the-c-interface-line-by-line-and-is-wiped.md) *Save a Copy with a Password…* and *Save a Copy without a Password…* ask as the other windows do (`Lists.cs`, `Secrets.cs`).
 
+Since ADR [11421](../adr/11421-the-box-of-a-note-and-the-bar-cross-the-c-interface-as-two-records.md) a note is written, answered and marked in its box on the page, and a small bar comes beside words that were marked (`NoteBox.cs`, `MarkedBar.cs`).
+
 ## How much of it is there
 
 | | entries |
@@ -161,16 +163,16 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Strike Out |  | K | there elsewhere: by its key only | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath |  | ADR 10829 |
 | · | | | | | |
-| Note |  | N | dimmed, with its reason: a Windows window does not write notes; beneath it is there | N; in Comment | ADR 10829, 11354 |
+| Note |  | N | there | N; in Comment | ADR 10829, 11354, 11421 |
 | Text Box |  | T | there elsewhere: by its key only | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there elsewhere: a button in the window | Ctrl+Shift+D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: by its key only | M; in View | ADR 10976 |
 | · | | | | | |
-| Reply |  |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 10832, 11354 |
-| Done |  |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 10832, 11356 |
-| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 11356 |
+| Reply |  |  | there | in Comment | ADR 10832, 11354, 11421 |
+| Done |  |  | there | in Comment | ADR 10832, 11356, 11421 |
+| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there | in Comment | ADR 11356, 11421 |
 | My Tools |  |  | missing beneath |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath |  | ADR 10959 |
 | Add Comments from Files… |  |  | missing beneath |  | ADR 10959 |
@@ -286,7 +288,7 @@ All bars are missing today; the tools that exist are reached as the tables above
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out* as small pictures, then *Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note* as small pictures, then *Find…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|

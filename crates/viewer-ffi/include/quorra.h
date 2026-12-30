@@ -446,7 +446,8 @@ extern "C" {
 #define QUORRA_KEY_F9          47u
 #define QUORRA_KEY_Q           48u
 #define QUORRA_KEY_N           49u
-#define QUORRA_KEY_COUNT 50u
+#define QUORRA_KEY_J           50u
+#define QUORRA_KEY_COUNT 51u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -2661,7 +2662,11 @@ typedef struct quorra_owed quorra_owed;
                               * file is not to be saved (ADR 10054) */
 #define QUORRA_OWED_SETTINGS 25u /* another window of this person's changed a setting: a list of
                                  * settings that is up is read again, quorra_window_list_again */
-#define QUORRA_OWED_KIND_COUNT 26u
+#define QUORRA_OWED_NOTE_BOX 26u /* the box of a note came, went, says something else or stands
+                                 * elsewhere: quorra_window_note_box_read */
+#define QUORRA_OWED_MARKED_BAR 27u /* the bar at the marked words: quorra_owed_marked_bar says what
+                                   * becomes of it */
+#define QUORRA_OWED_KIND_COUNT 28u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2693,6 +2698,8 @@ typedef struct quorra_settings quorra_settings;
 typedef struct quorra_notice_list quorra_notice_list;
 /* The commands something typed may mean, freed with quorra_commands_free. */
 typedef struct quorra_commands quorra_commands;
+/* The box of a note, quorra_window_note_box_read's, freed with quorra_note_box_free. */
+typedef struct quorra_note_box quorra_note_box;
 /* A dialogue that is a list, quorra_window_list_read's, released with quorra_list_free. */
 typedef struct quorra_list quorra_list;
 
@@ -3121,6 +3128,7 @@ int32_t quorra_window_page_label(const quorra_window *window, size_t page, char 
 int32_t quorra_window_thumbnail_read(const quorra_window *window, size_t page,
                                      quorra_thumbnail **thumbnail);
 int32_t quorra_window_fields_read(const quorra_window *window, quorra_fields **fields);
+/* The open popups, less the one the box of a note stands for. */
 int32_t quorra_window_popups_read(const quorra_window *window, quorra_popups **popups);
 int32_t quorra_window_selection_quads(const quorra_window *window, quorra_quads **quads);
 int32_t quorra_window_highlight_quads(const quorra_window *window, quorra_quads **quads);
@@ -3628,6 +3636,84 @@ int32_t quorra_commands_text(const quorra_commands *commands, uint32_t part, siz
 /* A row was chosen from the list and is done with quorra_window_menu_choose: the next list asked for
  * with nothing typed begins with it. */
 int32_t quorra_window_command_used(quorra_window *window, size_t row);
+
+/* ------------------------------------------------------------------------------------------------
+ * The box of a note, where a person reads a comment with its answers and writes (ADR 11421). It comes
+ * for a comment that is clicked, for *Note*, and for the commands about a comment, each of which the
+ * window carries out; the caller draws it over the page and is owed a QUORRA_OWED_NOTE_BOX whenever it
+ * is to look at it again.
+ */
+#define QUORRA_BOX_NAME          0u  /* what a screen reader calls it */
+#define QUORRA_BOX_WHO           1u  /* who wrote the comment; empty where nobody says */
+#define QUORRA_BOX_WHEN          2u  /* when it was last changed, or empty */
+#define QUORRA_BOX_WORDS         3u  /* what it says; empty while its own words are in the field */
+#define QUORRA_BOX_STATES        4u  /* what people marked it as, a line for each */
+#define QUORRA_BOX_MORE          5u  /* the sentence for the answers not shown, or empty */
+#define QUORRA_BOX_FIELD_LABEL   6u  /* what the field is for */
+#define QUORRA_BOX_FIELD_TEXT    7u  /* what it holds as it is put up */
+#define QUORRA_BOX_ANSWER_WHO    8u  /* the same four of the answer at `index` */
+#define QUORRA_BOX_ANSWER_WHEN   9u
+#define QUORRA_BOX_ANSWER_WORDS  10u
+#define QUORRA_BOX_ANSWER_STATES 11u
+#define QUORRA_BOX_BUTTON_LABEL  12u /* the button at `index` */
+#define QUORRA_BOX_BUTTON_TIP    13u /* what it will do, or why it can do nothing now */
+/* The field: under the answers where one is written, and in place of the words otherwise. */
+#define QUORRA_BOX_FIELD_NONE  0u
+#define QUORRA_BOX_FIELD_LINES 1u /* many lines, which Ctrl+Enter keeps */
+#define QUORRA_BOX_FIELD_LINE  2u /* one, which Enter keeps */
+/* The buttons. */
+#define QUORRA_BOX_BUTTON_REPLY  0u
+#define QUORRA_BOX_BUTTON_DONE   1u
+#define QUORRA_BOX_BUTTON_CHANGE 2u
+#define QUORRA_BOX_BUTTON_KEEP   3u
+#define QUORRA_BOX_BUTTON_CLOSE  4u
+/* The box as it is now; QUORRA_NO_ANSWER while none is up. */
+int32_t quorra_window_note_box_read(const quorra_window *window, quorra_note_box **box);
+void quorra_note_box_free(quorra_note_box *box);
+/* The field it has, a QUORRA_BOX_FIELD_*, and how many answers and buttons. */
+int32_t quorra_note_box_shape(const quorra_note_box *box, uint32_t *field, size_t *answers,
+                              size_t *buttons);
+/* `part` is one of the texts above, and `index` is read for an answer's and a button's. Two-call idiom. */
+int32_t quorra_note_box_text(const quorra_note_box *box, uint32_t part, size_t index, char *out,
+                             size_t cap, size_t *needed);
+/* How far an answer stands in, 0 for one to the comment itself. */
+int32_t quorra_note_box_depth(const quorra_note_box *box, size_t index, size_t *depth);
+/* Which button, whether it can do something now, whether it is a tick, and whether that is on. */
+int32_t quorra_note_box_button(const quorra_note_box *box, size_t index, uint32_t *which, bool *enabled,
+                               bool *ticks, bool *on);
+/* Whether `other` is the same box in the same stage saying the same: a caller then moves the one it shows
+ * and leaves what is typed in it alone. */
+bool quorra_note_box_stands_as(const quorra_note_box *box, const quorra_note_box *other);
+/* Where a box of this size stands, all in device pixels of the viewport. `room` is four floats, the left,
+ * the top, the width and the height of the part of the page nothing of the caller's lies over. */
+int32_t quorra_window_note_box_place(const quorra_window *window, float wide, float tall,
+                                     const float *room, float *x, float *y);
+/* What the field holds, told after every key: a press beside the box keeps it. */
+int32_t quorra_window_note_box_typed(quorra_window *window, const char *text);
+int32_t quorra_window_note_box_press(quorra_window *window, uint32_t which);
+/* Escape: an answer that is written is left first, then the box. Nothing is written, and the words are
+ * there again when the box is opened next. */
+int32_t quorra_window_note_box_leave(quorra_window *window);
+/* The window of a comment was pressed, named by its popup: the box comes in its place. */
+int32_t quorra_window_open_note(quorra_window *window, uint32_t number, uint16_t generation);
+
+/* The small bar that comes beside words once they are marked, with commands of the menus. It takes no
+ * keyboard and is no more than a second way: any key, a scroll or the pointer gone away ends it. */
+#define QUORRA_MARKED_BAR_GOES    0u /* it goes, if it is up */
+#define QUORRA_MARKED_BAR_COMES   1u /* it is made anew and its place asked for */
+#define QUORRA_MARKED_BAR_ENTERED 2u /* Tab was pressed: the keyboard goes to its first button */
+int32_t quorra_owed_marked_bar(const quorra_owed *owed, size_t index, uint32_t *becomes);
+/* Its commands, each a row of the menus, done with quorra_window_menu_choose, which ends the bar. */
+int32_t quorra_window_marked_bar_count(const quorra_window *window, size_t *count);
+int32_t quorra_window_marked_bar_line(const quorra_window *window, size_t index, size_t *row);
+/* What a screen reader calls it. */
+int32_t quorra_window_marked_bar_name(const quorra_window *window, char *out, size_t cap, size_t *needed);
+/* Its place, as quorra_window_note_box_place's, `room` four floats; asked once each time it comes.
+ * QUORRA_NO_ANSWER where it would cover a marked word, and then none is shown. */
+int32_t quorra_window_marked_bar_place(quorra_window *window, float wide, float tall, const float *room,
+                                       float *x, float *y);
+/* Escape in it. */
+int32_t quorra_window_marked_bar_leave(quorra_window *window);
 
 /* ------------------------------------------------------------------------------------------------
  * The menu under the pointer: what a right click, a long press or the menu key offers for the thing it

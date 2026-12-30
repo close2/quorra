@@ -243,7 +243,8 @@ internal static partial class Native
     internal const uint QUORRA_KEY_F9 = 47;
     internal const uint QUORRA_KEY_Q = 48;
     internal const uint QUORRA_KEY_N = 49;
-    internal const uint QUORRA_KEY_COUNT = 50;
+    internal const uint QUORRA_KEY_J = 50;
+    internal const uint QUORRA_KEY_COUNT = 51;
 
     internal const uint QUORRA_ACT_NOTHING = 0;
     internal const uint QUORRA_ACT_SAY = 1;
@@ -645,7 +646,35 @@ internal static partial class Native
     internal const uint QUORRA_OWED_FREE_TEXT = 23;
     internal const uint QUORRA_OWED_CLOSE = 24;
     internal const uint QUORRA_OWED_SETTINGS = 25;
-    internal const uint QUORRA_OWED_KIND_COUNT = 26;
+    internal const uint QUORRA_OWED_NOTE_BOX = 26;
+    internal const uint QUORRA_OWED_MARKED_BAR = 27;
+    internal const uint QUORRA_OWED_KIND_COUNT = 28;
+
+    internal const uint QUORRA_BOX_NAME = 0;
+    internal const uint QUORRA_BOX_WHO = 1;
+    internal const uint QUORRA_BOX_WHEN = 2;
+    internal const uint QUORRA_BOX_WORDS = 3;
+    internal const uint QUORRA_BOX_STATES = 4;
+    internal const uint QUORRA_BOX_MORE = 5;
+    internal const uint QUORRA_BOX_FIELD_LABEL = 6;
+    internal const uint QUORRA_BOX_FIELD_TEXT = 7;
+    internal const uint QUORRA_BOX_ANSWER_WHO = 8;
+    internal const uint QUORRA_BOX_ANSWER_WHEN = 9;
+    internal const uint QUORRA_BOX_ANSWER_WORDS = 10;
+    internal const uint QUORRA_BOX_ANSWER_STATES = 11;
+    internal const uint QUORRA_BOX_BUTTON_LABEL = 12;
+    internal const uint QUORRA_BOX_BUTTON_TIP = 13;
+    internal const uint QUORRA_BOX_FIELD_NONE = 0;
+    internal const uint QUORRA_BOX_FIELD_LINES = 1;
+    internal const uint QUORRA_BOX_FIELD_LINE = 2;
+    internal const uint QUORRA_BOX_BUTTON_REPLY = 0;
+    internal const uint QUORRA_BOX_BUTTON_DONE = 1;
+    internal const uint QUORRA_BOX_BUTTON_CHANGE = 2;
+    internal const uint QUORRA_BOX_BUTTON_KEEP = 3;
+    internal const uint QUORRA_BOX_BUTTON_CLOSE = 4;
+    internal const uint QUORRA_MARKED_BAR_GOES = 0;
+    internal const uint QUORRA_MARKED_BAR_COMES = 1;
+    internal const uint QUORRA_MARKED_BAR_ENTERED = 2;
     internal const uint QUORRA_REPAINT_FRAMES = 1;
     internal const uint QUORRA_REPAINT_PLACES = 2;
     internal const uint QUORRA_REPAINT_MARKS = 4;

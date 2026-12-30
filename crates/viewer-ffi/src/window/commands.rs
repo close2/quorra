@@ -50,6 +50,7 @@ impl Window {
             self.say(why);
             return (ActKind::Nothing, 0.0);
         }
+        self.put_the_bar_away();
         let chosen = viewer_host::menu::chosen(SYSTEM, &mut self.state, entry);
         let answer = self.act_on(chosen.decided);
         if let Some(said) = chosen.said {
