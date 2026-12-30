@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        618,
+        631,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -909,6 +909,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("EARLIER_STATES", ActKind::EarlierStates),
         ("LOCKED_COPY", ActKind::LockedCopy),
         ("UNLOCKED_COPY", ActKind::UnlockedCopy),
+        ("OPEN_RECENT", ActKind::OpenRecent),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -1007,9 +1008,10 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
-/// What is read of a list of settings, and what its rows are (ADR 11419).
+/// What is read of a list of settings, what its rows are (ADR 11419), and what is read of a window without
+/// a document (ADR 11443).
 fn the_settings(expected: &mut BTreeMap<String, i64>) {
-    use viewer_ffi::{ListTextKind, ListedKind};
+    use viewer_ffi::{ListTextKind, ListedKind, StartTextKind};
     for (name, value) in [
         ("LIST_ROW_VALUE", ListTextKind::RowValue as i64),
         ("LIST_ROW_FIXED", ListTextKind::RowFixed as i64),
@@ -1037,6 +1039,19 @@ fn the_settings(expected: &mut BTreeMap<String, i64>) {
         ("LISTED_TEXT", ListedKind::Text as i64),
         ("LISTED_NUMBER", ListedKind::Number as i64),
         ("LISTED_FOLDER", ListedKind::Folder as i64),
+        ("LIST_OTHER", ListTextKind::Other as i64),
+        ("LISTED_GONE", ListedKind::Gone as i64),
+        ("START_OPEN", StartTextKind::Open as i64),
+        ("START_DROP_HERE", StartTextKind::DropHere as i64),
+        ("START_SAYS", StartTextKind::Says as i64),
+        ("START_LAST_FILES", StartTextKind::LastFiles as i64),
+        ("START_LAST_TIME", StartTextKind::LastTime as i64),
+        ("START_FORGET_ONE", StartTextKind::ForgetOne as i64),
+        ("START_FORGET_ALL", StartTextKind::ForgetAll as i64),
+        ("START_ROW", StartTextKind::Row as i64),
+        ("START_ROW_SENTENCE", StartTextKind::RowSentence as i64),
+        ("START_ROW_PLACE", StartTextKind::RowPlace as i64),
+        ("START_SAID", StartTextKind::Said as i64),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }
@@ -1208,6 +1223,8 @@ fn the_window(expected: &mut BTreeMap<String, i64>) {
         ("NOTE_BOX", OwedKind::NoteBox),
         ("MARKED_BAR", OwedKind::MarkedBar),
         ("COMMENTS", OwedKind::Comments),
+        ("FILE_OPENED", OwedKind::FileOpened),
+        ("FILE_FORGOTTEN", OwedKind::FileForgotten),
     ] {
         expected.insert(format!("QUORRA_OWED_{name}"), i64::from(kind.code()));
     }

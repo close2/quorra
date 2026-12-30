@@ -4,7 +4,8 @@
 //! **It is a program of its own as far as the document's window is concerned.** What was chosen in it
 //! is opened by starting this program again, in this one's place, with the words it was started with
 //! and the file after them. So a document chosen here opens exactly as one named on a command line
-//! does, by the one launch path there is and at its cost, and nothing of this stands on that path.
+//! does, by the one launch path there is and at its cost, and nothing of this stands on that path. Only
+//! behind the C interface a caller opens [`Start::chosen`] in the window it already has (ADR 11443).
 //!
 //! What is here is what every toolkit's window of the kind shares: what it shows, and what each press
 //! means. How it looks is the toolkit's.
@@ -65,8 +66,14 @@ impl Start {
             Value::RememberFiles(remember) => remember,
             _ => Remember::Ask, // not a repair: a name's value is always one of its own kind.
         };
+        Self::of(keeper.files(), remember)
+    }
+
+    /// [`Self::new`] of a list that is already found, for a caller with a place of its own for it.
+    #[must_use]
+    pub fn of(files: Files, remember: Remember) -> Self {
         let mut start = Self {
-            files: keeper.files(),
+            files,
             remember,
             listed: Vec::new(),
             last_time: Vec::new(),
@@ -171,6 +178,12 @@ impl Start {
     /// Every place the list names, for a window that has to take them out of the desktop's own list.
     pub fn every_place(&mut self) -> Vec<PathBuf> {
         self.files.every_place()
+    }
+
+    /// What was chosen, the first of it to be in front; nothing where nothing was.
+    #[must_use]
+    pub fn chosen(&self) -> &[Place] {
+        &self.chosen
     }
 
     /// The words this program is started with again: `typed`, with which it was started, and what was

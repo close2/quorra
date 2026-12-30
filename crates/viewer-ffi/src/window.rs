@@ -151,6 +151,7 @@ pub use commenting::{
     Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
 };
 pub use context_menu::AskedKind;
+pub(crate) use lists::HoldsSettings;
 pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
 pub use noting::{BarKind, BoxButtonKind, BoxTextKind, NoteBox};
@@ -934,6 +935,15 @@ impl Window {
         self.settle();
     }
 
+    /// `named` open in tabs behind the one in front, from the next call on that settles the window: the
+    /// first size it is told.
+    pub(crate) fn waits_behind(&mut self, named: impl Iterator<Item = viewer_host::Named>) {
+        for one in named {
+            self.state.arrivals.wait(one, true);
+            self.arrival_due = true;
+        }
+    }
+
     /// Closes the document in front and brings its neighbour forward, answering `true` where it
     /// was the last — closing the window, which is the caller's to do.
     ///
@@ -1430,9 +1440,12 @@ impl Window {
                 }
                 return ActKind::of(act);
             }
-            // The list alone is a dialogue a caller has no call for ([`crate::menu::wants_the_last_files`]).
+            // The list alone is the caller's to put up; it asks for it with [`Self::list_of`].
+            WindowAct::Remembered(viewer_host::remembered::Wants::List) => {
+                return ActKind::of(act);
+            }
             WindowAct::Remembered(wants) => {
-                let _list = self.remembered(wants);
+                let _ = self.remembered(wants);
                 return (ActKind::Nothing, 0.0);
             }
             WindowAct::SaveCopy => {
@@ -1805,6 +1818,21 @@ impl NativeWindow for Window {
 
     fn later_open_the_next(&mut self) {
         self.arrival_due = true;
+    }
+
+    fn on_the_desktop(&mut self, told: viewer_host::native_window::OnTheDesktop) {
+        use viewer_host::native_window::OnTheDesktop;
+        let named = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+        match told {
+            OnTheDesktop::Opened(path) => self.owing.owe(Owed::FileOpened(named(path))),
+            // A window that keeps no list told that one of nothing, and takes nothing out of it.
+            OnTheDesktop::Forgotten(_) if !self.state.files.has_a_list() => {}
+            OnTheDesktop::Forgotten(paths) => {
+                for path in paths {
+                    self.owing.owe(Owed::FileForgotten(named(path)));
+                }
+            }
+        }
     }
 
     fn repaint(&mut self) {

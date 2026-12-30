@@ -1116,9 +1116,29 @@ static int the_settings(const char *path)
            "\"%s\"; separations at ask: %s\n",
            taken ? 1 : 0, other ? 1 : 0, quorra_status_message(wrong),
            said == QUORRA_OK ? refusal : "", quorra_status_message(between));
+    /* A window without a document (ADR 11443): a handle that reads no file shows none, and one as delivered
+     * has the words and no files. */
+    quorra_settings *delivered = NULL;
+    quorra_start *start = NULL;
+    quorra_window *none = NULL;
+    char large[64] = {0};
+    int32_t unread = quorra_start_read(settings, &start);
+    if (!check("quorra_settings_kept", quorra_settings_kept(true, 800, 600, &delivered))
+        || !check("quorra_start_read", quorra_start_read(delivered, &start))
+        || !check("quorra_start_text", quorra_start_text(start, QUORRA_START_OPEN, 0, large, sizeof large, NULL))) {
+        quorra_start_free(start);
+        quorra_settings_free(delivered);
+        quorra_settings_free(settings);
+        return 0;
+    }
+    int32_t before = quorra_start_open_last_time(start, delivered, &none);
+    printf("without a document: \"%s\", %zu file(s); the last time: %s; under other settings: %s\n", large,
+           quorra_start_len(start), quorra_status_message(before), quorra_status_message(unread));
+    quorra_start_free(start);
+    quorra_settings_free(delivered);
     quorra_window *window = NULL;
     struct seen seen = {0};
-    int ok = taken && !other && wrong == QUORRA_WRONG_KIND && said == QUORRA_OK
+    int ok = unread == QUORRA_NO_ANSWER && before == QUORRA_NO_ANSWER && none == NULL && taken && !other && wrong == QUORRA_WRONG_KIND && said == QUORRA_OK
              && between == QUORRA_WRONG_KIND
              && check("quorra_window_open_under",
                       quorra_window_open_under(path, NULL, settings, &window));

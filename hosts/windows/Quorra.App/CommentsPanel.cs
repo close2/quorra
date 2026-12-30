@@ -72,6 +72,9 @@ internal sealed class CommentsPanel
     private IReadOnlyList<RowsRun> chosen = Array.Empty<RowsRun>();
     private IReadOnlyList<CommentAct> actsShown = Array.Empty<CommentAct>();
     private IReadOnlyList<CommentOffer> offersShown = Array.Empty<CommentOffer>();
+
+    // What had the keyboard when the search was asked to take it and could not yet.
+    private object? keyboardWas;
     private bool pinned;
     private bool asked;
 
@@ -127,7 +130,27 @@ internal sealed class CommentsPanel
 
     /// <summary>The keyboard into the search, once the panel is laid out.</summary>
     internal void TakeTheKeyboard() => room.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low,
-        () => search.Focus(FocusState.Keyboard));
+        () => guard("the keyboard in the comments", () =>
+        {
+            // The first time the panel is opened its search may not be on the screen yet, and refuses. It is
+            // asked again as the window is laid out, until a person has put the keyboard elsewhere.
+            if (!search.Focus(FocusState.Keyboard) && room.XamlRoot is XamlRoot root)
+            {
+                room.LayoutUpdated -= AskAgain;
+                keyboardWas = FocusManager.GetFocusedElement(root);
+                room.LayoutUpdated += AskAgain;
+            }
+        }));
+
+    private void AskAgain(object? sender, object e)
+    {
+        if (room.XamlRoot is not XamlRoot root || !ReferenceEquals(FocusManager.GetFocusedElement(root), keyboardWas)
+            || search.Focus(FocusState.Keyboard))
+        {
+            room.LayoutUpdated -= AskAgain;
+            keyboardWas = null;
+        }
+    }
 
     /// <summary>The list as the library has it now.</summary>
     internal void Show(QuorraWindow open)
@@ -205,6 +228,14 @@ internal sealed class CommentsPanel
             rests.Start();
             commit("the comments searched", open => open.SeekComments(typed));
         };
+        // The ways to go on are there while the keyboard is here, so they come back with it.
+        search.GotFocus += (_, _) => room.DispatcherQueue.TryEnqueue(() => guard("the ways to go on", () =>
+        {
+            if (search.Text.Length > 0 && offersShown.Count == 0 && Holds(search) && window() is QuorraWindow open)
+            {
+                Show(open);
+            }
+        }));
         search.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Down)

@@ -1,6 +1,6 @@
 //! The dialogues that are a list, for a caller to put up: the ticks of *Save a Clean Copy…* (ADR
 //! 11330), the states of *Earlier States…* (ADR 11332), the lines of *Save a Copy with a Password…* and
-//! what one without it means (ADRs 11375 and 11420), and the rows of *Settings…* and of *What This
+//! what one without it means (ADRs 11375 and 11420), the last files of *Open Recent…* (ADR 11442), and the rows of *Settings…* and of *What This
 //! Document May Do…* (ADRs 11346 and 11419). Their words and what an answer means are
 //! `viewer_host::list_dialogue`'s and `viewer_host::settings_dialogue`'s.
 
@@ -56,6 +56,8 @@ pub enum ListTextKind {
     Choose = 16,
     /// What the chooser that button opens is called.
     ChooseTitle = 17,
+    /// The second button, which does something else with the row that is chosen; empty without one.
+    Other = 18,
 }
 
 impl ListTextKind {
@@ -81,6 +83,7 @@ impl ListTextKind {
             15 => Self::Leads,
             16 => Self::Choose,
             17 => Self::ChooseTitle,
+            18 => Self::Other,
             _ => return None,
         })
     }
@@ -110,6 +113,8 @@ pub enum ListedKind {
     Number = 8,
     /// A folder of this machine, written or found with a chooser.
     Folder = 9,
+    /// One of a list that one row is chosen from, whose thing is gone: only the second button takes it.
+    Gone = 10,
 }
 
 /// The numbers of a row, `quorra_list_row`'s.
@@ -195,7 +200,7 @@ fn of_settings(
     let of_a_row = |said: fn(&Row) -> &str| Ok(said(on_its_page(pages, row)?.1).to_owned());
     match part {
         ListTextKind::Title => Ok(which.title().to_owned()),
-        ListTextKind::About | ListTextKind::Go => Ok(String::new()),
+        ListTextKind::About | ListTextKind::Go | ListTextKind::Other => Ok(String::new()),
         ListTextKind::Row => of_a_row(|row| row.title),
         ListTextKind::RowSentence => of_a_row(|row| row.sentence),
         ListTextKind::RowValue => of_a_row(Row::value),
@@ -236,6 +241,7 @@ fn of_one_answer(asked: &ListAsked, part: ListTextKind, row: usize) -> Result<St
         ListTextKind::Title => asked.title.clone(),
         ListTextKind::About => asked.about.join("\n"),
         ListTextKind::Go => asked.go.clone(),
+        ListTextKind::Other => asked.other.clone().unwrap_or_default(),
         ListTextKind::Row => at(row)?.title.clone(),
         ListTextKind::RowSentence => at(row)?.sentence.clone(),
         _ => String::new(),
@@ -254,7 +260,8 @@ fn ticks(asked: &ListAsked) -> usize {
 /// The numbers of a row of a list with one answer.
 fn asked_row(row: &ListRow) -> Listed {
     let (kind, held) = match row.role {
-        Role::Choice | Role::Gone => (ListedKind::Choice, false),
+        Role::Choice => (ListedKind::Choice, false),
+        Role::Gone => (ListedKind::Gone, false),
         Role::Tick(ticked) => (ListedKind::Tick, ticked),
         Role::Password => (ListedKind::Password, false),
         Role::Shows => (ListedKind::Shows, false),
@@ -269,7 +276,136 @@ fn asked_row(row: &ListRow) -> Listed {
     }
 }
 
+/// Whose settings a list of them shows and changes: a window's, or what is stated before there is one.
+pub(crate) trait HoldsSettings {
+    /// The pages as they are now.
+    fn pages_now(&mut self, which: Which) -> Vec<Page>;
+
+    /// A person changed `name`. What is answered beside the row of a change that holds is why it will be
+    /// forgotten.
+    fn changed(
+        &mut self,
+        which: Which,
+        name: viewer_host::kept_settings::Name,
+        given: Given<'_>,
+    ) -> Result<Option<String>, String>;
+
+    /// Every row on the page at `page` is as it was before anybody changed it.
+    fn given_back(&mut self, which: Which, page: usize) -> Option<String>;
+}
+
+impl HoldsSettings for Window {
+    fn pages_now(&mut self, which: Which) -> Vec<Page> {
+        let pages = self.settings_pages(which);
+        self.settle();
+        pages
+    }
+
+    fn changed(
+        &mut self,
+        which: Which,
+        name: viewer_host::kept_settings::Name,
+        given: Given<'_>,
+    ) -> Result<Option<String>, String> {
+        // The window says by itself what it could not keep.
+        self.setting_given(which, name, given).map(|()| None)
+    }
+
+    fn given_back(&mut self, which: Which, page: usize) -> Option<String> {
+        self.page_as_delivered(which, page);
+        None
+    }
+}
+
 impl AskedList {
+    /// *Settings…* of `of`.
+    pub(crate) fn of_settings(of: &mut impl HoldsSettings, which: Which) -> Self {
+        Self(Asked::Settings {
+            which,
+            pages: of.pages_now(which),
+            refused: None,
+        })
+    }
+
+    /// The rows of a list of settings as `of` has them now.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::WrongKind`] for a list that is no such one.
+    pub(crate) fn again(&mut self, of: &mut impl HoldsSettings) -> Result<(), Status> {
+        let Asked::Settings { which, pages, .. } = &mut self.0 else {
+            return Err(Status::WrongKind);
+        };
+        *pages = of.pages_now(*which);
+        Ok(())
+    }
+
+    /// A person changed the row at `row` of a list of `of`'s settings: to the word at `held`, on or off
+    /// as `held` is not 0, or to `typed`. It holds from now on, and the list is as it is afterwards.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where it was not taken, for [`ListTextKind::Refused`]'s reason;
+    /// [`Status::NullArgument`] for a row of text without one; [`Status::OutOfRange`] past the rows or
+    /// the words; and [`Status::WrongKind`] for a list that is answered once.
+    pub(crate) fn given(
+        &mut self,
+        of: &mut impl HoldsSettings,
+        row: usize,
+        held: usize,
+        typed: Option<&str>,
+    ) -> Result<(), Status> {
+        let Asked::Settings {
+            which,
+            pages,
+            refused,
+        } = &mut self.0
+        else {
+            return Err(Status::WrongKind);
+        };
+        let (_, changed) = on_its_page(pages, row)?;
+        let given = match &changed.holds {
+            Holds::Choice { words, .. } if held < words.len() => Given::Word(held),
+            Holds::Choice { .. } => return Err(Status::OutOfRange),
+            Holds::Switch(_) => Given::Switch(held != 0),
+            Holds::Text { .. } => Given::Text(typed.ok_or(Status::NullArgument)?),
+        };
+        let taken = of.changed(*which, changed.name, given);
+        let answer = taken.as_ref().map(|_| ()).map_err(|_| Status::NoAnswer);
+        *refused = match taken {
+            Ok(said) => said,
+            Err(why) => Some(why),
+        }
+        .map(|why| (row, why));
+        *pages = of.pages_now(*which);
+        answer
+    }
+
+    /// Every row on the page at `page` is what it was before anybody changed it, save what the
+    /// organisation fixed.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the pages, and [`Status::WrongKind`] for a list that is answered
+    /// once.
+    pub(crate) fn back(&mut self, of: &mut impl HoldsSettings, page: usize) -> Result<(), Status> {
+        let Asked::Settings {
+            which,
+            pages,
+            refused,
+        } = &mut self.0
+        else {
+            return Err(Status::WrongKind);
+        };
+        if page >= pages.len() {
+            return Err(Status::OutOfRange);
+        }
+        let first = pages.iter().take(page).map(|page| page.rows.len()).sum();
+        *refused = of.given_back(*which, page).map(|why| (first, why));
+        *pages = of.pages_now(*which);
+        Ok(())
+    }
+
     /// How many rows it has.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -405,7 +541,8 @@ impl Window {
     /// # Errors
     ///
     /// [`Status::WrongKind`] for an act that asks none, and [`Status::NoAnswer`] where no document is
-    /// open, and where the one in front is not to be changed and its reader obeys that, which is said.
+    /// open, where the one in front is not to be changed and its reader obeys that, and where no file is
+    /// remembered, the last two of which are said.
     pub fn list_of(&mut self, act: ActKind) -> Result<AskedList, Status> {
         match act {
             ActKind::Preferences => return Ok(self.settings_list(Which::Settings)),
@@ -413,7 +550,8 @@ impl Window {
             | ActKind::CleanCopy
             | ActKind::EarlierStates
             | ActKind::LockedCopy
-            | ActKind::UnlockedCopy => {}
+            | ActKind::UnlockedCopy
+            | ActKind::OpenRecent => {}
             _ => return Err(Status::WrongKind),
         }
         if !matches!(
@@ -425,6 +563,11 @@ impl Window {
         let of = match act {
             ActKind::CleanCopy => self.clean_copy_of_the_front(),
             ActKind::EarlierStates => ListOf::EarlierStates,
+            ActKind::OpenRecent => {
+                let recent = self.remembered(viewer_host::remembered::Wants::List);
+                self.settle();
+                recent.ok_or(Status::NoAnswer)?
+            }
             ActKind::LockedCopy | ActKind::UnlockedCopy => {
                 let locked = self.locked_copy_of_the_front(act == ActKind::UnlockedCopy);
                 self.settle();
@@ -442,13 +585,7 @@ impl Window {
 
     fn settings_list(&mut self, which: Which) -> AskedList {
         self.settings_offered(which);
-        let pages = self.settings_pages(which);
-        self.settle();
-        AskedList(Asked::Settings {
-            which,
-            pages,
-            refused: None,
-        })
+        AskedList::of_settings(self, which)
     }
 
     /// The rows of a list of settings as they are now: after [`crate::OwedKind::Settings`], and after
@@ -458,12 +595,7 @@ impl Window {
     ///
     /// [`Status::WrongKind`] for a list that is no such one.
     pub fn list_again(&mut self, list: &mut AskedList) -> Result<(), Status> {
-        let Asked::Settings { which, pages, .. } = &mut list.0 else {
-            return Err(Status::WrongKind);
-        };
-        *pages = self.settings_pages(*which);
-        self.settle();
-        Ok(())
+        list.again(self)
     }
 
     /// A person changed the row at `row` of a list of settings: to the word at `held`, on or off as
@@ -481,27 +613,9 @@ impl Window {
         held: usize,
         typed: Option<&str>,
     ) -> Result<(), Status> {
-        let Asked::Settings {
-            which,
-            pages,
-            refused,
-        } = &mut list.0
-        else {
-            return Err(Status::WrongKind);
-        };
-        let (_, changed) = on_its_page(pages, row)?;
-        let given = match &changed.holds {
-            Holds::Choice { words, .. } if held < words.len() => Given::Word(held),
-            Holds::Choice { .. } => return Err(Status::OutOfRange),
-            Holds::Switch(_) => Given::Switch(held != 0),
-            Holds::Text { .. } => Given::Text(typed.ok_or(Status::NullArgument)?),
-        };
-        let taken = self.setting_given(*which, changed.name, given);
-        *refused = taken.err().map(|why| (row, why));
-        *pages = self.settings_pages(*which);
-        let answer = refused.is_none();
+        let taken = list.given(self, row, held, typed);
         self.settle();
-        answer.then_some(()).ok_or(Status::NoAnswer)
+        taken
     }
 
     /// Every row on the page at `page` is what it was before anybody changed it, save what the
@@ -512,22 +626,9 @@ impl Window {
     /// [`Status::OutOfRange`] past the pages, and [`Status::WrongKind`] for a list that is answered
     /// once.
     pub fn list_back(&mut self, list: &mut AskedList, page: usize) -> Result<(), Status> {
-        let Asked::Settings {
-            which,
-            pages,
-            refused,
-        } = &mut list.0
-        else {
-            return Err(Status::WrongKind);
-        };
-        if page >= pages.len() {
-            return Err(Status::OutOfRange);
-        }
-        self.page_as_delivered(*which, page);
-        *refused = None;
-        *pages = self.settings_pages(*which);
+        let taken = list.back(self, page);
         self.settle();
-        Ok(())
+        taken
     }
 
     /// The list was answered: `ticked` for each row of ticks, `row` in a list of none. The caller does
@@ -547,6 +648,25 @@ impl Window {
         ticked: Vec<bool>,
         row: usize,
     ) -> Result<ActKind, Status> {
+        self.answered(list, ticked, row, false)
+    }
+
+    /// The button [`ListTextKind::Other`] names was pressed, on the row at `row`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the rows, and [`Status::WrongKind`] for a list without that button.
+    pub fn list_other(&mut self, list: &AskedList, row: usize) -> Result<(), Status> {
+        self.answered(list, Vec::new(), row, true).map(|_| ())
+    }
+
+    fn answered(
+        &mut self,
+        list: &AskedList,
+        ticked: Vec<bool>,
+        row: usize,
+        other: bool,
+    ) -> Result<ActKind, Status> {
         let Asked::Once {
             of,
             asked,
@@ -556,6 +676,9 @@ impl Window {
         else {
             return Err(Status::WrongKind);
         };
+        if other && asked.other.is_none() {
+            return Err(Status::WrongKind);
+        }
         let answered = if asked.is_a_choice() {
             row < asked.rows.len()
         } else {
@@ -568,14 +691,16 @@ impl Window {
             ticked,
             row,
             typed: typed.clone(),
-            // *Forget This File* stands in the list of the last files, which no act here asks.
-            other: false,
+            other,
         };
         if !asked.judged(&answer).good {
             return Err(Status::NoAnswer);
         }
         let mut next = ActKind::Nothing;
-        if self.state.showing.sitting() == *sitting {
+        if let ListOf::Recent(listed) = of {
+            // It is about no document, so another one in front changes nothing.
+            self.recent_chosen(listed, &answer);
+        } else if self.state.showing.sitting() == *sitting {
             if *of == ListOf::EarlierStates {
                 self.earlier_state_chosen(&answer);
             } else if let Some(copying) = of.copying(&answer) {

@@ -1,9 +1,10 @@
-//! The dialogues that are a list, called from C (ADRs 11330, 11332, 11389 and 11419).
+//! The dialogues that are a list, called from C (ADRs 11330, 11332, 11389, 11419 and 11442).
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{caller_array, copy_out, owned_text};
+use super::shared::{caller_array, copy_out, hand_over, owned_text};
 use crate::keyboard::ActKind;
+use crate::settings::Stated;
 use crate::status::Status;
 use crate::window::{AskedList, ListTextKind, Window};
 use core::ffi::{c_char, c_int};
@@ -13,7 +14,7 @@ fn answered(done: Result<(), Status>) -> c_int {
 }
 
 /// The list that `act` asks for: `QUORRA_ACT_CLEAN_COPY`, `QUORRA_ACT_EARLIER_STATES`,
-/// `QUORRA_ACT_LOCKED_COPY`, `QUORRA_ACT_UNLOCKED_COPY`, `QUORRA_ACT_PREFERENCES` or `QUORRA_ACT_RESTRICTIONS`.
+/// `QUORRA_ACT_LOCKED_COPY`, `QUORRA_ACT_UNLOCKED_COPY`, `QUORRA_ACT_OPEN_RECENT`, `QUORRA_ACT_PREFERENCES` or `QUORRA_ACT_RESTRICTIONS`.
 ///
 /// # Safety
 ///
@@ -361,4 +362,79 @@ pub unsafe extern "C" fn quorra_window_list_answer(
         }
         Err(status) => status.code(),
     }
+}
+
+/// The second button of a list whose rows one is chosen from was pressed, `QUORRA_LIST_OTHER`, on `row`.
+/// `QUORRA_WRONG_KIND` for a list without one.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_list_other(
+    window: *mut Window,
+    list: *const AskedList,
+    row: usize,
+) -> c_int {
+    let (Some(window), Some(list)) = (window.as_mut(), list.as_ref()) else {
+        return Status::NullArgument.code();
+    };
+    answered(window.list_other(list, row))
+}
+
+/// *Settings…* while there is no document, of what `settings` states: a list as
+/// `QUORRA_ACT_PREFERENCES`' is.
+///
+/// # Safety
+///
+/// See the module documentation. `list` receives an owning handle to be freed with
+/// [`quorra_list_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_settings_list_read(
+    settings: *mut Stated,
+    list: *mut *mut AskedList,
+) -> c_int {
+    let (Some(settings), Some(list)) = (settings.as_mut(), list.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    hand_over(settings.rows(), list)
+}
+
+/// [`quorra_window_list_give`] of such a list.
+///
+/// # Safety
+///
+/// See the module documentation. `typed` is null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_settings_list_give(
+    settings: *mut Stated,
+    list: *mut AskedList,
+    row: usize,
+    held: usize,
+    typed: *const c_char,
+) -> c_int {
+    let (Some(settings), Some(list)) = (settings.as_mut(), list.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    let Ok(typed) = owned_text(typed) else {
+        return Status::NotUtf8.code();
+    };
+    answered(settings.row_given(list, row, held, typed.as_deref()))
+}
+
+/// [`quorra_window_list_back`] of such a list.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_settings_list_back(
+    settings: *mut Stated,
+    list: *mut AskedList,
+    page: usize,
+) -> c_int {
+    let (Some(settings), Some(list)) = (settings.as_mut(), list.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    answered(settings.rows_back(list, page))
 }

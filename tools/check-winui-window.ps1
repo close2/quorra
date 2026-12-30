@@ -9,7 +9,8 @@
 # states and the menu over a signature asked of it (ADRs 11330, 11332 and 11388). Settings and What This Document May Do (ADRs
 # 11346 and 11419) are asked about in every look, and once in two windows together. Every window but those the settings are about is
 # started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
-# its lists of unsaved changes are put aside for those and put back (ADR 11275).
+# its lists of unsaved changes are put aside for those and put back (ADR 11275). The last files (ADRs 11442 to
+# 11444) are asked about in every look, in windows whose place for settings and lists is a folder of the check's own.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -127,11 +128,14 @@ function Press($one) { (Get-Pattern $one $invoke).Invoke() }
 
 # A caller that calls something of its own `$window` hides the program's place from this: PowerShell looks a name up
 # where the call stands, and does not tell `$window` from `$Window`.
-function Start-Window([string[]]$words, [switch]$Kept) {
-  if (-not $Kept) { $words = @('--as-delivered') + $words }
+# With `$At` the window keeps what it keeps in that folder, in place of this account's own.
+function Start-Window([string[]]$words, [switch]$Kept, [string]$At) {
+  $own = $env:LOCALAPPDATA
+  if (-not ($Kept -or $At)) { $words = @('--as-delivered') + $words }
   $given = @{ FilePath = (Resolve-Path $Window).Path; PassThru = $true }
   if ($words) { $given.ArgumentList = $words }
-  $started = Start-Process @given
+  if ($At) { $env:LOCALAPPDATA = $At }
+  try { $started = Start-Process @given } finally { $env:LOCALAPPDATA = $own }
   $null = $started.Handle
   $started
 }
@@ -1862,6 +1866,178 @@ try {
   Remove-Item $locked -ErrorAction SilentlyContinue
 }
 
+# The last files: the question once, the list, the place one stopped at, and a window without a document, which
+# lists them and shows the settings (ADRs 11402 to 11405 and 11442 to 11444). What is kept lies in a folder of this
+# function's own. `$Whole` asks for forgetting, a private window and the taskbar's list too, once.
+function Show-LastFiles([string]$look, [switch]$Whole) {
+  $at = Join-Path ([IO.Path]::GetTempPath()) "quorra-last-files-$look"
+  if (Test-Path $at) { Remove-Item $at -Recurse }
+  $null = New-Item -ItemType Directory $at
+  $first = Join-Path $at 'harbour.pdf'
+  $second = Join-Path $at 'lighthouse.pdf'
+  New-Document $first
+  New-Document $second
+  $list = Join-Path $at 'quorra\files.txt'
+  $script:began = @()
+  # The list as the disk has it, once it says what is wanted, or after twelve seconds.
+  function Read-List([string]$wanted) {
+    $deadline = (Get-Date).AddSeconds(12)
+    do {
+      $has = if (Test-Path $list) { (Get-Content $list -Encoding utf8) -join '; ' } else { 'no list' }
+      if ($has -like $wanted) { break }
+      Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    $has
+  }
+  # Whether the menu of this program's button in the taskbar names a file of this folder.
+  function Test-Taskbar([bool]$wanted) {
+    $lists = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\CustomDestinations'
+    $deadline = (Get-Date).AddSeconds(12)
+    do {
+      $has = $false
+      foreach ($one in Get-ChildItem $lists -File -ErrorAction SilentlyContinue) {
+        try { $has = $has -or [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($one.FullName)).Contains('harbour.pdf') -or
+          [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($one.FullName), 1, $one.Length - 1).Contains('harbour.pdf') } catch { }
+      }
+      if ($has -eq $wanted) { break }
+      Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    $has
+  }
+  $away = { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'CloseButton' }
+  try {
+    Step "the question about the last files in $look" {
+      $one = Start-Window "`"$first`"" -At $at
+      $script:began += $one
+      $null = Get-Spot $one.Id 0 0
+      Set-Size $one.Id $wide 760
+      $asks = Get-Text $one.Id 'Remember the files you open*'
+      Verdict ($null -ne $asks -and -not (Test-Path $list)) 'a new person is asked, and nothing is written before they answer' "'$($asks.Name)'; a list: $(Test-Path $list)"
+      Shoot "$look-files-asked"
+      Press (Get-Button $one.Id 'Remember')
+      $has = Read-List '*harbour.pdf*'
+      Verdict ($has -like '*harbour.pdf*') 'after a yes the file is written down' $has
+      Push $one.Id 600 40
+      Run-Command $one.Id 'open recent'
+      $row = Wait-For $one.Id { $_.Kind -eq 'ListItem' -and $_.Name -eq 'harbour.pdf' }
+      $forget = Get-Button $one.Id 'Forget This File'
+      Verdict ($null -ne $row -and $row.Help -like 'Less than an hour ago, in *' -and $null -ne $forget) `
+        "Open Recent$dots lists it with when and where, and can forget it" "'$($row.Name)': $($row.Help)"
+      Shoot "$look-files-recent"
+      Press (Wait-For $one.Id $away)
+      Start-Sleep -Milliseconds 700
+      Push $one.Id 600 40
+      Run-Command $one.Id 'next page'
+      Close-Window $one
+      Wait-Until-Closed $one
+    }
+    Step "the place one stopped at in $look" {
+      $one = Start-Window "`"$first`"" -At $at
+      $script:began += $one
+      $offer = Get-Text $one.Id 'You were on page 2.' 60
+      Shoot "$look-files-stopped"
+      Press (Get-Button $one.Id 'Go There')
+      Start-Sleep -Seconds 1
+      $page = Read-Page $one.Id
+      Verdict ($null -ne $offer -and $page.Words -eq '2') 'the place one stopped at is offered, and Go There goes to it' "'$($offer.Name)', then page $($page.Words)"
+      Close-Window $one
+      Wait-Until-Closed $one
+    }
+    Step "a window without a document in $look" {
+      $one = Start-Window @() -At $at
+      $script:began += $one
+      $row = Wait-For $one.Id { $_.Kind -eq 'Button' -and $_.Name -eq 'harbour.pdf' } 60
+      Set-Size $one.Id $wide 760
+      $again = Get-Button $one.Id 'Open What Was Open Last Time'
+      $forget = Get-Button $one.Id 'Forget This File: harbour.pdf'
+      Verdict ($null -ne $row -and $row.Help -like 'Less than an hour ago, in *' -and $null -ne $again -and $null -ne $forget) `
+        'it lists the last files, each with when, where and a button that forgets it' "'$($row.Name)': $($row.Help)"
+      $focus = Get-Focus
+      Verdict ($focus -eq "Button 'Open$dots'") "the keyboard is on Open$dots" $focus
+      Shoot "$look-files-start"
+      Send-Keys $one.Id '^,'
+      $up = Wait-Dialogue $one.Id 'Settings'
+      Open-Page $one.Id 'Comments and Forms'
+      $name = Get-Setting $one.Id 'Name on your comments'
+      $name.Element.SetFocus()
+      (Get-Pattern $name $value).SetValue('Ada')
+      Type-Keys '{ENTER}'
+      Shoot "$look-files-settings"
+      $kept = @(Get-ChildItem (Join-Path $at 'quorra') -Filter 'settings*.txt' | ForEach-Object { Get-Content $_.FullName }) -join '; '
+      Verdict ($up -and $kept -match 'Ada') "Settings$dots is there without a document, and a change is kept" $kept
+      $null = Close-Dialogue $one.Id
+      Press (Get-Button $one.Id 'Open What Was Open Last Time')
+      $title = Get-Title $one.Id '*harbour.pdf*'
+      Verdict ($title -like '*harbour.pdf*') 'what was open the last time opens in this window' "'$title'"
+      Close-Window $one
+      Wait-Until-Closed $one
+    }
+    if ($Whole) {
+      Step "a closed tab in $look" {
+        $one = Start-Window "`"$first`"", "`"$second`"" -At $at
+        $script:began += $one
+        $null = Get-Spot $one.Id 0 0
+        $null = Read-List '*lighthouse.pdf*'
+        Push $one.Id 600 40
+        Run-Command $one.Id 'next document'
+        $shown = Get-Title $one.Id '*lighthouse.pdf*'
+        Type-Keys '^w'
+        $left = Get-Title $one.Id '*harbour.pdf*'
+        Type-Keys '^+t'
+        $back = Get-Title $one.Id '*lighthouse.pdf*'
+        Verdict ($shown -like '*lighthouse*' -and $left -like '*harbour*' -and $back -like '*lighthouse*') `
+          'Reopen Closed Tab brings back the tab that was closed' "'$shown', '$left', then '$back'"
+        $taskbar = Test-Taskbar $true
+        Verdict $taskbar 'the menu of its button in the taskbar names the files' "named: $taskbar"
+        Close-Window $one
+        Wait-Until-Closed $one
+      }
+      Step "the last files forgotten in $look" {
+        Remove-Item $second
+        $one = Start-Window @() -At $at
+        $script:began += $one
+        $gone = Wait-For $one.Id { $_.Kind -eq 'Button' -and $_.Name -eq 'lighthouse.pdf' } 60
+        Verdict ($gone.Help -like 'It is not there any more*' -and -not $gone.Element.Current.IsEnabled) 'a file that is gone says so and opens nothing' "$($gone.Help)"
+        Shoot "$look-files-gone"
+        Press (Get-Button $one.Id 'Forget This File: lighthouse.pdf')
+        $said = Get-Text $one.Id 'lighthouse.pdf is forgotten.'
+        $rows = @(Read-Elements $one.Id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -like 'Forget This File: *' } | ForEach-Object Name)
+        Verdict ($null -ne $said -and $rows.Count -eq 1) 'one that is forgotten leaves the list, which is said' "'$($said.Name)'; left: $($rows -join ', ')"
+        Press (Get-Button $one.Id 'Forget All Files')
+        $said = Get-Text $one.Id 'All files are forgotten.'
+        Verdict ($null -ne $said -and -not (Test-Path $list)) 'Forget All Files takes the list away, file and all' "'$($said.Name)'; a list: $(Test-Path $list)"
+        $taskbar = Test-Taskbar $false
+        Verdict (-not $taskbar) 'and the taskbar names them no more' "named: $taskbar"
+        Close-Window $one
+        Wait-Until-Closed $one
+      }
+      Step "a private window in $look" {
+        $one = Start-Window '--private' -At $at
+        $script:began += $one
+        $says = Get-Text $one.Id 'This is a private window*' 60
+        Verdict ($null -ne $says) 'a private window without a document says what it is' "'$($says.Name)'"
+        Shoot "$look-files-private"
+        Close-Window $one
+        Wait-Until-Closed $one
+        $one = Start-Window '--private', "`"$first`"" -At $at
+        $script:began += $one
+        $null = Get-Spot $one.Id 0 0
+        $title = Get-Title $one.Id '*private window*'
+        Start-Sleep -Seconds 2
+        Verdict ($title -like '*private window*' -and -not (Test-Path $list)) 'with one its title says so, and nothing is written down' "'$title'; a list: $(Test-Path $list)"
+        Close-Window $one
+        Wait-Until-Closed $one
+      }
+    }
+  } finally {
+    $script:began | Where-Object { $_ -and -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force }
+    $script:began = @()
+    Remove-Item $at -Recurse -ErrorAction SilentlyContinue
+  }
+}
+
+Show-LastFiles 'light' -Whole
+
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
@@ -1936,6 +2112,7 @@ function Show-Look([string]$look) {
   }
   Show-Papers $look
   Show-Comments $look
+  Show-LastFiles $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

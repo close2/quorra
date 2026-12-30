@@ -447,12 +447,14 @@ pub enum ActKind {
     LockedCopy = 45,
     /// *Save a Copy without a Password…*: what it means, put up by the same call.
     UnlockedCopy = 46,
+    /// *Open Recent…*: the list of the last files put up, by the same call (ADR 11442).
+    OpenRecent = 47,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 47;
+    pub const COUNT: u32 = 48;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -507,6 +509,7 @@ impl ActKind {
             WindowAct::UnlockedCopy => Self::UnlockedCopy,
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
+            WindowAct::Remembered(viewer_host::remembered::Wants::List) => Self::OpenRecent,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
@@ -575,6 +578,7 @@ impl ActKind {
             44 => Self::EarlierStates,
             45 => Self::LockedCopy,
             46 => Self::UnlockedCopy,
+            47 => Self::OpenRecent,
             _ => return None,
         })
     }
@@ -630,6 +634,7 @@ impl ActKind {
             Self::EarlierStates => "EarlierStates\0",
             Self::LockedCopy => "LockedCopy\0",
             Self::UnlockedCopy => "UnlockedCopy\0",
+            Self::OpenRecent => "OpenRecent\0",
         }
     }
 

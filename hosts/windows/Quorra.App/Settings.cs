@@ -33,11 +33,53 @@ internal sealed record SettingRow(int At, Listed Is, string Title, string Senten
         && Is.Page == other.Is.Page && Is.Words == other.Is.Words && (Fixed.Length > 0) == (other.Fixed.Length > 0);
 }
 
-internal sealed unsafe partial class QuorraWindow
+/// <summary>Whose settings a list of them shows: a window's, or before there is one what it will begin with.</summary>
+internal interface IHoldsSettings
 {
     /// <summary>A person changed a row, to a word or on or off, or to <paramref name="typed"/>. Whether it was
     /// taken; the rows are read again after it either way.</summary>
-    internal bool Give(AskedList list, int row, int held, string? typed)
+    bool Give(AskedList list, int row, int held, string? typed);
+
+    /// <summary>Every row on that page as it was before anybody changed it.</summary>
+    void GiveBack(AskedList list, int page);
+}
+
+internal sealed unsafe partial class QuorraSettings : IHoldsSettings
+{
+    /// <summary>The settings, to be disposed of; null for a window that reads none.</summary>
+    internal AskedList? Rows()
+    {
+        nint list = 0;
+        int status = Native.quorra_settings_list_read(handle, &list);
+        if (status == Native.QUORRA_NO_ANSWER)
+        {
+            return null;
+        }
+        Library.Check("quorra_settings_list_read", status);
+        return new AskedList(list);
+    }
+
+    /// <inheritdoc/>
+    public bool Give(AskedList list, int row, int held, string? typed)
+    {
+        int status = Native.quorra_settings_list_give(handle, list.Handle, checked((nuint)row), checked((nuint)held), typed);
+        if (status == Native.QUORRA_NO_ANSWER)
+        {
+            return false;
+        }
+        Library.Check("quorra_settings_list_give", status);
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public void GiveBack(AskedList list, int page) => Library.Check("quorra_settings_list_back",
+        Native.quorra_settings_list_back(handle, list.Handle, checked((nuint)page)));
+}
+
+internal sealed unsafe partial class QuorraWindow : IHoldsSettings
+{
+    /// <inheritdoc/>
+    public bool Give(AskedList list, int row, int held, string? typed)
     {
         int status = Native.quorra_window_list_give(handle, list.Handle, checked((nuint)row), checked((nuint)held), typed);
         if (status == Native.QUORRA_NO_ANSWER)
@@ -48,8 +90,8 @@ internal sealed unsafe partial class QuorraWindow
         return true;
     }
 
-    /// <summary>Every row on that page as it was before anybody changed it.</summary>
-    internal void GiveBack(AskedList list, int page) => Library.Check("quorra_window_list_back",
+    /// <inheritdoc/>
+    public void GiveBack(AskedList list, int page) => Library.Check("quorra_window_list_back",
         Native.quorra_window_list_back(handle, list.Handle, checked((nuint)page)));
 
     /// <summary>The rows as they are now.</summary>
@@ -93,7 +135,7 @@ internal sealed class SettingsDialogue
     private readonly AskedList asked;
     private readonly Func<string, Style> look;
     private readonly Func<double> textScale;
-    private readonly Action<string, Action<QuorraWindow>> commit;
+    private readonly Action<string, Action<IHoldsSettings>> commit;
     private readonly Func<string, Task<string?>> chooseFolder;
     private readonly IReadOnlyList<string> pages;
     private readonly ContentDialog card;
@@ -117,7 +159,7 @@ internal sealed class SettingsDialogue
     private bool leaving;
 
     internal SettingsDialogue(XamlRoot root, AskedList asked, int page, Func<string, Style> look, Func<double> textScale,
-        Action<string, Action<QuorraWindow>> commit, Func<string, Task<string?>> chooseFolder)
+        Action<string, Action<IHoldsSettings>> commit, Func<string, Task<string?>> chooseFolder)
     {
         this.root = root;
         this.asked = asked;
@@ -203,9 +245,9 @@ internal sealed class SettingsDialogue
     }
 
     /// <summary>Another window changed a setting: what is shown is read again.</summary>
-    internal void Heard()
+    internal void Heard(QuorraWindow open)
     {
-        commit("the settings read again", open => open.ReadAgain(asked));
+        open.ReadAgain(asked);
         Refresh();
     }
 

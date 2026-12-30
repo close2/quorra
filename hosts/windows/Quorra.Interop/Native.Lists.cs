@@ -1,4 +1,4 @@
-// quorra.h's dialogues that are a list, declared for .NET (ADRs 11330, 11332, 11389, 11419 and 11420). What each function does
+// quorra.h's dialogues that are a list, declared for .NET (ADRs 11330, 11332, 11389, 11419, 11420 and 11442). What each function does
 // and when it refuses is the comment above its declaration in the header.
 
 using System.Runtime.CompilerServices;
@@ -67,4 +67,20 @@ internal static unsafe partial class Native
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_window_settings_heard(nint window);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_window_list_other(nint window, nint list, nuint row);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_settings_list_read(nint settings, nint* list);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_settings_list_give(nint settings, nint list, nuint row, nuint held, string? typed);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_settings_list_back(nint settings, nint list, nuint page);
 }

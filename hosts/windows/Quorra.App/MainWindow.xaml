@@ -24,6 +24,14 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- One of the last files in a window without a document (StartPage.cs). -->
+            <Style x:Key="StartFile" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="Padding" Value="12,8" />
+            </Style>
             <Style x:Key="SettingRefused" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
@@ -128,7 +136,7 @@
             </NavigationView.PaneCustomContent>
         <!-- The page, and above it the bar of the task and the line: over the strip at its top, or in the room
              the page leaves them. The bar is written first, so that Tab goes from it to the page. -->
-        <Grid x:Name="PageRoom" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid x:Name="PageRoom" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Border x:Name="TaskOver" Canvas.ZIndex="1" VerticalAlignment="Top" Visibility="Collapsed"
             Padding="8,4" BorderThickness="0,0,0,1" AutomationProperties.Name="Task"
             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
@@ -165,6 +173,9 @@
                 </ResourceDictionary>
             </local:PageArea.Resources>
         </local:PageArea>
+        <!-- What stands there until there is a document (StartPage.cs). -->
+        <Grid x:Name="StartRoom" Visibility="Collapsed"
+            Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
         <Border x:Name="MessageOver" VerticalAlignment="Top" Visibility="Collapsed"
             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
         </Grid>

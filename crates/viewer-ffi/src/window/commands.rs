@@ -281,7 +281,7 @@ mod tests {
             .expect("a row of that name")
     }
 
-    /// Without a window two rows can be used and every other says why not, and none is ticked.
+    /// Without a window four rows can be used and every other says why not, and none is ticked.
     #[test]
     fn a_caller_without_a_window_is_told_what_opens_one() {
         let states = menu::states(None);
@@ -294,7 +294,15 @@ mod tests {
             .filter(|(state, _)| **state == 0)
             .map(|(_, entry)| entry.label)
             .collect();
-        assert_eq!(usable, ["Open…", "Find a Command…", "Third-Party Notices"]);
+        assert_eq!(
+            usable,
+            [
+                "Open…",
+                "Settings…",
+                "Find a Command…",
+                "Third-Party Notices"
+            ]
+        );
         let print = &menu::rows()[row("Print…")];
         assert!(menu::reason(None, print).is_some_and(|said| said.contains("No document")));
         let chosen = menu::chosen_without_a_document;

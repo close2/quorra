@@ -51,8 +51,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
-| Open… |  | Ctrl+O | missing in this window only: there is no file dialogue yet | Ctrl+O |  |
-| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | dimmed with its reason; it needs a call of the C interface that hands the list over; the system's jump list has nothing yet either |  | ADR 10978, 11402 |
+| Open… |  | Ctrl+O | there, with the system's dialogue | Ctrl+O | ADR 11172, 11173 |
+| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | there; not seen on Windows yet. The menu of the taskbar button holds the same files |  | ADR 10978, 11402, 11442, 11444 |
 | Reopen Closed Tab |  | Ctrl+Shift+T | there | Ctrl+Shift+T | ADR 10978, 11404 |
 | Open What Was Open Last Time |  |  | there; nothing of how it looks was seen on Windows yet |  | ADR 10978, 11402 |
 | Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | there |  | ADR 11402 |
@@ -322,7 +322,7 @@ A dialogue over the window with the names of its pages at the left, or above the
 |---|---|---|---|
 | Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
 |  | Page layout for documents that ask for none | there; kept | 10754, 11241, 11419 |
-|  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
+|  | Remember documents: yes, no | there; kept. *Forget All Files* is in the menu File ▸ Remembered Files | 10978, 11402 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
 |  | Draw text without a font in a substitute | there; kept | 4141, 11419 |
 | Comments and Forms | Name on comments | there; kept | 4191, 11347 |
@@ -338,4 +338,4 @@ A dialogue over the window with the names of its pages at the left, or above the
 
 ## Outside the window
 
-The file's own menu in Explorer (ADR 11072), files dropped on the window (they open; on the grid they are inserted), the list of recent files on the taskbar button (ADR 10760).
+The file's own menu in Explorer (ADR 11072), files dropped on the window (they open; on the grid they are inserted), the last files in the menu of the taskbar button (ADR 11444; there, not seen on Windows yet). Started without a document the window shows *Open…*, a place to drop a file and the last files (ADR 11443).

@@ -144,6 +144,7 @@ mod ribbon;
 mod session;
 mod settings;
 mod shapes;
+mod start;
 mod status;
 mod tabs;
 mod tools;
@@ -178,6 +179,7 @@ pub use session::{
 };
 pub use settings::Stated;
 pub use shapes::Quads;
+pub use start::{StartTextKind, Starting};
 pub use status::Status;
 pub use tabs::{TABS, number as number_of_a_tab};
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};

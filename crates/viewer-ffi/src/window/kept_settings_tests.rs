@@ -237,3 +237,45 @@ fn a_setting_changed_in_another_window_is_owed() {
     assert_eq!(text(&list, ListTextKind::RowText, memory), "11");
     assert_eq!(self::window(&Stated::default()).settings_folder(), None);
 }
+
+/// *Settings…* of a handle that has no window yet: a change is kept, holds in a window opened afterwards,
+/// and a page goes back as delivered. A word typed at the start is what the rows show.
+#[test]
+fn the_settings_are_changed_before_there_is_a_window() {
+    let path = file("without", "");
+    let mut settings = Stated::kept_in(path.clone(), DELIVERED);
+    assert_eq!(settings.take("--remember-files=on", None), Ok(1));
+    assert_eq!(settings.take("--private", None), Ok(1));
+    let mut list = settings.rows().expect("the rows");
+    let at = |list: &AskedList, name: &str| {
+        (0..list.len())
+            .find(|row| list.text(ListTextKind::Row, *row).as_deref() == Ok(name))
+            .unwrap_or_else(|| panic!("{name} is a row"))
+    };
+    let remember = viewer_host::settings_dialogue::pages(&settings.keeper(), |_| None)
+        .into_iter()
+        .flat_map(|page| page.rows)
+        .position(|row| row.name == viewer_host::kept_settings::Name::RememberFiles)
+        .expect("the switch");
+    assert_eq!(
+        list.text(ListTextKind::RowValue, remember).as_deref(),
+        Ok("On")
+    );
+    assert!(settings.keeper().files().is_private());
+
+    let tools = at(&list, "Tools");
+    let held = list.listed(tools).expect("a row").held;
+    assert_eq!(settings.row_given(&mut list, tools, 1 - held, None), Ok(()));
+    assert_eq!(list.listed(tools).map(|row| row.held), Ok(1 - held));
+    assert!(read(&path).contains("tools"), "{}", read(&path));
+    let form = settings.ribbon().form;
+    assert_eq!(window(&settings).ribbon().form, form);
+    let page = list.listed(tools).expect("a row").page;
+    assert_eq!(settings.rows_back(&mut list, page), Ok(()));
+    assert_ne!(settings.ribbon().form, form);
+    assert!(!read(&path).contains("tools"), "{}", read(&path));
+
+    // Without a file there is no such list, and a caller's own handle has none.
+    assert_eq!(Stated::default().rows().err(), Some(Status::NoAnswer));
+    assert_eq!(Stated::default().starting().err(), Some(Status::NoAnswer));
+}

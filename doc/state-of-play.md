@@ -528,8 +528,8 @@ gone from its folder and after a year otherwise (ADR 11364).
 **The last files, and the page one stopped at, are remembered after a yes** (ADRs 11402 to 11406), asked once on the line above the page and
 switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What Was Open Last Time*, *Forget This File* and *Forget All Files*; the
 page is offered and never gone to; `--private` remembers nothing and says so in the title. Nothing of it is looked for before the first frame.
-Started without a document, the Qt, GTK and own-drawn windows show *Open…*, a place to drop a file and the last files, and start again with what was
-chosen. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows; behind the C interface all but the list and that window.
+Started without a document, every window shows *Open…*, a place to drop a file and the last files; Qt, GTK and the own-drawn one start again with
+what was chosen, the Windows one opens it in place (ADRs 11442 to 11444), and there the menu of the taskbar button holds the last files too. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows.
 
 ### What a person chose, kept for the next window
 

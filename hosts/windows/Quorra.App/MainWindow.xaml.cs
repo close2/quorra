@@ -58,6 +58,8 @@ public sealed partial class MainWindow : Window
     private readonly WindowTools tools;
     private readonly Ribbon ribbon;
     private readonly CommandList commandList;
+    private readonly StartPage startPage;
+    private readonly JumpList jumpList;
     private readonly FindBar find;
     private readonly MessageLine messages;
     // The size of text the person chose in Windows' settings, kept so that it can say when it changes.
@@ -171,6 +173,13 @@ public sealed partial class MainWindow : Window
             Log);
         noteBox = new NoteBox(Area, FreeOfRows, Look, () => system.TextScaleFactor, () => window, Guard, Commit, Say,
             ToThePage);
+        jumpList = new JumpList(DispatcherQueue, () => settings, Guard, Log);
+        startPage = new StartPage(StartRoom, Area, Look, () => settings, Guard, () => Begin("a file to open", OpenChosen),
+            OpenFromTheStart, said =>
+            {
+                jumpList.Forgotten(null);
+                Say(said);
+            });
         markedBar = new MarkedBar(Area, FreeOfRows, Look, () => commands, Commit, FromAMenu, ToThePage);
         timer = DispatcherQueue.CreateTimer();
         timer.IsRepeating = false;
@@ -182,7 +191,7 @@ public sealed partial class MainWindow : Window
         Area.Loaded += (_, _) =>
         {
             dialogs.Start();
-            Area.Focus(FocusState.Programmatic);
+            ToThePage();
             // A move to a monitor of another scale changes the device pixels and not the size, and
             // a size change, which SizeChanged has already told the window, is not one.
             Area.XamlRoot.Changed += (root, _) =>
@@ -220,6 +229,7 @@ public sealed partial class MainWindow : Window
             CompositionTarget.Rendered -= OnRendered;
             window?.Dispose();
             window = null;
+            startPage.Leave();
             settings?.Dispose();
             settings = null;
         };
@@ -269,6 +279,15 @@ public sealed partial class MainWindow : Window
         {
             ShowCommands();
             Say("No document is open. Open… in the File menu opens one.");
+            // The window first, and then what the disk has to say.
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => Guard("the last files", () =>
+            {
+                if (window is null)
+                {
+                    startPage.Show();
+                    ToThePage();
+                }
+            }));
             return;
         }
         window = QuorraWindow.Open(paths[0], settings);
@@ -576,7 +595,13 @@ public sealed partial class MainWindow : Window
                 Begin("the settings", () => ShowSettings(open, Native.QUORRA_ACT_PREFERENCES));
                 break;
             case Native.QUORRA_OWED_SETTINGS:
-                settingsUp?.Heard();
+                settingsUp?.Heard(open);
+                break;
+            case Native.QUORRA_OWED_FILE_OPENED:
+                jumpList.Opened(owed.Text);
+                break;
+            case Native.QUORRA_OWED_FILE_FORGOTTEN:
+                jumpList.Forgotten(owed.Text);
                 break;
             case Native.QUORRA_OWED_SCRIPT_WITHDRAWN:
                 dialogs.Withdraw(owed.Document);
@@ -698,23 +723,82 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        if (window is not null)
-        {
-            Commit("a file chosen to open", open => open.OpenBeside(path));
-        }
-        else if (settings is QuorraSettings words)
+        OpenAll(new[] { path });
+        ToThePage();
+    }
+
+    // Files a person named here, beside what is open, or the first of them as the window's first.
+    private void OpenAll(IReadOnlyList<string> paths)
+    {
+        if (window is null && settings is QuorraSettings words)
         {
             Guard("the open", () =>
             {
-                window = QuorraWindow.Open(path, words);
-                // The tools go on as they stood without a document.
-                ribbonStands = QuorraWindow.RibbonStep(window, ribbonStands, Native.QUORRA_STEP_BEGIN, 0);
-                // The first resize joins the open, and nothing else would make one now.
-                Resize();
+                QuorraWindow opened = QuorraWindow.Open(paths[0], words);
+                beside.AddRange(paths.Skip(1));
+                Stand(opened);
             });
+            return;
+        }
+        foreach (string path in paths)
+        {
+            Commit("a file chosen to open", open => open.OpenBeside(path));
+        }
+    }
+
+    // The window's first document, once the window itself has stood without one.
+    private void Stand(QuorraWindow opened)
+    {
+        window = opened;
+        startPage.Leave();
+        // The tools go on as they stood without a document.
+        ribbonStands = QuorraWindow.RibbonStep(window, ribbonStands, Native.QUORRA_STEP_BEGIN, 0);
+        // The first resize joins the open, and nothing else would make one now.
+        Resize();
+    }
+
+    // One of the last files, or all that were open the last time.
+    private void OpenFromTheStart(Func<QuorraWindow?> opens) => Guard("the open", () =>
+    {
+        if (window is null && opens() is QuorraWindow opened)
+        {
+            Stand(opened);
+        }
+        else
+        {
+            // Read again, so that the file that is gone says so in its row.
+            startPage.Show();
+            Say("This file cannot be opened.");
         }
         ToThePage();
+    });
+
+    // Files held over the page, and let go there: each opens as one chosen with Open….
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+        }
     }
+
+    private void OnDrop(object sender, DragEventArgs e) => Begin("a file dropped", async () =>
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+        IReadOnlyList<Windows.Storage.IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+        Guard("a file dropped", () =>
+        {
+            List<string> paths = items.OfType<StorageFile>().Select(file => file.Path).Where(path => path.Length > 0).ToList();
+            if (paths.Count > 0)
+            {
+                OpenAll(paths);
+                ToThePage();
+            }
+        });
+    });
 
     // Save a Copy…: where the person says, by the system's own dialogue, which asks before it names a
     // file that is there. The document is the one in front as the dialogue opened, and no other.
@@ -761,12 +845,16 @@ public sealed partial class MainWindow : Window
             return;
         }
         uint next = Native.QUORRA_ACT_NOTHING;
-        (IReadOnlyList<bool> Ticks, int Row)? answer = null;
+        ListAnswer? answer = null;
         await dialogs.Alone(async () => answer = await ListDialogue.Ask(Area.XamlRoot, asked,
             name => (Style)Root.Resources[name]));
-        if (answer is (IReadOnlyList<bool> ticks, int row))
+        if (answer is { Other: true })
         {
-            Commit("a list answered", open => next = open.Answered(asked, ticks, row));
+            Commit("a list answered", open => open.AnsweredOther(asked, answer.Row));
+        }
+        else if (answer is not null)
+        {
+            Commit("a list answered", open => next = open.Answered(asked, answer.Ticks, answer.Row));
         }
         if (next == Native.QUORRA_ACT_SAVE_COPY)
         {
@@ -776,8 +864,28 @@ public sealed partial class MainWindow : Window
         ToThePage();
     }
 
-    // The settings, or what the document in front may do; the button of the second leads to the first.
-    private async Task ShowSettings(QuorraWindow over, uint act)
+    // The settings before there is a document: what is changed holds here at once and in what is opened next.
+    private void ChangeWithoutADocument(string what, Action<IHoldsSettings> change) => Guard(what, () =>
+    {
+        if (settings is not QuorraSettings kept)
+        {
+            return;
+        }
+        change(kept);
+        quorra_ribbon begins = kept.Ribbon();
+        if (begins.form != ribbonStands.form)
+        {
+            ribbonStands = begins;
+            ribbon.KeepRoom(ribbonStands);
+        }
+        ShowCommands();
+        // Whether files are remembered may have changed.
+        startPage.Show();
+    });
+
+    // The settings, or what the document in front may do; the button of the second leads to the first. Without
+    // a document there is the first alone.
+    private async Task ShowSettings(QuorraWindow? over, uint act)
     {
         if (Area.XamlRoot is null || settingsUp is not null)
         {
@@ -786,13 +894,14 @@ public sealed partial class MainWindow : Window
         int page = 0;
         while (act != Native.QUORRA_ACT_NOTHING)
         {
-            using AskedList? asked = over.ListOf(act);
+            using AskedList? asked = over is null ? settings?.Rows() : over.ListOf(act);
             if (asked is null)
             {
                 break;
             }
             settingsUp = new SettingsDialogue(Area.XamlRoot, asked, page, name => (Style)Root.Resources[name],
-                () => system.TextScaleFactor, Commit, ChosenFolder);
+                () => system.TextScaleFactor, over is null ? ChangeWithoutADocument : (what, change) => Commit(what, change),
+                ChosenFolder);
             try
             {
                 await dialogs.Alone(settingsUp.Show);
@@ -1034,7 +1143,7 @@ public sealed partial class MainWindow : Window
             && (FocusManager.FindFirstFocusableElement(TaskOver) as Microsoft.UI.Xaml.Controls.Control)
                 ?.Focus(FocusState.Keyboard) == true;
         bool Panel() => Navigation.IsPaneOpen && PanelChoice.Focus(FocusState.Keyboard);
-        bool Page() => Area.Focus(FocusState.Keyboard);
+        bool Page() => startPage.Stands ? startPage.TakeKeyboard(FocusState.Keyboard) : Area.Focus(FocusState.Keyboard);
         var stops = new Func<bool>[] { Tool, Bar, Panel, Page, messages.TakeKeyboard };
         var at = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
         int from = 3;
@@ -1172,7 +1281,13 @@ public sealed partial class MainWindow : Window
         Do(row);
     });
 
-    private void ToThePage() => Area.Focus(FocusState.Programmatic);
+    private void ToThePage()
+    {
+        if (!startPage.Stands || !startPage.TakeKeyboard(FocusState.Programmatic))
+        {
+            Area.Focus(FocusState.Programmatic);
+        }
+    }
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e) => Guard("the tools' room", () =>
     {
@@ -1255,7 +1370,7 @@ public sealed partial class MainWindow : Window
         {
             case Native.QUORRA_ACT_NOTHING:
                 return;
-            // The four a window without a document has too.
+            // The five a window without a document has too.
             case Native.QUORRA_ACT_OPEN_DOCUMENT:
                 Begin("a file to open", OpenChosen);
                 return;
@@ -1267,6 +1382,9 @@ public sealed partial class MainWindow : Window
                 return;
             case Native.QUORRA_ACT_FIND_COMMAND:
                 Guard("the list of commands", commandList.Open);
+                return;
+            case Native.QUORRA_ACT_PREFERENCES when window is null:
+                Begin("the settings", () => ShowSettings(null, act));
                 return;
             default:
                 if (window is QuorraWindow open)
@@ -1288,6 +1406,7 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_EARLIER_STATES:
             case Native.QUORRA_ACT_LOCKED_COPY:
             case Native.QUORRA_ACT_UNLOCKED_COPY:
+            case Native.QUORRA_ACT_OPEN_RECENT:
                 Begin("a list to answer", () => AskAList(open, act));
                 return;
             case Native.QUORRA_ACT_GO_TO_PAGE:

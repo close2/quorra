@@ -505,7 +505,8 @@ extern "C" {
 #define QUORRA_ACT_EARLIER_STATES     44u /* the list of a file's earlier states put up, by the same call */
 #define QUORRA_ACT_LOCKED_COPY        45u /* the lines for a copy's password put up, by the same call */
 #define QUORRA_ACT_UNLOCKED_COPY      46u /* what a copy without one means put up, by the same call */
-#define QUORRA_ACT_COUNT 47u
+#define QUORRA_ACT_OPEN_RECENT        47u /* the list of the last files put up, by the same call */
+#define QUORRA_ACT_COUNT 48u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -2668,7 +2669,11 @@ typedef struct quorra_owed quorra_owed;
                                    * becomes of it */
 #define QUORRA_OWED_COMMENTS 28u /* the list of comments, while it is in sight, has something else to say:
                                  * quorra_window_comments_read */
-#define QUORRA_OWED_KIND_COUNT 29u
+#define QUORRA_OWED_FILE_OPENED 29u /* quorra_owed_text: the path of a file whose first page is up and which
+                                    * the person wants remembered, for the list of files the caller's
+                                    * system keeps. Owed only after their yes (ADR 11444) */
+#define QUORRA_OWED_FILE_FORGOTTEN 30u /* quorra_owed_text: the path of a file to be gone from that list */
+#define QUORRA_OWED_KIND_COUNT 31u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2708,6 +2713,8 @@ typedef struct quorra_comments quorra_comments;
 typedef struct quorra_comment quorra_comment;
 /* A dialogue that is a list, quorra_window_list_read's, released with quorra_list_free. */
 typedef struct quorra_list quorra_list;
+/* What a window without a document shows, quorra_start_read's, freed with quorra_start_free. */
+typedef struct quorra_start quorra_start;
 
 /* The acts a document asks of this machine, each at a QUORRA_LEVEL_*. */
 #define QUORRA_POLICY_LINKS              0u  /* §12.6.4.8: a URI handed to another program */
@@ -3019,7 +3026,7 @@ void quorra_owed_free(quorra_owed *owed);
 size_t quorra_owed_count(const quorra_owed *owed);
 int32_t quorra_owed_kind(const quorra_owed *owed, size_t index, uint32_t *kind);
 /* The text of a SAID, TITLE, PASSWORD, QUESTION, CLIPBOARD, ARCHIVE, SCRIPT, PRINT, LIST_OPENS,
- * OPEN_FILE, OPEN_URI, PREFERENCES, FRESH_COPY, TYPING_LANGUAGE or FREE_TEXT record, whose
+ * OPEN_FILE, OPEN_URI, PREFERENCES, FRESH_COPY, TYPING_LANGUAGE, FREE_TEXT, FILE_OPENED or FILE_FORGOTTEN record, whose
  * QUORRA_OWED_* line says what it holds; QUORRA_WRONG_KIND for others. A host that asks for every
  * record's text and takes QUORRA_WRONG_KIND for none needs no list of its own. */
 int32_t quorra_owed_text(const quorra_owed *owed, size_t index, char *out, size_t cap,
@@ -3427,12 +3434,12 @@ int32_t quorra_window_menu_choose(quorra_window *window, size_t index, uint32_t 
 int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift, bool command,
                                  bool alt, uint32_t *act, float *by, bool *taken);
 /* THE DIALOGUES THAT ARE A LIST. For QUORRA_ACT_CLEAN_COPY, QUORRA_ACT_EARLIER_STATES,
- * QUORRA_ACT_LOCKED_COPY and QUORRA_ACT_UNLOCKED_COPY, for QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
+ * QUORRA_ACT_LOCKED_COPY, QUORRA_ACT_UNLOCKED_COPY and QUORRA_ACT_OPEN_RECENT, for QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
  * up a dialogue with these words and these rows and decides nothing itself (ADRs 11330, 11332, 11346, 11389
- * 11419 and 11420). The first four have one answer, quorra_window_list_answer. The rows of the other two, the
+ * 11419, 11420 and 11442). The first five have one answer, quorra_window_list_answer. The rows of the other two, the
  * settings and what the document in front may do until it closes, hold as they are changed, one at a time,
  * by quorra_window_list_give. quorra_window_list_read reads the list: QUORRA_WRONG_KIND for another act,
- * QUORRA_NO_ANSWER without a document for a list that is about one, and for the two about a password where
+ * QUORRA_NO_ANSWER without a document for a list that is about one, where no file is remembered, and for the two about a password where
  * the document is not to be changed and its reader obeys that, which is said. */
 #define QUORRA_LIST_TITLE            0u /* the dialogue's title */
 #define QUORRA_LIST_ABOUT            1u /* the sentences over the list, one on a line */
@@ -3453,6 +3460,7 @@ int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift
 #define QUORRA_LIST_LEADS            15u /* the button for quorra_list_leads; empty without one */
 #define QUORRA_LIST_CHOOSE           16u /* the button beside a QUORRA_LISTED_FOLDER */
 #define QUORRA_LIST_CHOOSE_TITLE     17u /* what the chooser it opens is called */
+#define QUORRA_LIST_OTHER            18u /* the second button, for quorra_window_list_other; empty without one */
 /* What a row is. */
 #define QUORRA_LISTED_CHOICE   0u /* one row of the list is chosen */
 #define QUORRA_LISTED_TICK     1u /* a tick, answered with the others */
@@ -3464,6 +3472,8 @@ int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift
 #define QUORRA_LISTED_TEXT     7u /* a text a person writes */
 #define QUORRA_LISTED_NUMBER   8u /* a whole number a person writes */
 #define QUORRA_LISTED_FOLDER   9u /* a folder, written or found with a chooser */
+#define QUORRA_LISTED_GONE     10u /* as a QUORRA_LISTED_CHOICE, of a thing that is gone: chosen, only the
+                                    * second button takes it */
 int32_t quorra_window_list_read(quorra_window *window, uint32_t act, quorra_list **list);
 void quorra_list_free(quorra_list *list);
 size_t quorra_list_len(const quorra_list *list);
@@ -3514,6 +3524,9 @@ int32_t quorra_window_settings_heard(quorra_window *window);
  * quorra_list_judged calls not good. */
 int32_t quorra_window_list_answer(quorra_window *window, const quorra_list *list, const uint8_t *ticked,
                                   size_t count, size_t row, uint32_t *act);
+/* The button QUORRA_LIST_OTHER names, pressed while `row` is chosen: for the last files, that one is
+ * forgotten. QUORRA_WRONG_KIND for a list without that button. */
+int32_t quorra_window_list_other(quorra_window *window, const quorra_list *list, size_t row);
 /* QUORRA_ACT_SAVE_COPY's answer: the document with its edits written as another file at `path`, the
  * place the person chose. The file it was opened from stays as it is, and its own path is refused.
  * `shown` is quorra_window_document_shown's as the dialogue opened; where another document is in
@@ -3943,6 +3956,51 @@ int32_t quorra_settings_takes_size(quorra_settings *settings, quorra_window *win
 int32_t quorra_settings_closes_at(const quorra_settings *settings, const quorra_window *window,
                                   uint32_t width, uint32_t height, char *out, size_t cap,
                                   size_t *needed);
+/* WHILE THERE IS NO DOCUMENT a caller's menus can still ask for the settings. The three calls are
+ * quorra_window_list_read's, _give's and _back's for QUORRA_ACT_PREFERENCES, of what `settings` states: a
+ * change is kept, and holds in every window opened under the handle afterwards. QUORRA_LIST_REFUSED then
+ * also says of a change that holds why it could not be kept. QUORRA_NO_ANSWER from _read for a handle that
+ * reads no file; the list is freed with quorra_list_free. */
+int32_t quorra_settings_list_read(quorra_settings *settings, quorra_list **list);
+int32_t quorra_settings_list_give(quorra_settings *settings, quorra_list *list, size_t row, size_t held,
+                                  const char *typed);
+int32_t quorra_settings_list_back(quorra_settings *settings, quorra_list *list, size_t page);
+
+/* And the caller shows these words and, where the person wants their files remembered, the last of them, the
+ * one opened last first (ADRs 11405 and 11443). Read once the window is up. What is listed is what the disk
+ * says at that moment, and it is read again by asking again. QUORRA_NO_ANSWER for a handle that reads no
+ * file of settings. */
+#define QUORRA_START_OPEN         0u  /* the large button, which is QUORRA_ACT_OPEN_DOCUMENT */
+#define QUORRA_START_DROP_HERE    1u  /* what stands beneath it, where a file can be dropped */
+#define QUORRA_START_SAYS         2u  /* what a private window says of itself; else empty */
+#define QUORRA_START_LAST_FILES   3u  /* the heading over the files; empty without one */
+#define QUORRA_START_LAST_TIME    4u  /* the button for quorra_start_open_last_time; empty where nothing was */
+#define QUORRA_START_FORGET_ONE   5u  /* the button beside a file */
+#define QUORRA_START_FORGET_ALL   6u  /* the button for all of them; empty without one */
+#define QUORRA_START_ROW          7u  /* a file's name */
+#define QUORRA_START_ROW_SENTENCE 8u  /* when it was opened, or that it is gone, and its folder */
+#define QUORRA_START_ROW_PLACE    9u  /* its whole path */
+#define QUORRA_START_SAID         10u /* the sentence about what was last forgotten */
+int32_t quorra_start_read(quorra_settings *settings, quorra_start **start);
+void quorra_start_free(quorra_start *start);
+size_t quorra_start_len(const quorra_start *start);
+/* Whether the file in `row` is gone: it can only be forgotten. */
+int32_t quorra_start_gone(const quorra_start *start, size_t row, bool *gone);
+/* `part` is a QUORRA_START_*, and `row` is read for those that are a row's. Two-call idiom. */
+int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, char *out, size_t cap,
+                          size_t *needed);
+/* The file in `row`, or every one, is forgotten; the rows after it move up. A caller that told its system's
+ * list of a file takes it out there. */
+int32_t quorra_start_forget(quorra_start *start, size_t row);
+int32_t quorra_start_forget_all(quorra_start *start);
+/* The window for the file in `row`, as quorra_window_open_under makes one: QUORRA_UNREADABLE where it cannot
+ * be opened. */
+int32_t quorra_start_open(quorra_start *start, const quorra_settings *settings, size_t row,
+                          quorra_window **window);
+/* The window for what was open the last time, each at the page it was left at: one in front, the others in
+ * tabs behind it from quorra_window_resize on. QUORRA_NO_ANSWER where nothing was. */
+int32_t quorra_start_open_last_time(quorra_start *start, const quorra_settings *settings,
+                                    quorra_window **window);
 
 #ifdef __cplusplus
 }

@@ -126,11 +126,16 @@ pub enum OwedKind {
     MarkedBar = 27,
     /// The list of comments has something else to say, `quorra_window_comments_read` (ADR 11422).
     Comments = 28,
+    /// A person who wants their files remembered opened the one at `quorra_owed_text`, whose first page
+    /// is up: for the list of files the caller's system keeps, if it keeps one (ADR 11444).
+    FileOpened = 29,
+    /// The file at `quorra_owed_text` is to be gone from that list.
+    FileForgotten = 30,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 29;
+    pub const COUNT: u32 = 31;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -171,6 +176,8 @@ impl OwedKind {
             26 => Self::NoteBox,
             27 => Self::MarkedBar,
             28 => Self::Comments,
+            29 => Self::FileOpened,
+            30 => Self::FileForgotten,
             _ => return None,
         })
     }
@@ -208,6 +215,8 @@ impl OwedKind {
             Self::NoteBox => "note box\0",
             Self::MarkedBar => "marked bar\0",
             Self::Comments => "comments\0",
+            Self::FileOpened => "file opened\0",
+            Self::FileForgotten => "file forgotten\0",
         }
     }
 }
@@ -315,6 +324,10 @@ pub(crate) enum Owed {
     MarkedBar(super::noting::BarKind),
     /// The list of comments read again.
     Comments,
+    /// A file for the list the caller's system keeps.
+    FileOpened(String),
+    /// A file to be gone from it.
+    FileForgotten(String),
 }
 
 impl Owed {
@@ -351,6 +364,8 @@ impl Owed {
             Self::NoteBox => OwedKind::NoteBox,
             Self::MarkedBar(_) => OwedKind::MarkedBar,
             Self::Comments => OwedKind::Comments,
+            Self::FileOpened(_) => OwedKind::FileOpened,
+            Self::FileForgotten(_) => OwedKind::FileForgotten,
         }
     }
 
@@ -362,6 +377,8 @@ impl Owed {
             | Self::Title(text)
             | Self::Clipboard(text)
             | Self::OpenFile(text)
+            | Self::FileOpened(text)
+            | Self::FileForgotten(text)
             | Self::OpenUri(text)
             | Self::Preferences(text)
             | Self::FreshCopy(text)
@@ -803,6 +820,8 @@ mod tests {
             OwedKind::NoteBox => Owed::NoteBox,
             OwedKind::MarkedBar => Owed::MarkedBar(super::super::noting::BarKind::Comes),
             OwedKind::Comments => Owed::Comments,
+            OwedKind::FileOpened => Owed::FileOpened(words()),
+            OwedKind::FileForgotten => Owed::FileForgotten(words()),
         }
     }
 

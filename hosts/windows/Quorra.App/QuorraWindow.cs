@@ -128,7 +128,7 @@ internal sealed record Note(
     bool Rich);
 
 /// <summary>The reader's levels a window opens under, read from command-line words (ADR 2120).</summary>
-internal sealed unsafe class QuorraSettings : IDisposable
+internal sealed unsafe partial class QuorraSettings : IDisposable
 {
     private nint handle;
 
@@ -252,6 +252,9 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             Native.quorra_window_open_under(path, null, settings.Handle, &window));
         return new QuorraWindow(window);
     }
+
+    /// <summary>A window another call opened.</summary>
+    internal static QuorraWindow Of(nint window) => new(window);
 
     /// <summary>Another document in the strip, brought to the front.</summary>
     internal void OpenBeside(string path) =>

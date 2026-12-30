@@ -1,6 +1,6 @@
 // A list as the library asks it (ADR 11389), and the dialogues with one answer: the ticks of Save a Clean
 // Copy…, the states of Earlier States…, the lines of Save a Copy with a Password… and what one without it
-// means (ADRs 11330, 11332, 11375 and 11420). The two whose rows hold as they are changed
+// means (ADRs 11330, 11332, 11375 and 11420), and the last files of Open Recent… (ADR 11442). The two whose rows hold as they are changed
 // are Settings.cs'. Their words, and what an answer means, are the library's.
 using System;
 using System.Collections.Generic;
@@ -42,6 +42,9 @@ internal sealed unsafe class AskedList : IDisposable
 
     /// <summary>What the button says that takes the answer.</summary>
     internal string Go => Read(Native.QUORRA_LIST_GO);
+
+    /// <summary>What the second button says, which does something else with the row chosen; empty without one.</summary>
+    internal string Other => Read(Native.QUORRA_LIST_OTHER);
 
     internal int Count => checked((int)Native.quorra_list_len(list));
 
@@ -152,7 +155,17 @@ internal sealed unsafe partial class QuorraWindow
         }
         return act;
     }
+
+    /// <summary>The second button was pressed while this row was chosen.</summary>
+    internal void AnsweredOther(AskedList list, int row) => Library.Check("quorra_window_list_other",
+        Native.quorra_window_list_other(handle, list.Handle, checked((nuint)row)));
 }
+
+/// <summary>What a person answered.</summary>
+/// <param name="Ticks">Which rows are ticked.</param>
+/// <param name="Row">Which is chosen.</param>
+/// <param name="Other">Whether it was by the second button.</param>
+internal sealed record ListAnswer(IReadOnlyList<bool> Ticks, int Row, bool Other = false);
 
 /// <summary>The dialogue itself.</summary>
 internal static class ListDialogue
@@ -162,7 +175,7 @@ internal static class ListDialogue
 
     /// <summary>Shows <paramref name="asked"/> over <paramref name="root"/> and answers which rows are ticked and
     /// which is chosen, or null where it was dismissed. What is typed in its lines is in the list by then.</summary>
-    internal static async Task<(IReadOnlyList<bool> Ticks, int Row)?> Ask(XamlRoot root, AskedList asked,
+    internal static async Task<ListAnswer?> Ask(XamlRoot root, AskedList asked,
         Func<string, Style> look)
     {
         IReadOnlyList<ListedRow> rows = asked.Rows();
@@ -175,9 +188,13 @@ internal static class ListDialogue
             DefaultButton = ContentDialogButton.Primary,
         };
         var column = new StackPanel { Spacing = 12 };
-        column.Children.Add(Words(asked.About));
-        if (rows.Any(row => row.Is.Kind == Native.QUORRA_LISTED_CHOICE))
+        if (asked.About is { Length: > 0 } about)
         {
+            column.Children.Add(Words(about));
+        }
+        if (rows.Any(row => row.Is.Kind is Native.QUORRA_LISTED_CHOICE or Native.QUORRA_LISTED_GONE))
+        {
+            card.SecondaryButtonText = asked.Other;
             return await AskWhich(card, column, rows);
         }
         var form = new Form(asked, rows, column, look);
@@ -202,7 +219,7 @@ internal static class ListDialogue
         {
             ContentDialogResult result = await card.ShowAsync();
             form.Tell();
-            return result == ContentDialogResult.Primary ? (form.Ticked, 0) : null;
+            return result == ContentDialogResult.Primary ? new ListAnswer(form.Ticked, 0) : null;
         }
         finally
         {
@@ -211,7 +228,7 @@ internal static class ListDialogue
     }
 
     // One of the rows is chosen.
-    private static async Task<(IReadOnlyList<bool> Ticks, int Row)?> AskWhich(ContentDialog card, StackPanel column,
+    private static async Task<ListAnswer?> AskWhich(ContentDialog card, StackPanel column,
         IReadOnlyList<ListedRow> rows)
     {
         var states = new ListView
@@ -226,22 +243,29 @@ internal static class ListDialogue
             Say(state, row);
             states.Items.Add(state);
         }
+        // What is gone can only be done away with.
+        bool There() => states.SelectedIndex >= 0 && rows[states.SelectedIndex].Is.Kind != Native.QUORRA_LISTED_GONE;
+        states.SelectionChanged += (_, _) => card.IsPrimaryButtonEnabled = There();
         states.SelectedIndex = 0;
         AutomationProperties.SetName(states, (string)card.Title);
         // Two clicks open what they are on, as in any list of files.
         bool chosen = false;
         states.DoubleTapped += (_, _) =>
         {
-            chosen = true;
-            card.Hide();
+            if (There())
+            {
+                chosen = true;
+                card.Hide();
+            }
         };
         // The list scrolls by itself; a scroll view around it would give it all the room it asks for.
         column.Children.Add(states);
         card.Content = column;
         card.Opened += (_, _) => states.Focus(FocusState.Programmatic);
         ContentDialogResult result = await card.ShowAsync();
-        return result == ContentDialogResult.Primary || chosen
-            ? (Array.Empty<bool>(), Math.Max(0, states.SelectedIndex))
+        bool other = result == ContentDialogResult.Secondary;
+        return result == ContentDialogResult.Primary || chosen || other
+            ? new ListAnswer(Array.Empty<bool>(), Math.Max(0, states.SelectedIndex), other)
             : null;
     }
 

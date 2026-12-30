@@ -322,3 +322,92 @@ fn an_act_without_a_list_is_refused() {
     );
     std::fs::remove_dir_all(directory).expect("removed");
 }
+
+/// After the yes the caller's system is told of the document, *Open Recent…* lists it with the one that is
+/// gone, which only the second button takes, and what is forgotten is taken out of the system's list too.
+#[test]
+fn the_last_files_are_chosen_from_or_forgotten() {
+    use viewer_host::remembered::{Files, Remember};
+    let (mut window, directory) = opened("recent");
+    window.state.files = Files::kept_at(Some(directory.join("files.txt")), false);
+    let told = |window: &mut Window, kind| {
+        let owed = window.take_owed();
+        (0..owed.len())
+            .filter(|index| owed.kind(*index) == Some(kind))
+            .filter_map(|index| owed.text(index).ok().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let recent = "Open Recent…";
+    until(&mut window, "a page to put up", |window| {
+        !window.frames().is_empty()
+    });
+    window.presented();
+    assert_eq!(
+        told(&mut window, crate::OwedKind::FileOpened),
+        Vec::<String>::new()
+    );
+    let row = |label: &str| menu::rows().iter().position(|entry| entry.label == label);
+    let why = |window: &Window, label| {
+        let at = row(label).expect("a row");
+        menu::reason(Some(window), &menu::rows()[at])
+    };
+    assert_eq!(
+        why(&window, recent),
+        Some(viewer_host::remembered::NOT_REMEMBERED)
+    );
+
+    let _ = choose(&mut window, "Remember Files");
+    assert_eq!(window.state.look.remember, Remember::On);
+    let here = directory.join("letter.pdf").display().to_string();
+    assert_eq!(
+        told(&mut window, crate::OwedKind::FileOpened),
+        std::slice::from_ref(&here)
+    );
+    let gone = directory.join("gone.pdf");
+    let mut other = Files::kept_at(Some(directory.join("files.txt")), false);
+    other.arrived(viewer_core::DocumentId(9), &gone, Remember::On, None);
+    other.window_closed();
+
+    assert_eq!(why(&window, recent), None);
+    assert_eq!(choose(&mut window, recent), ActKind::OpenRecent);
+    let list = window.list_of(ActKind::OpenRecent).expect("a list");
+    let text = |part, row| list.text(part, row).expect("words");
+    assert_eq!(text(ListTextKind::Go, 0), "Open");
+    assert_eq!(text(ListTextKind::Other, 0), "Forget This File");
+    assert_eq!(list.len(), 2);
+    let at = (0..2)
+        .find(|row| text(ListTextKind::Row, *row) == "gone.pdf")
+        .expect("the one that is gone");
+    assert_eq!(list.listed(at).map(|row| row.kind), Ok(ListedKind::Gone));
+    assert_eq!(
+        list.listed(1 - at).map(|row| row.kind),
+        Ok(ListedKind::Choice)
+    );
+    assert_eq!(
+        window.list_answered(&list, Vec::new(), at),
+        Err(Status::NoAnswer)
+    );
+    assert_eq!(window.list_other(&list, 2), Err(Status::OutOfRange));
+    assert_eq!(window.list_other(&list, at), Ok(()));
+    assert_eq!(
+        told(&mut window, crate::OwedKind::FileForgotten),
+        [gone.display().to_string()]
+    );
+    assert_eq!(
+        window.list_answered(&list, Vec::new(), 1 - at),
+        Ok(ActKind::Nothing)
+    );
+    until(&mut window, "it opens beside", |window| {
+        window.document_count() == 2
+    });
+
+    let _ = choose(&mut window, "Forget All Files");
+    assert_eq!(told(&mut window, crate::OwedKind::FileForgotten), [here]);
+    assert_eq!(
+        window.list_of(ActKind::OpenRecent).err(),
+        Some(Status::NoAnswer)
+    );
+    let states = window.list_of(ActKind::EarlierStates).expect("a list");
+    assert_eq!(window.list_other(&states, 0), Err(Status::WrongKind));
+    std::fs::remove_dir_all(directory).expect("removed");
+}
