@@ -116,6 +116,8 @@ function Get-Pattern($one, $pattern) {
 # Presses a button or a menu's row, as a screen reader does.
 function Press($one) { (Get-Pattern $one $invoke).Invoke() }
 
+# A caller that calls something of its own `$window` hides the program's place from this: PowerShell looks a name up
+# where the call stands, and does not tell `$window` from `$Window`.
 function Start-Window([string[]]$words, [switch]$Kept) {
   if (-not $Kept) { $words = @('--as-delivered') + $words }
   $given = @{ FilePath = (Resolve-Path $Window).Path; PassThru = $true }
@@ -1197,8 +1199,8 @@ function Get-Title([int]$process, [string]$wanted) {
 # the ticks of a clean copy, its earlier states and the menu over its signature (ADRs 11312, 11330, 11332 and
 # 11388).
 function Show-Papers([string]$look) {
-  $window = Start-Window "`"$things`""
-  $id = $window.Id
+  $papers = Start-Window "`"$things`""
+  $id = $papers.Id
   try {
     $null = Get-Spot $id 0 0
     Set-Size $id $wide 760
@@ -1241,11 +1243,11 @@ function Show-Papers([string]$look) {
       Verdict ($title.Name -like '*nothing yet*') 'Escape leaves it as it was' "'$($title.Name)'"
     }
   } finally {
-    if (-not $window.HasExited) { Stop-Process -Id $id -Force }
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
 
-  $window = Start-Window "`"$signed`""
-  $id = $window.Id
+  $papers = Start-Window "`"$signed`""
+  $id = $papers.Id
   try {
     $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 120
     Set-Size $id $wide 760
@@ -1293,7 +1295,7 @@ function Show-Papers([string]$look) {
       Shoot "$look-as-signed"
     }
   } finally {
-    if (-not $window.HasExited) { Stop-Process -Id $id -Force }
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
 }
 Show-Papers 'light'
@@ -1301,8 +1303,8 @@ Show-Papers 'light'
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
-  $window = Start-Window "`"$things`""
-  $id = $window.Id
+  $papers = Start-Window "`"$things`""
+  $id = $papers.Id
   try {
     Step "the ribbon in $look" {
       # The window may begin so narrow for its text that its tabs are one button.
@@ -1365,7 +1367,7 @@ function Show-Look([string]$look) {
     }
     Shoot "$look-row"
   } finally {
-    if (-not $window.HasExited) { Stop-Process -Id $id -Force }
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
   Show-Papers $look
 }
