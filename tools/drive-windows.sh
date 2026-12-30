@@ -6105,7 +6105,7 @@ errands() {
                     bar_note=145; above=37; ada="800 230"; reply="860 300"
                     signed="1200 58"; state="490 441"; opens="454 535"
                     go_to_page=ctrl+shift+n ;;
-        quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="847 27"
+        quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="974 27"
                     command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
                     bar_note=185; above=52; ada="794 229"; reply="860 298"
                     signed="1150 71"; state="111 118"; opens="473 245"

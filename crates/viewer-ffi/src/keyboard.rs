@@ -497,13 +497,15 @@ impl ActKind {
             WindowAct::SaveCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
-            // Dimmed in a caller's window, so no caller is handed it (ADR 11375).
-            WindowAct::LockedCopy => Self::Nothing,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
-            // The box of a note is nothing the header has an act for, and the window says so itself.
-            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => Self::Nothing,
+            // The box of a note is nothing the header has an act for, and the window says so itself. A
+            // copy with a password is dimmed in a caller's window, so no caller is handed it (ADR 11375).
+            WindowAct::Note
+            | WindowAct::InTheBox(_)
+            | WindowAct::Decide(_)
+            | WindowAct::LockedCopy => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
             }

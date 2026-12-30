@@ -286,6 +286,16 @@ impl Host {
         });
     }
 
+    /// The next place of the words looked for, or the one before. With nothing typed there is nothing to
+    /// look for again, so the bar asks what.
+    fn find_again(&mut self, backward: bool) {
+        if self.state.needle.is_empty() {
+            self.update.find_bar = true;
+        } else {
+            NativeWindow::find(self, backward);
+        }
+    }
+
     /// The half of the key table that is a widget's rather than a message.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule applied
@@ -330,14 +340,7 @@ impl Host {
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
-            // With nothing typed there is nothing to look for again, so the bar asks what.
-            viewer_host::WindowAct::FindAgain { backward } => {
-                if self.state.needle.is_empty() {
-                    self.update.find_bar = true;
-                } else {
-                    NativeWindow::find(self, backward);
-                }
-            }
+            viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             // Table 29's "any other window visible" is a *permission* and this is the reader's
             // wish beside it; `Host::chrome` composes the two, so leaving full screen puts back
             // what the reader had rather than what the document last permitted.

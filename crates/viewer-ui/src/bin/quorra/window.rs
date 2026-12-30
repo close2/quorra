@@ -1246,6 +1246,16 @@ impl App {
         }
     }
 
+    /// The find bar comes up. This only ever *opens* it: while the bar is shown it has the keyboard, so
+    /// neither `f` nor `/` reaches the key table at all (see [`App::pressed_at`]), and Escape inside the
+    /// bar is what closes it and sends `Find::Stop`.
+    fn open_the_find_bar(&mut self) {
+        if !self.find.shown {
+            self.find.toggle();
+            self.redraw();
+        }
+    }
+
     /// The half of the key table that is this window's rather than the document's.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
@@ -1276,15 +1286,7 @@ impl App {
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
-            // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
-            // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
-            // what closes it and sends `Find::Stop`.
-            viewer_host::WindowAct::Find => {
-                if !self.find.shown {
-                    self.find.toggle();
-                    self.redraw();
-                }
-            }
+            viewer_host::WindowAct::Find => self.open_the_find_bar(),
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             viewer_host::WindowAct::ShowPanel(tab) => {
                 self.panel.show(tab);

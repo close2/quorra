@@ -937,14 +937,14 @@ try {
 }
 
 # What a person's window keeps: its size and the form of its tools, in one file, which is put aside first.
-function Close-Window($window) {
-  (Get-Pattern (Get-Window $window.Id) ([System.Windows.Automation.WindowPattern])).Close()
+function Close-Window($one) {
+  (Get-Pattern (Get-Window $one.Id) ([System.Windows.Automation.WindowPattern])).Close()
 }
-function Wait-Until-Closed($window) {
-  if (-not $window.WaitForExit(20000)) { Stop-Process -Id $window.Id -Force; throw 'the window did not close' }
+function Wait-Until-Closed($one) {
+  if (-not $one.WaitForExit(20000)) { Stop-Process -Id $one.Id -Force; throw 'the window did not close' }
 }
-function Get-Size($window) {
-  $at = (Get-Window $window.Id).Element.Current.BoundingRectangle
+function Get-Size($one) {
+  $at = (Get-Window $one.Id).Element.Current.BoundingRectangle
   "$($at.Width) by $($at.Height)"
 }
 $settings = Join-Path $env:LOCALAPPDATA 'quorra\settings.txt'
