@@ -270,10 +270,6 @@ impl Host {
     /// one hand-written `unsafe` token. So showing a find bar, a panel or a card of notices is a
     /// [`QtUpdate`](crate::bridge::ffi::QtUpdate) field the window reads back — the shape `window`
     /// has had since ADR 0470 and `clipboard` since ADR 0519.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each thing a window does, which read as the table they are"
-    )]
     pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // Qt places widgets in logical pixels and `Command::Scroll` speaks device ones, which

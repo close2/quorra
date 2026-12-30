@@ -393,6 +393,10 @@ impl Host {
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
     /// applied one layer out: a binding added to [`viewer_host::keys`] fails to compile in all
     /// three hosts, so "the hosts stay level" is checked rather than agreed to.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each thing a window does, which read as the table they are"
+    )]
     pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why

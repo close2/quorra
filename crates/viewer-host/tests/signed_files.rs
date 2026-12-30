@@ -492,3 +492,104 @@ fn a_signature_on_the_page_is_known_by_its_place() {
         ["Signer One", "Signer Two", "Signer Three"].map(called)
     );
 }
+
+/// The clean copy of `bytes`, with nothing ticked.
+fn clean_copy(bytes: &[u8]) -> Vec<u8> {
+    use pdf_transform::clean::{CleanPlan, Without};
+    use pdf_transform::{Budget, MemorySinks, Plan, Policy, Source, apply};
+    let sinks = MemorySinks::new();
+    apply(
+        &Plan::Clean(CleanPlan {
+            source: 0,
+            names: "copy.pdf".parse().expect("a name"),
+            without: Without::default(),
+        }),
+        &[Source::new(bytes.to_vec())],
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect("the copy is made");
+    sinks.into_outputs().pop().expect("one file is written").1
+}
+
+/// The clean copy of a signed file has no signature, as the dialogue says beforehand, so nothing is said of
+/// one: neither that it holds nor that it is broken, nor that one was taken out (ISO 32000-2 §12.8.1; ADRs
+/// 11329, 11338).
+#[test]
+fn a_clean_copy_of_a_signed_file_says_nothing_of_signatures() {
+    for bytes in [
+        file!("01-three-valid.pdf"),
+        file!("02-three-invalid.pdf"),
+        file!("07-certified-no-changes-then-text-replaced.pdf"),
+        file!("14-long-term-with-document-time-stamp.pdf"),
+        file!("18-second-signature-taken-out.pdf"),
+    ] {
+        assert!(viewer_host::clean::is_signed(&opened(
+            bytes,
+            Trusts::Nobody
+        )));
+        let copy = clean_copy(bytes);
+        let viewer = opened(&copy, Trusts::Nobody);
+        assert!(!viewer_host::clean::is_signed(&viewer));
+        let facts = viewer.facts(DOCUMENT).unwrap_or_default();
+        assert_eq!(facts.signatures.as_deref().unwrap_or_default(), []);
+        let of_signatures = [Subject::Signatures, Subject::SignedAndChanged];
+        assert!(
+            about::document(&facts)
+                .iter()
+                .all(|saying| !of_signatures.contains(&saying.subject))
+        );
+        assert_eq!(viewer.states_of(DOCUMENT), 1);
+        // The fields crossed and the signatures did not, though the page still shows their pictures.
+        assert!(facts.places_to_sign > 0);
+    }
+}
+
+/// A save's state and a signature's are opened the same way, to be read and not changed (ADRs 10906,
+/// 11332). `README.md`: the file was made, signed, and a comment was added, each in a save of its own.
+#[test]
+fn the_state_a_save_left_is_told_for_what_it_is() {
+    let bytes = file!("16-valid-then-comment-added.pdf");
+    let once = DocumentId(2);
+    let first_line = |command: Command| {
+        let mut viewer = opened(bytes, Trusts::TheRoot);
+        viewer.handle(command).for_each(drop);
+        viewer.handle(Command::Report).for_each(drop);
+        let refused = viewer
+            .handle(Command::Save)
+            .any(|event| matches!(event, viewer_core::Event::Refused { .. }));
+        assert!(refused, "it can be read and not changed");
+        let facts = viewer.facts(once).expect("it is open");
+        about::document(&facts)
+            .into_iter()
+            .find(|saying| saying.subject == Subject::Signatures)
+            .map(|saying| saying.sentence)
+    };
+    let left_by = |state| {
+        first_line(Command::OpenEarlierState {
+            id: once,
+            of: DOCUMENT,
+            state,
+        })
+    };
+    assert_eq!(opened(bytes, Trusts::Nobody).states_of(DOCUMENT), 3);
+    assert_eq!(left_by(0), None, "nobody had signed yet");
+    assert_eq!(
+        left_by(1).as_deref(),
+        Some("Signed by Signer One. You see what was signed.")
+    );
+    assert_eq!(left_by(2), Some(sentence(bytes, Trusts::TheRoot)));
+    // The same bytes, asked for as what the signature is for.
+    assert_eq!(
+        first_line(Command::OpenSignedRevision {
+            id: once,
+            of: DOCUMENT,
+            signature: 0,
+        })
+        .as_deref(),
+        Some(
+            "This is what Signer One signed, dated 28 December 2026. It can be read and not changed."
+        )
+    );
+}

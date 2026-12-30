@@ -19,3 +19,12 @@ thirteen others, twelve of `viewer-device` and one of `viewer-gtk`, ran out of t
 before this record was written. Counted `launch_path`: exit 101 in two of two runs, on the two rows Q2949 asks about (the first
 frame of `xfa_filled_imm1344e.pdf` and of `PDF20_AN001-BPC.pdf`, both below their bands). In the first run the memory high-water of `opt_demo.pdf` was also outside, 6.477 MiB against 6.000; the second gave 5.402, and
 five runs of earlier rounds lie between 5.1 and 5.8. The heap counted in the first run was not higher than in those. Why one run took more is not known. No function of the C interface changed, so `tools/dotnet-check.sh` was not run. No walk was run.
+
+**The join.** The same round brought the rounds beside it together on `join-7`: a file is its own editor, a clean copy and the earlier states, the easy window, and a screen reader's places in the own window.
+
+- A state a signer signed and a state a save left open **by one way**, read-only, at the page and place one is at; there were two, and the earlier states opened at page one.
+- The confined wire is **PDFVCF48**: two rounds had changed it and one had given it a number.
+- The offset of the page in the own window is counted once.
+- In *Notices*, that the signatures are still being checked is **one entry**, however often it is said, and a place nobody signed says in full words what a page may show there.
+- A clean copy of a signed file says nothing of signatures when it is opened, and a test holds it.
+- `tools/drive-windows.sh` drives what was signed and the earlier states by mouse and by key, and has settings of its own. It had read those of whoever used the account last, and a first save asked where it goes.

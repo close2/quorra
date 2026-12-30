@@ -229,6 +229,12 @@ LAVAPIPE=/usr/share/vulkan/icd.d/lvp_icd.json
 export WGPU_BACKEND=vulkan VK_ICD_FILENAMES=$LAVAPIPE
 FIXTURES="$OUT/fixtures"
 mkdir -p "$FIXTURES"
+# Settings of the drive's own, as delivered but for where a save goes: the steps read the copy beside
+# the file, and the question a first save asks (ADR 11288) would leave it unwritten.
+export XDG_CONFIG_HOME="$OUT/config"
+rm -rf "$XDG_CONFIG_HOME"
+mkdir -p "$XDG_CONFIG_HOME/quorra"
+echo 'save = beside' > "$XDG_CONFIG_HOME/quorra/settings-saving.txt"
 RESULTS="$OUT/results.tsv"
 : > "$RESULTS"
 XVFB=""
@@ -6031,17 +6037,21 @@ done_in() {
 errands() {
     local -x XDG_CONFIG_HOME="$OUT/errands-config"
     local field size width find command undo mark box line went found markup made typed
-    local undone fits go_to_page asked_in clean go=""
+    local undone fits go_to_page asked_in clean go="" signed state opens
+    local beside='(read-only)'
     # Where each control is in a window of 1380 by 900, measured, since the row stands still there.
     case "$WINDOW" in
         quorra)     field="160 18"; size="480 18"; width="535 82"; find="1161 18"; command="1360 18"
                     undo="551 18"; mark="629 18"; box="663 18"; line=138
+                    signed="1200 58"; state="490 441"; opens="454 535"
                     go_to_page=ctrl+shift+n ;;
         quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="847 27"
                     command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
+                    signed="1150 71"; state="111 118"; opens="473 245"
                     go_to_page=ctrl+l ;;
         quorra-qt)  field="157 41"; size="464 41"; width="368 74"; find="1001 41"; command="1090 41"
                     undo="531 41"; mark="600 41"; box="630 41"; line=157
+                    signed="1176 85"; state="104 87"; opens="383 254"
                     go_to_page=ctrl+shift+n ;;
     esac
     case "$WINDOW" in
@@ -6125,6 +6135,31 @@ errands() {
     begin; by_chord alt+q; in_front; by_typing clean; by_enter; by_enter
     done_in without-its-past-key 4 "$clean"
     rm -f "$FIXTURES/drive-errands.clean.pdf"
+
+    # The file as a person signed it, and as an earlier save left it, each in a tab to be read (ADRs
+    # 11339, 11332): from the line's own button and from the list, on a file that was signed and then
+    # commented on.
+    cp "$ROOT/crates/pdf-signature/tests/fixtures/signed/16-valid-then-comment-added.pdf" \
+        "$FIXTURES/drive-commented.pdf"
+    begin_at drive-commented.pdf; sleep 3
+    begin; by_click $signed; done_in what-was-signed-mouse 1 "$beside"
+    begin_at drive-commented.pdf; sleep 3
+    begin; by_chord shift+o; done_in what-was-signed-key 1 "$beside"
+    begin_at drive-commented.pdf
+    begin; by_click $command; by_typing earlier
+    if [ "$WINDOW" = quorra ]; then
+        by_click $state; by_click $opens
+    else
+        in_front
+        one_step; xdotool mousemove --window "$asked_in" $state click 1; sleep 0.5
+        one_step; xdotool mousemove --window "$asked_in" $opens click 1; sleep 1.5
+    fi
+    done_in as-it-was-mouse 4 "$beside"
+    begin_at drive-commented.pdf
+    begin; by_chord alt+q; in_front; by_typing earlier
+    in_front; one_step; xdotool key --delay 300 Down
+    by_enter
+    done_in as-it-was-key 4 "$beside"
     }
 
     launch "$FIXTURES/drive-signed.pdf"

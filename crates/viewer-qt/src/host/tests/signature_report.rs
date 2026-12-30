@@ -63,6 +63,12 @@ fn the_report_is_made_beside_the_window_and_the_wait_is_said() {
             .any(|line| line.contains(viewer_core::SIGNATURES_BEING_CHECKED)),
         "{lines:?}"
     );
+    let waits = viewer_host::message_line::kept::so_far()
+        .newest_first()
+        .filter(|notice| notice.whole().contains("still being checked"))
+        .map(|notice| notice.times)
+        .collect::<Vec<u32>>();
+    assert_eq!(waits, [1], "Notices says once that the check is running");
     assert_eq!(signed_octets_read_here(), before, "digested on this thread");
 }
 

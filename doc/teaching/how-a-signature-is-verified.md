@@ -755,7 +755,8 @@ or when a broken constraint stops withholding the verdict of stage 5.
    them by what they are about: `Viewer::report` cuts the report into topics (`crates/viewer-core/src/told.rs`),
    and `crates/viewer-host/src/message_line/told.rs` makes one entry of each signature, the result and its reason
    first and the sentences beneath it as facts, without the brackets that state a source
-   (`crates/viewer-host/src/plain.rs`, ADRs 11304, 11307, 11337).
+   (`crates/viewer-host/src/plain.rs`, ADRs 11304, 11307, 11337), and
+   of the sentence that the signatures are still being checked one entry, however often it was said.
 5. **One line above the page says it to anybody.** The same walk over the signatures leaves a value beside
    the sentences: for each signature of a person, who signed, the date it states and each thing the check found
    against it, a `Finding`, the gravest first (`notes.rs::signed_by`, `crates/viewer-core/src/signed.rs`,

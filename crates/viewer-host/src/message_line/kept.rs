@@ -208,23 +208,38 @@ impl Kept {
 /// notices needs no such mark. The words are made plain before a bound cuts them, which could cut a
 /// source from the bracket that closes it.
 pub fn printed(line: &str) {
+    if let Some(notice) = of_the_terminal(line) {
+        with(|kept| kept.keep(notice));
+    }
+}
+
+/// [`printed`], where that is not the last thing kept already.
+pub(super) fn once(line: &str) {
+    if let Some(notice) = of_the_terminal(line) {
+        with(|kept| {
+            let last = kept.notices.back();
+            if !last.is_some_and(|last| last.says_the_same_as(&notice)) {
+                kept.keep(notice);
+            }
+        });
+    }
+}
+
+/// The notice that a line of the terminal is; `None` for an empty one.
+fn of_the_terminal(line: &str) -> Option<Notice> {
     let words = plain(line);
     let words = said(
         words.strip_prefix("note: ").unwrap_or(&words),
         SENTENCE_BYTES,
     );
-    if !words.is_empty() {
-        with(|kept| {
-            kept.keep(Notice {
-                at: SystemTime::now(),
-                line: None,
-                words,
-                details: Vec::new(),
-                stood: None,
-                times: 1,
-            });
-        });
-    }
+    (!words.is_empty()).then(|| Notice {
+        at: SystemTime::now(),
+        line: None,
+        words,
+        details: Vec::new(),
+        stood: None,
+        times: 1,
+    })
 }
 
 /// Keeps what stands above the page, or would where another line of its kind had not stood already.

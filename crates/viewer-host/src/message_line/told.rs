@@ -50,7 +50,10 @@ pub fn keep(viewer: &Viewer, document: DocumentId, name: &str, notes: &[String])
         _ => (Vec::new(), notes),
     };
     kept::keep_a_report(entries);
-    if !rest.is_empty() {
+    // A window with a status line has said this one there, which kept it.
+    if rest == [viewer_core::SIGNATURES_BEING_CHECKED] {
+        kept::once(viewer_core::SIGNATURES_BEING_CHECKED);
+    } else if !rest.is_empty() {
         kept::keep_a_report(vec![Notice {
             line: None,
             ..entry(
@@ -132,7 +135,7 @@ pub fn entries(name: &str, report: &[Told], facts: &Facts) -> Vec<Notice> {
                 name,
                 Kind::CanBeDone,
                 signed::places(*count).unwrap_or_default(),
-                "Nobody has signed there. The document is no less good for it.".to_owned(),
+                "What a page may show there is only a picture. The document is no less good for it.".to_owned(),
             ),
             topic => {
                 let (subject, heading, words) = thing(topic);
