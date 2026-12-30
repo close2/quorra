@@ -48,7 +48,7 @@ use gtk4::glib;
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Command, DocumentId};
 use viewer_host::native_window::{
-    Asked, DOCUMENT, Launch, NativeWindow, Refusals, Showing, WindowState,
+    Asked, DOCUMENT, Launch, NativeWindow, OnTheDesktop, Refusals, Showing, WindowState,
 };
 
 use crate::controls::Placed;
@@ -784,6 +784,10 @@ impl NativeWindow for Host {
 
     fn say(&mut self, what: &str) {
         Self::say(self, what);
+    }
+
+    fn on_the_desktop(&mut self, told: OnTheDesktop) {
+        crate::recent::tell(told);
     }
 
     fn note(&mut self, what: &str) {

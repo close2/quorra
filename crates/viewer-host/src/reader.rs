@@ -187,7 +187,7 @@ impl ReaderWords {
          [--annotation-author <name>] [--document-memo <MiB>] [--proxy <http://host:port>] \
          [--window-size=<width>x<height>] [--tools=ribbon|row] [--page-layout=<layout>] \
          [--save=ask|into-the-file|beside] [--earlier-text-note=on|off] \
-         [--as-delivered] [--settings]";
+         [--remember-files=ask|on|off] [--private] [--as-delivered] [--settings]";
 
     /// Takes `word` if it is one of [`Self::USAGE`]'s, reading the value after it from `rest`.
     ///

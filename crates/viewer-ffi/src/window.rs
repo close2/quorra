@@ -381,6 +381,7 @@ impl Window {
         let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
         window.state.keeper = settings.keeper();
         window.state.shelf = window.state.keeper.shelf(CODEC);
+        window.state.files = window.state.keeper.files();
         Ok(window)
     }
 
@@ -1198,6 +1199,7 @@ impl Window {
                     self.state.trace.since_start()
                 ),
             );
+            self.first_frame_shown();
             self.later_open_the_next();
             self.settle();
         }
@@ -1427,6 +1429,11 @@ impl Window {
                     return (ActKind::Nothing, 0.0);
                 }
                 return ActKind::of(act);
+            }
+            // The list alone is a dialogue a caller has no call for ([`crate::menu::wants_the_last_files`]).
+            WindowAct::Remembered(wants) => {
+                let _list = self.remembered(wants);
+                return (ActKind::Nothing, 0.0);
             }
             WindowAct::SaveCopy => {
                 self.copying = None;

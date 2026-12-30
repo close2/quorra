@@ -400,6 +400,8 @@ pub(crate) struct App {
     pub(crate) list_asks: Option<(viewer_core::DocumentId, viewer_host::list_dialogue::ListOf)>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
     pub(crate) shelf: Option<viewer_host::left_unsaved::Shelf>,
+    /// The files a person opened, where they are remembered (ADR 11402).
+    pub(crate) remembered: viewer_host::remembered::Files,
     /// Whether the panel's lists are to be asked again once the core has this window's document in
     /// front, which is when the `Command::Focus` that brings it there has run: at the end of a
     /// pump, and not while a command waits behind a turn's read (ADR 9767). Until then the lists
@@ -1192,6 +1194,7 @@ impl App {
                 encode: viewer_confined::wire::encode_command,
                 decode: viewer_confined::wire::decode_command,
             }),
+            remembered: keeper.files(),
             keeper,
             // No viewport until the window exists. The core renders nothing into one with no
             // extent, which is exactly right: there is nothing to render into yet.
@@ -2093,6 +2096,10 @@ impl App {
         if self.uncentred {
             drawing.push_str(" — ");
             drawing.push_str(viewer_host::native_window::NOT_CENTRED_TITLE);
+        }
+        if self.remembered.is_private() {
+            drawing.push_str(" — ");
+            drawing.push_str(viewer_host::remembered::PRIVATE_TITLE);
         }
         if self.viewer.checks_signatures() {
             drawing.push_str(" — ");

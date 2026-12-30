@@ -339,6 +339,7 @@ impl Host {
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
+            viewer_host::WindowAct::Remembered(wants) => self.ask_what_is_wanted(wants),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             // Table 29's "any other window visible" is a *permission* and this is the reader's

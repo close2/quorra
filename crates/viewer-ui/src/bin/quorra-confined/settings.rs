@@ -33,6 +33,7 @@ const fn cannot(name: Name) -> Option<&'static str> {
         Name::Act(Act::ImportingData) => Some("This window reads no other file into a form."),
         Name::Act(Act::EnteringFullScreen) => Some("This window has no full screen."),
         Name::EarlierText => Some("This window does not say this."),
+        Name::RememberFiles => Some("This window does not remember files."),
         Name::Typing => Some("This window makes no new file the language would go into."),
         _ => None,
     }

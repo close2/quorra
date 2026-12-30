@@ -28,7 +28,7 @@
 mod by_question;
 mod elsewhere;
 mod file;
-mod slot;
+pub(crate) mod slot;
 mod words;
 
 #[cfg(test)]
@@ -52,6 +52,7 @@ use crate::message_line::{Saying, about};
 use crate::saving::AsSaved;
 pub use by_question::{Answered, Asks, ByQuestion, Told, WRITTEN_DOWN};
 use file::About;
+pub(crate) use file::put;
 pub use file::{FORMAT, Unreadable};
 use slot::Slot;
 
@@ -84,23 +85,29 @@ impl Shelf {
     /// names none.
     #[must_use]
     pub fn of_this_person(codec: Codec) -> Option<Self> {
-        let named = |name: &str| {
-            std::env::var_os(name)
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-        };
-        let state = if cfg!(windows) {
-            named("LOCALAPPDATA")
-        } else if cfg!(target_os = "macos") {
-            named("HOME").map(|home| home.join("Library/Application Support"))
-        } else {
-            named("XDG_STATE_HOME").or_else(|| named("HOME").map(|home| home.join(".local/state")))
-        };
         Some(Self {
-            directory: state?.join("quorra").join("unsaved"),
+            directory: state_directory()?.join("unsaved"),
             codec,
         })
     }
+}
+
+/// This program's directory in the place this system has for a program's state, made by whoever writes
+/// into it first; `None` where the system names none.
+pub(crate) fn state_directory() -> Option<PathBuf> {
+    let named = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let state = if cfg!(windows) {
+        named("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        named("HOME").map(|home| home.join("Library/Application Support"))
+    } else {
+        named("XDG_STATE_HOME").or_else(|| named("HOME").map(|home| home.join(".local/state")))
+    };
+    Some(state?.join("quorra"))
 }
 
 /// The document a list is about, as a window has it.
@@ -565,7 +572,7 @@ fn write(
                 .to_owned(),
         );
     };
-    file::put(&slot.list, &file::written(&about, &job.list)).map_err(said)
+    put(&slot.list, &file::written(&about, &job.list)).map_err(said)
 }
 
 /// How long `file` is and its sum; `None` where it cannot be read to its end or nobody wants to know

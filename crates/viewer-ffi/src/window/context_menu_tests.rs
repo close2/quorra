@@ -269,7 +269,8 @@ fn a_tab_behind_closes_and_the_front_stays() {
     let label = window.document_label(front).map(str::to_owned);
     assert_eq!(
         lines(&mut window, Asked::AtTab(front)),
-        (vec![vec!["Close Tab"]], 0)
+        (vec![vec!["Close Tab"]], 0),
+        "the list of the last files is not a caller's yet"
     );
     let close = row("Close Tab");
     assert_eq!(

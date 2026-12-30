@@ -127,6 +127,8 @@ pub enum Subject {
     NotKept,
     /// The earlier text is still in the file that was saved.
     EarlierText,
+    /// The page the person stopped at the last time.
+    StoppedAt,
     /// It has fields.
     Fields,
     /// It carries files.
@@ -139,6 +141,9 @@ pub enum Subject {
     TurnedView,
     /// A page was drawn the slower way.
     SlowerWay,
+    /// Whether files are remembered, asked or answered, and what became of one that was forgotten. The
+    /// last of all: it hides no word about the document.
+    RememberFiles,
 }
 
 impl Subject {
@@ -159,6 +164,7 @@ impl Subject {
                 | Self::Saved
                 | Self::CleanCopy
                 | Self::DoneAnyway
+                | Self::RememberFiles
         )
     }
 }
@@ -202,6 +208,10 @@ pub enum Reply {
     /// What is changed in this document is kept against a crash although it has a password (ADR
     /// 11292).
     KeepAnyway,
+    /// Whether the files the person opens are remembered (ADR 11402).
+    RememberFiles(bool),
+    /// The page they stopped at, from zero, is shown (ADR 11404).
+    GoToPage(usize),
 }
 
 impl Act {

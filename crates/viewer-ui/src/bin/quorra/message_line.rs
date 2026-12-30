@@ -102,6 +102,7 @@ impl App {
         self.messages.page_seen(self.documents.focused());
         self.say_what_stands();
         self.ask_what_was_left();
+        self.remember_the_file_in_front();
     }
 
     /// The lines the document's own state makes, each once.

@@ -1296,6 +1296,7 @@ impl App {
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
+            viewer_host::WindowAct::Remembered(wants) => self.wanted_of_the_files(wants),
             viewer_host::WindowAct::Find => self.open_the_find_bar(),
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             viewer_host::WindowAct::ShowPanel(tab) => {

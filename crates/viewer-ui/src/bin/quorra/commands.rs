@@ -149,6 +149,9 @@ impl App {
             Needs::ToUndo => self.steps().undo.is_some(),
             Needs::ToRedo => self.steps().redo.is_some(),
             Needs::EarlierStates => self.viewer.states_of(self.documents.focused()) > 1,
+            Needs::ClosedTab => self.remembered.can_reopen(),
+            Needs::ListOfFiles => self.remembered.has_a_list(),
+            Needs::RememberedFiles => self.remembered.writes(self.look.remember),
             Needs::Password => self.kept.holds(self.documents.focused()),
             Needs::Changes => self.viewer.past_count(self.documents.focused()) > 0,
             // This window has none, and said so above.
@@ -161,6 +164,9 @@ impl App {
         match entry.does {
             Does::Layout(layout) => self.layout == layout,
             Does::SavesTo(to) => self.look.save == to,
+            Does::Remembered(viewer_host::remembered::Wants::Remember) => {
+                self.remembered.writes(self.look.remember)
+            }
             Does::ToolBar => !self.tool_state.tools.hidden,
             Does::NullFontSubstitute => self.null_font_substitute,
             _ => false,

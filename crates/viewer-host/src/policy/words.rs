@@ -139,6 +139,7 @@ impl Words {
         for known in [
             crate::kept_settings::AS_DELIVERED,
             crate::kept_settings::SETTINGS,
+            crate::kept_settings::PRIVATE,
         ] {
             if word == known {
                 return Ok(Some(Taken::Setting(known)));

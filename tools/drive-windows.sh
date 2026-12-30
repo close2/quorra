@@ -179,6 +179,8 @@ WINDOW_STEPS+=(fit_window presentation_held)
 WINDOW_STEPS+=(presentation_asked)
 # The everyday errands of ADR 11126, their steps counted (ADR 11298).
 WINDOW_STEPS+=(errands)
+# The list of the last files stays shut until page one is up, and is no file before a yes (ADR 11402).
+WINDOW_STEPS+=(files_after_page_one)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -234,7 +236,13 @@ mkdir -p "$FIXTURES"
 export XDG_CONFIG_HOME="$OUT/config"
 rm -rf "$XDG_CONFIG_HOME"
 mkdir -p "$XDG_CONFIG_HOME/quorra"
-echo 'save = beside' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
+# And no window asks whether to remember the files, whose line would stand over the page (ADR 11402):
+# the errand that opens them again asks for it itself. What is remembered, and the desktop's own list,
+# are the drive's own too.
+printf 'save = beside\nremember-files = off\n' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
+export XDG_STATE_HOME="$OUT/state" XDG_DATA_HOME="$OUT/data"
+rm -rf "$XDG_STATE_HOME" "$XDG_DATA_HOME"
+mkdir -p "$XDG_STATE_HOME" "$XDG_DATA_HOME"
 RESULTS="$OUT/results.tsv"
 : > "$RESULTS"
 XVFB=""
@@ -1368,17 +1376,18 @@ a_window() { [ -n "$(main_window)" ]; }
 # LAUNCHED is the condition `launch` waits for; LAUNCH_TRACE the topics the window prints.
 LAUNCHED=first_frame
 LAUNCH_TRACE=events,launch
-launch() { # file [arguments]
-    local file=$1
+launch() { # file|- [arguments], - for a program started without one
+    local file=$1 named=()
     shift
+    [ "$file" = - ] || named=("$file")
     [ -n "$APP" ] && { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; }
     LOG="$OUT/$WINDOW.$(basename "$file" .pdf).log"
     # Off every window: a pointer left where the step before had it enters whatever opens under it.
     xdotool mousemove 1395 1095 2>/dev/null
     if [ "$WINDOW" = quorra-qt ]; then
-        QT_XCB_NO_XI2=1 "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "$file" > "$LOG" 2>&1 &
+        QT_XCB_NO_XI2=1 "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "${named[@]}" > "$LOG" 2>&1 &
     else
-        "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "$file" > "$LOG" 2>&1 &
+        "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "${named[@]}" > "$LOG" 2>&1 &
     fi
     APP=$!
     # The window's own word that its first frame is up, in place of five seconds (ADR 1605). The
@@ -6104,6 +6113,8 @@ done_in() {
 }
 errands() {
     local -x XDG_CONFIG_HOME="$OUT/errands-config" XDG_STATE_HOME
+    mkdir -p "$XDG_CONFIG_HOME/quorra"
+    echo 'remember-files = off' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
     local field size width find command undo mark box line went found markup made typed
     local panel listed at ticked rows
     local undone fits go_to_page bar bar_note above ada reply noted answered
@@ -6255,8 +6266,8 @@ errands() {
     begin
     case "$WINDOW" in
         quorra)     by_click 1360 18; by_typing clean; by_click 487 552 ;;
-        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 210; go="434 308" ;;
-        quorra-qt)  by_click 18 9; by_click 95 97; go="358 228" ;;
+        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 329; go="434 308" ;;
+        quorra-qt)  by_click 18 9; by_click 95 185; go="358 228" ;;
     esac
     if [ "$WINDOW" != quorra ]; then
         in_front; one_step; xdotool mousemove --window "$asked_in" $go click 1; sleep 1.5
@@ -6277,8 +6288,8 @@ errands() {
     begin
     case "$WINDOW" in
         quorra)     by_click 1360 18; by_typing 'with a password' ;;
-        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 240 ;;
-        quorra-qt)  by_click 18 9; by_click 95 119 ;;
+        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 359 ;;
+        quorra-qt)  by_click 18 9; by_click 95 207 ;;
     esac
     in_front; one_step; xdotool type --delay 100 "$secret"; xdotool key --delay 300 Tab
     by_typing "$secret"; by_enter
@@ -6317,6 +6328,30 @@ errands() {
     done_in as-it-was-key 4 "$beside"
     }
 
+    # What was open yesterday (ADR 11405): the program started from its icon, and the first of the last
+    # files in the window it opens with. `quorra`'s keys stand on that row already.
+    export XDG_CONFIG_HOME="$OUT/errands-remembering"
+    mkdir -p "$XDG_CONFIG_HOME/quorra"
+    echo 'remember-files = on' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
+    launch "$FIXTURES/drive-errands.pdf"; sleep 2
+    local again opened='first frame on the screen at'
+    case "$WINDOW" in
+        quorra)     again="200 292"; opened='launch path, process start to first present' ;;
+        quorra-gtk) again="300 195" ;;
+        quorra-qt)  again="300 165" ;;
+    esac
+    # shellcheck disable=SC2086 # a place is two words
+    {
+    LAUNCHED=a_window launch -; sleep 1.5
+    shot errand-yesterday-before
+    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 396
+    done_in yesterday-mouse 2 "$opened"
+    }
+    LAUNCHED=a_window launch -; sleep 1.5
+    begin; [ "$WINDOW" = quorra ] || by_chord Tab
+    by_chord Return; done_in yesterday-key 2 "$opened"
+    export XDG_CONFIG_HOME="$OUT/errands-config"
+
     launch "$FIXTURES/drive-signed.pdf"
     ERRAND_MARK=0; STEPS_TAKEN=0
     done_in who-signed 0 'that signature is\|It does not answer the third\|that signature is not called valid'
@@ -6329,6 +6364,51 @@ errands() {
         verdict "errand-${gap%%:*}" "not offered" "no command yet: ${gap#*:}"
     done
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+}
+
+# The calls a window makes with the name of a file, in their order, under strace: the list of the last
+# files and its directory are first named after the line that says page one is on the screen; and a window
+# that was given no yes makes neither.
+files_after_page_one() {
+    local step=files-after-page-one calls frame first list
+    command -v strace >/dev/null || { verdict "$step" manual "strace is not installed"; return; }
+    [ -n "$APP" ] && { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""; }
+    local -x XDG_CONFIG_HOME="$OUT/after-config" XDG_STATE_HOME="$OUT/after-state"
+    local remember
+    case "$WINDOW" in
+        quorra) frame='launch path, process start to first present' ;;
+        *)      frame='first frame on the screen at' ;;
+    esac
+    rm -rf "$XDG_STATE_HOME"
+    mkdir -p "$XDG_CONFIG_HOME/quorra"
+    # Asked first, with no list there; then with a yes and no list, and with the list of that start.
+    for remember in ask on on; do
+        echo "remember-files = $remember" > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
+        calls="$OUT/$WINDOW.$step.$remember.strace"
+        LOG="$OUT/$WINDOW.$step.log"
+        QT_XCB_NO_XI2=1 strace -f -qq -s 400 -o "$calls" -e trace=%file,write,writev \
+            "$BIN/$WINDOW" --trace=launch "$FIXTURES/drive.pdf" > "$LOG" 2>&1 &
+        APP=$!
+        if ! wait_for 90 grep -q "$frame" "$LOG"; then
+            verdict "$step" wrong "no first frame under strace: $LOG"
+            return
+        fi
+        sleep 4
+        kill "$(pgrep -P "$APP" | head -1)" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+        first=$(grep -n -m1 -F "$frame" "$calls" | cut -d: -f1)
+        # The lists of what was not saved lie in the same state directory, one directory further in.
+        list=$(grep -n -E "\"$XDG_STATE_HOME(/quorra(/files[^\"]*)?)?\"" "$calls" | head -1 | cut -d: -f1)
+        if [ -z "$first" ]; then
+            verdict "$step" wrong "strace has no line of the first frame: $calls"; return
+        elif [ "$remember" = ask ] && [ -e "$XDG_STATE_HOME/quorra/files.txt" ]; then
+            verdict "$step" wrong "a list was written before a yes"; return
+        elif [ "$remember" = on ] && [ -z "$list" ]; then
+            verdict "$step" wrong "the list was never written, so nothing was seen: $calls"; return
+        elif [ -n "$list" ] && [ "$list" -lt "$first" ]; then
+            verdict "$step" wrong "the list or its directory named before page one: $calls line $list"; return
+        fi
+    done
+    verdict "$step" works "nothing before a yes; with one, first named $((list - first)) calls after page one"
 }
 
 # A list can name a function that is not there; the drive stops before its first window rather

@@ -29,7 +29,7 @@ use viewer_core::{Answer, Command, DocumentId, Edit, Holding, PointerAction, Que
 use crate::answering::Answering;
 use crate::geometry::{bounds, covers};
 use crate::keys::Mode;
-use crate::menu::{Does, ENTRIES, Entry};
+use crate::menu::{Does, ENTRIES, Entry, Needs};
 use crate::native_window::WindowState;
 use crate::tools::named;
 
@@ -279,7 +279,7 @@ const fn wanted(thing: Thing) -> (&'static [&'static [&'static str]], usize) {
         Thing::Link(_) => (&[&["Follow the Link"], &["Delete"]], 0),
         Thing::Field => (&[&["Fit Fields"]], 0),
         Thing::Signature(_) => (&[&["Show the Signed Version"], &["Notices"]], 0),
-        Thing::Tab(_) => (&[&["Close Tab"]], 0),
+        Thing::Tab(_) => (&[&["Close Tab"], &["Reopen Closed Tab", "Open Recent…"]], 0),
     }
 }
 
@@ -463,11 +463,17 @@ pub fn open(window: &WindowState, asked: Asked, has: &dyn Fn(&Entry) -> bool) ->
         Asked::InAField => (Thing::Field, None),
         Asked::AtTab(tab) => (Thing::Tab(tab), None),
     };
+    // What a window has not to hand is left out as what cannot be done at the place is.
+    let has = |entry: &Entry| match entry.needs {
+        Needs::ClosedTab => window.files.can_reopen() && has(entry),
+        Needs::ListOfFiles => window.files.has_a_list() && has(entry),
+        _ => has(entry),
+    };
     // Beneath a menu that is there already, the page's lines would be out of place.
     let offer = if matches!(asked, Asked::InAField) {
-        offer(&window.viewer, thing, has)
+        offer(&window.viewer, thing, &has)
     } else {
-        offer_or_the_page(&window.viewer, thing, has)
+        offer_or_the_page(&window.viewer, thing, &has)
     };
     (!offer.groups.is_empty()).then(|| Opened {
         offer,

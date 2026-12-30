@@ -1,6 +1,6 @@
 //! What a dialogue that is a list shows: the ticks of *Save a Clean Copy…* ([`crate::clean`]), the
-//! states of *Earlier States…* ([`crate::earlier_states`]) and the lines of *Save a Copy with a
-//! Password…* ([`crate::locked`]). One shape, so that a window has one dialogue for all of them and no
+//! states of *Earlier States…* ([`crate::earlier_states`]), the lines of *Save a Copy with a
+//! Password…* ([`crate::locked`]) and the documents of *Open Recent…* ([`crate::remembered`]). One shape, so that a window has one dialogue for all of them and no
 //! words of its own.
 
 use viewer_core::Secret;
@@ -12,6 +12,9 @@ use crate::clean::Copying;
 pub enum Role {
     /// One of a list that one is chosen from.
     Choice,
+    /// One of such a list that cannot be chosen any more, which a window shows fainter: what the other
+    /// button does can be done with it ([`ListAsked::other`]).
+    Gone,
     /// A tick, set or not.
     Tick(bool),
     /// A line a password is typed in, which shows none of it.
@@ -46,13 +49,18 @@ pub struct ListAsked {
     pub rows: Vec<ListRow>,
     /// What the button says that takes the answer.
     pub go: String,
+    /// What a second button says that does something else with the row chosen; `None` for a dialogue
+    /// that has none.
+    pub other: Option<String>,
 }
 
 impl ListAsked {
     /// Whether one of its rows is chosen, rather than any number of them ticked or filled.
     #[must_use]
     pub fn is_a_choice(&self) -> bool {
-        self.rows.iter().any(|row| row.role == Role::Choice)
+        self.rows
+            .iter()
+            .any(|row| matches!(row.role, Role::Choice | Role::Gone))
     }
 
     /// Whether passwords are typed in it, so that [`Self::judged`] has something to say.
@@ -66,12 +74,13 @@ impl ListAsked {
     #[must_use]
     pub fn judged(&self, answer: &ListAnswer) -> Judged {
         if self.has_passwords() {
-            crate::locked::judged(answer)
-        } else {
-            Judged {
-                says: String::new(),
-                good: true,
-            }
+            return crate::locked::judged(answer);
+        }
+        // Its row says that it is gone, so there is nothing to say under it.
+        let chosen = self.rows.get(answer.row).map(|row| row.role);
+        Judged {
+            says: String::new(),
+            good: answer.other || chosen != Some(Role::Gone),
         }
     }
 }
@@ -132,6 +141,8 @@ pub struct ListAnswer {
     pub row: usize,
     /// What was typed.
     pub typed: Typed,
+    /// Whether the other button was pressed, rather than the one that goes on.
+    pub other: bool,
 }
 
 /// What a list asks, for the window to know what its answer means.
@@ -145,6 +156,8 @@ pub enum ListOf {
     UnlockedCopy(crate::locked::Told),
     /// Which state is to be opened ([`crate::earlier_states::answered`]).
     EarlierStates,
+    /// Which of the last documents is to be opened, or forgotten ([`crate::remembered::asked`]).
+    Recent(Vec<crate::remembered::Listed>),
 }
 
 impl ListOf {
@@ -156,7 +169,7 @@ impl ListOf {
             Self::CleanCopy(choosing) => Some(Copying::Clean(choosing.answered(answer))),
             Self::LockedCopy(_) => crate::locked::chosen(answer).map(Copying::Locked),
             Self::UnlockedCopy(_) => Some(Copying::Unlocked),
-            Self::EarlierStates => None,
+            Self::EarlierStates | Self::Recent(_) => None,
         }
     }
 }

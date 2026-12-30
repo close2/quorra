@@ -516,7 +516,7 @@ pub(super) static TABLE: [Picture; 140] = [
         ribbon: None,
     },
     Picture {
-        command: "Open Recent",
+        command: "Open Recent…",
         mirrored: false,
         menu: &CLOCK_16,
         row: &CLOCK_20,

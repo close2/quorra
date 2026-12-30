@@ -3947,6 +3947,7 @@ void MainWindow::askAList()
     constexpr std::uint8_t kPassword = 2;
     constexpr std::uint8_t kShows = 3;
     constexpr std::uint8_t kMore = 4;
+    constexpr std::uint8_t kGone = 5;
     constexpr std::uint8_t kFurther = 16;
     QList<QCheckBox*> ticks;
     QList<QLineEdit*> lines;
@@ -3965,7 +3966,7 @@ void MainWindow::askAList()
         const auto role = static_cast<std::uint8_t>(roles[row] & ~kFurther);
         const QString below = sentence(row);
         int indent = 0;
-        if (role == kChoice) {
+        if (role == kChoice || role == kGone) {
             if (rows == nullptr) {
                 rows = new QListWidget(&dialog);
                 rows->setWordWrap(true);
@@ -3973,6 +3974,11 @@ void MainWindow::askAList()
                 column->addWidget(rows, 1);
             }
             rows->addItem(text(names[row]) + QStringLiteral("\n") + below);
+            if (role == kGone) {
+                // Fainter and not disabled: it can still be chosen for the other button.
+                rows->item(rows->count() - 1)
+                    ->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
+            }
             continue;
         }
         if (role == kMore) {
@@ -4034,12 +4040,24 @@ void MainWindow::askAList()
     column->addWidget(says);
     auto* buttons = new QDialogButtonBox(&dialog);
     QPushButton* go = buttons->addButton(text(host_->list_go()), QDialogButtonBox::AcceptRole);
+    bool other = false;
+    if (const QString says = text(host_->list_other()); !says.isEmpty()) {
+        auto* second = buttons->addButton(says, QDialogButtonBox::ActionRole);
+        connect(second, &QPushButton::clicked, &dialog, [&other, &dialog] {
+            other = true;
+            dialog.accept();
+        });
+    }
     buttons->addButton(QDialogButtonBox::Cancel);
     go->setDefault(true);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (rows != nullptr) {
-        connect(rows, &QListWidget::itemActivated, &dialog, &QDialog::accept);
+        connect(rows, &QListWidget::itemActivated, go, &QPushButton::click);
+        connect(rows, &QListWidget::currentRowChanged, &dialog, [this, go](int row) {
+            host_->list_on(row);
+            go->setEnabled(host_->list_good());
+        });
     }
     column->addWidget(buttons);
     // A window narrower than this has the dialogue narrower too.
@@ -4113,7 +4131,7 @@ void MainWindow::askAList()
         line->clear();
     }
     Busy guard(busy_);
-    host_->list_answer(answered ? row : -1);
+    host_->list_answer(answered ? row : -1, other);
     applyUpdates();
 }
 
@@ -6331,7 +6349,8 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         if (shortcuts != 0) {
             fail(QStringLiteral("%1 command entries install a shortcut").arg(shortcuts));
         }
-        const QStringList menusInside = {QStringLiteral("Save Goes"), QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
+        const QStringList menusInside = {QStringLiteral("Remembered Files"), QStringLiteral("Save Goes"),
+                                         QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
                                          QStringLiteral("Panel"),
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),

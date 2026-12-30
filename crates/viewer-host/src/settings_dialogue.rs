@@ -13,6 +13,7 @@ use pdf_model::restriction::Operation;
 use viewer_core::RestrictionPolicy;
 
 use crate::kept_settings::{Keeper, Name, Value};
+use crate::remembered::Remember;
 use crate::restriction::{Act, Chose, INHERIT, Restrictions, Scope, in_words};
 use crate::saving::SaveTo;
 use crate::tools::Form;
@@ -233,7 +234,13 @@ pub fn pages(keeper: &Keeper, cannot: impl Fn(Name) -> Option<&'static str>) -> 
         ),
         page(
             "Saving, Language, Memory",
-            vec![Name::Save, Name::EarlierText, Name::Language, Name::Memory],
+            vec![
+                Name::Save,
+                Name::EarlierText,
+                Name::RememberFiles,
+                Name::Language,
+                Name::Memory,
+            ],
         ),
     ]
 }
@@ -329,6 +336,7 @@ fn holds(keeper: &Keeper, name: Name) -> Holds {
         Value::Tools(_)
         | Value::PageLayout(_)
         | Value::Save(_)
+        | Value::RememberFiles(_)
         | Value::Restriction(..)
         | Value::Act(_) => {
             let choices = choices(name);
@@ -355,6 +363,11 @@ fn choices(name: Name) -> Vec<(String, Value)> {
             of("Ask the First Time", Value::Save(SaveTo::Ask)),
             of("Into the File You Opened", Value::Save(SaveTo::IntoTheFile)),
             of("Into Another File Beside It", Value::Save(SaveTo::Beside)),
+        ],
+        Name::RememberFiles => vec![
+            of("Ask the First Time", Value::RememberFiles(Remember::Ask)),
+            of("On", Value::RememberFiles(Remember::On)),
+            of("Off", Value::RememberFiles(Remember::Off)),
         ],
         Name::PageLayout => name
             .takes()
@@ -470,6 +483,11 @@ const fn words(name: Name) -> (&'static str, &'static str) {
         Name::EarlierText => (
             "Say that earlier text is still in the file",
             "After a save. Do Not Say This Again turns it off; here it is turned on again.",
+        ),
+        Name::RememberFiles => (
+            "Remember the files you open",
+            "Where each lies and the page you stopped at, on this computer only. Forget All Files, in \
+             the File menu, takes away what is remembered.",
         ),
         Name::Anchors => (
             "Certificates you trust",

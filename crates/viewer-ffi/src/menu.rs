@@ -12,7 +12,7 @@
 
 use pdf_render::{Path, PathCommand};
 use viewer_host::command_search::chord_words;
-use viewer_host::menu::{self, Entry, Submenu};
+use viewer_host::menu::{self, Does, Entry, Submenu};
 use viewer_host::picture::{PictureSize, picture};
 use viewer_host::ribbon::in_two_lines;
 use viewer_host::tools;
@@ -172,8 +172,20 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
         .collect()
 }
 
+/// Whether the row is *Open Recent…*, a list a person chooses from: no call gives a caller that list
+/// (ADR 11402).
+pub(crate) fn wants_the_last_files(entry: &Entry) -> bool {
+    entry.does == Does::Remembered(viewer_host::remembered::Wants::List)
+}
+
+/// What [`wants_the_last_files`] says.
+const NO_LIST_OF_FILES: &str = "This window cannot list the files you opened before yet.";
+
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
+    if wants_the_last_files(entry) {
+        return Some(NO_LIST_OF_FILES);
+    }
     match window {
         Some(window) => entry.dimmed(&window.state),
         None => entry.without_a_document(SYSTEM).err(),

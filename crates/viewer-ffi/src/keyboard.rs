@@ -511,7 +511,10 @@ impl ActKind {
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
             // The window carries these out itself and owes the box (ADR 11421).
-            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => Self::Nothing,
+            WindowAct::Note
+            | WindowAct::InTheBox(_)
+            | WindowAct::Decide(_)
+            | WindowAct::Remembered(_) => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
             }

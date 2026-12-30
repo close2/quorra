@@ -525,6 +525,12 @@ taken by the same steps (ADRs 11320, 11321), and on a card with a yes and a no i
 A list whose document is never opened again stands until a person takes it away, and they are asked after thirty days where the file is
 gone from its folder and after a year otherwise (ADR 11364).
 
+**The last files, and the page one stopped at, are remembered after a yes** (ADRs 11402 to 11406), asked once on the line above the page and
+switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What Was Open Last Time*, *Forget This File* and *Forget All Files*; the
+page is offered and never gone to; `--private` remembers nothing and says so in the title. Nothing of it is looked for before the first frame.
+Started without a document, the Qt, GTK and own-drawn windows show *Open…*, a place to drop a file and the last files, and start again with what was
+chosen. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows; behind the C interface all but the list and that window.
+
 ### What a person chose, kept for the next window
 
 `viewer_host::kept_settings` is a text file, `settings.txt`: the window's size, the form of the tools, the arrangement

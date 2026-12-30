@@ -19,9 +19,16 @@ use crate::settings::{Asks, Dialogue};
 /// Why this window cannot do what a setting is about.
 const NOT_HERE: &str = "This window reads the document in a locked process and has no full screen.";
 
+/// Why it remembers no file (ADR 11402).
+const REMEMBERS_NOTHING: &str = "This window does not remember files.";
+
 /// Which settings this window has no use for, with the reason that stands in their rows.
 fn cannot(name: Name) -> Option<&'static str> {
-    (name == Name::Act(viewer_host::Act::EnteringFullScreen)).then_some(NOT_HERE)
+    match name {
+        Name::Act(viewer_host::Act::EnteringFullScreen) => Some(NOT_HERE),
+        Name::RememberFiles => Some(REMEMBERS_NOTHING),
+        _ => None,
+    }
 }
 
 impl Confining {

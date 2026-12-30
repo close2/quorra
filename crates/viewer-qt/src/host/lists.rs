@@ -22,6 +22,13 @@ impl Host {
         }
     }
 
+    /// A command about the files that are remembered: the list, or what is done at once.
+    pub(super) fn ask_what_is_wanted(&mut self, wants: viewer_host::remembered::Wants) {
+        if let Some(of) = self.remembered(wants) {
+            self.ask_a_list(of);
+        }
+    }
+
     /// Holds the list and asks the C++ side for its dialogue, for the file in front now and for no other
     /// that took the front while it was up (ADR 9993).
     pub(super) fn ask_a_list(&mut self, of: ListOf) {
@@ -67,6 +74,7 @@ impl Host {
                 Role::Password => 2,
                 Role::Shows => 3,
                 Role::More => 4,
+                Role::Gone => 5,
             };
             role | if row.further { 16 } else { 0 }
         };
@@ -113,8 +121,23 @@ impl Host {
         self.asked_list().map_or_default(|asked| asked.go.clone())
     }
 
+    /// What a second button says; empty for a dialogue that has none.
+    pub(crate) fn list_other(&self) -> String {
+        self.asked_list()
+            .and_then(|asked| asked.other.clone())
+            .unwrap_or_default()
+    }
+
+    /// The dialogue stands on `row`.
+    pub(crate) fn list_on(&mut self, row: i32) {
+        if let Some((_, _, answer)) = &mut self.list {
+            answer.row = usize::try_from(row).unwrap_or(0);
+        }
+    }
+
     /// The dialogue was closed, and `row` is the row chosen: negative for one that was not answered.
-    pub(crate) fn list_answer(&mut self, row: i32) {
+    /// `other` where the second button did it.
+    pub(crate) fn list_answer(&mut self, row: i32, other: bool) {
         let Some((of, _, mut answer)) = self.list.take() else {
             return;
         };
@@ -122,11 +145,14 @@ impl Host {
             return;
         };
         answer.row = row;
+        answer.other = other;
         let Some(of) = of.take(self, viewer_host::asker::ASKER_GONE) else {
             return;
         };
         if let Some(copying) = of.copying(&answer) {
             self.ask_for_a_copy(Some(copying));
+        } else if let ListOf::Recent(listed) = &of {
+            self.recent_chosen(listed, &answer);
         } else if of == ListOf::EarlierStates {
             self.earlier_state_chosen(&answer);
         }

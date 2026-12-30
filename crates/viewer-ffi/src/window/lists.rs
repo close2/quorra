@@ -254,7 +254,7 @@ fn ticks(asked: &ListAsked) -> usize {
 /// The numbers of a row of a list with one answer.
 fn asked_row(row: &ListRow) -> Listed {
     let (kind, held) = match row.role {
-        Role::Choice => (ListedKind::Choice, false),
+        Role::Choice | Role::Gone => (ListedKind::Choice, false),
         Role::Tick(ticked) => (ListedKind::Tick, ticked),
         Role::Password => (ListedKind::Password, false),
         Role::Shows => (ListedKind::Shows, false),
@@ -378,6 +378,7 @@ impl AskedList {
             ticked,
             row: 0,
             typed: typed.clone(),
+            other: false,
         }))
     }
 
@@ -567,6 +568,8 @@ impl Window {
             ticked,
             row,
             typed: typed.clone(),
+            // *Forget This File* stands in the list of the last files, which no act here asks.
+            other: false,
         };
         if !asked.judged(&answer).good {
             return Err(Status::NoAnswer);

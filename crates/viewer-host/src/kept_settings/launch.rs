@@ -6,10 +6,11 @@ use std::path::Path;
 
 use super::company::{self, Company};
 use super::{
-    AS_DELIVERED, Keeper, LOOKS, Name, READERS, RESTS, SETTINGS, TOOLS, Unread, Value, file,
-    word_of,
+    AS_DELIVERED, Keeper, LOOKS, Name, PRIVATE, READERS, RESTS, SETTINGS, TOOLS, Unread, Value,
+    file, word_of,
 };
 use crate::policy::{RESTRICTIONS, SettingError, Taken, Words};
+use crate::remembered::Remember;
 use crate::restriction::Act;
 use crate::saving::SaveTo;
 use crate::tools::Form;
@@ -38,6 +39,7 @@ impl Delivered {
             Name::PageLayout => Value::PageLayout(PageLayout::SinglePage),
             Name::Save => Value::Save(SaveTo::Ask),
             Name::EarlierText => Value::EarlierText(true),
+            Name::RememberFiles => Value::RememberFiles(Remember::Ask),
             Name::FontSubstitute => Value::FontSubstitute(false),
             Name::Author => Value::Author(None),
             Name::Typing => Value::Typing(crate::typing::Typing::Unasked),
@@ -63,6 +65,7 @@ fn in_force(words: &Words, name: Name, delivered: Delivered) -> Value {
         Name::PageLayout => look.layout.map(Value::PageLayout),
         Name::Save => Some(Value::Save(look.save)),
         Name::EarlierText => Some(Value::EarlierText(!look.earlier_text_known)),
+        Name::RememberFiles => Some(Value::RememberFiles(look.remember)),
         Name::FontSubstitute => Some(Value::FontSubstitute(look.font_substitute)),
         Name::Author => Some(Value::Author(reader.annotation_author.clone())),
         Name::Typing => Some(Value::Typing(reader.typing_language.clone())),
@@ -108,6 +111,8 @@ pub fn at_launch(typed: &[OsString], delivered: Delivered) -> AtLaunch {
     } else {
         AtLaunch::from(Some(file::place()), company.as_ref(), delivered)
     };
+    start.keeper.private = typed.iter().any(|word| word == PRIVATE);
+    start.keeper.private = typed.iter().any(|word| word == PRIVATE);
     start.hear(typed);
     // The file's line is another window's to obey; a word typed at this one is answered.
     if delivered.tools.is_none()
