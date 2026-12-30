@@ -145,6 +145,8 @@ pub enum KeyKind {
     F9 = 47,
     /// The letter `q`, bound with Alt.
     Q = 48,
+    /// `n`.
+    N = 49,
 }
 
 impl KeyKind {
@@ -154,7 +156,7 @@ impl KeyKind {
     /// the caller passes, and one this build does not define is refused by name. What the count is
     /// for is the other direction — a caller held to translating every key the library binds, as
     /// each window is held to [`Key::ALL`].
-    pub const COUNT: u32 = 49;
+    pub const COUNT: u32 = 50;
 
     /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
     #[must_use]
@@ -209,6 +211,7 @@ impl KeyKind {
             Key::F7 => Self::F7,
             Key::F9 => Self::F9,
             Key::Q => Self::Q,
+            Key::N => Self::N,
         }
     }
 
@@ -265,6 +268,7 @@ impl KeyKind {
             46 => Self::F7,
             47 => Self::F9,
             48 => Self::Q,
+            49 => Self::N,
             _ => return None,
         })
     }
@@ -322,6 +326,7 @@ impl KeyKind {
             Self::F7 => Key::F7,
             Self::F9 => Key::F9,
             Self::Q => Key::Q,
+            Self::N => Key::N,
         }
     }
 }
@@ -424,12 +429,14 @@ pub enum ActKind {
     SaveCopy = 39,
     /// Put up *Notices*, the list of everything the program said: `quorra_notices_read` (ADR 11272).
     Said = 40,
+    /// Put the keyboard into the field with the page's number (ADR 11312).
+    GoToPage = 41,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 41;
+    pub const COUNT: u32 = 42;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -470,6 +477,7 @@ impl ActKind {
             WindowAct::CloseDocument => Self::CloseDocument,
             WindowAct::OpenDocument => Self::OpenDocument,
             WindowAct::FindCommand => Self::FindCommand,
+            WindowAct::GoToPage => Self::GoToPage,
             WindowAct::Separations => Self::Separations,
             WindowAct::Guidelines => Self::Guidelines,
             WindowAct::TrustedLists => Self::TrustedLists,
@@ -534,6 +542,7 @@ impl ActKind {
             38 => Self::FindCommand,
             39 => Self::SaveCopy,
             40 => Self::Said,
+            41 => Self::GoToPage,
             _ => return None,
         })
     }
@@ -583,6 +592,7 @@ impl ActKind {
             Self::FindCommand => "FindCommand\0",
             Self::SaveCopy => "SaveCopy\0",
             Self::Said => "Said\0",
+            Self::GoToPage => "GoToPage\0",
         }
     }
 

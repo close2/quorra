@@ -121,6 +121,25 @@ pub enum RowAction {
     TakeOut(Moment),
     /// The list of what was changed, written out onto the clipboard ([`crate::past::written_out`]).
     CopyChanges,
+    /// *About*: the row becomes a line to type in, holding `value`, and Enter says it of the document
+    /// ([`crate::about::say`]).
+    Type {
+        /// The entry's key.
+        key: String,
+        /// What the line holds as it opens.
+        value: String,
+    },
+    /// *About*: say this of the document at once, or take the entry out ([`crate::about::command`]).
+    Say {
+        /// The entry's key.
+        key: String,
+        /// What it says, or `None` to take it out.
+        value: Option<String>,
+    },
+    /// *About*: this property goes out of what is known about the file.
+    TakeOutKnown(pdf_model::xmp::Name),
+    /// *About*: the list of all that is known, written beside the document as a text.
+    SaveKnown,
     /// A row that does nothing when acted on.
     ///
     /// §8.11.4.3's leading text string is exactly this: an array *with* one is "a collection of

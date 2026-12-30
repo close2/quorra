@@ -217,6 +217,12 @@ impl Kept {
             .filter(|(_, row, _)| row.is_expanded())
             .filter_map(|(_, _, shown)| line_of(shown))
             .collect();
+        // *All That Is Known About This File* stays open while one thing after another is taken out.
+        let named: Vec<String> = open_rows(&self.list)
+            .into_iter()
+            .filter(|(_, row, shown)| row.is_expanded() && line_of(shown).is_none())
+            .map(|(_, _, shown)| shown.label)
+            .collect();
         let chosen = model
             .as_ref()
             .and_then(|model| row_at(&self.list, model.selected()))
@@ -230,7 +236,11 @@ impl Kept {
         self.store.splice(place(head), place(gone), &came);
         self.rows = rows.to_vec();
         for (_, row, shown) in open_rows(&self.list) {
-            if row.depth() == 0 && line_of(&shown).is_some_and(|at| opened.contains(&at)) {
+            let stood_open = match line_of(&shown) {
+                Some(at) => opened.contains(&at),
+                None => shown.expanded || named.contains(&shown.label),
+            };
+            if row.depth() == 0 && stood_open {
                 row.set_expanded(true);
             }
         }
@@ -346,6 +356,11 @@ pub(crate) fn tree(
                 let on = !states.state(group).unwrap_or(on);
                 if !locked {
                     entered(&RowAction::Toggle { group, on, locked });
+                }
+            }
+            RowAction::Type { .. } => {
+                if let Some(place) = list.focus_child().and_then(|row| typed_place(&row)) {
+                    ask_to_type(&place);
                 }
             }
             action => {
@@ -534,6 +549,45 @@ fn switch_for(
     switch
 }
 
+/// `PanelRow::languages` is §14.9.2.1's: an outline entry's or a layer name's language is the
+/// catalog's `/Lang`, and a §7.9.2.2.2 escape inside the title overrides it from where it
+/// stands. `GtkAccessible` has no language property, so the label states each run the way this
+/// toolkit states a text's language — a Pango language attribute over the run's bytes, which
+/// GTK's AT-SPI text interface reports among the run's attributes and which Pango shapes and
+/// chooses fonts by.
+fn state_the_languages(label: &gtk4::Label, row: &PanelRow) {
+    if row.languages.is_empty() {
+        return;
+    }
+    let attributes = label.attributes().unwrap_or_default();
+    for (index, (start, language)) in row.languages.iter().enumerate() {
+        let end = row
+            .languages
+            .get(index.saturating_add(1))
+            .map_or(row.label.len(), |(next, _)| *next);
+        let mut attribute = pango::AttrLanguage::new(&pango::Language::from_string(language));
+        // Pango's indices are `u32` bytes; a label past four gigabytes is not one a row
+        // holds, and saturating keeps the run reaching the end rather than wrapping.
+        attribute.set_start_index(u32::try_from(*start).unwrap_or(u32::MAX));
+        attribute.set_end_index(u32::try_from(end).unwrap_or(u32::MAX));
+        attributes.insert(attribute);
+    }
+    label.set_attributes(Some(&attributes));
+}
+
+/// What a row says beneath its name. The reason for something, which a `note`'s is, is no use cut off.
+fn second_line(detail: &str, note: bool) -> gtk4::Label {
+    let second = gtk4::Label::new(Some(&c_text::shown(detail)));
+    second.set_xalign(0.0);
+    if note {
+        second.set_wrap(true);
+    } else {
+        second.set_ellipsize(pango::EllipsizeMode::End);
+    }
+    second.add_css_class("dim-label");
+    second
+}
+
 /// Builds the widgets for one row, which stands on `ground`, and wires what acting on it does.
 fn bind(
     item: &glib::Object,
@@ -575,7 +629,12 @@ fn bind(
     text.set_hexpand(true);
     let label = gtk4::Label::new(Some(&c_text::shown(&row.label)));
     label.set_xalign(0.0);
-    label.set_ellipsize(pango::EllipsizeMode::End);
+    if row.note {
+        // A sentence is no use cut off.
+        label.set_wrap(true);
+    } else {
+        label.set_ellipsize(pango::EllipsizeMode::End);
+    }
     // `PanelRow::note` is a sentence *about* the document rather than a thing in it — §14.3.2's
     // heading, or "No articles in this document.". Adwaita's own dimmed style is what
     // this platform says that with, which is the whole of what a host adds to the decision.
@@ -598,28 +657,7 @@ fn bind(
         // A narrow panel cuts a long sentence, and this is where the whole of it is read.
         line.set_tooltip_text(Some(&c_text::shown(&row.label)));
     }
-    // `PanelRow::languages` is §14.9.2.1's: an outline entry's or a layer name's language is the
-    // catalog's `/Lang`, and a §7.9.2.2.2 escape inside the title overrides it from where it
-    // stands. `GtkAccessible` has no language property, so the label states each run the way this
-    // toolkit states a text's language — a Pango language attribute over the run's bytes, which
-    // GTK's AT-SPI text interface reports among the run's attributes and which Pango shapes and
-    // chooses fonts by.
-    if !row.languages.is_empty() {
-        let attributes = label.attributes().unwrap_or_default();
-        for (index, (start, language)) in row.languages.iter().enumerate() {
-            let end = row
-                .languages
-                .get(index.saturating_add(1))
-                .map_or(row.label.len(), |(next, _)| *next);
-            let mut attribute = pango::AttrLanguage::new(&pango::Language::from_string(language));
-            // Pango's indices are `u32` bytes; a label past four gigabytes is not one a row
-            // holds, and saturating keeps the run reaching the end rather than wrapping.
-            attribute.set_start_index(u32::try_from(*start).unwrap_or(u32::MAX));
-            attribute.set_end_index(u32::try_from(end).unwrap_or(u32::MAX));
-            attributes.insert(attribute);
-        }
-        label.set_attributes(Some(&attributes));
-    }
+    state_the_languages(&label, &row);
     text.append(&label);
     // Table 153's `/View D` asks for "all information in the Schema dictionary presented in a
     // multi- column format", and `/View T` for a subset of the same fields. A `GtkGrid` of
@@ -627,16 +665,7 @@ fn bind(
     // cells at all and falls to the one detail line (ADR 1215).
     if row.cells.is_empty() {
         if let Some(detail) = row.detail.as_deref() {
-            let second = gtk4::Label::new(Some(&c_text::shown(detail)));
-            second.set_xalign(0.0);
-            if row.note {
-                // The reason for something, which is no use cut off.
-                second.set_wrap(true);
-            } else {
-                second.set_ellipsize(pango::EllipsizeMode::End);
-            }
-            second.add_css_class("dim-label");
-            text.append(&second);
+            text.append(&second_line(detail, row.note));
         }
     } else {
         let columns = gtk4::Grid::new();
@@ -671,11 +700,143 @@ fn bind(
         let click = gtk4::GestureClick::new();
         let act = Rc::clone(act);
         let action = row.action.clone();
-        click.connect_released(move |_, _, _, _| act(&action));
+        if let RowAction::Type { key, value } = action {
+            // What the row says becomes the line to type in, under its own name.
+            text.add_css_class(TYPED);
+            text.set_cursor_from_name(Some("text"));
+            let place = text.downgrade();
+            let kept = Rc::clone(&act);
+            let opens = move || {
+                if let Some(place) = place.upgrade() {
+                    type_in(&place, &key, &value, &kept);
+                }
+            };
+            text.connect_local("notify::name", false, move |_| {
+                opens();
+                None
+            });
+            let place = text.downgrade();
+            click.connect_released(move |_, _, _, _| {
+                if let Some(place) = place.upgrade() {
+                    ask_to_type(&place);
+                }
+            });
+        } else {
+            click.connect_released(move |_, _, _, _| act(&action));
+        }
         text.add_controller(click);
     }
 
     item.set_child(Some(&expander));
+}
+
+/// The class of a row's text that becomes a line to type in.
+const TYPED: &str = "quorra-typed-here";
+
+/// The text of the row `widget` that is typed into, where it has one.
+fn typed_place(widget: &gtk4::Widget) -> Option<gtk4::Box> {
+    if widget.has_css_class(TYPED) {
+        return widget.clone().downcast().ok();
+    }
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        if let Some(found) = typed_place(&widget) {
+            return Some(found);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
+/// Turns the row's text into a line to type in: a click and Enter on the row are one thing, and the row
+/// knows what it holds.
+fn ask_to_type(place: &gtk4::Box) {
+    // A name nobody reads, whose change is the row's own signal.
+    place.set_widget_name("typing");
+}
+
+/// A line holding `value` in the row's place. Enter says what is in it under `key`, and so does leaving it
+/// for another place once something was typed; Escape puts the row back as it was.
+fn type_in(place: &gtk4::Box, key: &str, value: &str, act: &Rc<dyn Fn(&RowAction)>) {
+    if place.widget_name() != "typing" {
+        return;
+    }
+    let mut held = Vec::new();
+    let mut child = place.first_child().and_then(|name| name.next_sibling());
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        widget.set_visible(false);
+        held.push(widget);
+    }
+    let line = gtk4::Entry::new();
+    line.set_text(&c_text::shown(value));
+    line.set_placeholder_text(Some(&viewer_host::about::spoken(key)));
+    line.update_property(&[gtk4::accessible::Property::Label(
+        &viewer_host::about::spoken(key),
+    )]);
+    line.set_hexpand(true);
+    place.append(&line);
+    let over = Rc::new(std::cell::Cell::new(false));
+    let ends: Rc<dyn Fn(bool)> = {
+        let (place, line, key, act) = (
+            place.downgrade(),
+            line.downgrade(),
+            key.to_owned(),
+            Rc::clone(act),
+        );
+        Rc::new(move |says: bool| {
+            if over.replace(true) {
+                return;
+            }
+            let typed = line.upgrade().map(|line| line.text().to_string());
+            // After the key or the change of the keyboard's place that ended it: the answer builds this
+            // list again.
+            let (place, line, key, act) =
+                (place.clone(), line.clone(), key.clone(), Rc::clone(&act));
+            let held = held.clone();
+            glib::idle_add_local_once(move || {
+                if let (Some(place), Some(line)) = (place.upgrade(), line.upgrade()) {
+                    let had = line.has_focus() || line.focus_child().is_some();
+                    place.remove(&line);
+                    for widget in &held {
+                        widget.set_visible(true);
+                    }
+                    place.set_widget_name("");
+                    if had && let Some(row) = place.ancestor(gtk4::ListView::static_type()) {
+                        row.grab_focus();
+                    }
+                }
+                if let (true, Some(typed)) = (says, typed) {
+                    act(&RowAction::Say {
+                        key,
+                        value: Some(typed),
+                    });
+                }
+            });
+        })
+    };
+    let entered = Rc::clone(&ends);
+    line.connect_activate(move |_| entered(true));
+    let keys = gtk4::EventControllerKey::new();
+    let escaped = Rc::clone(&ends);
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key != gdk::Key::Escape {
+            return glib::Propagation::Proceed;
+        }
+        escaped(false);
+        glib::Propagation::Stop
+    });
+    line.add_controller(keys);
+    let leaving = gtk4::EventControllerFocus::new();
+    let (began, typed) = (value.to_owned(), line.downgrade());
+    leaving.connect_leave(move |_| {
+        let changed = typed
+            .upgrade()
+            .is_some_and(|line| line.text().as_str() != c_text::shown(&began));
+        ends(changed);
+    });
+    line.add_controller(leaving);
+    line.grab_focus();
 }
 
 /// How a line of *What I Changed* stands: pale where it is taken back, struck through where it was taken

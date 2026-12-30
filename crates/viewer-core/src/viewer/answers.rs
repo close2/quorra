@@ -207,10 +207,17 @@ impl Viewer {
                 open.view.save_reads_typing_language(&open.document),
             ),
             Query::TimerDue => Answer::None,
-            Query::Properties => Answer::Properties {
-                information: pdf_model::metadata::Information::read(&open.document),
-                metadata: pdf_model::xmp::Xmp::document(&open.document),
-            },
+            Query::Properties => {
+                let about = open.view.about_the_document(&open.document);
+                Answer::Properties {
+                    information: about.information,
+                    metadata: about.metadata,
+                }
+            }
+            Query::TitleOnThePage => open
+                .readback(0)
+                .and_then(|page| crate::select::largest_line(&page.text, &page.placed))
+                .map_or(Answer::None, Answer::Label),
             // The arrangement the document opened at, which is the reader's where the document
             // states none (ADR 11241).
             Query::Opening => {

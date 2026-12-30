@@ -50,7 +50,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Print… |  | Ctrl+P | there elsewhere: by its key only | by its key | Ctrl+P | ADR 11061, 11067 |
 | Print Several… |  |  | missing beneath | missing |  | ADR 11068 |
 | · | | | | | | |
-| Details… |  | Ctrl+D | there elsewhere: panel *About*, to be read only | not in this window | O, panel *About* | ADR 11062, 10837, 10990 |
+| Details… |  | Ctrl+D | there elsewhere: panel *About*, where the title, author, subject and keywords are typed | not in this window | O, panel *About* | ADR 11062, 10837, 10990, 11314 |
 | Show in File Manager |  |  | missing beneath | missing |  |  |
 | Next Document |  | Ctrl+Tab | there elsewhere: by its key only | not in this window | Ctrl+Tab |  |
 | Close Tab |  | Ctrl+W | there elsewhere: by its key only | not in this window | Ctrl+W |  |
@@ -61,7 +61,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
-| Undo |  | Ctrl+Z | there elsewhere: by its key only | by its key | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840 |
+| Undo |  | Ctrl+Z | there: in the row of tools | by its key | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840, 11312 |
 | Redo |  | Ctrl+Y, Ctrl+Shift+Z | there elsewhere: by its key only | by its key | Ctrl+Shift+Z, Ctrl+Y, Y; says what | ADR 10840 |
 | What I Changed |  |  | there elsewhere: *Find a Command…* shows it in the panel, under *About* | not in this window | click, *Back to Here*, *Take This One Out* | ADR 10840, 11280 |
 | · | | | | | | |
@@ -128,7 +128,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page |  | Page Up | there elsewhere: by its key only | by its key | Left, Page Up |  |
 | First Page |  | Ctrl+Home | there elsewhere: by its key only | by its key | Home |  |
 | Last Page |  | Ctrl+End | there elsewhere: by its key only | by its key | End |  |
-| Go to Page… |  | Ctrl+Shift+N | missing in every window; beneath it is there | missing |  | ADR 10757 |
+| Go to Page… |  | Ctrl+Shift+N | there: it puts the keyboard into the page field | missing | the page field | ADR 10757, 11312 |
 | · | | | | | | |
 | Back |  | Alt+Left | there elsewhere: by its key only | by its key | Shift+Left |  |
 | Forward |  | Alt+Right | there elsewhere: by its key only | by its key | Shift+Right |  |

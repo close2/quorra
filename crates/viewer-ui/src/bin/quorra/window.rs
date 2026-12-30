@@ -807,6 +807,9 @@ impl App {
         {
             return;
         }
+        if element == ElementState::Pressed {
+            self.leave_the_line(false);
+        }
         if self.over_panel() {
             // Answered once, on the press: a panel that acted on both ends of a click
             // would follow a destination twice.
@@ -897,6 +900,7 @@ impl App {
         if card.is_none()
             && (self.context_menu_key(key)
                 || self.commands_key(key)
+                || self.about_key(key)
                 || self.tools_key(key)
                 || self.line_key(key))
         {
@@ -921,6 +925,7 @@ impl App {
             || self.commands.search.shown
             || self.context_menu.is_some()
             || self.line.has_the_keyboard()
+            || self.panel.is_typed_into()
             || self.tool_state.has_the_keyboard()
             || self.find.shown
             || self.about.shown
@@ -957,6 +962,10 @@ impl App {
             if self.step_back_in_the_tools() {
                 return;
             }
+        }
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
+        if matches!(key, Key::Named(NamedKey::Enter)) && self.box_by_key() {
+            return;
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
@@ -1299,12 +1308,13 @@ impl App {
                 self.arranging_act(act);
             }
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
+            viewer_host::WindowAct::GoToPage => self.type_a_page(),
             viewer_host::WindowAct::FreeText => {
                 self.drawing = if self.drawing.is_some() {
                     tell!("note: {}", viewer_host::tools::PUT_DOWN);
                     None
                 } else {
-                    tell!("note: drag out a rectangle for a text box");
+                    tell!("note: {}", viewer_host::annotating::TOOL_IN_THE_HAND);
                     Some(Drawing::Armed)
                 };
             }

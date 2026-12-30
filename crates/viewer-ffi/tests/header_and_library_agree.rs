@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        556,
+        557,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -789,6 +789,10 @@ fn the_eight_commands(expected: &mut BTreeMap<String, i64>) {
 ///
 /// The names are spelled out here, as every enumeration above is, rather than derived from the
 /// library's: what is being checked is that the *published* name carries the library's number.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line for each name the header publishes"
+)]
 fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
     for (name, kind) in [
         ("A", KeyKind::A),
@@ -840,6 +844,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("F7", KeyKind::F7),
         ("F9", KeyKind::F9),
         ("Q", KeyKind::Q),
+        ("N", KeyKind::N),
     ] {
         expected.insert(format!("QUORRA_KEY_{name}"), kind as i64);
     }
@@ -886,6 +891,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("FIND_COMMAND", ActKind::FindCommand),
         ("SAVE_COPY", ActKind::SaveCopy),
         ("SAID", ActKind::Said),
+        ("GO_TO_PAGE", ActKind::GoToPage),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }

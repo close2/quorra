@@ -939,6 +939,18 @@ pub(crate) enum Done {
         /// The colour of the text, which Table 177's `/DA` carries.
         colour: [f32; 3],
     },
+    /// What a person said of the document itself (ADR 11314).
+    SetInformation {
+        /// The entry's key.
+        key: String,
+        /// Its value, or `None` where it goes.
+        value: Option<String>,
+    },
+    /// A property taken out of the document's metadata packet.
+    TakeOutMetadata {
+        /// Which.
+        name: pdf_model::xmp::Name,
+    },
     /// §12.5.6.6's `/Contents`, on an annotation an earlier entry of this log added **or on one
     /// the file itself states**.
     ///
@@ -1090,6 +1102,8 @@ impl Done {
             | Self::AbandonField { .. }
             | Self::Attach { .. }
             | Self::Detach { .. }
+            | Self::SetInformation { .. }
+            | Self::TakeOutMetadata { .. }
             | Self::Markup { .. }
             | Self::FreeText { .. }
             | Self::SetFreeText { .. }
@@ -1114,6 +1128,8 @@ impl Done {
             | Self::ChooseFile { .. }
             | Self::Attach { .. }
             | Self::Detach { .. }
+            | Self::SetInformation { .. }
+            | Self::TakeOutMetadata { .. }
             | Self::Markup { .. }
             | Self::FreeText { .. }
             | Self::SetFreeText { .. }

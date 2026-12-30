@@ -366,11 +366,16 @@ fn push_panel(rows: &[PanelRow], depth: u32, into: &mut Vec<PanelEntry>) {
                 String::new(),
             ),
             RowAction::Extract { name } => (RowKind::Extract, (0, 0), false, false, name.clone()),
-            // The lines of *What I Changed*, which the lists of this interface do not have yet.
+            // The lines of *What I Changed* and the fields of *About*, which the lists of this interface
+            // do not have yet.
             RowAction::ShowChange(_)
             | RowAction::BackTo(_)
             | RowAction::TakeOut(_)
             | RowAction::CopyChanges
+            | RowAction::Type { .. }
+            | RowAction::Say { .. }
+            | RowAction::TakeOutKnown(_)
+            | RowAction::SaveKnown
             | RowAction::Inert => (RowKind::Inert, (0, 0), false, false, String::new()),
         };
         into.push(PanelEntry {
@@ -410,6 +415,10 @@ fn push_rows(rows: &[PanelRow], depth: u32, into: &mut Vec<Row>) {
                 | RowAction::BackTo(_)
                 | RowAction::TakeOut(_)
                 | RowAction::CopyChanges
+                | RowAction::Type { .. }
+                | RowAction::Say { .. }
+                | RowAction::TakeOutKnown(_)
+                | RowAction::SaveKnown
                 | RowAction::Inert => (0, 0),
             },
             style: OutlineStyle {

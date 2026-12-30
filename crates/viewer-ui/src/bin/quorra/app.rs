@@ -820,6 +820,8 @@ pub(crate) struct App {
     )>,
     /// §14.3.3's Table 349, likewise.
     pub(crate) information: pdf_model::metadata::Information,
+    /// Which document's own words those are, and how often this sitting changed them.
+    pub(crate) said_of: Option<(viewer_core::DocumentId, u64)>,
     /// §14.3.2's metadata stream, read — `None` where the catalog names none.
     ///
     /// **Three states rather than a `bool`**, because `pdf_model::xmp` gives `viewer-core`
@@ -1285,6 +1287,7 @@ impl App {
             pages: viewer_host::Miniatures::new(),
             page_count: 0,
             information: pdf_model::metadata::Information::default(),
+            said_of: None,
             metadata: None,
             state: None,
             opening,
@@ -2220,6 +2223,11 @@ impl App {
             } => Some((collection, initial, order)),
             _ => None,
         };
+        self.take_what_is_said();
+    }
+
+    /// What the document in front says of itself, for *About*, the tab's name and the title bar.
+    pub(crate) fn take_what_is_said(&mut self) {
         if let Answer::Properties {
             information,
             metadata,

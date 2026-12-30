@@ -227,7 +227,7 @@ impl ViewState {
             // What an operation is answered or a save writes, and no mark: an import's pages and a
             // chosen file's contents still to come, the levels an operation is asked under, the
             // players a clip is judged for, the files attached and detached (their annotations are
-            // among `added`), who and when a save says, the numbers taken, what was said, the
+            // among `added`), what is said of the document itself, who and when a save says, the numbers taken, what was said, the
             // work in the file on disk, and what scripts said of how things look since that was last
             // asked, which stands in the fields above already (ADR 11284).
             looks: _,
@@ -239,6 +239,7 @@ impl ViewState {
             screens: _,
             filed: _,
             unfiled: _,
+            said: _,
             modified: _,
             author: _,
             typing_language: _,

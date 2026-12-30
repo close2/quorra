@@ -1122,6 +1122,9 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_SAVE_COPY:
                 Begin("a copy", () => SaveCopy(open));
                 return;
+            case Native.QUORRA_ACT_GO_TO_PAGE:
+                tools.TypeAPage();
+                return;
             case Native.QUORRA_ACT_FIND:
                 find.Open();
                 return;

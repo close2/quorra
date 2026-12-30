@@ -186,6 +186,8 @@ pub enum Key {
     L,
     /// The letter `m` — §12.9's measuring.
     M,
+    /// `n`.
+    N,
     /// The letter `o` — the panel of trees.
     O,
     /// The letter `p` — §12.4.4's presentation.
@@ -310,6 +312,7 @@ impl Key {
         Self::K,
         Self::L,
         Self::M,
+        Self::N,
         Self::O,
         Self::P,
         Self::Q,
@@ -682,6 +685,9 @@ pub enum WindowAct {
     /// ([`crate::command_search`], ADR 10751). It goes away while a presentation is running, as
     /// every other piece of chrome does.
     FindCommand,
+    /// Put the keyboard into the field with the page's number, with the number marked, so that
+    /// what is typed next and Enter is the page gone to (ADR 11312).
+    GoToPage,
 }
 
 /// Whether a draw the window has already warned about is still running.
@@ -810,8 +816,17 @@ pub fn meaning(
         // Enter presses a push-button §12.5.1's focus is on, which a host asks
         // `crate::pressed` about before this table; with none focused there is nothing on the
         // page for the key to press, and turning a page on it would be a second Space.
-        // `d`, `g`, the comma and three of the digits are bound with Control alone, and `q` with Alt.
-        Key::Enter | Key::D | Key::G | Key::Q | Key::One | Key::Two | Key::Nine | Key::Comma => {
+        // `d`, `g`, `n`, the comma and three of the digits are bound with Control alone, and `q` with
+        // Alt.
+        Key::Enter
+        | Key::D
+        | Key::G
+        | Key::N
+        | Key::Q
+        | Key::One
+        | Key::Two
+        | Key::Nine
+        | Key::Comma => {
             return None;
         }
         Key::Left | Key::PageUp => Meaning::Send(Command::GoTo(PageTarget::Previous)),
@@ -1008,12 +1023,29 @@ pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Op
         // (ADRs 1192, 1264).
         // The panel, the preferences and the file command go with them, for the archive chooser's
         // reason below.
-        Key::F | Key::G | Key::Tab | Key::W | Key::O | Key::D | Key::Comma | Key::Delete
+        Key::F
+        | Key::G
+        | Key::L
+        | Key::N
+        | Key::Tab
+        | Key::W
+        | Key::O
+        | Key::D
+        | Key::Comma
+        | Key::Delete
             if matches!(mode, Mode::Presenting) =>
         {
             return None;
         }
         Key::F => Meaning::Window(WindowAct::Find),
+        // The page's number typed: GNOME's own viewers have it on this letter, and the other systems'
+        // programs mostly on `n` with Shift (`doc/products/menus-compared.md`).
+        Key::L if matches!(system, System::Gnome) && !held.shift => {
+            Meaning::Window(WindowAct::GoToPage)
+        }
+        Key::N if !matches!(system, System::Gnome) && held.shift => {
+            Meaning::Window(WindowAct::GoToPage)
+        }
         Key::G => Meaning::Window(WindowAct::FindAgain {
             backward: held.shift,
         }),
@@ -1331,6 +1363,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             45 => Key::K,
             46 => Key::L,
             58 => Key::M,
+            57 => Key::N,
             32 => Key::O,
             33 => Key::P,
             24 => Key::Q,
@@ -1356,6 +1389,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x4b => Key::K,
             0x4c => Key::L,
             0x4d => Key::M,
+            0x4e => Key::N,
             0x4f => Key::O,
             0x50 => Key::P,
             0x51 => Key::Q,
@@ -1479,6 +1513,7 @@ mod tests {
                 | Key::K
                 | Key::L
                 | Key::M
+                | Key::N
                 | Key::O
                 | Key::P
                 | Key::Q
@@ -1526,7 +1561,7 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            49,
+            50,
             "the list is the enumeration, and no shorter"
         );
     }
@@ -1538,7 +1573,12 @@ mod tests {
     #[test]
     fn no_key_this_program_names_is_bound_to_nothing() {
         for key in Key::ALL {
-            let held = [Modifiers::NONE, Modifiers::CTRL, Modifiers::ALT];
+            let held = [
+                Modifiers::NONE,
+                Modifiers::CTRL,
+                Modifiers::ALT,
+                Modifiers::CTRL_SHIFT,
+            ];
             let bound = System::ALL.iter().any(|system| {
                 held.iter().any(|held| {
                     super::meaning(*system, *key, *held, Mode::Reading, Waiting::Nothing).is_some()

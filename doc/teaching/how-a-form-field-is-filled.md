@@ -215,7 +215,7 @@ There are two shapes of window, and the difference is who draws the field.
   while the keyboard is in them, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/tools.rs`, ADR 11297), then to the line above the page
   while the keyboard is in it, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/message_line.rs`, ADR 11213),
   then to the field being typed into, and, past the window's own surfaces — the side panel's
-  list among them, while the keyboard is in it (ADR 11250) — to
+  list among them, while the keyboard is in it (ADR 11250), and a line typed there (ADR 11314) — to
   `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
   check box or radio set moved, a choice walked or its list opened (ADR 10053) — and then the key table
   for all four hosts (ADR 2092), in which a few keys are each system's own and Alt has rows of its own
@@ -329,7 +329,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282 and ADR 11297, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11297 and ADR 11314, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -747,7 +747,8 @@ would leave out something the person did is refused whole and nothing is written
    of the PDF field objects" makes the save replace the `datasets` packet's stream too, with each
    changed field's data value holding its new `/V` and every other byte the producer's
    (`ViewState::write_xfa_data`, ADR 2396); `Written::xfa_unkept` names a field it could not
-   follow. An attached file taken out of the document leaves its
+   follow. A title, an author, a subject or keywords a person gave are written in both places a file
+   says them (`crates/pdf-model/src/view/information.rs`, ADR 11314). An attached file taken out of the document leaves its
    objects in use where anything else names them, and the person is told what does (ADR 10396).
    A save with nothing to write appends nothing (`Written::unchanged`, ADR 4021).
 4. **The bytes are §7.5.6's.** `crates/pdf-syntax/src/write.rs::update_section` returns what is
@@ -821,7 +822,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11314, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

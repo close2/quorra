@@ -70,7 +70,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Print… |  | Ctrl+P | there | Ctrl+P | ADR 11061, 11067 |
 | Print Several… |  |  | missing beneath |  | ADR 11068 |
 | · | | | | | |
-| Details… |  | Alt+Return | there: it opens the panel's *About*, which is the same thing under the name a panel has room for; to be read only | O, panel *About* | ADR 11062, 10837, 10990 |
+| Details… |  | Alt+Return | there: it opens the panel's *About*, which is the same thing under the name a panel has room for; the title, author, subject and keywords are typed there | O, panel *About* | ADR 11062, 10837, 10990, 11314 |
 | Show in File Manager |  |  | missing beneath |  |  |
 | Next Document |  | Ctrl+Tab | there | Ctrl+Tab |  |
 | Close Tab |  | Ctrl+W | there | Ctrl+W |  |
@@ -79,7 +79,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
-| Undo |  | Ctrl+Z | there | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840 |
+| Undo |  | Ctrl+Z | there, and in the row of tools | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840, 11312 |
 | Redo |  | Ctrl+Shift+Z | there | Ctrl+Shift+Z, Ctrl+Y, Y; says what | ADR 10840 |
 | What I Changed |  |  | there: a list in the panel, under *About* | click, *Back to Here*, *Take This One Out* | ADR 10840, 11280 |
 | · | | | | | |
@@ -146,7 +146,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page |  | Page Up | there | Left, Page Up |  |
 | First Page |  | Ctrl+Home | there | Home |  |
 | Last Page |  | Ctrl+End | there | End |  |
-| Go to Page… |  | Ctrl+L | missing in every window; beneath it is there |  | ADR 10757 |
+| Go to Page… |  | Ctrl+L | there: it puts the keyboard into the page field | the page field | ADR 10757, 11312 |
 | · | | | | | |
 | Back |  | Alt+Left | there | Shift+Left |  |
 | Forward |  | Alt+Right | there | Shift+Right |  |

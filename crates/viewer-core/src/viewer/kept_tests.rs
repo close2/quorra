@@ -29,6 +29,12 @@ const BUTTON: ObjectId = ObjectId::new(13, 0);
 /// The layer the marks of page four are on.
 const LAYER: ObjectId = ObjectId::new(8, 0);
 
+/// What the file knows of itself: one property of somebody's own (§14.3.2).
+const PACKET: &str = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF \
+                      xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description \
+                      rdf:about='' xmlns:a='urn:a'><a:of>theirs</a:of></rdf:Description></rdf:RDF>\
+                      </x:xmpmeta>";
+
 /// Four pages: a text field, a check box, a button and two marks on the first, the same text field
 /// again on the second, no annotation on the third, and on the fourth the sum of the text field
 /// and a file-select control, beside marks on a layer.
@@ -49,7 +55,7 @@ fn document() -> Vec<u8> {
     let bodies = [
         "<< /Type /Catalog /Pages 2 0 R /PageLayout /OneColumn /AcroForm << /Fields [10 0 R 12 0 R \
          13 0 R 16 0 R 17 0 R] /CO [16 0 R] /DA (/F1 12 Tf 0 g) /DR << /Font << /F1 5 0 R >> >> >> \
-         /OCProperties << /OCGs [8 0 R] /D << /Order [8 0 R] >> >> >>"
+         /OCProperties << /OCGs [8 0 R] /D << /Order [8 0 R] >> >> /Metadata 23 0 R >>"
             .to_owned(),
         "<< /Type /Pages /Kids [3 0 R 4 0 R 6 0 R 7 0 R] /Count 4 /MediaBox [0 0 200 200] \
          /Resources << /Font << /F1 5 0 R >> /Properties << /L 8 0 R >> >> >>"
@@ -87,6 +93,10 @@ fn document() -> Vec<u8> {
         form("0 0 10 10 re f"),
         form("0 0 15 15 re f"),
         form("0 0 20 20 re f"),
+        format!(
+            "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n{PACKET}\nendstream",
+            PACKET.len()
+        ),
     ];
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
@@ -246,11 +256,13 @@ const fn kind(edit: &Edit) -> &'static str {
         Edit::Delete { .. } => "a mark deleted",
         Edit::Move { .. } => "a mark moved",
         Edit::Resize { .. } => "a mark resized",
+        Edit::SetInformation { .. } => "something said of the document",
+        Edit::TakeOutMetadata { .. } => "a thing known taken out",
     }
 }
 
 /// How many arms [`kind`] has.
-const KINDS: usize = 15;
+const KINDS: usize = 17;
 
 /// One edit of every kind, each of them one this document takes.
 fn every_edit() -> Vec<Edit> {
@@ -328,6 +340,16 @@ fn every_edit() -> Vec<Edit> {
             to: (110.0, 110.0),
         },
         Edit::Delete { annotation: BOX },
+        Edit::SetInformation {
+            key: "Title".to_owned(),
+            value: Some("A title".to_owned()),
+        },
+        Edit::TakeOutMetadata {
+            name: pdf_model::xmp::Name {
+                namespace: "urn:a".to_owned(),
+                local: "of".to_owned(),
+            },
+        },
     ]
 }
 

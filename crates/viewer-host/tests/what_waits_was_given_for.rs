@@ -150,11 +150,13 @@ const fn needs(edit: &Edit) -> (usize, Needs) {
         Edit::Delete { .. } => (12, Needs::Document),
         Edit::Move { .. } => (13, Needs::Page),
         Edit::Resize { .. } => (14, Needs::Page),
+        Edit::SetInformation { .. } => (15, Needs::Document),
+        Edit::TakeOutMetadata { .. } => (16, Needs::Document),
     }
 }
 
 /// The kinds [`needs`] tells apart.
-const KINDS: usize = 15;
+const KINDS: usize = 17;
 
 /// One edit of every kind, and one for every kind of field.
 fn every_edit() -> Vec<Edit> {
@@ -220,6 +222,16 @@ fn every_edit() -> Vec<Edit> {
             home: AttachHome::Document,
         },
         Edit::Detach { name: text() },
+        Edit::SetInformation {
+            key: "Title".to_owned(),
+            value: Some(text()),
+        },
+        Edit::TakeOutMetadata {
+            name: pdf_model::xmp::Name {
+                namespace: text(),
+                local: text(),
+            },
+        },
         Edit::Note {
             at: from,
             text: text(),

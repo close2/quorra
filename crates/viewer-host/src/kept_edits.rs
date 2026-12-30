@@ -367,6 +367,12 @@ impl Kept {
                     .saturating_add(name.len())
                     .saturating_add(description.as_ref().map_or(0, String::len)),
                 Edit::Detach { name } => name.len(),
+                Edit::SetInformation { key, value } => key
+                    .len()
+                    .saturating_add(value.as_ref().map_or(0, String::len)),
+                Edit::TakeOutMetadata { name } => {
+                    name.namespace.len().saturating_add(name.local.len())
+                }
                 Edit::SetFreeText { text, .. }
                 | Edit::SetNoteText { text, .. }
                 | Edit::Note { text, .. }
@@ -405,6 +411,16 @@ impl Kept {
             Edit::SetNoteText { .. } => "the text of a note".to_owned(),
             Edit::Attach { name, .. } => format!("the attached file {name}"),
             Edit::Detach { name } => format!("the removal of the attached file {name}"),
+            Edit::SetInformation { key, .. } => {
+                format!(
+                    "what you said of the document's {}",
+                    crate::about::spoken(key).to_lowercase()
+                )
+            }
+            Edit::TakeOutMetadata { name } => format!(
+                "the removal of {} from what is known about the document",
+                crate::about::spoken(&name.local).to_lowercase()
+            ),
             Edit::Note { .. } => "a note".to_owned(),
             Edit::Reply { .. } => "a reply".to_owned(),
             Edit::State { .. } => "a review state".to_owned(),

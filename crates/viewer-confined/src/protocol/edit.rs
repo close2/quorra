@@ -120,6 +120,12 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
                 .option_str(mime.as_deref());
             encode_home(writer, *home);
         }
+        Edit::SetInformation { key, value } => {
+            writer.u8(15).str(key).option_str(value.as_deref());
+        }
+        Edit::TakeOutMetadata { name } => {
+            writer.u8(16).str(&name.namespace).str(&name.local);
+        }
         Edit::Detach { name } => {
             writer.u8(5).str(name);
         }
@@ -351,6 +357,16 @@ pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError
         7 => Edit::SetNoteText {
             annotation: reader.object("a text note")?,
             text: reader.string("a text note's contents")?,
+        },
+        15 => Edit::SetInformation {
+            key: reader.string("an entry of the document's information")?,
+            value: reader.option_string("what that entry says")?,
+        },
+        16 => Edit::TakeOutMetadata {
+            name: pdf_model::xmp::Name {
+                namespace: reader.string("a property's namespace")?,
+                local: reader.string("a property's name")?,
+            },
         },
         code @ 8..=13 => decode_comment(code, reader)?,
         value => {

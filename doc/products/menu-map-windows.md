@@ -131,7 +131,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page |  | Page Up | there elsewhere: by its key only | Left, Page Up |  |
 | First Page |  | Ctrl+Home | there elsewhere: by its key only | Home |  |
 | Last Page |  | Ctrl+End | there elsewhere: by its key only | End |  |
-| Go to Page… |  | Ctrl+Shift+N | missing in every window; beneath it is there |  | ADR 10757 |
+| Go to Page… |  | Ctrl+Shift+N | missing in this window; beneath it is there |  | ADR 10757 |
 | · | | | | | |
 | Back |  | Alt+Left | there elsewhere: by its key only | Shift+Left |  |
 | Forward |  | Alt+Right | there elsewhere: by its key only | Shift+Right |  |

@@ -1,6 +1,6 @@
 # 11298 — The drive walks the errands and counts the steps
 
-Status: accepted, 2026-12-29. Builds point 3 of ADR 11126. Clauses: none. Context: `doc/questions/A2948`. Code: `tools/drive-windows.sh` (`errands`).
+Status: accepted, 2026-12-29. Builds point 3 of ADR 11126. Clauses: none. Context: `doc/questions/A2948`. Code: `tools/drive-windows.sh` (`errands`). Amended by ADRs 11312 and 11313, which shorten what it found.
 
 ## The question
 

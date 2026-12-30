@@ -95,6 +95,14 @@ impl Host {
                 return true;
             }
         }
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
+        if matches!(stated, viewer_host::Key::Enter)
+            && held == viewer_host::Modifiers::default()
+            && !self.a_control_has_the_keyboard()
+            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
+        {
+            return self.after_the_gesture(pointed);
+        }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
         if matches!(stated, viewer_host::Key::Space) {
@@ -302,7 +310,7 @@ impl Host {
     }
 
     /// Gives the keyboard to the page a person has just pressed on, unless the press went into the
-    /// find bar or a note's editor — a press into one of this host's controls never reaches here
+    /// find bar, a note's editor or a text box's — a press into one of this host's controls never reaches here
     /// (ADR 1752).
     ///
     /// The page area is not a GTK control, and a press on something GTK cannot focus hands its
@@ -321,7 +329,11 @@ impl Host {
             .note_editor
             .as_ref()
             .is_some_and(|editor| editor.has_the_keyboard(focused.as_ref()));
-        if in_the_note || self.ui.find_entry.has_focus() {
+        let in_the_box = self
+            .text_box_editor
+            .as_ref()
+            .is_some_and(|editor| editor.has_the_keyboard(focused.as_ref()));
+        if in_the_note || in_the_box || self.ui.find_entry.has_focus() {
             return;
         }
         self.ui.page_area.grab_focus();
@@ -455,6 +467,7 @@ impl Host {
             }
             viewer_host::WindowAct::Notices => self.show_notices(),
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
+            viewer_host::WindowAct::GoToPage => self.type_a_page(),
             // **From the idle queue**: `popup` runs the button's create-popup hook synchronously,
             // and that hook fills the menu through the host this call is holding — so asked from
             // here it found the host busy, the menu stayed empty and `r` opened nothing (ADR 1453).
@@ -1182,6 +1195,7 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::k | Gdk::K => Stated::K,
         Gdk::l | Gdk::L => Stated::L,
         Gdk::m | Gdk::M => Stated::M,
+        Gdk::n | Gdk::N => Stated::N,
         Gdk::o | Gdk::O => Stated::O,
         Gdk::p | Gdk::P => Stated::P,
         Gdk::r | Gdk::R => Stated::R,
@@ -1279,6 +1293,7 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::K => Gdk::k,
         Stated::L => Gdk::l,
         Stated::M => Gdk::m,
+        Stated::N => Gdk::n,
         Stated::O => Gdk::o,
         Stated::P => Gdk::p,
         Stated::R => Gdk::r,

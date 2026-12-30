@@ -45,6 +45,8 @@ mod searches;
 
 #[path = "headless/a_box_and_a_question.rs"]
 mod a_box_and_a_question;
+#[path = "headless/about_the_document.rs"]
+mod about_the_document;
 #[path = "headless/closing.rs"]
 mod closing;
 #[path = "headless/context_menu.rs"]

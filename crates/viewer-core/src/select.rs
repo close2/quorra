@@ -436,6 +436,44 @@ pub(crate) fn logical_copy(text: &str, pieces: &[pdf_model::structure::LogicalPi
     out
 }
 
+/// The longest a title taken from the page is, in characters: a page that is one paragraph has no line
+/// that is its title.
+const LONGEST_TITLE: usize = 200;
+
+/// The line of a page's `text` set in the largest letters, with those that go on with it in the same
+/// size, on one line: `None` where the page shows no letters, or where what is largest is longer than a
+/// title is.
+pub(crate) fn largest_line(text: &str, placed: &[Placed]) -> Option<String> {
+    // A letter's height is the side of its box that goes up it, so that turned text is measured too.
+    let height = |quad: &[f32; 8]| (quad[6] - quad[0]).hypot(quad[7] - quad[1]);
+    let mut lines: Vec<(f32, String)> = Vec::new();
+    let mut start: usize = 0;
+    for line in text.split_inclusive('\n') {
+        let range = start..start.saturating_add(line.len());
+        start = range.end;
+        let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !words.chars().any(char::is_alphabetic) {
+            continue;
+        }
+        let size = placed
+            .iter()
+            .filter(|glyph| range.contains(&glyph.span.start) && !glyph.span.is_empty())
+            .map(|glyph| height(&glyph.quad))
+            .fold(0.0, f32::max);
+        lines.push((size, words));
+    }
+    let largest = lines.iter().map(|(size, _)| *size).fold(0.0, f32::max);
+    // Within a twentieth is the same size: two lines of one title may be scaled apart by a rounding.
+    let title = lines
+        .iter()
+        .skip_while(|(size, _)| *size < largest * 0.95)
+        .take_while(|(size, _)| *size >= largest * 0.95)
+        .map(|(_, words)| words.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (largest > 0.0 && title.chars().count() <= LONGEST_TITLE).then_some(title)
+}
+
 /// A copy's text with §14.8.2.3's incidental divisions undone: the whitespace after each soft
 /// hyphen taken out, and the soft hyphen kept.
 ///

@@ -42,8 +42,8 @@
 //! that one promise in one place, with a test on it, is what keeps it.
 
 use crate::host::{
-    Host, command_not_found, command_prompt, in_two_lines, leader_cycles, outline_ink,
-    reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
+    Host, command_not_found, command_prompt, in_two_lines, leader_cycles, no_page_field,
+    outline_ink, reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
 };
 
 /// The generated bridge.
@@ -76,8 +76,11 @@ pub mod ffi {
         /// What acting on the row does. 0 is inert; 1 activates an outline item (§12.3.3);
         /// 2 moves an optional content group's switch (§8.11.4.3); and 3 takes an embedded
         /// file out (§7.11.4); 4 is a line of *What I Changed*, or something done with one or with
-        /// the list.
+        /// the list; 5 is a line to type in, holding [`Self::typed`]; and 6 is a press on *About* that
+        /// says something of the document or saves what is known.
         action: u8,
+        /// For action 5 only: what the line to type in holds as it opens.
+        typed: String,
         /// For action 2 only: whether the group is on.
         on: bool,
         /// For action 2 only: Table 99's `/Locked`, which makes the switch unusable.
@@ -526,6 +529,27 @@ pub mod ffi {
         positions: bool,
     }
 
+    /// The text box a person is typing into, as the editor over it needs it (ADR 11313).
+    #[derive(Debug, Clone)]
+    struct QtTextBox {
+        /// Whether there is one: false once the pages shown have it no longer, another file is in
+        /// front or a press fell beside it, which is when the editor goes.
+        stands: bool,
+        /// Left edge, in device pixels of the viewport.
+        x: f32,
+        /// Top edge.
+        y: f32,
+        /// Width.
+        width: f32,
+        /// Height.
+        height: f32,
+        /// Whether `text` is what the box says now, so that an editor showing something else shows
+        /// this. False while letters typed here wait to be carried out.
+        says: bool,
+        /// What the box says.
+        text: String,
+    }
+
     /// One quadrilateral of interactive chrome, in device pixels of the viewport.
     ///
     /// `[x0, y0, … x3, y3]` as eight named fields rather than an array, because the C++ reads
@@ -649,8 +673,8 @@ pub mod ffi {
         /// `detach_chosen`; `0` is none. A flag for `choose_document`'s reason (ADR 4147).
         files: u8,
         /// §12.5.6.6's editor should be put up on the free text annotation just drawn or pressed:
-        /// `free_text` is what it says now, and the accepted text goes to `set_free_text`
-        /// (ADR 4148).
+        /// `free_text` is what it says now and where it stands, and every change goes to
+        /// `set_free_text` at once (ADR 11313).
         free_text: bool,
         /// The preferences dialogue should be put up: `preference_author`, `preference_memo` and
         /// `preference_typing` are what its three entries hold, and the accepted entries go to
@@ -691,6 +715,8 @@ pub mod ffi {
         said: bool,
         /// *Find a Command…* should be put on the screen, for `notices`' reason (ADR 11166).
         find_command: bool,
+        /// Put the keyboard into the page's field (`viewer_host::WindowAct::GoToPage`).
+        type_a_page: bool,
         /// Table 147's `/FitWindow` or `/CenterWindow` is owed now that the first frame is up:
         /// the window asks `place_window` with its own extents and resizes or moves itself by the
         /// answer, because Rust never calls a Qt object (ADR 1429).
@@ -1133,6 +1159,8 @@ pub mod ffi {
         fn wheel_zoom(self: &mut Host, amount: f32, pixels: bool, x: f32, y: f32);
         /// A row of panel `tree` was activated. The number is a place in `viewer_host::Tab::ALL`.
         fn activate_row(self: &mut Host, tree: u8, index: usize);
+        /// What a person typed into the line that row `index` of panel `tree` became.
+        fn say_row(self: &mut Host, tree: u8, index: usize, words: &str);
         /// §8.11.4.3's switch on row `index` of panel `tree` was moved.
         fn toggle_row(self: &mut Host, tree: u8, index: usize, on: bool);
         /// §12.3.4: a person clicked a page's miniature, so that page is the one to show.
@@ -1296,6 +1324,8 @@ pub mod ffi {
         fn choose_found_command(self: &mut Host, entry: usize);
         /// What stands in that list's empty field.
         fn command_prompt() -> String;
+        /// `viewer_host::tools::NO_PAGE_FIELD`.
+        fn no_page_field() -> String;
         /// What that list says where nothing was found.
         fn command_not_found(typed: &str) -> String;
         /// What stands in the row of buttons, from left to right.
@@ -1664,10 +1694,12 @@ pub mod ffi {
         fn detach_names(self: &Host) -> Vec<String>;
         /// The name a person chose to remove. Empty for a dialogue dismissed.
         fn detach_chosen(self: &mut Host, name: &str);
-        /// What the free text annotation `QtUpdate::free_text` asked the editor for says now.
-        fn free_text(self: &Host) -> String;
-        /// The free text editor was accepted with `text`.
+        /// The text box being typed into: where it is on the page area, and what it says.
+        fn free_text(self: &Host) -> QtTextBox;
+        /// The box being typed into says `text` now.
         fn set_free_text(self: &mut Host, text: &str);
+        /// The typing into the box ended.
+        fn end_free_text(self: &mut Host);
         /// The annotation author the preferences dialogue starts on, empty for none.
         fn preference_author(self: &Host) -> String;
         /// The memo budget the preferences dialogue starts on, in whole mebibytes.

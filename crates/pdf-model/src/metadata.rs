@@ -25,6 +25,8 @@
 //! What this answers with is the dictionary, said to be the dictionary; §12.2 is the one place
 //! the standard *ranks* the two, for the title alone, and `quorra.rs` obeys it there.
 
+pub mod stating;
+
 use pdf_syntax::{Date, Dictionary, Document, Object};
 
 /// Table 349's `/Trapped`, whose three values are **names and not booleans**.
@@ -75,6 +77,8 @@ pub struct Information {
     pub modified: Option<String>,
     /// `/Trapped`, defaulted to [`Trapped::Unknown`] as Table 349 states.
     pub trapped: Trapped,
+    /// The text entries the standard gives no meaning, with their values: a producer's own.
+    pub own: Vec<(String, String)>,
 }
 
 impl Information {
@@ -122,6 +126,7 @@ impl Information {
                 },
                 None => Trapped::Unknown,
             },
+            own: own_entries(document, info),
         }
     }
 
@@ -142,6 +147,22 @@ impl Information {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// The text entries of an information dictionary that Table 349 does not name.
+fn own_entries(document: &Document, info: &Dictionary) -> Vec<(String, String)> {
+    info.iter()
+        .filter_map(|(key, value)| {
+            let key = String::from_utf8_lossy(key.as_bytes()).into_owned();
+            if stating::INFORMATION_KEYS.contains(&key.as_str()) {
+                return None;
+            }
+            match document.resolve(value) {
+                Object::String(bytes) => Some((key, pdf_syntax::text_string(&bytes))),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// Whether the document carries §14.3.2's metadata stream, without decoding it.

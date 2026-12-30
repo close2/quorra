@@ -53,6 +53,8 @@ enum Target<'a> {
     Annotation(ObjectId),
     /// A file, by the name it is filed under.
     File(&'a str),
+    /// An entry that says something of the document, by its key.
+    Information(&'a str),
     /// Nothing that was there before.
     Nothing,
     /// It may be any field and any page.
@@ -158,9 +160,11 @@ impl Done {
             | Self::Resize { annotation, .. } => Target::Annotation(*annotation),
             Self::Attach { filing } => Target::File(&filing.name),
             Self::Detach { name } => Target::File(name),
+            Self::SetInformation { key, .. } => Target::Information(key),
             Self::Markup { .. }
             | Self::FreeText { .. }
             | Self::Note { .. }
+            | Self::TakeOutMetadata { .. }
             | Self::TakeOut { .. } => Target::Nothing,
             Self::Import { .. } | Self::Acted => Target::Anything,
         }
@@ -182,7 +186,7 @@ impl Open {
                     .unwrap_or_else(|| self.field_as_it_stands(field)),
             ),
             Target::Annotation(annotation) => Some(self.thing_as_it_stands(annotation)),
-            Target::File(_) | Target::Nothing | Target::Anything => None,
+            Target::File(_) | Target::Information(_) | Target::Nothing | Target::Anything => None,
         };
         Before {
             number: self.view.number_to_come(&self.document),
@@ -314,6 +318,10 @@ impl Open {
     ///
     /// Every kind of entry has its own arm, so that one added to the log does not compile without
     /// saying what it is.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each kind of entry, which read as the table they are"
+    )]
     pub(super) fn noted(&self, done: &Done, before: Before) -> Noted {
         let Before { number, step } = before;
         let (was, pages) = step.map_or((None, Vec::new()), |step| (Some(step.deed), step.pages));
@@ -391,6 +399,19 @@ impl Open {
             Done::Detach { name } => (
                 Deed::Detached {
                     file: carried(name),
+                },
+                Vec::new(),
+            ),
+            Done::SetInformation { key, value } => (
+                Deed::Information {
+                    key: key.clone(),
+                    value: value.as_deref().map(carried),
+                },
+                Vec::new(),
+            ),
+            Done::TakeOutMetadata { name } => (
+                Deed::MetadataTakenOut {
+                    name: carried(&name.local),
                 },
                 Vec::new(),
             ),
@@ -719,6 +740,21 @@ impl Open {
         self.beside.told
     }
 
+    /// [`crate::Viewer::information_count`].
+    pub(crate) fn information_count(&self) -> u64 {
+        let says = |entry: &Done| {
+            matches!(
+                entry,
+                Done::SetInformation { .. } | Done::TakeOutMetadata { .. }
+            )
+        };
+        if self.log.iter().any(says) {
+            self.beside.told
+        } else {
+            0
+        }
+    }
+
     /// Where the entry named `at` was made: its page, and the point of it in default user space
     /// where one is known. Nothing for an entry on no page and for a moment that names none.
     ///
@@ -765,7 +801,10 @@ impl Open {
                         .find_map(rect_of)
                         .map(middle)?,
                     Target::Annotation(annotation) => middle(rect_of(&annotation)?),
-                    Target::File(_) | Target::Nothing | Target::Anything => return None,
+                    Target::File(_)
+                    | Target::Information(_)
+                    | Target::Nothing
+                    | Target::Anything => return None,
                 },
             })
         });

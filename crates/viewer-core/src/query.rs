@@ -404,6 +404,10 @@ pub enum Query<'a> {
     /// host asks it when a document opens and when a properties panel is drawn, which is what it
     /// is for; it is deliberately not on the render path.
     Properties,
+    /// The line of page one set in the largest letters, which is most often what the document is called
+    /// (ADR 11314): [`Answer::Label`], and [`Answer::None`] where page one is not in sight, has no
+    /// letters or is not read yet.
+    TitleOnThePage,
     /// Table 29's `/PageMode` and `/PageLayout`: what the *catalog* asks of the window opening it.
     ///
     /// Beside [`Query::Preferences`] rather than folded into it, because they are two tables and

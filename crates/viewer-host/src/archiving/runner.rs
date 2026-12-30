@@ -184,6 +184,8 @@ pub struct Converter {
     awaiting: Option<Job>,
     /// The worker's process, shared with the thread that started it, for [`Self::process_id`].
     canceller: Option<Canceller>,
+    /// Whether a worker that has started waits to be stopped: [`Self::holding_the_worker`].
+    held: bool,
 }
 
 impl Default for Converter {
@@ -206,6 +208,14 @@ impl Converter {
         Self::looking(Locate::At(program))
     }
 
+    /// One whose worker, once started, is given nothing to do until it is stopped, for a test of the
+    /// stop: on a machine that converts faster than the test presses the key, there would be nothing
+    /// left to end.
+    #[must_use]
+    pub fn holding_the_worker(self) -> Self {
+        Self { held: true, ..self }
+    }
+
     fn looking(worker: Locate) -> Self {
         let (sender, receiver) = channel();
         Self {
@@ -215,6 +225,7 @@ impl Converter {
             worker,
             awaiting: None,
             canceller: None,
+            held: false,
         }
     }
 
@@ -265,6 +276,7 @@ impl Converter {
         let sender = self.sender.clone();
         let started = canceller.clone();
         let asked = job.asked.clone();
+        let held = self.held;
         std::thread::Builder::new()
             .name("archive".to_owned())
             .spawn(move || {
@@ -278,6 +290,7 @@ impl Converter {
                     sender,
                     wake,
                     json: false,
+                    held,
                 });
             })
             .map_err(|error| {
@@ -359,6 +372,7 @@ impl Converter {
             sender,
             wake: None,
             json: true,
+            held: false,
         });
         match ended {
             Arrived::Finished { converted, .. } => converted,
@@ -594,6 +608,8 @@ struct Confined {
     wake: Wake,
     /// Whether the worker writes its report as JSON on its standard output.
     json: bool,
+    /// [`Converter::holding_the_worker`].
+    held: bool,
 }
 
 /// What a window says of a conversion its stop ended.
@@ -620,6 +636,7 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
         sender,
         wake,
         json,
+        held,
     } = confined;
     let committed = Arc::new(Mutex::new(Vec::new()));
     let mut world = WindowWorld {
@@ -656,6 +673,9 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
             }));
             if let Some(process) = canceller.process_id() {
                 world.said.send(Arrived::Started(process));
+            }
+            while held && !canceller.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
             }
             let confinement = host.confinement();
             if !confinement.is_enforced() {

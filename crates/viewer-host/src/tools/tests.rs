@@ -111,13 +111,12 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
         names(&comment.behind),
         ["Wavy Underline", "[Line]", "Attach a File to a Page…"]
     );
-    // GNOME's header bar has neither the highlight nor the text box, so its bar does.
+    // GNOME's header bar has neither the highlight nor the text box, and its foot has the text box: its
+    // bar has the highlight.
     assert_eq!(
         names(&bar(System::Gnome, Task::Comment).shown),
         [
             "Highlight",
-            "[Line]",
-            "Text Box",
             "[Line]",
             "Underline",
             "Strike Out",
@@ -199,10 +198,12 @@ fn a_narrow_row_gives_up_its_last_things_first_and_the_page_last() {
     let whole = left(&row, 1000);
     assert_eq!(whole.first().map(String::as_str), Some("Side Panel"));
     assert_eq!(whole.last().map(String::as_str), Some(LARGE));
-    // 16 buttons and fields are 160 wide and the five lines 5; one less has no room for all.
-    assert_eq!(left(&row, 165), whole);
-    let narrower = left(&row, 164);
-    assert_eq!(narrower.last().map(String::as_str), Some("Save"));
+    // 19 buttons and fields are 190 wide and the six lines 6; one less has no room for all.
+    assert_eq!(left(&row, 196), whole);
+    let narrower = left(&row, 195);
+    // The list of commands opens without its button, which so goes before the last.
+    assert_eq!(narrower.last().map(String::as_str), Some("Print…"));
+    assert!(!narrower.contains(&COMMANDS.to_owned()), "{narrower:?}");
     let narrow = left(&row, 60);
     assert_eq!(
         narrow,

@@ -409,6 +409,8 @@ impl App {
         // §12.3.4's list is built here and nowhere else: this is the one place that holds
         // `&mut self` and runs before the panel is drawn.
         self.fill_visible_pages();
+        self.follow_what_is_said();
+        self.offer_the_title();
         self.fill_the_changes();
         self.fill_collection_previews();
         let (width, height) = {

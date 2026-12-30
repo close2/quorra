@@ -74,9 +74,9 @@ fn type_and_accept(editor: &gtk4::Window, text: &str) {
         .expect("the editor has a text view");
     view.buffer().set_text(text);
     descendant::<gtk4::Button>(editor.upcast_ref(), &|button| {
-        button.label().as_deref() == Some("OK")
+        button.label().as_deref() == Some("Done")
     })
-    .expect("the editor has an OK button")
+    .expect("the editor has a Done button")
     .emit_clicked();
 }
 

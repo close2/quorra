@@ -148,6 +148,12 @@ impl Sidebar {
                 self.disclose_line(at);
                 Hit::Redraw
             }
+            (Step::Open | Step::Close, Marker::Known { at, open })
+                if open != (step == Step::Open) =>
+            {
+                self.disclose_known(at);
+                Hit::Redraw
+            }
             (
                 Step::Act,
                 Marker::Switch {
@@ -156,6 +162,10 @@ impl Sidebar {
             ) => row
                 .group
                 .map_or(Hit::Nothing, |group| Hit::SetGroup { group, on: !on }),
+            (Step::Act, Marker::Known { at, .. }) if row.act == Act::None => {
+                self.disclose_known(at);
+                Hit::Redraw
+            }
             (Step::Act, _) => row.act.into(),
             _ => Hit::Nothing,
         }

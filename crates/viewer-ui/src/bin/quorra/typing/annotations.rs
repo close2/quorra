@@ -89,6 +89,33 @@ impl App {
         }
     }
 
+    /// Enter while the *Text Box* tool is in the hand: `viewer_host::annotating::box_in_the_middle`'s
+    /// box, with the keyboard in it. `false` where the tool is not in the hand or no page is shown.
+    pub(crate) fn box_by_key(&mut self) -> bool {
+        if !matches!(self.drawing, Some(Drawing::Armed)) {
+            return false;
+        }
+        let Some((width, height, _)) = self.window() else {
+            return false;
+        };
+        let viewport = (
+            width.saturating_sub(self.inset()),
+            height.saturating_sub(self.room.row()),
+        );
+        let Some((from, to)) = viewer_host::annotating::box_in_the_middle(&self.viewer, viewport)
+        else {
+            return false;
+        };
+        self.drawing = self.tool_state.kept.then_some(Drawing::Armed);
+        self.mind_the_tools();
+        let given = Given::to_a_click(&self.viewer, from);
+        if !self.keeps_the_rectangle(from, to, &given) {
+            self.make_the_rectangle(from, to);
+        }
+        self.redraw();
+        true
+    }
+
     /// Makes the free text annotation between `from` and `to` and puts the keyboard in it.
     pub(crate) fn make_the_rectangle(&mut self, from: (f32, f32), to: (f32, f32)) {
         // The colour of the *text*, which Table 177's `/DA` carries — Table 166's `/C` is

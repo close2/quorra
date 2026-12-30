@@ -28,7 +28,7 @@
 
 mod in_a_window;
 
-pub use in_a_window::{Pointed, carry_out, delete_the_held, held_outline, pointed};
+pub use in_a_window::{Pointed, box_by_key, carry_out, delete_the_held, held_outline, pointed};
 
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query};
@@ -138,7 +138,7 @@ impl Annotating {
         match self.state {
             State::Idle | State::Swallowing | State::Arranging(_) | State::Dragging(_) => {
                 self.state = State::FreeTextArmed;
-                "Drag out a box on the page, then type into it. Escape puts the tool down."
+                TOOL_IN_THE_HAND
             }
             State::Carrying(_) => {
                 self.state = State::Idle;
@@ -307,6 +307,13 @@ impl Annotating {
         )
     }
 
+    /// Whether the *Text Box* tool is in the hand with no corner put down yet, which is when Enter
+    /// makes a box ([`box_in_the_middle`]).
+    #[must_use]
+    pub const fn draws_a_box(&self) -> bool {
+        matches!(self.state, State::FreeTextArmed)
+    }
+
     /// The place of the page that an event at `at` is about to be made into something of, where the
     /// gesture would do that: what stands there has to be what the person sees. A drag's release is
     /// about where the drag began.
@@ -469,6 +476,85 @@ pub fn free_text_at(viewer: &dyn Answering, at: (f32, f32)) -> Option<(ObjectId,
     }
 }
 
+/// A free text annotation as a window puts its editor over it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextBox {
+    /// Its rectangle: left, top, width and height in device pixels of the viewport.
+    pub place: (f32, f32, f32, f32),
+    /// What it says now, or `None` where another annotation lies over its middle and is answered
+    /// for instead.
+    pub text: Option<String>,
+}
+
+/// Where `annotation` is and what it says, or `None` where the pages shown have it no longer: it was
+/// taken away, or its page has gone out of the arrangement.
+#[must_use]
+pub fn text_box(viewer: &dyn Answering, annotation: ObjectId) -> Option<TextBox> {
+    let (left, top, right, bottom) = bounds(quad_of(viewer, annotation)?);
+    let middle = (f32::midpoint(left, right), f32::midpoint(top, bottom));
+    let text = free_text_at(viewer, middle)
+        .filter(|(under, _)| *under == annotation)
+        .map(|(_, text)| text);
+    Some(TextBox {
+        place: (left, top, right - left, bottom - top),
+        text,
+    })
+}
+
+/// How large a box made by key is, in the page's own units: a line of some thirty letters, twice.
+/// A person who wants another size drags its corner.
+const BOX_BY_KEY: (f32, f32) = (200.0, 50.0);
+
+/// The two corners of the box Enter makes while the *Text Box* tool is in the hand, in device pixels
+/// of the viewport: in the middle of what `viewport` shows of the page that is current, and below a
+/// box that stands there already, so that two made one after the other can both be read. `None` where
+/// no page is shown.
+#[must_use]
+pub fn box_in_the_middle(
+    viewer: &dyn Answering,
+    viewport: (u32, u32),
+) -> Option<((f32, f32), (f32, f32))> {
+    let Answer::Page { index, .. } = viewer.query(Query::CurrentPage) else {
+        return None;
+    };
+    let Answer::Geometry(page) = viewer.query(Query::PageGeometry(index)) else {
+        return None;
+    };
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a viewport's and a page's sides in pixels, which are thousands"
+    )]
+    let ((across, down), (width, height)) = (
+        (viewport.0 as f32, viewport.1 as f32),
+        (page.width as f32, page.height as f32),
+    );
+    let (left, top) = (page.origin.0.max(0.0), page.origin.1.max(0.0));
+    let (right, bottom) = (
+        (page.origin.0 + width).min(across),
+        (page.origin.1 + height).min(down),
+    );
+    if right <= left || bottom <= top {
+        return None;
+    }
+    let half = (
+        (BOX_BY_KEY.0 * page.scale).min((right - left) * 0.9) / 2.0,
+        (BOX_BY_KEY.1 * page.scale).min((bottom - top) * 0.9) / 2.0,
+    );
+    let x = f32::midpoint(left, right);
+    let first = f32::midpoint(top, bottom);
+    let mut y = first;
+    while free_text_at(viewer, (x, y)).is_some() {
+        let next = y + half.1 * 2.2;
+        if next + half.1 > bottom {
+            // The page is full to its foot: the middle again, over the box that is there.
+            y = first;
+            break;
+        }
+        y = next;
+    }
+    Some(((x - half.0, y - half.1), (x + half.0, y + half.1)))
+}
+
 /// Where `annotation` is now, in device pixels of the viewport.
 fn quad_of(viewer: &dyn Answering, annotation: ObjectId) -> Option<[f32; 8]> {
     match viewer.query(Query::Annotation(Holding::Object(annotation))) {
@@ -538,6 +624,15 @@ pub const NOTHING_HELD: &str = "no annotation is held: press `e`, then press the
 /// names an object, and the file in front now may have one of the same number (ADR 9603).
 pub const TYPED_FOR_ANOTHER: &str =
     "the text was not set: it was typed for a document that is no longer in front";
+
+/// What a window says as its editor goes up over a text box.
+pub const TYPING: &str = "Type into the box. Every letter is on the page at once; press Escape or \
+                          click beside the box to go on.";
+
+/// What a window says as the *Text Box* tool is taken into the hand: both ways of using it, since
+/// nothing on the screen shows the second.
+pub const TOOL_IN_THE_HAND: &str = "Drag out a box on the page, or press Enter for one in the middle \
+                                    of it, then type. Escape puts the tool down.";
 
 /// What the window says where a rectangle made no annotation to type into.
 pub const NO_FREE_TEXT: &str = "no text box was made there: a rectangle with no area \

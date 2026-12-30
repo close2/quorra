@@ -1086,17 +1086,18 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         Some(Hit::Redraw),
         "the About tab"
     );
-    // Three stated entries, three rows, and a fourth row only where there is XMP to name.
-    for (row, band) in [(0, 26..46), (1, 46..66), (2, 66..86)] {
+    // Four fields to type in, whether they say something or not; who made it and when; and what is
+    // known besides.
+    for (row, band) in (0..7).map(|row: u32| (row, 26 + 20 * row..46 + 20 * row)) {
         assert!(
             ink(&panel.draw(&chrome, stated, HEIGHT, 1.0), band) > 20,
             "row {row}"
         );
     }
     assert_eq!(
-        ink(&panel.draw(&chrome, stated, HEIGHT, 1.0), 86..106),
+        ink(&panel.draw(&chrome, stated, HEIGHT, 1.0), 166..186),
         0,
-        "a fourth row with nothing to say"
+        "an eighth row with nothing to say"
     );
 
     let packet = pdf_model::xmp::Xmp::parse(
@@ -1128,7 +1129,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         ..stated
     };
     assert!(
-        ink(&panel.draw(&chrome, broken, HEIGHT, 1.0), 86..106) > 40,
+        ink(&panel.draw(&chrome, broken, HEIGHT, 1.0), 146..166) > 40,
         "a stream that would not read must say so"
     );
 

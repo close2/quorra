@@ -6025,16 +6025,19 @@ done_in() {
 }
 errands() {
     local -x XDG_CONFIG_HOME="$OUT/errands-config"
-    local field size width find mark box="" line put_down went found markup made typed undone fits
-    local yes="" asked_in
+    local field size width find command undo mark box line went found markup made typed
+    local undone fits go_to_page
     # Where each control is in a window of 1380 by 900, measured, since the row stands still there.
     case "$WINDOW" in
-        quorra)     field="160 18"; size="480 18"; width="535 82"; find="1161 18"; mark="551 18"
-                    box="585 18"; put_down=$box; line=118 ;;
-        quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="847 27"; mark="235 873"
-                    put_down="74 71"; line=125; yes="380 190" ;;
-        quorra-qt)  field="157 41"; size="464 41"; width="368 74"; find="1157 41"; mark="531 41"
-                    box="561 41"; put_down=$box; line=138; yes="141 240" ;;
+        quorra)     field="160 18"; size="480 18"; width="535 82"; find="1161 18"; command="1360 18"
+                    undo="551 18"; mark="629 18"; box="663 18"; line=138
+                    go_to_page=ctrl+shift+n ;;
+        quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="847 27"
+                    command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
+                    go_to_page=ctrl+l ;;
+        quorra-qt)  field="157 41"; size="464 41"; width="368 74"; find="1001 41"; command="1090 41"
+                    undo="531 41"; mark="600 41"; box="630 41"; line=157
+                    go_to_page=ctrl+shift+n ;;
     esac
     case "$WINDOW" in
         quorra) went='go to Index(39)'; fits='zoom FitWidth'; markup='edit Markup'; undone='undo ->'
@@ -6043,14 +6046,6 @@ errands() {
                 made='Edit(FreeText'; typed='text: "Look" }' ;;
     esac
     found='found "quince" on page 7'
-    # The search over every command, by mouse: how each window brings it.
-    open_the_search() {
-        case "$WINDOW" in
-            quorra)     by_click 1360 18 ;;
-            quorra-gtk) by_click 1182 27; by_click 1106 432 ;;
-            quorra-qt)  by_click 362 9; by_click 426 29 ;;
-        esac
-    }
     begin_at() { launch "$FIXTURES/$1"; xdotool windowsize --sync "$(main_window)" 1380 900; sleep 1.5
                  xdotool windowfocus --sync "$(main_window)" 2>/dev/null; }
 
@@ -6058,7 +6053,8 @@ errands() {
     {
     begin_at drive-errands.pdf
     begin; by_click $field; by_typing 40; done_in page-40-mouse 2 "$went"
-    verdict errand-page-40-key "not offered" "no command by key goes to a page's number: F6 walks to the field, in more than 2 steps"
+    key Home
+    begin; by_chord $go_to_page; by_typing 40; done_in page-40-key 2 "$went"
     key Home
     begin; by_click $find; by_typing quince; done_in find-mouse 2 "$found"
     begin_at drive-errands.pdf
@@ -6071,12 +6067,7 @@ errands() {
     begin_at drive-errands.pdf
     by_drag 470 $line 740 $line
     begin; by_click $mark; done_in highlight-mouse 1 "$markup"
-    begin
-    case "$WINDOW" in
-        quorra-qt) by_click 56 9; by_click 100 29 ;;
-        *) open_the_search; by_typing undo ;;
-    esac
-    done_in take-back-mouse 1 "$undone"
+    begin; by_click $undo; done_in take-back-mouse 1 "$undone"
     begin_at drive-errands.pdf
     by_drag 470 $line 740 $line
     begin; by_chord h; done_in highlight-key 1 "$markup"
@@ -6084,30 +6075,24 @@ errands() {
 
     begin_at drive-errands.pdf
     key t
-    begin; by_click $put_down; done_in put-down-mouse 1 'The tool is put down'
+    begin; by_click $box; done_in put-down-mouse 1 'The tool is put down'
     key t
     begin; by_chord Escape; done_in put-down-key 1 'The tool is put down'
 
-    # A note at a place is a text box, the one tool there is that writes at a place.
-    begin
-    if [ -n "$box" ]; then by_click $box; else by_right_click 1100 400; by_click 1146 451; fi
-    by_drag 800 560 960 620
+    # A note at a place is a text box, typed where it stands in all three windows (ADR 11313).
+    begin; by_click $box; by_drag 800 560 960 620
     wait_for 10 said_since "$ERRAND_MARK" "$made"
-    # The own-drawn window writes on the page as one types. A toolkit asks in a dialogue, which is
-    # taken by its *OK*: a step more, and counted.
-    one_step
-    if [ "$WINDOW" = quorra ]; then
-        type_in Look
-    else
-        xdotool type --delay 300 Look; sleep 0.5
-        asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
-        one_step; xdotool mousemove --window "$asked_in" $yes click 1; sleep 1.2
-    fi
+    one_step; type_in Look
     done_in note-mouse 3 "$typed"
-    verdict errand-note-key "not offered" "a text box is drawn with the pointer; no key gives it a place"
+    # By key the box is put in the middle of the page that shows, by the tool's own key and *Enter*.
+    begin_at drive-errands.pdf
+    begin; by_chord t; by_chord Return
+    wait_for 10 said_since "$ERRAND_MARK" "$made"
+    one_step; type_in Look
+    done_in note-key 3 "$typed"
 
     begin_at drive-errands.pdf
-    begin; open_the_search; by_typing width; done_in a-command-mouse 2 "$fits"
+    begin; by_click $command; by_typing width; done_in a-command-mouse 2 "$fits"
     key ctrl+9
     begin; by_chord alt+q; by_typing width; done_in a-command-key 2 "$fits"
     }

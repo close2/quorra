@@ -236,6 +236,7 @@ use std::sync::Arc;
 use pdf_model::Pages;
 use pdf_model::attachment::filing;
 use pdf_model::destination::Destination;
+use pdf_model::metadata::stating;
 use pdf_model::page_label::PageLabels;
 use pdf_model::page_tree_edit::inheritance;
 use pdf_model::pdfua::{self, Claim, Settlement, Unshown};
@@ -1639,7 +1640,7 @@ fn name_packets_left(
 /// document stating no `/Info` at all — `doc/questions/A55`'s rule that a derivation is never a
 /// default, applied to metadata (ADR 1212).
 ///
-/// **Where each entry goes is the output's version** ([`crate::update::deprecated_in`]): in a
+/// **Where each entry goes is the output's version** ([`stating::deprecated_in`]): in a
 /// PDF 2.0 file every entry but the two dates is stated in §14.3.2's packet alone, because §14.3.1
 /// deprecates the rest in the dictionary, and in an earlier file the dictionary states every
 /// entry and the packet states each one's Table 349 counterpart beside it (ADR 1473). Both
@@ -1661,14 +1662,14 @@ fn write_information(
     because: &[Unshown],
 ) -> Result<(Option<ObjectId>, Settlement), Refusal> {
     for entry in entries {
-        crate::update::validate(entry)?;
+        stating::validate(entry)?;
     }
     let kept: Vec<InfoEntry> = entries
         .iter()
-        .filter(|entry| !crate::update::deprecated_in(Some(version), &entry.key))
+        .filter(|entry| !stating::deprecated_in(Some(version), &entry.key))
         .cloned()
         .collect();
-    let dict = crate::update::information_dictionary(Dictionary::new(), &kept);
+    let dict = stating::information_dictionary(Dictionary::new(), &kept);
     if !dict.is_empty() {
         let info = assembly
             .add(Object::Dictionary(dict))
@@ -1685,11 +1686,11 @@ fn write_information(
     let packet = if entries.is_empty() {
         packet
     } else {
-        crate::update::restated_packet(&packet, entries, None)
+        stating::restated_packet(&packet, entries, None)
             .map_err(|error| Refusal::Assembly(format!("the XMP packet: {error}")))?
     };
     let (packet, settlement) = pdfua::settle_packet(&packet, because);
-    let stream = crate::update::metadata_stream(&Dictionary::new(), packet)?;
+    let stream = pdfua::metadata_stream(&Dictionary::new(), packet);
     let metadata = assembly
         .add(stream)
         .map_err(|error| Refusal::Assembly(error.to_string()))?;

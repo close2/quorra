@@ -41,6 +41,8 @@ mod deed_kind {
     pub(super) const BY_THE_DOCUMENT: u8 = 19;
     pub(super) const TAKEN_OUT: u8 = 20;
     pub(super) const SAVED: u8 = 21;
+    pub(super) const INFORMATION: u8 = 22;
+    pub(super) const METADATA_TAKEN_OUT: u8 = 23;
 }
 
 /// Writes which document is asked about.
@@ -170,6 +172,15 @@ fn encode_deed(writer: &mut Writer, deed: &Deed) {
         Deed::Attached { file } => {
             writer.u8(k::ATTACHED).str(file);
         }
+        Deed::Information { key, value } => {
+            writer
+                .u8(k::INFORMATION)
+                .str(key)
+                .option_str(value.as_deref());
+        }
+        Deed::MetadataTakenOut { name } => {
+            writer.u8(k::METADATA_TAKEN_OUT).str(name);
+        }
         Deed::Detached { file } => {
             writer.u8(k::DETACHED).str(file);
         }
@@ -245,6 +256,13 @@ fn decode_deed(reader: &mut Reader<'_>, outermost: bool) -> Result<Deed, Protoco
         k::RESIZED => Deed::Resized(decode_thing(reader)?),
         k::ATTACHED => Deed::Attached {
             file: text(reader, file)?,
+        },
+        k::INFORMATION => Deed::Information {
+            key: reader.string("an entry of the document's information")?,
+            value: reader.option_string("what that entry says")?,
+        },
+        k::METADATA_TAKEN_OUT => Deed::MetadataTakenOut {
+            name: reader.string("a property's name")?,
         },
         k::DETACHED => Deed::Detached {
             file: text(reader, file)?,
@@ -364,6 +382,13 @@ mod tests {
             Deed::Resized(Thing::Other),
             Deed::Attached { file: said("b") },
             Deed::Detached { file: said("c") },
+            Deed::Information {
+                key: "Title".to_owned(),
+                value: Some("a".to_owned()),
+            },
+            Deed::MetadataTakenOut {
+                name: "b".to_owned(),
+            },
             Deed::Imported,
             Deed::ByTheDocument,
             Deed::TakenOut {
@@ -377,7 +402,7 @@ mod tests {
     #[test]
     fn every_thing_done_crosses_as_it_was() {
         let every = every_deed();
-        assert_eq!(every.len(), usize::from(deed_kind::SAVED) + 1);
+        assert_eq!(every.len(), usize::from(deed_kind::METADATA_TAKEN_OUT) + 1);
         for deed in every {
             let step = Step {
                 deed,

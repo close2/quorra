@@ -1174,6 +1174,18 @@ pub enum Refusal {
     Threads(std::io::Error),
 }
 
+/// An entry of §14.3.3 that cannot be stated is a plan that cannot be carried out, and a packet that
+/// could not be begun is an output that could not be put together.
+impl From<pdf_model::metadata::stating::StatingError> for Refusal {
+    fn from(error: pdf_model::metadata::stating::StatingError) -> Self {
+        use pdf_model::metadata::stating::StatingError;
+        match error {
+            StatingError::FreshPacket(_) => Self::Assembly(error.to_string()),
+            _ => Self::Pattern(error.to_string()),
+        }
+    }
+}
+
 /// What a refusal says of the list of passwords that was tried, where there was one.
 fn none_of(tried: Option<usize>) -> String {
     match tried {

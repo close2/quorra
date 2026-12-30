@@ -203,6 +203,10 @@ use Slot::{Is, Named};
 /// in no column of the table, since the row has it for what it is and not for what it does.
 const LARGE: &str = "Large with Words";
 
+/// The button that opens the list of every command, one step away, since who does not know a command's
+/// name does not know its menu either (ADR 11312).
+const COMMANDS: &str = "Find a Command…";
+
 /// The row where one row holds everything (ADR 10757 point 1).
 const ONE_ROW: &[Slot] = &[
     Named("Side Panel"),
@@ -218,11 +222,15 @@ const ONE_ROW: &[Slot] = &[
     Is(Place::Size),
     Named("Zoom In"),
     Is(Place::Line),
+    Named("Undo"),
+    Named("Redo"),
+    Is(Place::Line),
     Named("Highlight"),
     Named("Text Box"),
     Is(Place::Hand),
     Is(Place::Space),
     Named("Find…"),
+    Named(COMMANDS),
     Is(Place::Task),
     Is(Place::Line),
     Named("Save"),
@@ -241,12 +249,19 @@ const HEADER: &[Slot] = &[
     Named(LARGE),
 ];
 
-/// GNOME's small row at the foot of the page.
+/// GNOME's small row at the foot of the page: what the header bar has no room for, which its guide
+/// wants short.
 const FOOT: &[Slot] = &[
     Is(Place::Page),
     Named("Previous Page"),
     Named("Next Page"),
+    Is(Place::Line),
+    Named("Undo"),
+    Named("Redo"),
+    Is(Place::Line),
+    Named("Text Box"),
     Is(Place::Space),
+    Named(COMMANDS),
     Named("Zoom Out"),
     Is(Place::Size),
     Named("Zoom In"),
@@ -286,8 +301,9 @@ pub fn layout(system: System) -> Layout {
         // (ADR 11127 point 6).
         System::Plain => {
             let mut row = places(ONE_ROW);
-            let large = named(LARGE).map(Place::Command);
-            row.retain(|place| Some(*place) != large);
+            // Its *more* is the list of commands (ADR 11297).
+            let not_here = [LARGE, COMMANDS].map(|label| named(label).map(Place::Command));
+            row.retain(|place| !not_here.contains(&Some(*place)));
             Layout {
                 row,
                 foot: Vec::new(),
@@ -369,7 +385,7 @@ pub fn stands_without_words(entry: &Entry) -> bool {
 /// Which of `places` stay in sight in a row `room` wide, where the place at an index is
 /// `widths[index]` wide and the button *more* takes `more`.
 ///
-/// The field for a command goes first, since its list opens without it too, then the last thing
+/// The field and the button for a command go first, since the list opens without them too, then the last thing
 /// before the others; the size and then the page's number go last of all, since they say where one is
 /// (ADRs 10757 point 6, 11204).
 /// Lines and the room between are given up for free, a line that would stand at an end or beside
@@ -386,12 +402,14 @@ pub fn fit(places: &[Place], widths: &[i32], room: i32, more: i32) -> Vec<bool> 
         let widths = left.iter().zip(widths).filter(|(stays, _)| **stays);
         widths.map(|(_, width)| *width).sum()
     };
+    let commands = named(COMMANDS).map(Place::Command);
     let mut shown = vec![true; places.len()];
     if taken(&shown) > room {
         let last = |place: Place| match place {
             Place::Page => 3,
             Place::Size => 2,
             Place::Search => 0,
+            place if Some(place) == commands => 0,
             _ => 1,
         };
         let mut order: Vec<usize> = (0..places.len())
@@ -736,6 +754,10 @@ pub fn keep_in_the_hand(window: &mut WindowState) {
 
 /// What a window says when a tool is put down.
 pub const PUT_DOWN: &str = "The tool is put down.";
+
+/// Said where a page's number is asked for and its field is not there: the document asks for a window
+/// without tools, or none is open.
+pub const NO_PAGE_FIELD: &str = "The field for a page's number is not in the window now.";
 
 /// Whatever is in the hand is put down at once, which is what its button at [`Place::Hand`] does.
 /// Answers what the window says, or nothing where nothing was in it.

@@ -391,6 +391,9 @@ pub struct WindowState {
     /// Which list of what was changed the panel shows ([`viewer_core::Viewer::past_count`]), or
     /// nothing while nobody can see one ([`Self::owe_the_changes`]).
     pub changes_shown: Option<u64>,
+    /// The document whose name the window shows, and which of its own words about itself that name is
+    /// ([`Self::follow_the_title`]).
+    pub title_shown: (DocumentId, u64),
     /// §12.4.4.1's clock, while a presentation is running.
     ///
     /// **`None` is a window with no timer armed at all**, rather than a timer that wakes to find
@@ -762,6 +765,7 @@ impl WindowState {
             needle: String::new(),
             panels: crate::panel::PanelsOwed::default(),
             changes_shown: None,
+            title_shown: (DOCUMENT, 0),
             clock: None,
             pump: crate::presentation_pump::Pump::default(),
             arming: None,
@@ -887,6 +891,43 @@ impl WindowState {
         self.pump.files().asker(document)
     }
 
+    /// Reads the document's title again where an edit of this sitting may have changed it, for the title
+    /// bar and the tab: whether it did (ADR 11314).
+    pub fn follow_the_title(&mut self) -> bool {
+        let document = self.documents.focused();
+        let now = (document, self.viewer.information_count(document));
+        if self.title_shown == now || self.waits_for_its_document() {
+            return false;
+        }
+        let untouched = now.1 == 0 && self.title_shown.0 != document;
+        self.title_shown = now;
+        if untouched {
+            return false;
+        }
+        let Answer::Properties {
+            information,
+            metadata,
+        } = self.viewer.query(Query::Properties)
+        else {
+            return false;
+        };
+        if self.showing.titled.is_some() || self.asks_for_its_title() {
+            self.showing.titled = crate::documents::document_title(&information, metadata.as_ref());
+        }
+        let label = crate::documents::titled(&information, &self.showing.path);
+        self.documents.relabel(document, label);
+        self.panels.owe(crate::panel::Tab::Document);
+        true
+    }
+
+    /// Whether the document in front asks for its title in the title bar.
+    fn asks_for_its_title(&self) -> bool {
+        matches!(
+            self.viewer.query(Query::Preferences),
+            Answer::Preferences(preferences) if preferences.display_doc_title
+        )
+    }
+
     /// Has the list of what was changed built again where it is `in_sight` and is another one than
     /// it shows. Asked before [`Self::take_the_panels_owed`], and once the panel or its tab is turned to.
     ///
@@ -938,6 +979,20 @@ impl WindowState {
     #[must_use]
     pub fn still_waits(&self) -> bool {
         !self.behind_the_turn.is_empty() || !self.due.is_empty() || self.order.holds_some()
+    }
+
+    /// Whether words typed into the text box `annotation` wait to be carried out, as
+    /// [`Self::note_waits`] says of a note.
+    #[must_use]
+    pub fn text_box_waits(&self, annotation: pdf_syntax::ObjectId) -> bool {
+        self.waiting()
+            .filter_map(Behind::command)
+            .any(|command| match command.bare() {
+                Command::Edit(viewer_core::Edit::SetFreeText { annotation: of, .. }) => {
+                    *of == annotation
+                }
+                _ => false,
+            })
     }
 
     /// Whether words typed into `note` wait to be carried out, so that its window says what the note

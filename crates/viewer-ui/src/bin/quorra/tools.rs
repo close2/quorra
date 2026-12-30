@@ -609,6 +609,22 @@ impl App {
         self.redraw();
     }
 
+    /// The keyboard goes into the page's field; a row that was hidden comes back with it, since a number
+    /// typed where nobody sees it is no way to a page.
+    pub(crate) fn type_a_page(&mut self) {
+        if std::mem::take(&mut self.tool_state.tools.hidden) {
+            self.settle_the_room(false);
+        }
+        if self
+            .stops_of(Strip::Row)
+            .contains(&ToolPart::At(Place::Page))
+        {
+            self.type_into(Place::Page);
+        } else {
+            tell!("note: {}", viewer_host::tools::NO_PAGE_FIELD);
+        }
+    }
+
     /// A key as the tools have it while the keyboard is on them, or F6, which brings it there. Whether
     /// it was one of them.
     ///

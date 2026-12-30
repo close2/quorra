@@ -445,7 +445,8 @@ extern "C" {
 #define QUORRA_KEY_F7          46u
 #define QUORRA_KEY_F9          47u
 #define QUORRA_KEY_Q           48u
-#define QUORRA_KEY_COUNT 49u
+#define QUORRA_KEY_N           49u
+#define QUORRA_KEY_COUNT 50u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -497,7 +498,8 @@ extern "C" {
 #define QUORRA_ACT_FIND_COMMAND       38u
 #define QUORRA_ACT_SAVE_COPY          39u /* the caller's save dialogue, then quorra_window_save_copy */
 #define QUORRA_ACT_SAID               40u /* the caller's list of what was said, quorra_notices_read */
-#define QUORRA_ACT_COUNT 41u
+#define QUORRA_ACT_GO_TO_PAGE         41u /* the keyboard into the field with the page's number */
+#define QUORRA_ACT_COUNT 42u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -2208,6 +2210,10 @@ int32_t quorra_articles_read(const quorra_viewer *viewer, quorra_panel **panel);
  * thousand images — which is the launch-path defect the host that drew its own rows had. */
 int32_t quorra_page_label(const quorra_viewer *viewer, size_t page, char *out, size_t cap,
                         size_t *needed);
+
+/* The line of the first page set in the largest letters, to offer as a title. QUORRA_NO_ANSWER where
+ * the first page is not in sight or holds no letters. */
+int32_t quorra_title_on_the_page(const quorra_viewer *viewer, char *out, size_t cap, size_t *needed);
 
 /* ISO 32000-2 §12.9's measurement of a path a person traced. `points` is `count` pairs of device
  * pixels of the viewport, in the order they were put down. `part` chooses what comes back:

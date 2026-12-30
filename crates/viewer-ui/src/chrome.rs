@@ -52,6 +52,7 @@ use viewer_core::{Layer, Moment};
 
 use listing::{Listed, Listing};
 
+mod about;
 mod archive;
 mod commands;
 mod context_menu;
@@ -63,6 +64,7 @@ mod rich;
 mod spoken;
 mod tools;
 
+pub use about::Said;
 pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
 pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
@@ -1060,6 +1062,13 @@ enum Marker {
         /// Whether what can be done with it is showing.
         open: bool,
     },
+    /// The same on *All That Is Known About This File* and on each thing under it (ADR 11314).
+    Known {
+        /// Nothing for the heading, and from one on the things under it.
+        at: usize,
+        /// Whether what is beneath it is showing.
+        open: bool,
+    },
     /// The picture a §12.3.5 row carries: Table 153's `/View T` "small icon", and §12.3.6's
     /// larger thumbnail and preview.
     ///
@@ -1082,8 +1091,7 @@ enum Act {
     Extract(String),
     /// §12.3.4: show this page, by its zero-based index.
     GoTo(usize),
-    /// Something of *What I Changed*: a line's place, going back to it, taking it out, or the list
-    /// copied.
+    /// Something of *What I Changed*, or something said of the document in *About*.
     Change(viewer_host::RowAction),
 }
 
@@ -1123,6 +1131,8 @@ struct Row {
     line: Option<Moment>,
     /// Whether the label is struck through.
     struck: bool,
+    /// The line typed into in the place of [`Self::detail`].
+    typed: Option<Said>,
 }
 
 impl Row {
@@ -1141,6 +1151,7 @@ impl Row {
             image: None,
             line: None,
             struck: false,
+            typed: None,
         }
     }
 }
@@ -1304,7 +1315,7 @@ pub enum Hit {
         on: bool,
     },
     /// Something of *What I Changed*: a line's place, going back to it, taking it out, or the list
-    /// copied.
+    /// copied; or something of *About*: a line to type in, what is said in it, a thing taken out.
     Change(viewer_host::RowAction),
     /// The sidebar changed shape — a tab, a disclosure — and wants drawing again.
     Redraw,
@@ -1328,6 +1339,12 @@ pub struct Sidebar {
     toggled: std::collections::BTreeSet<usize>,
     /// The lines of *What I Changed* under which what can be done with them is showing.
     opened: std::collections::BTreeSet<Moment>,
+    /// Which of the things known show what is beneath them, by [`Marker::Known`]'s numbers.
+    known: std::collections::BTreeSet<usize>,
+    /// The largest line of the first page, where the document needs a title.
+    from_the_page: Option<String>,
+    /// The line of *About* typed into.
+    said: Option<Said>,
     /// How far each list is scrolled, in logical pixels, never negative.
     scroll: [f32; 6],
     /// Which row the pointer is over, for the hover highlight.
@@ -1679,6 +1696,10 @@ impl Sidebar {
                         self.disclose_line(at);
                         Hit::Redraw
                     }
+                    Marker::Known { at, .. } => {
+                        self.disclose_known(at);
+                        Hit::Redraw
+                    }
                     // §8.11.4.3 on `/Locked`: "[t]he state of a locked group cannot be changed
                     // through the user interface of an interactive PDF processor." So the switch is
                     // drawn — a person is entitled to see the state — and clicking it does nothing.
@@ -1693,6 +1714,11 @@ impl Sidebar {
                     }
                 });
             }
+        }
+        if let (Marker::Known { at, .. }, Act::None) = (row.marker, &row.act) {
+            // Its name does nothing else.
+            self.disclose_known(at);
+            return Some(Hit::Redraw);
         }
         Some(row.act.into())
     }
@@ -1925,6 +1951,7 @@ impl Sidebar {
                 image: None,
                 line: None,
                 struck: false,
+                typed: None,
             });
             if item.children.is_empty() {
                 continue;
@@ -1941,11 +1968,9 @@ impl Sidebar {
         }
     }
 
-    /// §14.3.3's information, and under it what the person changed.
+    /// What the document says of itself, and under it what the person changed.
     fn document_rows(&self, content: Content<'_>, out: &mut Listing) {
-        for row in &viewer_host::property_rows(content.information, content.metadata) {
-            out.push(shared_row(row));
-        }
+        self.about_rows(content, out);
         for row in content.changes {
             let mut drawn = changes_row(row, None);
             let open = drawn.line.is_some_and(|at| self.opened.contains(&at));
@@ -1992,7 +2017,11 @@ impl Sidebar {
             let middle = baseline - size * 0.28;
             rectangle(list, (indent, middle, after - indent, scale), row.colour);
         }
-        if let Some(detail) = &row.detail {
+        if let Some(said) = &row.typed {
+            let left = after + 6.0 * scale;
+            let room = width - left - 6.0 * scale;
+            about::draw_the_line(list, chrome, said, (left, room, baseline), scale);
+        } else if let Some(detail) = &row.detail {
             let (left, baseline) = if row.line.is_some() {
                 (indent, baseline + row_height * 0.9)
             } else {
@@ -2544,7 +2573,9 @@ fn draw_marker(list: &mut DisplayList, marker: Marker, centre: (f32, f32), scale
     let (cx, cy) = centre;
     match marker {
         Marker::None => {}
-        Marker::Disclosure { open, .. } | Marker::Line { open, .. } => {
+        Marker::Disclosure { open, .. }
+        | Marker::Line { open, .. }
+        | Marker::Known { open, .. } => {
             let size = 7.0 * scale;
             let (half, reach) = (size * 0.5, size * 0.45);
             let corners = if open {

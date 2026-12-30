@@ -497,11 +497,19 @@ impl ConfinedWindow {
                 }
                 // §7.11.4's bytes come back as `Event::Extracted`, which `extracted` writes.
                 RowAction::Extract { name } => this.dispatch(Command::Extract { name }),
-                // This window's list has no lines of *What I Changed*.
+                ref said @ (RowAction::Say { .. } | RowAction::TakeOutKnown(_)) => {
+                    if let Some(command) = viewer_host::about::command(said) {
+                        this.dispatch(command);
+                        this.want_the_panel(Tab::Document);
+                    }
+                }
+                // This window's list has no lines of *What I Changed*, and offers no list to keep.
                 RowAction::ShowChange(_)
                 | RowAction::BackTo(_)
                 | RowAction::TakeOut(_)
                 | RowAction::CopyChanges
+                | RowAction::SaveKnown
+                | RowAction::Type { .. }
                 | RowAction::Inert => {}
             }
         })

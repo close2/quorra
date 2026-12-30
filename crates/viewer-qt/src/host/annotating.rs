@@ -119,6 +119,10 @@ impl Host {
         at: (f32, f32),
         action: viewer_core::PointerAction,
     ) -> bool {
+        // A press beside the box being typed into ends the typing, and is about what is under it.
+        if action == viewer_core::PointerAction::Pressed {
+            self.free_text = None;
+        }
         let pointed = annotating::pointed(self, at, action);
         self.after_the_gesture(pointed)
     }
@@ -155,22 +159,53 @@ impl Host {
         );
         self.free_text = Some((annotation, text));
         self.update.free_text = true;
+        self.say(annotating::TYPING);
     }
 
-    /// What the free text annotation the editor is up on says now, which the editor starts from.
-    pub(crate) fn free_text(&self) -> String {
-        self.free_text
-            .as_ref()
-            .map_or_default(|(_, text)| text.clone())
+    /// The text box being typed into, where it stands on the page and what it says.
+    pub(crate) fn free_text(&self) -> crate::bridge::ffi::QtTextBox {
+        let gone = crate::bridge::ffi::QtTextBox {
+            stands: false,
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            says: false,
+            text: String::new(),
+        };
+        let Some((annotation, began)) = self.free_text.as_ref() else {
+            return gone;
+        };
+        if !annotation.still_shown(self) {
+            return gone;
+        }
+        let Some(found) = annotating::text_box(&self.state.viewer, *annotation.what()) else {
+            return gone;
+        };
+        let (x, y, width, height) = found.place;
+        crate::bridge::ffi::QtTextBox {
+            stands: true,
+            x,
+            y,
+            width,
+            height,
+            says: found.text.is_some() && !self.state.text_box_waits(*annotation.what()),
+            text: found.text.unwrap_or_else(|| began.clone()),
+        }
     }
 
-    /// The editor was accepted: the annotation says `text` (§12.5.6.6, Table 166's `/Contents`).
+    /// The box being typed into says `text` (§12.5.6.6, Table 166's `/Contents`).
     pub(crate) fn set_free_text(&mut self, text: &str) {
-        if let Some((annotation, _)) = self.free_text.take()
+        if let Some((annotation, _)) = self.free_text.clone()
             && let Some(annotation) = annotation.take(self, annotating::TYPED_FOR_ANOTHER)
         {
             self.dispatch_to_the_shown(annotating::set_free_text(annotation, text));
         }
+    }
+
+    /// The typing into the box ended. Its words are in the document already.
+    pub(crate) fn end_free_text(&mut self) {
+        self.free_text = None;
     }
 
     /// A drop of `uri` on the window: a file on this machine opens beside the document in front,

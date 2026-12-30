@@ -12,6 +12,11 @@ use crate::keys;
 
 use super::{Host, quad};
 
+/// Said where the page's field is asked for and is not there.
+pub(crate) fn no_page_field() -> String {
+    viewer_host::tools::NO_PAGE_FIELD.to_owned()
+}
+
 /// What stands in the empty field of *Find a Command…*.
 pub(crate) fn command_prompt() -> String {
     viewer_host::command_search::PROMPT.to_owned()
@@ -73,6 +78,14 @@ impl Host {
                 self.update.chrome = true;
                 return;
             }
+        }
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
+        if matches!(stated, viewer_host::Key::Enter)
+            && !(shift || ctrl || alt)
+            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
+        {
+            self.after_the_gesture(pointed);
+            return;
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
@@ -244,6 +257,10 @@ impl Host {
     /// one hand-written `unsafe` token. So showing a find bar, a panel or a card of notices is a
     /// [`QtUpdate`](crate::bridge::ffi::QtUpdate) field the window reads back — the shape `window`
     /// has had since ADR 0470 and `clipboard` since ADR 0519.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each thing a window does, which read as the table they are"
+    )]
     pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // Qt places widgets in logical pixels and `Command::Scroll` speaks device ones, which
@@ -312,6 +329,11 @@ impl Host {
             }
             viewer_host::WindowAct::Notices => self.update.notices = true,
             viewer_host::WindowAct::FindCommand => self.update.find_command = true,
+            viewer_host::WindowAct::GoToPage => {
+                self.state.tools.hidden = false;
+                self.update.chrome = true;
+                self.update.type_a_page = true;
+            }
             viewer_host::WindowAct::Restrictions => self.update.menu = true,
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();

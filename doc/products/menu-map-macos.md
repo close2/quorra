@@ -139,7 +139,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page |  | Page Up | there elsewhere: by its key only | by its key | Left, Page Up |  |
 | First Page |  | ⌘Home | there elsewhere: by its key only | by its key | Home |  |
 | Last Page |  | ⌘End | there elsewhere: by its key only | by its key | End |  |
-| Go to Page… |  | ⌥⌘G | missing in every window; beneath it is there | missing |  | ADR 10757 |
+| Go to Page… |  | ⌥⌘G | missing in this window; beneath it is there | missing |  | ADR 10757 |
 | · | | | | | | |
 | Back |  | ⌘[ | there elsewhere: by its key only | by its key | Shift+Left |  |
 | Forward |  | ⌘] | there elsewhere: by its key only | by its key | Shift+Right |  |

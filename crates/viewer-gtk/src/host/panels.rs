@@ -59,7 +59,16 @@ impl Host {
                     metadata,
                 } => {
                     self.name_the_tab(&information);
-                    let mut rows = panel::property_rows(&information, metadata.as_ref());
+                    let offered = viewer_host::about::title_offered(
+                        &self.state.viewer,
+                        &information,
+                        metadata.as_ref(),
+                    );
+                    let mut rows = viewer_host::about::rows(
+                        &information,
+                        metadata.as_ref(),
+                        offered.as_deref(),
+                    );
                     let in_sight = self.the_changes_are_in_sight();
                     rows.extend(self.state.change_rows(in_sight));
                     rows
@@ -112,6 +121,9 @@ impl Host {
     /// Builds the panels owed, where the core has the window's document in front
     /// (`WindowState::take_the_panels_owed`).
     pub(super) fn build_the_panels_owed(&mut self) {
+        if self.state.follow_the_title() {
+            self.show_the_tab_s_name();
+        }
         let in_sight = self.the_changes_are_in_sight();
         self.state.owe_the_changes(in_sight);
         let owed = self.state.take_the_panels_owed();
@@ -126,6 +138,12 @@ impl Host {
             }
             self.rebuild_panel(tab);
         }
+    }
+
+    /// The list of all that is known about the file, beside the document.
+    fn save_what_is_known(&mut self) {
+        let said = viewer_host::about::saved_beside(&self.state.viewer, &self.state.showing.path);
+        self.say(&said);
     }
 
     /// Whether the panel that holds *What I Changed* is on the screen, turned to.
@@ -429,7 +447,18 @@ impl Host {
                         host.copy_the_changes();
                         return;
                     }
-                    RowAction::Inert => return,
+                    RowAction::SaveKnown => {
+                        host.save_what_is_known();
+                        return;
+                    }
+                    ref said @ (RowAction::Say { .. } | RowAction::TakeOutKnown(_)) => {
+                        let Some(command) = viewer_host::about::command(said) else {
+                            return;
+                        };
+                        command
+                    }
+                    // The tree opens the line to type in, whose Enter is a `Say`.
+                    RowAction::Type { .. } | RowAction::Inert => return,
                 };
                 if host.a_row_may_act() {
                     host.dispatch(command);

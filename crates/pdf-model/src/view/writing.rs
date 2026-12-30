@@ -136,10 +136,15 @@ impl ViewState {
     pub fn save(&self, document: &Document) -> Result<Written, SaveError> {
         let standing = self.document_with_supplement(document);
         let document = standing.as_ref().unwrap_or(document);
-        self.write_edits(document, |replacements, freed| {
-            pdf_syntax::write::incremental_update_freeing(document, replacements, freed)
-                .map(File::whole)
-                .map_err(SaveError::Update)
+        self.write_edits(document, |replacements, freed, additions| {
+            pdf_syntax::write::incremental_update_extending(
+                document,
+                replacements,
+                freed,
+                additions,
+            )
+            .map(File::whole)
+            .map_err(SaveError::Update)
         })
     }
 
@@ -167,8 +172,8 @@ impl ViewState {
         let document = standing.as_ref().unwrap_or(document);
         match saving {
             Saving::Incremental => self.save(document),
-            Saving::Section => self.write_edits(document, |replacements, freed| {
-                pdf_syntax::write::update_section(document, replacements, freed, &Dictionary::new())
+            Saving::Section => self.write_edits(document, |replacements, freed, additions| {
+                pdf_syntax::write::update_section(document, replacements, freed, additions)
                     .map(|update| File {
                         onto: Some(update.prefix),
                         ..File::whole(update.section)
@@ -193,12 +198,13 @@ impl ViewState {
 
         let rooted = found_pages::rooted(self, document);
         let document = rooted.as_ref().map_or(document, |rooted| &rooted.document);
-        let mut additions = Dictionary::new();
-        if let Some(catalog) = rooted.as_ref().and_then(|rooted| rooted.catalog) {
-            additions.insert(Name::new(&b"Root"[..]), Object::Reference(catalog));
-        }
+        let catalog = rooted.as_ref().and_then(|rooted| rooted.catalog);
         let held = self.held_by_a_copy(document);
-        let mut written = self.write_edits(document, |replacements, freed| {
+        let mut written = self.write_edits(document, |replacements, freed, additions| {
+            let mut additions = additions.clone();
+            if let Some(catalog) = catalog {
+                additions.insert(Name::new(&b"Root"[..]), Object::Reference(catalog));
+            }
             pdf_syntax::write::fresh_copy(
                 document,
                 replacements,
@@ -352,11 +358,15 @@ impl ViewState {
     }
 
     /// Everything a person changed, gathered into one set of replacements and freed objects and
-    /// handed to `write`.
+    /// handed to `write`, with what the file's own trailer has to name beside them.
     fn write_edits(
         &self,
         document: &Document,
-        write: impl FnOnce(&BTreeMap<ObjectId, Object>, &[ObjectId]) -> Result<File, SaveError>,
+        write: impl FnOnce(
+            &BTreeMap<ObjectId, Object>,
+            &[ObjectId],
+            &Dictionary,
+        ) -> Result<File, SaveError>,
     ) -> Result<Written, SaveError> {
         let mut update = Update::beside(document, self.next_number(document), self.modified);
         let mut withheld = Vec::new();
@@ -385,6 +395,9 @@ impl ViewState {
         if !update.owed.is_empty() {
             update.owe_appearances(document);
         }
+        let additions = self
+            .write_information(document, &mut update)
+            .map_err(SaveError::Information)?;
         if !update.is_empty()
             && let Some((id, catalog)) =
                 withdrawn_usage_rights(document, &update, &self.operations(document))
@@ -393,7 +406,7 @@ impl ViewState {
         }
         let unconstructed = fields_owed(document, &update);
         let accessibility = Self::settle_claim(document, &mut update);
-        let file = write(&update.replacements, &freed)?;
+        let file = write(&update.replacements, &freed, &additions)?;
         // A tree that leads to no page has no place for one more, and a copy, which states a tree
         // over the pages found (ADR 10326), has.
         let unplaced = self.pages.appended.len().saturating_sub(pages_written);
@@ -1892,9 +1905,9 @@ pub(super) struct Update<'a> {
     /// The file this writes over.
     document: &'a Document,
     /// What the update writes, by object.
-    replacements: BTreeMap<ObjectId, Object>,
+    pub(super) replacements: BTreeMap<ObjectId, Object>,
     /// The next object number nothing in the file, in the view state or in this update uses.
-    next: u32,
+    pub(super) next: u32,
     /// Every widget whose appearance had to be left to the next reader, in object order.
     ///
     /// The condition Table 224's `/NeedAppearances` states, held by name rather than as a flag:
@@ -1954,7 +1967,7 @@ impl<'a> Update<'a> {
     }
 
     /// Records one thing the update cannot show keeps a PDF/UA claim, once.
-    fn unshown(&mut self, unshown: crate::pdfua::Unshown) {
+    pub(super) fn unshown(&mut self, unshown: crate::pdfua::Unshown) {
         if !self.unshown.contains(&unshown) {
             self.unshown.push(unshown);
         }

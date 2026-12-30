@@ -1349,6 +1349,7 @@ impl ConfinedWindow {
             | WindowAct::ShowChanges
             | WindowAct::Notices
             | WindowAct::FindCommand
+            | WindowAct::GoToPage
             | WindowAct::Present
             | WindowAct::Preferences
             | WindowAct::LeaveFullScreen

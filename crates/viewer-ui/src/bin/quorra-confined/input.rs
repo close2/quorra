@@ -433,6 +433,7 @@ impl Host {
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges
             | WindowAct::Notices
+            | WindowAct::GoToPage
             | WindowAct::Present
             | WindowAct::Preferences
             | WindowAct::LeaveFullScreen

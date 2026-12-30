@@ -1077,6 +1077,8 @@ pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
         | Edit::SetNoteText { .. }
         | Edit::Attach { .. }
         | Edit::Detach { .. }
+        | Edit::SetInformation { .. }
+        | Edit::TakeOutMetadata { .. }
         | Edit::Note { .. }
         | Edit::Reply { .. }
         | Edit::State { .. }

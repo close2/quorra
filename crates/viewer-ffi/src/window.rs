@@ -564,6 +564,15 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
+        if matches!(key, viewer_host::Key::Enter)
+            && held == viewer_host::Modifiers::default()
+            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
+        {
+            self.after_the_gesture(pointed);
+            self.settle();
+            return (ActKind::Nothing, 0.0);
+        }
         if Self::is_the_copy_s_chord(key, held) {
             return (ActKind::SaveCopy, 0.0);
         }
@@ -1319,6 +1328,7 @@ impl Window {
             | WindowAct::Restrictions
             | WindowAct::Notices
             | WindowAct::FindCommand
+            | WindowAct::GoToPage
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument

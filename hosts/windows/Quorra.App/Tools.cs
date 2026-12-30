@@ -240,6 +240,9 @@ internal sealed class WindowTools
     // The button of the sizes' list, which is in the field's own width.
     private const double SizesWidth = 30;
 
+    /// <summary>The keyboard goes into the page's field, where there is one.</summary>
+    internal void TypeAPage() => _ = fields?.Page.Box.Focus(FocusState.Keyboard);
+
     // The fields, what stands beside the page's and the list of the size's.
     private sealed class Fields
     {
