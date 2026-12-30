@@ -54,13 +54,9 @@ fn document(path: &Path) {
 /// A fresh directory of trusted lists for one test: the Official Journal's certificate file —
 /// X.690's `SEQUENCE` tag is what makes it read as DER — and `OJEU-LOTL-Loc` naming `lotl`.
 fn configured(name: &str, lotl: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!(
-        "quorra-trusted-lists-{}-{name}",
-        std::process::id()
+    let directory = crate::scratch_dir::ScratchDir::until_the_test_ends(&format!(
+        "quorra-trusted-lists-{name}"
     ));
-    // A directory left by an earlier run is the one thing to clear; its absence is the usual case.
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
     std::fs::write(directory.join("OJEU-LOTL-Certs-Set.der"), [0x30, 0x00])
         .expect("the certificate file");
     std::fs::write(
@@ -83,10 +79,8 @@ fn window_on(
     level: Submissions,
     write: fn(&Path),
 ) -> (Window, PathBuf) {
-    let path = std::env::temp_dir().join(format!(
-        "quorra-trusted-lists-{}-{name}.pdf",
-        std::process::id()
-    ));
+    let path = crate::scratch_dir::ScratchDir::until_the_test_ends("quorra-trusted-lists")
+        .join(format!("{name}.pdf"));
     write(&path);
     let mut words = viewer_host::policy::Words::default();
     if let Some(directory) = directory {

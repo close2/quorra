@@ -41,8 +41,7 @@ fn until_done(converter: &mut Converter) -> Vec<Arrived> {
 /// whenever the test looks, which is what a stop is tested against.
 fn a_worker_that_never_answers(test: &str) -> PathBuf {
     let directory =
-        std::env::temp_dir().join(format!("viewer-host-runner-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a directory");
+        crate::scratch_dir::ScratchDir::until_the_test_ends(&format!("viewer-host-runner-{test}"));
     let program = directory.join("quorra-transform-worker");
     crate::runnable::write_runnable(&program, "#!/bin/sh\nexec sleep 600\n").expect("the program");
     program
@@ -330,10 +329,8 @@ fn a_pass_reaches_the_window_only_at_its_commit() {
 fn a_worker_that_leaves_a_mark(test: &str) -> (PathBuf, PathBuf) {
     let worker = crate::worker_programs::require(&crate::worker_programs::TRANSFORM);
     let directory =
-        std::env::temp_dir().join(format!("viewer-host-runner-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a directory");
+        crate::scratch_dir::ScratchDir::until_the_test_ends(&format!("viewer-host-runner-{test}"));
     let mark = directory.join("started");
-    let _ = std::fs::remove_file(&mark);
     let program = directory.join("quorra-transform-worker");
     crate::runnable::write_runnable(
         &program,

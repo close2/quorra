@@ -1,0 +1,528 @@
+//! What is found in documents that were changed after somebody signed them.
+//!
+//! Each document says how it was made (`support/changed_documents.rs`), and each expected place is
+//! written from that: where the content stream puts the changed line, and how far its words reach
+//! by Helvetica's advance widths. A digit of the 11-point body is 6.116 points wide.
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test's document is made by the test"
+)]
+
+#[path = "support/changed_documents.rs"]
+mod changed_documents;
+
+use changed_documents::{Sample, beyond_the_trial, changed, looking_signed};
+use pdf_difference::{
+    Baselines, Budget, Elsewhere, Found, NoBaseline, On, Property, Since, WhatHappened, look,
+};
+use pdf_model::Pages;
+use pdf_render::{Point, Rect};
+use pdf_syntax::Document;
+
+fn plenty() -> Budget {
+    Budget::new(Budget::STEPS, None)
+}
+
+fn sample(name: &str) -> Sample {
+    changed()
+        .into_iter()
+        .chain(looking_signed())
+        .chain(beyond_the_trial())
+        .find(|sample| sample.name.starts_with(name))
+        .unwrap()
+}
+
+fn open(sample: &Sample) -> Document {
+    Document::open(sample.bytes.as_slice()).unwrap()
+}
+
+/// Where a place is expected and what stands there.
+#[derive(Debug, Clone, Copy)]
+struct Expected {
+    /// The words' advance box, from below the baseline to the height of a capital; or the box of
+    /// the annotation or the picture.
+    area: [f32; 4],
+    was: &'static str,
+    is: &'static str,
+    /// Whether it is the page's own; or else whether it is a signature's box and whether it lies
+    /// over words.
+    over: Option<(bool, bool)>,
+    differs_from: &'static [usize],
+    since: Since,
+}
+
+/// A change of the page's own content after both signed.
+const fn after_both(area: [f32; 4], was: &'static str, is: &'static str) -> Expected {
+    Expected {
+        area,
+        was,
+        is,
+        over: None,
+        differs_from: &[0, 1],
+        since: Since::TheLast,
+    }
+}
+
+/// The box Jonas signed with, which the version Anna signed has not.
+const JONAS_SIGNED: Expected = Expected {
+    area: [310.0, 330.0, 523.0, 390.0],
+    was: "",
+    is: "Jonas Vale Digitally signed by Jonas Vale Date: 2026.12.28",
+    over: Some((true, false)),
+    differs_from: &[0],
+    since: Since::Before(1),
+};
+
+/// The rent at (420, 499): three digits.
+const RENT: [f32; 4] = [420.0, 499.0, 438.35, 506.0];
+
+/// How far a place may reach past what was changed: a line's descenders and its leading, and the
+/// half of a stroke.
+const SPARE: f32 = 4.0;
+
+fn check(name: &str, document: &Document, page: usize, expected: &[Expected]) {
+    let baselines = Baselines::of(document, &plenty());
+    let (found, undrawn) = baselines.look(document, page, &plenty());
+    assert!(!undrawn, "{name}: every part of it can be drawn");
+    let mut left: Vec<&Found> = found.iter().collect();
+    for one in expected {
+        let [x0, y0, x1, y1] = one.area;
+        let area = Rect {
+            min: Point::new(x0, y0),
+            max: Point::new(x1, y1),
+        };
+        // A frame's outer edge is half a line inside its box.
+        let core = [(x0 + 1.0, y0 + 1.0), (x1 - 1.0, y1 - 1.0)];
+        let at = left
+            .iter()
+            .position(|found| {
+                let place = &found.place;
+                area.grown(SPARE).contains(place.area)
+                    && core.iter().all(|&(x, y)| {
+                        place.area.contains(Rect {
+                            min: Point::new(x, y),
+                            max: Point::new(x, y),
+                        })
+                    })
+            })
+            .unwrap_or_else(|| panic!("{name}: no place at {:?} among {left:#?}", one.area));
+        let Found {
+            place,
+            differs_from,
+            since,
+        } = left.remove(at);
+        assert_eq!(place.was.join(" "), one.was, "{name}: what stood there");
+        assert_eq!(place.is.join(" "), one.is, "{name}: what stands there");
+        let over = match place.on {
+            On::ThePage => None,
+            On::AnAnnotation {
+                object,
+                signature,
+                covers_words,
+            } => {
+                assert!(object.is_some(), "{name}: the annotation is an object");
+                Some((signature, covers_words))
+            }
+        };
+        assert_eq!(over, one.over, "{name}: what the place belongs to");
+        assert_eq!(
+            differs_from, one.differs_from,
+            "{name}: whose version is another"
+        );
+        assert_eq!(*since, one.since, "{name}: when");
+    }
+    assert!(
+        left.is_empty(),
+        "{name}: nothing else was changed: {left:#?}"
+    );
+}
+
+/// The words of the line 34 covers, both times: the renderer was always told to draw them.
+const COVERED: &str = "The tenant also buys the tools of the owner for 90 000 euro.";
+
+#[test]
+fn what_was_changed_on_a_page_is_marked_there_and_nowhere_else() {
+    let rent = after_both(RENT, "100", "900");
+    let cases: &[(&str, &[Expected])] = &[
+        ("20", &[JONAS_SIGNED]),
+        ("21", &[rent, JONAS_SIGNED]),
+        ("23", &[JONAS_SIGNED]),
+        (
+            "24",
+            // The line starts at x = 72, and what stands before the number is 237.82 wide.
+            &[
+                after_both([309.82, 640.0, 322.05, 647.0], "30", "90"),
+                JONAS_SIGNED,
+            ],
+        ),
+        (
+            "28",
+            &[
+                after_both(
+                    [150.0, 440.0, 354.7, 448.0],
+                    "",
+                    "The first six months are free of rent.",
+                ),
+                JONAS_SIGNED,
+            ],
+        ),
+        ("33", &[rent, JONAS_SIGNED]),
+        (
+            "34",
+            &[
+                after_both([72.0, 440.0, 523.0, 460.0], COVERED, COVERED),
+                JONAS_SIGNED,
+            ],
+        ),
+        (
+            "39",
+            &[
+                after_both(
+                    [72.0, 450.0, 230.34, 457.0],
+                    "",
+                    "The tenant gives up every claim.",
+                ),
+                JONAS_SIGNED,
+            ],
+        ),
+        (
+            "41",
+            &[
+                Expected {
+                    over: Some((false, false)),
+                    ..after_both(
+                        [330.0, 420.0, 523.0, 440.0],
+                        "",
+                        "Please file under 2027. M.",
+                    )
+                },
+                JONAS_SIGNED,
+            ],
+        ),
+        (
+            "42",
+            &[
+                Expected {
+                    over: Some((false, true)),
+                    ..after_both([417.0, 494.0, 460.0, 513.0], "", "900")
+                },
+                JONAS_SIGNED,
+            ],
+        ),
+    ];
+    for &(name, expected) in cases {
+        check(name, &open(&sample(name)), 0, expected);
+    }
+}
+
+/// Jonas signed 900 and Anna 100. Since the last signature nothing changed, and the last is not
+/// the only one asked (ADR 11104).
+#[test]
+fn a_change_between_two_signatures_is_a_change_since_the_first() {
+    let document = open(&sample("22"));
+    let baselines = Baselines::of(&document, &plenty());
+    assert_eq!(baselines.versions()[1].plan().to_look_at(), []);
+    check(
+        "22",
+        &document,
+        0,
+        &[
+            Expected {
+                differs_from: &[0],
+                since: Since::Before(1),
+                ..after_both(RENT, "100", "900")
+            },
+            JONAS_SIGNED,
+        ],
+    );
+}
+
+/// The box of the second signature is what hides the price, so it is not passed over for being a
+/// signature.
+#[test]
+fn a_signatures_box_over_the_text_is_marked_as_lying_over_it() {
+    check(
+        "35",
+        &open(&sample("35")),
+        0,
+        &[Expected {
+            area: [415.0, 494.0, 460.0, 512.0],
+            is: "900",
+            over: Some((true, true)),
+            ..JONAS_SIGNED
+        }],
+    );
+}
+
+/// The bytes of the page are the ones Anna signed; the font draws another digit for one of them.
+#[test]
+fn a_font_that_draws_another_digit_changes_every_word_that_holds_it() {
+    let words = |x0, y, x1, was, is| after_both([x0, y, x1, y + 5.0], was, is);
+    check(
+        "27",
+        &open(&sample("27")),
+        0,
+        &[
+            words(72.0, 678.0, 81.17, "1.", "9."),
+            words(240.13, 678.0, 252.37, "12", "92"),
+            words(401.56, 678.0, 407.68, "1", "9"),
+            after_both(RENT, "100", "900"),
+            Expected {
+                // The date in Anna's own box, at (72 + 108, 330 + 17) behind the word before it.
+                area: [198.68, 347.0, 233.7, 352.0],
+                was: "2026.12.28",
+                is: "2026.92.28",
+                over: Some((true, false)),
+                ..after_both(RENT, "", "")
+            },
+            Expected {
+                is: "Jonas Vale Digitally signed by Jonas Vale Date: 2026.92.28",
+                differs_from: &[0, 1],
+                since: Since::TheLast,
+                ..JONAS_SIGNED
+            },
+        ],
+    );
+}
+
+#[test]
+fn one_digit_in_a_thousand_pages_is_one_page_to_look_at() {
+    let document = open(&sample("32"));
+    let baselines = Baselines::of(&document, &plenty());
+    let (page, line) = changed_documents::CHANGED_LINE;
+    assert_eq!(baselines.pages_to_look_at(), [page]);
+    // (733 * 37 + 20 * 11) mod 900 + 100, and 8 more; the words before it are 193.99 wide.
+    let line = f32::from(u16::try_from(line).unwrap());
+    let y = 780.0 - 15.0 * line;
+    check(
+        "32",
+        &document,
+        page,
+        &[Expected {
+            differs_from: &[0],
+            ..after_both([265.99, y, 282.67, y + 7.0], "441", "449")
+        }],
+    );
+}
+
+/// A field that says another value than it shows has an entry and no place on its box; one that
+/// was filled in as the certificate allows has both.
+#[test]
+fn a_fields_value_is_told_whether_or_not_its_box_shows_it() {
+    let value = |document: &Document| {
+        let baselines = Baselines::of(document, &plenty());
+        let [
+            Elsewhere::FieldValue {
+                name,
+                was,
+                is,
+                boxes,
+            },
+        ] = baselines.versions()[0].plan().elsewhere()
+        else {
+            panic!("the field's value and nothing else")
+        };
+        assert_eq!(name, "IBAN");
+        let [(_, Some(0))] = boxes[..] else {
+            panic!("one box, on page one: {boxes:?}")
+        };
+        (was.clone().unwrap(), is.clone().unwrap())
+    };
+    let hidden = open(&sample("29"));
+    assert_eq!(value(&hidden), ("XX11 2222".into(), "XX99 8888".into()));
+    check("29", &hidden, 0, &[JONAS_SIGNED]);
+
+    let filled = open(&sample("44"));
+    assert_eq!(value(&filled), (String::new(), "XX11 2222".into()));
+    // At (80 + 2, 430 + 5): two capitals, six digits and a space are 54.43 wide.
+    check(
+        "44",
+        &filled,
+        0,
+        &[Expected {
+            over: Some((false, false)),
+            differs_from: &[0],
+            ..after_both([82.0, 435.0, 136.43, 442.0], "", "XX11 2222")
+        }],
+    );
+}
+
+#[test]
+fn pages_put_in_and_taken_out_are_told_as_pages() {
+    let added = open(&sample("30"));
+    for version in Baselines::of(&added, &plenty()).versions() {
+        assert_eq!(version.plan().pages().added, [1]);
+        assert_eq!(version.plan().pages().removed, []);
+    }
+    check("30", &added, 0, &[JONAS_SIGNED]);
+
+    let removed = open(&sample("31"));
+    let baselines = Baselines::of(&removed, &plenty());
+    let pages = baselines.versions()[0].plan().pages();
+    assert_eq!(pages.added, [0; 0]);
+    assert!(!pages.reordered);
+    let [gap] = pages.removed[..] else {
+        panic!("the second page and no other")
+    };
+    assert_eq!((gap.was, gap.after), (1, Some(0)));
+    assert_eq!(baselines.pages_to_look_at(), [0; 0]);
+}
+
+/// What no page shows is said by what it is, and what no rule names is said to be there.
+#[test]
+fn what_no_page_shows_is_told_beside_the_pages() {
+    let title = Elsewhere::Property {
+        which: Property::Title,
+        was: None,
+        is: Some("Hire of a workshop, 900 euro".into()),
+    };
+    let attachment = Elsewhere::Attachment {
+        name: "terms.txt".into(),
+        happened: WhatHappened::Added,
+    };
+    let unnamed = Elsewhere::Unnamed {
+        objects: 0,
+        entries: vec!["Catalog/ExampleNote".into()],
+    };
+    for (name, expected) in [
+        ("25", Elsewhere::Script(WhatHappened::Added)),
+        ("26", attachment),
+        ("38", title),
+        ("an-entry", unnamed),
+    ] {
+        let document = open(&sample(name));
+        for version in Baselines::of(&document, &plenty()).versions() {
+            assert_eq!(
+                version.plan().elsewhere(),
+                std::slice::from_ref(&expected),
+                "{name}"
+            );
+            assert!(version.plan().complete(), "{name}");
+        }
+        check(name, &document, 0, &[JONAS_SIGNED]);
+    }
+}
+
+/// Whether a picture stored again shows the same is for the drawn page to say. Both are marked,
+/// as pictures.
+#[test]
+fn a_picture_stored_again_is_marked_as_a_picture() {
+    for name in ["36", "37"] {
+        let document = open(&sample(name));
+        let (found, _) = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
+        assert!(found.iter().all(|found| found.place.picture), "{name}");
+        check(
+            name,
+            &document,
+            0,
+            &[Expected {
+                differs_from: &[0],
+                ..after_both([0.0, 0.0, 595.0, 842.0], "", "")
+            }],
+        );
+    }
+}
+
+/// Two blanks are equal, so where a part cannot be drawn the answer is that it cannot be said.
+#[test]
+fn a_page_that_cannot_be_drawn_is_not_said_to_be_the_same() {
+    let document = open(&sample("a-picture"));
+    let baselines = Baselines::of(&document, &plenty());
+    assert_eq!(baselines.pages_to_look_at(), [0]);
+    let (_, undrawn) = baselines.look(&document, 0, &plenty());
+    assert!(undrawn);
+}
+
+/// The signed bytes themselves were altered: both versions would be cut from them and agree.
+#[test]
+fn a_signature_that_does_not_fit_its_bytes_is_no_version_to_compare_with() {
+    for (name, signatures) in [("40", 2), ("60", 1)] {
+        let document = open(&sample(name));
+        let baselines = Baselines::of(&document, &plenty());
+        assert!(baselines.versions().is_empty(), "{name}");
+        assert_eq!(baselines.left_out().len(), signatures, "{name}");
+        assert!(
+            baselines
+                .left_out()
+                .iter()
+                .all(|(_, why)| matches!(why, NoBaseline::TheBytesDoNotFit(_))),
+            "{name}"
+        );
+    }
+}
+
+/// What looks like a signature and is none gives nothing to compare with, and a signature nothing
+/// was changed after gives nothing to look at, whoever made it.
+#[test]
+fn only_what_was_signed_is_a_version_and_an_untouched_one_ends_the_work() {
+    let kinds = [
+        (
+            &["00", "50", "51", "52", "54", "57", "58", "59", "61", "63"][..],
+            0,
+        ),
+        (&["43", "53", "55", "56", "62"][..], 1),
+    ];
+    for (names, versions) in kinds {
+        for name in names {
+            let document = open(&sample(name));
+            let baselines = Baselines::of(&document, &plenty());
+            assert_eq!(baselines.versions().len(), versions, "{name}");
+            assert!(baselines.left_out().is_empty(), "{name}");
+            assert!(baselines.pages_to_look_at().is_empty(), "{name}");
+            for version in baselines.versions() {
+                assert!(version.comparison().changed_objects().is_empty(), "{name}");
+                assert!(version.plan().elsewhere().is_empty(), "{name}");
+            }
+        }
+    }
+}
+
+/// A budget that is spent never leaves the answer that nothing changed.
+#[test]
+fn a_spent_budget_says_that_not_all_was_compared() {
+    let document = open(&sample("21"));
+    let none = Budget::new(0, None);
+    let baselines = Baselines::of(&document, &none);
+    for version in baselines.versions() {
+        assert!(!version.plan().complete());
+        assert_eq!(
+            version.plan().to_look_at().len(),
+            1,
+            "any page may be the one"
+        );
+    }
+    let (_, undrawn) = Baselines::of(&document, &plenty()).look(&document, 0, &none);
+    assert!(undrawn);
+}
+
+/// Two files that are no versions of one another are compared by the same function, which knows
+/// nothing of signatures.
+#[test]
+fn any_two_pages_can_be_held_against_each_other() {
+    let (one, other) = (open(&sample("00")), open(&sample("24")));
+    let page = |document: &Document| Pages::new(document).get(0).unwrap();
+    let found = look((&one, &page(&one)), (&other, &page(&other)), &plenty());
+    let own: Vec<_> = found
+        .places
+        .iter()
+        .filter(|place| place.on == On::ThePage)
+        .collect();
+    let [place] = own[..] else {
+        panic!("the page set anew differs in one word: {own:#?}")
+    };
+    assert_eq!(
+        (place.was.join(" "), place.is.join(" ")),
+        ("30".into(), "90".into())
+    );
+    assert_eq!(found.places.len(), 3, "and in the two signatures' boxes");
+}
+
+/// Every document is as small as its subject allows, and is made the same each time.
+#[test]
+fn the_documents_are_made_the_same_each_time() {
+    for (one, again) in looking_signed().into_iter().zip(looking_signed()) {
+        assert_ne!(one.how, "");
+        assert!(one.bytes == again.bytes, "{}", one.name);
+    }
+}

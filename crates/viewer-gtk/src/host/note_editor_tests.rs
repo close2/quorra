@@ -2,7 +2,7 @@
 //! 10546), and what GTK's strings cannot hold (ADR 10547). Built on a display, under `Xvfb` in the
 //! gates.
 
-use std::path::PathBuf;
+use crate::scratch_dir::ScratchFile;
 
 use gtk4::prelude::*;
 use pdf_syntax::ObjectId;
@@ -13,11 +13,8 @@ use super::chrome_tests::{a_window_on, turn_until};
 use super::print_losses_tests::written;
 
 /// A page with one open note, object 4, that says `a`, U+0000, `b`.
-fn noted(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "viewer-gtk-note-editor-{}-{name}.pdf",
-        std::process::id()
-    ));
+fn noted(name: &str) -> ScratchFile {
+    let path = ScratchFile::new("viewer-gtk-note-editor", &format!("{name}.pdf"));
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

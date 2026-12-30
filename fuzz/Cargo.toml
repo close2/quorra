@@ -54,6 +54,8 @@ pdf-model = { path = "../crates/pdf-model" }
 # session (ADR 1020).
 pdf-signature = { path = "../crates/pdf-signature" }
 pdf-pki = { path = "../crates/pdf-pki" }
+# Where two versions of a document differ, which `what_changed` asks of a signed file (ADR 11394).
+pdf-difference = { path = "../crates/pdf-difference" }
 # ISO 19005's validator, whose check and survey of constructs past ISO 32000-1 the `archive`
 # target runs over a fuzzed document (review 2366, Z08).
 pdf-archive = { path = "../crates/pdf-archive" }
@@ -686,6 +688,13 @@ bench = false
 [[bin]]
 name = "edits"
 path = "fuzz_targets/edits.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "what_changed"
+path = "fuzz_targets/what_changed.rs"
 test = false
 doc = false
 bench = false

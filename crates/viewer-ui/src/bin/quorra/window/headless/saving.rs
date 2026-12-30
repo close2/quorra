@@ -13,9 +13,7 @@ use crate::app::App;
 
 /// A directory of its own with a form of one field in it, whose value is `value`.
 fn desk(name: &str, value: &str) -> (PathBuf, PathBuf) {
-    let directory = std::env::temp_dir().join(format!("saving-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a directory");
+    let directory = super::scratch_dir::ScratchDir::until_the_test_ends(&format!("saving-{name}"));
     let document = directory.join("form.pdf");
     let field = format!(
         "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (name) /V ({value}) \

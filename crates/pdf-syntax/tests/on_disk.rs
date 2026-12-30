@@ -24,7 +24,11 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
+
 use pdf_syntax::{Document, FileBytes, Object, ObjectId, SyntaxResult};
+use scratch_dir::ScratchDir;
 
 /// The specification PDFs shipped in `doc/`.
 fn shipped() -> Vec<PathBuf> {
@@ -38,12 +42,9 @@ fn shipped() -> Vec<PathBuf> {
     files
 }
 
-/// A directory of this test's own, named after the process so parallel rounds cannot share it.
+/// A directory of this test's own, which goes when the test ends.
 fn scratch(name: &str) -> PathBuf {
-    let directory =
-        std::env::temp_dir().join(format!("pdf-syntax-on-disk-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
-    directory
+    ScratchDir::until_the_test_ends(&format!("pdf-syntax-on-disk-{name}"))
 }
 
 /// Opens `path` both ways and compares everything the two documents say.

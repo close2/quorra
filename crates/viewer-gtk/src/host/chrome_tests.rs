@@ -1130,9 +1130,12 @@ fn the_window_is_as_the_person_left_it() {
     use viewer_host::kept_settings::AtLaunch;
     use viewer_host::native_window::NativeWindow as _;
     use viewer_host::tools::Form;
-    let file = std::env::temp_dir().join(format!("quorra-gtk-kept-{}.txt", std::process::id()));
-    std::fs::write(&file, "window-size = 640x480\ntools = ribbon\n").expect("the settings");
-    let start = AtLaunch::of(file.clone(), crate::DELIVERED);
+    let file = crate::scratch_dir::ScratchFile::holding(
+        "quorra-gtk-kept",
+        "kept.txt",
+        "window-size = 640x480\ntools = ribbon\n",
+    );
+    let start = AtLaunch::of(file.to_path_buf(), crate::DELIVERED);
     let (settings, reader) = start.words().into_parts();
     let document = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf");
     let opening = Opening::start(
@@ -1167,5 +1170,4 @@ fn the_window_is_as_the_person_left_it() {
         "window-size = 700x500\n",
         "the row of small tools is what this program is delivered with"
     );
-    drop(std::fs::remove_file(file));
 }

@@ -27,7 +27,7 @@ fn a_sounding_window(
 ) -> (
     std::rc::Rc<std::cell::RefCell<crate::confined::ConfinedWindow>>,
     std::sync::Arc<std::sync::Mutex<sounding::Record>>,
-    std::path::PathBuf,
+    crate::scratch_dir::ScratchFile,
 ) {
     worker_programs::require(&worker_programs::MEDIA);
     let path = written(name, bytes);

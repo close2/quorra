@@ -22,8 +22,13 @@
               a defect, and reporting that as one would be worse than stopping"
 )]
 
+#[path = "../test-support/scratch_dir.rs"]
+mod scratch_dir;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use scratch_dir::ScratchDir;
 
 fn repository_root() -> &'static Path {
     // `CARGO_MANIFEST_DIR` is `<root>/tools/conformance`, so two levels up is the root. This
@@ -113,8 +118,7 @@ fn a_machine_without_a_directory_takes_the_one_stating_the_fewest_nones() {
 /// Runs `script` under `python3 -I` with `tools/bands.py` importable as `bands`, the planted
 /// template at `template`, and answers its standard output.
 fn bands_py(script: &str, template: &str) -> String {
-    let directory = std::env::temp_dir().join(format!("bands-render-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let directory = ScratchDir::new("bands-render");
     let path = directory.join(format!("template-{}.toml", template.len()));
     std::fs::write(&path, template).expect("the planted template writes");
     let prelude = format!(
@@ -127,7 +131,6 @@ fn bands_py(script: &str, template: &str) -> String {
         .args(["-I", "-c", &format!("{prelude}{script}")])
         .output()
         .expect("python3 runs");
-    std::fs::remove_file(&path).expect("the planted template is removed");
     assert!(
         output.status.success(),
         "bands.py failed: {}",

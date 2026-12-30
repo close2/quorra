@@ -1096,10 +1096,14 @@ pub(crate) mod tests {
     /// The document `bytes` are, in a file and open in a host's worker.
     fn on_disk(stem: &str, bytes: &[u8]) -> (Host, PathBuf) {
         let directory =
-            std::env::temp_dir().join(format!("quorra-confined-{stem}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("a directory");
+            crate::scratch_dir::ScratchDir::until_the_test_ends(&format!("quorra-confined-{stem}"));
+        std::fs::write(directory.join("form.pdf"), bytes).expect("written");
+        (opened_from(&directory), directory)
+    }
+
+    /// `form.pdf` of `directory`, open in a host's worker.
+    fn opened_from(directory: &std::path::Path) -> Host {
         let path = directory.join("form.pdf");
-        std::fs::write(&path, bytes).expect("written");
         let mut host = a_host();
         host.file = viewer_host::open_file::OpenFile::at(path, None);
         let handed = host.file.for_a_new_worker().expect("opens");
@@ -1122,7 +1126,7 @@ pub(crate) mod tests {
             host.send(command);
             land(&mut host);
         }
-        (host, directory)
+        host
     }
 
     /// The loop's turns, as `about_to_wait` takes them, until nothing is out or owed, or `until`.
@@ -1274,11 +1278,7 @@ pub(crate) mod tests {
             assert!(host.left.closes(&host.kept, &host.file));
             drop(host);
 
-            let path = directory.join("form.pdf");
-            let (mut host, _) = on_disk(
-                &format!("left-{saved_between}"),
-                &std::fs::read(&path).expect("the form"),
-            );
+            let mut host = opened_from(&directory);
             host.left = ByQuestion::on(Some(shelf));
             host.left.first_page_is_up(&host.file);
             turns_with_the_list(&mut host, |host| host.asked.is_some());

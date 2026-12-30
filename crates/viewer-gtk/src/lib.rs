@@ -60,6 +60,10 @@ mod page;
 mod pages;
 mod tree;
 
+/// A test's own directory, gone when the test ends (one helper for every crate's tests).
+#[cfg(test)]
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 /// The recording audio device and the sounding documents both windows' tests play to (ADR 5334).
 #[cfg(test)]
 #[path = "../../../tools/conformance/test-support/sounding.rs"]

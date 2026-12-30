@@ -306,6 +306,13 @@ seed() {
             | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null
         python3 "$here/seed_self_containing.py" "$t" "$root/$t"
         ;;
+    # A signed file changed after it was signed: the finder's own samples, but for the one of a
+    # thousand pages, whose four megabytes would be most of what a campaign reads.
+    what_changed)
+        (cd "$tree" && cargo build -q -p pdf-difference --example changed_documents)
+        "$(built)/debug/examples/changed_documents" "$root/$t" > /dev/null
+        rm -f "$root/$t"/32-*
+        ;;
     # The reader's open: one document of each structure and each set of entries read beyond page
     # one (review 2366, Z04).
     open) documents | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null ;;

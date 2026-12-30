@@ -1,0 +1,25 @@
+[package]
+name = "pdf-difference"
+description = "Where two versions of a document differ: which pages, and which places on them."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The page tree and the interpreter, whose marks and words are what is compared (ADR 11394).
+pdf-model.workspace = true
+# The marks themselves, and the rectangles places are given in.
+pdf-render.workspace = true
+# Which signatures hold, the revision each signed, and which objects changed since.
+pdf-signature.workspace = true
+pdf-syntax.workspace = true
+
+[dev-dependencies]
+# The signer of the documents the tests make. Its signatures are a function of the key and the
+# bytes, so the documents are the same at every run.
+ed25519-dalek.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,48 @@
+//! Where two versions of a document differ: which pages, and which places on them.
+//!
+//! A signature says that a document is another than the one somebody signed. A person asks *where*.
+//! This crate answers that from the two documents alone, in the order of what each question costs
+//! (ADR 11103):
+//!
+//! 1. **The objects** say whether anything changed, and [`Plan`] follows the changed ones to the
+//!    pages that show them. No changed object ends the work.
+//! 2. **The pages** are matched, so that a page added or taken out is one finding, and only a page
+//!    a changed object reaches is looked at.
+//! 3. **On such a page** [`look()`] compares the marks the interpreter hands to a renderer and the
+//!    words with their boxes. What either finds is a [`Place`]; places that touch become one, grown
+//!    to the whole word.
+//! 4. **What no page shows** — a script, an attachment, a title, a field's value — is an
+//!    [`Elsewhere`], and what no rule here names is [`Elsewhere::Unnamed`]. It is never left out,
+//!    because leaving it out would say that nothing changed.
+//!
+//! [`Baselines`] asks it once for every signature that holds (ADR 11104). [`Plan`] and [`look()`] know
+//! nothing of signatures: they take two documents, so that comparing any two files (ADR 10950) and
+//! a conversion with its original (ADR 11054) are the same comparison.
+//!
+//! **Nothing here is a verdict.** A place says that a page is different there, not that it was
+//! forged, and no finding says that nothing changed: [`Page::undrawn`] and [`Plan::complete`] say
+//! where this did not look or could not.
+//!
+//! **What is missing so far**: the drawn pictures are not compared. A picture stored again is
+//! therefore a [`Place`] with [`Place::picture`] set, whatever it shows, and two marks that look
+//! alike and are not the same mark are a place.
+#![forbid(unsafe_code)]
+
+mod baselines;
+mod budget;
+mod elsewhere;
+mod look;
+mod marks;
+mod pages;
+mod place;
+mod plan;
+mod reach;
+mod words;
+
+pub use baselines::{Baseline, Baselines, Found, NoBaseline, Since};
+pub use budget::Budget;
+pub use elsewhere::{Elsewhere, Property, WhatHappened};
+pub use look::{Page, look};
+pub use pages::{Gap, Matched, Pair};
+pub use place::{On, Place};
+pub use plan::{Changed, Plan};

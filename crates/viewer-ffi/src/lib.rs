@@ -141,6 +141,10 @@ mod panels;
 mod printing;
 mod reads;
 mod ribbon;
+/// A test's own directory, gone when the test ends (one helper for every crate's tests).
+#[cfg(test)]
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 mod session;
 mod settings;
 mod shapes;

@@ -845,10 +845,7 @@ mod tests {
 
     /// A directory of its own under the system's temporary one, empty.
     fn scratch(test: &str) -> PathBuf {
-        let directory = std::env::temp_dir().join(format!("saving-{test}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
-        directory
+        crate::scratch_dir::ScratchDir::until_the_test_ends(&format!("saving-{test}"))
             .canonicalize()
             .expect("the scratch directory exists")
     }

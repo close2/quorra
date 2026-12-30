@@ -24,7 +24,7 @@ fn a_showing_window(
 ) -> (
     std::rc::Rc<std::cell::RefCell<crate::confined::ConfinedWindow>>,
     Vec<pdf_media_worker::video::Picture>,
-    std::path::PathBuf,
+    crate::scratch_dir::ScratchFile,
 ) {
     worker_programs::require(&worker_programs::MEDIA);
     let (sets, units, pictures) =

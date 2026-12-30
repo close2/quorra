@@ -1588,6 +1588,8 @@ mutating anything**, because §7.5.6 makes a signed revision a byte prefix of th
 is opened as a second immutable `Document` and the two are diffed object by object, each change
 ranked by which *entries* the update wrote rather than by what the object is (ADRs 1043, 1049). A form field that such a change left showing other words
 than its value is named (ADR 11180).
+Where on the pages it changed is found by `pdf-difference`, against every version somebody signed, by marks and
+words; no window asks it yet (ADRs 11394, 11395).
 Shift with `o`, the line above the page and the menu of a signature on the page open that prefix in a
 read-only tab titled with the signature, at the page one was at, drawn by the ordinary page path, every
 edit and save on it refused (§12.8.1 NOTE 1, ADRs 3992, 11339).

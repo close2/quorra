@@ -4082,6 +4082,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-difference"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "pdf-model",
+ "pdf-render",
+ "pdf-signature",
+ "pdf-syntax",
+]
+
+[[package]]
 name = "pdf-font"
 version = "0.1.0"
 dependencies = [

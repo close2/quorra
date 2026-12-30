@@ -1799,6 +1799,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-difference"
+version = "0.1.0"
+dependencies = [
+ "pdf-model",
+ "pdf-render",
+ "pdf-signature",
+ "pdf-syntax",
+]
+
+[[package]]
 name = "pdf-font"
 version = "0.1.0"
 dependencies = [
@@ -2022,6 +2032,7 @@ dependencies = [
  "pdf-archive",
  "pdf-ccitt",
  "pdf-colour",
+ "pdf-difference",
  "pdf-font",
  "pdf-formcalc",
  "pdf-jpx-write",

@@ -457,7 +457,7 @@ fn the_files_panel_through_the_worker_is_the_in_process_panel() {
         .expect("the text file is a row");
     let press = window.borrow().row_sink();
     press(&row.action);
-    let target = std::env::temp_dir().join(&extracted);
+    let target = path.with_file_name(&extracted);
     turn_until(&window, "wrote the extracted file", |window| {
         window
             .said

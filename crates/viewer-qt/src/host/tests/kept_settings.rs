@@ -14,7 +14,8 @@ use super::Host;
 /// The size, the form of the tools, an act's level and an operation's, from the file and into it.
 #[test]
 fn the_window_is_as_the_person_left_it() {
-    let file = std::env::temp_dir().join(format!("quorra-qt-kept-{}.txt", std::process::id()));
+    let file =
+        crate::scratch_dir::ScratchDir::until_the_test_ends("quorra-qt-kept").join("kept.txt");
     std::fs::write(
         &file,
         "window-size = 640x480\ntools = ribbon\nlinks = open\n",
@@ -60,13 +61,11 @@ fn the_window_is_as_the_person_left_it() {
     host.chose_restriction(refuses);
     host.window_closes_at(700, 500);
     // Where saves go lies beside it, and is read once page one is up (ADR 11288).
-    let about_saving =
-        file.with_file_name(format!("quorra-qt-kept-{}-saving.txt", std::process::id()));
+    let about_saving = file.with_file_name("kept-saving.txt");
     std::fs::write(&about_saving, "save = beside\n").expect("the second file");
     assert_eq!(host.state.look.save, SaveTo::Ask);
     host.first_page_seen();
     assert_eq!(host.state.look.save, SaveTo::Beside);
-    drop(std::fs::remove_file(about_saving));
 
     let kept = std::fs::read_to_string(&file).expect("the settings");
     assert_eq!(
@@ -77,5 +76,4 @@ fn the_window_is_as_the_person_left_it() {
         ),
         "the row of small tools is what this program is delivered with"
     );
-    drop(std::fs::remove_file(file));
 }

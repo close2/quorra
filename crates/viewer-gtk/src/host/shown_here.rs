@@ -9,7 +9,7 @@
 //! pictures play on.
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use super::pictures::ShowsPictures;
@@ -24,13 +24,11 @@ use viewer_host::{ReaderWords, Scripts, Settings, trace::Trace};
 
 use super::{Host, Opening};
 
+use crate::scratch_dir::ScratchFile;
 use crate::{pcm_stream, showing};
 
-fn temporary(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "pdf-viewer-gtk-video-{name}-{}",
-        std::process::id()
-    ))
+fn temporary(name: &str) -> ScratchFile {
+    ScratchFile::new("pdf-viewer-gtk-video", name)
 }
 
 /// The window's loop, turned until `done` holds or two minutes pass; every status line the window

@@ -908,6 +908,10 @@ cd fuzz && cargo +nightly fuzz run signed_document -- -max_total_time=600 -rss_l
   # permissions and §12.8.4.3's store, and the comparison of each signed revision with the file
   # (ADR 9535). Seeded by `fuzz/seeds.sh` with the signed documents, the signature tests' fixtures
   # and a `/Templates` tree that names itself (review 2366, Z03; ADR 7777).
+cd fuzz && cargo +nightly fuzz run what_changed -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
+  # Where a signed file was changed: the signed version of each signature against the file whether
+  # or not the signature holds, and page one against itself, which may differ nowhere, and against
+  # page two. Seeded with the documents `pdf-difference`'s tests change (ADR 11394).
 cd fuzz && cargo +nightly fuzz run edits -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
   # What a person does to an open document: its form submitted as an FDF and an XFDF, page one's
   # annotations deleted with their threads and moved, and the save reopened. Seeded with one

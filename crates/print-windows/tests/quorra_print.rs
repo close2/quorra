@@ -11,17 +11,16 @@
 mod fixtures;
 #[path = "support/rule_marks.rs"]
 mod rule_marks;
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 
+use scratch_dir::ScratchDir;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// A directory of this test's own, emptied first.
+/// A directory of this test's own, which goes when the test ends.
 fn scratch(name: &str) -> PathBuf {
-    let directory =
-        std::env::temp_dir().join(format!("quorra-print-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a scratch directory");
-    directory
+    ScratchDir::until_the_test_ends(&format!("quorra-print-{name}"))
 }
 
 /// The program's exit status and standard output for `arguments`.

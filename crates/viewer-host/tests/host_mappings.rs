@@ -14,6 +14,9 @@
               pass by doing nothing"
 )]
 
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
+
 use std::path::{Path, PathBuf};
 
 use pdf_model::form::{Choice, ChoiceControl, Control, TextControl};
@@ -1966,12 +1969,7 @@ fn trusted_lists_are_read_from_the_directory_a_person_named() {
     assert!(none.is_empty(), "nobody named a list");
     assert_eq!(refused, [] as [viewer_host::AnchorRefusal; 0]);
 
-    let directory = std::env::temp_dir().join(format!(
-        "quorra-trusted-lists-{}-{}",
-        std::process::id(),
-        line!()
-    ));
-    let _ = std::fs::remove_dir_all(&directory);
+    let directory = scratch_dir::ScratchDir::new("quorra-trusted-lists");
     std::fs::create_dir_all(directory.join("a-subdirectory")).expect("a scratch directory");
     std::fs::write(directory.join("2-DE.xml"), "<b/>").expect("a list");
     std::fs::write(directory.join("1-AT.xml"), "<a/>").expect("a list");

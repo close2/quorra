@@ -14,7 +14,7 @@ mod typed_note;
 mod typing_question;
 
 /// A host over a fresh copy of the claiming document, a note typed into it.
-fn typed_into(test: &str) -> (Host, std::path::PathBuf) {
+fn typed_into(test: &str) -> (Host, crate::scratch_dir::ScratchFile) {
     let document = typing_question::claiming_document(test, &typed_note::part_1_file(""));
     let mut host = opened(&document);
     typing_question::type_a_note(&mut host, "Ein Hinweis");
