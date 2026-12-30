@@ -187,7 +187,10 @@ the font and the paint for the whole string (ADR 8645).
    with "the ASCII SPACE character", so the space inside `(Der Dru)` is a character the file
    states.
 4. **Each code gets a box.** `glyph_quad` maps the glyph's advance and Table 120's `/Ascent` and
-   `/Descent` through §9.4.4's text rendering matrix and the page's transform. A Type 3 font, which
+   `/Descent` through §9.4.4's text rendering matrix and the page's transform. `/F1` here has a
+   descriptor; one of the fourteen standard fonts without one gets the reach of its published
+   metrics, and another font is asked for what else states it
+   (`crates/pdf-font/src/metrics.rs::unstated_extent`, ADR 11362). A Type 3 font, which
    Table 120 excuses from both, gives Table 110's required `/FontBBox` carried through its
    `/FontMatrix` instead, and the em box where the box is absent or all zeros
    (`crates/pdf-model/src/type3.rs::Type3Font::extent`, ADR 8758). The code's range
@@ -266,7 +269,7 @@ flowchart LR
 **Maintenance note.** Depends on: `crates/pdf-model/src/content/run.rs`, `crates/pdf-model/src/content/run/`,
 `crates/pdf-model/src/content/text/`, `crates/pdf-model/src/content/font.rs`,
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-font/src/loading/codes.rs`,
-`crates/pdf-font/src/loading/opening.rs`, `crates/pdf-model/src/type3.rs`, `crates/pdf-transform/src/redact.rs`,
+`crates/pdf-font/src/loading/opening.rs`, `crates/pdf-font/src/metrics.rs`, `crates/pdf-model/src/type3.rs`, `crates/pdf-transform/src/redact.rs`,
 `crates/pdf-transform/tests/redact.rs`, `crates/pdf-model/tests/text_layer.rs`, ADR 0118,
 ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758, ADR 9322, ADR 9423, ADR 9482, ADR 9608, ADR 10001, ADR 10098 and ADR 10218. Redraw it when the readback stops being written by the drawing
 pass, when §9.10.2's methods change order, when the word gap stops being decided per font at the

@@ -3978,6 +3978,14 @@ fn widget(
     // further margin and none is added.
     let inner = inset(rect, border.thickness());
 
+    if view.operated && operated_button(document, annotation, source, stream, inner, value, frame) {
+        rotation.end(stream);
+        return Ok(Painted {
+            drawn: true,
+            report: None,
+        });
+    }
+
     // Table 192's push-button half: the icon, its fit and where the caption goes. Reached only
     // where the `/MK` states one of the entries, so the 807 corpus widgets that are not
     // push-buttons pay two dictionary lookups rather than a second walk of §12.7.4.1's chain.
@@ -4046,6 +4054,82 @@ fn widget(
         drawn: true,
         report: laid_out.owed.map(Refusal::Text).or(button.report),
     })
+}
+
+/// Draws the check box or the radio button a file gives no look, for a person to press: a box or a
+/// ring where the widget states neither a background nor a border, and a mark in it where the
+/// button is on and Table 192's `/CA` names none. Returns whether the widget is drawn whole, which
+/// it is not where a caption is still to be laid out over the box.
+///
+/// What it looks like is this program's choice ([`crate::view::WidgetAppearances::Operated`], ADR
+/// 11363): a square as large as the rectangle allows, in its middle, since a control's own box is
+/// square whatever its field's is.
+fn operated_button(
+    document: &Document,
+    annotation: &Dictionary,
+    characteristics: &Dictionary,
+    stream: &mut Stream,
+    inner: [f32; 4],
+    value: FieldValue<'_>,
+    framed: bool,
+) -> bool {
+    /// The line of the box and the ink of the mark: a grey that is seen on white and on a tint.
+    const INK: Colour = Colour::Components([0.35, 0.0, 0.0, 0.0], 1);
+
+    let field = Field::read(document, annotation, value);
+    if !matches!(field.kind, Some(FieldKind::Button { toggling: true })) {
+        return false;
+    }
+    let radio = field.flags & FLAG_RADIO != 0;
+    let side = (inner[2] - inner[0]).min(inner[3] - inner[1]);
+    if side <= 0.0 {
+        return false;
+    }
+    let centre = [
+        f32::midpoint(inner[0], inner[2]),
+        f32::midpoint(inner[1], inner[3]),
+    ];
+    let around = |half: f32| {
+        [
+            centre[0] - half,
+            centre[1] - half,
+            centre[0] + half,
+            centre[1] + half,
+        ]
+    };
+    let thickness = (side * 0.08).min(1.0);
+    if !framed {
+        stream.set_colour(INK, true);
+        stream.set_stroke(thickness, &[]);
+        let box_ = around((side - thickness) * 0.5);
+        if radio {
+            stream.ellipse(box_);
+        } else {
+            stream.rectangle(box_);
+        }
+        stream.paint(false, true);
+    }
+    let on = field.is_on(document, annotation);
+    if on && variable_text::string(document, &[characteristics], "CA").is_some() {
+        return false;
+    }
+    if on && radio {
+        stream.set_colour(INK, false);
+        stream.circle(centre, side * 0.25);
+        stream.paint(true, false);
+    } else if on {
+        stream.set_colour(INK, true);
+        stream.set_stroke(side * 0.12, &[]);
+        let at = |x: f32, y: f32| [side.mul_add(x, centre[0]), side.mul_add(y, centre[1])];
+        polyline(
+            stream,
+            &[at(-0.27, 0.0), at(-0.08, -0.2), at(0.28, 0.24)],
+            false,
+        );
+        stream.paint(false, true);
+    }
+    // A button with a background or a border of the file's own is seen when it is off.
+    on || !framed
 }
 
 /// What Table 192's push-button entries decided, for the caller that draws the rest of a widget.
