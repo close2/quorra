@@ -20,18 +20,25 @@ pub fn carry<W: NativeWindow + ?Sized>(window: &mut W, came: Came) {
     }
 }
 
-/// Something done at the box, and what comes of it carried out.
+/// Something done at the box, and what comes of it carried out. A name given there is the setting's, and
+/// kept as one changed in the dialogue is.
 pub fn at_the_box<W: NativeWindow + ?Sized>(
     window: &mut W,
     done: impl FnOnce(&mut Noting, &dyn Answering, &mut Preferences) -> Came,
 ) {
     let state = window.state_mut();
+    let before = state.preferences.author_text();
     let came = done(
         &mut state.showing.noting,
         &state.viewer,
         &mut state.preferences,
     );
+    let name = state.preferences.author_text();
     carry(window, came);
+    if name != before {
+        window.keep(crate::kept_settings::Value::Author(Some(name)));
+        window.settings_moved();
+    }
 }
 
 /// The primary button's press on the page at `at`, or a press on another control of the window: the

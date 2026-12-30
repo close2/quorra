@@ -497,6 +497,9 @@ pub(crate) fn describe_command(command: &Command) -> String {
         Command::OpenSignedRevision { id, of, signature } => {
             format!("open {id:?} as signature {signature} of {of:?} signed it")
         }
+        Command::OpenEarlierState { id, of, state } => {
+            format!("open {id:?} as state {state} of {of:?}")
+        }
         Command::Report => "report on the document".to_owned(),
         Command::Respond { source, bytes, .. } => format!("respond from {source}, {}", bytes.len()),
         Command::Unanswered { document } => format!("unanswered submission of {}", document.0),

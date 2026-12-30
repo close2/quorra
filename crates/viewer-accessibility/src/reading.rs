@@ -328,7 +328,7 @@ impl Reading {
     ///
     /// Called with a closure rather than returned, because [`crate::DocumentView`] borrows a slice
     /// of [`crate::PageView`] that has to live somewhere and this is the only place that can own it.
-    pub(crate) fn with_view<T>(&self, take: impl FnOnce(&crate::DocumentView<'_>) -> T) -> T {
+    pub fn with_view<T>(&self, take: impl FnOnce(&crate::DocumentView<'_>) -> T) -> T {
         let shown: Vec<crate::PageView<'_>> = self
             .shown
             .iter()
@@ -436,6 +436,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::Supply { .. }
         | Command::SupplyFor { .. }
         | Command::OpenSignedRevision { .. }
+        | Command::OpenEarlierState { .. }
         // §12.7's field values and states, directly or through the scripts §12.6.3's triggers run.
         | Command::Edit(..)
         | Command::Undo

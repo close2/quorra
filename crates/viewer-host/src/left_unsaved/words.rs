@@ -69,6 +69,43 @@ pub(super) fn offered(found: &Found, now: SystemTime) -> Saying {
     )
 }
 
+/// What is asked about `waiting`, a list whose document has not been opened again (ADR 11364).
+pub(super) fn still_waiting(waiting: &super::elsewhere::Waiting) -> Saying {
+    let when = ago(waiting.ago);
+    let (what, were) = waiting.changes.map_or_else(
+        || ("Changes".to_owned(), "were"),
+        |changes| (counted(changes), if changes == 1 { "was" } else { "were" }),
+    );
+    let name = waiting
+        .document
+        .as_deref()
+        .and_then(std::path::Path::file_name);
+    let to = name.map_or_else(
+        || "another document".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let and = if waiting.gone {
+        ", and the file is not where it was"
+    } else {
+        ""
+    };
+    let place = waiting
+        .document
+        .as_deref()
+        .map_or_else(String::new, |path| {
+            format!("The file: {}. ", crate::place::shown(path))
+        });
+    about::left_unsaved(
+        format!("{what} to {to} from {when} {were} never saved{and}."),
+        format!(
+            "{place}What was changed is written down on this computer and stays there until you throw it \
+             away. If the file is only away, on a drive for example, leave it: the changes are offered \
+             again when that file is opened."
+        ),
+        None,
+    )
+}
+
 /// `Eleven changes`, and past twelve `13 changes`.
 fn counted(changes: usize) -> String {
     const WORDS: [&str; 12] = [

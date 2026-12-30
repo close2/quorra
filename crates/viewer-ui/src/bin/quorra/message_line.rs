@@ -103,15 +103,21 @@ impl App {
         self.say_what_stands();
         self.mind_the_marks();
         self.ask_what_was_left();
+        self.remember_the_file_in_front();
     }
 
     /// The lines the document's own state makes, each once.
-    fn say_what_stands(&mut self) {
+    pub(crate) fn say_what_stands(&mut self) {
         let document = self.documents.focused();
         let Some(facts) = self.viewer.facts(document) else {
             return;
         };
         for saying in about::document(&facts) {
+            self.raise(saying);
+        }
+        if self.dirty
+            && let Some(saying) = about::changed_after_signing(&facts)
+        {
             self.raise(saying);
         }
         if facts.signatures.is_some() {

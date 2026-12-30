@@ -435,12 +435,16 @@ pub enum ActKind {
     GoToPage = 41,
     /// Show the panel that holds *What I Changed*, with the keyboard on the newest line (ADR 11322).
     ShowChanges = 42,
+    /// *Save a Clean Copy…*: the list of what to leave out put up, `quorra_window_list_read` (ADR 11330).
+    CleanCopy = 43,
+    /// *Earlier States…*: the list of them put up, `quorra_window_list_read` (ADR 11332).
+    EarlierStates = 44,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 43;
+    pub const COUNT: u32 = 45;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -492,14 +496,23 @@ impl ActKind {
             WindowAct::Preferences => Self::Preferences,
             WindowAct::FetchRevocation => Self::FetchRevocation,
             WindowAct::SaveRevocation => Self::SaveRevocation,
-            WindowAct::SaveCopy => Self::SaveCopy,
+            // The caller asks for a place, and the window knows that the copy is one without a password
+            // (`Window::save_copy`, ADR 11375).
+            WindowAct::SaveCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
+            // Dimmed in a caller's window, or carried out by the window itself, so no caller is handed
+            // it (ADR 11402).
+            WindowAct::Remembered(_) => Self::Nothing,
+            WindowAct::CleanCopy => Self::CleanCopy,
+            WindowAct::EarlierStates => Self::EarlierStates,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
-            // The box of a note is nothing the header has an act for, and the window says so itself.
+            // The box of a note is nothing the header has an act for, and the window says so itself. A
+            // copy with a password is dimmed in a caller's window, so no caller is handed it (ADR 11375).
             WindowAct::Note
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_)
+            | WindowAct::LockedCopy
             | WindowAct::BlackOut(_) => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
@@ -557,6 +570,8 @@ impl ActKind {
             40 => Self::Said,
             41 => Self::GoToPage,
             42 => Self::ShowChanges,
+            43 => Self::CleanCopy,
+            44 => Self::EarlierStates,
             _ => return None,
         })
     }
@@ -608,6 +623,8 @@ impl ActKind {
             Self::Said => "Said\0",
             Self::GoToPage => "GoToPage\0",
             Self::ShowChanges => "ShowChanges\0",
+            Self::CleanCopy => "CleanCopy\0",
+            Self::EarlierStates => "EarlierStates\0",
         }
     }
 

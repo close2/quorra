@@ -1,19 +1,18 @@
 //! The marks in a window that holds its viewer: once for the GTK and the Qt window and the C
 //! interface's.
 
-use std::path::PathBuf;
-
 use viewer_core::{Command, DocumentId, Edit};
 
 use super::{Act, BlackOut, Here, NO_REMOVER, NO_WORD, the_word};
 use crate::annotating::the_selected;
+use crate::clean::CopyTo;
 use crate::menu::Needs;
 use crate::message_line::about;
 use crate::native_window::saves::showing;
 use crate::native_window::{NativeWindow, WindowState};
 
 /// The place of a copy that was asked for.
-type Copy = Option<(DocumentId, PathBuf)>;
+type Copy = Option<CopyTo>;
 
 /// `does` with what the window holds of the marks of `document`, or nothing where the document is gone.
 fn with<T>(

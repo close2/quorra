@@ -140,11 +140,14 @@ fn answer(payload: &[u8], mut descriptors: Vec<ReceivedDescriptor>, most: usize)
             }
         },
     };
-    let document = match pdf_syntax::Document::open(bytes) {
+    let mut password = pdf_syntax::Secret::new();
+    password.push_str(asked.password);
+    let document = match pdf_retrieve::opened(bytes, asked.path.as_ref(), Some(&password)) {
         Ok(document) => document,
-        Err(error) => {
-            return refused(pdf_retrieve::Error::Unopenable(asked.path.into(), error).to_string());
+        Err(locked @ pdf_retrieve::Error::PasswordRequired(_)) => {
+            return (kind::LOCKED, locked.to_string().into_bytes());
         }
+        Err(error) => return refused(error.to_string()),
     };
     match pdf_retrieve::answer::answer(document, &question) {
         Ok(answer) if answer.len() > most => refused(format!(

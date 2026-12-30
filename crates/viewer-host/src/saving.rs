@@ -192,7 +192,7 @@ pub fn extraction_target(directory: &Path, name: &str) -> Result<(PathBuf, FileN
     if path.parent() != Some(directory.as_path()) {
         return Err(format!(
             "the embedded file's name {name:?} does not name a file in {}",
-            directory.display()
+            crate::place::shown(&directory)
         ));
     }
     Ok((path, cleaned))
@@ -208,7 +208,7 @@ fn canonical(directory: &Path) -> Result<PathBuf, String> {
     };
     directory
         .canonicalize()
-        .map_err(|error| format!("cannot find {}: {error}", directory.display()))
+        .map_err(|error| format!("cannot find {}: {error}", crate::place::shown(directory)))
 }
 
 /// Writes `bytes` as a new file named `name` in `directory`, or as the next free `name (n).ext`,
@@ -247,7 +247,7 @@ fn create_after(
     let Some(stem) = document.file_stem() else {
         return Err(format!(
             "cannot name a file after {}: it names none itself",
-            document.display()
+            crate::place::shown(document)
         ));
     };
     let directory = document.parent().unwrap_or_else(|| Path::new("."));
@@ -282,7 +282,7 @@ fn create_new(
         if path.parent() != Some(directory.as_path()) {
             return Err(format!(
                 "{candidate:?} does not name a file in {}",
-                directory.display()
+                crate::place::shown(&directory)
             ));
         }
         if avoid.as_deref() == Some(path.as_path()) {
@@ -295,7 +295,12 @@ fn create_new(
         {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(format!("cannot write {}: {error}", path.display())),
+            Err(error) => {
+                return Err(format!(
+                    "cannot write {}: {error}",
+                    crate::place::shown(&path)
+                ));
+            }
         };
         written(&path, file, put)?;
         synced_directory(&directory, &path)?;
@@ -303,7 +308,7 @@ fn create_new(
     }
     Err(format!(
         "{} already holds \"{stem}{ending}\" and {CANDIDATES} numbered names after it, so nothing was written",
-        directory.display()
+        crate::place::shown(&directory)
     ))
 }
 
@@ -343,10 +348,10 @@ fn written<F: Durable>(
     // anybody else wrote; a half-written file left behind would be a file that lies.
     drop(file);
     Err(match std::fs::remove_file(path) {
-        Ok(()) => format!("cannot write {}: {error}", path.display()),
+        Ok(()) => format!("cannot write {}: {error}", crate::place::shown(path)),
         Err(also) => format!(
             "cannot write {}: {error}; the partial file is left there ({also})",
-            path.display()
+            crate::place::shown(path)
         ),
     })
 }
@@ -364,12 +369,12 @@ fn synced_directory(directory: &Path, path: &Path) -> Result<(), String> {
     Err(match std::fs::remove_file(path) {
         Ok(()) => format!(
             "cannot write {}: its directory could not be synced: {error}",
-            path.display()
+            crate::place::shown(path)
         ),
         Err(also) => format!(
             "cannot write {}: its directory could not be synced: {error}; the file is left \
              there ({also})",
-            path.display()
+            crate::place::shown(path)
         ),
     })
 }
@@ -412,7 +417,11 @@ pub fn extracted(
     let (target, cleaned) = extraction_target(directory, name)?;
     let parent = target.parent().unwrap_or(directory);
     let path = write_new(parent, &cleaned.name, bytes, open_document)?;
-    let mut sentence = format!("wrote {} bytes to {}", bytes.len(), path.display());
+    let mut sentence = format!(
+        "wrote {} bytes to {}",
+        bytes.len(),
+        crate::place::shown(&path)
+    );
     if !cleaned.changes.is_empty() {
         let _ = write!(
             sentence,
@@ -517,6 +526,35 @@ pub fn copied_with_an_update(
     put_at(place, length, put)
 }
 
+/// The document an update makes, in memory: `original` itself where the update appends nothing.
+///
+/// # Errors
+///
+/// As [`copied_with_an_update`]'s.
+pub fn with_an_update(
+    original: &pdf_syntax::file::FileBytes,
+    update: &viewer_core::Appended,
+) -> Result<pdf_syntax::file::FileBytes, String> {
+    update
+        .prefix
+        .stands_in(original)
+        .map_err(|refusal| format!("{refusal}; nothing was written"))?;
+    if update.section.is_empty() && update.prefix.length == original.len() {
+        return Ok(original.clone());
+    }
+    let length = update.prefix.length.saturating_add(update.section.len());
+    let mut whole = Vec::new();
+    whole
+        .try_reserve_exact(length)
+        .map_err(|error| format!("{length} bytes do not fit in memory: {error}"))?;
+    update
+        .prefix
+        .copy(original, &mut whole)
+        .map_err(|refusal| format!("{refusal}; nothing was written"))?;
+    whole.extend_from_slice(&update.section);
+    Ok(whole.into())
+}
+
 /// `length` bytes written by `put` to `place`, over whatever file stands there: into a new file
 /// beside it first, which takes the name once the disk holds it whole, so that a write that fails
 /// leaves the file that was there.
@@ -526,17 +564,23 @@ fn put_at(
     put: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<String, String> {
     let (Some(directory), Some(name)) = (place.parent(), place.file_name()) else {
-        return Err(format!("{} names no file", place.display()));
+        return Err(format!("{} names no file", crate::place::shown(place)));
     };
     let written = create_new(directory, (&name.to_string_lossy(), ".part"), None, put)?;
     if let Err(error) = std::fs::rename(&written, place) {
         let left = match std::fs::remove_file(&written) {
             Ok(()) => String::new(),
-            Err(also) => format!("; {} is left there ({also})", written.display()),
+            Err(also) => format!("; {} is left there ({also})", crate::place::shown(&written)),
         };
-        return Err(format!("cannot write {}: {error}{left}", place.display()));
+        return Err(format!(
+            "cannot write {}: {error}{left}",
+            crate::place::shown(place)
+        ));
     }
-    Ok(format!("saved {length} bytes to {}", place.display()))
+    Ok(format!(
+        "saved {length} bytes to {}",
+        crate::place::shown(place)
+    ))
 }
 
 /// Whether `place` is the file at `document`, under whatever name.
@@ -555,7 +599,10 @@ fn beside(
     put: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<String, String> {
     let path = create_after(document, ".edited.pdf", put)?;
-    Ok(format!("saved {length} bytes to {}", path.display()))
+    Ok(format!(
+        "saved {length} bytes to {}",
+        crate::place::shown(&path)
+    ))
 }
 
 /// The question a window asks where §7.5.6's update was refused and a whole copy can be written
@@ -584,7 +631,7 @@ impl FreshCopyQuestion {
     /// The same for a copy whose `place` the person chose already.
     #[must_use]
     pub fn at_the_place_chosen(mut self, place: &Path) -> Self {
-        let chosen = format!("as {}", place.display());
+        let chosen = format!("as {}", crate::place::shown(place));
         self.words = self.words.replace(BESIDE_THE_DOCUMENT, &chosen);
         self
     }
@@ -690,7 +737,7 @@ pub fn fresh_copy(document: &Path, bytes: &[u8]) -> Result<String, String> {
     Ok(format!(
         "wrote a whole copy, {} bytes, to {}",
         bytes.len(),
-        path.display()
+        crate::place::shown(&path)
     ))
 }
 

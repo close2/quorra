@@ -115,7 +115,7 @@ fn is_on_disk(file: &pdf_syntax::FileBytes) -> bool {
 
 /// Page one of the document in front is up: whether an earlier sitting left a list for it.
 pub(super) fn first_page_is_up(window: &mut (impl NativeWindow + ?Sized)) {
-    saves::read_the_rest(window);
+    super::settings::read_the_rest(window);
     let first = !window.state().looking();
     let state = window.state_mut();
     let Some(shelf) = state.shelf.clone() else {
@@ -227,6 +227,7 @@ pub(super) fn kept_anyway(window: &mut (impl NativeWindow + ?Sized)) {
 
 /// `closing` goes ahead: nothing that closes is unsaved, or the person wants it so.
 pub(super) fn closes(state: &mut WindowState, closing: Closing) {
+    super::remembering::closes(state, closing);
     state.showing.keeping.closes();
     if closing == Closing::Window {
         for parked in state.documents.every_parked_mut() {

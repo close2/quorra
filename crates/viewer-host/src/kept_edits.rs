@@ -2047,6 +2047,7 @@ fn is_about_the_document(command: &Command) -> bool {
                 | Command::Print(_)
                 | Command::Extract { .. }
                 | Command::OpenSignedRevision { .. }
+                | Command::OpenEarlierState { .. }
                 | Command::Written { .. }
                 | Command::OnDisk { .. }
                 | Command::Activate(_)

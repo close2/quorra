@@ -29,6 +29,7 @@ use crate::saving::SaveTo;
 pub mod about;
 pub mod kept;
 pub mod room;
+mod signed;
 pub mod told;
 
 #[cfg(test)]
@@ -100,6 +101,8 @@ pub enum Subject {
     EveryPlace,
     /// Places are marked to be blacked out, and nothing is removed yet (ADR 11411).
     Marks,
+    /// What a change does to the document's signatures.
+    SignedAndChanged,
     /// How the document's signatures stand.
     Signatures,
     /// The file is damaged.
@@ -116,6 +119,8 @@ pub enum Subject {
     PageDiffers,
     /// Something was not written.
     NotSaved,
+    /// A clean copy is being made, or was.
+    CleanCopy,
     /// Something was saved, and not into the file itself.
     SavedBeside,
     /// Something was not done, since the document forbids it.
@@ -128,6 +133,8 @@ pub enum Subject {
     NotKept,
     /// The earlier text is still in the file that was saved.
     EarlierText,
+    /// The page the person stopped at the last time.
+    StoppedAt,
     /// It has fields.
     Fields,
     /// It carries files.
@@ -142,6 +149,9 @@ pub enum Subject {
     TurnedView,
     /// A page was drawn the slower way.
     SlowerWay,
+    /// Whether files are remembered, asked or answered, and what became of one that was forgotten. The
+    /// last of all: it hides no word about the document.
+    RememberFiles,
 }
 
 impl Subject {
@@ -164,7 +174,9 @@ impl Subject {
                 | Self::HelperMissing
                 | Self::Saved
                 | Self::NotYet
+                | Self::CleanCopy
                 | Self::DoneAnyway
+                | Self::RememberFiles
         )
     }
 }
@@ -196,10 +208,15 @@ pub enum Reply {
     SaveTo(SaveTo),
     /// That the earlier text is still in a file is not said again (ADR 11290).
     EarlierTextKnown,
+    /// The clean copy being made is stopped, and nothing is written of it (ADR 11330).
+    StopCleanCopy,
     /// What was not saved is done again (ADR 11293).
     PutBack,
     /// What was not saved is thrown away.
     ThrowAway,
+    /// The document opens as it was signed, beside the one in front, by the signature at this place
+    /// ([`viewer_core::SignedBy::place`]).
+    ShowSigned(usize),
     /// What is changed in this document is kept against a crash although it has a password (ADR
     /// 11292).
     KeepAnyway,
@@ -207,6 +224,10 @@ pub enum Reply {
     SaveMarked(bool),
     /// Whether every place that was found is marked, or none (ADR 11412).
     MarkFound(bool),
+    /// Whether the files the person opens are remembered (ADR 11402).
+    RememberFiles(bool),
+    /// The page they stopped at, from zero, is shown (ADR 11404).
+    GoToPage(usize),
 }
 
 impl Act {

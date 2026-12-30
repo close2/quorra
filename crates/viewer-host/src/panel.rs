@@ -524,13 +524,8 @@ pub fn rows(tab: Tab, answering: &dyn Answering) -> Option<Vec<PanelRow>> {
             Answer::Articles(threads) => article_rows(&threads),
             _ => article_rows(&[]),
         },
-        Tab::Document => match answering.query(Query::Properties) {
-            Answer::Properties {
-                information,
-                metadata,
-            } => property_rows(&information, metadata.as_ref()),
-            _ => property_rows(&Information::default(), None),
-        },
+        Tab::Document => crate::about::rows_of(answering)
+            .unwrap_or_else(|| property_rows(&Information::default(), None)),
         // Only a window whose viewer runs confined asks this for the comments: the others have
         // `crate::comment_list` over the viewer itself (ADR 11378).
         Tab::Comments => vec![PanelRow::saying(crate::comment_list::CONFINED)],

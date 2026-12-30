@@ -291,6 +291,8 @@ impl ApplicationHandler for App {
         self.take_the_sounds();
         // §12.7.6.2's `submit-form` thread wakes the loop the same way (ADR 1291).
         self.take_the_answers();
+        // And so does the one that hears another window change a setting (ADR 11347).
+        self.hear_the_settings();
         // And so does the thread reading what page one did not need (ADR 1543).
         self.take_the_preparation();
         // And the print panel's threads, with a queue list or a queue's answer (ADR 8998).
@@ -856,6 +858,12 @@ impl App {
             }
             return;
         }
+        if self.list_card.shown() {
+            if self.cards.on_the_screen(self.card_up()) {
+                self.pressed_the_list(at, element);
+            }
+            return;
+        }
         if self.archive_card.shown() {
             // Pressed at the page, before the list was on the screen.
             if !self.cards.on_the_screen(self.card_up()) {
@@ -1085,6 +1093,10 @@ impl App {
             self.menu_key(key);
             return;
         }
+        if card == Some(Card::List) {
+            self.list_key(key);
+            return;
+        }
         // And the archive card, for the menu's reason (ADR 1966).
         if card == Some(Card::Archive) {
             self.archive_key(key);
@@ -1164,7 +1176,10 @@ impl App {
         } else if self.password.shown {
             Some(Card::Password)
         } else {
-            self.archive_card.shown().then_some(Card::Archive)
+            self.list_card
+                .shown()
+                .then_some(Card::List)
+                .or_else(|| self.archive_card.shown().then_some(Card::Archive))
         }
     }
 
@@ -1268,6 +1283,16 @@ impl App {
         }
     }
 
+    /// The find bar comes up. This only ever *opens* it: while the bar is shown it has the keyboard, so
+    /// neither `f` nor `/` reaches the key table at all (see [`App::pressed_at`]), and Escape inside the
+    /// bar is what closes it and sends `Find::Stop`.
+    fn open_the_find_bar(&mut self) {
+        if !self.find.shown {
+            self.find.toggle();
+            self.redraw();
+        }
+    }
+
     /// The half of the key table that is this window's rather than the document's.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
@@ -1293,16 +1318,13 @@ impl App {
             // §7.11.4's three file commands, each on a typed line where the toolkit windows put a
             // dialogue (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
-            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(),
-            // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
-            // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
-            // what closes it and sends `Find::Stop`.
-            viewer_host::WindowAct::Find => {
-                if !self.find.shown {
-                    self.find.toggle();
-                    self.redraw();
-                }
-            }
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
+            viewer_host::WindowAct::CleanCopy => self.ask_for_a_clean_copy(),
+            viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
+            viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
+            viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
+            viewer_host::WindowAct::Remembered(wants) => self.wanted_of_the_files(wants),
+            viewer_host::WindowAct::Find => self.open_the_find_bar(),
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             viewer_host::WindowAct::ShowPanel(tab) => {
                 self.panel.show(tab);
@@ -1329,12 +1351,8 @@ impl App {
                 tell!("note: {}", self.measured);
                 self.retitle();
             }
-            // The rows are taken as the menu goes up, because what it says is a function of two
-            // policies that change while the window is up (ADR 1145).
             viewer_host::WindowAct::Restrictions => {
-                let rows = self.restrictions.rows();
-                self.menu.toggle(rows);
-                self.redraw();
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::ThisDocument, 0);
             }
             viewer_host::WindowAct::Present => self.present_or_stop(),
             viewer_host::WindowAct::LeaveFullScreen => {
@@ -1361,10 +1379,8 @@ impl App {
             viewer_host::WindowAct::StopArchive => self.stop_archiving(),
             viewer_host::WindowAct::Archive => self.archive_or_choose(),
             viewer_host::WindowAct::ChooseArchive => self.choose_the_archive_again(),
-            // This window draws its own chrome and has no text entry to put a dialogue in, so the
-            // key says where the two preferences are set instead (ADR 4191).
             viewer_host::WindowAct::Preferences => {
-                tell!("note: {}", viewer_host::preferences::IN_WORDS_ONLY);
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::Settings, 0);
             }
             // §10.8.3: the state is this window's, because it is a preference a person toggles
             // and `viewer-core` holds none; what crosses is the answer (ADR 1228).

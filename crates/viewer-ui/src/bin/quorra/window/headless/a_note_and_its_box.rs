@@ -105,6 +105,9 @@ fn a_note_is_answered_and_done_by_key() {
     let shown = app.note_shown().expect("the box stays up");
     let answers: Vec<_> = shown.thread.iter().map(|line| &*line.words).collect();
     assert_eq!(answers, ["Yes"]);
+    // It is the setting's name from now on, as one written on the card of settings is (ADR 11350).
+    let bob = viewer_host::kept_settings::Value::Author(Some("Bob".to_owned()));
+    assert_eq!(app.keeper.value(bob.name()), bob);
     // Escape leaves the box; the tab key finds the note, Enter opens it, and Tab goes on to *Done*.
     app.pressed(&Key::Named(NamedKey::Escape));
     assert!(!app.noting.is_open());

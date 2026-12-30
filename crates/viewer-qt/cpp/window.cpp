@@ -43,6 +43,8 @@
 #include <QDropEvent>
 #include <QEventLoop>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QInputDialog>
 #include <QStyledItemDelegate>
 #include <QMimeData>
@@ -57,6 +59,8 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSignalBlocker>
+#include <QToolButton>
 #include <QListView>
 #include <QListWidget>
 #include <QMouseEvent>
@@ -3794,17 +3798,8 @@ void MainWindow::applyUpdates()
         // Queued for `update.question`'s reason one line up (ADR 1628).
         QTimer::singleShot(0, this, [this] { askForAScript(); });
     }
-    if (update.menu && !scopes_.empty()) {
-        // The `r` key, in a window whose menu bar a person may not have gone looking for. Posted
-        // rather than popped here, because `QMenu::popup` takes the keyboard from the press that
-        // is still being handled.
-        QTimer::singleShot(0, this, [this] {
-            if (!scopes_.empty() && menus_ != nullptr && menus_->isVisible()) {
-                // Under its own heading, which the command menus have moved along the bar.
-                const QRect heading = menus_->actionGeometry(scopes_.front()->menuAction());
-                scopes_.front()->popup(menus_->mapToGlobal(heading.bottomLeft()));
-            }
-        });
+    if (update.menu) {
+        QTimer::singleShot(0, this, [this] { openSettings(true, 0); });
     }
     if (update.password) {
         // Queued rather than called: `QDialog::exec` runs a nested event loop, and starting one
@@ -3824,11 +3819,20 @@ void MainWindow::applyUpdates()
     if (update.copy) {
         QTimer::singleShot(0, this, [this] { chooseACopy(); });
     }
+    if (update.list) {
+        QTimer::singleShot(0, this, [this] { askAList(); });
+    }
     if (update.free_text) {
         QTimer::singleShot(0, this, [this] { editFreeText(); });
     }
-    if (update.preferences) {
-        QTimer::singleShot(0, this, [this] { editPreferences(); });
+    if (update.settings) {
+        QTimer::singleShot(0, this, [this] { openSettings(false, 0); });
+    }
+    if (update.settings_moved && settings_ != nullptr) {
+        QTimer::singleShot(0, settings_, [dialog = settings_.data()] { dialog->showAgain(); });
+    }
+    if (update.hears_settings) {
+        watchTheSettings();
     }
     if (update.type_a_page) {
         // Once the tools are shown again, where they were hidden.
@@ -3918,37 +3922,306 @@ void MainWindow::chooseACopy()
     applyUpdates();
 }
 
-void MainWindow::editPreferences()
+void MainWindow::askAList()
 {
     if (busy_) {
         return;
     }
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Preferences"));
-    auto* form = new QFormLayout(&dialog);
-    auto* author = new QLineEdit(text(host_->preference_author()), &dialog);
-    auto* memo = new QLineEdit(text(host_->preference_memo()), &dialog);
-    memo->setInputMethodHints(Qt::ImhDigitsOnly);
-    auto* typing = new QLineEdit(text(host_->preference_typing()), &dialog);
-    // The labels' buddies are the entries, so a screen reader names each entry by its label.
-    form->addRow(QStringLiteral("Your name on the annotations you add (empty for none):"), author);
-    form->addRow(QStringLiteral("Decoded images each document may keep, in MiB (0 for none):"), memo);
-    form->addRow(QStringLiteral("The language you type in, as a language tag such as en-GB (empty for none):"),
-                 typing);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    form->addRow(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted) {
+    dialog.setWindowTitle(text(host_->list_title()));
+    dialog.setModal(true);
+    auto* column = new QVBoxLayout(&dialog);
+    for (const rust::String& words : host_->list_about()) {
+        auto* about = plainLabel(text(words), &dialog);
+        about->setWordWrap(true);
+        column->addWidget(about);
+    }
+    const rust::Vec<rust::String> names = host_->list_rows();
+    const rust::Vec<rust::String> sentences = host_->list_sentences();
+    const rust::Vec<std::uint8_t> roles = host_->list_roles();
+    const auto sentence = [&sentences](std::size_t row) {
+        return row < sentences.size() ? text(sentences[row]) : QString();
+    };
+    // `list_roles`' numbers.
+    constexpr std::uint8_t kChoice = 0;
+    constexpr std::uint8_t kPassword = 2;
+    constexpr std::uint8_t kShows = 3;
+    constexpr std::uint8_t kMore = 4;
+    constexpr std::uint8_t kGone = 5;
+    constexpr std::uint8_t kFurther = 16;
+    QList<QCheckBox*> ticks;
+    QList<QLineEdit*> lines;
+    QListWidget* rows = nullptr;
+    QCheckBox* shows = nullptr;
+    QToolButton* more = nullptr;
+    // The rows that `more` brings into sight, in a widget of their own.
+    auto* further = new QWidget(&dialog);
+    auto* furtherColumn = new QVBoxLayout(further);
+    furtherColumn->setContentsMargins(0, 0, 0, 0);
+    further->hide();
+    for (std::size_t row = 0; row < names.size() && row < roles.size(); ++row) {
+        const bool isFurther = (roles[row] & kFurther) != 0;
+        QWidget* parent = isFurther ? further : &dialog;
+        QVBoxLayout* into = isFurther ? furtherColumn : column;
+        const auto role = static_cast<std::uint8_t>(roles[row] & ~kFurther);
+        const QString below = sentence(row);
+        int indent = 0;
+        if (role == kChoice || role == kGone) {
+            if (rows == nullptr) {
+                rows = new QListWidget(&dialog);
+                rows->setWordWrap(true);
+                rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+                column->addWidget(rows, 1);
+            }
+            rows->addItem(text(names[row]) + QStringLiteral("\n") + below);
+            if (role == kGone) {
+                // Fainter and not disabled: it can still be chosen for the other button.
+                rows->item(rows->count() - 1)
+                    ->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
+            }
+            continue;
+        }
+        if (role == kMore) {
+            more = new QToolButton(parent);
+            more->setText(text(names[row]));
+            more->setCheckable(true);
+            more->setAutoRaise(true);
+            more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            more->setArrowType(Qt::RightArrow);
+            // A tool button takes no Tab by itself, and this one is on the way to what it hides.
+            more->setFocusPolicy(Qt::StrongFocus);
+            into->addWidget(more);
+            into->addWidget(further);
+            continue;
+        }
+        if (role == kPassword) {
+            auto* name = plainLabel(text(names[row]), parent);
+            auto* line = new QLineEdit(parent);
+            line->setEchoMode(QLineEdit::Password);
+            line->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhNoPredictiveText |
+                                      Qt::ImhNoAutoUppercase | Qt::ImhSensitiveData);
+            line->setAccessibleName(text(names[row]));
+            line->setAccessibleDescription(below);
+            name->setBuddy(line);
+            into->addWidget(name);
+            into->addWidget(line);
+            lines.append(line);
+        } else {
+            // An ampersand in a name is an ampersand, and not the mark of a key.
+            auto* tick = new QCheckBox(text(names[row]).replace(QLatin1Char('&'), QLatin1String("&&")), parent);
+            tick->setAccessibleDescription(below);
+            into->addWidget(tick);
+            if (role == kShows) {
+                shows = tick;
+            } else {
+                QFont bold = tick->font();
+                bold.setBold(true);
+                tick->setFont(bold);
+                ticks.append(tick);
+            }
+            // Under the words of the tick, and not under its box.
+            const QStyle* style = dialog.style();
+            indent = style->pixelMetric(QStyle::PM_IndicatorWidth) +
+                     style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing);
+        }
+        if (!below.isEmpty()) {
+            auto* words = plainLabel(below, parent);
+            words->setWordWrap(true);
+            words->setIndent(indent);
+            into->addWidget(words);
+        }
+    }
+    if (rows != nullptr) {
+        rows->setCurrentRow(0);
+    }
+    auto* says = plainLabel(QString(), &dialog);
+    says->setWordWrap(true);
+    says->setVisible(!lines.isEmpty());
+    column->addWidget(says);
+    auto* buttons = new QDialogButtonBox(&dialog);
+    QPushButton* go = buttons->addButton(text(host_->list_go()), QDialogButtonBox::AcceptRole);
+    bool other = false;
+    if (const QString says = text(host_->list_other()); !says.isEmpty()) {
+        auto* second = buttons->addButton(says, QDialogButtonBox::ActionRole);
+        connect(second, &QPushButton::clicked, &dialog, [&other, &dialog] {
+            other = true;
+            dialog.accept();
+        });
+    }
+    buttons->addButton(QDialogButtonBox::Cancel);
+    go->setDefault(true);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (rows != nullptr) {
+        connect(rows, &QListWidget::itemActivated, go, &QPushButton::click);
+        connect(rows, &QListWidget::currentRowChanged, &dialog, [this, go](int row) {
+            host_->list_on(row);
+            go->setEnabled(host_->list_good());
+        });
+    }
+    column->addWidget(buttons);
+    // A window narrower than this has the dialogue narrower too.
+    constexpr int kNarrowest = 280;
+    constexpr int kWide = 520;
+    const int wide = qBound(kNarrowest, width(), kWide);
+    const auto fit = [&dialog, column](int across) {
+        column->activate();
+        dialog.resize(across, column->hasHeightForWidth() ? column->totalHeightForWidth(across)
+                                                          : dialog.sizeHint().height());
+    };
+    // What stands in the dialogue, told at every key: the sentence under the rows is about it.
+    const auto tell = [this, &ticks, &lines, says, go] {
+        std::vector<std::uint8_t> ticked;
+        for (const QCheckBox* tick : std::as_const(ticks)) {
+            ticked.push_back(tick->isChecked() ? 1 : 0);
+        }
+        QByteArray typed;
+        for (qsizetype line = 0; line < lines.size(); ++line) {
+            if (line > 0) {
+                typed.append('\n');
+            }
+            QByteArray one = lines[line]->text().toUtf8();
+            typed.append(one);
+            one.fill('\0');
+        }
+        host_->list_typed(rust::Slice<const std::uint8_t>(ticked.data(), ticked.size()),
+                          rust::Str(typed.constData(), static_cast<std::size_t>(typed.size())));
+        typed.fill('\0');
+        says->setText(text(host_->list_says()));
+        go->setEnabled(host_->list_good());
+    };
+    for (QLineEdit* line : std::as_const(lines)) {
+        connect(line, &QLineEdit::textChanged, &dialog, [&tell, &fit, &dialog] {
+            tell();
+            fit(dialog.width());
+        });
+    }
+    for (QCheckBox* tick : std::as_const(ticks)) {
+        connect(tick, &QCheckBox::toggled, &dialog, tell);
+    }
+    if (shows != nullptr) {
+        connect(shows, &QCheckBox::toggled, &dialog, [&lines](bool shown) {
+            for (QLineEdit* line : std::as_const(lines)) {
+                line->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
+            }
+        });
+    }
+    if (more != nullptr) {
+        connect(more, &QToolButton::toggled, &dialog, [further, more, &fit, &dialog](bool open) {
+            further->setVisible(open);
+            more->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+            fit(dialog.width());
+        });
+    }
+    tell();
+    fit(wide);
+    if (rows != nullptr) {
+        rows->setFocus();
+    } else if (!lines.isEmpty()) {
+        lines.first()->setFocus();
+    } else if (!ticks.isEmpty()) {
+        ticks.first()->setFocus();
+    }
+    const PressedAt only(dialog);
+    const bool answered = dialog.exec() == QDialog::Accepted;
+    const int row = rows != nullptr ? rows->currentRow() : 0;
+    // `askForAPassword`'s reason: what the widgets keep is emptied as far as a host can reach it.
+    for (QLineEdit* line : std::as_const(lines)) {
+        const QSignalBlocker untold(line);
+        line->clear();
+    }
+    Busy guard(busy_);
+    host_->list_answer(answered ? row : -1, other);
+    applyUpdates();
+}
+
+void MainWindow::openSettings(bool document, std::size_t page)
+{
+    if (busy_) {
+        return;
+    }
+    if (!document && settings_ != nullptr) {
+        settings_->turnTo(page);
+        settings_->raise();
+        settings_->activateWindow();
+        return;
+    }
+    {
+        Busy guard(busy_);
+        host_->settings_go_up(document);
+    }
+    SettingsAsks asks;
+    asks.now = [this, document] {
+        Busy guard(busy_);
+        return host_->settings_dialogue(document);
+    };
+    asks.done = [this, document](std::size_t at, std::size_t row, std::size_t word, const QString& written) {
+        const QByteArray utf8 = written.toUtf8();
+        Busy guard(busy_);
+        const QString refused = text(host_->setting_done(
+            document, at, row, word,
+            rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size()))));
+        applyUpdates();
+        return refused;
+    };
+    asks.back = [this, document](std::size_t at) {
+        Busy guard(busy_);
+        host_->settings_as_delivered(document, at);
+        applyUpdates();
+    };
+    asks.leads = [this](std::size_t at) {
+        QTimer::singleShot(0, this, [this, at] { openSettings(false, at); });
+    };
+    asks.say = [this](const QString& said) {
+        const QByteArray utf8 = said.toUtf8();
+        Busy guard(busy_);
+        host_->settings_say(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+        applyUpdates();
+    };
+    auto* dialog = new SettingsDialog(this, std::move(asks), page);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    if (document) {
+        // The levels of one document are asked for over that document.
+        dialog->setWindowModality(Qt::WindowModal);
+    } else {
+        settings_ = dialog;
+    }
+    dialog->show();
+}
+
+void MainWindow::watchTheSettings()
+{
+    if (watch_ != nullptr) {
+        return;
+    }
+    const QString folder = text(host_->settings_folder());
+    if (folder.isEmpty()) {
+        return;
+    }
+    watch_ = new QFileSystemWatcher(this);
+    // Where nobody has changed a setting yet there is no folder, and the one it will stand in is
+    // watched instead.
+    const auto listen = [this, folder] {
+        if (!watch_->addPath(folder) && !watch_->directories().contains(folder)) {
+            watch_->addPath(QFileInfo(folder).path());
+        }
+    };
+    listen();
+    connect(watch_, &QFileSystemWatcher::directoryChanged, this, [this, listen] {
+        listen();
+        hearTheSettings();
+    });
+}
+
+void MainWindow::hearTheSettings()
+{
+    if (busy_) {
+        // Inside a turn of the window's own: a moment later.
+        QTimer::singleShot(20, this, [this] { hearTheSettings(); });
         return;
     }
     Busy guard(busy_);
-    const QByteArray named = author->text().toUtf8();
-    const QByteArray budget = memo->text().toUtf8();
-    const QByteArray language = typing->text().toUtf8();
-    host_->preferences_set(rust::Str(named.constData(), static_cast<std::size_t>(named.size())),
-                           rust::Str(budget.constData(), static_cast<std::size_t>(budget.size())),
-                           rust::Str(language.constData(), static_cast<std::size_t>(language.size())));
+    host_->settings_folder_changed();
     applyUpdates();
 }
 
@@ -4297,7 +4570,7 @@ void MainWindow::applyChrome()
     shareTheWindow(chrome.other_windows);
     documents_->tabBar()->setVisible(documents_->count() > 1 && !chrome.full_screen);
     // §12.2's `/HideMenubar` takes the key table's command menus, every command still on its key
-    // (ADR 4140), and **leaves the levels' menus**: those hold the reader's own restriction levels,
+    // (ADR 4140), and **puts the way to the levels in their place**: those are the reader's own,
     // so a document that could hide them would be taking away the control over what that document
     // is allowed to do. CLAUDE.md: "a restriction a reader cannot switch off is a restriction
     // imposed on the reader by somebody else's file, and this program is the reader's". What is kept
@@ -4308,6 +4581,9 @@ void MainWindow::applyChrome()
     // smaller window.
     for (QMenu* command : commands_) {
         command->menuAction()->setVisible(chrome.menu_bar);
+    }
+    if (levels_ != nullptr) {
+        levels_->setVisible(!chrome.menu_bar);
     }
     if (menus_ != nullptr) {
         menus_->setVisible(!chrome.full_screen);
@@ -6030,7 +6306,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         }
     }
 
-    // 2392-Q10: the key table's commands are on the menu bar, ahead of the levels, each with its
+    // 2392-Q10: the key table's commands are on the menu bar, each with its
     // chord shown in the shortcut column and none installed as a shortcut; and the panel's entry,
     // chosen, does what its key does (ADR 4140).
     {
@@ -6073,7 +6349,8 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         if (shortcuts != 0) {
             fail(QStringLiteral("%1 command entries install a shortcut").arg(shortcuts));
         }
-        const QStringList menusInside = {QStringLiteral("Save Goes"), QStringLiteral("Black Out With"), QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
+        const QStringList menusInside = {QStringLiteral("Remembered Files"), QStringLiteral("Save Goes"), QStringLiteral("Black Out With"),
+                                         QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
                                          QStringLiteral("Panel"),
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),

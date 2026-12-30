@@ -54,12 +54,27 @@ struct Arguments {
     confined: bool,
 }
 
+/// Why a command line opens no document.
+#[derive(Debug, PartialEq, Eq)]
+enum Stops {
+    /// It names none, which is no mistake: what this program takes, for the terminal it was typed in.
+    NoDocument(String),
+    /// It has this wrong with it.
+    Wrong(String),
+}
+
+impl From<String> for Stops {
+    fn from(wrong: String) -> Self {
+        Self::Wrong(wrong)
+    }
+}
+
 /// Reads the command line onto what the person's file of settings says, or says what is wrong
 /// with it.
 fn arguments(
     mut said: viewer_host::policy::Words,
     words: impl Iterator<Item = String>,
-) -> Result<Arguments, String> {
+) -> Result<Arguments, Stops> {
     let mut documents: Vec<viewer_host::Named> = Vec::new();
     let mut topics = 0;
     let mut widget_appearances = WidgetAppearances::Delegated;
@@ -91,7 +106,7 @@ fn arguments(
             topics = parse_topics(list)
                 .map_err(|unknown| format!("--trace: {unknown} names no topic"))?;
         } else if word.starts_with("--") {
-            return Err(format!("{word} is not an option this program has"));
+            return Err(format!("{word} is not an option this program has").into());
         } else {
             // `viewer_host::Named` is the one reading of a document word for three windows,
             // Annex O's fragment and a file with a `#` in its name included.
@@ -102,7 +117,7 @@ fn arguments(
     }
     let mut documents = documents.into_iter();
     let document = documents.next().ok_or_else(|| {
-        format!(
+        let usage = format!(
             "usage: quorra-gtk [--trace[=topics]] [--draw-widget-appearances] \
              [{IGNORE_RESTRICTIONS}] [--links=refuse|ask|warn|open] \
              [--remote-documents=refuse|ask|warn|open] \
@@ -112,7 +127,13 @@ fn arguments(
              [--media-files=refuse|ask|warn|open] [--separations=on|off] {} \
              [--proxy-pages N] [--cpu] [--confined] <file.pdf>...",
             viewer_host::ReaderWords::USAGE
-        )
+        );
+        // The confined window is asked for by the word that names it, and has no window of this kind.
+        if confined {
+            Stops::Wrong(usage)
+        } else {
+            Stops::NoDocument(usage)
+        }
     })?;
     let (settings, reader) = said.into_parts();
     Ok(Arguments {
@@ -126,6 +147,24 @@ fn arguments(
         processor,
         confined,
     })
+}
+
+/// Nothing was named: a window to choose it in, and then this program again with what was chosen
+/// (ADR 11405).
+fn without_a_document(
+    keeper: viewer_host::kept_settings::Keeper,
+    typed: &[std::ffi::OsString],
+) -> glib::ExitCode {
+    let start = std::rc::Rc::new(std::cell::RefCell::new(viewer_host::start::Start::new(
+        keeper,
+    )));
+    let shown = viewer_gtk::start::choose(&start);
+    let refused = start.borrow().goes_on(typed);
+    if let Some(refused) = refused {
+        viewer_host::say!("{refused}");
+        return glib::ExitCode::FAILURE;
+    }
+    shown
 }
 
 fn main() -> glib::ExitCode {
@@ -153,7 +192,11 @@ fn main() -> glib::ExitCode {
     }
     let arguments = match arguments(start.words(), std::env::args().skip(1)) {
         Ok(arguments) => arguments,
-        Err(complaint) => {
+        Err(Stops::NoDocument(usage)) => {
+            viewer_host::say!("{usage}");
+            return without_a_document(start.keeper(), &typed);
+        }
+        Err(Stops::Wrong(complaint)) => {
             viewer_host::say!("{complaint}");
             return glib::ExitCode::FAILURE;
         }
@@ -204,6 +247,7 @@ fn main() -> glib::ExitCode {
         let host = Host::open(app, opening, trace);
         host.borrow_mut().state_mut().keeper = start.keeper();
         host.borrow_mut().state_mut().shelf = start.keeper().shelf(viewer_gtk::CODEC);
+        host.borrow_mut().state_mut().files = start.keeper().files();
         host.borrow_mut().retain_pages(arguments.proxy_pages);
         if let Some(lane) = lane.take() {
             host.borrow_mut().draw_on_the_device(lane);
@@ -261,7 +305,23 @@ fn confined(
 mod tests {
     /// The command line on its own, over no file of settings.
     fn arguments(words: impl Iterator<Item = String>) -> Result<super::Arguments, String> {
-        super::arguments(viewer_host::policy::Words::default(), words)
+        super::arguments(viewer_host::policy::Words::default(), words).map_err(
+            |stops| match stops {
+                super::Stops::Wrong(complaint) => complaint,
+                super::Stops::NoDocument(usage) => usage,
+            },
+        )
+    }
+
+    /// A command line with no document is no mistake: it shows the window to choose one in.
+    #[test]
+    fn a_command_line_without_a_document_is_told_from_a_wrong_one() {
+        let read = |word: &str| {
+            let words = [word.to_owned()].into_iter();
+            super::arguments(viewer_host::policy::Words::default(), words).expect_err("no document")
+        };
+        assert!(matches!(read("--cpu"), super::Stops::NoDocument(_)));
+        assert!(matches!(read("--no-such-word"), super::Stops::Wrong(_)));
     }
 
     #[test]

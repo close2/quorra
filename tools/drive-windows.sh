@@ -179,6 +179,8 @@ WINDOW_STEPS+=(fit_window presentation_held)
 WINDOW_STEPS+=(presentation_asked)
 # The everyday errands of ADR 11126, their steps counted (ADR 11298).
 WINDOW_STEPS+=(errands)
+# The list of the last files stays shut until page one is up, and is no file before a yes (ADR 11402).
+WINDOW_STEPS+=(files_after_page_one)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -229,6 +231,18 @@ LAVAPIPE=/usr/share/vulkan/icd.d/lvp_icd.json
 export WGPU_BACKEND=vulkan VK_ICD_FILENAMES=$LAVAPIPE
 FIXTURES="$OUT/fixtures"
 mkdir -p "$FIXTURES"
+# Settings of the drive's own, as delivered but for where a save goes: the steps read the copy beside
+# the file, and the question a first save asks (ADR 11288) would leave it unwritten.
+export XDG_CONFIG_HOME="$OUT/config"
+rm -rf "$XDG_CONFIG_HOME"
+mkdir -p "$XDG_CONFIG_HOME/quorra"
+# And no window asks whether to remember the files, whose line would stand over the page (ADR 11402):
+# the errand that opens them again asks for it itself. What is remembered, and the desktop's own list,
+# are the drive's own too.
+printf 'save = beside\nremember-files = off\n' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
+export XDG_STATE_HOME="$OUT/state" XDG_DATA_HOME="$OUT/data"
+rm -rf "$XDG_STATE_HOME" "$XDG_DATA_HOME"
+mkdir -p "$XDG_STATE_HOME" "$XDG_DATA_HOME"
 RESULTS="$OUT/results.tsv"
 : > "$RESULTS"
 XVFB=""
@@ -1279,6 +1293,52 @@ for index in range(desktop.get_child_count()):
 sys.exit(1)
 PY
 
+cat > "$OUT/hold.py" <<'PY'
+# hold.py PID NAME choose|held: chooses the showing line NAME of a list in any window of the process, or says
+# whether the keyboard is in the showing control NAME. GTK 4 gives no control the keyboard over this bus, so
+# the keyboard goes there by Tab and this is asked after each.
+import sys
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+pid, name = int(sys.argv[1]), sys.argv[2]
+def named(node):
+    # Qt's list of choices is named by its value here and by its label in a relation.
+    return [node.get_name()] + [
+        relation.get_target(at).get_name() for relation in node.get_relation_set()
+        if relation.get_relation_type() == Atspi.RelationType.LABELLED_BY
+        for at in range(relation.get_n_targets())]
+def find(node, depth, held):
+    if node is None or depth > 40:
+        return None
+    try:
+        states = node.get_state_set()
+        if (states.contains(Atspi.StateType.SHOWING) and node.get_role_name() != "label"
+                and name in named(node)
+                and (not held or states.contains(Atspi.StateType.FOCUSED))):
+            return node
+        for index in range(node.get_child_count()):
+            found = find(node.get_child_at_index(index), depth + 1, held)
+            if found is not None:
+                return found
+    except gi.repository.GLib.Error:
+        return None
+    return None
+desktop = Atspi.get_desktop(0)
+for index in range(desktop.get_child_count()):
+    application = desktop.get_child_at_index(index)
+    if application is None or application.get_process_id() != pid:
+        continue
+    found = find(application, 0, sys.argv[3] == "held")
+    if found is None:
+        continue
+    if sys.argv[3] == "held":
+        sys.exit(0)
+    rows = found.get_parent().get_selection_iface()
+    sys.exit(0 if rows and rows.select_child(found.get_index_in_parent()) else 1)
+sys.exit(1)
+PY
+
 WINDOW=""     # which of the three is being driven
 LOG=""        # its standard output
 STEP=0
@@ -1316,17 +1376,18 @@ a_window() { [ -n "$(main_window)" ]; }
 # LAUNCHED is the condition `launch` waits for; LAUNCH_TRACE the topics the window prints.
 LAUNCHED=first_frame
 LAUNCH_TRACE=events,launch
-launch() { # file [arguments]
-    local file=$1
+launch() { # file|- [arguments], - for a program started without one
+    local file=$1 named=()
     shift
+    [ "$file" = - ] || named=("$file")
     [ -n "$APP" ] && { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; }
     LOG="$OUT/$WINDOW.$(basename "$file" .pdf).log"
     # Off every window: a pointer left where the step before had it enters whatever opens under it.
     xdotool mousemove 1395 1095 2>/dev/null
     if [ "$WINDOW" = quorra-qt ]; then
-        QT_XCB_NO_XI2=1 "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "$file" > "$LOG" 2>&1 &
+        QT_XCB_NO_XI2=1 "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "${named[@]}" > "$LOG" 2>&1 &
     else
-        "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "$file" > "$LOG" 2>&1 &
+        "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "${named[@]}" > "$LOG" 2>&1 &
     fi
     APP=$!
     # The window's own word that its first frame is up, in place of five seconds (ADR 1605). The
@@ -1955,22 +2016,25 @@ drive() {
     click $PAGES_TAB; asked PAGE_ROW3 '*' "Page 3"; click $PAGE_ROW3; shot 14-pages-panel; expect_title 14-pages-panel "page 3 of 3"
 
     # The four levels (CLAUDE.md principle 3), and print.
-    # A toolkit's menu maps from its event loop and `quorra`'s card is drawn, and neither says when.
+    # A toolkit's dialogue maps from its event loop and `quorra`'s card is drawn, and neither says when.
     click $PAGE; key r; sleep 1; shot 15-restrictions
     if [ "$WINDOW" = quorra ]; then
-        # The card is drawn rather than published, so it is driven instead: the second row sets
-        # copy to "on", which the core's trace states, and the first sets it back.
-        key Down; key Return; wait_for 10 said_since 0 'restrictions in this window copy:On'
-        if [ "$(said 'restrictions in this window copy:On')" -gt 0 ]; then
-            verdict 15-restrictions works "the card's second row set copy to on"
+        # The card is drawn rather than published, so it is driven instead: the row for copying gets the
+        # level after the setting's, which the core's trace states, and then the setting's again.
+        key Down Down Down Down Right
+        if wait_for 10 said_since 0 'restrictions for this document'; then
+            verdict 15-restrictions works "a row of the card set a level of this document"
         else
             verdict 15-restrictions wrong "r put up no card that sets a level"
         fi
-        key Up; key Return
+        key Left
     elif [ "$(xdotool search --onlyvisible --pid "$APP" | wc -l)" -gt 1 ]; then
-        verdict 15-restrictions works "r put the menu up: look at 15-restrictions.window1.png"
+        verdict 15-restrictions works "r put the dialogue up: look at 15-restrictions.window1.png"
+        # Away again by its own keyboard, since what follows is the document window's.
+        xdotool windowfocus --sync "$(xdotool search --onlyvisible --pid "$APP" | tail -1)" 2>/dev/null
+        xdotool key Escape
     else
-        verdict 15-restrictions wrong "r put no menu up"
+        verdict 15-restrictions wrong "r put no dialogue up"
     fi
     key Escape; key Escape
     # GTK's is the platform's print dialogue; `quorra` and Qt have no printer and say so (ADR 1180).
@@ -2020,13 +2084,18 @@ drive() {
     key_then "$FOCUS_NEXT" Tab; key_then "$FOCUS_NEXT" Tab; sleep 0.1
     type_then 'SetField { field: "B", value: Text("3")' 3
     shot 20-tab-order
+    local choice_measured="$CHOICE"
     asked CHECK "check box" '*'; asked CHOICE "combo box" '*'
     # The push-button is drawn by the page and no toolkit's control stands there: it is in the column of
     # field B and the row of the choice.
     if [ "$WINDOW" != quorra ]; then
         COLUMN="$BUTTON"; asked COLUMN "*" B
-        BUTTON="${COLUMN% *} ${CHOICE#* }"
+    else
+        # `quorra` draws the list itself beneath the choice, so Blue is as far from it as it was measured.
+        COLUMN="$BUTTON"
+        BLUE="${BLUE% *} $((${BLUE#* } + ${CHOICE#* } - ${choice_measured#* }))"
     fi
+    BUTTON="${COLUMN% *} ${CHOICE#* }"
     click_then 'SetField { field: "D"' $CHECK; click $CHOICE; shot 21-choice-open
     if [ "$WINDOW" = quorra ]; then
         click_then 'SetField { field: "E"' $BLUE
@@ -4559,64 +4628,59 @@ launching(sys.argv[1] + "/drive-launch-text.pdf", "drive-launched.txt")
 launching(sys.argv[1] + "/drive-launch-program.pdf", "drive-launched.desktop")
 PY4
 }
-# A live menu choice must change the policy used by the next launch action, not only its tick.
+# A level changed in the settings must be the next launch action's, and not only the row's.
 launch_menu() {
-    local step=95-launch-menu mark X Y WIDTH HEIGHT
+    local step=95-launch-menu X Y WIDTH HEIGHT
+    if [ "$WINDOW" != quorra ] && [ "$WINDOW" != quorra-confined ] && [ -z "$A11Y" ]; then
+        verdict "$step" "not offered" "no row of the settings can be found: $NO_BUS"
+        return
+    fi
     launch_fixtures
     launch "$FIXTURES/drive-launch-text.pdf" --remote-documents=open --launched-documents=refuse
-    mark=$(lines)
-    key r
-    if [ "$WINDOW" = quorra ]; then
-        # The card's last level is the last act's, and `Act::ALL` puts six acts of four levels after
-        # launched documents: their 24, then `open` and `warn`, are above the end.
-        xdotool key --clearmodifiers --delay 10 --repeat 300 Down
-        xdotool key --clearmodifiers --delay 10 --repeat 26 Up
-        key Return
-    elif [ "$WINDOW" = quorra-confined ]; then
-        # `permissions::OFFERED` puts three acts after it.
-        xdotool key --clearmodifiers --delay 10 --repeat 300 Down
-        xdotool key --clearmodifiers --delay 10 --repeat 14 Up
-        key Return
-    elif [ "$WINDOW" = quorra-gtk ]; then
-        # GTK's submenu widgets do not expose an AT-SPI action; use their keyboard path.
-        key Down Down Return
-        shot "$step-machine"
-        # Each GTK submenu initially focuses its back row, before the selectable entries.
-        key Down Down Down Down Return
-        shot "$step-operation"
-        key Down Down Return
+    key ctrl+comma
+    if [ "$WINDOW" = quorra ] || [ "$WINDOW" = quorra-confined ]; then
+        # The third page's row for a file opened in another program: its last but six, before the
+        # buttons under them, *As Delivered* and *Close*. Right goes from refuse to ask.
+        key Next Next End
+        xdotool key --clearmodifiers --delay 10 --repeat 8 Up
+        key Right
+        shot "$step"
+        key Escape
     else
-        local label machine="What a document may ask this machine to do"
-        local operation="opening a launched document in another program"
-        [ "$WINDOW" = quorra-gtk ] && machine="$machine — for every document in this window"
-        [ "$WINDOW" = quorra-qt ] && operation="$operation (ISO 32000-2 §12.6.4.6's launch action; programs are always refused)"
-        for label in "$machine" "$operation" ask; do
-            if ! wait_for 10 timeout 20 python3 "$OUT/press.py" "$APP" '*' "$label"; then
-                shot "$step-unreached"
-                verdict "$step" wrong "menu item could not be activated: $label"
-                kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
-                return
-            fi
-        done
+        # The page by its name, then Tab until assistive technology says that the keyboard is in the row's
+        # list: its first word is refuse and its second ask.
+        local dialogue
+        dialogue=$(xdotool search --onlyvisible --pid "$APP" | tail -1)
+        in_the_dialogue() {
+            xdotool windowfocus --sync "$dialogue" 2>/dev/null
+            xdotool key --delay 100 "$@"
+        }
+        reach_the_row() {
+            for _ in $(seq 1 60); do
+                timeout 20 python3 "$OUT/hold.py" "$APP" "Opening a file in another program" held && return 0
+                in_the_dialogue Tab
+            done
+            return 1
+        }
+        if ! wait_for 10 timeout 20 python3 "$OUT/hold.py" "$APP" "What a Document May Do" choose \
+                || ! reach_the_row; then
+            shot "$step-unreached"
+            verdict "$step" wrong "the settings have no row for a file in another program: $LOG"
+            kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+            return
+        fi
+        # GTK's list opens; Qt's changes as it stands.
+        if [ "$WINDOW" = quorra-gtk ]; then in_the_dialogue space Down Return; else in_the_dialogue Down; fi
+        sleep 1
+        shot "$step"
+        in_the_dialogue Escape
     fi
-    shot "$step"
-    if ! wait_for 10 said_since "$mark" 'opening a launched document in another program is now ask'; then
-        verdict "$step" wrong "menu choice was not acknowledged: $LOG"
-    else
-        # AT-SPI activates Qt's action without closing its parent menus. Dismiss each before
-        # the page click; drawn cards need one Escape and a toolkit's nesting needs three.
-        if [ "$WINDOW" = quorra ] || [ "$WINDOW" = quorra-confined ]; then
-            key Escape
-        else
-            key Escape Escape Escape
-        fi
-        eval "$(xdotool getwindowgeometry --shell "$(main_window)" | grep -E '^(X|Y|WIDTH|HEIGHT)=')"
-        MARK=$(lines)
-        xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1
-        sleep 1.3
-        if link_answer "$step" no 'Launch: declined — you answered'; then
-            verdict "$step" works "menu changed refuse to ask; the next launch asked and obeyed no"
-        fi
+    eval "$(xdotool getwindowgeometry --shell "$(main_window)" | grep -E '^(X|Y|WIDTH|HEIGHT)=')"
+    MARK=$(lines)
+    xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1
+    sleep 1.3
+    if link_answer "$step" no 'Launch: declined — you answered'; then
+        verdict "$step" works "the settings changed refuse to ask; the next launch asked and obeyed no"
     fi
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
 }
@@ -6049,21 +6113,26 @@ done_in() {
 }
 errands() {
     local -x XDG_CONFIG_HOME="$OUT/errands-config" XDG_STATE_HOME
+    mkdir -p "$XDG_CONFIG_HOME/quorra"
+    echo 'remember-files = off' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
     local field size width find command undo mark box line went found markup made typed
     local panel listed at ticked rows mark_them to_the_line blackened
     local undone fits go_to_page bar bar_note above ada reply noted answered
+    local asked_in clean go="" signed state opens beside='(read-only)'
     # Where each control is in a window of 1380 by 900, measured, since the row stands still there.
     case "$WINDOW" in
         quorra)     field="160 18"; size="480 18"; width="535 82"; find="1161 18"; command="1360 18"
                     undo="551 18"; mark="629 18"; box="663 18"; line=138
                     bar_note=145; above=37; ada="800 230"; reply="860 300"
+                    signed="1200 58"; state="490 441"; opens="454 535"
                     panel="18 18"; listed="139 50"
                     rows=("180 216" "75 252" "180 336" "75 346" "180 430" "75 440")
                     mark_them="1056 88"; to_the_line="F6 F6"
                     go_to_page=ctrl+shift+n ;;
-        quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="847 27"
+        quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="974 27"
                     command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
                     bar_note=185; above=52; ada="794 229"; reply="860 298"
+                    signed="1150 71"; state="111 118"; opens="473 245"
                     panel="26 27"; listed="53 165"
                     rows=("200 200" "185 233" "200 319" "185 325" "200 410" "185 416")
                     mark_them="966 118"; to_the_line="F6"
@@ -6071,6 +6140,7 @@ errands() {
         quorra-qt)  field="157 41"; size="464 41"; width="368 74"; find="1001 41"; command="1090 41"
                     undo="531 41"; mark="600 41"; box="630 41"; line=157
                     bar_note=110; above=64; ada="795 244"; reply="864 298"
+                    signed="1176 85"; state="104 87"; opens="383 254"
                     panel="20 41"; listed="15 240"
                     rows=("180 182" "102 216" "180 289" "102 300" "180 373" "102 384")
                     mark_them="1048 114"; to_the_line="F6"
@@ -6203,7 +6273,103 @@ errands() {
     begin; by_click $command; by_typing width; done_in a-command-mouse 2 "$fits"
     key ctrl+9
     begin; by_chord alt+q; by_typing width; done_in a-command-key 2 "$fits"
+
+    # Sent without its past (ADR 11330): the command, the dialogue with nothing ticked, the place it
+    # offers. GNOME's one menu has the headings a click deeper than a row of menus has.
+    in_front() { asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
+                 xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5; }
+    by_enter() { in_front; one_step; xdotool key --delay 300 Return; sleep 1.5; }
+    clean='The clean copy is written'
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
+    begin
+    case "$WINDOW" in
+        quorra)     by_click 1360 18; by_typing clean; by_click 487 552 ;;
+        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 329; go="434 308" ;;
+        quorra-qt)  by_click 18 9; by_click 95 185; go="358 228" ;;
+    esac
+    if [ "$WINDOW" != quorra ]; then
+        in_front; one_step; xdotool mousemove --window "$asked_in" $go click 1; sleep 1.5
+    fi
+    by_enter
+    done_in without-its-past-mouse "$([ "$WINDOW" = quorra-gtk ] && echo 5 || echo 4)" "$clean"
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
+    begin; by_chord alt+q; in_front; by_typing clean; by_enter; by_enter
+    done_in without-its-past-key 4 "$clean"
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
+
+    # Sent so that only one person can open it (ADR 11375): the command, the password twice, the
+    # place it offers.
+    locked='opens only with it'; secret='paper lantern seven moss'
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.with-password.pdf"
+    begin
+    case "$WINDOW" in
+        quorra)     by_click 1360 18; by_typing 'with a password' ;;
+        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 359 ;;
+        quorra-qt)  by_click 18 9; by_click 95 207 ;;
+    esac
+    in_front; one_step; xdotool type --delay 100 "$secret"; xdotool key --delay 300 Tab
+    by_typing "$secret"; by_enter
+    done_in with-a-password-mouse "$([ "$WINDOW" = quorra-gtk ] && echo 6 || echo 5)" "$locked"
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.with-password.pdf"
+    begin; by_chord alt+q; in_front; by_typing 'with a password'
+    in_front; one_step; xdotool type --delay 100 "$secret"; xdotool key --delay 300 Tab
+    by_typing "$secret"; by_enter
+    done_in with-a-password-key 5 "$locked"
+    rm -f "$FIXTURES/drive-errands.with-password.pdf"
+
+    # The file as a person signed it, and as an earlier save left it, each in a tab to be read (ADRs
+    # 11339, 11332): from the line's own button and from the list, on a file that was signed and then
+    # commented on.
+    cp "$ROOT/crates/pdf-signature/tests/fixtures/signed/16-valid-then-comment-added.pdf" \
+        "$FIXTURES/drive-commented.pdf"
+    begin_at drive-commented.pdf; sleep 3
+    begin; by_click $signed; done_in what-was-signed-mouse 1 "$beside"
+    begin_at drive-commented.pdf; sleep 3
+    begin; by_chord shift+o; done_in what-was-signed-key 1 "$beside"
+    begin_at drive-commented.pdf
+    begin; by_click $command; by_typing earlier
+    if [ "$WINDOW" = quorra ]; then
+        by_click $state; by_click $opens
+    else
+        in_front
+        one_step; xdotool mousemove --window "$asked_in" $state click 1; sleep 0.5
+        one_step; xdotool mousemove --window "$asked_in" $opens click 1; sleep 1.5
+    fi
+    done_in as-it-was-mouse 4 "$beside"
+    begin_at drive-commented.pdf
+    begin; by_chord alt+q; in_front; by_typing earlier
+    in_front; one_step; xdotool key --delay 300 Down
+    by_enter
+    done_in as-it-was-key 4 "$beside"
     }
+
+    # What was open yesterday (ADR 11405): the program started from its icon, and the first of the last
+    # files in the window it opens with. `quorra`'s keys stand on that row already.
+    export XDG_CONFIG_HOME="$OUT/errands-remembering"
+    mkdir -p "$XDG_CONFIG_HOME/quorra"
+    echo 'remember-files = on' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
+    launch "$FIXTURES/drive-errands.pdf"; sleep 2
+    local again opened='first frame on the screen at'
+    case "$WINDOW" in
+        quorra)     again="200 292"; opened='launch path, process start to first present' ;;
+        quorra-gtk) again="300 195" ;;
+        quorra-qt)  again="300 165" ;;
+    esac
+    # shellcheck disable=SC2086 # a place is two words
+    {
+    LAUNCHED=a_window launch -; sleep 1.5
+    shot errand-yesterday-before
+    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 396
+    done_in yesterday-mouse 2 "$opened"
+    }
+    LAUNCHED=a_window launch -; sleep 1.5
+    begin; [ "$WINDOW" = quorra ] || by_chord Tab
+    by_chord Return; done_in yesterday-key 2 "$opened"
+    export XDG_CONFIG_HOME="$OUT/errands-config"
 
     launch "$FIXTURES/drive-signed.pdf"
     ERRAND_MARK=0; STEPS_TAKEN=0
@@ -6217,6 +6383,51 @@ errands() {
         verdict "errand-${gap%%:*}" "not offered" "no command yet: ${gap#*:}"
     done
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+}
+
+# The calls a window makes with the name of a file, in their order, under strace: the list of the last
+# files and its directory are first named after the line that says page one is on the screen; and a window
+# that was given no yes makes neither.
+files_after_page_one() {
+    local step=files-after-page-one calls frame first list
+    command -v strace >/dev/null || { verdict "$step" manual "strace is not installed"; return; }
+    [ -n "$APP" ] && { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""; }
+    local -x XDG_CONFIG_HOME="$OUT/after-config" XDG_STATE_HOME="$OUT/after-state"
+    local remember
+    case "$WINDOW" in
+        quorra) frame='launch path, process start to first present' ;;
+        *)      frame='first frame on the screen at' ;;
+    esac
+    rm -rf "$XDG_STATE_HOME"
+    mkdir -p "$XDG_CONFIG_HOME/quorra"
+    # Asked first, with no list there; then with a yes and no list, and with the list of that start.
+    for remember in ask on on; do
+        echo "remember-files = $remember" > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
+        calls="$OUT/$WINDOW.$step.$remember.strace"
+        LOG="$OUT/$WINDOW.$step.log"
+        QT_XCB_NO_XI2=1 strace -f -qq -s 400 -o "$calls" -e trace=%file,write,writev \
+            "$BIN/$WINDOW" --trace=launch "$FIXTURES/drive.pdf" > "$LOG" 2>&1 &
+        APP=$!
+        if ! wait_for 90 grep -q "$frame" "$LOG"; then
+            verdict "$step" wrong "no first frame under strace: $LOG"
+            return
+        fi
+        sleep 4
+        kill "$(pgrep -P "$APP" | head -1)" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+        first=$(grep -n -m1 -F "$frame" "$calls" | cut -d: -f1)
+        # The lists of what was not saved lie in the same state directory, one directory further in.
+        list=$(grep -n -E "\"$XDG_STATE_HOME(/quorra(/files[^\"]*)?)?\"" "$calls" | head -1 | cut -d: -f1)
+        if [ -z "$first" ]; then
+            verdict "$step" wrong "strace has no line of the first frame: $calls"; return
+        elif [ "$remember" = ask ] && [ -e "$XDG_STATE_HOME/quorra/files.txt" ]; then
+            verdict "$step" wrong "a list was written before a yes"; return
+        elif [ "$remember" = on ] && [ -z "$list" ]; then
+            verdict "$step" wrong "the list was never written, so nothing was seen: $calls"; return
+        elif [ -n "$list" ] && [ "$list" -lt "$first" ]; then
+            verdict "$step" wrong "the list or its directory named before page one: $calls line $list"; return
+        fi
+    done
+    verdict "$step" works "nothing before a yes; with one, first named $((list - first)) calls after page one"
 }
 
 # A list can name a function that is not there; the drive stops before its first window rather

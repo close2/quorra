@@ -11,7 +11,7 @@ use crate::panels::{Panel, StandsKind};
 use crate::{Stated, Status};
 
 #[path = "../../../../tools/conformance/test-support/left_unsaved.rs"]
-mod left_unsaved;
+pub(super) mod left_unsaved;
 
 /// A window over `document`, opened as a caller that keeps its settings opens it, once page one was drawn.
 fn opened(document: &std::path::Path, settings: &Stated) -> Window {

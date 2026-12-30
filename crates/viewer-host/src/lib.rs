@@ -95,6 +95,7 @@
 //!   draws, the two scopes it edits, and the question the *ask* level puts. The levels are one
 //!   clause's and the widget is a toolkit's; 48 menu entries written three times would be three
 //!   answers to every question about wording, order and what a tick means (ADR 1145).
+//! - [`place`] — a path as a person writes it, for a sentence, a label or a list (ADR 11387).
 //! - [`policy`] — §12.7.6.4's import-data file, under the narrowest policy that still performs the
 //!   action, and §O.2.1's embedded file, which a URI may name and a person may not have.
 //!   `viewer_core`'s rule 2 is that the crate has no filesystem, so this is where that rule reaches
@@ -114,6 +115,16 @@
 //!   a thread of its own through `pdf_archive_convert`'s converter and `pdf_transform`'s one
 //!   shared executor, and the file written beside the document, for the three windows and the C
 //!   library alike (ADR 1954).
+//! - [`clean`] — *Save a Clean Copy…*: the ticks and sentences of its dialogue, and the run in
+//!   `quorra-transform-worker` that writes the copy and reads it again (ADR 11330).
+//! - [`start`] — the window of a program that was started without a document.
+//! - [`remembered`] — the last files a person opened and the page they stopped at, kept only after they
+//!   agreed, and read by nobody on the way to page one (ADR 10978).
+//! - [`earlier_states`] — *Earlier States…*: the states a file was saved in, each with its day and
+//!   what the save did, in the words every window lists (ADR 11332).
+//! - [`list_dialogue`] — the one shape of the two dialogues above that are lists.
+//! - [`settings_dialogue`] — the pages of the dialogue of settings, its rows, words and values, and why one
+//!   cannot be changed; [`kept_settings`] is what each is and where it is kept (ADRs 11240, 11346).
 //! - [`popup`] — §12.5.6.14's window: the title bar's two texts, the body, and the upright box it
 //!   occupies. The clause gives a popup *no appearance stream*, so the window is furniture rather
 //!   than ink and a host draws it — which two of the three did not, until they were made to.
@@ -166,6 +177,7 @@ pub mod attaching;
 pub mod blackout;
 pub mod c_text;
 pub mod card_keys;
+pub mod clean;
 pub mod clock;
 pub mod command_search;
 pub mod comment_list;
@@ -175,6 +187,7 @@ pub mod cursor;
 pub mod documents;
 pub mod drawing;
 pub mod dropping;
+pub mod earlier_states;
 pub mod finding;
 pub mod fit;
 pub mod form;
@@ -187,7 +200,9 @@ pub mod kept_edits;
 pub mod kept_settings;
 pub mod keys;
 pub mod left_unsaved;
+pub mod list_dialogue;
 pub mod loading;
+pub mod locked;
 pub mod machine_faces;
 pub mod marked_bar;
 pub mod measuring;
@@ -203,6 +218,7 @@ pub mod panel;
 pub mod password;
 pub mod past;
 pub mod picture;
+pub mod place;
 pub mod plain;
 pub mod policy;
 pub mod popup;
@@ -215,6 +231,7 @@ pub mod print_submission;
 pub mod printing;
 pub mod question_queue;
 pub mod reader;
+pub mod remembered;
 pub mod report;
 pub mod restriction;
 pub mod revocation_fetch;
@@ -228,10 +245,12 @@ pub mod said;
 pub mod saving;
 pub mod script_asks;
 pub mod script_timers;
+pub mod settings_dialogue;
 pub mod sound;
 pub mod spool;
 pub mod stamp;
 pub mod stand_in;
+pub mod start;
 pub mod status;
 pub mod submit;
 pub mod terminal;

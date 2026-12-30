@@ -87,6 +87,7 @@ impl App {
     /// Page one of the document in front is up: whether an earlier sitting left a list for it.
     pub(crate) fn ask_what_was_left(&mut self) {
         self.read_the_rest_of_the_settings();
+        self.listen_for_the_settings();
         let Some(lists) = self.shelf.clone() else {
             return;
         };
@@ -164,6 +165,7 @@ impl App {
 
     /// `closing` goes ahead: nothing that closes is unsaved, or the person wants it so.
     pub(crate) fn let_the_changes_go(&mut self, closing: Closing) {
+        self.remember_where_it_closed(closing);
         self.keeping.closes();
         if closing == Closing::Window {
             for parked in self.documents.every_parked_mut() {

@@ -36,6 +36,7 @@ pub(crate) mod allowance;
 mod answers;
 mod anticipation;
 mod authorizing;
+mod earlier_states;
 mod editing;
 mod geometry;
 mod history;
@@ -53,6 +54,8 @@ mod search;
 mod signed_revision;
 
 pub use self::anticipation::{Anticipated, Anticipating, Foreseen, ReadOut, Reader};
+pub use self::earlier_states::{Did, EarlierState, Listed};
+pub use self::editing::NOTHING_TO_SAVE;
 use self::editing::{form_selection, opened_list};
 use self::layout::damage;
 pub(crate) use self::layout::px;
@@ -1110,6 +1113,9 @@ impl Viewer {
             Command::OpenSignedRevision { id, of, signature } => {
                 self.open_signed_revision(id, of, signature, events);
             }
+            Command::OpenEarlierState { id, of, state } => {
+                self.open_earlier_state(id, of, state, events);
+            }
             Command::Extract { name } => self.extract(&name, Extraction::Asked, None, events),
             Command::Select(selection) => {
                 let viewport = self.viewport;
@@ -1281,6 +1287,23 @@ impl Viewer {
         }
     }
 
+    /// Which of the document's signatures an annotation shows, by its place as
+    /// [`Command::OpenSignedRevision`] counts them: the value of the signature field the widget belongs
+    /// to (ISO 32000-2 §12.7.5.5). `None` for everything else, and for a field nobody has signed.
+    #[must_use]
+    pub fn signature(&self, holding: crate::Holding) -> Option<usize> {
+        let open = self.focused()?;
+        let widget = match holding {
+            crate::Holding::At(at) => {
+                let (page, (x, y)) = self.user_space(open, at)?;
+                let page = open.placed_page(page)?;
+                pdf_model::view::annotation_at(&open.document, page, &open.view, x, y)?
+            }
+            crate::Holding::Object(object) => object,
+        };
+        signed_revision::shown_by(open, widget)
+    }
+
     /// The file `document` was opened from, held as this viewer holds it: what a host copies under
     /// an [`crate::Event::Appended`]. A clone names the same open file and costs a reference count.
     #[must_use]
@@ -1288,6 +1311,22 @@ impl Viewer {
         self.documents
             .get(&document)
             .map(|open| open.document.bytes().clone())
+    }
+
+    /// The page of `document` that shows, from zero, and how many it has: of a document in front or
+    /// behind, where [`crate::Query::CurrentPage`] answers for the one in front.
+    #[must_use]
+    pub fn page_of(&self, document: DocumentId) -> Option<(usize, usize)> {
+        self.documents
+            .get(&document)
+            .map(|open| (open.page_index, open.page_count))
+    }
+
+    /// The two strings of `document`'s file identifier, ISO 32000-2 §14.4, where its trailer states
+    /// them: by them a host knows a file again that has another name by now.
+    #[must_use]
+    pub fn identifier_of(&self, document: DocumentId) -> Option<[Vec<u8>; 2]> {
+        pdf_syntax::serialize::file_identifier(&self.documents.get(&document)?.document)
     }
 
     /// What a window may have to tell a person about `document`, in values and not in sentences
@@ -1472,6 +1511,20 @@ impl Viewer {
     fn focused_mut(&mut self) -> Option<&mut Open> {
         self.documents.get_mut(&self.focused?)
     }
+}
+
+/// What a document's restrictions and the reader's level for them make of an operation a window
+/// carries out itself ([`Viewer::allowed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Allowed {
+    /// Nothing withholds it, or this reader has turned that off.
+    Freely,
+    /// It is done, and the person is told that the document asks that it is not.
+    Warned,
+    /// The person is asked before it is done.
+    Asked,
+    /// It is not done, for these reasons.
+    Refused(Vec<String>),
 }
 
 /// What the policy said about an edit, with the words a host will need already chosen.

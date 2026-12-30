@@ -1,6 +1,6 @@
 # 11291 — The list of what is not saved: where it lies, what is in it, when it is written
 
-Status: accepted, 2026-12-29. Builds ADR 10983. With [11292](11292-what-is-never-written-into-the-list.md) and [11293](11293-how-changes-are-put-back.md). Code: `viewer_host::left_unsaved`,
+Status: accepted, 2026-12-29, *What stays* amended by [11364](11364-a-list-that-waits-for-its-document-is-asked-about-and-never-cleaned-up.md). Builds ADR 10983. With [11292](11292-what-is-never-written-into-the-list.md) and [11293](11293-how-changes-are-put-back.md). Code: `viewer_host::left_unsaved`,
 `viewer_host::kept_edits::list`.
 
 ## Decision

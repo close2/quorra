@@ -28,13 +28,21 @@ impl LoadedFont {
         matches!(self.mapping, CodeMapping::MetricsOnly { .. })
     }
 
-    /// Table 120's `/Ascent` and `/Descent`, in ems, for a caller measuring a line's height.
+    /// How far the font's glyphs reach above and below the baseline, in ems, for a caller
+    /// laying a box over them: Table 120's `/Ascent` and `/Descent` where the file states a pair
+    /// to believe, and otherwise what else states the reach.
     ///
-    /// See `crate::metrics::vertical_extent`, including what a font that states neither gets
-    /// and why.
+    /// See `crate::metrics::vertical_extent`.
     #[must_use]
     pub fn extent(&self) -> (f32, f32) {
-        self.extent
+        self.extent.reach
+    }
+
+    /// Table 120's `/Ascent` and `/Descent`, in ems, for a caller setting lines of this font:
+    /// `None` where the file states no pair to believe, and the line is the caller's to choose.
+    #[must_use]
+    pub fn stated_extent(&self) -> Option<(f32, f32)> {
+        self.extent.stated.then_some(self.extent.reach)
     }
 
     /// What was done to read the program at all, where its own Font DICTs could not be.

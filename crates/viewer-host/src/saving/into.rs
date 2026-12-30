@@ -86,7 +86,7 @@ impl Landed {
     /// The sentence for the terminal and *Notices*.
     #[must_use]
     pub fn sentence(&self) -> String {
-        let (length, path) = (self.length, self.path.display());
+        let (length, path) = (self.length, crate::place::shown(&self.path));
         match &self.whither {
             Whither::Into => format!("saved into {path}, {length} bytes"),
             Whither::Beside(None) => format!("saved {length} bytes to {path}"),

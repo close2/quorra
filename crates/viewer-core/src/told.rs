@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use crate::facts::SignedBy;
+use crate::signed::SignedBy;
 
 /// What some of a report's sentences are about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,11 @@ pub enum Topic {
         by: SignedBy,
         /// Whose word it is.
         word: Word,
+    },
+    /// Fields for a signature that nobody has signed (§12.7.5.5).
+    PlacesToSign {
+        /// How many.
+        count: usize,
     },
     /// What is said once for all the signatures.
     AllSignatures {

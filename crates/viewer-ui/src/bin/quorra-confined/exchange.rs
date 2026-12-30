@@ -63,6 +63,8 @@ pub(crate) enum Woken {
     /// The print panel's thread has its answer — the queues, or the chosen one's route
     /// (`printing`).
     Printing,
+    /// Another window changed a setting (`settings`).
+    Settings,
 }
 
 /// What an errand brought back from the worker.
@@ -506,6 +508,7 @@ impl Host {
             Woken::Printing => {
                 self.look_at_the_printing();
             }
+            Woken::Settings => self.hear_the_settings(),
         }
     }
 

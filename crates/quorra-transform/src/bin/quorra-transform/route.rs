@@ -77,7 +77,14 @@ fn read_files(here: &mut Here, arguments: &Arguments) -> Vec<PathBuf> {
         .iter()
         .map(|spec| arguments.input(spec).0)
         .collect();
-    for flag in ["--attach", "--config", "--output-intent-profile"] {
+    for flag in [
+        "--attach",
+        "--config",
+        "--output-intent-profile",
+        "--password-file",
+        "--encrypt-owner-file",
+        "--encrypt-user-file",
+    ] {
         named.extend(arguments.every(flag).into_iter().map(PathBuf::from));
     }
     // `-` is standard input, which no output replaces.
@@ -219,6 +226,7 @@ fn fences(here: &mut Here, arguments: &Arguments, named: Vec<PathBuf>) -> Fences
         named,
         descriptors,
         password_list,
+        chooses_a_password: arguments.verb == "protect",
         outputs,
         to_stdout: output == Some("-"),
         beside,

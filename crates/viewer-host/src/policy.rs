@@ -944,7 +944,7 @@ pub fn asked_to_submit(submission: &Submission) -> crate::restriction::Question 
         choice: format!(
             "You have set this reader to ask before a form is sent ({submitting}: {}). \"{}\" sends \
              this one and leaves the level where it is; \"{}\" sends nothing. Setting \
-             {submitting} to {} in the restrictions menu stops the question being asked, and {} \
+             {submitting} to {} in the settings stops the question being asked, and {} \
              stops forms being sent at all.",
             Submissions::Ask.as_str(),
             crate::restriction::GO_AHEAD,
@@ -1063,7 +1063,7 @@ pub fn asked_to_fetch(url: &str) -> crate::restriction::Question {
         choice: format!(
             "You have set this reader to ask before anything is sent to a server on a document's \
              behalf ({submitting}: {}). \"{}\" fetches this one and leaves the level where it is; \
-             \"{}\" fetches nothing. Setting {submitting} to {} in the restrictions menu stops the \
+             \"{}\" fetches nothing. Setting {submitting} to {} in the settings stops the \
              question being asked, and {} stops anything being fetched at all.",
             Submissions::Ask.as_str(),
             crate::restriction::GO_AHEAD,
@@ -1150,7 +1150,7 @@ pub fn asked_to_fetch_policy(
         choice: format!(
             "You have set this reader to ask before anything is sent to a server on a document's \
              behalf ({submitting}: {}). \"{}\" fetches this one and leaves the level where it is; \
-             \"{}\" fetches nothing. Setting {submitting} to {} in the restrictions menu stops the \
+             \"{}\" fetches nothing. Setting {submitting} to {} in the settings stops the \
              question being asked, and {} stops anything being fetched at all.",
             Submissions::Ask.as_str(),
             crate::restriction::GO_AHEAD,
@@ -1645,8 +1645,7 @@ pub fn may_open_uri(uri: &str, level: Links, opener: &str) -> Opening {
     }
     match level {
         Links::Refuse => Opening::Refuse(format!(
-            "this reader is set to open nothing itself ({LINKS}{}). What This Document May Do, in \
-             the menus, changes that ({LINKS}{} asks first)",
+            "this reader is set to open nothing itself ({LINKS}{}). The settings, under What a Document May Do, change that ({LINKS}{} asks first)",
             Links::Refuse.as_str(),
             Links::Ask.as_str()
         )),
@@ -1705,8 +1704,8 @@ pub fn asked_to_open(uri: &str, opener: &str) -> crate::restriction::Question {
         ),
         choice: format!(
             "You have set this reader to ask before opening a link ({LINKS}{}). \"{}\" opens this \
-             one and leaves the level where it is; \"{}\" leaves it unopened. What This Document \
-             May Do, in the menus, changes that ({LINKS}{} stops the question being asked, and \
+             one and leaves the level where it is; \"{}\" leaves it unopened. The settings, \
+                     under What a Document May Do, change that ({LINKS}{} stops the question being asked, and \
              {LINKS}{} stops links being opened at all).",
             Links::Ask.as_str(),
             crate::restriction::GO_AHEAD,
@@ -2226,8 +2225,8 @@ pub fn remote(
             purpose,
             name,
             Some(&format!(
-                "this reader is set to open no file a document names ({REMOTE_DOCUMENTS}{}). What \
-                 This Document May Do, in the menus, changes that ({REMOTE_DOCUMENTS}{} asks \
+                "this reader is set to open no file a document names ({REMOTE_DOCUMENTS}{}). The settings, \
+                     under What a Document May Do, change that ({REMOTE_DOCUMENTS}{} asks \
                  first)",
                 RemoteDocuments::Refuse.as_str(),
                 RemoteDocuments::Ask.as_str()
@@ -2308,7 +2307,7 @@ pub fn asked_to_open_remote(
         choice: format!(
             "You have set this reader to ask before opening a file a document names \
              ({REMOTE_DOCUMENTS}{}). \"{}\" opens this one and leaves the level where it is; \
-             \"{}\" leaves it unopened. What This Document May Do, in the menus, changes that \
+             \"{}\" leaves it unopened. The settings, under What a Document May Do, change that \
              ({REMOTE_DOCUMENTS}{} stops the question being asked, and {REMOTE_DOCUMENTS}{} stops \
              such a file being opened at all).",
             RemoteDocuments::Ask.as_str(),
@@ -2914,7 +2913,7 @@ pub fn may_open_extracted(asked: Extraction, name: &str, level: EmbeddedDocument
             name,
             Some(&format!(
                 "this reader is set to open no file carried in a document where an address names \
-                 it: {}. What This Document May Do, in the menus, changes that; {} asks you first \
+                 it: {}. The settings, under What a Document May Do, change that; {} asks you first \
                  (ISO 32000-2 §O.2.1)",
                 EmbeddedDocuments::Refuse.as_str(),
                 EmbeddedDocuments::Ask.as_str()
@@ -2951,7 +2950,7 @@ pub fn asked_to_open_embedded(name: &str) -> crate::restriction::Question {
         choice: format!(
             "You have set this reader to ask before {OPENING_EMBEDDED} ({}). \"{}\" opens this one \
              and leaves the level where it is; \"{}\" leaves it unopened. Setting it to {} in the \
-             restrictions menu stops the question being asked, and {} stops such a file being \
+             settings stops the question being asked, and {} stops such a file being \
              opened at all.",
             EmbeddedDocuments::Ask.as_str(),
             crate::restriction::GO_AHEAD,

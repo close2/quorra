@@ -582,6 +582,7 @@ fn fences(asked: &Archiving, planned: &Planned, password: bool) -> Fences {
         .map(|resolution| (resolution.site.clone(), resolution.tool.clone()));
     Fences {
         password_list: None,
+        chooses_a_password: false,
         named,
         descriptors: if password {
             vec![PASSWORD_DESCRIPTOR]
@@ -638,31 +639,129 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
         json,
         held,
     } = confined;
-    let committed = Arc::new(Mutex::new(Vec::new()));
-    let mut world = WindowWorld {
+    let mut served = serve(Serving {
         bytes: job.bytes,
         password: job.password,
+        chosen: Vec::new(),
+        program,
+        arguments,
+        fences,
+        canceller,
+        lines,
+        sender,
+        wake,
+        json,
+        held,
+    });
+    if served.stopped {
+        let stopped = Arrived::Stopped(stopped(job.asked.target));
+        return (served.said, stopped);
+    }
+    if let Err(why) = &served.ended {
+        served
+            .said
+            .line(format!("cannot convert: {WORKER_PROGRAM}: {why}"));
+    }
+    let converted = Converted {
+        document: job.document,
+        asked: job.asked,
+        written: served.output(OUTPUT),
+        lines: served.said.lines.clone(),
+        json: served
+            .json
+            .map(|json| json.trim().to_owned())
+            .filter(|json| !json.is_empty()),
+    };
+    let finished = Arrived::Finished {
+        path: job.path,
+        converted,
+    };
+    (served.said, finished)
+}
+
+/// One command line bound for the worker, with what the window gives it.
+pub(crate) struct Serving {
+    pub(crate) bytes: pdf_syntax::FileBytes,
+    pub(crate) password: Option<Secret>,
+    /// Passwords the worker is to choose, by the descriptors it is told they are on.
+    pub(crate) chosen: Vec<(u32, Secret)>,
+    pub(crate) program: PathBuf,
+    pub(crate) arguments: Vec<String>,
+    pub(crate) fences: Fences,
+    pub(crate) canceller: Canceller,
+    /// What is said before the worker says anything.
+    pub(crate) lines: Vec<String>,
+    pub(crate) sender: Sender<Arrived>,
+    pub(crate) wake: Wake,
+    /// Whether the worker writes its report as JSON on its standard output.
+    pub(crate) json: bool,
+    /// Whether the worker, once started, waits to be stopped ([`Converter::holding_the_worker`]).
+    pub(crate) held: bool,
+}
+
+/// What became of a [`Serving`].
+pub(crate) struct Served {
+    pub(crate) said: Said,
+    /// Whether it was stopped, and what it wrote is nothing.
+    pub(crate) stopped: bool,
+    /// Whether the worker came to its end, and why not.
+    pub(crate) ended: Result<(), String>,
+    /// The outputs of the pass that committed.
+    outputs: Vec<(String, Vec<u8>)>,
+    json: Option<String>,
+}
+
+impl Served {
+    /// The output called `name`, once, where the worker came to its end with it.
+    pub(crate) fn output(&mut self, name: &str) -> Option<Vec<u8>> {
+        let outputs = std::mem::take(&mut self.outputs);
+        if self.ended.is_err() || self.stopped {
+            return None;
+        }
+        outputs
+            .into_iter()
+            .find(|(held, _)| held == name)
+            .map(|(_, bytes)| bytes)
+    }
+}
+
+/// The program every verb runs in, where it is looked for beside this one.
+///
+/// # Errors
+///
+/// Where it was looked for and is not.
+pub(crate) fn worker() -> Result<PathBuf, String> {
+    Locate::Beside.find()
+}
+
+/// Runs one command line in the worker, on the calling thread, until it ends or is stopped.
+pub(crate) fn serve(serving: Serving) -> Served {
+    let committed = Arc::new(Mutex::new(Vec::new()));
+    let mut world = WindowWorld {
+        bytes: serving.bytes,
+        password: serving.password,
+        chosen: serving.chosen,
         said: Said {
-            sender,
+            sender: serving.sender,
             partial: String::new(),
             cut: false,
             lines: Vec::new(),
             left_out: 0,
-            wake,
+            wake: serving.wake,
         },
         committed: Arc::clone(&committed),
-        json: json.then(String::new),
+        json: serving.json.then(String::new),
     };
-    for line in lines {
+    for line in serving.lines {
         world.said.line(line);
     }
     // `quorra-transform-worker` applies `Profile::Interpreter` itself on Unix; on Windows the
     // starter lays that profile's layers and ceiling on before it runs (ADRs 5285, 5309).
     let ended = match confined_transport::Host::start_under(
-        &program,
+        &serving.program,
         &IDENTITY,
         pdf_sandbox::lockdown::Profile::Interpreter,
-        &canceller,
+        &serving.canceller,
     ) {
         Ok(mut host) => {
             // The faces a document names and does not embed come from this machine through the
@@ -671,10 +770,10 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
                 pdf_font::provider::open_a_face(request)
                     .map(|(identity, content)| confined_transport::Provided { identity, content })
             }));
-            if let Some(process) = canceller.process_id() {
+            if let Some(process) = serving.canceller.process_id() {
                 world.said.send(Arrived::Started(process));
             }
-            while held && !canceller.is_cancelled() {
+            while serving.held && !serving.canceller.is_cancelled() {
                 std::thread::sleep(Duration::from_millis(1));
             }
             let confinement = host.confinement();
@@ -684,40 +783,26 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
                      so the document is parsed with this user's files and network after all"
                 ));
             }
-            pdf_transform::confined::serve(&mut host, &mut world, &fences, &arguments)
-                .map_err(|stopped| stopped.to_string())
+            pdf_transform::confined::serve(
+                &mut host,
+                &mut world,
+                &serving.fences,
+                &serving.arguments,
+            )
+            .map(|_| ())
+            .map_err(|stopped| stopped.to_string())
         }
         Err(error) => Err(error.to_string()),
     };
     world.said.flush();
-    if canceller.is_cancelled() {
-        let stopped = Arrived::Stopped(stopped(job.asked.target));
-        return (world.said, stopped);
+    let outputs = std::mem::take(&mut *committed.lock().unwrap_or_else(PoisonError::into_inner));
+    Served {
+        said: world.said,
+        stopped: serving.canceller.is_cancelled(),
+        ended,
+        outputs,
+        json: world.json,
     }
-    if let Err(why) = &ended {
-        world
-            .said
-            .line(format!("cannot convert: {WORKER_PROGRAM}: {why}"));
-    }
-    let written = std::mem::take(&mut *committed.lock().unwrap_or_else(PoisonError::into_inner))
-        .into_iter()
-        .find(|(name, _)| name == OUTPUT)
-        .map(|(_, bytes)| bytes);
-    let converted = Converted {
-        document: job.document,
-        asked: job.asked,
-        written: if ended.is_ok() { written } else { None },
-        lines: world.said.lines.clone(),
-        json: world
-            .json
-            .map(|json| json.trim().to_owned())
-            .filter(|json| !json.is_empty()),
-    };
-    let finished = Arrived::Finished {
-        path: job.path,
-        converted,
-    };
-    (world.said, finished)
 }
 
 /// The accepted fallback's thread: [`convert`] in this process, its lines sent one by one, and
@@ -767,7 +852,7 @@ const MOST_LINES: usize = 10_000;
 const MOST_HELD: usize = 1 << 31;
 
 /// What the worker says, as whole lines on the window's channel.
-struct Said {
+pub(crate) struct Said {
     sender: Sender<Arrived>,
     /// The part of a line the worker has not ended yet.
     partial: String,
@@ -775,7 +860,7 @@ struct Said {
     /// passed over until it ends.
     cut: bool,
     /// Every line, for [`Converted::lines`]: at most [`MOST_LINES`] of the worker's.
-    lines: Vec<String>,
+    pub(crate) lines: Vec<String>,
     /// How many lines past that were left out, which [`Said::flush`] says.
     left_out: u64,
     wake: Wake,
@@ -849,6 +934,7 @@ impl Said {
 struct WindowWorld {
     bytes: pdf_syntax::FileBytes,
     password: Option<Secret>,
+    chosen: Vec<(u32, Secret)>,
     said: Said,
     /// The outputs of the last pass that committed.
     committed: Outputs,
@@ -870,11 +956,23 @@ impl World for WindowWorld {
         Ok(self.bytes.clone())
     }
 
-    fn password(&mut self, _descriptor: u32) -> std::io::Result<String> {
-        self.password
-            .as_ref()
-            .map(|secret| format!("{}\n", secret.reveal()))
+    fn password(&mut self, descriptor: u32) -> std::io::Result<String> {
+        let chosen = self
+            .chosen
+            .iter()
+            .find_map(|(named, secret)| (*named == descriptor).then_some(secret));
+        chosen
+            .or(self.password.as_ref())
+            .map(|secret| secret.reveal().to_owned())
             .ok_or_else(|| std::io::Error::other("the window holds no password for this document"))
+    }
+
+    fn ask_for_password(
+        &mut self,
+        _which: &pdf_transform::confined::AskedFor,
+    ) -> std::io::Result<Option<String>> {
+        // A window asks in its own dialogue, before the worker starts.
+        Ok(None)
     }
 
     fn password_list(&mut self, _named: &Path) -> std::io::Result<Vec<u8>> {

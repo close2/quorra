@@ -88,3 +88,35 @@ fn a_note_s_box_stays_with_its_document() {
         let _ = std::fs::remove_file(path);
     }
 }
+
+/// The name asked for in the box is the setting's from then on: the row of the settings holds it, and it is
+/// in the file for the next window (ADR 11350).
+#[test]
+fn a_name_given_in_the_box_is_the_setting() {
+    use viewer_host::kept_settings::{AtLaunch, Name};
+    use viewer_host::noting::Button;
+
+    let (mut host, paths) = typing_in_the_first("note-name");
+    let folder =
+        std::env::temp_dir().join(format!("pdf-viewer-qt-note-name-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder for the settings");
+    host.state.keeper = AtLaunch::of(folder.join("settings.txt"), crate::DELIVERED).keeper();
+    host.at_the_note_box(|noting, _, _| noting.leave());
+    host.at_the_note_box(|noting, viewer, preferences| {
+        noting.press(viewer, preferences, Button::Reply)
+    });
+    host.note_box_typed("Bob");
+    let _ = host.take_update();
+    host.at_the_note_box(|noting, viewer, preferences| {
+        noting.press(viewer, preferences, Button::Keep)
+    });
+    assert_eq!(host.state.keeper.value(Name::Author).to_string(), "\"Bob\"");
+    assert!(
+        host.take_update().settings_moved,
+        "a dialogue that is up shows it"
+    );
+    let kept = std::fs::read_to_string(folder.join("settings-more.txt")).expect("it is kept");
+    assert!(kept.contains("annotation-author = \"Bob\""), "{kept}");
+    drop(std::fs::remove_dir_all(folder));
+    drop(paths.map(std::fs::remove_file));
+}

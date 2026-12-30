@@ -421,7 +421,7 @@ fn what_it_printed(said: &str) {
         // the name it gives a number it does not define, and the refusal an enumeration this ABI
         // *takes* answers with are the whole of what C has in place of a build failure — so they
         // are asserted rather than printed.
-        "control kinds 8 (header 8), row kinds 8 (header 8), unknown is unknown",
+        "control kinds 8 (header 8), row kinds 11 (header 11), unknown is unknown",
         "an undefined pointer action: the message at that index is not of the kind this accessor \
          reads",
         // The note states no optional content and no `/EmbeddedFiles` tree. Both answer an
@@ -482,7 +482,7 @@ fn what_it_printed(said: &str) {
         // header's, the acts the windows' keys come to, the markup key's sentence with nothing
         // selected, and Space on the push-button the Tab key reached — whose §12.7.6.2 submission
         // owes Table 240 bit 11, set without bit 8, as a sentence beside the request.
-        "keys 50 (header 50), acts 43 (header 43), unknown is unknown",
+        "keys 50 (header 50), acts 45 (header 45), unknown is unknown",
         "keyboard: Down scrolls 60.0, Control + F is Find, F presenting is Nothing, Control + T is \
          Nothing, Escape warned is AbortDrawing",
         "keyboard: H with nothing selected says \"Select some text on the page first",
@@ -691,7 +691,7 @@ fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path,
     if lossy {
         named(line("refuse", "said"));
         named(line("ask", "reasons"));
-        assert!(line("ask", "choice").contains("What This Document May Do"));
+        assert!(line("ask", "choice").contains("What a Document May Do"));
         named(line("ask", "declined"));
         named(line("ask", "each"));
         named(line("warn", "said"));
@@ -871,8 +871,11 @@ fn what_the_window_owed(said: &str) {
          page 1 of 5",
         // The panels' rows, read on the record the open owed through the vocabulary's own
         // handles: §12.3.3's fourteen items (mutool lists the same fourteen, as evidence), the
-        // five pages, and §12.4.2's label for the first (ADR 2104).
-        "window panels: 2 owed, 14 outline row(s), 14 property row(s), 5 page(s); page 1 is \
+        // five pages, and §12.4.2's label for the first (ADR 2104). The information is ADR 11314's
+        // *About*: the four fields, the four other entries the file has of §14.3.3's Table 349, the
+        // heading of all that is known and the row that saves it, and two rows for each of the
+        // eleven things known: the file's six entries and five more that only its XMP states.
+        "window panels: 2 owed, 14 outline row(s), 32 property row(s), 5 page(s); page 1 is \
          labelled \"Cover\" (ok), its thumbnail: ok",
         // Page Down is a message the window sent itself, so nothing is handed back.
         "window frame: 1 picture(s), page 2, 708x1000",

@@ -59,7 +59,7 @@ impl Host {
 
     /// The size the window goes with is kept for the next one, where the person gave it
     /// (ADR 11240).
-    pub(super) fn leave_the_size(&self) {
+    pub(super) fn leave_the_size(&mut self) {
         if let Some(size) = self.window_size() {
             self.state.closes_at(size);
         }

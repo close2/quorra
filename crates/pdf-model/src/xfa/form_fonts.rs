@@ -1133,9 +1133,9 @@ impl TextMetrics for FormFonts<'_> {
         }
     }
 
-    /// Table 120's `/Ascent` and `/Descent` at the font's size, as `pdf_font` reads them for a
-    /// selection's line ([`LoadedFont::extent`]): the em box above the baseline where the font
-    /// states neither, §9.2.2's nominal line.
+    /// Table 120's `/Ascent` and `/Descent` at the font's size, where the font states
+    /// a pair to believe ([`LoadedFont::stated_extent`]), and the em box above the baseline where it
+    /// does not, §9.2.2's nominal line.
     ///
     /// The font's `vertical_scale` heightens the line with its glyphs, a choice: page 742 scales
     /// "all glyphs" and page 57 gives the size "before any horizontal or vertical scaling", and
@@ -1148,7 +1148,8 @@ impl TextMetrics for FormFonts<'_> {
         let Ok(face) = self.face(font) else {
             return LineMetrics::default();
         };
-        let (ascent, descent) = face.font.extent();
+        // not a repair: §9.2.2's nominal line where the file states no pair, as this function's words say.
+        let (ascent, descent) = face.font.stated_extent().unwrap_or((1.0, 0.0));
         let size = font.size * font.vertical_scale;
         LineMetrics {
             ascent: f64::from(ascent) * size,

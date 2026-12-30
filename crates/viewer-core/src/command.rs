@@ -851,6 +851,19 @@ pub enum Command {
         /// Which of its signatures, from zero.
         signature: usize,
     },
+    /// Open document `of` as it stood at one of its earlier ends, as its own read-only document `id`
+    /// (ADR 11332).
+    ///
+    /// §7.5.6 leaves what an update found "intact", so each state a file was saved in is a prefix of
+    /// it. Answered as [`Self::OpenSignedRevision`] is, and as little to be edited or saved.
+    OpenEarlierState {
+        /// The identity the new document takes.
+        id: DocumentId,
+        /// The open document whose state it is.
+        of: DocumentId,
+        /// Which of its states, from zero, the oldest first ([`crate::Viewer::earlier_states`]).
+        state: usize,
+    },
     /// Write §7.5.6's incremental update for everything the log holds.
     ///
     /// Answered with [`crate::Event::Saved`] carrying the bytes, or with

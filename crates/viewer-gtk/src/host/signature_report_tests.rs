@@ -47,9 +47,13 @@ fn the_report_is_made_beside_the_window_and_the_wait_is_said() {
 }
 
 /// Whether the report's sentence about the signature is among the notices, where the words of the
-/// standard stand (ADR 11213).
+/// standard stand (ADR 11213). The list is the process's, so it is asked for this document's alone.
 fn landed() -> bool {
     viewer_host::message_line::kept::so_far()
         .newest_first()
-        .any(|notice| notice.whole().contains("verifies under"))
+        .any(|notice| {
+            let line = notice.line.as_ref();
+            line.is_some_and(|line| line.document == "current.pdf")
+                && notice.whole().contains("verifies under")
+        })
 }

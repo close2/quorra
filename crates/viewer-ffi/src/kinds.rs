@@ -1203,11 +1203,17 @@ pub enum RowKind {
     TakeOut = 6,
     /// The list written out, for the clipboard.
     CopyChanges = 7,
+    /// A field of *About*: a line to type in, which begins with the row's name.
+    Type = 8,
+    /// Something to say of the document at once, or to take out of what it says.
+    Say = 9,
+    /// The list of all that is known written as a text beside the document.
+    SaveKnown = 10,
 }
 
 impl RowKind {
     /// How many kinds this build has.
-    pub const COUNT: u32 = 8;
+    pub const COUNT: u32 = 11;
 
     /// The kind for a number, or `None` for one this build does not define.
     #[must_use]
@@ -1221,6 +1227,9 @@ impl RowKind {
             5 => Self::BackTo,
             6 => Self::TakeOut,
             7 => Self::CopyChanges,
+            8 => Self::Type,
+            9 => Self::Say,
+            10 => Self::SaveKnown,
             _ => return None,
         })
     }
@@ -1237,6 +1246,9 @@ impl RowKind {
             Self::BackTo => "BackTo\0",
             Self::TakeOut => "TakeOut\0",
             Self::CopyChanges => "CopyChanges\0",
+            Self::Type => "Type\0",
+            Self::Say => "Say\0",
+            Self::SaveKnown => "SaveKnown\0",
         }
     }
 

@@ -233,10 +233,12 @@ pub(super) mod command_kind {
     pub(in crate::protocol) const TAKE_OUT: u8 = 78;
     /// `Command::ShowChange`.
     pub(in crate::protocol) const SHOW_CHANGE: u8 = 79;
+    // An earlier state of an open document, by its place among them (ADR 11332).
+    pub(in crate::protocol) const OPEN_EARLIER_STATE: u8 = 80;
     /// `Command::ShowComment`.
-    pub(in crate::protocol) const SHOW_COMMENT: u8 = 80;
+    pub(in crate::protocol) const SHOW_COMMENT: u8 = 81;
     /// `Command::DrawPale`.
-    pub(in crate::protocol) const DRAW_PALE: u8 = 81;
+    pub(in crate::protocol) const DRAW_PALE: u8 = 82;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -652,6 +654,7 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
             writer.u8(k::DELEGATE).u8(match appearances {
                 WidgetAppearances::Drawn => 0,
                 WidgetAppearances::Delegated => 1,
+                WidgetAppearances::Operated => 2,
             });
         }
         Command::Edit(edit) => {
@@ -689,6 +692,13 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
                 .document(*id)
                 .document(*of)
                 .usize(*signature);
+        }
+        Command::OpenEarlierState { id, of, state } => {
+            writer
+                .u8(k::OPEN_EARLIER_STATE)
+                .document(*id)
+                .document(*of)
+                .usize(*state);
         }
         Command::Save => {
             writer.u8(k::SAVE);
@@ -1376,6 +1386,7 @@ pub(crate) fn decode_command_holding(
         k::DELEGATE => Command::Delegate(match reader.u8("a widget-appearance policy")? {
             0 => WidgetAppearances::Drawn,
             1 => WidgetAppearances::Delegated,
+            2 => WidgetAppearances::Operated,
             value => {
                 return Err(ProtocolError::Unrecognised {
                     what: "a widget-appearance policy",
@@ -1430,6 +1441,11 @@ pub(crate) fn decode_command_holding(
             id: reader.document("a signed revision's identity")?,
             of: reader.document("the document whose signature it is")?,
             signature: reader.usize("which signature")?,
+        },
+        k::OPEN_EARLIER_STATE => Command::OpenEarlierState {
+            id: reader.document("an earlier state's identity")?,
+            of: reader.document("the document whose state it is")?,
+            state: reader.usize("which state")?,
         },
         k::REPORT => Command::Report,
         k::FIND => Command::Find(match reader.u8("a find step")? {

@@ -59,6 +59,7 @@ use crate::Tab;
 use crate::attaching::Files;
 use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 use crate::native_window::WindowState;
+use crate::remembered::Wants;
 use crate::saving::SaveTo;
 use crate::tools::Form;
 
@@ -318,6 +319,16 @@ pub enum Does {
     WhatIChanged,
     /// Something about the places to be blacked out, which no key states (ADR 11410).
     BlackOut(crate::blackout::Act),
+    /// The dialogue of *Save a Clean Copy…*, which no key states (ADR 11330).
+    CleanCopy,
+    /// The dialogue of *Save a Copy with a Password…*, which no key states (ADR 11375).
+    LockedCopy,
+    /// The one of *Save a Copy without a Password…*, which no key states (ADR 11375).
+    UnlockedCopy,
+    /// The list of the states the file was saved in, which no key states (ADR 11332).
+    EarlierStates,
+    /// One of the commands about the files that are remembered (ADR 11402).
+    Remembered(Wants),
     /// A button of the open note's box ([`crate::noting::Button`]), which no key states: in the box it
     /// is a press on it.
     InTheBox(crate::noting::Button),
@@ -373,6 +384,16 @@ pub enum Needs {
     Marks,
     /// What takes marked places out of a file, which no window has yet.
     TheRemover,
+    /// A file that was saved more than once, and still holds what it was before.
+    EarlierStates,
+    /// A document that opened with a password.
+    Password,
+    /// A tab closed in this window.
+    ClosedTab,
+    /// A list of files this window keeps.
+    ListOfFiles,
+    /// That list, and a person who wants it.
+    RememberedFiles,
 }
 
 impl Needs {
@@ -394,6 +415,10 @@ impl Needs {
             Self::AWord => Some(crate::blackout::NO_WORD),
             Self::Marks => Some(crate::blackout::NO_MARKS),
             Self::TheRemover => Some(crate::blackout::NO_REMOVER),
+            Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
+            Self::Password => Some(crate::locked::NO_PASSWORD),
+            Self::ClosedTab => Some(crate::remembered::NO_CLOSED_TAB),
+            Self::ListOfFiles | Self::RememberedFiles => Some(crate::remembered::NOT_REMEMBERED),
         }
     }
 
@@ -420,6 +445,11 @@ impl Needs {
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
             Self::Changes => window.viewer.past_count(window.documents.focused()) > 0,
+            Self::ClosedTab => window.files.can_reopen(),
+            Self::ListOfFiles => window.files.has_a_list(),
+            Self::RememberedFiles => window.files.writes(window.look.remember),
+            Self::Password => window.kept.holds(window.documents.focused()),
+            Self::EarlierStates => window.viewer.states_of(window.documents.focused()) > 1,
             Self::ToUndo | Self::ToRedo => {
                 let document = window.documents.focused();
                 let (undo, redo) = window.viewer.undo_and_redo(document);
@@ -507,12 +537,18 @@ impl Entry {
             | Does::SavesTo(_)
             | Does::FoldTools
             | Does::BlackOut(crate::blackout::Act::Fill(_))
+            | Does::Remembered(Wants::Remember)
             | Does::NullFontSubstitute => true,
             Does::Files(_)
             | Does::BlackOut(_)
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
+            | Does::CleanCopy
+            | Does::LockedCopy
+            | Does::UnlockedCopy
+            | Does::EarlierStates
+            | Does::Remembered(_)
             | Does::InTheBox(_)
             | Does::State(_)
             | Does::FollowLink
@@ -537,6 +573,7 @@ impl Entry {
             Does::ToolBar => Some(!window.tools.hidden),
             Does::Tools(form) => Some(window.tools.form == form),
             Does::SavesTo(to) => Some(window.look.save == to),
+            Does::Remembered(Wants::Remember) => Some(window.files.writes(window.look.remember)),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::BlackOut(crate::blackout::Act::Fill(fill)) => {
@@ -547,6 +584,11 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
+            | Does::CleanCopy
+            | Does::LockedCopy
+            | Does::UnlockedCopy
+            | Does::EarlierStates
+            | Does::Remembered(_)
             | Does::InTheBox(_)
             | Does::State(_)
             | Does::FollowLink
@@ -653,6 +695,11 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::Panel(_)
         | Does::WhatIChanged
         | Does::BlackOut(_)
+        | Does::CleanCopy
+        | Does::LockedCopy
+        | Does::UnlockedCopy
+        | Does::EarlierStates
+        | Does::Remembered(_)
         | Does::InTheBox(_)
         | Does::State(_)
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
@@ -683,9 +730,14 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             Decided::Nothing.into()
         }
         Does::NullFontSubstitute => {
-            window.null_font_substitute = !window.null_font_substitute;
+            let on = !window.null_font_substitute;
+            window.null_font_substitute = on;
+            let kept = crate::kept_settings::Value::FontSubstitute(on);
             Chosen {
-                said: Some(null_font_note(window.null_font_substitute)),
+                said: window
+                    .keeper
+                    .keep_or_say(kept)
+                    .or_else(|| Some(null_font_note(on))),
                 ..Decided::Send(Command::NullFontSubstitute(window.null_font_substitute)).into()
             }
         }
@@ -737,6 +789,11 @@ pub fn decided(
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
         Does::BlackOut(act) => Decided::Window(WindowAct::BlackOut(act)),
+        Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
+        Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
+        Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
+        Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
+        Does::Remembered(wants) => Decided::Window(WindowAct::Remembered(wants)),
         Does::InTheBox(button) => Decided::Window(WindowAct::InTheBox(button)),
         Does::State(state) => Decided::Window(WindowAct::Decide(state)),
         Does::FollowLink => follow_the_link(viewer),

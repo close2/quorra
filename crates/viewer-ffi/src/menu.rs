@@ -176,6 +176,12 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
         .collect()
 }
 
+/// Whether the row is *Open Recent…*, a list a person chooses from: no call gives a caller that list
+/// (ADR 11402).
+pub(crate) fn wants_the_last_files(entry: &Entry) -> bool {
+    entry.does == Does::Remembered(viewer_host::remembered::Wants::List)
+}
+
 /// Why a note's box is not in a window of this library: the header states no function for it.
 pub(crate) const NO_BOX: &str = "This window does not write or answer notes. A note's own words are \
      changed in its window on the page.";
@@ -186,10 +192,28 @@ pub(crate) fn wants_the_box(entry: &Entry) -> bool {
         || entry.acts(SYSTEM) == Some(WindowAct::Note)
 }
 
+/// Whether the row is *Save a Copy with a Password…*, which has lines to type in: no call takes what is
+/// typed (ADR 11375).
+const fn wants_a_password(entry: &Entry) -> bool {
+    matches!(entry.does, Does::LockedCopy)
+}
+
+/// What [`wants_the_last_files`] says.
+const NO_LIST_OF_FILES: &str = "This window cannot list the files you opened before yet.";
+
+/// What [`wants_a_password`] says.
+const NO_LINE_FOR_A_PASSWORD: &str = "This window cannot ask for a new password yet.";
+
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
     if wants_the_box(entry) {
         return Some(NO_BOX);
+    }
+    if wants_a_password(entry) {
+        return Some(NO_LINE_FOR_A_PASSWORD);
+    }
+    if wants_the_last_files(entry) {
+        return Some(NO_LIST_OF_FILES);
     }
     if matches!(entry.does, Does::Panel(Tab::Comments)) {
         return Some(crate::tabs::NO_LIST);

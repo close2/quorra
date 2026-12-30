@@ -394,9 +394,17 @@ pub(crate) struct App {
     /// The document a save was asked of while the person is asked where saves go (ADR 11288).
     pub(crate) save_held_for: Option<viewer_core::DocumentId>,
     /// Where the next save of this document goes, a place the person chose for a copy.
-    pub(crate) copy_to: Option<(viewer_core::DocumentId, PathBuf)>,
+    pub(crate) copy_to: Option<viewer_host::clean::CopyTo>,
+    /// The clean copy being made (ADR 11330).
+    pub(crate) cleaner: viewer_host::clean::Cleaner,
+    /// The card with a list on it, and what its answer is for.
+    pub(crate) list_card: viewer_ui::chrome::ListCard,
+    /// What [`Self::list_card`] asks, of which document.
+    pub(crate) list_asks: Option<(viewer_core::DocumentId, viewer_host::list_dialogue::ListOf)>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
     pub(crate) shelf: Option<viewer_host::left_unsaved::Shelf>,
+    /// The files a person opened, where they are remembered (ADR 11402).
+    pub(crate) remembered: viewer_host::remembered::Files,
     /// Whether the panel's lists are to be asked again once the core has this window's document in
     /// front, which is when the `Command::Focus` that brings it there has run: at the end of a
     /// pump, and not while a command waits behind a turn's read (ADR 9767). Until then the lists
@@ -696,12 +704,12 @@ pub(crate) struct App {
     pub(crate) password: viewer_ui::chrome::PasswordCard,
     /// `CLAUDE.md`'s *ask* level, over the page, for the same reason one line up.
     pub(crate) question: viewer_ui::chrome::QuestionCard,
-    /// `CLAUDE.md`'s four levels, as the menu this window draws for itself.
+    /// The settings, and what this document may do, on a card this window draws for itself (ADR 11346).
     ///
-    /// The `r` key puts it up. A window with no menu bar is still a window a reader must be able
+    /// The `r` key puts the second up. A window with no menu bar is still a window a reader must be able
     /// to turn a document's restrictions off in, which `CLAUDE.md` says shall always be possible
     /// (ADR 1145).
-    pub(crate) menu: viewer_ui::chrome::RestrictionsCard,
+    pub(crate) menu: viewer_ui::chrome::SettingsCard,
     /// The row of tools, the bar of the task and the tool in the hand (ADRs 10752, 11297).
     pub(crate) tool_state: crate::tools::ToolState,
     /// *Find a Command…*, which in this window without menus is the menu (ADRs 10761, 11166).
@@ -751,6 +759,11 @@ pub(crate) struct App {
     /// The reader's words for whom this reader believes, which the trusted lists' fetch writes
     /// into and reads again (ADR 2886).
     pub(crate) trusting: viewer_host::Trusting,
+    /// The words the reader said, as the settings have them now: what a change of one of them is told the
+    /// viewer beside (`settings.rs`).
+    pub(crate) reader: viewer_host::ReaderWords,
+    /// Whether another window changed a setting since this one looked, once it listens (ADR 11347).
+    pub(crate) settings_news: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The trusted lists' refresh, on a thread of its own that wakes this loop when it is done —
     /// collected where a server's answer is (ADR 2886).
     pub(crate) refresher: viewer_host::trusted_list_fetch::Refresher,
@@ -1058,12 +1071,8 @@ pub(crate) struct App {
     /// Whether an assistive technology was attending when [`App::attend`] last looked, which is
     /// when the window's place on the screen began to be asked for (ADR 10298).
     pub(crate) attended: bool,
-    /// The page and viewport last handed to it, so that one is not rebuilt per frame.
-    ///
-    /// A scroll and a zoom leave the structure alone; a page turn replaces it, and a resize moves
-    /// every rectangle in it. Those are the two things this remembers, and everything else a
-    /// person does costs the bridge nothing.
-    pub(crate) spoken: Option<viewer_accessibility::Showing>,
+    /// The page last handed to it and where it was, so that one is not rebuilt per frame.
+    pub(crate) spoken: Option<crate::access::Spoken>,
     /// The card last handed to it in the page's place, or `None` where the page is what it says.
     pub(crate) card_spoken: Option<viewer_accessibility::Asked>,
     /// What wakes this event loop from a thread that is not in it.
@@ -1117,6 +1126,8 @@ pub(crate) struct Launching {
     pub(crate) standing: viewer_host::Restrictions,
     /// [`App::archive`]'s value.
     pub(crate) archive: Option<viewer_core::Archiving>,
+    /// [`App::reader`]'s value.
+    pub(crate) reader: viewer_host::ReaderWords,
     /// [`App::trusting`]'s value.
     pub(crate) trusting: viewer_host::Trusting,
     /// [`App::typing_language`]'s value.
@@ -1170,6 +1181,7 @@ impl App {
             standing,
             archive,
             trusting,
+            reader,
             preferences,
             typing_language,
             separations,
@@ -1187,6 +1199,7 @@ impl App {
                 encode: viewer_confined::wire::encode_command,
                 decode: viewer_confined::wire::decode_command,
             }),
+            remembered: keeper.files(),
             keeper,
             // No viewport until the window exists. The core renders nothing into one with no
             // extent, which is exactly right: there is nothing to render into yet.
@@ -1213,6 +1226,9 @@ impl App {
             keeping: viewer_host::keeping::Keeping::default(),
             save_held_for: None,
             copy_to: None,
+            cleaner: viewer_host::clean::Cleaner::default(),
+            list_card: viewer_ui::chrome::ListCard::default(),
+            list_asks: None,
             lists_due: false,
             changes: crate::sidebar::Changes::default(),
             order: viewer_host::in_order::Order::default(),
@@ -1280,7 +1296,7 @@ impl App {
             catalog_due: false,
             password: viewer_ui::chrome::PasswordCard::default(),
             question: viewer_ui::chrome::QuestionCard::default(),
-            menu: viewer_ui::chrome::RestrictionsCard::default(),
+            menu: viewer_ui::chrome::SettingsCard::default(),
             commands: viewer_ui::chrome::CommandCard::default(),
             context_menu: None,
             tool_state: crate::tools::ToolState::default(),
@@ -1299,6 +1315,8 @@ impl App {
             kept: viewer_host::password::Kept::new(),
             converter: viewer_host::archiving::Converter::new(),
             trusting,
+            reader,
+            settings_news: None,
             typing_language,
             refresher: viewer_host::trusted_list_fetch::Refresher::new(),
             asked: None,
@@ -1408,12 +1426,25 @@ impl App {
     /// Where the page's viewport begins in the window, in device pixels: right of the panel and beneath
     /// the row of the line above the page (ADR 11213).
     pub(crate) fn corner(&self) -> (f32, f32) {
+        // Before there is a window nothing is drawn at any scale, the panel neither.
+        self.viewport_in(self.window().unwrap_or((0, 0, 0.0))).0
+    }
+
+    /// The page's viewport in a window of `window`'s extent and scale: where it begins and how large
+    /// it is.
+    pub(crate) fn viewport_in(&self, window: (u32, u32, f32)) -> ((f32, f32), (u32, u32)) {
+        let (width, height, scale) = window;
+        let (left, top) = (self.panel.inset(scale), self.room.row());
         #[expect(
             clippy::cast_precision_loss,
             reason = "a panel's width and a line's height in pixels, which are hundreds"
         )]
-        let corner = (self.inset() as f32, self.room.row() as f32);
-        corner
+        let corner = (left as f32, top as f32);
+        let size = (
+            width.saturating_sub(left).max(1),
+            height.saturating_sub(top).max(1),
+        );
+        (corner, size)
     }
 
     /// Tells the core how much of the window is the page's, after the panel or the line above the page
@@ -1428,7 +1459,6 @@ impl App {
             height: height.saturating_sub(self.room.row()).max(1),
             scale,
         });
-        self.place_window();
         self.redraw();
     }
 
@@ -2078,6 +2108,10 @@ impl App {
             drawing.push_str(" — ");
             drawing.push_str(viewer_host::native_window::NOT_CENTRED_TITLE);
         }
+        if self.remembered.is_private() {
+            drawing.push_str(" — ");
+            drawing.push_str(viewer_host::remembered::PRIVATE_TITLE);
+        }
         if self.viewer.checks_signatures() {
             drawing.push_str(" — ");
             drawing.push_str(viewer_host::status::CHECKING_SIGNATURES);
@@ -2498,12 +2532,14 @@ impl App {
         self.layout = layout;
         viewer_host::tell!("{}", viewer_host::layout_note(layout));
         self.dispatch(Command::Layout(self.layout));
+        self.look.layout = Some(layout);
+        self.dispatch(Command::LayoutWhereUnstated(layout));
         self.keep_setting(viewer_host::kept_settings::Value::PageLayout(layout));
     }
 
     /// What the person changed goes into their file of settings, or the terminal has why it does
     /// not (ADR 11240).
-    pub(crate) fn keep_setting(&self, value: viewer_host::kept_settings::Value) {
+    pub(crate) fn keep_setting(&mut self, value: viewer_host::kept_settings::Value) {
         if let Some(said) = self.keeper.keep_or_say(value) {
             viewer_host::tell!("note: {said}");
         }

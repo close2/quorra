@@ -478,6 +478,15 @@ impl Host {
             // A file command on its chord: the same dialogue its menu entry asks for (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             viewer_host::WindowAct::SaveCopy => self.choose_a_copy(),
+            viewer_host::WindowAct::CleanCopy => self.ask_a_list(self.clean_copy_of_the_front()),
+            viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
+            viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
+            viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
+            viewer_host::WindowAct::Remembered(wants) => {
+                if let Some(of) = self.remembered(wants) {
+                    self.ask_a_list(of);
+                }
+            }
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
@@ -533,12 +542,8 @@ impl Host {
             viewer_host::WindowAct::Notices => self.show_notices(),
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
             viewer_host::WindowAct::GoToPage => self.type_a_page(),
-            // **From the idle queue**: `popup` runs the button's create-popup hook synchronously,
-            // and that hook fills the menu through the host this call is holding — so asked from
-            // here it found the host busy, the menu stayed empty and `r` opened nothing (ADR 1453).
             viewer_host::WindowAct::Restrictions => {
-                let menu = self.ui.menu.clone();
-                glib::idle_add_local_once(move || menu.popup());
+                self.put_up_the_settings(viewer_host::settings_dialogue::Which::ThisDocument, 0);
             }
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();

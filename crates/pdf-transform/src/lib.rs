@@ -51,9 +51,11 @@
 #![warn(missing_docs)]
 
 pub mod attachments;
+pub mod clean;
 pub mod confined;
 pub mod executor;
 pub(crate) mod form_subset;
+pub mod guessing;
 pub mod images;
 pub mod information;
 pub mod json;
@@ -66,6 +68,7 @@ pub mod page_tree;
 pub mod pages;
 pub mod passwords;
 pub mod pattern;
+pub mod protect;
 pub mod range;
 pub mod redact;
 pub mod render;
@@ -245,12 +248,26 @@ impl Source {
         self.open(0, limits)
     }
 
-    /// Opens the document, which is the one place in this crate a password is read.
+    /// Opens `bytes`, a file this crate made of this source, with what opens the source.
+    pub(crate) fn opened_like(&self, bytes: Vec<u8>, limits: Limits) -> Result<Document, Refusal> {
+        self.open_bytes(&bytes.into(), 0, limits)
+    }
+
+    /// Opens the document.
     fn open(&self, at: usize, limits: Limits) -> Result<Document, Refusal> {
+        self.open_bytes(&self.bytes, at, limits)
+    }
+
+    /// Opens `bytes`, which is the one place in this crate a password is read.
+    fn open_bytes(
+        &self,
+        bytes: &pdf_syntax::FileBytes,
+        at: usize,
+        limits: Limits,
+    ) -> Result<Document, Refusal> {
         // `Secret::reveal` is named so that this moment is visible at the call site; §7.6.4.1's
         // default user password is the empty string, so a source without one asks with it.
-        let with =
-            |password: &str| Document::open_with_password(self.bytes.clone(), limits, password);
+        let with = |password: &str| Document::open_with_password(bytes.clone(), limits, password);
         let mut tried = None;
         let opened = match &self.password {
             Password::Default => with(""),
@@ -261,8 +278,7 @@ impl Source {
                     with(line.map_or("", Secret::reveal))
                 } else {
                     tried = Some(list.passwords());
-                    let opened =
-                        Document::open_with_passwords(self.bytes.clone(), limits, list.lines());
+                    let opened = Document::open_with_passwords(bytes.clone(), limits, list.lines());
                     if let Ok(document) = &opened {
                         opened_by.get_or_init(|| document.opened_by_entry());
                     }
@@ -537,7 +553,8 @@ pub struct Protect {
     /// §7.6.4.1's user password. Empty is the default user password, which opens without a
     /// prompt and leaves [`Protect::access`] as the whole of what the file asserts.
     pub user_password: Secret,
-    /// §7.6.4.1's owner password, whose holder gets "full (owner) access".
+    /// §7.6.4.1's owner password, whose holder gets "full (owner) access". Empty, it is the user
+    /// password (`pdf_syntax::Protection::owner_password`).
     pub owner_password: Secret,
     /// Table 22's flags. [`Access::ALL`] is the default a caller should want: `CLAUDE.md`
     /// principle 3 makes a restriction the reader's to set, so nothing is withheld that the
@@ -556,6 +573,25 @@ impl Protect {
             owner_password,
             access: Access::ALL,
             encrypt_metadata: true,
+        }
+    }
+
+    /// The password that opens the file with full access.
+    pub(crate) fn opens_with(&self) -> &str {
+        if self.owner_password.is_empty() {
+            self.user_password.reveal()
+        } else {
+            self.owner_password.reveal()
+        }
+    }
+
+    /// What the writer is told.
+    pub(crate) fn stated(&self) -> pdf_syntax::Protection<'_> {
+        pdf_syntax::Protection {
+            user_password: self.user_password.reveal(),
+            owner_password: self.owner_password.reveal(),
+            access: self.access,
+            encrypt_metadata: self.encrypt_metadata,
         }
     }
 
@@ -581,12 +617,7 @@ impl Protect {
             assembly,
             version,
             options,
-            &pdf_syntax::Protection {
-                user_password: protect.user_password.reveal(),
-                owner_password: protect.owner_password.reveal(),
-                access: protect.access,
-                encrypt_metadata: protect.encrypt_metadata,
-            },
+            &protect.stated(),
             &mut pdf_syntax::SystemEntropy,
             out,
         )
@@ -678,6 +709,10 @@ pub enum Plan {
     Redact(redact::RedactPlan),
     /// One damaged document saved whole, and what was lost of it said (ADR 11220).
     Repair(repair::RepairPlan),
+    /// One document written whole without what it still says of its past (ADR 11329).
+    Clean(clean::CleanPlan),
+    /// One document written whole under a password somebody chose, or without one (ADR 11370).
+    Protect(protect::ProtectPlan),
     /// One document edited **in place**, by §7.5.6's incremental update: a page taken out, a
     /// document's pages carried in, or §14.3.3's entries set.
     ///
@@ -707,6 +742,8 @@ impl Plan {
             Self::Weigh(plan) => plan.source,
             Self::Redact(plan) => plan.source,
             Self::Repair(plan) => plan.source,
+            Self::Clean(plan) => plan.source,
+            Self::Protect(plan) => plan.source,
             Self::Update(plan) => plan.source,
             Self::Merge(plan) => plan.inputs.first().map_or(0, |input| input.source),
         }
@@ -795,7 +832,8 @@ impl Plan {
             | Self::Merge(_)
             | Self::Pages(_)
             | Self::Optimize(_)
-            | Self::Smaller(_) => Some(Operation::Assemble),
+            | Self::Smaller(_)
+            | Self::Clean(_) => Some(Operation::Assemble),
             // **Redaction is a content modification, and bit 4 is the residual it falls under.**
             // §12.5.6.23's second phase removes content — none of bits 6 (annotate), 9 (fill) or
             // 11 (assemble pages) — so it is Table 22's "[m]odify the contents of the document by
@@ -803,7 +841,12 @@ impl Plan {
             // here is what makes applying a redaction a policy a host is asked, once, rather
             // than a refusal hard-coded at the point of removal (ADR 1076's shape,
             // `doc/questions/A64`).
-            Self::Redact(_) => Some(Operation::Modify),
+            //
+            // **A password is changed by nobody but the owner** where the document says so:
+            // §7.6.4.1 gives "the ability to change the document's passwords and access permissions"
+            // to whoever opened it with the owner password, and no bit of Table 22 to anybody else.
+            // Bit 4 is the nearest there is (ADR 11373).
+            Self::Redact(_) | Self::Protect(_) => Some(Operation::Modify),
             // The same reading, applied in place: Table 22 bit 11 is "[a]ssemble the document
             // (insert, rotate, or delete pages …)", and two of this verb's three edits are the
             // first and the third of those words. The third edit writes §14.3.3's entries, which
@@ -1631,6 +1674,24 @@ pub enum Origin {
         /// How many indirect objects it was written with.
         objects: u32,
     },
+    /// One document without its past — `clean`'s output.
+    Cleaned {
+        /// Which source.
+        source: usize,
+        /// How many pages it holds.
+        pages: usize,
+        /// What went, what the copy still says, and both sizes.
+        account: Box<clean::Cleaned>,
+    },
+    /// One document under a new password or under none — `protect`'s output, opened again.
+    Protected {
+        /// Which source.
+        source: usize,
+        /// How many pages it holds.
+        pages: usize,
+        /// Whether it has a password.
+        locked: bool,
+    },
     /// One document converted to a part and level of ISO 19005 — `archive`'s output.
     ///
     /// What was *done* to it is `pdf_archive_convert::Converted::conversion`, which is a report rather than
@@ -2051,6 +2112,29 @@ impl Origin {
                 ("pages".to_owned(), Value::count(*pages)),
                 ("objects".to_owned(), Value::Integer(i64::from(*objects))),
             ],
+            Self::Protected {
+                source,
+                pages,
+                locked,
+            } => vec![
+                ("kind".to_owned(), Value::text("protected")),
+                ("source".to_owned(), Value::count(*source)),
+                ("pages".to_owned(), Value::count(*pages)),
+                ("password".to_owned(), Value::Bool(*locked)),
+            ],
+            Self::Cleaned {
+                source,
+                pages,
+                account,
+            } => {
+                let mut fields = vec![
+                    ("kind".to_owned(), Value::text("cleaned")),
+                    ("source".to_owned(), Value::count(*source)),
+                    ("pages".to_owned(), Value::count(*pages)),
+                ];
+                fields.extend(account.to_json());
+                fields
+            }
             Self::Archived {
                 source,
                 target,
@@ -2156,7 +2240,7 @@ pub fn apply(
 /// [`Source`], which is where §7.6.4.1's other password already lives.
 ///
 /// **The protection applies to the verbs that write a whole file through the serializer** —
-/// split, merge, pages, optimize, redact and repair. Any other verb given one is refused rather than run
+/// split, merge, pages, optimize, redact, repair and protect. Any other verb given one is refused rather than run
 /// without it, because a caller that asked for an encrypted output and received a plain one has
 /// been told nothing: `archive` writes a PDF/A file, whose trailer ISO 19005's
 /// `file-structure/no-encryption` forbids to state `/Encrypt`, and the rest write images,
@@ -2184,11 +2268,12 @@ pub fn apply_protected(
                 | Plan::Smaller(_)
                 | Plan::Redact(_)
                 | Plan::Repair(_)
+                | Plan::Protect(_)
         )
     {
         return Err(Refusal::Assembly(
-            "§7.6.4's protection applies to split, merge, pages, optimize, redact and repair, the verbs \
-             that write a whole file; this verb writes no file an encryption dictionary belongs \
+            "§7.6.4's protection applies to split, merge, pages, optimize, redact, repair and protect, the \
+             verbs that write a whole file; this verb writes no file an encryption dictionary belongs \
              in (an archive's PDF/A output may state no /Encrypt)"
                 .to_owned(),
         ));
@@ -2271,6 +2356,14 @@ fn run_plan(
             repair::run(plan, first, sinks, protect, budget, &mut report)?;
             return Ok(report);
         }
+        Plan::Clean(plan) => {
+            let source = sources.get(plan.source).ok_or(Refusal::NoSuchSource {
+                at: plan.source,
+                count: sources.len(),
+            })?;
+            clean::run(plan, first, source, sinks, budget, &mut report)?;
+        }
+        Plan::Protect(plan) => protect::run(plan, first, sinks, protect, budget, &mut report)?,
         Plan::Update(plan) => update::run(plan, &wanted, &opened, sinks, &mut report)?,
     }
     // Asked last: a repair is known when the object it is in has been read (ADR 11065).

@@ -351,10 +351,10 @@ and where is it kept?
 (`crates/viewer-core/src/command.rs`) and hands it to
 `crates/viewer-core/src/viewer/editing.rs::edit`, which does three things in order.
 
-1. **It asks whether the edit may happen.** First, a tab that shows a signature's signed revision
-   is read-only, and `crates/viewer-core/src/viewer/signed_revision.rs::read_only` refuses an edit
+1. **It asks whether the edit may happen.** First, a tab that shows a signature's signed revision,
+   or the file as it was before a save (ADR 11332), is read-only, and `crates/viewer-core/src/viewer/signed_revision.rs::read_only` refuses an edit
    there before anything else: it is not a restriction the document asserts, so no level lifts it
-   — the view is the file as somebody signed it (ADR 3992). The same view declines a form reset or
+   — the view is the file as it was then (ADR 3992). The same view declines a form reset or
    an import out loud, refuses a submission's answer and runs no script, so no path changes a value
    there (`crates/viewer-core/src/interact.rs::unchanging`, ADR 8183). Then the reader's policy, which is
    asked of two restrictions. A document can restrict filling in a form — Table 22's bit 9,
@@ -431,7 +431,8 @@ committed first (`crates/viewer-core/src/viewer/pointer.rs::raise`, ADR 1592); a
 annotation raises that `/Bl` before the new annotation's `/D` (ADR 7936). The host hears
 `Event::Dirty`, which says whether a save would now write something the file does not hold — a
 comparison of the edits themselves and never of a position in the log
-(`crates/pdf-model/src/view/work.rs::Work`, ADR 9527) — and, where a script refused, `Event::Reported`. **Escape is a third command**:
+(`crates/pdf-model/src/view/work.rs::Work`, ADR 9527), and by which a window tells the first change to a
+signed document (ADR 11339) — and, where a script refused, `Event::Reported`. **Escape is a third command**:
 `Command::CancelField` reaches `editing.rs::cancel_field`, and `Open::abandon_field` logs
 `Done::AbandonField`, which puts back what the field showed before the typing began; no commit
 script runs (ADR 2756), and nothing is recalculated, since the typing calculated nothing (ADR 7654).
@@ -686,8 +687,8 @@ toolkit host starts drawing the widget's appearance under its control.
 wrote?
 
 `Command::Save` reaches `crates/viewer-core/src/viewer/editing.rs::save`. A tab showing a
-signature's signed revision refuses the save first, as it refused the edit in stage 3, whatever
-the level (ADR 3992). Then every field still holding typing is committed, the focus staying where
+signature's signed revision, or the file as it was before a save, refuses the save first, as it refused
+the edit in stage 3, whatever the level (ADRs 3992, 11332). Then every field still holding typing is committed, the focus staying where
 it is, so that what the save's scripts read and what it writes is the committed value
 (`editing.rs::commit_every_typing`, ADR 7935). Then `before_save` runs Table 200's `/WS` document script and an XFA form's
 `preSave`, so that whatever they write into a field is in the update; a `preSave` that declines the
@@ -730,7 +731,7 @@ would leave out something the person did is refused whole and nothing is written
    host's `/M` only on what a person made or retyped, ADR 7989, and on what a person made a
    `/CreationDate` at the same instant and an `/NM` of its own, ADR 9376), a free text note
    of the file's own that a person retyped (`write_retypings`), every annotation a person moved,
-   resized or deleted, or an import replaced under its Table 166 `/NM` (ADR 8357)
+   resized, gave another colour (ADR 11380) or deleted, or an import replaced under its Table 166 `/NM` (ADR 8357)
    (`write_rearrangements`: the annotation again under its own number, or the
    page's `/Annots` without it, its objects marked free and its §14.7.5.3 object reference taken out
    of its structure element — found through its `/StructParent`, or searched for from the root where
@@ -780,7 +781,8 @@ would leave out something the person did is refused whole and nothing is written
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
    reader's work marked unsaved (ADR 8415). Either way the line above the page says which it was
    (`crates/viewer-host/src/message_line/about.rs::landed` and `written`, ADR 11213), and after a value was replaced it says that
-   the earlier one is still in the file (ADR 11290). The word goes to the file the bytes were made of, and not to
+   the earlier one is still in the file (ADR 11290), with *Save a Clean Copy…* as its answer: the same bytes go to a confined worker instead,
+   which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). *Save a Copy with a Password…* and *Save a Copy without a Password…* go the same way (ADR 11375). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes
@@ -837,7 +839,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11411, `crates/viewer-host/src/blackout.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, `crates/viewer-host/src/blackout.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

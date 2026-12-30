@@ -34,6 +34,9 @@
 //! chooser, a script's question and a print let through — are records the caller answers, the
 //! window asking each as every window asks it (ADR 2121).
 
+mod about;
+#[cfg(test)]
+mod about_tests;
 #[cfg(test)]
 mod activated_tests;
 mod annotating;
@@ -73,6 +76,9 @@ mod kept_pixels_tests;
 mod kept_settings;
 #[cfg(test)]
 mod kept_settings_tests;
+mod lists;
+#[cfg(test)]
+mod lists_tests;
 #[cfg(test)]
 mod made_again_tests;
 mod message_line;
@@ -136,6 +142,7 @@ use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
 pub use context_menu::AskedKind;
+pub use lists::{AskedList, ListTextKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
@@ -230,6 +237,9 @@ pub struct Window {
     shown: shown::Shown,
     /// ISO 19005's chooser while it is out, answered once by [`Self::archive`] (ADR 2121).
     choosing: Option<viewer_host::archiving::Choosing>,
+    /// What the copy is whose place the caller was asked for, `None` where the place is a plain
+    /// copy's (ADRs 11330, 11375).
+    copying: Option<viewer_host::clean::Copying>,
     /// A script's question while it is out, and when the window last looked for its withdrawal:
     /// answered once by [`Self::answer_script`], or withdrawn by the core past its wait (ADR 1643).
     script: Option<(DocumentId, viewer_core::ScriptQuestion, std::time::Instant)>,
@@ -328,6 +338,7 @@ impl Window {
             bar_said: false,
             shown: shown::Shown::default(),
             choosing: None,
+            copying: None,
             script: None,
             zoom_wheel: viewer_host::ZoomWheel::default(),
             refused,
@@ -354,6 +365,7 @@ impl Window {
         let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
         window.state.keeper = settings.keeper();
         window.state.shelf = window.state.keeper.shelf(CODEC);
+        window.state.files = window.state.keeper.files();
         Ok(window)
     }
 
@@ -1103,6 +1115,7 @@ impl Window {
                     self.state.trace.since_start()
                 ),
             );
+            self.first_frame_shown();
             self.later_open_the_next();
             self.settle();
         }
@@ -1325,15 +1338,36 @@ impl Window {
                 self.presentation(matches!(act, WindowAct::LeaveFullScreen));
                 return ActKind::of(act);
             }
+            // Tools the person hid come back for it; those the document hid do not, which is said here so
+            // that no caller finds out by itself (ADR 11312).
+            WindowAct::GoToPage => {
+                self.state.tools.hidden = false;
+                if !self.state.presenting.chrome().tool_bar {
+                    self.say(viewer_host::tools::NO_PAGE_FIELD);
+                    return (ActKind::Nothing, 0.0);
+                }
+                return ActKind::of(act);
+            }
+            WindowAct::UnlockedCopy => return (self.ask_for_an_unlocked_copy(), 0.0),
+            // The list alone is a dialogue a caller has no call for ([`crate::menu::wants_the_last_files`]).
+            WindowAct::Remembered(wants) => {
+                let _list = self.remembered(wants);
+                return (ActKind::Nothing, 0.0);
+            }
+            WindowAct::SaveCopy => {
+                self.copying = None;
+                return ActKind::of(act);
+            }
             WindowAct::Find
-            | WindowAct::SaveCopy
+            | WindowAct::CleanCopy
+            | WindowAct::EarlierStates
+            | WindowAct::LockedCopy
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges
             | WindowAct::Restrictions
             | WindowAct::Notices
             | WindowAct::FindCommand
-            | WindowAct::GoToPage
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument
@@ -1420,7 +1454,7 @@ impl Window {
             Err(error) => {
                 self.say(&format!(
                     "cannot keep {} open for a second attempt: {error}",
-                    path.display()
+                    viewer_host::place::shown(&path)
                 ));
                 return None;
             }

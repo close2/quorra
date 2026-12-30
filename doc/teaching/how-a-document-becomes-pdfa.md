@@ -534,7 +534,8 @@ A source that does not open at all stops earlier still, in `open_and_consult`, a
 `Refusal::PasswordRequired` at status 8, a password wanted (ADR 11065), or `Refusal::Unopenable` at the
 error status 2: the file, not the converter, stopped the run, and `Refusal::unopened` names the cause for the report (ADR 6269). A caller
 holding several passwords hands them over as a list (`crates/pdf-transform/src/passwords.rs`): each is tried
-in its order after the empty one, and a refusal then says how many were tried, never which (ADR 10238).
+in its order after the empty one, and a refusal then says how many were tried, never which (ADR 10238). Before any of this,
+a person at a terminal has been asked for it, three times at most, and a script never is (ADR 11374).
 
 ```mermaid
 flowchart TD

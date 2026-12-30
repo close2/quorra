@@ -18,7 +18,7 @@ fn document_lasting(path: &Path, dur: &str) {
 }
 
 /// The same, with `catalog` in its catalog besides.
-fn document_stating(path: &Path, catalog: &str, dur: &str) {
+pub(super) fn document_stating(path: &Path, catalog: &str, dur: &str) {
     let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let first = format!(
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Resources << >> /Dur {dur} >>"

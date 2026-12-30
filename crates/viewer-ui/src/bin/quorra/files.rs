@@ -6,7 +6,7 @@
 //! all three hosts make and are stated once in `viewer_host::policy`; what stays here is the
 //! sentence a person in a terminal reads, because that part is this window's.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use viewer_core::Purpose;
 use viewer_host::message_line::{Reply, Subject, about};
@@ -130,17 +130,22 @@ impl App {
             return false;
         };
         let said = match self.copy_place(document) {
-            Some(place) => viewer_host::saving::copied(&place, bytes),
+            Some(copy) if copy.copying.is_some() => {
+                self.make_the_copy(copy, Ok(bytes.into()));
+                return false;
+            }
+            Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
             None => viewer_host::saving::saved(&path, bytes),
         };
         self.said_of_a_save(said)
     }
 
     /// The place chosen for the save of `document` that is being written, once.
-    fn copy_place(&mut self, document: viewer_core::DocumentId) -> Option<PathBuf> {
-        self.copy_to
-            .take_if(|(copied, _)| *copied == document)
-            .map(|(_, place)| place)
+    pub(crate) fn copy_place(
+        &mut self,
+        document: viewer_core::DocumentId,
+    ) -> Option<viewer_host::clean::CopyTo> {
+        self.copy_to.take_if(|copy| copy.document == document)
     }
 
     /// A document on disk saved: its file is copied from the handle the viewer reads it by, and the
@@ -156,8 +161,13 @@ impl App {
             viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return false;
         };
-        if let Some(place) = self.copy_place(document) {
-            let said = viewer_host::saving::copied_with_an_update(&place, &original, update);
+        if let Some(copy) = self.copy_place(document) {
+            if copy.copying.is_some() {
+                let whole = viewer_host::saving::with_an_update(&original, update);
+                self.make_the_copy(copy, whole);
+                return false;
+            }
+            let said = viewer_host::saving::copied_with_an_update(&copy.place, &original, update);
             return self.said_of_a_save(said);
         }
         self.messages.withdraw(Some(document), Subject::WhereToSave);
@@ -205,10 +215,14 @@ impl App {
         }
     }
 
-    /// Reads what the person keeps about saving, where nothing has yet: page one is up, or a save came
-    /// before it.
+    /// Reads the settings page one did not need, where nothing has yet: page one is up, or a save or their
+    /// own card came before it.
     pub(crate) fn read_the_rest_of_the_settings(&mut self) {
-        for said in self.keeper.the_rest(&mut self.look) {
+        let (news, said) = self.keeper.the_rest();
+        for value in &news {
+            self.setting_holds(value);
+        }
+        for said in said {
             viewer_host::say!("note: {said}");
         }
     }
@@ -245,11 +259,17 @@ impl App {
                 self.messages.withdraw(Some(front), Subject::EarlierText);
                 self.keep_setting(viewer_host::kept_settings::Value::EarlierText(false));
             }
+            Reply::ShowSigned(place) => self.show_as_signed(place),
+            Reply::StopCleanCopy => {
+                self.cleaner.stop();
+            }
             Reply::PutBack => self.want_the_changes_back(),
             Reply::ThrowAway => self.throw_the_changes_away(),
             Reply::KeepAnyway => self.keep_the_changes_anyway(),
             Reply::SaveMarked(yes) => self.save_marked(yes),
             Reply::MarkFound(yes) => self.mark_the_found(yes),
+            Reply::RememberFiles(on) => self.remember_files(on),
+            Reply::GoToPage(page) => self.go_where_the_person_stopped(page),
         }
     }
 

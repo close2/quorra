@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use viewer_core::{Command, Query};
+use viewer_host::clean::Copying;
 use viewer_host::message_line::{ActDoes, Reply, Subject};
 use viewer_host::saving::SaveTo;
 use winit::keyboard::{Key, NamedKey};
@@ -150,7 +151,11 @@ fn a_copy_goes_where_it_is_said_and_asks_nothing() {
     let before = std::fs::read(&document).expect("the document");
     let mut app = typed(&document, "Ada");
     let place = directory.join("a copy.pdf");
-    app.copy_to = Some((app.documents.focused(), place.clone()));
+    app.copy_to = Some(viewer_host::clean::CopyTo {
+        document: app.documents.focused(),
+        place: place.clone(),
+        copying: None,
+    });
     app.dispatch(Command::Save);
     assert_eq!(std::fs::read(&document).expect("the document"), before);
     assert!(
@@ -192,5 +197,131 @@ fn what_stays_in_the_file_is_said_until_nobody_wants_to_know() {
         app.viewer.query(Query::Dirty),
         viewer_core::Answer::Dirty(false)
     ));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// Turns the window until the clean copy being made has landed (ADR 11330).
+fn landed(app: &mut App) {
+    let begun = std::time::Instant::now();
+    while app.cleaner.is_running() {
+        assert!(begun.elapsed() < std::time::Duration::from_mins(1));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.look_for_the_made_copy();
+    }
+}
+
+/// *Save a Clean Copy…* as a person goes through it: the ticks, the place, the copy. It holds what they
+/// typed and not what stood there before, the document is still unsaved, and the line says how it went.
+#[test]
+fn a_clean_copy_holds_the_change_and_not_the_past() {
+    let (directory, document) = desk("clean", "her old name");
+    let before = std::fs::read(&document).expect("the document");
+    let mut app = typed(&document, "x");
+    app.ask_for_a_clean_copy();
+    assert!(app.list_card.shown());
+    app.list_key(&Key::Named(NamedKey::Escape));
+    assert!(!app.list_card.shown() && app.list_asks.is_none());
+
+    app.ask_for_a_clean_copy();
+    app.list_key(&Key::Named(NamedKey::Enter));
+    assert!(!app.list_card.shown());
+    let place = directory.join("form.clean.pdf");
+    assert_eq!(app.filing.line.needle, place.to_string_lossy());
+    let clean = Copying::Clean(viewer_host::clean::Without::default());
+    app.save_a_copy(place.clone(), Some(clean));
+    assert_eq!(
+        line(&app),
+        Some((Subject::CleanCopy, vec![Reply::StopCleanCopy]))
+    );
+    landed(&mut app);
+    assert!(matches!(line(&app), Some((Subject::CleanCopy, _))));
+    assert!(app.dirty, "nothing was written of the document itself");
+    assert_eq!(std::fs::read(&document).expect("the document"), before);
+    assert_eq!(files(&directory), ["form.clean.pdf", "form.pdf"]);
+    let copy = std::fs::read(&place).expect("the copy");
+    let copy = pdf_syntax::Document::open(copy).expect("a document");
+    let strings: Vec<_> = (1..=copy.xref().len())
+        .filter_map(|number| {
+            let object = copy.get(pdf_syntax::ObjectId::new(u32::try_from(number).ok()?, 0));
+            object.as_dict()?.get("V")?.as_string().map(<[u8]>::to_vec)
+        })
+        .collect();
+    assert_eq!(strings.len(), 1, "one field");
+    assert!(
+        strings[0].ends_with(b"x") || strings[0] == b"x",
+        "{strings:?}"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// *Save a Copy with a Password…* as a person goes through it: the password twice, the place, the copy,
+/// which holds what they changed and opens with the password alone. Neither the files beside it nor
+/// anything the window said or keeps to say has the password.
+#[test]
+fn a_copy_with_a_password_opens_only_with_it() {
+    const SECRET: &str = "zither anchovy bulldozer";
+    let (directory, document) = desk("locked", "her old name");
+    let mut app = typed(&document, "x");
+    app.ask_for_a_lock(false);
+    for letters in [SECRET, SECRET] {
+        for letter in letters.chars() {
+            app.list_key(&Key::Character(letter.to_string().as_str()));
+        }
+        app.list_key(&Key::Named(NamedKey::Enter));
+    }
+    assert!(!app.list_card.shown(), "the second Enter takes it");
+    let place = directory.join("form.with-password.pdf");
+    assert_eq!(app.filing.line.needle, place.to_string_lossy());
+    let Some(crate::filing::Asks::Copy(Some(copying))) = app.filing.files.take() else {
+        unreachable!("the place of the copy is asked for")
+    };
+    app.save_a_copy(place.clone(), Some(copying));
+    landed(&mut app);
+    assert!(app.dirty, "nothing was written of the document itself");
+    let copy = std::fs::read(&place).expect("the copy");
+    assert!(pdf_syntax::Document::open(copy.clone()).is_err());
+    let limits = pdf_syntax::Limits::default();
+    let opened = pdf_syntax::Document::open_with_password(copy, limits, SECRET).expect("opens");
+    assert_eq!(opened.ends().len(), 1);
+
+    let said = format!("{:?}{:?}", app.messages, app.filing.line);
+    assert!(said.contains("opens only with it"), "{said}");
+    assert!(!said.contains(SECRET), "{said}");
+    for file in files(&directory) {
+        let bytes = std::fs::read(directory.join(&file)).expect("a file");
+        let holds = bytes
+            .windows(SECRET.len())
+            .any(|window| window == SECRET.as_bytes());
+        assert!(!holds, "{file}");
+    }
+
+    app.ask_for_a_lock(true);
+    app.list_key(&Key::Named(NamedKey::Escape));
+    assert!(app.list_asks.is_none());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// *Earlier States…*: the state before the save opens in a tab of its own (ADR 11332).
+#[test]
+fn an_earlier_state_opens_beside_the_document() {
+    let (directory, document) = desk("states", "her old name");
+    let mut app = typed(&document, "x");
+    app.look.save = SaveTo::IntoTheFile;
+    app.dispatch(Command::Save);
+    drop(app);
+    let mut app = window_on(&document, viewer_host::ReaderWords::default());
+    app.first_page_seen();
+    let of = app.documents.focused();
+    assert_eq!(app.viewer.states_of(of), 2);
+    app.list_the_earlier_states();
+    app.list_key(&Key::Named(NamedKey::ArrowDown));
+    app.list_key(&Key::Named(NamedKey::Enter));
+    let begun = std::time::Instant::now();
+    while app.documents.focused() == of {
+        assert!(begun.elapsed() < std::time::Duration::from_mins(1));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.open_the_next();
+    }
+    assert_eq!(value_of(&app, "name").as_deref(), Some("her old name"));
     let _ = std::fs::remove_dir_all(&directory);
 }

@@ -57,12 +57,14 @@ mod archive;
 mod commands;
 mod comments;
 mod context_menu;
+mod list;
 mod listing;
 mod message_line;
 mod noting;
 mod panel_keys;
 mod print;
 mod rich;
+mod settings;
 mod spoken;
 mod tools;
 
@@ -71,11 +73,13 @@ pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
 pub use comments::{CommentsPane, On, Seen};
 pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
+pub use list::{ListCard, ListPress};
 pub use message_line::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
 };
 pub use noting::{MarkedButtons, NoteCard, NotePress, Over};
 pub use print::{a_page, print_card};
+pub use settings::{Done, SettingsCard, SettingsPress};
 pub use spoken::panel_aloud;
 pub use tools::{StripPlace, TOOLS_HEIGHT, ToolPart, ToolStrip, TypedField, moved_down};
 
@@ -4190,14 +4194,11 @@ impl PasswordCard {
     }
 }
 
-/// How wide the question and the menu are, in logical pixels.
+/// How wide the question is, in logical pixels.
 ///
-/// Wider than [`PASSWORD_WIDTH`] because both carry a document's own reasons, which are sentences
+/// Wider than [`PASSWORD_WIDTH`] because it carries a document's own reasons, which are sentences
 /// this program did not choose the length of.
 const RESTRICTION_WIDTH: f32 = 560.0;
-
-/// How the levels' rows are indented, in logical pixels per depth.
-const RESTRICTION_INDENT: f32 = 18.0;
 
 /// The row the keyboard is on.
 const RESTRICTION_CURSOR: Color = Color {
@@ -4206,31 +4207,6 @@ const RESTRICTION_CURSOR: Color = Color {
     b: 0.98,
     a: 1.0,
 };
-
-/// The mark on the level that stands, and the one on the levels that do not.
-///
-/// Two characters rather than a colour, because a tick that was only a shade would say nothing to
-/// a person who cannot see the shade — and this window draws its own chrome, so nothing else
-/// would.
-const RESTRICTION_MARKS: [char; 2] = ['\u{25cf}', '\u{25cb}'];
-
-/// One row of the restrictions menu as the card draws it: its depth, its words and its note.
-///
-/// A heading is its label; a level is the label behind a filled or an empty mark, for the tick
-/// every other toolkit draws. §12.7.6.2's group has the same three depths (ADR 1291).
-fn row_words(row: &viewer_host::Row) -> (f32, String, &'static str) {
-    let level =
-        |chosen: bool, label: &str| format!("{} {label}", RESTRICTION_MARKS[usize::from(!chosen)]);
-    match row {
-        viewer_host::Row::Scope { label, note, .. } | viewer_host::Row::Machine { label, note } => {
-            (0.0, (*label).to_owned(), *note)
-        }
-        viewer_host::Row::Operation { label, .. } => (1.0, (*label).to_owned(), ""),
-        viewer_host::Row::Act { label, note } => (1.0, (*label).to_owned(), *note),
-        viewer_host::Row::Level(entry) => (2.0, level(entry.chosen, entry.label), ""),
-        viewer_host::Row::ActLevel(entry) => (2.0, level(entry.chosen, entry.label), ""),
-    }
-}
 
 /// `CLAUDE.md`'s *ask* level, as a card this window draws for itself.
 ///
@@ -4514,276 +4490,6 @@ fn shorten(lines: &mut Vec<(pdf_font::shaping::Label, bool)>, reasons: Range<usi
     );
 }
 
-/// `CLAUDE.md`'s four levels, as the menu this window draws for itself.
-///
-/// **A menu without a menu bar, and driven by the keyboard**, which is what this window's chrome
-/// is: the About card and the password card are answered by keys too, because there is no window
-/// manager behind any of them. What it offers is `viewer_host::Restrictions::rows` unchanged —
-/// the same list the `gtk4::MenuButton` and the `QMenuBar` nest, drawn flat because a card is a
-/// list already (ADR 1145).
-#[derive(Debug, Clone, Default)]
-pub struct RestrictionsCard {
-    /// Whether the card is over the page.
-    pub shown: bool,
-    /// The menu as `viewer-host` states it, taken when the card goes up.
-    rows: Vec<viewer_host::Row>,
-    /// Which row the keyboard is on — always a level, never a heading.
-    at: usize,
-}
-
-impl RestrictionsCard {
-    /// Puts the menu up, or takes it down, with the levels as they stand now.
-    ///
-    /// The rows are taken here rather than held, because what the menu says is a function of two
-    /// policies that change while the window is up.
-    pub fn toggle(&mut self, rows: Vec<viewer_host::Row>) {
-        self.shown = !self.shown;
-        self.rows = rows;
-        if self.shown {
-            self.at = self.next_level(0, 1).unwrap_or(0);
-        }
-    }
-
-    /// Takes the rows again without moving the keyboard — what a choice leaves behind.
-    ///
-    /// Separate from [`Self::toggle`] because the menu stays up when a level is set: a person
-    /// setting three of them should not have to open it three times, and the tick has to follow
-    /// the choice.
-    pub fn refill(&mut self, rows: Vec<viewer_host::Row>) {
-        self.rows = rows;
-    }
-
-    /// Takes it down.
-    pub fn hide(&mut self) {
-        self.shown = false;
-        self.rows = Vec::new();
-    }
-
-    /// Moves the keyboard to the next level in a direction, stepping over the headings.
-    ///
-    /// Answers whether it moved: a card at its last row redraws nothing rather than wrapping,
-    /// which is what every other list in this window does.
-    pub fn move_by(&mut self, by: isize) -> bool {
-        let Some(at) = self.next_level(self.at.saturating_add_signed(by), by) else {
-            return false;
-        };
-        let moved = at != self.at;
-        self.at = at;
-        moved
-    }
-
-    /// What choosing the row the keyboard is on would mean.
-    #[must_use]
-    pub fn chosen(&self) -> Option<viewer_host::Chose> {
-        match self.rows.get(self.at) {
-            Some(viewer_host::Row::Level(entry)) => Some(entry.chose),
-            _ => None,
-        }
-    }
-
-    /// The level of an act a document asks this machine to do that the keyboard is on, where it
-    /// is on one — §12.7.6.2's submission or §O.2.1's `ef` (ADRs 1291, 1331).
-    #[must_use]
-    pub fn act_level(&self) -> Option<viewer_host::ActLevel> {
-        match self.rows.get(self.at) {
-            Some(viewer_host::Row::ActLevel(entry)) => Some(entry.level),
-            _ => None,
-        }
-    }
-
-    /// A press at `at`, in the window's device pixels: the row under it becomes the one the
-    /// keyboard is on, and the answer is whether that row is one a person can choose.
-    ///
-    /// **The pointer answers the same rows the arrows do**, and choosing still goes through the
-    /// one path Enter takes, so a click and a key cannot mean two things. A press on a heading, on
-    /// the card's last line or beside the card chooses nothing and moves nothing.
-    pub fn press(&mut self, at: (f32, f32), width: u32, height: u32, scale: f32) -> bool {
-        if !self.shown {
-            return false;
-        }
-        let layout = self.layout(width, height, scale);
-        let (x, y) = at;
-        let within = x >= layout.left && x < layout.left + layout.card_wide;
-        let from_top = y - (layout.top + layout.pad);
-        if !within || from_top < 0.0 {
-            return false;
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a non-negative distance in pixels divided by a line height: a small row count"
-        )]
-        let row = layout
-            .first
-            .saturating_add((from_top / layout.line) as usize);
-        if row >= layout.beyond {
-            return false;
-        }
-        match self.rows.get(row) {
-            Some(viewer_host::Row::Level(_) | viewer_host::Row::ActLevel(_)) => {
-                self.at = row;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Where the card and its rows are, for a window this size: [`Self::draw`] and
-    /// [`Self::press`] read the one answer, so a row is pressed where it is drawn.
-    fn layout(&self, width: u32, height: u32, scale: f32) -> CardLayout {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a window's extent in pixels, which is thousands"
-        )]
-        let (wide, tall) = (width as f32, height as f32);
-        let size = TEXT_SIZE * scale;
-        let pad = CARD_PADDING * scale;
-        let line = size * 1.5;
-        let card_wide = RESTRICTION_WIDTH * scale;
-        // As many rows as the window has room for, and the keyboard's row kept inside them: a
-        // whole menu is taller than most windows and the alternative to scrolling it is
-        // a menu whose last operations cannot be reached.
-        let room = ((tall - pad * 4.0 - line * 2.0) / line).floor().max(1.0);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a row count derived from a window's height, bounded by the line above"
-        )]
-        let room = (room as usize).min(self.rows.len());
-        let first = self.at.saturating_sub(room.saturating_sub(1));
-        let beyond = first.saturating_add(room).min(self.rows.len());
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a row count bounded by the window's own height"
-        )]
-        let card_tall = pad * 2.0 + line * (beyond.saturating_sub(first) as f32 + 1.0);
-        CardLayout {
-            first,
-            beyond,
-            left: (wide - card_wide).max(0.0) / 2.0,
-            top: (tall - card_tall).max(0.0) / 2.0,
-            card_wide,
-            card_tall,
-            line,
-            size,
-            pad,
-        }
-    }
-
-    /// The first row at or after `from` in a direction that a person can choose.
-    fn next_level(&self, from: usize, by: isize) -> Option<usize> {
-        let mut at = from;
-        loop {
-            match self.rows.get(at) {
-                None => return None,
-                Some(viewer_host::Row::Level(_) | viewer_host::Row::ActLevel(_)) => {
-                    return Some(at);
-                }
-                Some(_) => at = at.checked_add_signed(if by < 0 { -1 } else { 1 })?,
-            }
-        }
-    }
-
-    /// The card, in device pixels of the window.
-    #[must_use]
-    pub fn draw(
-        &self,
-        chrome: &Chrome,
-        width: u32,
-        height: u32,
-        scale: f32,
-    ) -> Option<DisplayList> {
-        if !self.shown {
-            return None;
-        }
-        let CardLayout {
-            first,
-            beyond,
-            left,
-            top,
-            card_wide,
-            card_tall,
-            line,
-            size,
-            pad,
-        } = self.layout(width, height, scale);
-        let shown = &self.rows[first..beyond];
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a window's extent in pixels, which is thousands"
-        )]
-        let mut list = dimmed(width as f32, height as f32);
-        rectangle(&mut list, (left, top, card_wide, card_tall), CARD_PAPER);
-        let mut baseline = top + pad + size;
-        for (index, row) in shown.iter().enumerate() {
-            let on = first.saturating_add(index) == self.at;
-            if on {
-                rectangle(
-                    &mut list,
-                    (left, baseline - size, card_wide, line),
-                    RESTRICTION_CURSOR,
-                );
-            }
-            let (depth, text, note) = row_words(row);
-            let ink = CARD_INK;
-            let bold = depth < 1.5;
-            let after = chrome.text(
-                &mut list,
-                &text,
-                (left + pad + depth * RESTRICTION_INDENT * scale, baseline),
-                size,
-                Style {
-                    bold,
-                    italic: false,
-                },
-                ink,
-            );
-            if !note.is_empty() {
-                chrome.text(
-                    &mut list,
-                    &format!("  {note}"),
-                    (after, baseline),
-                    size,
-                    Style::default(),
-                    DIMMED,
-                );
-            }
-            baseline += line;
-        }
-        chrome.text(
-            &mut list,
-            "↑ ↓ to move   ·   Enter or a click to set   ·   Escape to close",
-            (left + pad, baseline),
-            size,
-            Style::default(),
-            DIMMED,
-        );
-        Some(list)
-    }
-}
-
-/// Where [`RestrictionsCard`] puts itself and its rows, in the window's device pixels.
-struct CardLayout {
-    /// The first row shown.
-    first: usize,
-    /// One past the last row shown.
-    beyond: usize,
-    /// The card's left edge.
-    left: f32,
-    /// The card's top edge.
-    top: f32,
-    /// The card's width.
-    card_wide: f32,
-    /// The card's height.
-    card_tall: f32,
-    /// One row's height.
-    line: f32,
-    /// The text's size.
-    size: f32,
-    /// The card's padding.
-    pad: f32,
-}
-
 /// A list the size of the window, with the page dimmed under it.
 ///
 /// The page is still there and is still the document, so it is dimmed rather than covered — the
@@ -4902,8 +4608,7 @@ impl Refusal {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHOICE_ROWS, ChoiceList, Chrome, PASSWORD_ECHO, PasswordCard, RestrictionsCard, Set,
-        Sidebar, Style,
+        CHOICE_ROWS, ChoiceList, Chrome, PASSWORD_ECHO, PasswordCard, Set, Sidebar, Style,
     };
     use pdf_render::{Color, DisplayList};
 
@@ -5224,191 +4929,6 @@ mod tests {
         card.clear();
         assert!(card.shown, "clearing is not the same as answering");
         assert!(card.take().is_empty());
-    }
-
-    /// The menu's keyboard steps over the headings, both ways, and stops at the ends.
-    ///
-    /// **A list with unreachable entries is the defect this asserts against.** Every operation's
-    /// levels sit under two headings, so a cursor that did not skip them would land on a row that
-    /// chooses nothing — and one that skipped them by counting rather than by kind would walk
-    /// past the first level of every operation the day a heading gains a line.
-    #[test]
-    fn the_menus_keyboard_lands_only_on_levels() {
-        let standing = viewer_host::Restrictions::new(viewer_core::RestrictionPolicy::default());
-        let mut card = RestrictionsCard::default();
-        card.toggle(standing.rows());
-        assert!(card.shown);
-        let (mut chosen, mut acts) = (Vec::new(), Vec::new());
-        loop {
-            match (card.chosen(), card.act_level()) {
-                (Some(chose), None) => chosen.push(chose),
-                (None, Some(level)) => acts.push(level),
-                other => panic!("the cursor is on one level and nothing else: {other:?}"),
-            }
-            if !card.move_by(1) {
-                break;
-            }
-        }
-        // Every operation's four levels under the window's heading and five under the document's,
-        // which is `viewer_host::Restrictions::entries`' own count. The number of operations is
-        // `RestrictionPolicy::OPERATIONS`'s rather than a figure written here, because a policy
-        // that grew an entry would otherwise leave this passing over a menu missing nine rows.
-        let operations = viewer_core::RestrictionPolicy::OPERATIONS.len();
-        assert_eq!(chosen.len(), operations * 4 + operations * 5);
-        // And the machine's acts, last: §12.7.6.2's four, §O.2.1's, a document's scripts, a launched
-        // document, a media clip, §12.7.6.4's import, Table 29's full screen, a print job's
-        // losses, §12.6.4.8's link and §12.6.4.3's file beside (ADRs 1291, 1331, 1616, 2185, 3201,
-        // 3991, 4829, 6693).
-        let expected: Vec<viewer_host::ActLevel> = viewer_host::Submissions::ALL
-            .map(viewer_host::ActLevel::Submissions)
-            .into_iter()
-            .chain(
-                viewer_host::EmbeddedDocuments::ALL.map(viewer_host::ActLevel::EmbeddedDocuments),
-            )
-            .chain(viewer_host::Scripts::ALL.map(viewer_host::ActLevel::Scripts))
-            .chain(
-                viewer_host::LaunchedDocuments::ALL.map(viewer_host::ActLevel::LaunchedDocuments),
-            )
-            .chain(viewer_host::MediaFiles::ALL.map(viewer_host::ActLevel::MediaFiles))
-            .chain(viewer_host::ImportedData::ALL.map(viewer_host::ActLevel::ImportedData))
-            .chain(viewer_host::FullScreen::ALL.map(viewer_host::ActLevel::FullScreen))
-            .chain(viewer_host::printing::PrintLosses::ALL.map(viewer_host::ActLevel::PrintLosses))
-            .chain(viewer_host::Links::ALL.map(viewer_host::ActLevel::Links))
-            .chain(viewer_host::RemoteDocuments::ALL.map(viewer_host::ActLevel::RemoteDocuments))
-            .collect();
-        assert_eq!(acts, expected);
-        assert!(
-            chosen.iter().any(|chose| chose.level.is_none()),
-            "the document's way back to the window's level is reachable"
-        );
-        // Backwards to the top, and no further.
-        while card.move_by(-1) {}
-        assert_eq!(card.chosen(), chosen.first().copied());
-        card.hide();
-        assert!(!card.shown);
-        assert_eq!(card.chosen(), None);
-    }
-
-    /// §O.2.1's act is on the card with its four levels, `ask` ticked, and choosing one through the
-    /// card's own path moves the tick there and nowhere else (ADR 1331).
-    #[test]
-    fn the_card_offers_the_embedded_documents_levels_and_ticks_the_chosen_one() {
-        let ticks = |restrictions: viewer_host::Restrictions| -> Vec<String> {
-            restrictions
-                .rows()
-                .iter()
-                .filter(|row| {
-                    matches!(row, viewer_host::Row::ActLevel(entry)
-                        if entry.level.act() == viewer_host::Act::OpeningEmbedded)
-                })
-                .map(|row| crate::chrome::row_words(row).1)
-                .collect()
-        };
-        let mut restrictions =
-            viewer_host::Restrictions::new(viewer_core::RestrictionPolicy::default());
-        let marked = |chosen: bool, word: &str| {
-            format!(
-                "{} {word}",
-                crate::chrome::RESTRICTION_MARKS[usize::from(!chosen)]
-            )
-        };
-        assert_eq!(
-            ticks(restrictions),
-            [
-                marked(false, "refuse"),
-                marked(true, "ask"),
-                marked(false, "warn"),
-                marked(false, "open")
-            ]
-        );
-        let heading = restrictions
-            .rows()
-            .iter()
-            .map(crate::chrome::row_words)
-            .find(|(_, label, _)| label == viewer_host::OPENING_EMBEDDED)
-            .map(|(depth, _, note)| (depth, note));
-        assert_eq!(
-            heading,
-            Some((
-                1.0,
-                "Opening a file carried inside the document, where the address of the \
-                         document asks for it"
-            )),
-            "the act heads its levels at the operations' depth, with what it is"
-        );
-        let mut card = RestrictionsCard::default();
-        card.toggle(restrictions.rows());
-        let warn = viewer_host::ActLevel::EmbeddedDocuments(viewer_host::EmbeddedDocuments::Warn);
-        while card.act_level() != Some(warn) {
-            assert!(card.move_by(1), "the level is reachable by the keyboard");
-        }
-        let Some(level) = card.act_level() else {
-            panic!("on a level");
-        };
-        restrictions.set(level);
-        assert_eq!(
-            restrictions.embedded_documents(),
-            viewer_host::EmbeddedDocuments::Warn
-        );
-        assert_eq!(
-            ticks(restrictions),
-            [
-                marked(false, "refuse"),
-                marked(false, "ask"),
-                marked(true, "warn"),
-                marked(false, "open")
-            ]
-        );
-    }
-
-    /// A press lands on the row drawn under it, and only a level is taken.
-    ///
-    /// Row by row down the card as `layout` places it: every row the keyboard can reach is
-    /// reachable by a press at its middle and answers what the keyboard answers there, and a press
-    /// on a heading moves nothing. Beside the card, nothing.
-    #[test]
-    fn a_press_takes_the_level_drawn_under_it() {
-        let (width, height, scale) = (800, 4000, 1.0);
-        let standing = viewer_host::Restrictions::new(viewer_core::RestrictionPolicy::default());
-        let mut card = RestrictionsCard::default();
-        card.toggle(standing.rows());
-        let layout = card.layout(width, height, scale);
-        assert_eq!(
-            (layout.first, layout.beyond),
-            (0, standing.rows().len()),
-            "a window this tall shows every row"
-        );
-        let middle = layout.left + layout.card_wide / 2.0;
-        let mut levels = 0;
-        for (index, row) in standing.rows().iter().enumerate() {
-            #[expect(clippy::cast_precision_loss, reason = "a row index, which is dozens")]
-            let y = layout.top + layout.pad + layout.line * (index as f32 + 0.5);
-            let before = (card.chosen(), card.act_level());
-            let took = card.press((middle, y), width, height, scale);
-            match row {
-                viewer_host::Row::Level(entry) => {
-                    assert!(took, "row {index}");
-                    assert_eq!(card.chosen(), Some(entry.chose), "row {index}");
-                    levels += 1;
-                }
-                viewer_host::Row::ActLevel(entry) => {
-                    assert!(took, "row {index}");
-                    assert_eq!(card.act_level(), Some(entry.level), "row {index}");
-                    levels += 1;
-                }
-                _ => {
-                    assert!(!took, "row {index} is a heading");
-                    assert_eq!((card.chosen(), card.act_level()), before, "row {index}");
-                }
-            }
-        }
-        assert!(levels > 0);
-        assert!(!card.press(
-            (layout.left - 1.0, layout.top + layout.pad),
-            width,
-            height,
-            scale
-        ));
     }
 
     /// A card that is not shown draws nothing at all, which is what keeps it off every frame.

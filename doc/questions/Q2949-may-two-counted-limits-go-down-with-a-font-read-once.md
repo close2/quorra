@@ -13,7 +13,7 @@ once. Of the six documents counted, two start more cheaply than their band allow
 | what is counted | band today | read now | proposed band |
 |---|---|---|---|
 | start, `PDF20_AN001-BPC`, first frame | 9764 .. 9962 | 9451 | 9356 .. 9546 |
-| start, `xfa_filled_imm1344e`, first frame | 3131 .. 3195 | 3031 | 3000 .. 3062 |
+| start, `xfa_filled_imm1344e`, first frame | 3131 .. 3195 | 3073 | 3042 .. 3104 |
 
 Nothing became dearer in the start. The page turn was not counted by this round; a row there can fall under its band for the same reason.
 

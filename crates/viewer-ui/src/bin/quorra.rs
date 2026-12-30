@@ -111,6 +111,8 @@ mod files;
 mod filing;
 #[path = "quorra/find.rs"]
 mod find;
+#[path = "quorra/lists.rs"]
+mod lists;
 #[path = "quorra/media_window.rs"]
 mod media_window;
 #[path = "quorra/message_line.rs"]
@@ -125,8 +127,14 @@ mod pictures;
 mod presentation;
 #[path = "quorra/printer.rs"]
 mod printer;
+#[path = "quorra/remembering.rs"]
+mod remembering;
+#[path = "quorra/settings.rs"]
+mod settings;
 #[path = "quorra/sidebar.rs"]
 mod sidebar;
+#[path = "quorra/start.rs"]
+mod start;
 #[path = "quorra/surface.rs"]
 mod surface;
 #[path = "quorra/timing.rs"]
@@ -253,6 +261,11 @@ fn open_document(
             restrictions,
         ))),
     );
+    // This window has no control of a toolkit's to lay over a check box, so the page shows one
+    // where the file gives it no look (ADR 11363).
+    drop(viewer.handle(Command::Delegate(
+        pdf_model::view::WidgetAppearances::Operated,
+    )));
     // **§12.8.1's third question, §8.10.4's target documents and §8.11.4.4's two categories about
     // the reader, answered by whoever started this program and by nobody else.** Rule 2: the core
     // has no filesystem and no clock, so the party that turns `--trust-anchors` into RFC 5280
@@ -392,6 +405,7 @@ fn main() {
     let archive = reader.archive.clone();
     let trusting = reader.trusting();
     let typing_language = reader.typing_language.clone();
+    let words = reader.clone();
     let preferences = viewer_host::Preferences::stated(&reader);
     launch.mark("arguments");
 
@@ -483,6 +497,7 @@ fn main() {
         standing,
         archive,
         trusting,
+        reader: words,
         typing_language,
         preferences,
         separations,

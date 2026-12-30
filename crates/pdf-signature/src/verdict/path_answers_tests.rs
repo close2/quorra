@@ -74,7 +74,10 @@ fn a_signer_revoked_before_the_signature_is_not_hidden_by_its_authoritys_later_r
     );
     assert_eq!(
         verdict(&both, Acceptance::UnknownRevocationAccepted),
-        Verdict::Reserved(Reservation::Revoked { position: 0 }),
+        Verdict::Reserved(Reservation::Revoked {
+            position: 0,
+            from: Instant::from_unix_seconds(STAMPED.unix_seconds() - DAY)
+        }),
         "{both:?}"
     );
 

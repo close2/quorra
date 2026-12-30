@@ -15,13 +15,12 @@ pub mod in_a_window;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
-
 use pdf_model::view::MarkFill;
 use viewer_core::{Answer, Command, DocumentId, Edit, Marking, Marks, Query, Viewer};
 
 pub use crate::annotating::the_selected;
 use crate::answering::Answering;
+use crate::clean::CopyTo;
 use crate::message_line::{Messages, Subject, about};
 use every_place::{Came, Found, Search};
 
@@ -73,7 +72,7 @@ pub struct Here<'a> {
 #[derive(Debug)]
 struct HeldSave {
     /// The place it goes to, where it is a copy.
-    copy: Option<(DocumentId, PathBuf)>,
+    copy: Option<CopyTo>,
 }
 
 /// What a window remembers of the marks of one document.
@@ -118,11 +117,7 @@ impl BlackOut {
     /// question stands in the line. `copy` is the place of a copy that was asked for, kept with it.
     ///
     /// It is asked once for the marks there are, and again when there are others.
-    pub fn holds_a_save(
-        &mut self,
-        here: &mut Here<'_>,
-        copy: &mut Option<(DocumentId, PathBuf)>,
-    ) -> bool {
+    pub fn holds_a_save(&mut self, here: &mut Here<'_>, copy: &mut Option<CopyTo>) -> bool {
         let marks = here.viewer.marks(here.document);
         if !marks.any() || self.left_in == Some(marks) {
             return false;
@@ -140,7 +135,7 @@ impl BlackOut {
     pub fn save_answered(
         &mut self,
         here: &mut Here<'_>,
-        copy: &mut Option<(DocumentId, PathBuf)>,
+        copy: &mut Option<CopyTo>,
         yes: bool,
     ) -> bool {
         here.messages

@@ -20,6 +20,8 @@ pub enum Card {
     Question,
     /// The archive's list of targets.
     Archive,
+    /// The ticks of a clean copy, or a file's earlier states.
+    List,
     /// The print panel, by what it asks now: a panel whose question has changed is another card.
     Print(crate::print_route::panel::Stage),
 }

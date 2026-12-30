@@ -212,7 +212,8 @@ struct PanelEntry {
     /// Table 99's `/Locked`, for [`RowKind::Toggle`]: "\[t]he state of a locked group cannot be
     /// changed through the user interface of an interactive PDF processor."
     locked: bool,
-    /// The `/EmbeddedFiles` key `quorra_extract` takes, for [`RowKind::Extract`].
+    /// The `/EmbeddedFiles` key `quorra_extract` takes, for [`RowKind::Extract`]; the words the line
+    /// begins with, for [`RowKind::Type`].
     name: String,
     /// The languages the label is in, as runs: [`PanelRow::languages`], which a layer panel's
     /// rows fill (§14.9.2.1's "names for optional content groups").
@@ -221,6 +222,8 @@ struct PanelEntry {
     change: Option<Change>,
     /// Whether it is the name of the rows after it.
     heading: bool,
+    /// What a row of *About* does, which no number names ([`Panel::says`]).
+    says: Option<RowAction>,
 }
 
 /// Whether the document has what a line of *What I Changed* says: `QUORRA_STANDS_*`.
@@ -364,7 +367,19 @@ impl Panel {
             .ok_or(Status::OutOfRange)
     }
 
-    /// The `/EmbeddedFiles` key for a [`RowKind::Extract`] row, and `""` for any other.
+    /// What a row of *About* does (`viewer_host::about`).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such row, and [`Status::WrongKind`] for a row of another
+    /// list.
+    pub(crate) fn says(&self, row: usize) -> Result<&RowAction, Status> {
+        let row = self.rows.get(row).ok_or(Status::OutOfRange)?;
+        row.says.as_ref().ok_or(Status::WrongKind)
+    }
+
+    /// The `/EmbeddedFiles` key for a [`RowKind::Extract`] row, the words the line of a
+    /// [`RowKind::Type`] row begins with, and `""` for any other.
     ///
     /// # Errors
     ///
@@ -429,12 +444,12 @@ fn push_panel(rows: &[PanelRow], depth: u32, into: &mut Vec<PanelEntry>) {
             RowAction::BackTo(_) => (RowKind::BackTo, (0, 0), false, false, String::new()),
             RowAction::TakeOut(_) => (RowKind::TakeOut, (0, 0), false, false, String::new()),
             RowAction::CopyChanges => (RowKind::CopyChanges, (0, 0), false, false, String::new()),
-            // The fields of *About*, which the lists of this interface do not have yet.
-            RowAction::Type { .. }
-            | RowAction::Say { .. }
-            | RowAction::TakeOutKnown(_)
-            | RowAction::SaveKnown
-            | RowAction::Inert => (RowKind::Inert, (0, 0), false, false, String::new()),
+            RowAction::Type { value, .. } => (RowKind::Type, (0, 0), false, false, value.clone()),
+            RowAction::Say { .. } | RowAction::TakeOutKnown(_) => {
+                (RowKind::Say, (0, 0), false, false, String::new())
+            }
+            RowAction::SaveKnown => (RowKind::SaveKnown, (0, 0), false, false, String::new()),
+            RowAction::Inert => (RowKind::Inert, (0, 0), false, false, String::new()),
         };
         let does = |at| Change {
             at,
@@ -458,6 +473,8 @@ fn push_panel(rows: &[PanelRow], depth: u32, into: &mut Vec<PanelEntry>) {
             languages: row.languages.clone(),
             change,
             heading: row.emphasis,
+            says: matches!(kind, RowKind::Type | RowKind::Say | RowKind::SaveKnown)
+                .then(|| row.action.clone()),
         });
         push_panel(&row.children, depth.saturating_add(1), into);
     }

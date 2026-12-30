@@ -7,7 +7,7 @@ use pdf_syntax::ObjectId;
 use super::authorizing::deliver;
 use super::layout::damage;
 use super::pointer::is_widget;
-use super::{DocumentId, Standing, Viewer};
+use super::{Allowed, DocumentId, Standing, Viewer};
 #[cfg(doc)]
 use crate::Command;
 #[cfg(doc)]
@@ -895,6 +895,23 @@ impl Viewer {
         )
     }
 
+    /// What the document in front says against `operation` and what this reader's level makes of it, for
+    /// an operation a window carries out itself: `Self::standing` asked before it begins, where every
+    /// other one asks when a command arrives.
+    #[must_use]
+    pub fn allowed(&self, operation: pdf_model::restriction::Operation) -> Allowed {
+        let Some(document) = self.focused else {
+            return Allowed::Freely;
+        };
+        match self.standing(document, operation, None, None) {
+            Standing::Proceed => Allowed::Freely,
+            Standing::Warn(_) => Allowed::Warned,
+            Standing::Ask(_) => Allowed::Asked,
+            Standing::Refuse(Event::Refused { notes, .. }) => Allowed::Refused(notes),
+            Standing::Refuse(_) => Allowed::Refused(Vec::new()),
+        }
+    }
+
     /// `pdf_model::restriction::decide` at a stated level, worded.
     ///
     /// Separate from [`Self::standing`] because §12.11.6 is asked of a document that is not in
@@ -1362,6 +1379,11 @@ fn appended_pages(id: DocumentId, unwritten: usize, without: Vec<String>) -> Vec
     events
 }
 
+/// `nothing_to_save`'s sentence, which a host keeps to itself where the save is the first step of
+/// something else.
+pub const NOTHING_TO_SAVE: &str = "there was nothing to save, so the file is written as it was \
+                                   opened, with no update appended (ISO 32000-2 §7.5.4)";
+
 /// What a save with nothing to write says. §7.5.4 gives a section "one or more cross-reference
 /// subsections", so it appends nothing, and the host is handed the file as it was opened; a save-as
 /// still has a file to write, and the person is told why it is the same one (ADR 4021).
@@ -1369,11 +1391,7 @@ fn nothing_to_save(id: DocumentId, unchanged: bool) -> Option<Event> {
     unchanged.then(|| Event::Reported {
         document: id,
         page: None,
-        notes: vec![
-            "there was nothing to save, so the file is written as it was opened, with no update \
-             appended (ISO 32000-2 §7.5.4)"
-                .to_owned(),
-        ],
+        notes: vec![NOTHING_TO_SAVE.to_owned()],
     })
 }
 

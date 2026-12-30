@@ -94,6 +94,8 @@ pub struct Words {
     settings: Settings,
     /// The reader's other words, which become the four commands sent before the first document.
     reader: ReaderWords,
+    /// What an organisation fixed, which no word changes ([`crate::kept_settings::company`]).
+    held: Vec<crate::kept_settings::Value>,
 }
 
 impl Words {
@@ -111,6 +113,17 @@ impl Words {
         word: &OsStr,
         rest: &mut impl Iterator<Item = W>,
     ) -> Result<Option<Taken>, WordError> {
+        let taken = self.take_one(word, rest)?;
+        self.hold();
+        Ok(taken)
+    }
+
+    /// [`Self::take`], as though no organisation had a say.
+    fn take_one<W: Into<OsString>>(
+        &mut self,
+        word: &OsStr,
+        rest: &mut impl Iterator<Item = W>,
+    ) -> Result<Option<Taken>, WordError> {
         if self.reader.take(word, rest)? {
             self.settings.scripts = self.reader.scripts;
             return Ok(Some(Taken::Reader));
@@ -118,7 +131,7 @@ impl Words {
         let spelt = word.to_string_lossy();
         if let Some((constant, value)) = crate::kept_settings::look(&spelt) {
             // How the window looks before its document is known (ADR 11240).
-            self.stands(value?);
+            self.stands(&value?);
             return Ok(Some(Taken::Setting(constant)));
         }
         // Obeyed before any word is read ([`crate::kept_settings::at_launch`] and its `list`), so
@@ -126,6 +139,7 @@ impl Words {
         for known in [
             crate::kept_settings::AS_DELIVERED,
             crate::kept_settings::SETTINGS,
+            crate::kept_settings::PRIVATE,
         ] {
             if word == known {
                 return Ok(Some(Taken::Setting(known)));
@@ -134,10 +148,26 @@ impl Words {
         Ok(self.settings.take(&spelt)?.map(Taken::Setting))
     }
 
-    /// What the person's file of settings says, before the words are read that are nearer than it.
-    pub(crate) fn stands(&mut self, value: crate::kept_settings::Value) {
-        value.put(&mut self.settings, &mut self.reader.look);
-        self.reader.scripts = self.settings.scripts;
+    /// What a file of settings says, before the words are read that are nearer than it.
+    pub(crate) fn stands(&mut self, value: &crate::kept_settings::Value) {
+        value.put(&mut self.settings, &mut self.reader);
+    }
+
+    /// What an organisation fixed: every word from now on leaves it as it is.
+    pub(crate) fn held_to(&mut self, held: Vec<crate::kept_settings::Value>) {
+        self.held = held;
+        self.hold();
+    }
+
+    /// Puts back what an organisation fixed. What page one does not need waits for it as it always
+    /// does ([`crate::kept_settings::Keeper::the_rest`]), save where a word just stated another.
+    fn hold(&mut self) {
+        for value in self.held.clone() {
+            let name = value.name();
+            if !name.waits_for_page_one() || crate::kept_settings::is_stated(self, name) {
+                self.stands(&value);
+            }
+        }
     }
 
     /// One of the reader's words with its value, as [`Self::take`] reads it after the word.
@@ -147,14 +177,16 @@ impl Words {
     /// The [`WordError`] [`ReaderWords::take`] refuses the word and value with; nothing changes.
     pub fn state(&mut self, word: ReaderWord, value: &OsStr) -> Result<(), WordError> {
         self.reader
-            .take(OsStr::new(word.word()), &mut std::iter::once(value))
-            .map(|_| ())
+            .take(OsStr::new(word.word()), &mut std::iter::once(value))?;
+        self.hold();
+        Ok(())
     }
 
     /// Whether a revocation status nobody could establish is accepted
     /// (`super::ACCEPT_UNKNOWN_REVOCATION`).
-    pub const fn accept_unknown_revocation(&mut self, accept: bool) {
+    pub fn accept_unknown_revocation(&mut self, accept: bool) {
         self.reader.accept_unknown_revocation = accept;
+        self.hold();
     }
 
     /// Whether a signature is called valid where ETSI TS 119 312 no longer admits its suite
@@ -182,13 +214,15 @@ impl Words {
     pub fn set(&mut self, policy: Policy, level: Level) -> Result<(), SettingError> {
         self.settings.set(policy, level)?;
         self.reader.scripts = self.settings.scripts;
+        self.hold();
         Ok(())
     }
 
     /// RFC 0008 section 6.3's level, in both halves.
-    pub const fn scripts(&mut self, level: Scripts) {
+    pub fn scripts(&mut self, level: Scripts) {
         self.settings.scripts = level;
         self.reader.scripts = level;
+        self.hold();
     }
 
     /// One restriction's level, every other operation's where it stood.

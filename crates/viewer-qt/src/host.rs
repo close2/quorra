@@ -33,7 +33,7 @@
 //! the status line and the window's placement, [`input`] the keys and the pointer, [`tabs`] the
 //! strip of open documents, [`faces`] the machine's faces, [`panels`] the seven panels, [`find`] the
 //! find bar, [`forms`] §12.7's placed controls, [`notes`] §12.5.6.14's popups, [`questions`] the
-//! dialogues a person answers, [`restrictions`] the levels menu, and [`printing`] RFC 0004's print
+//! dialogues a person answers, [`settings`] the dialogue of settings, and [`printing`] RFC 0004's print
 //! path. What a document asks of this machine is carried out by `viewer_host::native_window` for
 //! every window, and this one holds the dialogue (ADR 2105).
 
@@ -47,6 +47,7 @@ mod faces;
 mod find;
 mod forms;
 mod input;
+mod lists;
 mod message_line;
 mod notes;
 mod noting;
@@ -57,8 +58,8 @@ mod presentation;
 mod printing;
 mod questions;
 mod react;
-mod restrictions;
 mod ribbon;
+mod settings;
 mod stand_in;
 mod tabs;
 #[cfg(test)]
@@ -72,7 +73,7 @@ use std::path::{Path, PathBuf};
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Command, DocumentId, FormField};
 use viewer_host::native_window::{
-    Asked, DOCUMENT, Launch, NativeWindow, Refusals, Showing, WindowState,
+    Asked, DOCUMENT, Launch, NativeWindow, OnTheDesktop, Refusals, Showing, WindowState,
 };
 use viewer_host::panel::Tab;
 use viewer_host::trace::{Topic, Trace};
@@ -325,7 +326,13 @@ pub struct Host {
     /// With the names a removal is chosen from, and none for a file to attach.
     files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// The file the dialogue of *Save a Copy…* asks about.
-    copy_of: Option<viewer_host::OpenedOver<()>>,
+    copy_of: Option<viewer_host::OpenedOver<Option<viewer_host::clean::Copying>>>,
+    /// The list that is up with the file it was put up over, what it shows, and what stands in it.
+    list: Option<(
+        viewer_host::OpenedOver<viewer_host::list_dialogue::ListOf>,
+        viewer_host::list_dialogue::ListAsked,
+        viewer_host::list_dialogue::ListAnswer,
+    )>,
     /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
     /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).
     free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
@@ -388,8 +395,11 @@ fn nothing_changed() -> QtUpdate {
         choose_document: false,
         files: 0,
         copy: false,
+        list: false,
         free_text: false,
-        preferences: false,
+        settings: false,
+        settings_moved: false,
+        hears_settings: false,
         fresh_copy: false,
         typing_language: false,
         placement: false,
@@ -561,6 +571,7 @@ impl Host {
             clipboard: String::new(),
             files_of: None,
             copy_of: None,
+            list: None,
             free_text: None,
             marks_words: false,
         })
@@ -584,6 +595,16 @@ impl NativeWindow for Host {
 
     fn say(&mut self, what: &str) {
         Self::say(self, what);
+    }
+
+    fn on_the_desktop(&mut self, told: OnTheDesktop) {
+        let (paths, gone) = match told {
+            OnTheDesktop::Opened(path) => (vec![path], false),
+            OnTheDesktop::Forgotten(paths) => (paths, true),
+        };
+        for path in paths {
+            crate::bridge::ffi::tell_the_desktop(&path.to_string_lossy(), gone);
+        }
     }
 
     fn note(&mut self, what: &str) {
@@ -641,7 +662,17 @@ impl NativeWindow for Host {
     }
 
     fn offer_preferences(&mut self) {
-        self.update.preferences = true;
+        self.update.settings = true;
+    }
+
+    /// Qt watches the folder itself, on its own loop, so no thread of this program's waits.
+    fn hears_the_settings(&mut self) -> Option<Box<dyn FnMut() -> bool + Send>> {
+        self.update.hears_settings = true;
+        None
+    }
+
+    fn settings_moved(&mut self) {
+        self.update.settings_moved = true;
     }
 
     fn offer_fresh_copy(&mut self, question: &viewer_host::saving::FreshCopyQuestion) {

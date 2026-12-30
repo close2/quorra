@@ -367,3 +367,92 @@ fn words_that_lie_turned_stay_on_the_page() {
         assert_eq!(delegated, expected, "/Rotate {rotate}, /R {against}");
     }
 }
+
+/// Check boxes and radio buttons the file gives no look, on and off, one beside another, and one
+/// that has a border of its own; a text field with nothing in it is at the end.
+fn lookless_buttons() -> Vec<u8> {
+    const RADIO: u32 = 1 << 15;
+    let widget = |number: u32, rect: [u32; 4], entries: &str| {
+        format!(
+            "{number} 0 obj\n<< /Type /Annot /Subtype /Widget /T (f{number}) /F 4 \
+             /Rect [{} {} {} {}] {entries} >>\nendobj\n",
+            rect[0], rect[1], rect[2], rect[3]
+        )
+    };
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields \
+         [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 9 0 R] /DA (/Helv 0 Tf 0 g) >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] \
+         /Annots [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 9 0 R] >>\nendobj\n{}{}{}{}{}{}",
+        PAGE.0,
+        PAGE.1,
+        widget(4, UNTICKED, "/FT /Btn"),
+        widget(5, TICKED, "/FT /Btn /V /Yes /AS /Yes"),
+        widget(6, RADIO_OFF, &format!("/FT /Btn /Ff {RADIO}")),
+        widget(7, RADIO_ON, &format!("/FT /Btn /Ff {RADIO} /V /a /AS /a")),
+        widget(8, BORDERED, "/FT /Btn /MK << /BC [1 0 0] >>"),
+        widget(9, EMPTY_TEXT, "/FT /Tx"),
+    );
+    assembled(&body)
+}
+
+/// The widgets of [`lookless_buttons`].
+const UNTICKED: [u32; 4] = [10, 10, 30, 30];
+const TICKED: [u32; 4] = [40, 10, 60, 30];
+const RADIO_OFF: [u32; 4] = [70, 10, 90, 30];
+const RADIO_ON: [u32; 4] = [100, 10, 120, 30];
+const BORDERED: [u32; 4] = [130, 10, 150, 30];
+const EMPTY_TEXT: [u32; 4] = [10, 60, 90, 80];
+
+/// ADR 11363: §12.7.5.2.3 has a button's states drawn from streams the file states, and a page a
+/// person fills in at a window with no controls of its own shows one where there are none, so that
+/// it can be seen before it is pressed. Nobody else's page gains a mark, and no other field does.
+#[test]
+fn a_button_with_no_look_is_seen_where_the_page_is_the_form() {
+    let plain = drawn_from(lookless_buttons(), WidgetAppearances::Drawn);
+    let operated = drawn_from(lookless_buttons(), WidgetAppearances::Operated);
+    for rect in [UNTICKED, TICKED, RADIO_OFF, RADIO_ON] {
+        assert_eq!(ink(&plain, rect), 0, "{rect:?} as the file states it");
+        assert!(ink(&operated, rect) > 40, "{rect:?} as a person sees it");
+    }
+    assert!(ink(&operated, TICKED) > ink(&operated, UNTICKED));
+    assert!(ink(&operated, RADIO_ON) > ink(&operated, RADIO_OFF));
+    for rect in [BORDERED, EMPTY_TEXT] {
+        assert_eq!(
+            ink(&plain, rect),
+            ink(&operated, rect),
+            "{rect:?} is shown by the file, or is no button"
+        );
+    }
+    assert!(ink(&plain, BORDERED) > 0);
+}
+
+/// The box is the screen's: a printed sheet says what the file says (ADR 11363).
+#[test]
+fn a_printed_page_has_no_box_the_file_does_not_state() {
+    let document = Document::open(lookless_buttons()).expect("the fixture is a valid PDF");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let commands = |appearances, purpose| {
+        let mut view = ViewState::of(&document);
+        view.set_widget_appearances(appearances);
+        view.set_purpose(purpose);
+        pdf_model::content::interpret_with(&document, &page, &view)
+            .display_list
+            .commands()
+            .len()
+    };
+    for purpose in [
+        pdf_model::optional_content::Purpose::Print,
+        pdf_model::optional_content::Purpose::Export,
+    ] {
+        assert_eq!(
+            commands(WidgetAppearances::Operated, purpose),
+            commands(WidgetAppearances::Drawn, purpose)
+        );
+    }
+    let screen = pdf_model::optional_content::Purpose::View;
+    assert!(
+        commands(WidgetAppearances::Operated, screen) > commands(WidgetAppearances::Drawn, screen)
+    );
+}

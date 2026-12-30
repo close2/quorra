@@ -240,6 +240,7 @@ impl App {
             }
             Some(CarriedOut::InTheBoxOf(comment, act)) => self.note_from_a_menu(comment, act),
             Some(CarriedOut::Close(tab)) => self.close_the_tab(tab),
+            Some(CarriedOut::ShowSigned(place)) => self.show_as_signed(place),
         }
     }
 

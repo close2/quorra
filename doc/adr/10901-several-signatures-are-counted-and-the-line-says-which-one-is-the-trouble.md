@@ -1,6 +1,6 @@
 # 10901 — Several signatures are counted, and the line says which one is the trouble
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2.
+Status: accepted, built by ADR 11338 (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2.
 
 ## Context
 

@@ -154,14 +154,21 @@ impl App {
         }
     }
 
-    /// Something done at the box, and what came of it sent and said.
+    /// Something done at the box, and what came of it sent and said. A name given there is the setting's,
+    /// and kept as one changed on the card of settings is.
     fn at_the_box(
         &mut self,
         done: impl FnOnce(&mut Noting, &dyn Answering, &mut Preferences) -> Came,
     ) {
+        let before = self.preferences.author_text();
         let came = done(&mut self.noting, &self.viewer, &mut self.preferences);
         for command in came.send {
             self.dispatch(command);
+        }
+        let name = self.preferences.author_text();
+        if name != before {
+            self.reader.annotation_author = Some(name.clone());
+            self.keep_setting(viewer_host::kept_settings::Value::Author(Some(name)));
         }
         if let Some(said) = came.said {
             tell!("note: {said}");

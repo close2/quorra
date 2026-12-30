@@ -40,7 +40,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|
 | About Quorra | | missing beneath | ADR 10989 |
 | · | | | |
-| Settings… (elsewhere *Preferences…*) | ⌘, | there elsewhere: ⇧⌘P names the command-line words | ADR 10754 |
+| Settings… (elsewhere *Settings…*) | ⌘, | there elsewhere: a card, by ⌘, or ⇧⌘P | ADR 10754 |
 | · | | | |
 | Services ▸ | | not read: the system's own menu | |
 | Hide Quorra; Hide Others; Show All | ⌘H; ⌥⌘H | not read: the system's own menu | |
@@ -52,14 +52,17 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
 | Open… |  | ⌘O | there elsewhere: by its key only | not in this window | ⌘O |  |
-| Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath | missing |  | ADR 10978 |
-| Reopen Closed Tab |  | ⇧⌘T | missing beneath | missing |  | ADR 10978 |
+| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | missing: the C interface hands no list over | missing |  | ADR 10978, 11402 |
+| Reopen Closed Tab |  | ⇧⌘T | missing in this window only | missing |  | ADR 10978, 11404 |
+| Open What Was Open Last Time |  |  | missing in this window only | missing |  | ADR 10978, 11402 |
+| Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | missing in this window only | missing |  | ADR 11402 |
 | · | | | | | | |
 | Save |  | ⌘S | there elsewhere: by its key only | by its key | ⌘S; writes a new file beside the old | ADR 10842, 11288 |
 | Save a Copy… |  | ⇧⌘S | missing beneath | missing |  | ADR 10842, 11290 |
 | Save Goes ▸ | Into This File; Beside It |  | missing: the C interface offers no choice of it | missing |  | ADR 11288 |
-| Save a Clean Copy… |  |  | missing; beneath only partly: the writer is in `quorra-transform` | missing |  | ADR 10842 |
-| Save a Copy with a Password… |  |  | missing in every window; beneath it is there | missing |  | ADR 10974 |
+| Save a Clean Copy… |  |  | missing beneath | missing |  | ADR 10842, 11329, 11330 |
+| Save a Copy with a Password… |  |  | missing beneath | missing |  | ADR 10974, 11370, 11373, 11375 |
+| Save a Copy without a Password… |  |  | missing beneath | missing |  | ADR 10974, 11370, 11373, 11375 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) | missing |  | ADR 10963, 10964, 10958 |
 | · | | | | | | |
 | Print… |  | ⌘P | there elsewhere: by its key only | by its key | ⌘P | ADR 11061, 11067 |
@@ -241,10 +244,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Attach a File… |  |  | there elsewhere: by its key only | not in this window | ⌘D; in Edit | ADR 10838 |
 | Remove an Attached File… |  |  | there elsewhere: by its key only | not in this window | ⌘Del; in Edit |  |
 | What Else Is in This File… |  |  | missing; beneath only partly | missing |  | ADR 10956 |
-| Earlier States… |  |  | missing; beneath only partly: signed ones can be opened | missing |  | ADR 10842, 11071 |
+| Earlier States… |  |  | missing beneath | missing |  | ADR 10842, 11071, 11332 |
 | Open as a Folder |  |  | missing in every window; beneath it is there | missing |  | ADR 11070 |
 | · | | | | | | |
-| What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: a card, by its key | by its key | R, and a menu for each question | ADR 10754 |
+| What This Document May Do… | a row for each thing it forbids: As in Settings, Allow Anyway, Obey the Document, Ask Me, Allow with a Warning | R | there elsewhere: a card, by its key | by its key | R | ADR 10754 |
 | My Tasks ▸ | tasks kept from a dialogue |  | missing beneath | missing |  | ADR 11050 |
 
 In *View*, *Customize Toolbar…* stands beneath *Tool Bar*, as Apple has it. *Rotate View* and *Rotate Pages* are two commands (ADR 10753).
@@ -318,7 +321,7 @@ Control-click opens the menu of what lies under the pointer. **None of them is t
 | a layer | Show · Show Only This · — · Rename · Lock · Print It |
 | an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
 | a comment in the panel | Go There · Reply · Done · Delete |
-| a tab | Close Tab · Close the Others · — · Show in Finder · Copy the Path · Split ▸ |
+| a tab | Close Tab · Reopen Closed Tab · Open Recent… · Close the Others · — · Show in Finder · Copy the Path · Split ▸ |
 | a line of the message bar | what the line itself offers, and Hide It |
 | the row or the task bar | Change the Row… · Hide the Task Bar |
 
@@ -329,17 +332,18 @@ A small window with a page for each heading; no button in the toolbar.
 | page | setting | ours today | ADR |
 |---|---|---|---|
 | Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
-|  | Page layout for documents that ask for none | missing beneath; the layouts are there | 10754 |
+|  | Page layout for documents that ask for none | there; kept | 10754, 11241, 11346 |
 |  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
-|  | Draw text without a font in a substitute | missing in this window only | 4141 |
-| Comments and Forms | Name on comments | missing in this window only: its key names the command-line words instead | 4191 |
-|  | Language typed in forms | missing in this window only: its key names the command-line words instead | 4991 |
+|  | Draw text without a font in a substitute | there; kept | 4141, 11347 |
+| Comments and Forms | Name on comments | there; kept | 4191, 11347 |
+|  | Language typed in forms | there; kept | 4991, 11347 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there elsewhere: a card; asked for one document and gone with it | 1145 |
-| Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
+| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there; kept, with the ten things a document may ask of this machine | 1145, 11240, 11346 |
+| Signatures | whom to believe; ask issuers; time server | there: the two folders, and what holds when an issuer does not answer; kept. Asking issuers is under *What a Document May Do*. Missing beneath: a time server | 10910, 10912, 10922, 11347 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
 | Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
-|  | memory for decoded pictures | missing in this window only: its key names the command-line words instead | 4191 |
-|  | save into the file, or beside it | missing beneath: always beside | 10842 |
+|  | memory for decoded pictures | there; kept | 4191, 11347 |
+|  | save into the file, or beside it | there; kept | 10842, 11288 |
+|  | the note that earlier text is still in the file; the language you read | there; kept | 11290, 11347 |

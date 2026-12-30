@@ -19,7 +19,7 @@ pub(super) fn asks_where(window: &mut (impl NativeWindow + ?Sized), command: &Co
     if !matches!(command, Command::Save) || window.message_row() == 0 {
         return false;
     }
-    read_the_rest(window);
+    super::settings::read_the_rest(window);
     let state = window.state_mut();
     let front = state.documents.focused();
     let file = state.viewer.file_of(front);
@@ -34,15 +34,6 @@ pub(super) fn asks_where(window: &mut (impl NativeWindow + ?Sized), command: &Co
     true
 }
 
-/// Reads what the person keeps about saving, where nothing has yet: page one is up, or a save came
-/// before it ([`crate::kept_settings::Keeper::the_rest`]).
-pub(super) fn read_the_rest(window: &mut (impl NativeWindow + ?Sized)) {
-    let state = window.state_mut();
-    for said in state.keeper.the_rest(&mut state.look) {
-        window.tell(&said);
-    }
-}
-
 /// The person said where saves go: kept, and the save that asked is made.
 pub(super) fn goes(window: &mut (impl NativeWindow + ?Sized), to: SaveTo) {
     let state = window.state_mut();
@@ -51,6 +42,20 @@ pub(super) fn goes(window: &mut (impl NativeWindow + ?Sized), to: SaveTo) {
     state.messages.withdraw(Some(front), Subject::WhereToSave);
     window.keep(Value::Save(to));
     window.make_the_held_save();
+}
+
+/// Whether `notes` say of `document` that there was nothing to save, while the save is the first step of
+/// a clean copy: that one has something to write all the same.
+pub(super) fn is_only_the_first_step(
+    state: &super::WindowState,
+    document: DocumentId,
+    notes: &[String],
+) -> bool {
+    notes == [viewer_core::NOTHING_TO_SAVE]
+        && state
+            .copy_to
+            .as_ref()
+            .is_some_and(|copy| copy.document == document && copy.copying.is_some())
 }
 
 /// Writes `update` of `document`, whose own file is at `path`: into it, beside it, or as the copy
@@ -65,8 +70,13 @@ pub(super) fn written(
         window.written((document, save), Err(crate::asker::ASKER_GONE.to_owned()));
         return;
     };
-    if let Some(place) = window.copy_place(document) {
-        let said = copied_with_an_update(&place, &original, update);
+    if let Some(copy) = window.copy_place(document) {
+        if copy.copying.is_some() {
+            let whole = crate::saving::with_an_update(&original, update);
+            super::clean_copies::make(window, copy, whole);
+            return;
+        }
+        let said = copied_with_an_update(&copy.place, &original, update);
         window.written((document, save), said);
         return;
     }

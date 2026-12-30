@@ -28,12 +28,14 @@ except `merge`. The document is parsed in a confined worker.
 | `merge` | `a.pdf:1-5 b.pdf` `--collate` `--info Key=value` | 3221 | fields of one name and different kind or value: exit 4; no password for each input |
 | `pages` | `--delete` `--rotate` `--move` `--insert` | 3251 | one document only; a second copy of a page with a field is refused; no replace, crop, size or labels |
 | `optimize` | `--no-prune` `--object-streams` `--recompress` `--compression-level` `--linearize` `--images quality=n` | 3276 | `downsample=` is refused by name at 2522; no account of what takes the room |
+| `protect` | `--none` `--owner` `--forbid print,copy,change,fill` | under `protect:` | one document; the copy has no earlier state and no signature |
 | `redact` | `--image-samples` `--partial-output` | 3146 | applies marks; a window makes them (ADR 11410) |
 | `archive` | see below | 3309 | |
 | `attachments` | `--list` `--save-all` `--save` `--attach` `--name` `--description` `--date` `--to-page` `--rect` `--icon` `--lang` `--remove` | 3158, 3514 | cannot replace one in place |
 
-For every verb: `--report=json` `--strict` `--quiet-warnings` `--password-fd` `--encrypt-owner-fd` `--encrypt-user-fd` `--in-process`
-`--replace-input` `--restrictions` (3529 to 3557). A password is never an argument, because other users of the machine can read arguments.
+For every verb: `--report=json` `--strict` `--quiet-warnings` `--password-fd` `--password-file` `--encrypt-owner-fd` `--encrypt-owner-file`
+`--encrypt-user-fd` `--encrypt-user-file` `--in-process` `--replace-input` `--restrictions`. A password is never an argument, because other users of the machine
+can read arguments; a person at a terminal is asked for it, three times at most (ADR 11374).
 
 **Statuses** (`crates/pdf-transform/src/lib.rs:1317`): 0 clean, 1 usage, 2 the file defeated us, 3 written with warnings, 4 refused by name, 5 refused
 in part, 6 the program could not run.
@@ -63,7 +65,7 @@ No program of its own. `quorra-retrieve archive-check <file> <target>` answers i
 not, since the status speaks of the question having been answered. `pdf_model::pdfua` checks for accessibility and only our writers ask it.
 
 `quorra-retrieve` answers besides: `document` `outline` `sections` `structure` `text` `page` `section`, with `--annotations` `--subtype`
-`--no-artifacts` `--logical` `--in-process`. Always JSON, never plain text; pages count from 0. No password can be given.
+`--no-artifacts` `--logical` `--in-process`. Always JSON, never plain text; pages count from 0. A password comes as it does to `quorra-transform`.
 
 ## `quorra-draw`
 
@@ -87,8 +89,8 @@ own printing can do odd, even and backwards (`crates/viewer-host/src/printing.rs
 
 | Face | Command | At |
 |---|---|---|
-| Linux | `quorrafs [--allow-other] [--foreground] [--machine-fonts] [--password-fd n] [--lang tag] <file.pdf> <mountpoint>` | `crates/pdf-fuse/src/main.rs:104` |
-| Windows | `quorrafs-projected <document.pdf> <root>`, `--install`; no password | `crates/pdf-projfs/src/main.rs:55` |
+| Linux | `quorrafs [--allow-other] [--foreground] [--machine-fonts] [--password-fd n \| --password-file file] [--lang tag] <file.pdf> <mountpoint>` | `crates/pdf-fuse/src/main.rs:104` |
+| Windows | `quorrafs-projected <document.pdf> <root>`, `--password-fd`, `--password-file`, `--install` | `crates/pdf-projfs/src/main.rs:55` |
 | KDE | the address `pdf:/`, read and write | `kio/src/pdfworker.cpp:442` |
 
 Inside (`crates/pdf-vfs/src/layout.rs`): `pages/`, `renders/150/` and `renders/300/`, `images/`, `text/`, `attachments/`, `meta/`. Deleting a page's file

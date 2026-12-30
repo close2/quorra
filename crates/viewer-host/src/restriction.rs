@@ -167,22 +167,38 @@ pub const DOCUMENT_NOTE: &str =
 ///
 /// Not a fifth level — `CLAUDE.md` names four — but the absence of one, which is why it appears
 /// under [`DOCUMENT`] and nowhere else.
-pub const INHERIT: &str = "use the window's level";
+pub const INHERIT: &str = "As in Settings";
+
+/// The four levels as a person reads them, in the settings, in *What This Document May Do* and in every
+/// window's menu: what happens where the document forbids the thing.
+///
+/// Each is right beside the thing's name alone. *Printing: Off* reads as printing switched off, and
+/// means that the ban is (ADR 11349). `pdf_model::restriction::Level::as_str`'s words are those of the
+/// command line and of the file of settings, where the word before them says what is off.
+#[must_use]
+pub const fn in_words(level: RestrictionLevel) -> &'static str {
+    match level {
+        RestrictionLevel::Off => "Allow Anyway",
+        RestrictionLevel::On => "Obey the Document",
+        RestrictionLevel::Ask => "Ask Me",
+        RestrictionLevel::Warn => "Allow with a Warning",
+    }
+}
 
 /// What a window says when a document asks for §12.2's `/HideMenubar`: the command menus go and
-/// the levels' menu stays.
+/// a button for the levels stands in their place.
 ///
 /// **A documented choice, and `CLAUDE.md` principle 3 is what decides it.** Table 147's entry is
 /// "\[a] flag specifying whether to hide the interactive PDF processor's menu bar when the document
 /// is active". The bar of `quorra-gtk` and `quorra-qt` holds two things: the key table's command
-/// menus, which the flag hides and whose every command stays on its key (ADR 4140), and the menu of
-/// the reader's own restriction levels, which it does not — obeying the flag over *that* menu would
+/// menus, which the flag hides and whose every command stays on its key (ADR 4140), and the way to
+/// the reader's own restriction levels, which it does not — obeying the flag over *that* would
 /// let a file take away the control over what that file is allowed to do. "\[A] restriction a
 /// reader cannot switch off is a restriction imposed on the reader by somebody else's file, and
 /// this program is the reader's." What is kept is not kept in silence, which is trap 5: it is
 /// answered with this sentence (ADR 1145; `doc/questions/A2234`, ADR 6189).
 pub const NOT_THE_DOCUMENTS_TO_HIDE: &str = "this document asks to hide the menu bar, and the \
-     menus are hidden; every command is still on its key. The menu What This Document May Do \
+     menus are hidden; every command is still on its key. What This Document May Do \
      stays, because that is yours to decide (ISO 32000-2 §12.2's /HideMenubar)";
 
 /// Said where a level of the document's own is picked after another file took the front: the menu showed
@@ -439,7 +455,7 @@ pub struct Chose {
 /// what a single flat list would have made both of them do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
-    /// `pdf_model::restriction::Level::as_str`'s word, or [`INHERIT`].
+    /// [`in_words`]' words, or [`INHERIT`].
     pub label: &'static str,
     /// Whether this is the level that stands now — what a toolkit draws a tick or a radio for.
     pub chosen: bool,
@@ -642,9 +658,9 @@ pub fn act_chosen(level: ActLevel) -> String {
 #[must_use]
 pub fn chosen(chose: Chose) -> String {
     format!(
-        "{} is now {} {}",
+        "{} is now \"{}\" {}",
         RestrictionPolicy::word(chose.operation),
-        chose.level.map_or(INHERIT, |level| level.level().as_str()),
+        chose.level.map_or(INHERIT, in_words),
         match chose.scope {
             Scope::Window => "in this window",
             Scope::Document => "for this document",
@@ -683,6 +699,22 @@ pub struct Restrictions {
     links: crate::Links,
     /// What §12.6.4.3's other file is opened at — `ask` until a person picks another (ADR 1227).
     remote_documents: crate::RemoteDocuments,
+}
+
+/// The levels `act` can have, the strictest first, in the order every window lists them.
+pub(crate) fn levels_of(act: Act) -> [ActLevel; 4] {
+    match act {
+        Act::Submitting => Submissions::ALL.map(ActLevel::Submissions),
+        Act::OpeningEmbedded => EmbeddedDocuments::ALL.map(ActLevel::EmbeddedDocuments),
+        Act::RunningScripts => Scripts::ALL.map(ActLevel::Scripts),
+        Act::LaunchedDocuments => LaunchedDocuments::ALL.map(ActLevel::LaunchedDocuments),
+        Act::HandingMedia => MediaFiles::ALL.map(ActLevel::MediaFiles),
+        Act::ImportingData => crate::ImportedData::ALL.map(ActLevel::ImportedData),
+        Act::EnteringFullScreen => crate::FullScreen::ALL.map(ActLevel::FullScreen),
+        Act::PrintingWithLosses => crate::printing::PrintLosses::ALL.map(ActLevel::PrintLosses),
+        Act::OpeningLinks => crate::Links::ALL.map(ActLevel::Links),
+        Act::OpeningRemote => crate::RemoteDocuments::ALL.map(ActLevel::RemoteDocuments),
+    }
 }
 
 impl Restrictions {
@@ -811,20 +843,8 @@ impl Restrictions {
     /// The four levels of one act, and which of them stands.
     #[must_use]
     pub fn act_entries(self, act: Act) -> Vec<ActEntry> {
-        let levels: [ActLevel; 4] = match act {
-            Act::Submitting => Submissions::ALL.map(ActLevel::Submissions),
-            Act::OpeningEmbedded => EmbeddedDocuments::ALL.map(ActLevel::EmbeddedDocuments),
-            Act::RunningScripts => Scripts::ALL.map(ActLevel::Scripts),
-            Act::LaunchedDocuments => LaunchedDocuments::ALL.map(ActLevel::LaunchedDocuments),
-            Act::HandingMedia => MediaFiles::ALL.map(ActLevel::MediaFiles),
-            Act::ImportingData => crate::ImportedData::ALL.map(ActLevel::ImportedData),
-            Act::EnteringFullScreen => crate::FullScreen::ALL.map(ActLevel::FullScreen),
-            Act::PrintingWithLosses => crate::printing::PrintLosses::ALL.map(ActLevel::PrintLosses),
-            Act::OpeningLinks => crate::Links::ALL.map(ActLevel::Links),
-            Act::OpeningRemote => crate::RemoteDocuments::ALL.map(ActLevel::RemoteDocuments),
-        };
         let stands = self.level_of(act);
-        levels
+        levels_of(act)
             .into_iter()
             .map(|level| ActEntry {
                 label: level.as_str(),
@@ -956,7 +976,7 @@ impl Restrictions {
             .into_iter()
             .map(named)
             .map(|level| Entry {
-                label: level.level().as_str(),
+                label: in_words(level),
                 chosen: stands == Some(level),
                 chose: Chose {
                     scope,
@@ -1032,6 +1052,14 @@ mod tests {
     };
     use pdf_model::restriction::Operation;
     use viewer_core::{Command, RestrictionLevel, RestrictionPolicy, RestrictionScope};
+
+    /// What a person reads for the four levels, in the order every window lists them.
+    const LEVELS: [&str; 4] = [
+        "Allow Anyway",
+        "Obey the Document",
+        "Ask Me",
+        "Allow with a Warning",
+    ];
 
     /// The levels a menu offers for one operation in one scope, in the order it offers them.
     fn levels(rows: &[Row], scope: Scope, operation: Operation) -> Vec<(&'static str, bool)> {
@@ -1181,14 +1209,14 @@ mod tests {
                 .into_iter()
                 .map(|(label, _)| label)
                 .collect();
-            assert_eq!(window, ["off", "on", "ask", "warn"], "{operation:?}");
+            assert_eq!(window, LEVELS, "{operation:?}");
             let document: Vec<&str> = levels(&rows, Scope::Document, operation)
                 .into_iter()
                 .map(|(label, _)| label)
                 .collect();
             assert_eq!(
                 document,
-                ["off", "on", "ask", "warn", INHERIT],
+                [LEVELS[0], LEVELS[1], LEVELS[2], LEVELS[3], INHERIT],
                 "{operation:?}"
             );
         }
@@ -1207,19 +1235,19 @@ mod tests {
         assert_eq!(
             levels(&rows, Scope::Window, Operation::Extract),
             [
-                ("off", false),
-                ("on", true),
-                ("ask", false),
-                ("warn", false)
+                (LEVELS[0], false),
+                (LEVELS[1], true),
+                (LEVELS[2], false),
+                (LEVELS[3], false)
             ]
         );
         assert_eq!(
             levels(&rows, Scope::Document, Operation::Extract),
             [
-                ("off", false),
-                ("on", false),
-                ("ask", false),
-                ("warn", false),
+                (LEVELS[0], false),
+                (LEVELS[1], false),
+                (LEVELS[2], false),
+                (LEVELS[3], false),
                 (INHERIT, true)
             ]
         );
@@ -1232,10 +1260,10 @@ mod tests {
         assert_eq!(
             levels(&rows, Scope::Document, Operation::Extract),
             [
-                ("off", false),
-                ("on", false),
-                ("ask", true),
-                ("warn", false),
+                (LEVELS[0], false),
+                (LEVELS[1], false),
+                (LEVELS[2], true),
+                (LEVELS[3], false),
                 (INHERIT, false)
             ]
         );
@@ -1243,10 +1271,10 @@ mod tests {
         assert_eq!(
             levels(&rows, Scope::Window, Operation::Extract),
             [
-                ("off", false),
-                ("on", true),
-                ("ask", false),
-                ("warn", false)
+                (LEVELS[0], false),
+                (LEVELS[1], true),
+                (LEVELS[2], false),
+                (LEVELS[3], false)
             ]
         );
     }

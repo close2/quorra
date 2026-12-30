@@ -986,6 +986,8 @@ pub enum CopyEncryption<'a> {
     /// [`crate::serialize::serialize_encrypted`] writes it (ADR 1161): Algorithms 8, 9 and 10
     /// over these passwords, whichever handler the source had or none.
     Revision6(crate::Protection<'a>),
+    /// No encryption, whatever the source had: the copy opens for anybody (ADR 11370).
+    Removed,
 }
 
 impl std::fmt::Debug for CopyEncryption<'_> {
@@ -994,6 +996,7 @@ impl std::fmt::Debug for CopyEncryption<'_> {
         formatter.write_str(match self {
             Self::Carried => "Carried",
             Self::Revision6(_) => "Revision6",
+            Self::Removed => "Removed",
         })
     }
 }
@@ -1067,10 +1070,71 @@ pub fn fresh_copy(
     encryption: CopyEncryption<'_>,
     entropy: &mut dyn crate::Entropy,
 ) -> Result<FreshCopy, FreshCopyError> {
-    use crate::serialize::{
-        Assembly, Form, Options, Protected, Unsigning, copy_closure_with, place_edits,
+    let options = crate::serialize::Options::new(crate::serialize::Form::of(document));
+    let edited = Edited {
+        replacements,
+        freed,
+        held,
+        additions,
     };
+    copy_of(document, &edited, options, encryption, entropy)
+}
 
+/// `document` as it stands, supplement and all ([`crate::Document::supplemented`]), written whole
+/// by `options`: [`fresh_copy`] for a caller whose changes are in the document it hands over and
+/// who chooses how the file is packed (ADR 11329).
+///
+/// The copy is one file with one end, and it holds what its catalog and its information
+/// dictionary lead to and nothing else. `additions` are entries of the trailer in place of the
+/// document's, as [`fresh_copy`] takes them.
+///
+/// # Errors
+///
+/// [`FreshCopyError`].
+pub fn standing_copy(
+    document: &crate::Document,
+    additions: &Dictionary,
+    options: crate::serialize::Options,
+    encryption: CopyEncryption<'_>,
+    entropy: &mut dyn crate::Entropy,
+) -> Result<FreshCopy, FreshCopyError> {
+    let edited = Edited {
+        replacements: &BTreeMap::new(),
+        freed: &[],
+        held: &[],
+        additions,
+    };
+    copy_of(document, &edited, options, encryption, entropy)
+}
+
+/// What a copy holds beside the document it is of: [`fresh_copy`]'s arguments.
+struct Edited<'a> {
+    /// The objects that stand in place of the document's, and the new ones.
+    replacements: &'a BTreeMap<ObjectId, Object>,
+    /// The objects no longer in it.
+    freed: &'a [ObjectId],
+    /// The objects the copy has to hold.
+    held: &'a [ObjectId],
+    /// What the trailer states beside the document's.
+    additions: &'a Dictionary,
+}
+
+/// The one writer of a whole copy.
+fn copy_of(
+    document: &crate::Document,
+    edited: &Edited<'_>,
+    options: crate::serialize::Options,
+    encryption: CopyEncryption<'_>,
+    entropy: &mut dyn crate::Entropy,
+) -> Result<FreshCopy, FreshCopyError> {
+    use crate::serialize::{Assembly, Protected, Unsigning, copy_closure_with, place_edits};
+
+    let Edited {
+        replacements,
+        freed,
+        held,
+        additions,
+    } = *edited;
     let root = additions
         .get("Root")
         .or_else(|| document.trailer().get("Root"))
@@ -1143,7 +1207,6 @@ pub fn fresh_copy(
     let version = document
         .version()
         .unwrap_or(crate::Version { major: 1, minor: 7 });
-    let options = Options::new(Form::of(document));
     let mut bytes = Vec::new();
     let written = match encryption {
         CopyEncryption::Revision6(protection) => {
@@ -1169,7 +1232,7 @@ pub fn fresh_copy(
                 &mut bytes,
             )?
         }
-        CopyEncryption::Carried => {
+        CopyEncryption::Carried | CopyEncryption::Removed => {
             crate::serialize::write_file(&assembly, version, options, None, &mut bytes)?
         }
     };

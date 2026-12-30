@@ -188,8 +188,11 @@ What follows is why each later addition passed the test.
   for its end with `FRAME_READ_ON` when it has nothing else to say (ADR 10620).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF49`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF51`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
+a window without a toolkit's controls got a word that a check box without a look is to be shown (ADR 11363), and before that when
+a state that a save left got a command that opens it (ADR 11332), and before that when what a person types
+of the document itself became an edit (ADR 11314), and before that when
 the question of a frame began to say whether the host holds the pages just left and the answer to carry the changed part
 of a page's pixels (ADRs 11198, 11199), and before that when
 what a link does beside leading somewhere got kinds of its own in the accessibility answer (ADR 10718), and before that when
@@ -232,8 +235,8 @@ Each needed a channel that already existed; the shared decision is in `viewer-ho
 - §12.9's rubber band, drawn by each window over `Query::Measure`'s points (ADR 1264).
 - AT-SPI's actions, which resolve to places `Command::Scroll` and `Command::Pointer` already take
   (ADR 0425).
-- Where the viewport sits in the window: `Reading::at` in `quorra-gtk`, a fact about the toolkit's
-  layout (ADR 1516).
+- Where the viewport sits in the window: `Reading::at` in every window that publishes, a fact about the
+  toolkit's layout (ADR 1516) and in `quorra` about the panel and the line it draws itself.
 - `viewer_host::Documents`, the strip of tabs every window has (ADRs 1263, 1264).
 
 **A password may be asked about a file a host supplied, and the answer goes to that file.** Table

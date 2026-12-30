@@ -15,7 +15,7 @@ ADR behind it is in the file named.
 ## `quorra-transform`
 
 - **Gaps**: many files (11051), steps kept in a file (11050), pictures made coarser and an account of the room (11056), fields of one name (11058), page changes
-  that only the library has (11060, 11064), details (11062), a password asked for and taken off (11063), help, completion and progress (11066).
+  that only the library has (11060, 11064), details (11062), help, completion and progress (11066).
 - **Open**, `doc/todo/57`: a password for each input; what a piece does not carry of metadata, threads, collection, permissions, requirements; a process
   limit off Unix and the 4 GiB ceiling; redacted, archived and linearised files read by foreign readers in the gates.
 - **Refused as not built**: `downsample=`; two shapes of page trees (`crates/pdf-transform/src/page_tree.rs`).
@@ -41,7 +41,7 @@ ADR behind it is in the file named.
 
 - **Gaps**: nobody can find it (11070); order by name, saving over an attachment, older states (11071).
 - **Open**, `doc/todo/58`: the KDE plugin is installed by nothing and the place of its worker is undecided; one folder at a time there; never opened by hand in
-  Dolphin; an inserted page's fields, bookmarks and layers are not joined; a portfolio is a flat list; the cost of long documents. Windows: no password.
+  Dolphin; an inserted page's fields, bookmarks and layers are not joined; a portfolio is a flat list; the cost of long documents. 
 
 ## The C interface
 

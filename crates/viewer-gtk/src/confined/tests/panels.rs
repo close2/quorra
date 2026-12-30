@@ -4,12 +4,16 @@
 //! of the pipe), and a press on an outline item turns both to its page; §12.3.4's rows are asked a
 //! page at a time and are the in-process viewer's rows (ADR 5294).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gtk4::prelude::*;
 use viewer_core::{Answer, Command, Query};
 use viewer_host::panel::{self, RowAction, Tab};
 
 use super::pointer::both_sides;
 use super::{turn_until, written};
+use crate::confined::ConfinedWindow;
 use crate::confined::panels::SHOWN;
 
 /// `objects` as a PDF file, numbered from 1 in order, with object 1 its catalog and `info` the
@@ -140,6 +144,104 @@ fn the_panels_through_the_worker_are_the_in_process_panels() {
     press(&closing.action);
     turn_until(&window, "followed the outline item to page two", |window| {
         window.at.as_ref().is_some_and(|at| at.0 == 1)
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The first widget of `within` that `is` one, a row of a list among them.
+fn first_of(within: &gtk4::Widget, is: &dyn Fn(&gtk4::Widget) -> bool) -> Option<gtk4::Widget> {
+    if is(within) {
+        return Some(within.clone());
+    }
+    let mut child = within.first_child();
+    while let Some(widget) = child {
+        if let Some(found) = first_of(&widget, is) {
+            return Some(found);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
+/// What *About* in the confined window says of `label`, by the answers it was built from.
+fn said_of(window: &ConfinedWindow, label: &str) -> Option<String> {
+    let (heard, _) = window.side.about.as_ref()?;
+    panel::rows(Tab::Document, heard.as_ref())?
+        .into_iter()
+        .find(|row| row.label == label)?
+        .detail
+}
+
+/// Types `words` into the row of *About* that is called `name` and says `before`, as a person does by a
+/// press on it and Enter, and waits until the worker's document says them.
+fn typed_into(
+    window: &Rc<RefCell<ConfinedWindow>>,
+    slot: &gtk4::Box,
+    name: &str,
+    before: &str,
+    words: &str,
+) {
+    let found = RefCell::new(None);
+    turn_until(window, "put the row on the screen", |_| {
+        *found.borrow_mut() = first_of(slot.upcast_ref(), &|widget| {
+            widget.has_css_class("quorra-typed-here")
+                && first_of(widget, &|within| {
+                    within
+                        .downcast_ref::<gtk4::Label>()
+                        .is_some_and(|label| label.text() == format!("{name}:"))
+                })
+                .is_some()
+        });
+        found.borrow().is_some()
+    });
+    let row = found.into_inner().expect("a row to type in");
+    // What a press on the row and Enter on it both do.
+    row.set_widget_name("typing");
+    let line = first_of(&row, &|widget| widget.is::<gtk4::Entry>())
+        .and_downcast::<gtk4::Entry>()
+        .expect("the row's text is a line");
+    assert_eq!(line.text(), before);
+    line.set_text(words);
+    line.emit_activate();
+    turn_until(window, "said what was typed", |window| {
+        said_of(window, &format!("{name}:")).as_deref() == Some(words)
+    });
+}
+
+/// **A title and an author are typed in *About* where they are read, behind the pipe as in the open window** (ADR 11314):
+/// a press on the row makes its text a line, Enter says what stands in it of the worker's document, the
+/// row then says it in the list that stood there before, and Undo takes it back.
+#[gtk4::test]
+fn a_title_is_typed_in_about_through_the_worker() {
+    let path = written("about", &an_outlined_document());
+    let (window, _) = both_sides(&path);
+    let _ = window
+        .borrow_mut()
+        .pressed(gtk4::gdk::Key::o, gtk4::gdk::ModifierType::empty());
+    turn_until(&window, "built About", |window| {
+        said_of(window, "Title:").is_some()
+    });
+    let at = SHOWN.iter().position(|tab| *tab == Tab::Document);
+    let slot = {
+        let window = window.borrow();
+        let at = at.expect("About is a panel of this window");
+        let shown = u32::try_from(at).expect("a handful of panels");
+        window.side.notebook.set_current_page(Some(shown));
+        window.side.slots[at].clone()
+    };
+    typed_into(&window, &slot, "Title", "Panels", "What the Panels Say");
+    let list = slot.first_child().expect("the panel is built");
+    typed_into(&window, &slot, "Author", "", "One Person");
+    assert_eq!(slot.first_child(), Some(list), "the list is the one it was");
+    assert!(window.borrow().edits.unsaved(), "the document is changed");
+
+    window.borrow_mut().dispatch(Command::Undo);
+    turn_until(&window, "took the author back", |window| {
+        said_of(window, "Author:").as_deref() == Some(viewer_host::about::SAYS_NOTHING)
+    });
+    window.borrow_mut().dispatch(Command::Undo);
+    turn_until(&window, "took the title back", |window| {
+        said_of(window, "Title:").as_deref() == Some("Panels")
     });
     let _ = std::fs::remove_file(&path);
 }
@@ -375,7 +477,7 @@ fn the_files_panel_through_the_worker_is_the_in_process_panel() {
 }
 
 /// The tab of [`SHOWN`] the notebook is on, where it is shown.
-fn shown_on(window: &crate::confined::ConfinedWindow) -> Option<Tab> {
+fn shown_on(window: &ConfinedWindow) -> Option<Tab> {
     let notebook = &window.side.notebook;
     if !notebook.is_visible() {
         return None;
@@ -446,7 +548,7 @@ fn files_that_have_the_whole_window_give_the_page_back_when_put_away() {
     turn_until(&window, "built the panels", |window| {
         window.side.built.is_some()
     });
-    let page = |window: &crate::confined::ConfinedWindow| {
+    let page = |window: &ConfinedWindow| {
         window
             .side
             .page
@@ -485,7 +587,7 @@ fn a_page_turn_that_moves_the_files_leaves_the_outline_alone() {
     turn_until(&window, "built the panels", |window| {
         window.side.built.is_some()
     });
-    let lists = |window: &crate::confined::ConfinedWindow| {
+    let lists = |window: &ConfinedWindow| {
         [Tab::Contents, Tab::Files].map(|tab| {
             let at = SHOWN.iter().position(|shown| *shown == tab);
             at.and_then(|at| window.side.slots.get(at))

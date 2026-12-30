@@ -498,27 +498,60 @@ The panel *Comments* lists every comment by page and reads along with it; it is 
 **Ctrl+S writes into the open file or beside it, as the person says once** (ADR 11288): §7.5.6's update behind the producer's
 bytes in a new file that takes the document's name when the disk holds it, and beside it where the file has another name, may not
 be written or was changed by somebody else (ADR 11289). The document goes on being the one open, with its undo list. *Save a Copy…*,
-Ctrl+Shift+S, writes the same bytes under a name. One line says after a save that what was replaced is still in the file (ADR 11290).
+Ctrl+Shift+S, writes the same bytes under a name. One line says after a save that what was replaced is still in the file, and has *Save a Clean Copy…* as its answer (ADRs 11290, 11330).
 `viewer_host::saving`.
+
+***Save a Clean Copy…* writes the document whole, without its past** (ADRs 11329, 11330): no earlier state, nothing that no page leads to,
+no program's private data and no old small pictures; and where a person ticks it without the notes, without who and when, or with smaller
+pictures. `quorra-transform-worker` makes it, opens it again and looks through it before the line calls it clean and gives both sizes.
+A password stays on it, a signature does not hold and is said to beforehand. `pdf_transform::clean`, the verb `clean`, `viewer_host::clean`.
+Layers hidden now stay in it, and so do attached files. Behind the C interface it is there without the ticks.
+
+***Save a Copy with a Password…* locks a copy, and *without a Password…* unlocks one** (ADRs 11370 to 11375): the password is typed twice, one sentence follows
+every key and says how long somebody would guess, and under *More* a second password lets the first hold something back. The worker writes the copy whole at revision 6
+and opens it with the password and without one before the line says it is done. `pdf_transform::protect`, `pdf_transform::guessing`, `viewer_host::locked`; the verb is `protect`,
+and every command of the suite asks a person at a terminal for a password and never a script (`terminal-password`). Not in the confined windows; behind the C interface
+only the copy without one.
+
+***Earlier States…* lists the ends of the file's updates**, each with its day where the document says one and what the save did, and opens
+one in a tab of its own to be read (ADR 11332). `pdf_syntax::Document::ends`, `viewer_core::Viewer::earlier_states`. Not in the confined
+windows and not behind the C interface, where the row is dimmed and says so.
 
 **What was changed and not saved is there after a crash** (ADRs 10983, 11291 to 11293): the list of commands lies in the person's own
 state directory a few seconds after a change, readable by them alone, and is offered at the next opening once page one is up. It is put
 back only into the bytes it was made in; words typed into a field that hides them are not in it, and a document with a password has
 none unless the person says so. `viewer_host::left_unsaved`. All of it in Qt, GTK, `quorra` and the Windows window, where the file's name is
 taken by the same steps (ADRs 11320, 11321), and on a card with a yes and a no in the two windows of a locked worker.
+A list whose document is never opened again stands until a person takes it away, and they are asked after thirty days where the file is
+gone from its folder and after a year otherwise (ADR 11364).
+
+**The last files, and the page one stopped at, are remembered after a yes** (ADRs 11402 to 11406), asked once on the line above the page and
+switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What Was Open Last Time*, *Forget This File* and *Forget All Files*; the
+page is offered and never gone to; `--private` remembers nothing and says so in the title. Nothing of it is looked for before the first frame.
+Started without a document, the Qt, GTK and own-drawn windows show *Open…*, a place to drop a file and the last files, and start again with what was
+chosen. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows; behind the C interface all but the list and that window.
 
 ### What a person chose, kept for the next window
 
-`viewer_host::kept_settings` is one text file: the window's size, the form of the tools, the arrangement
-of a document that states none, and each level the person changed. Where a save goes lies in a second one, `settings-saving.txt`, read once page one is up (ADR 11288). All the windows over `viewer-host`
-that a person starts from a command line read it once under their words, write one line as it is
-changed and the size as they close; `--as-delivered` does neither and `--settings` prints the list. The
-window over the C interface is handed no file. ADRs 11240, 11241.
+`viewer_host::kept_settings` is a text file, `settings.txt`: the window's size, the form of the tools, the arrangement
+of a document that states none, and each level the person changed. The rest lies in a second one, `settings-more.txt`, read once
+page one is up (ADR 11347). A window started from a command line reads them once under its words, writes one line as it is
+changed and the size as it closes; `--as-delivered` does neither and `--settings` prints the list with where each value is from. The
+window over the C interface is handed no file unless its host asks. ADRs 11240, 11241.
+
+**One dialogue holds them** (ADR 11346), by Ctrl+, or *Settings…*: `viewer_host::settings_dialogue` says its pages, rows, words and
+what is fixed, and Qt, GTK and the drawn windows draw it. A change holds at once, in every open window: each hears the file change
+once its page one is up. *As Delivered* on each page is the way back.
+
+**An organisation's file** (ADR 11348), `/etc/quorra/settings.txt`, gives defaults and fixes what a document may ask of the machine
+and whom to believe; a fixed row says *Set by your organisation*. A document's own restrictions are never fixed. A file others may
+write, or one that cannot be read, is said, and holds everything that can be fixed at its strictest.
 
 ### A document's restrictions, in every window's menu
 
 **What a document asserts over its reader is the reader's to set, in a menu every window has.**
-`CLAUDE.md`'s four levels — off, on, ask, warn — stand one per operation and in two scopes: the
+`CLAUDE.md`'s four levels — off, on, ask, warn, which every window words as *Allow Anyway*, *Obey the
+Document*, *Ask Me* and *Allow with a Warning* (ADR 11349) — stand one per operation and in two scopes: the
 window's, which every document it opens inherits, and one document's departure from them, which
 ends when that document closes. One of those operations is not a verb a person presses: §12.11.6's
 requirements processing, where a document whose unmet requirements pass §12.11.3's penalty
@@ -1587,8 +1620,13 @@ mutating anything**, because §7.5.6 makes a signed revision a byte prefix of th
 is opened as a second immutable `Document` and the two are diffed object by object, each change
 ranked by which *entries* the update wrote rather than by what the object is (ADRs 1043, 1049). A form field that such a change left showing other words
 than its value is named (ADR 11180).
-Shift with `o` opens that prefix in a read-only tab titled with the signature, drawn by the ordinary
-page path, every edit and save on it refused (§12.8.1 NOTE 1, ADR 3992).
+Shift with `o`, the line above the page and the menu of a signature on the page open that prefix in a
+read-only tab titled with the signature, at the page one was at, drawn by the ordinary page path, every
+edit and save on it refused (§12.8.1 NOTE 1, ADRs 3992, 11339).
+**A window says of the signatures what was found, one sentence for each finding** (`viewer_core::Finding`):
+confirmed, cannot be confirmed, or do not rely on this, and why; of several it names the one that is the
+trouble (ADRs 11337, 11338). The first change to a signed document is told once, and a file cut inside its
+last save says so (ADRs 11339, 11340).
 **All three of §12.8.2's transform methods are read, scoped by their own parameters, and ranked on
 that comparison** — `/DocMDP` against Table 257's `/P`, `FieldMDP` against Table 259's `/Action` and
 `/Fields`, and `UR` against Table 258's rights, which are a *grant* rather than a restriction, so a
@@ -1668,8 +1706,9 @@ reopens ticked in every window (ADR 1453). A field's characters are placed where
 them, so a client asking where a character of a value lies is answered by the document's own node
 (ADR 1501), and that node carries the page area's place in the window as its transform, so its
 answer lies inside the field a person types into — in GTK's window too, whose own entry answers no
-character's box at all (ADR 1516), and in Qt's, whose node is placed by the page area the window
-reports rather than by its frame (ADR 1528). The one
+character's box at all (ADR 1516), in Qt's, whose node is placed by the page area the window
+reports rather than by its frame (ADR 1528), and in the window that draws its own panel and line,
+whose node is placed right of the one and beneath the other. The one
 async runtime this tree has is confined
 to that crate, it is Linux-only in its own manifest, and the adapter is created **after** the first
 frame is presented. ADR 0214.

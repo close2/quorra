@@ -650,6 +650,8 @@ pub(crate) struct Overlays {
     /// ISO 19005's conversion being chosen, beside the menu and for its reason: a card of the
     /// reader's own choices, over a document that is still the document (ADR 1966).
     archive: Option<pdf_render::DisplayList>,
+    /// The ticks of a clean copy or a file's earlier states, for the same reason.
+    list: Option<pdf_render::DisplayList>,
     /// The print panel, beside the archive card and for its reason (ADR 8998).
     print: Option<pdf_render::DisplayList>,
     /// `CLAUDE.md`'s question, over the menu: the core is holding an operation until it is
@@ -696,6 +698,7 @@ impl Overlays {
             commands: app.commands_list(width, height),
             context_menu: app.context_menu_list(width, height),
             archive: app.archive_list(width, height),
+            list: app.list_card_list(width, height),
             print: app.print_list(width, height),
             question: app.question_list(width, height),
             password: app.password_list(width, height),
@@ -739,6 +742,7 @@ impl Overlays {
             self.commands.as_ref(),
             self.context_menu.as_ref(),
             self.archive.as_ref(),
+            self.list.as_ref(),
             self.print.as_ref(),
             self.question.as_ref(),
             self.password.as_ref(),

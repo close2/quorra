@@ -54,7 +54,10 @@ impl AskedKind {
 
 /// Whether a caller's window has `entry`. *Find a Command…* has a field and a menu of its own there.
 fn has(entry: &Entry) -> bool {
-    entry.acts(SYSTEM) != Some(WindowAct::FindCommand) && !menu::wants_the_box(entry)
+    // Nor can its caller show the list of the last files yet, which the menus say of theirs.
+    entry.acts(SYSTEM) != Some(WindowAct::FindCommand)
+        && !menu::wants_the_box(entry)
+        && !menu::wants_the_last_files(entry)
 }
 
 impl Window {
@@ -147,6 +150,10 @@ impl Window {
             }
             CarriedOut::Close(tab) => {
                 self.close_behind(tab)?;
+                nothing
+            }
+            CarriedOut::ShowSigned(place) => {
+                self.show_as_signed(place);
                 nothing
             }
         };

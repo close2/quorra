@@ -75,11 +75,11 @@ impl App {
         self.question.draw(chrome, width, height, scale)
     }
 
-    /// `CLAUDE.md`'s four levels, where a person has opened the menu.
+    /// The settings, where a person has put their card up.
     pub(crate) fn menu_list(&self, width: u32, height: u32) -> Option<pdf_render::DisplayList> {
         let chrome = self.chrome.as_ref()?;
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        self.menu.draw(chrome, width, height, scale)
+        self.menu.draw(chrome, (width, height, scale))
     }
 
     /// ISO 19005's conversion being chosen, where the archive key put the card up (ADR 1966).
@@ -686,6 +686,10 @@ impl App {
         let (across, by) = (-across, -by);
         // A menu that is open is about a place on the page, and the page stays under it.
         if self.context_menu.is_some() {
+            return;
+        }
+        if self.menu.shown {
+            self.wheel_the_menu(by > 0.0);
             return;
         }
         if self.commands.search.shown {

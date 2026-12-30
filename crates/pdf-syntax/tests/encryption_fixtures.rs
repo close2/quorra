@@ -725,7 +725,7 @@ type Hash256 = fn(&[u8], &[u8], &[u8]) -> [u8; 32];
 
 /// A revision 6 document with the given user and owner passwords.
 fn revision_6_document(user: &str, owner: &str, flags: i32) -> Vec<u8> {
-    document_under_256_bits((6, hash_2b), user, owner, flags)
+    document_under_256_bits((6, hash_2b), user.as_bytes(), owner, flags)
 }
 
 /// Revision 5's hash, one SHA-256 of the string: the Adobe Supplement to ISO 32000-1,
@@ -738,27 +738,18 @@ fn hash_once(_: &[u8], input: &[u8], _: &[u8]) -> [u8; 32] {
 /// A document of `revision`, 5 or 6, under the hash that revision runs.
 fn document_under_256_bits(
     (revision, hash): (u8, Hash256),
-    user: &str,
+    user: &[u8],
     owner: &str,
     flags: i32,
 ) -> Vec<u8> {
     // Algorithm 8 step (a): validation salt, key salt, and `/U`.
     let (user_validation, user_key_salt) = (*b"uvsalt-8", *b"uksalt-8");
-    let mut u = hash(
-        user.as_bytes(),
-        &[user.as_bytes(), &user_validation].concat(),
-        &[],
-    )
-    .to_vec();
+    let mut u = hash(user, &[user, &user_validation].concat(), &[]).to_vec();
     u.extend_from_slice(&user_validation);
     u.extend_from_slice(&user_key_salt);
     // Step (b): `/UE`.
     let ue = wrap(
-        &hash(
-            user.as_bytes(),
-            &[user.as_bytes(), &user_key_salt].concat(),
-            &[],
-        ),
+        &hash(user, &[user, &user_key_salt].concat(), &[]),
         &FILE_KEY_6,
     );
     // Algorithm 9: the same with the owner's salts and the 48-byte `/U` after each.
@@ -822,7 +813,7 @@ fn a_revision_6_document_opens_on_either_password_and_decrypts() {
 #[test]
 fn a_revision_5_document_opens_on_either_password_and_decrypts() {
     opens_as_the_clause_says(
-        &document_under_256_bits((5, hash_once), USER, OWNER, -3904),
+        &document_under_256_bits((5, hash_once), USER.as_bytes(), OWNER, -3904),
         5,
     );
 }
@@ -874,6 +865,79 @@ fn an_empty_owner_password_opens_a_revision_6_document_as_its_owner() {
     assert_eq!(page_content(&document), CONTENT);
     let document = open(&bytes, USER).expect("and the user password is still the user's");
     assert!(!document.permissions().expect("encrypted").owner);
+}
+
+/// Passwords as strangers choose them. Past 127 bytes a password counts for nothing (§7.6.4.1), so
+/// one that agrees so far opens the file; one of letters written from the right is a password as any
+/// other; and one whose writer left §7.6.4.3.3 step (a) out opens with what was typed, though the
+/// preparation refuses it (ADR 11371).
+#[test]
+fn a_strangers_password_opens_its_file() {
+    let long = "a long password ".repeat(20);
+    let kept = long.get(..127).expect("ASCII");
+    let bytes = revision_6_document(kept, OWNER, -4);
+    assert_eq!(title(&open(&bytes, &long).expect("opens")), TITLE);
+    assert!(open(&bytes, long.get(..126).expect("ASCII")).is_err());
+
+    for unusual in ["\u{5e9}\u{5dc}\u{5d5}\u{5dd} 7 \u{5d0}", "Gr\u{fc}\u{df}e"] {
+        let bytes = revision_6_document(unusual, OWNER, -4);
+        assert_eq!(title(&open(&bytes, unusual).expect("opens")), TITLE);
+    }
+    for unprepared in ["\u{fb01}sh", "sun \u{1f31e}", "\u{627}1"] {
+        let bytes = revision_6_document(unprepared, OWNER, -4);
+        assert_eq!(title(&open(&bytes, unprepared).expect("opens")), TITLE);
+        assert!(open(&bytes, "fish").is_err());
+    }
+    // A byte for each letter, as an older keyboard sent them: these are no UTF-8.
+    let bytes = document_under_256_bits((6, hash_2b), b"caf\xe9 noir", OWNER, -4);
+    assert_eq!(
+        title(&open(&bytes, "caf\u{e9} noir").expect("opens")),
+        TITLE
+    );
+    assert!(open(&bytes, "cafe noir").is_err());
+}
+
+/// A copy given one password opens with it and with nothing else, the empty one among them, which a
+/// reader tries first; and whoever opens it may do everything. A copy whose encryption was taken off
+/// opens for anybody and says no word of it (ADR 11370).
+#[test]
+fn a_copy_under_one_password_and_a_copy_under_none() {
+    let copied = |bytes: &[u8], password: &str, encryption| {
+        let copy = pdf_syntax::write::standing_copy(
+            &open(bytes, password).expect("opens"),
+            &pdf_syntax::Dictionary::new(),
+            pdf_syntax::serialize::Options::new(pdf_syntax::serialize::Form::Table),
+            encryption,
+            &mut Counting(0),
+        );
+        copy.expect("a whole copy is written").bytes
+    };
+    let bytes = revision_6_document(USER, OWNER, -44);
+    let locked = copied(
+        &bytes,
+        OWNER,
+        pdf_syntax::write::CopyEncryption::Revision6(pdf_syntax::Protection {
+            user_password: "new",
+            owner_password: "",
+            access: pdf_syntax::Access::ALL,
+            encrypt_metadata: true,
+        }),
+    );
+    for wrong in ["", USER, OWNER] {
+        assert!(matches!(
+            open(&locked, wrong),
+            Err(SyntaxError::PasswordRequired)
+        ));
+    }
+    let reopened = open(&locked, "new").expect("the new password opens it");
+    assert_eq!(title(&reopened), TITLE);
+    assert!(reopened.permissions().is_none_or(|granted| granted.owner));
+
+    let plain = copied(&locked, "new", pdf_syntax::write::CopyEncryption::Removed);
+    let reopened = open(&plain, "").expect("nobody is asked");
+    assert!(!reopened.is_encrypted());
+    assert_eq!(page_content(&reopened), CONTENT);
+    assert_eq!(title(&reopened), TITLE);
 }
 
 /// Table 20 requires CF entries named by Table 26 to be ignored before interpretation.

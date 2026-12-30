@@ -7,9 +7,19 @@ use pdf_model::view::MarkFill;
 use viewer_core::{Command, DocumentId, Edit, Event, Marking, Viewer};
 
 use super::{BlackOut, Here, the_word};
+use crate::clean::CopyTo;
 use crate::message_line::{Messages, Subject, about};
 
 const ONE: DocumentId = DocumentId(1);
+
+/// The place of a copy somebody asked for.
+fn place() -> CopyTo {
+    CopyTo {
+        document: ONE,
+        place: "/a/copy.pdf".into(),
+        copying: None,
+    }
+}
 
 /// Three pages of 400 by 400 that say "Ada Miller, Miller", the second on its side; the first has a mark
 /// of the file's own.
@@ -155,16 +165,16 @@ fn the_line_stands_while_there_are_marks_and_counts_them() {
 fn a_save_asks_once_for_the_marks_there_are() {
     let (mut viewer, mut messages, mut black_out) = opened();
     does(&mut viewer, an_area(100.0));
-    let mut copy = Some((ONE, "/a/copy.pdf".into()));
+    let mut copy = Some(place());
     assert!(black_out.holds_a_save(&mut here(&mut viewer, &mut messages), &mut copy));
     assert_eq!(copy, None, "the copy's place waits with the question");
     assert!(!black_out.save_answered(&mut here(&mut viewer, &mut messages), &mut copy, false));
     assert_eq!(copy, None);
 
-    copy = Some((ONE, "/a/copy.pdf".into()));
+    copy = Some(place());
     assert!(black_out.holds_a_save(&mut here(&mut viewer, &mut messages), &mut copy));
     assert!(black_out.save_answered(&mut here(&mut viewer, &mut messages), &mut copy, true));
-    assert_eq!(copy, Some((ONE, "/a/copy.pdf".into())));
+    assert_eq!(copy, Some(place()));
     assert!(!black_out.holds_a_save(&mut here(&mut viewer, &mut messages), &mut copy));
 
     does(&mut viewer, an_area(200.0));

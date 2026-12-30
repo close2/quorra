@@ -15,6 +15,7 @@
 
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
+use viewer_host::clean::Copying;
 use viewer_host::native_window::{NativeWindow, saves};
 use viewer_host::{OpenedOver, Pointed, Topic, annotating};
 
@@ -54,25 +55,33 @@ impl Host {
         self.update.files = files_code(files);
     }
 
-    /// *Save a Copy…*: where to, for the document in front now and for no other that took the front
-    /// while the dialogue was up (ADR 9993).
-    pub(super) fn ask_for_a_copy(&mut self) {
-        self.copy_of = Some(OpenedOver::now(self, |_| ()));
+    /// *Save a Copy…*, or one the worker makes as `copying` says: where to, for the document in front
+    /// now and for no other that took the front while the dialogue was up (ADR 9993).
+    pub(super) fn ask_for_a_copy(&mut self, copying: Option<Copying>) {
+        self.copy_of = Some(OpenedOver::now(self, |_| copying));
         self.update.copy = true;
     }
 
+    /// What the worker is to make of the copy that dialogue is for, where it is one it makes.
+    fn copying(&self) -> Option<&Copying> {
+        self.copy_of
+            .as_ref()
+            .and_then(|copy_of| copy_of.what().as_ref())
+    }
+
     /// What that dialogue is called.
-    #[expect(
-        clippy::unused_self,
-        reason = "a method because the bridge declares every call into the window's `Host` on it"
-    )]
     pub(crate) fn copy_title(&self) -> String {
-        saves::COPY_TITLE.to_owned()
+        self.copying()
+            .map_or(saves::COPY_TITLE, Copying::place_title)
+            .to_owned()
     }
 
     /// The file it starts on.
     pub(crate) fn copy_start(&self) -> String {
-        let (directory, name) = saves::copy_begins(&self.state.showing.path);
+        let path = &self.state.showing.path;
+        let (directory, name) = self
+            .copying()
+            .map_or_else(|| saves::copy_begins(path), |copying| copying.begins(path));
         directory
             .map_or_else(|| name.clone().into(), |directory| directory.join(&name))
             .to_string_lossy()
@@ -86,10 +95,11 @@ impl Host {
         if path.is_empty() {
             return;
         }
-        if asked_of.is_some_and(|asked_of| asked_of.still_shown(self)) {
-            self.save_a_copy(std::path::PathBuf::from(path));
-        } else {
-            self.say(saves::COPY_OF_ANOTHER);
+        let place = std::path::PathBuf::from(path);
+        match asked_of.and_then(|asked_of| asked_of.take(self, saves::COPY_OF_ANOTHER)) {
+            Some(Some(copying)) => self.save_a_made_copy(place, copying),
+            Some(None) => self.save_a_copy(place),
+            None => {}
         }
     }
 
@@ -275,27 +285,6 @@ impl Host {
             }
             Err(refused) => self.say(&refused),
         }
-    }
-
-    /// The annotation author the preferences dialogue starts on (ADR 4191).
-    pub(crate) fn preference_author(&self) -> String {
-        self.state.preferences.author_text()
-    }
-
-    /// The memo budget the preferences dialogue starts on, in mebibytes (ADR 4191).
-    pub(crate) fn preference_memo(&self) -> String {
-        self.state.preferences.memo_text()
-    }
-
-    /// The language the preferences dialogue starts on, as a tag a save would state (ADR 4991).
-    pub(crate) fn preference_typing(&self) -> String {
-        self.state.preferences.typing_text()
-    }
-
-    /// The preferences dialogue's three entries as the reader accepted them (ADRs 4191, 4991).
-    pub(crate) fn preferences_set(&mut self, author: &str, memo: &str, typing: &str) {
-        use viewer_host::native_window::NativeWindow;
-        self.preferences_chosen_with_typing(author, memo, typing);
     }
 
     /// The language question's title, what it asks and its two answers' labels, a line each: the

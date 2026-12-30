@@ -22,7 +22,7 @@ use pdf_signature::signature::{
 use pdf_signature::verdict::{BestSignatureTime, Proof};
 use pdf_syntax::Document;
 
-use crate::facts::{SignedBy, SignedName, Stands};
+use crate::signed::{self, Finding, SignedBy};
 use crate::told::{Topic, Topics, Word};
 
 /// What [`about`] answers: the sentences, and the policy documents the signatures say a copy of
@@ -46,9 +46,13 @@ pub(crate) struct About {
     /// and what a host fetched — does not answer as good, with the locations it names, merged
     /// across signatures: what [`crate::Query::RevocationLocations`] answers (ADR 4201).
     pub(crate) revocation: Vec<pdf_signature::revocation::wanted::Wanted>,
-    /// How each signature somebody made stands, in signature order: what [`crate::Viewer::facts`]
+    /// How each signature somebody made stands, in the order they were made: what [`crate::Viewer::facts`]
     /// answers (ADR 11213).
     pub(crate) signed: Vec<SignedBy>,
+    /// Whether the file ends in a save that was not finished, which nothing shown is from.
+    pub(crate) end_missing: bool,
+    /// How many places for a signature nobody has signed at.
+    pub(crate) places_to_sign: usize,
     /// Where each thing [`Self::notes`] speak of begins ([`crate::Viewer::report`]).
     pub(crate) topics: Topics,
 }
@@ -71,6 +75,8 @@ impl Fetchable {
         About {
             notes,
             signed,
+            end_missing: false,
+            places_to_sign: 0,
             topics,
             published: self.published,
             references: self.references,
@@ -287,6 +293,8 @@ pub(crate) fn about(
     topics.begin(notes.len(), Topic::Damage);
     notes.extend(recovered_note(document));
     notes.extend(cut_chain_note(document));
+    let end_missing = pdf_signature::signature::ends_in_an_unfinished_save(document);
+    notes.extend(end_missing.then(|| END_MISSING.to_owned()));
     topics.begin(notes.len(), Topic::Permissions);
     notes.extend(unbound_permissions_note(document));
 
@@ -398,10 +406,43 @@ pub(crate) fn about(
         ));
     }
 
-    // §7.11.4's embedded files, listed and not extracted: the bytes are inside the document, and
-    // writing one out is a person's decision taken somewhere that can ask. Saying they exist is
-    // the half a viewer with no attachment panel can still do honestly.
     topics.begin(notes.len(), Topic::Files);
+    embedded_files(document, &mut notes);
+    external_associated_files(document, &mut notes);
+    topics.begin(notes.len(), Topic::Form);
+    xfa_form(document, &mut notes);
+    topics.begin(notes.len(), Topic::Structure);
+    tagged_structure(document, &mut notes);
+    let signed = signatures(
+        document,
+        earlier,
+        trust,
+        (copies, fetched),
+        &mut topics,
+        &mut notes,
+        &mut fetchable,
+    );
+    let places_to_sign = places_to_sign(document, &mut topics, &mut notes);
+    About {
+        end_missing,
+        places_to_sign,
+        ..fetchable.beside(notes, signed, topics)
+    }
+}
+
+/// What is said of a form too large to be walked whole.
+const FIELDS_NOT_WALKED: &str = "this document's form holds more fields, or fields nested deeper, than this program \
+     walks, so it may carry a signature that is not in this report (§12.7.4)";
+
+/// What is said of a file whose last save was cut off.
+const END_MISSING: &str = "the end of this file is missing or was never written, so what was added to it last, which \
+     may be a signature, is not shown (ISO 32000-2 §7.5.5, §7.5.6: objects stand behind the last \
+     startxref, and no cross-reference section names them)";
+
+/// §7.11.4's embedded files, listed and not extracted: the bytes are inside the document, and writing one
+/// out is a person's decision taken somewhere that can ask. Saying they exist is the half a viewer with
+/// no attachment panel can still do honestly.
+fn embedded_files(document: &Document, notes: &mut Vec<String>) {
     for attachment in &pdf_model::attachment::attachments(document) {
         let size = attachment
             .size
@@ -418,22 +459,19 @@ pub(crate) fn about(
                 .map_or_else(String::new, |media| format!(" ({media})"))
         ));
     }
+}
 
-    external_associated_files(document, &mut notes);
-    topics.begin(notes.len(), Topic::Form);
-    xfa_form(document, &mut notes);
-    topics.begin(notes.len(), Topic::Structure);
-    tagged_structure(document, &mut notes);
-    let signed = signatures(
-        document,
-        earlier,
-        trust,
-        (copies, fetched),
-        &mut topics,
-        &mut notes,
-        &mut fetchable,
-    );
-    fetchable.beside(notes, signed, topics)
+/// How many places for a signature nobody has signed at, said where there are any (§12.7.5.5).
+fn places_to_sign(document: &Document, topics: &mut Topics, notes: &mut Vec<String>) -> usize {
+    let count = pdf_signature::signature::places_not_signed(document);
+    if count > 0 {
+        topics.begin(notes.len(), Topic::PlacesToSign { count });
+        notes.push(format!(
+            "this document has {count} place(s) for a signature where nobody has signed (ISO 32000-2 \
+             §12.7.5.5: a signature field without a value)"
+        ));
+    }
+    count
 }
 
 /// §14.13.2's *other* form, and the reason it is said here rather than listed with [`about`]'s
@@ -1140,12 +1178,21 @@ fn signatures(
         // again with another name, reason or time, and that copy nobody signed (ADR 9701).
         let stated = compared.stated.as_ref().unwrap_or(signature);
         let begins = notes.len();
-        let stands = about_one(stated, document, length, &asked, notes, fetchable);
-        let (by, word) = signed_by(signature, stated, &usage_rights, stands);
-        signed.extend((word == Word::Signer).then(|| by.clone()));
+        let checked = about_one(stated, document, length, &asked, notes, fetchable);
+        let is_taken_out = index >= named;
+        done_to_the_signature(stated != signature, is_taken_out, notes);
+        let shows_another_value = modifications(&compared, &mut fields, notes);
+        let (by, word) = signed_by(
+            (index, signature, stated),
+            &usage_rights,
+            &compared,
+            checked,
+            (is_taken_out, shows_another_value),
+        );
+        if word == Word::Signer {
+            signed.push((ends(stated), by.clone()));
+        }
         topics.begin(begins, Topic::Signature { by, word });
-        done_to_the_signature(stated != signature, index >= named, notes);
-        modifications(&compared, &mut fields, notes);
         merge_wanted(
             &mut fetchable.revocation,
             signature.revocation_wanted(&stored, &reading.anchors, &material, trust.anchors.at()),
@@ -1153,13 +1200,8 @@ fn signatures(
     }
     let nobody_named = reading.anchors.is_empty() && lists.is_empty();
     topics.all_signatures(notes.len(), !nobody_named);
-    if pdf_signature::signature::signature_walk_was_cut(document) {
-        notes.push(
-            "this document's form holds more fields, or fields nested deeper, than this program \
-             walks, so it may carry a signature that is not in this report (§12.7.4)"
-                .to_owned(),
-        );
-    }
+    let cut = pdf_signature::signature::signature_walk_was_cut(document);
+    notes.extend(cut.then(|| FIELDS_NOT_WALKED.to_owned()));
     notes.extend(fetched_note(fetched));
     permissions_stated(&permissions, notes);
     security_store(&store, &material, &signatures, notes);
@@ -1169,7 +1211,17 @@ fn signatures(
     lists_note(trust, &list_reading, notes);
     notes.push(questions_answered(nobody_named));
     except_fetched(fetched, notes);
-    signed
+    // The form may list its fields in any order, and each later signature is over more of the file.
+    signed.sort_by_key(|(ends, _)| *ends);
+    signed.into_iter().map(|(_, by)| by).collect()
+}
+
+/// Where the bytes a signature is for end.
+fn ends(signature: &pdf_signature::signature::Signature) -> u64 {
+    signature
+        .byte_range
+        .last()
+        .map_or(0, |(start, size)| start.saturating_add(*size))
 }
 
 /// The time a signature is judged at, and what this program established of its own timestamp
@@ -1201,16 +1253,22 @@ fn time_it_is_judged_at(
     (when, stamped)
 }
 
-/// Who signed with `signature`, which stands as `stands` says, and whose word it is: a person's, or
-/// §12.8.2.3's usage rights signature, the word of whoever sold the right, or a time stamp, an
-/// authority's word about a moment. `stated` is the copy of the dictionary its signer wrote.
+/// Who signed with `signature`, how it stands by what was `checked` and what came after it, and whose
+/// word it is: a person's, or §12.8.2.3's usage rights signature, the word of whoever sold the right,
+/// or a time stamp, an authority's word about a moment. `stated` is the copy of the dictionary its
+/// signer wrote; of the last two, the first is that a later save took the signature out, and the
+/// second that a field shows other words than the value it holds since.
 fn signed_by(
-    signature: &pdf_signature::signature::Signature,
-    stated: &pdf_signature::signature::Signature,
+    (place, signature, stated): (
+        usize,
+        &pdf_signature::signature::Signature,
+        &pdf_signature::signature::Signature,
+    ),
     usage_rights: &[pdf_signature::signature::Signature],
-    stands: Stands,
+    compared: &Compared,
+    checked: Checked,
+    (is_taken_out, shows_another_value): (bool, bool),
 ) -> (SignedBy, Word) {
-    use pdf_signature::signature::SignerName;
     let grants_rights = usage_rights
         .iter()
         .any(|rights| rights.is_the_same_signature_as(signature));
@@ -1221,18 +1279,41 @@ fn signed_by(
     } else {
         Word::Signer
     };
+    let brought = if shows_another_value {
+        Some(pdf_signature::revision::Brought::More)
+    } else {
+        compared.brought
+    };
+    // A level only a later save states is nobody's leave: whoever wrote that save gave it.
+    let allows = compared
+        .level
+        .filter(|_| !matches!(compared.restated, Some(Restated::StatedOnlyLater)))
+        .and_then(signed::allows);
+    let (since, after) =
+        signed::against_what_came_after(brought, compared.later(), allows.is_some());
+    let mut findings = checked.findings;
+    findings.extend(after);
+    findings.extend(is_taken_out.then_some(Finding::TakenOut));
+    findings.sort_unstable();
+    findings.dedup();
     let by = SignedBy {
-        name: stated.signer_name().map(|name| match name {
-            SignerName::Certificate(name) => SignedName::Certificate(name),
-            SignerName::Dictionary(name) => SignedName::File(name),
-        }),
-        at: match stated.signing_time() {
-            Some(at) => pdf_signature::policy_rules::duration::date(at),
-            None => stated.signed_at_date(),
-        },
-        stands,
+        place,
+        name: signed::name(stated),
+        at: signed::date(stated),
+        allows,
+        since,
+        vouched_for: checked.vouched_for,
+        findings,
     };
     (by, word)
+}
+
+/// What the checks of one signature came to, for a window ([`crate::Finding`]).
+struct Checked {
+    /// What was found against the signature and its signer.
+    findings: Vec<Finding>,
+    /// Whether an authority the reader trusts vouches for the signer.
+    vouched_for: bool,
 }
 
 /// The three questions, named, in the order §12.8.1 states them. This paragraph is what stops
@@ -2063,12 +2144,12 @@ fn about_one(
     asked: &Asked<'_>,
     notes: &mut Vec<String>,
     fetchable: &mut Fetchable,
-) -> Stands {
+) -> Checked {
     signer_note(signature, notes);
     coverage_note(signature, document, length, notes);
     range_notes(signature, document, notes);
     indirect_values_note(signature, notes);
-    let stands = verdicts(signature, document, asked, notes);
+    let checked = verdicts(signature, document, asked, notes);
     reference_dictionary_notes(signature, notes);
     // §12.8.3.4's rules on a PAdES signature that need no certificate to check. Silent for
     // every other `/SubFilter`, which is §12.8.3.4.1's own scope.
@@ -2081,7 +2162,7 @@ fn about_one(
         signature_policy(signature, &cms, asked, notes, fetchable);
         signing_certificate_notes(&cms, notes);
     }
-    stands
+    checked
 }
 
 /// Who signed, why and when, and whether it is a certification signature.
@@ -3094,9 +3175,15 @@ fn permissions_stated(
 /// may change is owed an answer whether or not anything did. The rankings are two and they fire
 /// separately: Table 257's levels are asked of the `/DocMDP` signature and Table 258's rights of
 /// the `/UR3` one, which is where §12.8.6's table puts each.
-fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut Vec<String>) {
+///
+/// Answers whether a field shows other words now than the value it holds.
+fn modifications(
+    compared: &Compared,
+    fields: &mut ShownValues<'_>,
+    notes: &mut Vec<String>,
+) -> bool {
     let Some(comparison) = compared.comparison.as_ref() else {
-        return;
+        return false;
     };
     let clause = compared.clause();
     let comparison = match comparison {
@@ -3110,7 +3197,7 @@ fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut 
                  judge. What it signed was not compared with what is there now, because {refusal} \
                  (ISO 32000-2 {clause}'s second step)"
             ));
-            return;
+            return false;
         }
         Err(refusal) => {
             notes.push(format!(
@@ -3118,7 +3205,7 @@ fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut 
                  program: it could not compare the file with what was signed (ISO 32000-2 \
                  {clause}'s second step was not taken: {refusal})"
             ));
-            return;
+            return false;
         }
     };
     let counted = comparison.kinds();
@@ -3127,6 +3214,7 @@ fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut 
         .map(|(_, objects)| objects.count())
         .fold(0_u64, u64::saturating_add);
     let left_out = comparison.left_out_of_the_trailer();
+    let mut shows_another_value = false;
     if changed == 0 {
         // The first words are not true of a file whose last save says less than it did.
         let what = if left_out.is_empty() {
@@ -3150,7 +3238,9 @@ fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut 
             said.join("; ")
         ));
         notes.extend(done_besides(comparison));
-        notes.extend(shown_beside_the_value(comparison, fields));
+        let (otherwise, said) = shown_beside_the_value(comparison, fields);
+        shows_another_value = otherwise;
+        notes.extend(said);
     }
     notes.extend(left_out.iter().map(|entry| left_out_sentence(entry)));
     if let Some(level) = compared.level {
@@ -3179,6 +3269,7 @@ fn modifications(compared: &Compared, fields: &mut ShownValues<'_>, notes: &mut 
     for transform in &compared.field_mdps {
         ranked_by_field_mdp(comparison, transform, notes);
     }
+    shows_another_value
 }
 
 /// What a person is told of an entry the file's last trailer leaves out: what it says, that this
@@ -3332,6 +3423,8 @@ struct Compared {
     /// Whether §12.8.1's signed range covers the whole file, so that no update was appended after
     /// it and no later change exists to rank, whether or not the two states could be compared.
     covers_everything: bool,
+    /// The most of what was appended after it brought; `None` where that could not be compared.
+    brought: Option<pdf_signature::revision::Brought>,
     /// The signature as the revision it signed states it; `None` where that revision was not
     /// opened or holds no such signature (ADR 9701).
     stated: Option<pdf_signature::signature::Signature>,
@@ -3439,6 +3532,11 @@ impl Compared {
             }
             _ => (current_rights, None),
         };
+        let brought = match comparison.as_ref() {
+            _ if covers_everything => Some(pdf_signature::revision::Brought::Nothing),
+            Some(Ok(comparison)) => Some(comparison.brought(document)),
+            _ => None,
+        };
         Self {
             level,
             restated,
@@ -3447,6 +3545,7 @@ impl Compared {
             field_mdps,
             lock,
             covers_everything,
+            brought,
             stated,
             comparison,
         }
@@ -3834,7 +3933,7 @@ const FIELDS_NAMED: usize = 8;
 fn shown_beside_the_value(
     comparison: &pdf_signature::revision::Comparison,
     fields: &mut ShownValues<'_>,
-) -> Vec<String> {
+) -> (bool, Vec<String>) {
     let mut otherwise = Vec::new();
     let (mut unread, mut left) = (0_usize, 0_usize);
     for (widget, shows) in fields.ask(&comparison.fields_touched(fields.document())) {
@@ -3853,6 +3952,7 @@ fn shown_beside_the_value(
             !matches!(then.get(widget), Some(Shows::Otherwise(then)) if then == now)
         });
     }
+    let any = !otherwise.is_empty();
     let more = otherwise.len().saturating_sub(FIELDS_NAMED);
     let mut said: Vec<String> = otherwise
         .into_iter()
@@ -3890,7 +3990,7 @@ fn shown_beside_the_value(
              compare what they show with the value they hold"
         ));
     }
-    said
+    (any, said)
 }
 
 /// `words` as far as a sentence quotes them.
@@ -4106,6 +4206,24 @@ fn which(objects: &pdf_signature::revision::Objects) -> String {
         .join(" and ")
 }
 
+/// What a window is told of a signature whose signer nobody was asked about: no authority was named, or it
+/// is a time stamp, whose authority is [`document_timestamps`]' question.
+fn nobody_asked(
+    signature: &pdf_signature::signature::Signature,
+    asked: &Asked<'_>,
+    mut findings: Vec<Finding>,
+) -> Checked {
+    let nobody = pdf_signature::verdict::Reservation::NoAnchorSupplied;
+    let of_the_signer = (!signature.is_a_time_stamp())
+        .then(|| signed::against_the_signer(&nobody, signature, asked.when.at()))
+        .flatten();
+    findings.push(of_the_signer.unwrap_or(Finding::NotAsked));
+    Checked {
+        findings,
+        vouched_for: false,
+    }
+}
+
 /// What this program can say about one signature: §12.8.1's first two questions, in that order.
 ///
 /// Worded per case rather than by printing an enum, because the differences between the cases are
@@ -4122,7 +4240,7 @@ fn verdicts(
     document: &Document,
     asked: &Asked<'_>,
     notes: &mut Vec<String>,
-) -> Stands {
+) -> Checked {
     use pdf_signature::signature::Integrity;
     let integrity = signature.integrity(document.bytes());
     let authenticity = signature.authenticity(document.bytes());
@@ -4150,9 +4268,9 @@ fn verdicts(
     // the comparison with its revision came to (ADR 3937).
     let binding = pdf_signature::verdict::Binding::of_range(signature, document.bytes())
         .with_later(asked.later);
-    let stands = stands(integrity, &binding, &authenticity, asked.since);
+    let mut findings = signed::against_the_signature(integrity, &binding, &authenticity);
     if (asked.anchors.is_empty() && asked.lists.is_empty()) || signature.is_a_time_stamp() {
-        return stands;
+        return nobody_asked(signature, asked, findings);
     }
     let verdict = listed_or_local(signature, integrity, &binding, &authenticity, asked);
     let verdict = verdict.under_policy(&policy_findings(
@@ -4234,10 +4352,21 @@ fn verdicts(
     {
         notes.push(unsupported_suite_sentence(&suite));
     }
-    if verdict.valid().is_some() && stands == Stands::SignerNotConfirmed {
-        Stands::Confirmed
-    } else {
-        stands
+    let vouched_for = verdict.valid().is_some();
+    findings.extend(verdict.reservation().and_then(|reservation| {
+        signed::against_the_signer(reservation, signature, asked.when.at())
+    }));
+    // What stopped the word before anybody was asked leaves the question open, and it is said so.
+    if !vouched_for
+        && !findings
+            .iter()
+            .any(|finding| finding.about() == crate::FindingAbout::WhoSigned)
+    {
+        findings.push(Finding::NotAsked);
+    }
+    Checked {
+        findings,
+        vouched_for,
     }
 }
 
@@ -4267,33 +4396,6 @@ fn settled_by_the_key(
             }
         )
     )
-}
-
-/// What a person may make of a signature before anybody is asked who signed: §12.8.1's first two
-/// questions, what the range leaves out, and what was appended after it.
-fn stands(
-    integrity: pdf_signature::signature::Integrity,
-    binding: &pdf_signature::verdict::Binding,
-    authenticity: &pdf_signature::signature::Authenticity,
-    since: Since,
-) -> Stands {
-    use pdf_signature::signature::{Authenticity, Integrity};
-    match (integrity, authenticity) {
-        (Integrity::Changed { .. }, _) | (_, Authenticity::NotUnderThatKey { .. }) => {
-            Stands::Broken
-        }
-        _ if binding.range().is_some() => Stands::Broken,
-        (
-            Integrity::Unchanged { .. } | Integrity::UnderTheSignersKey,
-            Authenticity::Verified { .. },
-        ) => match since {
-            Since::NothingAppended | Since::NoObjectChanged | Since::NothingThatCounts => {
-                Stands::SignerNotConfirmed
-            }
-            Since::Changed { .. } | Since::NotCompared => Stands::ChangedSince,
-        },
-        _ => Stands::Undecided,
-    }
 }
 
 /// The verdict on one signature, through a trusted list's service where one issued the signer and
@@ -5812,6 +5914,7 @@ mod tests {
             field_mdps: Vec::new(),
             lock: None,
             covers_everything,
+            brought: None,
             stated: None,
             comparison: Some(Err(
                 pdf_signature::revision::NotComparable::RecoveredByScan { which: "current" },

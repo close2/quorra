@@ -869,6 +869,7 @@ fn reach(command: &Command) -> Reach {
         | Command::OnDisk { .. }
         | Command::Extract { .. }
         | Command::OpenSignedRevision { .. }
+        | Command::OpenEarlierState { .. }
         | Command::Archive(_)
         | Command::Print(_)
         | Command::Copy => Reach::AFile,

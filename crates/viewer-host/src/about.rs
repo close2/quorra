@@ -95,6 +95,20 @@ pub fn needs_a_title(title: Option<&str>) -> bool {
         .any(|ending| lower.ends_with(ending))
 }
 
+/// Whether `command` can change what the document says of itself: what a row of *About* sends, and what
+/// takes a change back or does it again.
+#[must_use]
+pub const fn may_move(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Edit(Edit::SetInformation { .. } | Edit::TakeOutMetadata { .. })
+            | Command::Undo
+            | Command::Redo
+            | Command::BackTo(_)
+            | Command::TakeOut(_)
+    )
+}
+
 /// The rows of *About* as `viewer` stands, or `None` where no document is open.
 #[must_use]
 pub fn rows_of(viewer: &dyn Answering) -> Option<Vec<PanelRow>> {
@@ -112,6 +126,12 @@ pub fn rows_of(viewer: &dyn Answering) -> Option<Vec<PanelRow>> {
     ))
 }
 
+/// Whether page one is asked for a title: the document has none a person gave it, in either place.
+#[must_use]
+pub fn asks_page_one(information: &Information, metadata: Option<&Result<Xmp, XmpError>>) -> bool {
+    needs_a_title(both(information, metadata, "Title").shown())
+}
+
 /// Page one's largest line, where the document has no title a person gave it.
 ///
 /// Asked only then, because it reads the letters of page one.
@@ -121,8 +141,7 @@ pub fn title_offered(
     information: &Information,
     metadata: Option<&Result<Xmp, XmpError>>,
 ) -> Option<String> {
-    let title = both(information, metadata, "Title");
-    if !needs_a_title(title.shown()) {
+    if !asks_page_one(information, metadata) {
         return None;
     }
     match viewer.query(Query::TitleOnThePage) {
@@ -391,7 +410,7 @@ pub fn saved_beside(viewer: &dyn Answering, path: &Path) -> String {
         text.as_bytes(),
         Some(path),
     ) {
-        Ok(to) => format!("The list is in {}.", to.display()),
+        Ok(to) => format!("The list is in {}.", crate::place::shown(&to)),
         Err(refused) => format!("The list was not saved: {refused}"),
     }
 }

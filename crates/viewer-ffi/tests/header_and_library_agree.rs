@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        563,
+        570,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -692,6 +692,9 @@ fn the_answered_enumerations(expected: &mut BTreeMap<String, i64>) {
         ("QUORRA_ROW_BACK_TO", RowKind::BackTo),
         ("QUORRA_ROW_TAKE_OUT", RowKind::TakeOut),
         ("QUORRA_ROW_COPY_CHANGES", RowKind::CopyChanges),
+        ("QUORRA_ROW_TYPE", RowKind::Type),
+        ("QUORRA_ROW_SAY", RowKind::Say),
+        ("QUORRA_ROW_SAVE_KNOWN", RowKind::SaveKnown),
     ] {
         expected.insert(name.to_owned(), i64::from(kind.code()));
     }
@@ -898,6 +901,8 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("SAID", ActKind::Said),
         ("GO_TO_PAGE", ActKind::GoToPage),
         ("SHOW_CHANGES", ActKind::ShowChanges),
+        ("CLEAN_COPY", ActKind::CleanCopy),
+        ("EARLIER_STATES", ActKind::EarlierStates),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -907,8 +912,8 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
 /// 11172, 11173).
 fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::{
-        AskedKind, CommandsTextKind, FieldTextKind, MenuFlags, MenuTextKind, MessageKind,
-        MessageTextKind, NoticeTextKind, PlaceKind, ToolsKind, ToolsTextKind,
+        AskedKind, CommandsTextKind, FieldTextKind, ListTextKind, MenuFlags, MenuTextKind,
+        MessageKind, MessageTextKind, NoticeTextKind, PlaceKind, ToolsKind, ToolsTextKind,
     };
     for (name, value) in [
         ("MENU_HEADING", MenuTextKind::Heading as i64),
@@ -986,6 +991,11 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("NOTICE_DOCUMENT", NoticeTextKind::Document as i64),
         ("NOTICE_SENTENCE", NoticeTextKind::Sentence as i64),
         ("NOTICE_WORDS", NoticeTextKind::Words as i64),
+        ("LIST_TITLE", ListTextKind::Title as i64),
+        ("LIST_ABOUT", ListTextKind::About as i64),
+        ("LIST_GO", ListTextKind::Go as i64),
+        ("LIST_ROW", ListTextKind::Row as i64),
+        ("LIST_ROW_SENTENCE", ListTextKind::RowSentence as i64),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }

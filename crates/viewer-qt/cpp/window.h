@@ -19,6 +19,7 @@
 #include <QAbstractListModel>
 #include <QComboBox>
 #include <QListView>
+#include <QFileSystemWatcher>
 #include <QFrame>
 #include <QImage>
 #include <QJsonObject>
@@ -35,6 +36,7 @@
 
 #include "message_line.h"
 #include "ribbon.h"
+#include "settings.h"
 #include "viewer-qt/src/bridge.cxx.h"
 
 class QTextDocument;
@@ -669,16 +671,21 @@ private:
     void chooseACopy();
     /// §12.5.6.6's text box typed into where it stands: an editor over it on the page, every change
     /// sent at once, so that Escape and a press beside it lose nothing (ADR 11313).
+    /// The dialogue that is a list: ticks, or rows of which one is chosen (ADRs 11330, 11332).
+    void askAList();
     void editFreeText();
     /// The editor put where its box is now, showing what the box says; taken away where the box is
     /// gone.
     void placeTextBox();
     /// Takes the editor away and gives the page the keyboard.
     void endTextBox();
-    /// The preferences dialogue (`QtUpdate::preferences`): the annotation author and the document
-    /// memo's budget in two labelled `QLineEdit`s, whose accepted text the Rust side reads as the
-    /// command line's two words are read (ADR 4191).
-    void editPreferences();
+    /// The dialogue of settings at the page at `page`, or the one of what the document in front may do
+    /// (ADR 11346).
+    void openSettings(bool document, std::size_t page);
+    /// Watches the folder of the settings for what another window writes into it (ADR 11347).
+    void watchTheSettings();
+    /// Something in that folder changed.
+    void hearTheSettings();
     void offerFreshCopy();
     /// The language question (`QtUpdate::typing_language`): the words the Rust side gives, an
     /// entry holding its offered tag and two answers, which the Rust side reads as every window
@@ -696,15 +703,9 @@ private:
     /// this program (ADR 1145).
     void askAQuestion();
     void askForAScript();
-    /// Fills the restrictions menus in, immediately before one of them is shown.
-    ///
-    /// Built here rather than in the constructor, which is CLAUDE.md section 2's rule and also the
-    /// only way the ticks can be right: the levels change while the window is up, and a menu built
-    /// once would show the levels the program launched with.
-    void buildRestrictionsMenu();
     /// Fills the command menu under `heading` in, immediately before it is shown: the key table's
     /// commands, from `viewer_host::menu::ENTRIES`, each with its chord shown beside it (review
-    /// 2392-Q10, ADR 4140). Built when opened for `buildRestrictionsMenu`'s reason: a toggle's
+    /// 2392-Q10, ADR 4140). Built when opened (CLAUDE.md section 2's rule): a toggle's
     /// tick is the state it is in then.
     void buildCommandMenu(std::size_t heading);
     /// The third-party notices this binary is obliged to carry, in a window of their own.
@@ -1005,15 +1006,18 @@ private:
     std::unique_ptr<Ribbon> ribbon_;
     bool ribbonShown_ = false;
     friend class ToolKeys;
-    /// CLAUDE.md's four restriction levels, one menu per scope.
+    /// The bar of the command menus.
     ///
-    /// The bar is kept rather than found again, because §12.2's `/HideMenubar` hides only the
+    /// It is kept rather than found again, because §12.2's `/HideMenubar` hides only the
     /// command menus on it (`applyChrome`, ADR 6189) and Table 29's full screen hides all of it:
     /// two different sentences about one widget, and a `findChild` would have answered for both.
     QMenuBar* menus_ = nullptr;
-    /// The two menus in it, in `viewer_host::Scope::ALL`'s order, refilled when one is opened.
-    std::vector<QMenu*> scopes_;
-    /// The command menus, in `viewer_host::menu::Heading::ALL`'s order, ahead of the scopes.
+    /// *What This Document May Do*, on the bar while a document has the menus hidden.
+    QAction* levels_ = nullptr;
+    /// The dialogue of settings while it is up, and what watches their folder.
+    QPointer<SettingsDialog> settings_;
+    QFileSystemWatcher* watch_ = nullptr;
+    /// The command menus, in `viewer_host::menu::Heading::ALL`'s order.
     std::vector<QMenu*> commands_;
     /// The string in it.
     QLineEdit* needle_;

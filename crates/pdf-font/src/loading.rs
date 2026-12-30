@@ -16,7 +16,7 @@ use crate::composite::{CidToGlyph, composite_cmap};
 use crate::glyph_class::Decision;
 use crate::glyph_names::GlyphNames;
 use crate::metrics::{
-    NO_STRETCH, SuppliedWidths, Vertical, composite_widths, extent_required, missing_width, narrow,
+    Extent, NO_STRETCH, SuppliedWidths, Vertical, composite_widths, missing_width, narrow,
     vertical_extent,
 };
 use crate::name_keyed::NameKeyed;
@@ -89,6 +89,8 @@ mod glyphs;
 mod opening;
 mod program;
 mod substitution;
+
+pub(crate) use opening::within_the_fourteen;
 
 /// A character code's glyph, for each of the 256 codes a simple font can use.
 pub(crate) type CodeTable = [Option<u16>; 256];
@@ -276,8 +278,8 @@ struct StatedMetrics {
     widths: Runs<f32>,
     /// Table 120's `/MissingWidth`, or Table 115's `/DW`.
     default_width: f32,
-    /// Table 120's `/Ascent` and `/Descent`, in ems.
-    extent: (f32, f32),
+    /// How far the glyphs reach from the baseline, in ems.
+    extent: Extent,
     /// §9.7.4.3's `/W2` and `/DW2`, for a `CMap` whose writing mode is 1.
     vertical: Option<Vertical>,
     /// Where a simple font outside §9.6.2.2's fourteen that states no `/Widths` takes its
@@ -303,7 +305,7 @@ impl StatedMetrics {
             // is laid out by the order every route takes on that defect: with no program to ask,
             // the published metrics of the standard font it resembles, then `/MissingWidth`
             // (`doc/questions/A859`, `doc/questions/A868`, ADR 2898).
-            if widths.is_empty() && !opening::within_the_fourteen(document, dict) {
+            if widths.is_empty() && !within_the_fourteen(document, dict) {
                 let request = substitute::Request::derive(document, dict, descriptor);
                 // An `/Encoding` this crate cannot read names no glyph, so the metrics answer
                 // no code and every code takes `/MissingWidth`; the count in the report says so,
@@ -318,7 +320,7 @@ impl StatedMetrics {
                 mapping: CodeMapping::MetricsOnly { cmap: None },
                 widths: Runs::from_map(&widths),
                 default_width: missing_width(document, descriptor),
-                extent: vertical_extent(document, descriptor, extent_required(document, dict)),
+                extent: vertical_extent(document, dict, descriptor, None),
                 // §9.2.4: a second set of metrics "is available only for composite fonts".
                 vertical: None,
                 supplied_widths,
@@ -355,12 +357,14 @@ impl StatedMetrics {
                 .as_ref()
                 .and_then(|descendant| document.get_key(descendant, "DW").as_number())
                 .map_or(DEFAULT_CID_WIDTH, narrow),
+            // A file that selects no descendant states no reach, and its dictionary is asked in
+            // the descendant's place for what kind of font this is.
             extent: vertical_extent(
                 document,
+                // not a repair: a simple font is its own dictionary, with no descendant to ask.
+                descendant.as_ref().unwrap_or(dict),
                 descriptor,
-                descendant
-                    .as_ref()
-                    .is_some_and(|descendant| extent_required(document, descendant)),
+                None,
             ),
             vertical: match (&descendant, vertical) {
                 (Some(descendant), true) => Some(Vertical::read(document, descendant)),
@@ -1030,8 +1034,8 @@ pub struct LoadedFont {
     widths: Runs<f32>,
     /// Advance for a code with no entry.
     default_width: f32,
-    /// Table 120's `/Ascent` and `/Descent`, in ems.
-    extent: (f32, f32),
+    /// How far the glyphs reach from the baseline, in ems.
+    extent: Extent,
     /// §9.7.4.3's second set of metrics, for a composite font in writing mode 1.
     vertical: Option<Vertical>,
     units_per_em: f32,

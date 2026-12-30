@@ -44,24 +44,6 @@ pub(crate) use magnification::raster_extent;
 /// opinion should follow the window, and one with an opinion should be obeyed.
 const INITIAL_ZOOM: Zoom = Zoom::FitPage;
 
-/// The arrangement the catalog states, or `None` where Table 29's default is what holds.
-///
-/// `pdf_model::viewer_preferences::Opening` answers `SinglePage` alike for a document that names it
-/// and for one that states nothing, so that one answer is asked again by name.
-fn stated_layout(document: &Document) -> Option<pdf_model::viewer_preferences::PageLayout> {
-    use pdf_model::viewer_preferences::{Opening, PageLayout};
-    let layout = Opening::read(document).layout;
-    let named = || {
-        document.catalog().is_ok_and(|catalog| {
-            document
-                .get_key(&catalog, "PageLayout")
-                .as_name()
-                .is_some_and(|name| name.as_bytes() == b"SinglePage")
-        })
-    };
-    (layout != PageLayout::SinglePage || named()).then_some(layout)
-}
-
 /// How far one [`Zoom::In`] or [`Zoom::Out`] step moves.
 ///
 /// A quarter larger each press, which is the step every viewer this project's owner uses has
@@ -108,6 +90,15 @@ pub(crate) enum Reached {
     ByName,
     /// Another document's action named a destination in it.
     AtAPlace,
+}
+
+/// Which earlier state of a file a document is shown as.
+#[derive(Debug)]
+pub(crate) struct EarlierView {
+    /// What it is, in words that go on after *the document*.
+    pub(crate) how: String,
+    /// Whose signature it is the state of, for a window, where it was opened as that.
+    pub(crate) signed: Option<crate::ShownAsSigned>,
 }
 
 /// One document, open.
@@ -419,12 +410,15 @@ pub(crate) struct Open {
     /// the credential takes them, and a reopen without one drops them with the document it
     /// replaces (`viewer::authorizing`).
     pub(crate) authorizing: Vec<Withheld>,
-    /// Which signature's signed revision this document is, where it was opened as one, in the
-    /// sentence [`crate::Query::Signatures`] names it with (`doc/questions/A1198`, ADR 3992).
+    /// Which earlier state of another document this one is, where it was opened as one: *as* a
+    /// signature *signed it* (`doc/questions/A1198`, ADR 3992), or *as it was after* a save (ADR
+    /// 11332).
     ///
     /// `Some` makes the document read-only: every edit and every save is refused, because what
-    /// it shows is the document as that signature signed it and nothing after.
-    pub(crate) signed_view: Option<String>,
+    /// it shows is the document as it stood then and nothing after.
+    pub(crate) signed_view: Option<EarlierView>,
+    /// Where the states of [`Self::opened`] end, once somebody asked.
+    pub(crate) ends: OnceLock<Vec<usize>>,
     /// The sheet of a print operation that has been granted, or nothing.
     ///
     /// **`Some` is §8.11.4.5's "duration of the print operation"**, and the two things that end
@@ -1756,7 +1750,7 @@ impl Open {
         // Table 29: the layout "shall be used when the document is opened". One name off the
         // catalog dictionary, which is already resolved — no page is read for it and no tree is
         // walked, so it costs nothing on the launch path.
-        let stated_layout = stated_layout(&document);
+        let stated_layout = pdf_model::viewer_preferences::Opening::stated_layout(&document);
         Self {
             opened: Arc::clone(&document),
             view: view_of(&document),
@@ -1816,6 +1810,7 @@ impl Open {
             asking: None,
             authorizing: Vec::new(),
             signed_view: None,
+            ends: OnceLock::new(),
             printing: None,
             restrictions: crate::RestrictionOverride::NONE,
             log: Vec::new(),

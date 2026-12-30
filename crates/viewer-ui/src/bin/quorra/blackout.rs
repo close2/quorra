@@ -5,9 +5,10 @@
 
 use std::time::Instant;
 
-use viewer_core::{Command, DocumentId, Edit};
+use viewer_core::{Command, Edit};
 use viewer_host::annotating::{FRAME_BY_KEY, Keyed};
 use viewer_host::blackout::{self, Act, BlackOut, Here, every_place};
+use viewer_host::clean::CopyTo;
 use viewer_host::message_line::about;
 use viewer_host::unsaved::Closing;
 use viewer_host::{Key, Modifiers, tell};
@@ -18,11 +19,7 @@ impl App {
     /// `does` with what this window holds of the marks of the document in front.
     fn with_the_marks<T>(
         &mut self,
-        does: impl FnOnce(
-            &mut BlackOut,
-            &mut Here<'_>,
-            &mut Option<(DocumentId, std::path::PathBuf)>,
-        ) -> T,
+        does: impl FnOnce(&mut BlackOut, &mut Here<'_>, &mut Option<CopyTo>) -> T,
     ) -> T {
         let document = self.documents.focused();
         let name = self.documents.label_of(document);

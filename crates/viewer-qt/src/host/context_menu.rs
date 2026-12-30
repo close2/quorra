@@ -6,6 +6,7 @@
 use viewer_host::WindowAct;
 use viewer_host::context_menu::{Asked, CarriedOut, Thing, open, words};
 use viewer_host::menu::{ENTRIES, Entry};
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::tools::Place;
 
 use crate::bridge::ffi::QtContextMenu;
@@ -105,6 +106,7 @@ impl Host {
                 self.mind_the_popups();
             }
             Some(CarriedOut::Close(tab)) => self.close_the_tab(tab),
+            Some(CarriedOut::ShowSigned(place)) => self.show_as_signed(place),
         }
         String::new()
     }

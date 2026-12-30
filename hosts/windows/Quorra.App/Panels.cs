@@ -7,6 +7,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
@@ -89,8 +90,61 @@ internal sealed class WindowPanels
                     commit("a change acted on", open => open.ActOnAChange(row));
                     if (goes && row.Kind == Native.QUORRA_ROW_SHOW_CHANGE) toThePage();
                 }
+                else if (row.Kind == Native.QUORRA_ROW_TYPE)
+                    guard("a line to type in", () => TypeIn(row));
+                else if (row.Kind is Native.QUORRA_ROW_SAY or Native.QUORRA_ROW_SAVE_KNOWN)
+                    Says(row, PlaceOf(row), null);
             }
         };
+    }
+
+    private int PlaceOf(PanelRow row) => rows.FindIndex(one => ReferenceEquals(one, row));
+
+    // A row of About acted on, by its place: two of its rows can say the same. One that has gone since is
+    // not acted on, and the list is read again.
+    private void Says(PanelRow row, int place, string? typed)
+    {
+        bool done = false;
+        commit("a row about the document", open => done = open.ActOnAbout(row, place, typed));
+        if (done) return;
+        dirty = true;
+        guard("a panel updated", Refresh);
+    }
+
+    // The line a field of About is typed in, over its row. It is no part of the row, since a list takes the
+    // space bar and Enter from what stands in one. Enter says what is typed; so does going elsewhere, where
+    // it is another thing than before; Escape leaves the field as it was (ADR 11388).
+    private void TypeIn(PanelRow row)
+    {
+        if (list.ContainerFromItem(row) is not ListViewItem item) return;
+        int place = PlaceOf(row);
+        string was = row.Name ?? string.Empty;
+        string name = row.Title.TrimEnd(':');
+        var line = new TextBox { Header = name, Text = was, MinWidth = Math.Clamp(item.ActualWidth, 160, 400) };
+        AutomationProperties.SetName(line, name);
+        bool entered = false, left = false;
+        var over = new Flyout { Content = line, Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        line.PreviewKeyDown += (_, key) =>
+        {
+            left |= key.Key == Windows.System.VirtualKey.Escape;
+            if (key.Key != Windows.System.VirtualKey.Enter) return;
+            key.Handled = true;
+            entered = true;
+            over.Hide();
+        };
+        over.Opened += (_, _) =>
+        {
+            line.Focus(FocusState.Programmatic);
+            line.SelectAll();
+        };
+        // After the keyboard went back to the row, which the answer can build again.
+        over.Closed += (_, _) => list.DispatcherQueue.TryEnqueue(() =>
+        {
+            string typed = line.Text;
+            if (!left && typed != was) Says(row, place, typed);
+            if ((entered || left) && place < rows.Count) TakeKeyboard(rows[place]);
+        });
+        over.ShowAt(item);
     }
 
     // A closed pane is a strip as wide as its button, in which a list and its choice are cut to nothing
@@ -322,9 +376,10 @@ internal sealed class WindowPanels
             return;
         }
         if (args.Item is not PanelRow row) return;
-        // What the look of a line of What I Changed says to the eye is in its second line in words.
+        // What the look of a line of What I Changed says to the eye is in its second line in words, and a
+        // field is read with what it holds.
         AutomationProperties.SetName(args.ItemContainer,
-            row.Change is null || row.Detail.Length == 0 ? row.Title : $"{row.Title}, {row.Detail}");
+            (row.Change is null && row.Kind != Native.QUORRA_ROW_TYPE) || row.Detail.Length == 0 ? row.Title : $"{row.Title}, {row.Detail}");
         var line = new Grid { Margin = new Thickness(Math.Min(row.Depth, 16) * 12, 0, 0, 0), ColumnSpacing = 4 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

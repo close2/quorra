@@ -95,8 +95,10 @@ mod bridge;
 mod host;
 mod keys;
 mod page;
+mod start;
 
 pub use host::{DELIVERED, Host, HostError, device_lane};
+pub use start::{Starting, choose};
 
 /// How a command becomes bytes in the list of what a person has not saved: as it crosses to a confined
 /// worker (ADR 11291).
@@ -110,8 +112,8 @@ pub const CODEC: viewer_host::left_unsaved::Codec = viewer_host::left_unsaved::C
 /// Blocks until the window is closed or `quit_after` milliseconds have passed, whichever comes
 /// first; zero means never, which is what a person gets and a run under `Xvfb` does not.
 ///
-/// **This is the only call from Rust into C++ in the whole crate**, which is what keeps the
-/// ownership story to one sentence: C++ takes the host and owns it for the life of
+/// **This is the one call that hands an object of this crate over**, which is what keeps the
+/// ownership story to one sentence ([`choose`] lends its state, and the desktop is told a name): C++ takes the host and owns it for the life of
 /// `QApplication::exec`, and everything after this line is Qt calling in.
 #[must_use]
 pub fn run(host: Host, quit_after: i32) -> i32 {

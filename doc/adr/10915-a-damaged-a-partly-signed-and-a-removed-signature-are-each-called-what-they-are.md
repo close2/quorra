@@ -1,6 +1,6 @@
 # 10915 — A damaged, a partly signed and a removed signature are each called what they are
 
-Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3460. Clauses: ISO 32000-2 §12.8.1, Table 255, §7.5.6.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3460. Clauses: ISO 32000-2 §12.8.1, Table 255, §7.5.6. The table and point 1 are built by ADR 11337; point 2 waits.
 
 ## Context
 

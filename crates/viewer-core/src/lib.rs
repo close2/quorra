@@ -113,6 +113,7 @@ mod script_question;
 mod scripting;
 mod search;
 mod select;
+mod signed;
 mod submitted;
 mod told;
 mod viewer;
@@ -135,7 +136,7 @@ pub use event::{
     Associated, Event, Extraction, Found, Media, MediaOperation, Recording, RenderRequest, Screen,
     SoundData,
 };
-pub use facts::{Damage, Facts, SignedBy, SignedName, Stands};
+pub use facts::{Damage, Facts, ShownAsSigned};
 pub use interact::states_a_pdf_header;
 pub use located::Located;
 pub use notes::is_a_repair;
@@ -167,6 +168,9 @@ pub use redaction::{MOST_PLACES_AT_ONCE, Marking, Marks, Place, WordsReader};
 pub use saves::SaveNumber;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};
 pub use scripting::{ScriptAsks, ScriptRunners, Scripting};
+pub use signed::{
+    About as FindingAbout, Allows, Day, Finding, Outcome, SignedBy, SignedName, Since,
+};
 pub use told::{Told, Topic, Word};
 // §7.6.4.1's password is `pdf-syntax`'s type, named here for the hosts that hand it on
 // (`doc/adr/5680`).
@@ -175,6 +179,7 @@ pub use pdf_syntax::Secret;
 pub use pdf_syntax::write::{Appended, Prefix};
 pub use select::find_in_text;
 pub use viewer::{
-    AheadRead, Anticipated, Anticipating, Arrived, DocumentId, Foreseen, InFront, MAX_PIXELS,
-    ReadAhead, ReadOut, Reader, RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
+    AheadRead, Allowed, Anticipated, Anticipating, Arrived, Did, DocumentId, EarlierState,
+    Foreseen, InFront, Listed, MAX_PIXELS, NOTHING_TO_SAVE, ReadAhead, ReadOut, Reader,
+    RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };

@@ -89,10 +89,12 @@ pub(crate) const CARRIED: [&str; 8] = [
 
 /// The words about the window itself and the person's file of settings, which this side reads and
 /// the worker never sees (ADR 11240).
-const OF_THE_WINDOW: [&str; 5] = [
+const OF_THE_WINDOW: [&str; 7] = [
     viewer_host::kept_settings::WINDOW_SIZE,
     viewer_host::kept_settings::TOOLS,
     viewer_host::kept_settings::PAGE_LAYOUT,
+    viewer_host::kept_settings::REMEMBER_FILES,
+    viewer_host::kept_settings::PRIVATE,
     viewer_host::kept_settings::AS_DELIVERED,
     viewer_host::kept_settings::SETTINGS,
 ];

@@ -579,7 +579,7 @@ impl App {
     }
 
     /// What a conversion's thread calls when it has something to say: this loop, woken.
-    fn conversion_waker(&self) -> viewer_host::archiving::Wake {
+    pub(crate) fn conversion_waker(&self) -> viewer_host::archiving::Wake {
         self.waker.clone().map(|waker| -> Box<dyn Fn() + Send> {
             Box::new(move || {
                 // A loop that has already exited has nobody to wake, and the report it would have
@@ -635,6 +635,7 @@ impl App {
     pub(crate) fn stop_archiving(&mut self) {
         match self.converter.stop() {
             Some(said) => viewer_host::tell!("note: {said}"),
+            None if self.cleaner.stop() => {}
             None => self.dispatch(Command::Select(viewer_core::Selection::None)),
         }
     }
@@ -796,15 +797,29 @@ impl App {
         }
         let index = self.signed_shown.checked_rem(signatures.len()).unwrap_or(0);
         self.signed_shown = index.saturating_add(1);
-        let Some(signature) = signatures.get(index) else {
+        self.show_as_signed(index);
+    }
+
+    /// The document in front as the signature at `place` signed it, in a tab of its own beside it
+    /// (ADR 10906) — the other three windows' `show_as_signed`.
+    pub(crate) fn show_as_signed(&mut self, place: usize) {
+        let Answer::Signatures(signatures) = self.viewer.query(Query::Signatures) else {
+            return;
+        };
+        let Some(signature) = signatures.get(place) else {
             return;
         };
         let of = self.documents.focused();
-        let named = viewer_host::Named::signed_revision(&self.path, signature);
+        let (title, fits) = viewer_host::documents::as_signed(&self.viewer, of, place);
+        let named = viewer_host::Named::signed_revision(
+            &self.path,
+            title.as_deref().unwrap_or(signature),
+            fits,
+        );
         viewer_host::tell!(
             "note: opening the document as {signature} signed it, read-only (ISO 32000-2 §12.8.1)"
         );
-        self.arrivals.wait_signed(named, None, of, index);
+        self.arrivals.wait_signed(named, None, of, place);
         self.open_the_next();
     }
 
@@ -1005,6 +1020,7 @@ impl App {
 
     /// Every server's answer that has arrived: imported, opened beside, or said (ADR 1291).
     pub(crate) fn take_the_answers(&mut self) {
+        self.look_for_the_made_copy();
         // A conversion's thread wakes this loop the same way, and its report is said here
         // (ADR 1954).
         for arrived in self.converter.collect() {
@@ -1064,7 +1080,7 @@ impl App {
             for line in &refreshed.said {
                 viewer_host::tell!("{line}");
             }
-            self.dispatch(Command::Trust(refreshed.trust));
+            self.trust_was_read(refreshed);
         }
     }
 
@@ -1095,6 +1111,7 @@ answers in two places"
                 if self.opened_in_a_tab_behind(document) {
                     viewer_host::tell!("{}: {pages} page(s)", self.documents.label_of(document));
                     self.arrival_due = true;
+                    self.remember_one_behind(document);
                     return;
                 }
                 let behind = self.opened_beside(document);
@@ -1195,6 +1212,7 @@ answers in two places"
                     section.as_deref(),
                 );
                 self.page_changed(document, caption);
+                self.remember_the_page(document, index);
             }
             Event::NeedsRender(request) => {
                 // Page one's display list arriving is the launch milestone between
@@ -1379,8 +1397,12 @@ answers in two places"
                 self.retitle();
                 if dirty {
                     viewer_host::tell!("note: this document has unsaved changes");
+                    self.say_what_stands();
                 }
             }
+            Event::Reported {
+                document, notes, ..
+            } if self.is_only_the_first_step(document, &notes) => {}
             Event::Reported { page, notes, .. } => {
                 for note in &notes {
                     viewer_host::trace_line!("note: {}", crate::said(note));
@@ -1388,7 +1410,15 @@ answers in two places"
                 self.say_what_was_reported(page, &notes);
                 self.retitle();
             }
-            Event::Refused { notes, .. } => {
+            Event::Refused {
+                document,
+                operation,
+                notes,
+            } => {
+                // A copy that may not be made is over: the next save is not one of it.
+                if operation == pdf_model::restriction::Operation::Save {
+                    self.copy_place(document);
+                }
                 Self::say_refused(&notes);
                 self.raise(viewer_host::message_line::about::not_allowed(&notes));
             }
@@ -2144,7 +2174,7 @@ impl App {
         held.is_some()
     }
 
-    /// A media clip under the level this window holds, which the restrictions menu changes
+    /// A media clip under the level this window holds, which a person changes in the settings
     /// (ADR 3201).
     fn media(
         &mut self,
@@ -2557,7 +2587,15 @@ impl App {
             );
             return false;
         };
-        match viewer_host::saving::fresh_copy(&path, bytes) {
+        let said = match self.copy_place(document) {
+            Some(copy) if copy.copying.is_some() => {
+                self.make_the_copy(copy, Ok(bytes.into()));
+                return false;
+            }
+            Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
+            None => viewer_host::saving::fresh_copy(&path, bytes),
+        };
+        match said {
             Ok(said) => {
                 viewer_host::tell!("{said}");
                 true
@@ -2596,46 +2634,6 @@ impl App {
         self.cards.put_up();
         self.question.ask(words);
         self.redraw();
-    }
-
-    /// `CLAUDE.md`'s four levels: a press on one of the menu's levels sets it.
-    ///
-    /// The card's own hit test, `viewer_ui::chrome::RestrictionsCard::press`, moves the keyboard to
-    /// the row pressed, and then the choice is Enter's, so a press and a key cannot mean two
-    /// things.
-    pub(crate) fn pressed_the_menu(&mut self, at: (f32, f32)) {
-        let Some((width, height, scale)) = self.window() else {
-            return;
-        };
-        if self.menu.press(at, width, height, scale) {
-            self.chose_restriction();
-        }
-    }
-
-    /// `CLAUDE.md`'s four levels: moving through the menu, choosing one, and closing it.
-    ///
-    /// The arrows and Enter, and a press on a level ([`App::pressed_the_menu`]).
-    pub(crate) fn menu_key(&mut self, key: &winit::keyboard::Key<&str>) {
-        use winit::keyboard::{Key, NamedKey};
-        match key {
-            Key::Named(NamedKey::Escape) => {
-                self.menu.hide();
-                self.redraw();
-            }
-            Key::Named(NamedKey::ArrowUp) => {
-                if self.menu.move_by(-1) {
-                    self.redraw();
-                }
-            }
-            Key::Named(NamedKey::ArrowDown) => {
-                if self.menu.move_by(1) {
-                    self.redraw();
-                }
-            }
-            Key::Named(NamedKey::Enter) => self.chose_restriction(),
-            // A key with no meaning here. Taken anyway, because the menu is modal.
-            _ => {}
-        }
     }
 
     /// ISO 19005's card: a press on a target or a profile chooses it (ADR 1966), answered on the
@@ -2687,39 +2685,6 @@ impl App {
         if moved {
             self.redraw();
         }
-    }
-
-    /// A level a person picked out of the menu, sent to the viewer and kept for the next opening.
-    ///
-    /// The menu stays up, which is what a person setting three levels at once needs, and its rows
-    /// are taken again so that the tick follows the choice.
-    pub(crate) fn chose_restriction(&mut self) {
-        // An act's row sets a level this host reads, and tells the viewer only of the act it does
-        // itself — a script runs in its view state (ADRs 1291, 1331, 1616).
-        if let Some(level) = self.menu.act_level() {
-            self.restrictions.set(level);
-            if let Some(command) = viewer_host::told(level) {
-                self.dispatch(command);
-            }
-            viewer_host::tell!("note: {}", viewer_host::act_chosen(level));
-            self.keep_setting(viewer_host::kept_settings::Value::Act(level));
-            let rows = self.restrictions.rows();
-            self.menu.refill(rows);
-            self.redraw();
-            return;
-        }
-        let Some(chose) = self.menu.chosen() else {
-            return;
-        };
-        let command = self.restrictions.chose(chose);
-        self.dispatch(command);
-        viewer_host::tell!("note: {}", viewer_host::chosen(chose));
-        if let Some(value) = viewer_host::kept_settings::Value::of_a_choice(chose) {
-            self.keep_setting(value);
-        }
-        let rows = self.restrictions.rows();
-        self.menu.refill(rows);
-        self.redraw();
     }
 
     /// The card was answered: open again with what was typed, or say why nothing opened.

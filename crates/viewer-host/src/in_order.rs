@@ -270,6 +270,7 @@ impl Given {
             | Command::DrawPale(_)
             | Command::Extract { .. }
             | Command::OpenSignedRevision { .. }
+            | Command::OpenEarlierState { .. }
             | Command::Select(_)
             | Command::Copy
             // Names no document of its own, unlike `Command::SupplyFor`.
