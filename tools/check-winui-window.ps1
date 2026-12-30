@@ -320,8 +320,16 @@ function Fill([int]$process, [string]$words) {
   (Get-Pattern $field $value).SetValue($words)
   Push $process 600 40
 }
-function Read-Field([int]$process) {
-  (Get-Pattern (Wait-For $process { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60) $value).Current.Value
+# The field's words; where the caller names the words an act should leave there, the field has twelve
+# seconds to come to them, since the window answers an act after the press has returned.
+function Read-Field([int]$process, [string]$wanted) {
+  $deadline = (Get-Date).AddSeconds(12)
+  do {
+    $has = (Get-Pattern (Wait-For $process { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60) $value).Current.Value
+    if (-not $wanted -or $has -eq $wanted) { break }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+  $has
 }
 # What these three look for is not called $like: Wait-For runs the block they give it, and there that name is
 # Wait-For's own, the block itself.
@@ -1078,11 +1086,11 @@ try {
     Shoot 'what-i-changed-open'
     Click-On $out
     $line = Get-Change $id '*Hedy*taken out*'
-    $has = Read-Field $id
+    $has = Read-Field $id 'Grace'
     Verdict ($null -ne $line -and $has -eq 'Grace') 'a change taken out of the middle is gone from the page and struck through in the list' "'$($line.Name)'; the field has '$has'"
     $undo = Wait-For $id { $_.Name -eq 'Undo' -and $_.Kind -eq 'Button' }
     Press $undo
-    $has = Read-Field $id
+    $has = Read-Field $id 'Hedy'
     Verdict ($has -eq 'Hedy') 'and Undo brings it back' "the field has '$has'"
     Set-Clipboard -Value 'nothing yet'
     Click-On (Get-Change $id 'Copy the List')
@@ -1113,7 +1121,8 @@ try {
     $away = Get-Button $id 'Throw Away'
     Verdict ($null -ne $back -and $null -ne $look -and $null -ne $away) 'the next window offers it, to be put back, looked at or thrown away' `
       "'$($back.Name)', '$($look.Name)', '$($away.Name)'"
-    Verdict ((Read-Field $id) -eq 'Ada') 'over the file as it was saved' "the field has '$(Read-Field $id)'"
+    $has = Read-Field $id 'Ada'
+    Verdict ($has -eq 'Ada') 'over the file as it was saved' "the field has '$has'"
     Shoot 'left-unsaved'
     Press $back
     $deadline = (Get-Date).AddSeconds(20)
