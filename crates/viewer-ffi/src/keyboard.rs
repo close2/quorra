@@ -497,7 +497,10 @@ impl ActKind {
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
             // The box of a note is nothing the header has an act for, and the window says so itself.
-            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => Self::Nothing,
+            WindowAct::Note
+            | WindowAct::InTheBox(_)
+            | WindowAct::Decide(_)
+            | WindowAct::BlackOut(_) => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
             }

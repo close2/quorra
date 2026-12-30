@@ -94,6 +94,12 @@ pub enum Subject {
     LeftUnsaved,
     /// A file that did not open.
     NotOpened,
+    /// Whether a save is made although the text under the marks is in what it writes (ADR 11411).
+    SaveWithMarks,
+    /// Where a word stands in the whole document, to be blacked out there (ADR 11412).
+    EveryPlace,
+    /// Places are marked to be blacked out, and nothing is removed yet (ADR 11411).
+    Marks,
     /// How the document's signatures stand.
     Signatures,
     /// The file is damaged.
@@ -128,6 +134,8 @@ pub enum Subject {
     FilesInside,
     /// Something was written.
     Saved,
+    /// Why a button of a line can do nothing yet.
+    NotYet,
     /// Something was done though the document asks that it is not.
     DoneAnyway,
     /// The view was turned, and not the file.
@@ -148,10 +156,14 @@ impl Subject {
                 | Self::NotKept
                 | Self::SavedBeside
                 | Self::NotOpened
+                | Self::SaveWithMarks
+                | Self::EveryPlace
+                | Self::Marks
                 | Self::NotSaved
                 | Self::NotAllowed
                 | Self::HelperMissing
                 | Self::Saved
+                | Self::NotYet
                 | Self::DoneAnyway
         )
     }
@@ -191,6 +203,10 @@ pub enum Reply {
     /// What is changed in this document is kept against a crash although it has a password (ADR
     /// 11292).
     KeepAnyway,
+    /// Whether the save that waited is made with the marked text in it (ADR 11411).
+    SaveMarked(bool),
+    /// Whether every place that was found is marked, or none (ADR 11412).
+    MarkFound(bool),
 }
 
 impl Act {
@@ -213,6 +229,19 @@ impl Act {
         Self {
             label,
             does: ActDoes::Reply(reply),
+        }
+    }
+
+    /// Why its command can do nothing in any document: such a button stands dimmed, and pressed it says
+    /// this. What only this document lacks is said when it is pressed.
+    #[must_use]
+    pub fn dimmed(&self) -> Option<&'static str> {
+        match self.does {
+            ActDoes::Command(place) => ENTRIES
+                .get(place)
+                .filter(|entry| entry.needs == crate::menu::Needs::TheRemover)
+                .and_then(|entry| entry.needs.reason()),
+            ActDoes::Notices | ActDoes::Reply(_) => None,
         }
     }
 
@@ -346,6 +375,20 @@ impl Messages {
         true
     }
 
+    /// [`Self::raise`] for a line that counts something and stands as long as there is any: where one of
+    /// its subject stands it says this now, which is no other line and is not listed once more.
+    pub fn restate(&mut self, document: Option<DocumentId>, name: &str, saying: Saying) {
+        let standing = self.standing.iter_mut().find(|message| {
+            message.document == document && message.saying.subject == saying.subject
+        });
+        if let Some(message) = standing {
+            message.saying = saying;
+            self.changes = self.changes.saturating_add(1);
+        } else {
+            self.raise(document, name, saying);
+        }
+    }
+
     /// `document`'s page one is on the screen, so what is to be said of it may stand.
     pub fn page_seen(&mut self, document: DocumentId) {
         if self.seen.insert(document) {
@@ -386,7 +429,17 @@ impl Messages {
                 Some(of) => of == document && self.seen.contains(&of),
             })
             .collect();
-        shown.sort_by_key(|message| (message.saying.kind, message.saying.subject, message.number));
+        shown.sort_by_key(|message| {
+            // Why a button does nothing answers the press on it: behind another line it would be no
+            // answer, and it goes by itself.
+            let answers = message.saying.subject == Subject::NotYet;
+            (
+                !answers,
+                message.saying.kind,
+                message.saying.subject,
+                message.number,
+            )
+        });
         shown
     }
 
@@ -435,9 +488,11 @@ impl Messages {
         loop {
             let front = self.front(document).map(|front| {
                 let message = front.message;
-                (message.number, message.saying.kind)
+                let goes =
+                    message.saying.kind == Kind::Done || message.saying.subject == Subject::NotYet;
+                (message.number, goes)
             });
-            let Some((number, Kind::Done)) = front.filter(|_| !self.held) else {
+            let Some((number, true)) = front.filter(|_| !self.held) else {
                 return Look {
                     changed,
                     again: None,

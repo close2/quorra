@@ -124,8 +124,8 @@ impl ConfinedWindow {
     fn gesture_of(&mut self, at: (f32, f32), action: PointerAction) -> bool {
         match self.arranging.annotating.pointer(&self.heard, at, action) {
             Placed::Page => false,
-            // This window never takes the note's tool into the hand (ADR 11354).
-            Placed::Taken | Placed::Arranged(_) | Placed::NoteAt(_) => true,
+            // This window never takes the note's tool or *Black Out…* into the hand (ADRs 11354, 11410).
+            Placed::Taken | Placed::Arranged(_) | Placed::NoteAt(_) | Placed::BlackedOut(_) => true,
             Placed::FreeTextDrawn { command, middle } => {
                 self.arranging.typing.wrote = true;
                 self.arranging.typing.editor_owed_at = Some(middle);

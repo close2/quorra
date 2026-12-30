@@ -91,6 +91,8 @@ mod app;
 mod arguments;
 #[path = "quorra/arrivals.rs"]
 mod arrivals;
+#[path = "quorra/blackout.rs"]
+mod blackout;
 #[path = "quorra/cadence.rs"]
 mod cadence;
 #[path = "quorra/commands.rs"]

@@ -355,6 +355,16 @@ fn marked_words_are_told_with_the_words() {
     );
 }
 
+fn black_out() -> Edit {
+    Edit::Redact {
+        at: viewer_core::Marking::Area {
+            from: (100.0, 100.0),
+            to: (200.0, 140.0),
+        },
+        fill: pdf_model::view::MarkFill::Black,
+    }
+}
+
 fn highlight() -> Edit {
     Edit::Markup {
         kind: Markup::Highlight,
@@ -624,6 +634,8 @@ fn kind(edit: &Edit) -> usize {
         Edit::SetInformation { .. } => 15,
         Edit::TakeOutMetadata { .. } => 16,
         Edit::Comments { .. } => 17,
+        Edit::Redact { .. } => 18,
+        Edit::DiscardRedactions => 19,
     }
 }
 
@@ -709,6 +721,8 @@ fn every_kind() -> Vec<(Vec<Edit>, Edit)> {
                 state: CommentState::Accepted,
             },
         ),
+        (vec![], black_out()),
+        (vec![black_out()], Edit::DiscardRedactions),
         (vec![], Edit::Delete { annotation: THEIRS }),
         (
             vec![],
@@ -759,7 +773,7 @@ fn no_kind_of_edit_is_without_its_undo() {
     let all = every_kind();
     let mut kinds: Vec<usize> = all.iter().map(|(_, edit)| kind(edit)).collect();
     kinds.sort_unstable();
-    assert_eq!(kinds, (0..18).collect::<Vec<_>>(), "one of each kind");
+    assert_eq!(kinds, (0..20).collect::<Vec<_>>(), "one of each kind");
     for (before, wanted) in all {
         let mut viewer = opened();
         does(&mut viewer, Command::Select(Selection::All));

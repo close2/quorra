@@ -9,7 +9,9 @@ use viewer_host::message_line::{ActDoes, Kind};
 use viewer_host::picture::PictureSize;
 
 use super::commands::{Rectangle, draw_picture, within};
-use super::{CARD_INK, CARD_PAPER, Chrome, EDGE, RESTRICTION_CURSOR, Style, TEXT_SIZE, rectangle};
+use super::{
+    CARD_INK, CARD_PAPER, Chrome, DIMMED, EDGE, RESTRICTION_CURSOR, Style, TEXT_SIZE, rectangle,
+};
 
 /// How tall the line is with one line of words, in logical pixels, and what it is taken to be before
 /// there is one.
@@ -44,6 +46,8 @@ pub enum LineDoes {
 pub struct LineButton {
     /// What it says; *Hide It* is drawn as its picture.
     pub label: String,
+    /// Whether it can do nothing yet: it is drawn pale, and a press on it says why.
+    pub dimmed: bool,
     /// What it does.
     pub does: LineDoes,
 }
@@ -210,7 +214,7 @@ impl MessageLine {
                     (x + GAP * scale, y + tall / 2.0 + size * 0.35),
                     size,
                     Style::default(),
-                    CARD_INK,
+                    if button.dimmed { DIMMED } else { CARD_INK },
                 );
             }
         }
@@ -313,6 +317,7 @@ mod tests {
     fn row(number: u64, sentence: &str) -> LineRow {
         let button = |label: &str, does| LineButton {
             label: label.to_owned(),
+            dimmed: false,
             does,
         };
         LineRow {

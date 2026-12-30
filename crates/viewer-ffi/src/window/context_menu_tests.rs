@@ -146,7 +146,7 @@ fn marked_words_go_into_the_find_bar() {
         [
             vec!["Copy"],
             vec!["Highlight", "Underline", "Wavy Underline", "Strike Out"],
-            vec!["Find…"]
+            vec!["Find…", "Black Out…"]
         ]
     );
     assert_eq!(pictured, 2);

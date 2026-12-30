@@ -28,7 +28,7 @@ except `merge`. The document is parsed in a confined worker.
 | `merge` | `a.pdf:1-5 b.pdf` `--collate` `--info Key=value` | 3221 | fields of one name and different kind or value: exit 4; no password for each input |
 | `pages` | `--delete` `--rotate` `--move` `--insert` | 3251 | one document only; a second copy of a page with a field is refused; no replace, crop, size or labels |
 | `optimize` | `--no-prune` `--object-streams` `--recompress` `--compression-level` `--linearize` `--images quality=n` | 3276 | `downsample=` is refused by name at 2522; no account of what takes the room |
-| `redact` | `--image-samples` `--partial-output` | 3146 | applies marks somebody made; makes none |
+| `redact` | `--image-samples` `--partial-output` | 3146 | applies marks; a window makes them (ADR 11410) |
 | `archive` | see below | 3309 | |
 | `attachments` | `--list` `--save-all` `--save` `--attach` `--name` `--description` `--date` `--to-page` `--rect` `--icon` `--lang` `--remove` | 3158, 3514 | cannot replace one in place |
 

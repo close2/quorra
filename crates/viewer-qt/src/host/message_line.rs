@@ -92,6 +92,10 @@ impl Host {
                 sentence: message.saying.sentence.clone(),
                 aloud: message.aloud(),
                 acts: message.acts().map(|act| act.label.to_owned()).collect(),
+                dimmed: message
+                    .acts()
+                    .map(|act| act.dimmed().unwrap_or_default().to_owned())
+                    .collect(),
             })
             .collect()
     }
@@ -126,9 +130,14 @@ impl Host {
             .find(|message| message.number == number)
             .and_then(|message| {
                 let act = message.acts().nth(act)?;
-                Some((act.does, message.saying.sentence.clone()))
+                Some((act, message.saying.sentence.clone()))
             });
-        match asked {
+        if let Some(why) = asked.as_ref().and_then(|(act, _)| act.dimmed()) {
+            self.say_why_not(why);
+            self.update.chrome = true;
+            return;
+        }
+        match asked.map(|(act, sentence)| (act.does, sentence)) {
             Some((ActDoes::Command(entry), _)) => self.choose_command(entry),
             Some((ActDoes::Reply(reply), _)) => self.replied(reply),
             Some((ActDoes::Notices, sentence)) => {

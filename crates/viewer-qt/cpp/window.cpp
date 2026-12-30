@@ -5827,7 +5827,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         QKeyEvent key(QEvent::KeyPress, Qt::Key_F10, Qt::ShiftModifier);
         QCoreApplication::sendEvent(window.page_, &key);
         const QString marked =
-            QStringLiteral("Copy, |, Highlight, Underline, Wavy Underline, Strike Out, Note, |, Find…");
+            QStringLiteral("Copy, |, Highlight, Underline, Wavy Underline, Strike Out, Note, |, Find…, Black Out…");
         if (open().size() != 1 || lines(open().front()) != marked) {
             fail(QStringLiteral("Shift with F10 on marked words opened \"%1\"")
                      .arg(open().isEmpty() ? QString() : lines(open().front())));
@@ -6073,7 +6073,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         if (shortcuts != 0) {
             fail(QStringLiteral("%1 command entries install a shortcut").arg(shortcuts));
         }
-        const QStringList menusInside = {QStringLiteral("Save Goes"), QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
+        const QStringList menusInside = {QStringLiteral("Save Goes"), QStringLiteral("Black Out With"), QStringLiteral("Page Layout"), QStringLiteral("Rotate View"),
                                          QStringLiteral("Panel"),
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),

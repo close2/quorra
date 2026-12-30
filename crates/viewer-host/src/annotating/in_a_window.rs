@@ -10,9 +10,10 @@
 use pdf_syntax::ObjectId;
 use viewer_core::PointerAction;
 
-use super::{NO_FREE_TEXT, NOTHING_HELD, Placed, free_text_at};
+use super::{FRAME_BY_KEY, Keyed, NO_FREE_TEXT, NOTHING_HELD, Placed, free_text_at};
 use crate::WindowAct;
 use crate::in_order::{Given, NOT_THERE_ANY_MORE, Press};
+use crate::keys::{Key, Modifiers};
 use crate::native_window::{NativeWindow, WindowState};
 use crate::opened_for::OpenedOver;
 
@@ -82,6 +83,35 @@ pub fn box_by_key<W: NativeWindow + ?Sized>(window: &mut W) -> Option<Pointed> {
     Some(pointed(window, to, PointerAction::Released))
 }
 
+/// A key while a tool of the page is in the hand: the frame *Black Out…* puts up, moves and marks with
+/// ([`super::Annotating::key`]), and Enter's box ([`box_by_key`]). `None` where no tool takes it.
+pub fn tool_key<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    key: Key,
+    held: Modifiers,
+) -> Option<Pointed> {
+    let state = window.state_mut();
+    if state.showing.annotating.blacks_out() {
+        if state.waits_for_its_document() {
+            return None;
+        }
+        let keyed = state
+            .showing
+            .annotating
+            .key(&state.viewer, state.viewport, key, held)?;
+        match keyed {
+            Keyed::Framed { came: true } => window.say(FRAME_BY_KEY),
+            Keyed::Framed { came: false } => {}
+            Keyed::Marks(command) => window.dispatch(command),
+        }
+        return Some(Pointed::Arranged);
+    }
+    if key != Key::Enter || held != Modifiers::NONE {
+        return None;
+    }
+    box_by_key(window)
+}
+
 /// [`pointed`], for an event whose turn has come.
 pub fn carry_out<W: NativeWindow + ?Sized>(
     window: &mut W,
@@ -89,6 +119,7 @@ pub fn carry_out<W: NativeWindow + ?Sized>(
     action: PointerAction,
 ) -> Pointed {
     let state = window.state_mut();
+    state.showing.annotating.hold_ctrl(state.ctrl);
     let placed = state.showing.annotating.pointer(&state.viewer, at, action);
     match placed {
         Placed::Page => Pointed::Page,
@@ -105,6 +136,12 @@ pub fn carry_out<W: NativeWindow + ?Sized>(
         }
         Placed::Arranged(command) => {
             if let Some(command) = command {
+                window.dispatch(command);
+            }
+            Pointed::Arranged
+        }
+        Placed::BlackedOut(commands) => {
+            for command in commands {
                 window.dispatch(command);
             }
             Pointed::Arranged

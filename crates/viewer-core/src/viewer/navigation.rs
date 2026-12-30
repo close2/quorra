@@ -107,6 +107,9 @@ impl Viewer {
         page: usize,
         events: &mut Vec<Event>,
     ) {
+        if let Some(open) = self.focused_mut() {
+            open.aim_at(Some(annotation));
+        }
         let Some(open) = self.focused() else { return };
         let Some(object) = open.page(page) else {
             return;

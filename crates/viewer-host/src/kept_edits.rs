@@ -56,7 +56,7 @@ use pdf_model::restriction::Operation;
 use pdf_model::view::{Entered, QualifiedName};
 use pdf_syntax::ObjectId;
 use viewer_core::{
-    A_READ_ONLY_PRESS, AttachHome, Command, Committing, DocumentId, Edit, Event, Moment,
+    A_READ_ONLY_PRESS, AttachHome, Command, Committing, DocumentId, Edit, Event, Marking, Moment,
     ONE_QUESTION_AT_A_TIME, PointerAction, Printing, Purpose, QuestionNumber, RestrictionLevel,
     RestrictionOverride, RestrictionPolicy, RestrictionScope, SaveNumber, Selection, Viewing,
 };
@@ -393,7 +393,19 @@ impl Kept {
                 Edit::Comments { annotations, .. } => {
                     annotations.len().saturating_mul(size_of::<ObjectId>())
                 }
+                Edit::Redact {
+                    at: Marking::Places { words, places },
+                    ..
+                } => places
+                    .iter()
+                    .map(|place| {
+                        size_of::<viewer_core::Place>()
+                            .saturating_add(size_of_val(place.quads.as_slice()))
+                    })
+                    .fold(words.len(), usize::saturating_add),
                 Edit::Markup { .. }
+                | Edit::Redact { .. }
+                | Edit::DiscardRedactions
                 | Edit::FreeText { .. }
                 | Edit::State { .. }
                 | Edit::Delete { .. }
@@ -422,6 +434,8 @@ impl Kept {
             }
             Edit::ChooseFile { field, .. } => format!("the file you chose for the field {field}"),
             Edit::Markup { .. } => "a markup of selected text".to_owned(),
+            Edit::Redact { .. } => "places you marked to be blacked out".to_owned(),
+            Edit::DiscardRedactions => "that you discarded the black-out marks".to_owned(),
             Edit::FreeText { .. } => "a text box".to_owned(),
             Edit::SetFreeText { .. } => "the text of a text box".to_owned(),
             Edit::SetNoteText { .. } => "the text of a note".to_owned(),
@@ -953,6 +967,9 @@ impl KeptEdits {
             } => self.extent = Some((*width, *height, *scale)),
             Command::Select(Selection::All) => self.choose(Chosen::All, self.seen()),
             Command::Select(Selection::None) => self.choose(Chosen::Nothing, None),
+            Command::Select(Selection::Between { from, to }) => {
+                self.choose(Chosen::Swept(*from, *to), self.seen());
+            }
             // A fragment may have a word selected as the document opens (Annex O's `search`).
             Command::Find(_)
             | Command::Open {
@@ -1019,7 +1036,11 @@ impl KeptEdits {
         }
         let mut kept = Kept::plain(Act::Edit(edit.clone()), self.under());
         match edit {
-            Edit::Markup { .. } => {
+            Edit::Markup { .. }
+            | Edit::Redact {
+                at: Marking::Selected,
+                ..
+            } => {
                 let Choice {
                     chosen,
                     made_on,
@@ -1045,6 +1066,10 @@ impl KeptEdits {
             | Edit::Note { .. }
             | Edit::Move { .. }
             | Edit::Resize { .. }
+            | Edit::Redact {
+                at: Marking::Area { .. },
+                ..
+            }
             | Edit::Attach {
                 home: AttachHome::Page { .. },
                 ..

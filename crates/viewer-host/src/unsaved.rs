@@ -53,41 +53,73 @@ pub const ASKED: &str = "the question about the unsaved changes is still waiting
 /// How many documents [`question`] names; a window of more says how many others there are.
 const NAMED: usize = 8;
 
-/// The question put before `closing` ends work that is in no file: `None` where `unsaved`, the
-/// documents holding such work, is empty, and the close goes ahead.
+/// `documents`, quoted, and how many more there are than a question names.
+fn named(documents: &[String]) -> String {
+    let mut names = documents
+        .iter()
+        .take(NAMED)
+        .map(pdf_model::quoting::quoted)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let others = documents.len().saturating_sub(NAMED);
+    if others > 0 {
+        names.push_str(" and ");
+        names.push_str(&others.to_string());
+        names.push_str(" more");
+    }
+    names
+}
+
+/// The question put before `closing` ends work that is in no file, or leaves places marked to be blacked
+/// out with everything still under them (ADR 11411): `None` where `unsaved`, the documents holding such
+/// work, and `marked`, those holding such places, are both empty, and the close goes ahead.
 ///
 /// One question for the whole close however many documents hold work, naming them, since most of
 /// them stand behind the one in front whose title alone carries the mark. Its two answers are every
 /// question's: go ahead closes and writes nothing, so a person can always close; the other leaves
 /// everything open, where Control + S writes the file.
 #[must_use]
-pub fn question(closing: Closing, unsaved: &[String]) -> Option<crate::Question> {
-    if unsaved.is_empty() {
+pub fn question(
+    closing: Closing,
+    unsaved: &[String],
+    marked: &[String],
+) -> Option<crate::Question> {
+    if unsaved.is_empty() && marked.is_empty() {
         return None;
-    }
-    let mut names = unsaved
-        .iter()
-        .take(NAMED)
-        .map(pdf_model::quoting::quoted)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let others = unsaved.len().saturating_sub(NAMED);
-    if others > 0 {
-        names.push_str(" and ");
-        names.push_str(&others.to_string());
-        names.push_str(" more");
     }
     let (closes, what) = match closing {
         Closing::Window => ("the window", "the window closes"),
         Closing::Tab => ("the document", "the document closes"),
     };
+    let mut reasons = Vec::new();
+    if !marked.is_empty() {
+        reasons.push(format!(
+            "places are marked to be blacked out and nothing is removed yet, so anybody can still read \
+             what is under them: {}",
+            named(marked)
+        ));
+    }
+    if !unsaved.is_empty() {
+        reasons.push(format!(
+            "changes made here are in no file, and closing {closes} loses them: {}",
+            named(unsaved)
+        ));
+    }
+    let (goes, stays) = if unsaved.is_empty() {
+        (
+            "and the file stays as it was saved, with the text under the marks",
+            "nothing closes, and the marks are still here",
+        )
+    } else {
+        (
+            "and the changes are not written",
+            "nothing closes, and Control + S saves the changes",
+        )
+    };
     Some(crate::Question {
-        reasons: format!(
-            "changes made here are in no file, and closing {closes} loses them: {names}"
-        ),
+        reasons: reasons.join("; "),
         choice: format!(
-            "\"{}\" — {what} and the changes are not written. \"{}\" — nothing closes, and \
-             Control + S saves the changes",
+            "\"{}\" — {what} {goes}. \"{}\" — {stays}",
             crate::restriction::GO_AHEAD,
             crate::restriction::DO_NOT,
         ),
@@ -161,9 +193,10 @@ mod tests {
     /// Nothing unsaved asks nothing; what is unsaved is named, and past a screenful counted.
     #[test]
     fn a_close_asks_only_about_unsaved_work_and_names_it() {
-        assert_eq!(question(Closing::Window, &[]), None);
+        assert_eq!(question(Closing::Window, &[], &[]), None);
         let names = |count: usize| (0..count).map(|at| format!("{at}.pdf")).collect::<Vec<_>>();
-        let asked = |count| question(Closing::Window, &names(count)).map(|asked| asked.reasons);
+        let asked =
+            |count| question(Closing::Window, &names(count), &[]).map(|asked| asked.reasons);
         assert!(asked(2).is_some_and(|said| said.ends_with("\"0.pdf\", \"1.pdf\"")));
         assert!(asked(10).is_some_and(|said| said.ends_with("\"7.pdf\" and 2 more")));
     }

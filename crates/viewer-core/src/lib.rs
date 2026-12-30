@@ -106,6 +106,7 @@ mod query;
 mod questions;
 mod readback;
 mod recipient;
+mod redaction;
 mod report;
 mod saves;
 mod script_question;
@@ -162,6 +163,7 @@ pub use query::{
 pub use questions::{A_READ_ONLY_PRESS, ONE_QUESTION_AT_A_TIME, QuestionNumber, Wanted};
 pub use readback::ReadbackCache;
 pub use recipient::RecipientSecret;
+pub use redaction::{MOST_PLACES_AT_ONCE, Marking, Marks, Place, WordsReader};
 pub use saves::SaveNumber;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};
 pub use scripting::{ScriptAsks, ScriptRunners, Scripting};

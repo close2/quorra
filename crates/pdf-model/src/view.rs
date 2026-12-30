@@ -44,6 +44,7 @@ mod looks;
 mod markup;
 mod optional_content;
 mod pages;
+mod redaction;
 mod script_annotations;
 mod script_bookmarks;
 mod script_model;
@@ -73,6 +74,7 @@ pub(crate) use fields::alternative_name;
 pub use fields::{entered_at_most, field_at, field_at_in_view, field_name, is_file_select};
 pub use information::AboutTheDocument;
 pub use looks::Looks;
+pub use redaction::MarkFill;
 pub use script_model::{
     Alignment, AnnotationChange, AnnotationReach, AnnotationState, BookmarkState, BorderStyle,
     Colour, CommitKey, ConsoleCommand, ConsoleRequest, Display, DocumentState, DocumentTrigger,
@@ -450,6 +452,8 @@ pub struct ViewState {
     /// The annotations a window asks to be drawn pale: those a search of the comments left out.
     /// How they look for the moment and nothing of the document's, so no save writes it.
     pale: BTreeSet<ObjectId>,
+    /// How the marks for removal are shown, of which no save writes anything (ADR 11410).
+    marks: redaction::MarksShown,
     /// The subordinates the file states of a group whose primary an import replaced, each with the
     /// annotation that arrived in its place.
     ///
@@ -1419,6 +1423,7 @@ impl ViewState {
             moved: BTreeMap::new(),
             recoloured: BTreeMap::new(),
             pale: BTreeSet::new(),
+            marks: redaction::MarksShown::default(),
             regrouped: BTreeMap::new(),
             filed: Vec::new(),
             unfiled: Vec::new(),

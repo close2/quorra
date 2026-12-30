@@ -1113,6 +1113,18 @@ impl Viewer {
             Command::Extract { name } => self.extract(&name, Extraction::Asked, None, events),
             Command::Select(selection) => {
                 let viewport = self.viewport;
+                let between = match selection {
+                    CommandSelection::Between { from, to } => {
+                        let Some(chosen) = self
+                            .focused()
+                            .and_then(|open| self.words_between(open, from, to))
+                        else {
+                            return;
+                        };
+                        Some(chosen)
+                    }
+                    CommandSelection::All | CommandSelection::None => None,
+                };
                 let Some(open) = self.focused_mut() else {
                     return;
                 };
@@ -1132,6 +1144,7 @@ impl Viewer {
                     // states, so a command that quietly selected them would put a character into
                     // that string which neither page has. ADR 0444.
                     CommandSelection::All => open.everything_on(page),
+                    CommandSelection::Between { .. } => between,
                     CommandSelection::None => None,
                 };
                 events.push(damage(viewport));
@@ -1299,6 +1312,20 @@ impl Viewer {
     #[must_use]
     pub fn comments(&self) -> Option<crate::CommentsReader> {
         self.focused().map(crate::CommentsReader::of)
+    }
+
+    /// What finds a word on every page of the document in front, as it stands now, on a thread of the
+    /// host's ([`crate::WordsReader`]). Nothing is read before the first page is asked of it.
+    #[must_use]
+    pub fn words(&self) -> Option<crate::WordsReader> {
+        self.focused().map(crate::WordsReader::of)
+    }
+
+    /// The marks for removal in `document` as they stand: what a window's line says while there are any.
+    pub fn marks(&mut self, document: DocumentId) -> crate::Marks {
+        self.documents
+            .get_mut(&document)
+            .map_or_default(Open::marks)
     }
 
     /// Everything done to `document`, the newest first: what an undo would take back, what a redo

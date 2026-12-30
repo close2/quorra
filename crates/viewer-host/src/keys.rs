@@ -514,6 +514,9 @@ pub enum WindowAct {
     /// Show the panel at *What I Changed* ([`crate::past::rows`]), which stands under
     /// [`crate::Tab::Document`]. No key states it; the *Edit* menu does (ADR 11280).
     ShowChanges,
+    /// Black something out: mark it, look for every place of a word, or take the marks back
+    /// ([`crate::blackout::in_a_window::act`]). No key states it; the *Edit* menu does (ADR 11410).
+    BlackOut(crate::blackout::Act),
     /// Show or hide the panel of trees — §12.3.3's outline, §8.11.4.3's layers, §7.11.4's files.
     Panel,
     /// Show the levels this reader has set for what a document asserts over them

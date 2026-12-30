@@ -148,6 +148,14 @@ fn row(
 /// The button of `act`, on the line that says `sentence`.
 fn act_button(me: &Weak<RefCell<Host>>, act: Act, sentence: &str) -> gtk4::Button {
     let button = button(act.label);
+    let dimmed = act.dimmed();
+    if let Some(why) = dimmed {
+        // It stays a button that can be reached and pressed, so that its reason can be read.
+        button.add_css_class("quorra-faint");
+        button.set_tooltip_text(Some(why));
+        button.update_property(&[gtk4::accessible::Property::Description(why)]);
+        button.update_state(&[gtk4::accessible::State::Disabled(true)]);
+    }
     let me = me.clone();
     let sentence = sentence.to_owned();
     button.connect_clicked(move |button| {
@@ -159,8 +167,12 @@ fn act_button(me: &Weak<RefCell<Host>>, act: Act, sentence: &str) -> gtk4::Butto
         let me = me.clone();
         // From the loop: what it does may take this very button away.
         glib::idle_add_local_once(move || {
-            with(&me, |host| {
-                host.do_what_the_line_offers(act.does, &sentence);
+            with(&me, |host| match dimmed {
+                Some(why) => {
+                    host.say_why_not(why);
+                    host.show_the_line();
+                }
+                None => host.do_what_the_line_offers(act.does, &sentence),
             });
         });
     });

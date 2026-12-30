@@ -44,8 +44,14 @@ impl App {
 
     /// [`Self::arrange`], for an event whose turn has come.
     pub(crate) fn arrange_now(&mut self, at: (f32, f32), action: PointerAction) {
+        self.arranging.hold_ctrl(self.control);
         match self.arranging.pointer(&self.viewer, at, action) {
             viewer_host::Placed::Arranged(Some(command)) => self.dispatch(command),
+            viewer_host::Placed::BlackedOut(commands) => {
+                for command in commands {
+                    self.dispatch(command);
+                }
+            }
             viewer_host::Placed::NoteAt(at) => {
                 self.dragging = false;
                 self.note_at(at);
@@ -63,10 +69,15 @@ impl App {
     }
 
     /// The pointer moved: while `e`'s mode holds a drag, the outline follows it.
-    pub(crate) fn arranging_dragged(&mut self) {
-        if self.dragging && self.arranging.is_arranging() {
+    ///
+    /// Answers whether the drag is one of *Black Out…*'s, of which the page hears nothing: the words it
+    /// marks are asked for by themselves.
+    pub(crate) fn arranging_dragged(&mut self) -> bool {
+        let blacks_out = self.arranging.blacks_out();
+        if self.dragging && (blacks_out || self.arranging.is_arranging()) {
             self.arrange(self.on_page(self.cursor), PointerAction::Dragged);
         }
+        self.dragging && blacks_out
     }
 
     /// `e`, and Delete: the mode toggled, or the held annotation deleted.
@@ -154,6 +165,7 @@ impl App {
         self.arranging.is_arranging()
             || self.arranging.is_carrying()
             || self.arranging.places_a_note()
+            || self.arranging.blacks_out()
     }
 
     /// [`Self::click`], for one whose turn has come.
@@ -346,6 +358,15 @@ impl ApplicationHandler for App {
         }
         // A line for something done goes in its time (ADR 11213).
         if let Some(due) = self.look_at_the_line() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
+        // A search for every place of a word is looked at.
+        if let Some(due) = self.look_for_places() {
             let flow = match event_loop.control_flow() {
                 ControlFlow::Poll => ControlFlow::Poll,
                 ControlFlow::Wait => ControlFlow::WaitUntil(due),
@@ -1014,6 +1035,12 @@ impl App {
         {
             return;
         }
+        // The frame of *Black Out…* moves by the arrows and marks at Enter (ADR 11410).
+        if let Some(stated) = viewer_ui::winit_input::stated(key)
+            && self.black_out_key(stated, self.held_now())
+        {
+            return;
+        }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
         if matches!(key, Key::Named(NamedKey::Space)) {
@@ -1284,6 +1311,7 @@ impl App {
                 self.resize_page();
             }
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
+            viewer_host::WindowAct::BlackOut(act) => self.black_out_act(act),
             viewer_host::WindowAct::Panel => {
                 self.panel.toggle();
                 self.resize_page();

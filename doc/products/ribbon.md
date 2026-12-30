@@ -49,7 +49,7 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 | Clipboard | Paste (Clipboard Paste) | Cut (Cut), Copy (Copy), Delete (Delete) | Copy as (Copy Select), Paste in the Same Place (words), Select All (Select All On), Clear the Selection (Circle Hint Dismiss) |
 | Words | Edit Page Text (Text Edit Style), Add Text to the Page (Text Add T) | Replace… (Arrow Swap), Check Spelling… (Text Proofing Tools) |  |
 | Things | Move or Resize (Cursor), Add a Picture… (Image Add) | Link… (Link), Crop (Crop) |  |
-| Take out | Redact… (own) |  |  |
+| Take out | Black Out… (own) | Black Out Every Place… (words), Take Out What Is Marked… (words), Discard the Marks (words) | Black (words), White (words), Grey (words) |
 | Changes |  | What I Changed (Clipboard Text Edit) |  |
 
 ### Pages, Alt P
@@ -94,5 +94,5 @@ On what is held (a drawing, a picture, marked words) one group more stands at th
 
 ## Counted
 
-Every entry of the maps has its place here; 122 have a picture in the family, 6 are drawn by us (Sign Several…, Wavy Underline, Stamp, Redact…, Mark Every Page…, Remove an Attached File…), 8 stand with words alone; Undo, Redo and *more* have the family's Arrow Undo, Arrow Redo and More Horizontal. *Crop* and *Crop Pages…*, the two *Attach* and the two
+Every entry of the maps has its place here; 122 have a picture in the family, 6 are drawn by us (Sign Several…, Wavy Underline, Stamp, Black Out…, Mark Every Page…, Remove an Attached File…), 14 stand with words alone; Undo, Redo and *more* have the family's Arrow Undo, Arrow Redo and More Horizontal. *Crop* and *Crop Pages…*, the two *Attach* and the two
 *Stop* share a picture, because each is the same act on one thing and on many. The list is kept in the table once that is built, and this page then goes.

@@ -568,11 +568,9 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
-        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
-        if matches!(key, viewer_host::Key::Enter)
-            && held == viewer_host::Modifiers::default()
-            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
-        {
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313), and
+        // the frame of *Black Out…* moves by the arrows (ADR 11410).
+        if let Some(pointed) = viewer_host::annotating::tool_key(self, key, held) {
             self.after_the_gesture(pointed);
             self.settle();
             return (ActKind::Nothing, 0.0);
@@ -1317,6 +1315,7 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
+            WindowAct::BlackOut(act) => viewer_host::blackout::in_a_window::act(self, act),
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => {
                 self.say(crate::menu::NO_BOX);
             }

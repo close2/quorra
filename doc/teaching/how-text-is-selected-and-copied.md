@@ -432,7 +432,10 @@ every window, the confined one over its worker's answers (ADRs 8397, 8429) and a
 its caller (ADRs 8398, 8430) included. With the *Note* tool in the hand a press begins a note and selects
 nothing (`crates/viewer-host/src/noting.rs`, ADR 11354), and one inside a note's box or on the bar is theirs. When
 the button is let go over marked words, the window puts that bar beside them, clear of every shape of item 4
-(`crates/viewer-host/src/marked_bar.rs`, ADR 11355).
+(`crates/viewer-host/src/marked_bar.rs`, ADR 11355). With *Black Out…* in the hand a press and its drag
+over words are held by the window too: it marks them itself with `Selection::Between`, and the words
+become a place to black out when the button is let go; a press beside the words, or one with Ctrl held,
+draws a frame instead (`crates/viewer-host/src/annotating/blacking.rs`, ADR 11410).
 
 1. **The press anchors an empty selection.** `crates/viewer-core/src/viewer/pointer.rs::pointer`
    asks where in the text the point lands *before* anything the press changes — §12.5.5's down
@@ -552,7 +555,7 @@ flowchart TD
 `crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
 ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232, ADR 11248, ADR 11266, ADR 11354 and ADR 11355, `crates/viewer-host/src/noting.rs`, `crates/viewer-host/src/marked_bar.rs`. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232, ADR 11248, ADR 11266, ADR 11354, ADR 11355 and ADR 11410, `crates/viewer-host/src/noting.rs`, `crates/viewer-host/src/marked_bar.rs`, `crates/viewer-host/src/annotating/blacking.rs`. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

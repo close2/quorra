@@ -98,7 +98,11 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Move or Resize |  | E | there elsewhere: by its key | not in this window | E | ADR 10810 |
 | Link… |  | ⌘K | missing beneath | missing |  | ADR 10818 |
 | Crop |  |  | missing beneath | missing |  | ADR 10824 |
-| Redact… |  |  | missing; beneath only partly: the remover is in `quorra-transform` | missing |  | ADR 10954, 10955 |
+| Black Out… |  |  | missing | not in this window |  | ADR 10954, 11410 |
+| Black Out Every Place… |  |  | missing | not in this window |  | ADR 10955, 11412 |
+| Take Out What Is Marked… |  |  | missing | not in this window |  | ADR 10954, 11411 |
+| Discard the Marks |  |  | missing | not in this window |  | ADR 11411 |
+| Black Out With ▸ | Black; White; Grey |  | missing | not in this window |  | ADR 11410 |
 | Check Spelling… |  | ⌘; | missing beneath | missing |  | ADR 10807 |
 
 ### View
@@ -286,7 +290,7 @@ The system's search field first, then:
 |---|---|---|
 | Read | no bar | |
 | Comment | Highlight, Underline, Strike Out, Suggest Changes, Note, Text Box, Draw ▸, Stamp ▸, Measure ▸, My Tools; look of the tool in the hand | ADR 10828 to 10831 |
-| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Move or Resize, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
+| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Move or Resize, Link…, Crop, Black Out…; look of what is held | ADR 10800 to 10818, 10954 |
 | Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
 | Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
@@ -301,7 +305,7 @@ Control-click opens the menu of what lies under the pointer. **None of them is t
 | under the pointer | entries |
 |---|---|
 | the page, nothing marked | Paste · Select All · — · Note · Text Box · — · Fit Page · Fit Width · Rotate View ▸ |
-| marked words | Copy · Copy as ▸ · — · Highlight · Underline · Strike Out · Note · Suggest Changes · — · Link… · Add to Contents · Find in the Document · Redact… |
+| marked words | Copy · Copy as ▸ · — · Highlight · Underline · Strike Out · Note · Suggest Changes · — · Link… · Add to Contents · Find in the Document · Black Out… |
 | a comment | Reply · Done · Copy Its Words · — · Look… · Keep This Look · Send Back, Bring Forward · — · Delete |
 | a link | Follow · Copy the Address · — · Edit… · Delete |
 | a field | Cut · Copy · Paste · — · Reset This Field · Fit Fields |

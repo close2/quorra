@@ -255,7 +255,7 @@ const fn wanted(thing: Thing) -> (&'static [&'static [&'static str]], usize) {
                     "Strike Out",
                     "Note",
                 ],
-                &["Find…"],
+                &["Find…", "Black Out…"],
             ],
             2,
         ),
@@ -333,7 +333,7 @@ fn allowed(viewer: &dyn Answering, thing: Thing, entry: &Entry) -> bool {
     match entry.label {
         "Copy" => !viewer.refuses(Operation::Extract, None),
         "Highlight" | "Underline" | "Wavy Underline" | "Strike Out" | "Note" | "Text Box"
-        | "Reply" | "Done" | "Accepted" | "Rejected" | "Cancelled" | "Undecided" => {
+        | "Reply" | "Done" | "Accepted" | "Rejected" | "Cancelled" | "Undecided" | "Black Out…" => {
             !viewer.refuses(Operation::Annotate, None)
         }
         "Move or Resize" | "Delete" => annotation

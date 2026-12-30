@@ -1010,9 +1010,11 @@ void MainWindow::goRound(bool backwards)
     if (all.empty()) {
         return;
     }
-    // From nowhere among them it goes to the first.
+    // A search that closed may leave the keyboard with nobody among them: a person is then at the page.
+    const auto page = std::find(all.begin(), all.end(), static_cast<QWidget*>(page_));
+    const auto at = now == all.end() ? page : now;
     const std::size_t from =
-        now == all.end() ? all.size() - 1 : static_cast<std::size_t>(now - all.begin());
+        at == all.end() ? all.size() - 1 : static_cast<std::size_t>(at - all.begin());
     QWidget* next = all[(from + (backwards ? all.size() - 1 : 1)) % all.size()];
     if (next == tools && ribbonShown_) {
         focusTheOpenTab();

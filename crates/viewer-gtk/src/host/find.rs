@@ -26,6 +26,8 @@ impl Host {
             self.ui.find_entry.grab_focus();
             return;
         }
+        // Back to the page, and not to whatever follows the hidden entry in the window's order.
+        self.ui.page_area.grab_focus();
         self.state.forget_the_searches();
         self.dispatch(Command::Find(Find::Stop));
     }

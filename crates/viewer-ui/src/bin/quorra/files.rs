@@ -248,6 +248,8 @@ impl App {
             Reply::PutBack => self.want_the_changes_back(),
             Reply::ThrowAway => self.throw_the_changes_away(),
             Reply::KeepAnyway => self.keep_the_changes_anyway(),
+            Reply::SaveMarked(yes) => self.save_marked(yes),
+            Reply::MarkFound(yes) => self.mark_the_found(yes),
         }
     }
 

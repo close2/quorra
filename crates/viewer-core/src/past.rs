@@ -54,6 +54,8 @@ pub enum Thing {
     File,
     /// §12.5.6.5's link.
     Link,
+    /// §12.5.6.23's mark over what is to be taken out.
+    Redaction,
     /// Any other annotation.
     Other,
 }
@@ -152,6 +154,18 @@ pub enum Deed {
         count: usize,
         /// What.
         done: ManyDone,
+    },
+    /// Places were marked for removal, and nothing was removed.
+    MarkedOut {
+        /// The words there: those selected, or those looked for. Empty for an area.
+        words: String,
+        /// How many places.
+        count: usize,
+    },
+    /// The marks set in this session were taken back.
+    MarksDiscarded {
+        /// How many there were.
+        count: usize,
     },
     /// A thing moved.
     Moved(Thing),

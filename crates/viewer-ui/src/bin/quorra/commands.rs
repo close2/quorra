@@ -149,9 +149,11 @@ impl App {
             Needs::Conversion => self.converter.is_running(),
             Needs::ToUndo => self.steps().undo.is_some(),
             Needs::ToRedo => self.steps().redo.is_some(),
+            Needs::AWord => self.the_word().is_some(),
+            Needs::Marks => self.black_out.marks().mine > 0,
             Needs::Changes => self.viewer.past_count(self.documents.focused()) > 0,
-            // This window has none, and said so above.
-            Needs::LargeTools => false,
+            // This window has no large tools, and said so above; and nothing removes what is marked.
+            Needs::LargeTools | Needs::TheRemover => false,
         })
     }
 
@@ -162,6 +164,7 @@ impl App {
             Does::SavesTo(to) => self.look.save == to,
             Does::ToolBar => !self.tool_state.tools.hidden,
             Does::NullFontSubstitute => self.null_font_substitute,
+            Does::BlackOut(viewer_host::blackout::Act::Fill(fill)) => self.arranging.fill() == fill,
             _ => false,
         }
     }

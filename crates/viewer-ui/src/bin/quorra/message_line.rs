@@ -101,6 +101,7 @@ impl App {
     pub(crate) fn first_page_seen(&mut self) {
         self.messages.page_seen(self.documents.focused());
         self.say_what_stands();
+        self.mind_the_marks();
         self.ask_what_was_left();
     }
 
@@ -277,6 +278,7 @@ impl App {
             if wide || in_the_list {
                 buttons.extend(message.acts().map(|act| LineButton {
                     label: act.label.to_owned(),
+                    dimmed: act.dimmed().is_some(),
                     does: LineDoes::Act(message.number, act.does),
                 }));
             }
@@ -286,11 +288,13 @@ impl App {
                     label: front
                         .more_words()
                         .unwrap_or_else(|| "What to Do".to_owned()),
+                    dimmed: false,
                     does: LineDoes::Rest,
                 });
             }
             buttons.push(LineButton {
                 label: "Hide It".to_owned(),
+                dimmed: false,
                 does: LineDoes::Hide(message.number),
             });
             rows.push(LineRow {
@@ -438,7 +442,10 @@ impl App {
                 match act {
                     ActDoes::Command(entry) => {
                         if let Some(entry) = ENTRIES.get(entry) {
-                            self.do_the_command(entry);
+                            match self.command_dimmed(entry) {
+                                Some(why) => self.raise(about::why_not(why)),
+                                None => self.do_the_command(entry),
+                            }
                         }
                     }
                     ActDoes::Reply(reply) => self.replied(reply),

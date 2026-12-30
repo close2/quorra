@@ -6050,7 +6050,7 @@ done_in() {
 errands() {
     local -x XDG_CONFIG_HOME="$OUT/errands-config" XDG_STATE_HOME
     local field size width find command undo mark box line went found markup made typed
-    local panel listed at ticked rows
+    local panel listed at ticked rows mark_them to_the_line blackened
     local undone fits go_to_page bar bar_note above ada reply noted answered
     # Where each control is in a window of 1380 by 900, measured, since the row stands still there.
     case "$WINDOW" in
@@ -6059,27 +6059,30 @@ errands() {
                     bar_note=145; above=37; ada="800 230"; reply="860 300"
                     panel="18 18"; listed="139 50"
                     rows=("180 216" "75 252" "180 336" "75 346" "180 430" "75 440")
+                    mark_them="1056 88"; to_the_line="F6 F6"
                     go_to_page=ctrl+shift+n ;;
         quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="847 27"
                     command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
                     bar_note=185; above=52; ada="794 229"; reply="860 298"
                     panel="26 27"; listed="53 165"
                     rows=("200 200" "185 233" "200 319" "185 325" "200 410" "185 416")
+                    mark_them="966 118"; to_the_line="F6"
                     go_to_page=ctrl+l ;;
         quorra-qt)  field="157 41"; size="464 41"; width="368 74"; find="1001 41"; command="1090 41"
                     undo="531 41"; mark="600 41"; box="630 41"; line=157
                     bar_note=110; above=64; ada="795 244"; reply="864 298"
                     panel="20 41"; listed="15 240"
                     rows=("180 182" "102 216" "180 289" "102 300" "180 373" "102 384")
+                    mark_them="1048 114"; to_the_line="F6"
                     go_to_page=ctrl+shift+n ;;
     esac
     case "$WINDOW" in
         quorra) went='go to Index(39)'; fits='zoom FitWidth'; markup='edit Markup'; undone='undo ->'
                 made='edit FreeText'; typed='text: "Look" }'; noted='edit Note'; answered='edit Reply'
-                ticked='edit State' ;;
+                ticked='edit State'; blackened='edit Redact' ;;
         *)      went='GoTo(Index(39))'; fits='zoom: FitWidth'; markup='Edit(Markup'; undone='Undo ->'
                 made='Edit(FreeText'; typed='text: "Look" }'; noted='Edit(Note'; answered='Edit(Reply'
-                ticked='Edit(State' ;;
+                ticked='Edit(State'; blackened='Edit(Redact' ;;
     esac
     found='found "quince" on page 7'
     bar='the bar at the marked words is up at'
@@ -6180,6 +6183,22 @@ errands() {
     for row in 1 2 3; do by_chord Down; by_chord space; done
     all_ticked all-comments-key
 
+    # A word marked to be blacked out wherever it stands: looked for, all its places counted, and then
+    # marked in one step (ADR 11412). It stands on every line of every page.
+    begin_at drive-errands.pdf
+    begin; by_click $find; by_typing fox
+    by_click $command; by_typing "every place"
+    sleep 4 # the line with the number has no counterpart in the log
+    by_click $mark_them
+    done_in black-out-everywhere-mouse 5 "$blackened"
+    begin_at drive-errands.pdf
+    begin; by_chord ctrl+f; by_typing fox; by_chord Escape
+    by_chord alt+q; by_typing "every place"
+    sleep 4 # the line with the number has no counterpart in the log
+    for at in $to_the_line; do by_chord $at; done
+    by_chord space
+    done_in black-out-everywhere-key 8 "$blackened"
+
     begin_at drive-errands.pdf
     begin; by_click $command; by_typing width; done_in a-command-mouse 2 "$fits"
     key ctrl+9
@@ -6194,7 +6213,7 @@ errands() {
     local gap
     for gap in "page-upright:a page the right way up, for good" "take-out-pages:three pages taken out" \
         "two-files:two files put together" "smaller:the file made smaller" \
-        "black-out:marked words blacked out" "scan-text:a scan's text read" "sign:signing with a file"; do
+        "black-out:what is marked to be blacked out taken out of the file" "scan-text:a scan's text read" "sign:signing with a file"; do
         verdict "errand-${gap%%:*}" "not offered" "no command yet: ${gap#*:}"
     done
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""

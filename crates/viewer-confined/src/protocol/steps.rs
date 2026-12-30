@@ -44,6 +44,8 @@ mod deed_kind {
     pub(super) const INFORMATION: u8 = 22;
     pub(super) const METADATA_TAKEN_OUT: u8 = 23;
     pub(super) const COMMENTS: u8 = 24;
+    pub(super) const MARKED_OUT: u8 = 25;
+    pub(super) const MARKS_DISCARDED: u8 = 26;
 }
 
 /// Writes which document is asked about.
@@ -168,6 +170,12 @@ fn encode_deed(writer: &mut Writer, deed: &Deed) {
             writer.u8(k::STATE).u8(state_code(*state));
         }
         Deed::Deleted(thing) => encode_thing(writer.u8(k::DELETED), *thing),
+        Deed::MarkedOut { words, count } => {
+            writer.u8(k::MARKED_OUT).str(words).usize(*count);
+        }
+        Deed::MarksDiscarded { count } => {
+            writer.u8(k::MARKS_DISCARDED).usize(*count);
+        }
         Deed::Comments { count, done } => {
             writer.u8(k::COMMENTS).usize(*count);
             match done {
@@ -264,17 +272,14 @@ fn decode_deed(reader: &mut Reader<'_>, outermost: bool) -> Result<Deed, Protoco
         k::DELETED => Deed::Deleted(decode_thing(reader)?),
         k::COMMENTS => Deed::Comments {
             count: reader.usize("how many comments something was done to")?,
-            done: match reader.u8("what was done to several comments")? {
-                0 => ManyDone::Coloured,
-                1 => ManyDone::State(state_of(reader)?),
-                2 => ManyDone::Deleted,
-                value => {
-                    return Err(ProtocolError::Unrecognised {
-                        what: "what was done to several comments",
-                        value: u32::from(value),
-                    });
-                }
-            },
+            done: decode_many(reader)?,
+        },
+        k::MARKED_OUT => Deed::MarkedOut {
+            words: text(reader, words)?,
+            count: reader.usize("how many places were marked")?,
+        },
+        k::MARKS_DISCARDED => Deed::MarksDiscarded {
+            count: reader.usize("how many marks were taken back")?,
         },
         k::MOVED => Deed::Moved(decode_thing(reader)?),
         k::RESIZED => Deed::Resized(decode_thing(reader)?),
@@ -314,6 +319,22 @@ fn decode_deed(reader: &mut Reader<'_>, outermost: bool) -> Result<Deed, Protoco
     })
 }
 
+/// What was done to several comments at once.
+fn decode_many(reader: &mut Reader<'_>) -> Result<ManyDone, ProtocolError> {
+    let what = "what was done to several comments";
+    Ok(match reader.u8(what)? {
+        0 => ManyDone::Coloured,
+        1 => ManyDone::State(state_of(reader)?),
+        2 => ManyDone::Deleted,
+        value => {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: u32::from(value),
+            });
+        }
+    })
+}
+
 /// Writes what a thing on a page is: one byte, and the mark's where it is one over words.
 fn encode_thing(writer: &mut Writer, thing: Thing) {
     match thing {
@@ -325,6 +346,7 @@ fn encode_thing(writer: &mut Writer, thing: Thing) {
         Thing::File => writer.u8(5),
         Thing::Link => writer.u8(6),
         Thing::Other => writer.u8(7),
+        Thing::Redaction => writer.u8(8),
     };
 }
 
@@ -340,6 +362,7 @@ fn decode_thing(reader: &mut Reader<'_>) -> Result<Thing, ProtocolError> {
         5 => Thing::File,
         6 => Thing::Link,
         7 => Thing::Other,
+        8 => Thing::Redaction,
         value => {
             return Err(ProtocolError::Unrecognised {
                 what,
@@ -403,8 +426,17 @@ mod tests {
             Deed::Reply { text: said("yes") },
             Deed::State(CommentState::Rejected),
             Deed::Deleted(Thing::Marked(Markup::StrikeOut)),
+            Deed::MarkedOut {
+                words: said("Miller"),
+                count: 23,
+            },
+            Deed::MarksDiscarded { count: 3 },
+            Deed::Comments {
+                count: 2,
+                done: viewer_core::ManyDone::State(CommentState::Completed),
+            },
             Deed::Moved(Thing::Stamp),
-            Deed::Resized(Thing::Other),
+            Deed::Resized(Thing::Redaction),
             Deed::Attached { file: said("b") },
             Deed::Detached { file: said("c") },
             Deed::Information {
@@ -428,7 +460,7 @@ mod tests {
     #[test]
     fn every_thing_done_crosses_as_it_was() {
         let every = every_deed();
-        assert_eq!(every.len(), usize::from(deed_kind::METADATA_TAKEN_OUT) + 1);
+        assert_eq!(every.len(), usize::from(deed_kind::MARKS_DISCARDED) + 1);
         for deed in every {
             let step = Step {
                 deed,

@@ -73,6 +73,8 @@ struct Output {
     paper: Option<super::TargetMedia>,
     /// Whether the document's read-only flags are lifted.
     past_read_only: ReadOnlyReach,
+    /// Whether a mark for removal without an appearance is framed.
+    marks_framed: bool,
 }
 
 /// What [`ViewState::annotation`] and [`ViewState::as_shown`] answer of one annotation, taken
@@ -113,6 +115,8 @@ struct Own {
     recoloured: BTreeMap<ObjectId, [f32; 3]>,
     /// Those drawn pale.
     pale: BTreeSet<ObjectId>,
+    /// The one the keyboard is on, where it is a mark for removal.
+    aimed: BTreeSet<ObjectId>,
     /// Those whose group's primary an import replaced.
     regrouped: BTreeMap<ObjectId, ObjectId>,
     /// Those a person added, in the order they are drawn.
@@ -157,6 +161,12 @@ impl Listed {
                 .filter_map(Object::as_reference)
                 .collect(),
         }
+    }
+
+    /// Those annotations, by their objects.
+    #[must_use]
+    pub fn annotations(&self) -> &[ObjectId] {
+        &self.annotations
     }
 }
 
@@ -237,6 +247,7 @@ impl ViewState {
             moved,
             recoloured,
             pale,
+            marks,
             regrouped,
             added,
             magnification: _,
@@ -287,6 +298,7 @@ impl ViewState {
                 widget_appearances: *widget_appearances,
                 paper: *paper,
                 past_read_only: *past_read_only,
+                marks_framed: marks.framed,
             },
             own: Own {
                 hidden: hidden.clone(),
@@ -310,6 +322,7 @@ impl ViewState {
                 moved: moved.clone(),
                 recoloured: recoloured.clone(),
                 pale: pale.clone(),
+                aimed: marks.aimed.into_iter().collect(),
                 regrouped: regrouped.clone(),
                 added: added.clone(),
             },
@@ -352,6 +365,7 @@ impl Own {
             moved,
             recoloured,
             pale,
+            aimed,
             regrouped,
             added,
         } = self;
@@ -363,6 +377,7 @@ impl Own {
             (typing, &now.typing),
             (snapshots, &now.snapshots),
             (pale, &now.pale),
+            (aimed, &now.aimed),
         ] {
             named.extend(before.symmetric_difference(after));
         }

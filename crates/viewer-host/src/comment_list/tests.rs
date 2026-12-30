@@ -415,3 +415,60 @@ fn a_step_goes_from_comment_to_comment_over_the_headings() {
     assert_eq!(window.list.stepped(1), Some(4), "it ends there");
     assert_eq!(window.list.stepped(-9), Some(1));
 }
+
+/// ISO 32000-2 §12.5.6.23's annotation marks content "intended to be removed", which is nothing anybody
+/// answers (ADR 11413).
+#[test]
+fn a_place_to_be_blacked_out_is_named_as_one_and_is_no_comment() {
+    let mark = "<< /Type /Annot /Subtype /Redact /Rect [10 10 60 30] /C [1 0 0] >>";
+    let mut window = Window::on(&[vec![note(0, "/T (Ada) /Contents (a)"), mark.to_owned()]]);
+    window
+        .viewer
+        .handle(Command::Edit(Edit::Redact {
+            at: viewer_core::Marking::Area {
+                from: (100.0, 100.0),
+                to: (200.0, 200.0),
+            },
+            fill: pdf_model::view::MarkFill::Black,
+        }))
+        .for_each(drop);
+    window.read();
+    let entries: Vec<_> = (0..window.list.rows().len())
+        .filter_map(|at| window.list.entry(at).map(|entry| (at, entry.clone())))
+        .collect();
+    let marks: Vec<_> = entries
+        .iter()
+        .filter(|(_, entry)| entry.to_black_out)
+        .collect();
+    let heads: BTreeSet<_> = marks.iter().map(|(_, entry)| entry.head.as_str()).collect();
+    assert!(
+        heads.contains("Black-out mark, in this file already"),
+        "{heads:?}"
+    );
+    assert!(
+        heads.iter().any(|head| !head.contains("already")),
+        "{heads:?}"
+    );
+    assert!(marks.iter().all(|(_, entry)| entry.colour.is_none()));
+
+    let found = |window: &Window| {
+        (0..window.list.rows().len())
+            .filter(|at| window.list.entry(*at).is_some())
+            .count()
+    };
+    let at = marks.first().expect("a mark").0;
+    window.list.press(at, false, false);
+    let acts = window.list.acts(&window.viewer, "Ada");
+    assert_eq!(
+        acts.iter().map(|shown| shown.act).collect::<Vec<_>>(),
+        [Act::Delete]
+    );
+    let came = window.list.act(&window.viewer, "Ada", Act::Done);
+    assert!(came.send.is_empty() && came.said.is_some());
+
+    window.list.seek("is:open");
+    assert_eq!(found(&window), 1, "the note alone");
+    assert_eq!(window.list.status(), "1 of 1 comment and 2 black-out marks");
+    window.list.seek("kind:black");
+    assert_eq!(found(&window), 2);
+}

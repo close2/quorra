@@ -995,7 +995,14 @@ impl Host {
                 .is_some_and(|focused| focused == stop || focused.is_ancestor(stop))
         });
         let count = stops.len();
-        let start = at.unwrap_or(count.saturating_sub(1));
+        // A search that closed may leave the keyboard with nobody: a person is then at the page.
+        let page = || {
+            stops
+                .iter()
+                .position(|stop| *stop == self.ui.page_area)
+                .unwrap_or(count.saturating_sub(1))
+        };
+        let start = at.unwrap_or_else(page);
         let after = stops.iter().skip(start.saturating_add(1));
         let onwards: Vec<&gtk4::Widget> = after.chain(stops.iter().take(start)).collect();
         let order: Vec<&gtk4::Widget> = if backwards {

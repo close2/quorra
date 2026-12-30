@@ -1381,7 +1381,8 @@ impl ConfinedWindow {
             | WindowAct::SignedRevision
             | WindowAct::Note
             | WindowAct::InTheBox(_)
-            | WindowAct::Decide(_) => self.say(NOT_IN_THIS_WINDOW),
+            | WindowAct::Decide(_)
+            | WindowAct::BlackOut(_) => self.say(NOT_IN_THIS_WINDOW),
         }
         true
     }

@@ -21,7 +21,7 @@ impl App {
     /// A queue rather than recursion, because reacting to an event may produce a command — a
     /// password supplied, a file read — and a chain of those is a loop rather than a stack.
     pub(crate) fn dispatch(&mut self, command: Command) {
-        if matches!(command, Command::Save) && self.asks_where() {
+        if matches!(command, Command::Save) && (self.asks_about_the_marks() || self.asks_where()) {
             return;
         }
         self.pump(VecDeque::from([command]));
@@ -382,6 +382,7 @@ impl App {
         let page_moved = moves.peek().is_some();
         let scrolled = page_moved && moves.all(room::scrolls);
         self.pump_what_waited(queue, VecDeque::new());
+        self.mind_the_marks();
         if page_moved {
             self.settle_the_room(scrolled);
         }

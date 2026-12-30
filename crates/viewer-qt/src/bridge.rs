@@ -1105,6 +1105,8 @@ pub mod ffi {
         aloud: String,
         /// The names of its buttons.
         acts: Vec<String>,
+        /// Why each of them can do nothing yet; empty for one that can.
+        dimmed: Vec<String>,
     }
 
     /// One thing the program said: `viewer_host::message_line::kept::Notice`.
