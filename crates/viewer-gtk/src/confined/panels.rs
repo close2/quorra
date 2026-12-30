@@ -73,6 +73,9 @@ pub(super) struct Side {
     /// The files panel's rows as last built, and whether they were §12.3.6's `FreeForm` scatter,
     /// which the panel is built again from when previews arrive.
     pub(super) files: Option<(Vec<PanelRow>, bool)>,
+    /// *About* as it stands on the screen, and the answers it was built from: the next exchange replaces
+    /// the window's [`super::heard::Heard`].
+    pub(super) about: Option<(Box<super::heard::Heard>, crate::tree::Kept)>,
     /// The page area beside the notebook, which Table 158's `/Direction` `N` takes out.
     pub(super) page: Option<gtk4::Widget>,
     /// Whether the panels' last answers stated that `N`, kept because the next exchange replaces
@@ -132,6 +135,7 @@ impl Side {
             previews: Rc::default(),
             wanted_previews: Rc::default(),
             files: None,
+            about: None,
             page: None,
             whole: false,
             opening: AtOpening::Unasked,
@@ -289,6 +293,15 @@ impl ConfinedWindow {
             if !asked.contains(tab) {
                 continue;
             }
+            // *About* stays as the person opened and scrolled it when only what it says moved.
+            let about =
+                (*tab == Tab::Document).then(|| panel::rows(*tab, &self.heard).unwrap_or_default());
+            if let (Some(rows), Some((heard, kept))) = (&about, &mut self.side.about)
+                && kept.follow(rows)
+            {
+                **heard = self.heard.clone();
+                continue;
+            }
             while let Some(child) = slot.first_child() {
                 slot.remove(&child);
             }
@@ -314,7 +327,11 @@ impl ConfinedWindow {
             let rows = panel::rows(*tab, &self.heard).unwrap_or_default();
             dim(panel::why_empty(*tab, &rows));
             let switches = crate::tree::Switches::default();
-            slot.append(&crate::tree::tree(&rows, &act, &pictures, &switches, &leave).0);
+            let (widget, kept) = crate::tree::tree(&rows, &act, &pictures, &switches, &leave);
+            slot.append(&widget);
+            if *tab == Tab::Document {
+                self.side.about = Some((Box::new(self.heard.clone()), kept));
+            }
         }
         #[cfg(test)]
         {
@@ -503,15 +520,23 @@ impl ConfinedWindow {
                 ref said @ (RowAction::Say { .. } | RowAction::TakeOutKnown(_)) => {
                     if let Some(command) = viewer_host::about::command(said) {
                         this.dispatch(command);
-                        this.want_the_panel(Tab::Document);
                     }
                 }
-                // This window's list has no lines of *What I Changed*, and offers no list to keep.
+                RowAction::SaveKnown => {
+                    // The answers the list was built from, since an exchange after them carries none.
+                    let said = this.side.about.as_ref().map(|(about, _)| {
+                        viewer_host::about::saved_beside(about.as_ref(), this.file.path())
+                    });
+                    if let Some(said) = said {
+                        this.say(&said);
+                    }
+                }
+                // This window's list has no lines of *What I Changed*, and the tree opens the line to type
+                // in, whose Enter is a `Say`.
                 RowAction::ShowChange(_)
                 | RowAction::BackTo(_)
                 | RowAction::TakeOut(_)
                 | RowAction::CopyChanges
-                | RowAction::SaveKnown
                 | RowAction::Type { .. }
                 | RowAction::Inert => {}
             }

@@ -23,8 +23,13 @@ five runs of earlier rounds lie between 5.1 and 5.8. The heap counted in the fir
 **The join.** The same round brought the rounds beside it together on `join-7`: a file is its own editor, a clean copy and the earlier states, the easy window, and a screen reader's places in the own window.
 
 - A state a signer signed and a state a save left open **by one way**, read-only, at the page and place one is at; there were two, and the earlier states opened at page one.
-- The confined wire is **PDFVCF48**: two rounds had changed it and one had given it a number.
+- The confined wire is **PDFVCF49**: three rounds had changed it, and the number was the same in two of them and missing in the third.
 - The offset of the page in the own window is counted once.
 - In *Notices*, that the signatures are still being checked is **one entry**, however often it is said, and a place nobody signed says in full words what a page may show there.
 - A clean copy of a signed file says nothing of signatures when it is opened, and a test holds it.
 - `tools/drive-windows.sh` drives what was signed and the earlier states by mouse and by key, and has settings of its own. It had read those of whoever used the account last, and a first save asked where it goes.
+- The small faults of round 3506 came in last: a mark covers the tails of its letters, and a box without a look is seen.
+
+**Gates of the join.** Clippy over the viewer crates and those of signatures, transforms, archives, fonts and the model exit 0, with the Windows lint and rustdoc. Their tests: 14,326 of 14,326. The drive in the three
+windows: the steps, the tree and the errands work, in more than one run, since a key was lost or doubled now and then while the machine was very busy. Counted `launch_path`, before round 3506 came in and after: red on the two
+rows of Q2949 and nowhere else; `opt_demo.pdf` gave 5.117 and 5.074 MiB. No walk was run.

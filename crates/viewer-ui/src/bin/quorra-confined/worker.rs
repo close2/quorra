@@ -80,6 +80,9 @@ impl Host {
             let handed = bytes.clone();
             opening.extend([
                 restrict,
+                // This window has no control of a toolkit's to lay over a check box, so the page
+                // shows one where the file gives it no look (ADR 11363).
+                Command::Delegate(pdf_model::view::WidgetAppearances::Operated),
                 OVERSIZE,
                 Command::Open {
                     id: DOCUMENT,

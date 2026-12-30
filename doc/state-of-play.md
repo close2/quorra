@@ -510,6 +510,8 @@ state directory a few seconds after a change, readable by them alone, and is off
 back only into the bytes it was made in; words typed into a field that hides them are not in it, and a document with a password has
 none unless the person says so. `viewer_host::left_unsaved`. All of it in Qt, GTK, `quorra` and the Windows window, where the file's name is
 taken by the same steps (ADRs 11320, 11321), and on a card with a yes and a no in the two windows of a locked worker.
+A list whose document is never opened again stands until a person takes it away, and they are asked after thirty days where the file is
+gone from its folder and after a year otherwise (ADR 11364).
 
 ### What a person chose, kept for the next window
 

@@ -3119,7 +3119,7 @@ impl Metrics {
     /// two constants either would have needed.
     ///
     /// A pair the band refuses gets [`DEFAULT_ASCENT`] and [`DEFAULT_DESCENT`] rather than
-    /// `pdf_font::vertical_extent`'s em box, and the difference is not an oversight: that one
+    /// what `pdf_font::vertical_extent` reads in its place, and the difference is not an oversight: that one
     /// answers *how tall is this line* for a selection highlight, and this one answers *where in
     /// its box does this field's text sit*, which is the choice those two constants record.
     pub(crate) fn read(document: &Document, dict: &Dictionary) -> Self {

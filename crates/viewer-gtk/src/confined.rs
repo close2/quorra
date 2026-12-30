@@ -1213,6 +1213,10 @@ impl ConfinedWindow {
             self.reask |= !free_texts.is_empty() || self.arranging.typing.removal_owed;
             free_texts.clear();
         }
+        // Asked in the exchange that carries the change, so that the answer is of the document after it.
+        if self.side.notebook.is_visible() && commands.iter().any(viewer_host::about::may_move) {
+            self.side.wanted.owe(viewer_host::Tab::Document);
+        }
         self.changed_in_the_batch = commands
             .iter()
             .filter_map(viewer_host::loading::field_changed_by)

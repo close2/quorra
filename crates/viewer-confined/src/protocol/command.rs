@@ -650,6 +650,7 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
             writer.u8(k::DELEGATE).u8(match appearances {
                 WidgetAppearances::Drawn => 0,
                 WidgetAppearances::Delegated => 1,
+                WidgetAppearances::Operated => 2,
             });
         }
         Command::Edit(edit) => {
@@ -1366,6 +1367,7 @@ pub(crate) fn decode_command_holding(
         k::DELEGATE => Command::Delegate(match reader.u8("a widget-appearance policy")? {
             0 => WidgetAppearances::Drawn,
             1 => WidgetAppearances::Delegated,
+            2 => WidgetAppearances::Operated,
             value => {
                 return Err(ProtocolError::Unrecognised {
                     what: "a widget-appearance policy",

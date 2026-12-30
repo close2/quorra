@@ -217,7 +217,7 @@ fn question(said: String, asks: Asks) -> crate::Question {
     let choice = match asks {
         Asks::PutBack => "If you do not put this back now, you are asked whether to throw it away.",
         Asks::ThrowAway => {
-            "Thrown away, they are gone. Kept, they are offered again when this document is opened again."
+            "Thrown away, they are gone. Kept, they are offered again when their document is opened again."
         }
         Asks::KeepAnyway => "They are written down without a password.",
     };
