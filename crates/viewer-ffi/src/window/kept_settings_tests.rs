@@ -13,8 +13,8 @@ const DELIVERED: (u32, u32) = (1000, 1100);
 
 /// A file of settings of this test's own, holding `text`, or none yet for nothing.
 fn file(name: &str, text: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("quorra-kept-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a directory");
+    let directory =
+        crate::scratch_dir::ScratchDir::until_the_test_ends(&format!("quorra-kept-{name}"));
     let path = directory.join("settings.txt");
     if !text.is_empty() {
         std::fs::write(&path, text).expect("the settings");

@@ -23,11 +23,12 @@
 use std::path::{Path, PathBuf};
 
 /// The helpers that close what they inherited, each started with exactly standard input, output and
-/// error: the image decoder, the confined viewer, the script engine, the media decoder, the sound
-/// helper, the transform suite's worker, the document-as-a-directory generator (ADR 3378), the
+/// error: the image decoder, the confined viewer, the script engine, the media decoder, the
+/// comparison of a signed file with what was signed (ADR 11435), the sound helper, the transform suite's worker, the document-as-a-directory generator (ADR 3378), the
 /// retrieval worker (ADR 7597) and the transport's stream witness (ADR 3502), as paths from the
 /// workspace's root.
-const CALLERS: [&str; 9] = [
+const CALLERS: [&str; 10] = [
+    "crates/pdf-difference-worker/src/bin/pdf-difference-worker.rs",
     "crates/pdf-media-worker/src/bin/pdf-media-worker.rs",
     "crates/pdf-sandbox/src/bin/pdf-sandbox-worker.rs",
     "crates/pdf-script-worker/src/bin/pdf-script-worker.rs",

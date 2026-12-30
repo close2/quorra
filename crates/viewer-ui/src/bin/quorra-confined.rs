@@ -113,6 +113,9 @@ mod left_unsaved;
 mod pricing;
 #[path = "quorra-confined/printing.rs"]
 mod printing;
+#[cfg(test)]
+#[path = "../../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 #[path = "quorra-confined/screen.rs"]
 mod screen;
 #[path = "quorra-confined/sending.rs"]

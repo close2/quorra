@@ -2,9 +2,9 @@
 //! itself, once a document, and once more in a worker that replaces a dead one for the scripts alone
 //! (review 3263's C12, ADRs 9939, 9942).
 
+use crate::scratch_dir::ScratchFile;
 use std::cell::RefCell;
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -48,7 +48,7 @@ fn a_form_that_opens_with_a_script() -> Vec<u8> {
 }
 
 /// A window on that form at the reader's level `scripts`, its page shown.
-fn a_window_at(stem: &str, scripts: Scripts) -> (Rc<RefCell<ConfinedWindow>>, PathBuf) {
+fn a_window_at(stem: &str, scripts: Scripts) -> (Rc<RefCell<ConfinedWindow>>, ScratchFile) {
     worker_programs::require(&worker_programs::SCRIPT);
     let path = written(stem, &a_form_that_opens_with_a_script());
     let confining = Confining {

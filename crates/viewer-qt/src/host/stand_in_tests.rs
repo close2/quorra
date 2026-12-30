@@ -202,7 +202,7 @@ fn painted(
 /// change that left the pixels alone copies none of them (ADR 10122).
 #[test]
 fn every_kind_of_change_reaches_a_window_that_keeps_its_images() {
-    let directory = std::env::temp_dir().join(format!("quorra-qt-kept-{}", std::process::id()));
+    let directory = crate::scratch_dir::ScratchDir::until_the_test_ends("quorra-qt-kept");
     let path = changing_pages::written(&directory);
     let mut words = viewer_host::policy::Words::default();
     words

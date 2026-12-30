@@ -19,20 +19,19 @@
 #[path = "support/fixtures.rs"]
 #[expect(dead_code, reason = "these tests print two of the shared fixtures")]
 mod fixtures;
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 
+use scratch_dir::ScratchDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use print_windows::confined::{Confined, ConfinedError};
 
-/// A directory of this test's own, emptied first.
+/// A directory of this test's own, which goes when the test ends.
 fn scratch(name: &str) -> PathBuf {
-    let directory =
-        std::env::temp_dir().join(format!("quorra-confined-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a scratch directory");
-    directory
+    ScratchDir::until_the_test_ends(&format!("quorra-confined-{name}"))
 }
 
 /// How long one run of the program may take. Every run here reads a one-page fixture and sends

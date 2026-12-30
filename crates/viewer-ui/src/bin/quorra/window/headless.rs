@@ -16,6 +16,8 @@ use crate::app::{App, Launching, Pending};
 #[path = "../../../../../../tools/conformance/test-support/signed_under_a_policy.rs"]
 mod signed_under_a_policy;
 
+#[path = "../../../../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 #[path = "../../../../../../tools/conformance/test-support/showing.rs"]
 mod showing;
 
@@ -86,9 +88,9 @@ mod what_i_changed;
 #[path = "headless/what_waits.rs"]
 mod what_waits;
 
-/// A file under the system's temporary directory, named for this process and `name`.
+/// The file `name` in a directory of this test's own, which goes when the test ends.
 fn temporary(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("quorra-headless-{}-{name}", std::process::id()))
+    scratch_dir::ScratchDir::until_the_test_ends("quorra-headless").join(name)
 }
 
 /// A one-revision file of `objects`, numbered from 1, with its exact cross-reference table.

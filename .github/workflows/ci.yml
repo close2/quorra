@@ -546,18 +546,18 @@ jobs:
 
       # The confined workers Windows starts in their AppContainers, each driven by its host's own
       # suite against what the test's process computes itself (ADR 5526): the confined window's
-      # page worker, the transform suite's, `pdf-vfs`'s, the media worker's pictures, and the
-      # projection's worker under a real projection. They open the specifications checked out
+      # page worker, the transform suite's, `pdf-vfs`'s, the media worker's pictures, the comparison
+      # with what was signed, and the projection's worker under a real projection. They open the specifications checked out
       # above, and each worker starts in the build directory granted above, as an install starts
-      # it. One `cargo test` over the five, so that one feature set builds their graph. The media
+      # it. One `cargo test` over the six, so that one feature set builds their graph. The media
       # worker's and the script worker's `end_to_end` hold that every layer is on and what each
       # ceiling is (ADR 5309); the script worker's is a command of its own, because no member turns
-      # on the feature its program needs and the other five are built as they ship. `pdf-vfs`'s
+      # on the feature its program needs and the other six are built as they ship. `pdf-vfs`'s
       # `a_identity` rides with them: two mounts committing at once is a question of how a rename
       # and a lock behave on this file system, which Linux's answer does not settle (ADR 6813).
       - name: The confined workers' tests, run on Windows
         if: runner.os == 'Windows'
-        run: cargo test --no-fail-fast -p viewer-confined -p quorra-transform -p pdf-vfs -p pdf-media-worker -p pdf-projfs --test confined --test video --test end_to_end --test projected --test provider --test a_identity
+        run: cargo test --no-fail-fast -p viewer-confined -p quorra-transform -p pdf-vfs -p pdf-media-worker -p pdf-difference-worker -p pdf-projfs --test confined --test video --test end_to_end --test projected --test provider --test a_identity
 
       # A save into the file that is open and the list of what was not saved, on this file system: whether a
       # name can be taken from a file that somebody reads is Windows' to answer (ADR 11320).
@@ -1478,7 +1478,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             exe: ''
             archive: tar.gz
-            bins: quorra quorra-confined quorra-gtk quorra-qt quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw quorrafs pdf-sandbox-worker pdf-view-worker pdf-vfs-worker pdf-media-worker pdf-script-worker quorra-sound
+            bins: quorra quorra-confined quorra-gtk quorra-qt quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw quorrafs pdf-sandbox-worker pdf-view-worker pdf-vfs-worker pdf-media-worker pdf-difference-worker pdf-script-worker quorra-sound
           # No `quorrafs`: `fuser`'s build script asks `pkg_config` for macFUSE, which is not on
           # the runner and is not a Rust dependency this workflow may install. No `quorra-gtk` or
           # `quorra-qt`: each binds a toolkit's development files, and Homebrew's GTK 4 and Qt 6
@@ -1487,7 +1487,7 @@ jobs:
             target: aarch64-apple-darwin
             exe: ''
             archive: tar.gz
-            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw pdf-sandbox-worker pdf-view-worker pdf-vfs-worker pdf-media-worker pdf-script-worker quorra-sound
+            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw pdf-sandbox-worker pdf-view-worker pdf-vfs-worker pdf-media-worker pdf-difference-worker pdf-script-worker quorra-sound
           # `quorra-print` and its worker are Windows' alone: the print system they speak is
           # Windows', and the README below says the one step their confinement asks of a person
           # who unpacks them (ADR 5197). So is `quorrafs-projected`, RFC 0003's Windows face over
@@ -1497,7 +1497,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             exe: '.exe'
             archive: zip
-            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw quorra-print quorra-print-worker quorrafs-projected pdf-vfs-worker pdf-sandbox-worker pdf-view-worker pdf-media-worker pdf-script-worker quorra-sound
+            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw quorra-print quorra-print-worker quorrafs-projected pdf-vfs-worker pdf-sandbox-worker pdf-view-worker pdf-media-worker pdf-difference-worker pdf-script-worker quorra-sound
     runs-on: ${{ matrix.os }}
     name: snapshot (${{ matrix.target }})
     # Twice the longest of the fifteen green legs of 2026-10-20 to 22, 2016 s, rounded up: that leg

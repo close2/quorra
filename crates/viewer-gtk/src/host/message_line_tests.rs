@@ -2,8 +2,8 @@
 //! its own, a page that keeps its place, the rest behind one button, and *Notices*. Built on a display,
 //! under `Xvfb` in the gates.
 
+use crate::scratch_dir::ScratchFile;
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -17,11 +17,8 @@ use super::context_menu_tests::every;
 use super::print_losses_tests::written;
 
 /// A document of one page and `catalog`, whose cross-reference table is lost where `damaged`.
-fn document(name: &str, catalog: &str, damaged: bool) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "viewer-gtk-message-{}-{name}.pdf",
-        std::process::id()
-    ));
+fn document(name: &str, catalog: &str, damaged: bool) -> ScratchFile {
+    let path = ScratchFile::new("viewer-gtk-message", &format!("{name}.pdf"));
     let mut bytes = written(&[
         &format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

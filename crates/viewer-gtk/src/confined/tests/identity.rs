@@ -57,8 +57,8 @@ fn empty_pages(pages: usize) -> Vec<u8> {
 /// The two files, `from` linking to `target`, which holds `linked`; and a window at the
 /// remote-documents level `open` on the first, with where its link is.
 struct Linked {
-    from: std::path::PathBuf,
-    target: std::path::PathBuf,
+    from: crate::scratch_dir::ScratchFile,
+    target: crate::scratch_dir::ScratchFile,
     window: Rc<RefCell<ConfinedWindow>>,
     at: (f32, f32),
 }
@@ -71,7 +71,7 @@ impl Linked {
     /// The first file as `linking` makes it, of the second's name.
     fn between(stem: &str, linking: fn(&str) -> Vec<u8>, linked: &[u8]) -> Self {
         let target = written(&format!("{stem}-target"), linked);
-        let from = written(stem, &linking(&name_of(&target)));
+        let from = target.beside(&format!("{stem}.pdf"), linking(&name_of(&target)));
         let (measured, viewer) = both_sides(&from);
         measured.borrow().window.close();
         let window = a_window_confined(
@@ -122,7 +122,7 @@ impl Linked {
 
     fn shows_its_own_file(&self) {
         let window = self.window.borrow();
-        assert_eq!(window.file.path(), self.from, "the tab's own file");
+        assert_eq!(window.file.path(), &*self.from, "the tab's own file");
         assert_eq!(
             window.file.name(),
             name_of(&self.from),
@@ -188,7 +188,7 @@ fn a_password_typed_for_a_linked_file_opens_the_linked_file() {
         Some(3),
         "the linked file's pages"
     );
-    assert_eq!(window.file.path(), linked.target);
+    assert_eq!(window.file.path(), &*linked.target);
     assert_eq!(window.file.name(), name_of(&linked.target));
 }
 
@@ -286,7 +286,7 @@ fn a_linked_copy_of_a_form_has_controls_of_its_own() {
     let first = linked.window.borrow().placed[0].widget.clone();
     linked.follow();
     turn_until(&linked.window, "showed the linked file", |window| {
-        window.file.path() == linked.target
+        window.file.path() == &*linked.target
     });
     settled(&linked.window);
     let second = linked.window.borrow().placed[0].widget.clone();
@@ -317,7 +317,7 @@ fn a_save_after_a_link_is_written_beside_the_linked_file() {
     let linked = Linked::to("linked-save", &a_form());
     linked.follow();
     turn_until(&linked.window, "showed the linked file", |window| {
-        window.file.path() == linked.target
+        window.file.path() == &*linked.target
     });
     settled(&linked.window);
     fill(&linked.window, "Grace");
@@ -400,7 +400,7 @@ fn a_list_asked_for_in_one_file_is_not_put_up_over_the_next() {
         window.ask_for_files(detach);
     }
     turn_until(&linked.window, "opened the linked file", |window| {
-        window.file.path() == linked.target
+        window.file.path() == &*linked.target
     });
     settled(&linked.window);
     let window = linked.window.borrow();
@@ -460,7 +460,7 @@ fn a_note_s_editor_is_not_left_up_over_another_file() {
     assert!(linked.window.borrow().note_editor.is_some(), "the control");
     linked.follow();
     turn_until(&linked.window, "opened the linked file", |window| {
-        window.file.path() == linked.target
+        window.file.path() == &*linked.target
     });
     settled(&linked.window);
     assert!(linked.window.borrow().note_editor.is_none());

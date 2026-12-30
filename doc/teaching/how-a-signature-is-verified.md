@@ -138,7 +138,8 @@ those bytes still hash to what the signature recorded?
    `Signature` — and answers `None` for a dictionary with neither `/ByteRange` nor `/Contents`,
    which is a field prepared for a signature and never signed, and is counted as a place still to sign at
    (`signature.rs::places_not_signed`). The same walk notes the widgets of each signature field, which is how a window
-   knows where on a page a signature stands (`signature.rs::signature_widgets`, stage 5). `notes.rs`'s `every_signature` adds
+   knows where on a page a signature stands (`signature.rs::signature_widgets`, stage 5). `signature.rs::every_signature`,
+   which the report and the comparison of a signed file's versions (ADR 11436) both ask, adds
    the two signatures §12.8.6's `/Perms` names (the `/DocMDP` and `/UR3` ones), which may be
    reachable from nowhere else. A usage rights signature is referenced from `/Perms` alone, so a
    later update that wrote a catalog without it would hide it; `signature.rs::usage_rights_signatures`
@@ -220,10 +221,10 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/pdf-signature/src/signature.rs` (`signatures`,
 `collect`, `read`, `coverage`, `excluded`, `must_cover_whole_file`, `covers_its_revision`,
-`signed_end`, `integrity`, `signed_digests`, `signed_bytes`, `usage_rights_signatures`),
+`signed_end`, `integrity`, `signed_digests`, `signed_bytes`, `usage_rights_signatures`, `every_signature`),
 `crates/pdf-signature/src/cms.rs` (`signed_data`), `crates/pdf-signature/src/eddsa.rs`,
 `crates/pdf-signature/src/verdict/binding.rs` (`Binding`, `of_range`),
-`crates/viewer-core/src/notes.rs` (`every_signature`, `range_notes`), ADR 0215, ADR 0812, ADR 2814,
+`crates/viewer-core/src/notes.rs` (`range_notes`), ADR 0215, ADR 0812, ADR 2814,
 ADR 3230, ADR 3937, ADR 4063, ADR 9038, ADR 11337 and ADR 11340.
 Redraw it when a new `/SubFilter` places its digest somewhere else, when the walk starts to depend on
 `/SigFlags`, or when a route other than `EdDSA`'s starts holding the signed bytes in memory. A test of this stage's
@@ -838,6 +839,8 @@ The walk follows one signature through one window with no anchors. It does not f
 §12.8.2.2.2's second step, which compares the signed revision with the current one object by object
 and ranks what changed against `/DocMDP`'s level and `/UR3`'s rights
 (`crates/pdf-signature/src/revision.rs`, worded by `notes.rs`'s `modifications`, ADR 1104); the
+places on the page where two signed versions show something else, found in a locked worker of its own
+(`crates/pdf-difference-worker/src/lib.rs`, asked by `crates/viewer-host/src/signed_changes.rs`, ADR 11435); the
 restrictions those signatures place on what a reader may do, collected with the document's others
 in `crates/pdf-model/src/restriction.rs` and decided at the levels `CLAUDE.md` gives the reader; a
 signed document archived, whose signatures lose their values under a named loss

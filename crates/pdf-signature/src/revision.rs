@@ -127,6 +127,8 @@ pub struct Comparison {
     /// the population both are views of, because a selection has to be applied to all of it. It is
     /// bounded by the file's own object count, as [`compare`]'s own set already is.
     changed: BTreeSet<u32>,
+    /// [`Self::changed_objects`].
+    kinds: BTreeMap<u32, Kind>,
     /// Which form field each changed object belongs to, over both states' whole forms, because
     /// Table 256's `/Data` may name a field that did not itself change.
     subjects: Form,
@@ -1298,6 +1300,7 @@ impl Comparison {
             tally: classified.tally,
             exercises: classified.exercises,
             changed: classified.changed,
+            kinds: classified.kinds,
             subjects,
             stated,
             form,
@@ -1424,6 +1427,16 @@ impl Comparison {
                 (kind, objects)
             })
             .collect()
+    }
+
+    /// Every object that is another than it was in the signed revision, by number, with what it is.
+    ///
+    /// Unabridged where [`Self::kinds`] names at most `MAX_NAMED` of a kind, for whoever follows
+    /// the changed objects to the pages that show them (ADR 11103). An object an update wrote again
+    /// as it stood is not among them, nor is one that nothing in the document leads to.
+    #[must_use]
+    pub fn changed_objects(&self) -> &BTreeMap<u32, Kind> {
+        &self.kinds
     }
 
     /// The most of what the updates brought, for whoever words it for a person (ADR 11337).
@@ -2011,6 +2024,8 @@ struct Classified {
     exercises: BTreeMap<Exercise, Objects>,
     /// Their numbers, but for those an update wrote again as they stood.
     changed: BTreeSet<u32>,
+    /// What each of those is.
+    kinds: BTreeMap<u32, Kind>,
     /// Those of them that are [`Kind::ValidationMaterial`].
     material: BTreeSet<u32>,
     /// Whether the catalog declares a developer extension more, and was admitted with it.
@@ -2596,9 +2611,8 @@ fn classify(
                 .iter()
                 .map(|(subject, claim)| (subject, claim.exercise)),
         ),
-        changed: of_kinds(|kind| {
-            !matches!(kind, Kind::OutsideTheDocument | Kind::RestatedUnchanged)
-        }),
+        changed: of_kinds(changes_the_document),
+        kinds: kinds_of(&claims),
         material: of_kinds(|kind| {
             matches!(kind, Kind::ValidationMaterial | Kind::ExtensionDeclared)
         }),
@@ -2611,6 +2625,20 @@ fn classify(
         is_doubtful: evidence.reached.is_doubtful,
         of_the_form: evidence.reached.of_the_form,
     })
+}
+
+/// Whether an object of `kind` is a change to the document rather than to the file alone.
+fn changes_the_document(kind: Kind) -> bool {
+    !matches!(kind, Kind::OutsideTheDocument | Kind::RestatedUnchanged)
+}
+
+/// [`Comparison::changed_objects`].
+fn kinds_of(claims: &Claims) -> BTreeMap<u32, Kind> {
+    claims
+        .objects()
+        .filter(|(_, claim)| changes_the_document(claim.kind))
+        .map(|(number, claim)| (number, claim.kind))
+        .collect()
 }
 
 /// [`Comparison::brings_an_action`].

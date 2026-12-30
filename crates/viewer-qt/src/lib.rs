@@ -95,6 +95,10 @@ mod bridge;
 mod host;
 mod keys;
 mod page;
+/// A test's own directory, gone when the test ends (one helper for every crate's tests).
+#[cfg(test)]
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 mod start;
 
 pub use host::{DELIVERED, Host, HostError, device_lane};

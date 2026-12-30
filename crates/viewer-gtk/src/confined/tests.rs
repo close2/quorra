@@ -3,8 +3,8 @@
 //! answered by another at the reader's view (ADR 5005); and page one's marks drawn on the graphics
 //! device (ADR 5023).
 
+use crate::scratch_dir::ScratchFile;
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -119,13 +119,8 @@ fn turn_until(
 
 /// `bytes` written to a file of this test's own — the tests of a module run as threads of one
 /// process, so a shared name would be two tests' document.
-fn written(name: &str, bytes: &[u8]) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "viewer-gtk-confined-{}-{name}.pdf",
-        std::process::id()
-    ));
-    std::fs::write(&path, bytes).expect("the temporary directory takes a test's document");
-    path
+fn written(name: &str, bytes: &[u8]) -> ScratchFile {
+    ScratchFile::holding("viewer-gtk-confined", &format!("{name}.pdf"), bytes)
 }
 
 /// A confined window on `path`, with nothing restricted, drawing marks on the processor.
