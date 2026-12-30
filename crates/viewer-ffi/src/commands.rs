@@ -5,7 +5,7 @@
 //! a Copy…* is found too, and answers with a row for each line: its name, its key and its picture
 //! are read as a menu's are.
 
-use viewer_host::command_search::{KEYS, Line, PROMPT, Recent, found_among, nothing_found};
+use viewer_host::command_search::{KEYS, Line, PROMPT, Recent, found, nothing_found};
 
 use crate::keyboard::SYSTEM;
 use crate::{Status, Window, menu};
@@ -51,9 +51,10 @@ impl FoundCommands {
     pub fn look(window: Option<&Window>, typed: String) -> Self {
         let none = Recent::default();
         let recent = window.map_or(&none, |window| &window.state.recent_commands);
-        let lines = found_among(menu::rows(), SYSTEM, &typed, recent, &|entry| {
-            menu::reason(window, entry)
-        });
+        let mut lines = found(SYSTEM, &typed, recent, &|entry| menu::reason(window, entry));
+        if let Some(window) = window {
+            window.steps().beneath(&mut lines);
+        }
         Self { typed, lines }
     }
 

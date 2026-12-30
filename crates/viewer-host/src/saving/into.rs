@@ -27,6 +27,16 @@
 //! - it may not be written, or a new file could not be given its owner or what is attached to it.
 //!
 //! A symbolic link is followed: the file it leads to is written, and the link stays a link.
+//!
+//! # On Windows
+//!
+//! The same, by the same steps (ADR 11320). The standard library opens a file so that others may rename
+//! over it, and its `rename` falls back to the one Windows allows over a file that is open: "\[e\]xisting
+//! handles to the replaced file continue to be valid for operations such as read and write"
+//! (`FILE_RENAME_POSIX_SEMANTICS`,
+//! <https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information>).
+//! A program that holds the document without allowing that, or a file system that cannot do it, refuses
+//! the rename with everything as it was, and the save goes beside.
 
 use std::fs::{File, Metadata};
 use std::path::{Path, PathBuf};
@@ -217,7 +227,7 @@ fn into_the_file(
     let because = |why: &str| LeftAlone::Because(why.to_owned());
     let failed =
         |what: &str, error: &std::io::Error| LeftAlone::Because(format!("{what}: {error}"));
-    if !cfg!(unix) {
+    if !cfg!(any(unix, windows)) {
         return Err(because(
             "this system's way of putting a file in place is not built yet",
         ));
@@ -232,8 +242,8 @@ fn into_the_file(
     std::fs::OpenOptions::new()
         .write(true)
         .open(&target)
-        .map_err(|error| failed("it may not be written to", &error))?;
-    let mut side = Side::beside(&target)?;
+        .map_err(|error| held_elsewhere(&error, "it may not be written to"))?;
+    let mut side = Side::beside(&target, &found)?;
     put(&mut side.file)
         .map_err(|error| LeftAlone::Refused(format!("{error}; nothing was written")))?;
     side.like(&target, &found)?;
@@ -291,12 +301,29 @@ fn checked(
             "another program has changed that file since it was opened here",
         ));
     }
-    if names(&found) > 1 {
+    if names(target, &found).map_err(|error| held_elsewhere(&error, "it cannot be looked at"))? > 1
+    {
         return Err(because(
             "that file has another name on this disk, which would go on leading to it as it was",
         ));
     }
     Ok(found)
+}
+
+/// Why the document's file is left alone where the system refused something about it: `what`, unless it
+/// is that another program holds the file.
+fn held_elsewhere(error: &std::io::Error, what: &str) -> LeftAlone {
+    LeftAlone::Because(if is_held_by_another(error) {
+        "another program has it open and does not let it be replaced".to_owned()
+    } else {
+        format!("{what}: {error}")
+    })
+}
+
+/// Whether `error` is `winerror.h`'s `ERROR_SHARING_VIOLATION` or `ERROR_LOCK_VIOLATION`. A file is held
+/// against others on Windows alone.
+fn is_held_by_another(error: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
 }
 
 /// Whether two records are of one file.
@@ -312,16 +339,49 @@ fn same_file(one: &Metadata, other: &Metadata) -> bool {
     Stamp::of_metadata(one) == Stamp::of_metadata(other)
 }
 
-/// How many names a file has on its disk.
+/// How many names the file at `path`, whose record is `found`, has on its disk.
 #[cfg(unix)]
-fn names(found: &Metadata) -> u64 {
-    std::os::unix::fs::MetadataExt::nlink(found)
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Windows opens the file to ask, which can fail"
+)]
+fn names(_path: &Path, found: &Metadata) -> std::io::Result<u64> {
+    Ok(std::os::unix::fs::MetadataExt::nlink(found))
 }
 
-/// How many names a file has on its disk, where the standard library does not say.
-#[cfg(not(unix))]
-fn names(_found: &Metadata) -> u64 {
-    1
+/// How many names the file at `path` has on its disk, which Windows says of an open file.
+#[cfg(windows)]
+fn names(path: &Path, _found: &Metadata) -> std::io::Result<u64> {
+    let identity =
+        windows_sandbox::file_identity(&File::open(path)?).map_err(std::io::Error::other)?;
+    Ok(identity.names.into())
+}
+
+/// How many names a file has on its disk, where nothing here asks.
+#[cfg(not(any(unix, windows)))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Windows opens the file to ask, which can fail"
+)]
+fn names(_path: &Path, _found: &Metadata) -> std::io::Result<u64> {
+    Ok(1)
+}
+
+/// Whether the open `file` is the one `path` leads to: no link, one name, and not a file that has since
+/// been given another.
+#[cfg(not(windows))]
+fn is_at(file: &File, path: &Path) -> std::io::Result<bool> {
+    let (opened, there) = (file.metadata()?, path.symlink_metadata()?);
+    Ok(there.is_file() && same_file(&opened, &there) && names(path, &there)? == 1)
+}
+
+/// Whether the open `file` is the one `path` leads to: no link, one name, and not a file that has since
+/// been given another.
+#[cfg(windows)]
+fn is_at(file: &File, path: &Path) -> std::io::Result<bool> {
+    let of = |file: &File| windows_sandbox::file_identity(file).map_err(std::io::Error::other);
+    let (opened, there) = (of(file)?, of(&File::open(path)?)?);
+    Ok(path.symlink_metadata()?.is_file() && opened == there && there.names == 1)
 }
 
 /// The new file beside the document, which is gone again unless it took the document's name.
@@ -336,34 +396,38 @@ struct Side {
 }
 
 impl Side {
-    /// A new file for `target`, readable by its owner alone until it is given the document's own
-    /// permissions.
-    fn beside(target: &Path) -> Result<Self, LeftAlone> {
+    /// A new file for `target`, whose record is `like`: readable by its owner alone until it is given
+    /// the document's own permissions, or on Windows by whom the document is, from before its first byte.
+    fn beside(target: &Path, like: &Metadata) -> Result<Self, LeftAlone> {
         let mut name = target.as_os_str().to_owned();
         name.push(SIDE);
         let path = PathBuf::from(name);
         let failed = |error: std::io::Error| {
             LeftAlone::Because(format!("no file can be made beside it: {error}"))
         };
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let file = match options.clone().create_new(true).open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                options.open(&path).map_err(failed)?
-            }
-            Err(error) => return Err(failed(error)),
-        };
         let another =
             || LeftAlone::Because("another window is saving it at this moment".to_owned());
+        let file = match made(&path, like) {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let left = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .map_err(failed)?;
+                left.try_lock().map_err(|_| another())?;
+                // What was opened is what the name leads to, and not one that another save has since
+                // given the document's name.
+                if !is_at(&left, &path).map_err(failed)? {
+                    return Err(another());
+                }
+                // Nobody's, for this window holds its lock; what it was given is not looked at.
+                std::fs::remove_file(&path).map_err(failed)?;
+                drop(left);
+                made(&path, like).map_err(|_| another())?
+            }
+            other => other.map_err(failed)?,
+        };
         file.try_lock().map_err(|_| another())?;
-        // What was opened is what the name leads to: no link, and not one that another save has
-        // since given the document's name.
-        let opened = file.metadata().map_err(failed)?;
-        let there = path.symlink_metadata().map_err(failed)?;
-        if !there.is_file() || !same_file(&opened, &there) || names(&there) > 1 {
+        if !is_at(&file, &path).map_err(failed)? {
             return Err(another());
         }
         let side = Self {
@@ -371,7 +435,13 @@ impl Side {
             file,
             done: false,
         };
-        side.file.set_len(0).map_err(failed)?;
+        #[cfg(windows)]
+        File::open(target)
+            .map_err(|error| cannot_be_like(&error))
+            .and_then(|original| {
+                windows_sandbox::carry_guards(&original, &side.file)
+                    .map_err(|refused| cannot_be_like(&refused))
+            })?;
         Ok(side)
     }
 
@@ -391,7 +461,10 @@ impl Side {
             }
             attributes(target, &self.file).map_err(|error| cannot_be_like(&error))?;
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        windows_sandbox::carry_streams(target, &self.path)
+            .map_err(|refused| cannot_be_like(&refused))?;
+        #[cfg(not(any(unix, windows)))]
         let _ = target;
         self.file
             .set_permissions(found.permissions())
@@ -401,7 +474,13 @@ impl Side {
     /// The file is `target` from here on.
     fn take_the_name(&mut self, target: &Path) -> Result<(), LeftAlone> {
         std::fs::rename(&self.path, target).map_err(|error| {
-            LeftAlone::Because(format!("the new file could not take its place: {error}"))
+            // The document could be written to a moment ago, so what Windows denies now is the name,
+            // which another program holds.
+            if cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied {
+                held_elsewhere(&std::io::Error::from_raw_os_error(32), "")
+            } else {
+                held_elsewhere(&error, "the new file could not take its place")
+            }
         })?;
         self.done = true;
         Ok(())
@@ -416,8 +495,23 @@ impl Drop for Side {
     }
 }
 
+/// Makes the side file at `path`, which must not be there, for a document whose record is `like`.
+#[cfg(windows)]
+fn made(path: &Path, like: &Metadata) -> std::io::Result<File> {
+    windows_sandbox::create_like(path, like)
+}
+
+/// Makes the side file at `path`, which must not be there.
+#[cfg(not(windows))]
+fn made(path: &Path, _like: &Metadata) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.write(true).create_new(true).open(path)
+}
+
 /// Why a file is not replaced by one that would lack something of it.
-fn cannot_be_like(error: &std::io::Error) -> LeftAlone {
+fn cannot_be_like(error: &impl std::fmt::Display) -> LeftAlone {
     LeftAlone::Because(format!(
         "a new file could not be given its owner or what is attached to it: {error}"
     ))
@@ -451,5 +545,5 @@ fn attributes(from: &Path, to: &File) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

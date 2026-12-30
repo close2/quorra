@@ -170,6 +170,8 @@ pub(super) struct ToolWidgets {
     /// At the two ends of the foot, around the window's sentence.
     pub(super) foot_start: gtk4::Box,
     pub(super) foot_end: gtk4::Box,
+    /// The foot's things in their order, each with the width it asks for.
+    foot: RefCell<Vec<Stand>>,
     /// The bar of the task, with its line beneath.
     pub(super) bar: gtk4::Box,
     /// What the bar's things stand in, laid over a ground that is as wide as the window and asks
@@ -224,6 +226,7 @@ impl ToolWidgets {
             end: line(),
             foot_start,
             foot_end,
+            foot: RefCell::default(),
             bar,
             held,
             ground,
@@ -288,6 +291,39 @@ impl ToolWidgets {
     /// How tall the bar is in logical pixels, or will be once it is laid out.
     pub(super) fn bar_height(&self) -> i32 {
         self.bar.height().max(BAR_HEIGHT.saturating_add(1))
+    }
+
+    /// Which things of the foot a window this many logical pixels wide has room for. What it has not
+    /// stands in the header bar's menus, which hold every command. The words of the button for a
+    /// command are given up before the window's sentence is.
+    fn fit_the_foot(&self, width: i32) {
+        /// The two ends' margins, and a button that comes while words are marked.
+        const KEPT: i32 = 24 + 40;
+        /// What the window's sentence is left.
+        const SENTENCE: i32 = 200;
+        let stands = self.foot.borrow();
+        let words = |place: Place| matches!(place, Place::Command(index) if !tools::stands_without_words(&ENTRIES[index]));
+        let gap = self.foot_start.spacing();
+        let widths: Vec<i32> = stands
+            .iter()
+            .map(|stand| {
+                let Some(widget) = &stand.widget else {
+                    return 0;
+                };
+                // A hidden widget asks for nothing, so each is asked while it is shown.
+                widget.set_visible(true);
+                let (_, natural, _, _) = widget.measure(gtk4::Orientation::Horizontal, -1);
+                let sentence = if words(stand.place) { SENTENCE } else { 0 };
+                natural.saturating_add(gap).saturating_add(sentence)
+            })
+            .collect();
+        let places: Vec<Place> = stands.iter().map(|stand| stand.place).collect();
+        let stays = tools::fit(&places, &widths, width.saturating_sub(KEPT), 0);
+        for (stand, stays) in stands.iter().zip(stays) {
+            if let Some(widget) = &stand.widget {
+                widget.set_visible(stays);
+            }
+        }
     }
 
     /// Which things of the bar its width has room for; the rest go behind *more*.
@@ -569,6 +605,59 @@ fn tasks_menu() -> gio::Menu {
     tasks
 }
 
+/// The field of the page's number with how many there are beside it.
+fn the_page(entry: &gtk4::Entry, of: &gtk4::Label) -> gtk4::Box {
+    let field = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    field.append(entry);
+    field.append(of);
+    field
+}
+
+/// The field of the size with its list beside it.
+fn the_size(entry: &gtk4::Entry) -> gtk4::Box {
+    let linked = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    linked.add_css_class("linked");
+    linked.set_valign(gtk4::Align::Center);
+    linked.append(entry);
+    let choice = opens("Choose a Size", tools::SIZE_TIP, &sizes_menu());
+    choice.set_has_frame(true);
+    linked.append(&choice);
+    linked
+}
+
+/// The line between two groups of the row.
+fn a_line() -> gtk4::Separator {
+    let line = gtk4::Separator::new(gtk4::Orientation::Vertical);
+    line.set_margin_top(8);
+    line.set_margin_bottom(8);
+    line
+}
+
+/// Has the foot show what its window has room for, now and whenever that changes.
+fn fit_the_foot_to_its_window(widgets: &ToolWidgets, me: &Weak<RefCell<Host>>) {
+    let listener = me.clone();
+    let foot_fits = move |room: &gtk4::Adjustment| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a window's width in logical pixels, which GTK measures in i32"
+        )]
+        let width = room.page_size() as i32;
+        let listener = listener.clone();
+        glib::idle_add_local_once(move || {
+            with(&listener, |host| host.ui.tools.fit_the_foot(width));
+        });
+    };
+    let room = widgets
+        .foot_start
+        .ancestor(gtk4::ScrolledWindow::static_type())
+        .and_downcast::<gtk4::ScrolledWindow>()
+        .map(|foot| foot.hadjustment());
+    if let Some(room) = room {
+        foot_fits(&room);
+        room.connect_page_size_notify(foot_fits);
+    }
+}
+
 impl Host {
     /// Puts the tools into their rooms, once: when page one is on the screen.
     pub(super) fn furnish_the_tools(&mut self) {
@@ -619,6 +708,7 @@ impl Host {
         let widgets = &self.ui.tools;
         let layout = tools::layout(SYSTEM);
         let mut shared = Vec::new();
+        let mut foot = Vec::new();
         let mut share = |place: Place, widget: &gtk4::Widget, into: &gtk4::Box| {
             let home = stand_for_one();
             home.append(widget);
@@ -639,27 +729,24 @@ impl Host {
                     Place::Space => into = end,
                     Place::Command(index) => into.append(&maker.button(index)),
                     Place::Page => {
-                        let field = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-                        field.append(&filled.page.entry);
-                        field.append(&filled.of);
+                        let field = the_page(&filled.page.entry, &filled.of);
                         share(place, field.upcast_ref(), into);
                     }
                     Place::Size => {
-                        let linked = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-                        linked.add_css_class("linked");
-                        linked.set_valign(gtk4::Align::Center);
-                        linked.append(&filled.size.entry);
-                        let choice = opens("Choose a Size", tools::SIZE_TIP, &sizes_menu());
-                        choice.set_has_frame(true);
-                        linked.append(&choice);
-                        share(place, linked.upcast_ref(), into);
+                        share(place, the_size(&filled.size.entry).upcast_ref(), into);
                     }
                     Place::Task => into.append(&filled.task),
                     Place::Hand => share(place, filled.hand.upcast_ref(), into),
-                    Place::Line | Place::Menu(_) | Place::File | Place::Tabs | Place::Search => {}
+                    Place::Line => into.append(&a_line()),
+                    Place::Menu(_) | Place::File | Place::Tabs | Place::Search => {}
+                }
+                if [&widgets.foot_start, &widgets.foot_end].contains(&into) {
+                    let widget = (place != Place::Space).then(|| into.last_child()).flatten();
+                    foot.push(Stand { place, widget });
                 }
             }
         }
+        *widgets.foot.borrow_mut() = foot;
         let for_marked_words = maker.hidden(&layout.for_marked_words, &widgets.foot_start);
         *widgets.filled.borrow_mut() = Some(Filled {
             lamps: maker.lamps,
@@ -667,6 +754,7 @@ impl Host {
             shared,
             ..filled
         });
+        fit_the_foot_to_its_window(widgets, &me);
         let listener = me;
         widgets.ground.connect_resize(move |_, _, _| {
             // Off the allocation this is said in: what does not fit is hidden, which asks for
@@ -773,6 +861,21 @@ impl Host {
                     typed.refuse(&said);
                 }
             }
+        }
+    }
+
+    /// The keyboard goes into the page's field, in whichever form the tools have; tools that were hidden
+    /// come back, since a number typed where nobody sees it is no way to a page.
+    pub(super) fn type_a_page(&mut self) {
+        self.state.tools.hidden = false;
+        self.show_the_tools();
+        self.refresh_chrome();
+        let entry = {
+            let filled = self.ui.tools.filled.borrow();
+            filled.as_ref().map(|filled| filled.page.entry.clone())
+        };
+        if !entry.is_some_and(|entry| entry.is_mapped() && entry.grab_focus()) {
+            self.say(tools::NO_PAGE_FIELD);
         }
     }
 

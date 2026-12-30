@@ -6,7 +6,7 @@
 use viewer_core::DocumentId;
 use viewer_host::WindowAct;
 use viewer_host::context_menu::{Asked, CarriedOut, Opened, open};
-use viewer_host::menu::{ENTRIES, Entry, row_of};
+use viewer_host::menu::{ENTRIES, Entry};
 use viewer_host::native_window::NativeWindow as _;
 
 use super::Window;
@@ -95,7 +95,7 @@ impl Window {
     pub fn menu_lines(&self, group: usize) -> Result<Vec<usize>, Status> {
         let groups = &self.menu_open()?.offer.groups;
         let lines = groups.get(group).ok_or(Status::OutOfRange)?;
-        Ok(lines.iter().copied().filter_map(row_of).collect())
+        Ok(lines.clone())
     }
 
     /// The line of the row at `index` was chosen in the menu that is open, which is over with that. What
@@ -106,7 +106,7 @@ impl Window {
     /// [`Status::OutOfRange`] where the menus have no such row, and [`Status::NoAnswer`] where no menu is
     /// open or it was about a document that is not in front any more.
     pub fn choose_in_the_menu(&mut self, index: usize) -> Result<(ActKind, f32), Status> {
-        let row = *menu::rows().get(index).ok_or(Status::OutOfRange)?;
+        let row = menu::rows().get(index).ok_or(Status::OutOfRange)?;
         let opened = self.context_menu.take().ok_or(Status::NoAnswer)?;
         if let Some(held) = self.state.held() {
             self.say(held);

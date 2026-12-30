@@ -1486,6 +1486,19 @@ pub enum Edit {
         /// one a person has just drawn is.
         text: String,
     },
+    /// Say what the document's title, author, subject or keywords are, or that another of its entries is
+    /// to go (ISO 32000-2 §14.3.3), in both places a file keeps them (ADR 11314).
+    SetInformation {
+        /// The entry, as the information dictionary names it: `Title`, `Author` and the rest.
+        key: String,
+        /// Its new value, or `None` to take it out.
+        value: Option<String>,
+    },
+    /// Take one property out of the document's metadata packet (ISO 32000-2 §14.3.2, ADR 11314).
+    TakeOutMetadata {
+        /// The property, by its namespace and its name in it.
+        name: pdf_model::xmp::Name,
+    },
     /// §12.5.6.4: say what a text note says, as a person typing into its popup window does.
     ///
     /// ISO 32000-2 §12.5.6.14:

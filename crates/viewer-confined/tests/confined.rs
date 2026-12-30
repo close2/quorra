@@ -1332,7 +1332,9 @@ fn a_free_text_annotation_is_drawn_typed_and_saved_behind_the_filter() {
         .expect("a drag crosses");
 
     let middle = (f32::midpoint(from.0, to.0), f32::midpoint(from.1, to.1));
-    let Ok(Reply::FreeText { annotation, text }) = confined.query(Query::FreeTextAt { at: middle })
+    let Ok(Reply::FreeText {
+        annotation, text, ..
+    }) = confined.query(Query::FreeTextAt { at: middle })
     else {
         panic!("the annotation the drag made is under the point");
     };

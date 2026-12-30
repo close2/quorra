@@ -62,6 +62,24 @@ pub fn pointed<W: NativeWindow + ?Sized>(
     carry_out(window, at, action)
 }
 
+/// Enter while the *Text Box* tool is in the hand: a box in the middle of what is seen of the page,
+/// made as a drag between its two corners would make it, so that a keyboard alone puts words on a
+/// page. `None` where the tool is not in the hand or no page is shown, and the key keeps its other
+/// meanings.
+pub fn box_by_key<W: NativeWindow + ?Sized>(window: &mut W) -> Option<Pointed> {
+    let state = window.state();
+    if !state.showing.annotating.draws_a_box() || state.waits_for_its_document() {
+        return None;
+    }
+    let (from, to) = super::box_in_the_middle(&state.viewer, state.viewport)?;
+    let pressed = pointed(window, from, PointerAction::Pressed);
+    debug_assert!(
+        matches!(pressed, Pointed::Taken),
+        "an armed tool takes the press"
+    );
+    Some(pointed(window, to, PointerAction::Released))
+}
+
 /// [`pointed`], for an event whose turn has come.
 pub fn carry_out<W: NativeWindow + ?Sized>(
     window: &mut W,

@@ -39,6 +39,29 @@ pub unsafe extern "C" fn quorra_page_label(
     }
 }
 
+/// The line of the first page set in the largest letters, to offer as a title (ADR 11314).
+///
+/// `QUORRA_NO_ANSWER` where the first page is not in sight or holds no letters.
+///
+/// # Safety
+///
+/// See the module documentation. `out` is writable for `cap` bytes, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_title_on_the_page(
+    viewer: *const Session,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let Some(viewer) = viewer.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    match viewer.reads().title_on_the_page() {
+        Ok(line) => copy_out(&line, out, cap, needed),
+        Err(status) => status.code(),
+    }
+}
+
 /// §12.9's measurement of a path a person traced across the page.
 ///
 /// `points` is `count` pairs of device pixels of the viewport, in the order they were put down,

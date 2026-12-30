@@ -9458,11 +9458,16 @@ fn a_free_text_annotation_is_drawn_from_a_drag_typed_into_and_read_back() {
     let Answer::FreeText {
         annotation,
         ref text,
+        ink,
     } = viewer.query(Query::FreeTextAt { at: middle })
     else {
         panic!("the drag made an annotation and it is under the point");
     };
     assert!(text.is_empty(), "nothing has been typed into it yet");
+    assert!(
+        ink[0] > 0.99 && ink[1] < 0.01 && ink[2] < 0.01,
+        "an editor over it writes in the red it was given: {ink:?}"
+    );
 
     let events: Vec<_> = viewer
         .handle(Command::Edit(Edit::SetFreeText {

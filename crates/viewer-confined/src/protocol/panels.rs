@@ -1186,6 +1186,7 @@ pub(super) fn encode_properties(
         created,
         modified,
         trapped,
+        own,
     } = information;
     writer
         .option_str(title.as_deref())
@@ -1200,7 +1201,11 @@ pub(super) fn encode_properties(
             Trapped::Fully => 0,
             Trapped::NotYet => 1,
             Trapped::Unknown => 2,
-        });
+        })
+        .usize(own.len());
+    for (key, value) in own {
+        writer.str(key).str(value);
+    }
 
     match metadata {
         None => {
@@ -1242,6 +1247,12 @@ pub(super) fn decode_properties(
             2 => Trapped::Unknown,
             value => return Err(unrecognised(what, value)),
         },
+        own: reader.list("an entry of the producer's own", |reader| {
+            Ok((
+                reader.string("an entry's name")?,
+                reader.string("an entry's value")?,
+            ))
+        })?,
     };
 
     let what = "a metadata stream";

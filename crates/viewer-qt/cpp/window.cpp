@@ -42,6 +42,7 @@
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QStyledItemDelegate>
 #include <QMimeData>
 #include <QUrl>
 #include <QFontDatabase>
@@ -833,6 +834,9 @@ QVariant PanelModel::data(const QModelIndex& index, int role) const
         return {};
     }
     const QtRow& row = rows_[static_cast<std::size_t>(flat)];
+    if (role == Qt::EditRole && row.action == 5) {
+        return text(row.typed);
+    }
     if (role == Qt::DisplayRole) {
         if (index.column() == 0) {
             // A line of What I Changed has the width of the panel, with its place beneath it.
@@ -937,6 +941,10 @@ QVariant PanelModel::headerData(int section, Qt::Orientation orientation, int ro
 
 bool PanelModel::setData(const QModelIndex& index, const QVariant& value, int role)
 {
+    if (role == Qt::EditRole && (flags(index) & Qt::ItemIsEditable) != 0) {
+        Q_EMIT typed(flatRow(index), value.toString());
+        return true;
+    }
     if (role != Qt::CheckStateRole) {
         return false;
     }
@@ -968,6 +976,10 @@ Qt::ItemFlags PanelModel::flags(const QModelIndex& index) const
     // saying the state is not a person's to change.
     if (row.action == 2 && index.column() == 0 && !row.locked) {
         flags |= Qt::ItemIsUserCheckable;
+    }
+    // A line to type in, where its value stands: beside the name, or across the row.
+    if (row.action == 5 && index.column() == (row.beneath ? 0 : 1)) {
+        flags |= Qt::ItemIsEditable;
     }
     // `viewer_host::PanelRow::note` — a sentence about the document rather than a thing in it,
     // such as §14.3.2's heading or "No articles in this document.". Clearing
@@ -2271,6 +2283,24 @@ void MainWindow::tellTheTab()
     });
 }
 
+// The line a row of *About* is typed into. Leaving it untouched says nothing: a title offered from the
+// page is a guess, which only Enter takes.
+class TypedLine final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        auto* line = qobject_cast<QLineEdit*>(watched);
+        if (line != nullptr && event->type() == QEvent::FocusOut && !line->isModified()) {
+            Q_EMIT closeEditor(line, QAbstractItemDelegate::RevertModelCache);
+            return false;
+        }
+        return QStyledItemDelegate::eventFilter(watched, event);
+    }
+};
+
 QTreeView* MainWindow::buildTree(unsigned char which)
 {
     auto* view = new QTreeView;
@@ -2280,21 +2310,47 @@ QTreeView* MainWindow::buildTree(unsigned char which)
     view->setModel(model);
     view->setUniformRowHeights(true);
     view->header()->setStretchLastSection(true);
+    // A line to type in is opened by the row's own click and Enter, below.
+    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    view->setItemDelegate(new TypedLine(view));
 
     // §12.3.3: "[c]licking the text of any visible item activates the item". `clicked` rather than
     // `activated`, because `activated` is a double click under most styles and the clause says a
     // click.
-    connect(view, &QTreeView::clicked, this, [this, which, model](const QModelIndex& index) {
+    connect(view, &QTreeView::clicked, this, [this, which, model, view](const QModelIndex& index) {
         if (busy_) {
             return;
         }
         Busy guard(busy_);
         const int flat = model->flatRow(index);
+        // A row that is a line to type in becomes it at once, by a click and by Enter alike.
+        for (int column = 0; column < 2; ++column) {
+            const QModelIndex at = index.siblingAtColumn(column);
+            if ((at.flags() & Qt::ItemIsEditable) != 0) {
+                view->setCurrentIndex(at);
+                view->edit(at);
+                return;
+            }
+        }
         if (flat >= 0) {
             host_->activate_row(which, static_cast<std::size_t>(flat));
         }
         applyUpdates();
     });
+    // From the loop: what is said builds these rows again, and the line is still closing.
+    connect(
+        model, &PanelModel::typed, this,
+        [this, which](int flat, const QString& words) {
+            if (busy_) {
+                return;
+            }
+            Busy guard(busy_);
+            const QByteArray utf8 = words.toUtf8();
+            host_->say_row(which, static_cast<std::size_t>(flat),
+                           rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+            applyUpdates();
+        },
+        Qt::QueuedConnection);
     connect(model, &PanelModel::switched, this, [this, which](int flat, bool on) {
         if (busy_) {
             return;
@@ -3424,6 +3480,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         }
         return true;
     }
+    // The text box's editor takes Escape as a note's does. What was typed is in the document already
+    // (ADR 11313).
+    if (watched == textBoxEditor_ && textBoxEditor_ != nullptr
+        && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+        && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        event->accept();
+        if (event->type() == QEvent::KeyPress) {
+            QTimer::singleShot(0, this, [this] {
+                host_->end_free_text();
+                endTextBox();
+            });
+        }
+        return true;
+    }
     // A placed text control takes Escape as a note's editor does, and abandons what was typed into
     // its field; the keyboard then goes back to the page, and the commit the control makes as it
     // loses it finds nothing typed (ADR 2756).
@@ -3498,7 +3568,8 @@ bool MainWindow::altChordInAField(const QObject* watched, const QKeyEvent* event
     if (held != Qt::AltModifier || event->text().isEmpty() || !event->text().at(0).isPrint()) {
         return false;
     }
-    if (watched == noteEditor_ && noteEditor_ != nullptr) {
+    if ((watched == noteEditor_ && noteEditor_ != nullptr)
+        || (watched == textBoxEditor_ && textBoxEditor_ != nullptr)) {
         return true;
     }
     for (const QObject* at = watched; at != nullptr && at != page_; at = at->parent()) {
@@ -3804,6 +3875,7 @@ void MainWindow::applyUpdates()
         const unsigned char files = update.files;
         QTimer::singleShot(0, this, [this, files] { chooseFiles(files); });
     }
+    placeTextBox();
     if (update.copy) {
         QTimer::singleShot(0, this, [this] { chooseACopy(); });
     }
@@ -3812,6 +3884,10 @@ void MainWindow::applyUpdates()
     }
     if (update.preferences) {
         QTimer::singleShot(0, this, [this] { editPreferences(); });
+    }
+    if (update.type_a_page) {
+        // Once the tools are shown again, where they were hidden.
+        QTimer::singleShot(0, this, [this] { typeAPage(); });
     }
     if (update.find_command) {
         QTimer::singleShot(0, this, [this] { findACommand(); });
@@ -4069,22 +4145,98 @@ void MainWindow::offerFreshCopy()
     }
 }
 
+// The least the text box's editor is, in logical pixels: a box on a page seen small is smaller than one
+// line of this window's letters, and a person has to read what they type.
+constexpr int kLeastTextBoxWidth = 160;
+constexpr int kLeastTextBoxHeight = 48;
+
 void MainWindow::editFreeText()
 {
-    if (busy_) {
+    endTextBox();
+    const QtTextBox box = host_->free_text();
+    if (!box.stands) {
         return;
     }
-    bool accepted = false;
-    const QString typed =
-        QInputDialog::getMultiLineText(this, QStringLiteral("Text Box"),
-                                       QStringLiteral("What the annotation says:"), text(host_->free_text()), &accepted);
-    if (!accepted) {
+    auto* editor = new QPlainTextEdit(page_);
+    editor->setAccessibleName(QStringLiteral("What the text box on the page says"));
+    // Before the handler is connected, so that putting the text in sends no edit.
+    editor->setPlainText(text(box.text));
+    editor->moveCursor(QTextCursor::End);
+    textBoxEditor_ = editor;
+    connect(editor, &QPlainTextEdit::textChanged, this, [this, editor] {
+        if (busy_) {
+            return;
+        }
+        Busy guard(busy_);
+        const QByteArray utf8 = typedIn(editor).toUtf8();
+        host_->set_free_text(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+        applyUpdates();
+    });
+    // Escape is read off the editor's own key presses (`eventFilter`), since the window binds the
+    // key for itself.
+    editor->installEventFilter(this);
+    placeTextBox();
+    editor->show();
+    editor->setFocus(Qt::MouseFocusReason);
+}
+
+// The editor in the page's paper and the box's ink, whatever the window's own colours are, with marked
+// words that are seen on it. Every group alike: a box looks the same while another window is in front.
+static void dressTextBox(QPlainTextEdit& editor, const QtTextBox& box)
+{
+    const QColor paper = QColor::fromRgb(box.paper);
+    QPalette colours = editor.palette();
+    for (const QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+        colours.setColor(group, QPalette::Base, paper);
+        colours.setColor(group, QPalette::Text, QColor::fromRgb(box.ink));
+        colours.setColor(group, QPalette::Highlight, QColor::fromRgb(box.mark));
+        colours.setColor(group, QPalette::HighlightedText, paper);
+    }
+    if (editor.palette() != colours) {
+        editor.setPalette(colours);
+    }
+}
+
+void MainWindow::placeTextBox()
+{
+    if (textBoxEditor_ == nullptr) {
         return;
     }
-    Busy guard(busy_);
-    const QByteArray utf8 = typed.toUtf8();
-    host_->set_free_text(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
-    applyUpdates();
+    const QtTextBox box = host_->free_text();
+    if (!box.stands) {
+        endTextBox();
+        return;
+    }
+    const qreal scale = page_->devicePixelRatioF() > 0.0 ? page_->devicePixelRatioF() : 1.0;
+    textBoxEditor_->setGeometry(qRound(box.x / scale), qRound(box.y / scale),
+                                std::max(qRound(box.width / scale), kLeastTextBoxWidth),
+                                std::max(qRound(box.height / scale), kLeastTextBoxHeight));
+    if (box.dressed) {
+        dressTextBox(*textBoxEditor_, box);
+    }
+    const QString says = asPlainText(text(box.text));
+    if (box.says && typedIn(textBoxEditor_) != says) {
+        // An undo, a redo or a refusal: shown, and no change to send.
+        const QSignalBlocker quiet(textBoxEditor_);
+        const int caret = textBoxEditor_->textCursor().position();
+        textBoxEditor_->setPlainText(says);
+        QTextCursor put = textBoxEditor_->textCursor();
+        put.movePosition(QTextCursor::End);
+        put.setPosition(std::min(caret, put.position()));
+        textBoxEditor_->setTextCursor(put);
+    }
+}
+
+void MainWindow::endTextBox()
+{
+    if (textBoxEditor_ == nullptr) {
+        return;
+    }
+    // Hidden first, since it is deleted only once its own key press has returned.
+    textBoxEditor_->hide();
+    textBoxEditor_->deleteLater();
+    textBoxEditor_ = nullptr;
+    page_->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event)
@@ -4329,6 +4481,24 @@ MainWindow::LinesInView MainWindow::linesInView(std::size_t which) const
     return lines;
 }
 
+namespace {
+
+// Gives every line at `at` and beneath it that has its second half under it the width of the panel;
+// whether there is one.
+bool spanTheLines(QTreeView* view, const PanelModel& model, const QModelIndex& at)
+{
+    bool any = model.isBeneath(model.flatRow(at));
+    if (any) {
+        view->setFirstColumnSpanned(at.row(), at.parent(), true);
+    }
+    for (int under = 0; under < model.rowCount(at); ++under) {
+        any = spanTheLines(view, model, model.index(under, 0, at)) || any;
+    }
+    return any;
+}
+
+} // namespace
+
 void MainWindow::showTheLines(std::size_t which, const LinesInView& lines)
 {
     const PanelModel* model = models_[which];
@@ -4336,13 +4506,11 @@ void MainWindow::showTheLines(std::size_t which, const LinesInView& lines)
     bool any = false;
     for (int row = 0; row < model->rowCount({}); ++row) {
         const QModelIndex at = model->index(row, 0, {});
+        if (spanTheLines(view, *model, at)) {
+            any = true;
+        }
         if (!model->isBeneath(model->flatRow(at))) {
             continue;
-        }
-        any = true;
-        view->setFirstColumnSpanned(row, {}, true);
-        for (int under = 0; under < model->rowCount(at); ++under) {
-            view->setFirstColumnSpanned(under, at, true);
         }
         if (lines.opened.contains(model->lineOf(at))) {
             view->setExpanded(at, true);

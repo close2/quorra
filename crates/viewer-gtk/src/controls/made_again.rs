@@ -104,8 +104,21 @@ fn a_rewritten_option_list_makes_the_control_that_lists_it_again() {
 
 /// The control a person is typing into, made again under a new limit: the characters, the caret and
 /// the keyboard stay, and the field was not left, so nothing is committed.
+///
+/// A window of another test on the same screen may take the keyboard from this one in the middle, and a
+/// field left so is committed, as it should be. Such a run says nothing about the control and is made
+/// again.
 #[gtk4::test]
 fn the_control_made_in_place_of_another_keeps_the_keyboard_and_commits_nothing() {
+    assert!(
+        (0..50).any(|_| made_in_place_undisturbed()),
+        "the window kept losing the keyboard to another one"
+    );
+}
+
+/// One run of it: `false`, with nothing said of what was sent, where the window came to the front or left it
+/// in between.
+fn made_in_place_undisturbed() -> bool {
     let suppress = Rc::new(Cell::new(false));
     let (placed, sent, change) = built(&a_form(None, &["a"]), &suppress);
     let page = gtk4::Fixed::new();
@@ -121,6 +134,9 @@ fn the_control_made_in_place_of_another_keeps_the_keyboard_and_commits_nothing()
     entry.set_position(2);
     turn();
     sent.borrow_mut().clear();
+    let disturbed = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&disturbed);
+    window.connect_is_active_notify(move |_| seen.set(true));
 
     let made = build_at(&a_form(Some(8), &["a"]), 0, &suppress, &change).expect("the entry");
     page.put(&made.widget, 0.0, 0.0);
@@ -134,12 +150,16 @@ fn the_control_made_in_place_of_another_keeps_the_keyboard_and_commits_nothing()
     assert_eq!(entry.position(), 2);
     let focus = GtkWindowExt::focus(&window).expect("the keyboard is somewhere");
     assert!(focus.is_ancestor(entry), "and that is the new control");
+    let undisturbed = !disturbed.get();
     assert!(
-        sent.borrow()
-            .iter()
-            .all(|change| matches!(change, FieldChange::Holds { .. })),
+        !undisturbed
+            || sent
+                .borrow()
+                .iter()
+                .all(|change| matches!(change, FieldChange::Holds { .. })),
         "nothing was typed and nothing left: {:?}",
         sent.borrow()
     );
     window.destroy();
+    undisturbed
 }

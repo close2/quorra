@@ -165,7 +165,9 @@ pub fn leaves_earlier_text(past: &[PastEntry]) -> bool {
         .filter(|entry| !was_their_own(entry.at))
         .any(|entry| match &entry.step.deed {
             Deed::Filled { from, .. } => !from.trim().is_empty(),
+            Deed::Information { stated, .. } => *stated,
             Deed::TextBoxText { .. }
+            | Deed::MetadataTakenOut { .. }
             | Deed::NoteText { .. }
             | Deed::Deleted(_)
             | Deed::Detached { .. } => true,
@@ -240,6 +242,21 @@ fn within(step: &Step, most: usize) -> String {
         Deed::Moved(what) => format!("{}{on} moved", thing(*what)),
         Deed::Resized(what) => format!("{}{on} made another size", thing(*what)),
         Deed::Attached { file } => format!("File{} attached{on}", with(file, most)),
+        Deed::Information { key, value, .. } => {
+            let what = crate::about::spoken(key);
+            match value {
+                Some(value) if !value.is_empty() => {
+                    format!("{what} changed to{}", with(value, most))
+                }
+                _ => format!("{what} taken out"),
+            }
+        }
+        Deed::MetadataTakenOut { name } => {
+            format!(
+                "{} taken out of what is known about the file",
+                crate::about::spoken(name)
+            )
+        }
         Deed::Detached { file } => format!("File{} taken out of the document", with(file, most)),
         Deed::Imported => "Form data taken in from a file".to_owned(),
         Deed::ByTheDocument => "Fields changed by the document itself".to_owned(),

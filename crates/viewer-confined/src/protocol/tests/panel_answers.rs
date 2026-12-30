@@ -462,6 +462,7 @@ fn every_panel_answer_round_trips() {
         created: Some("D:20200101000000Z".to_owned()),
         modified: Some("D:20210101000000Z".to_owned()),
         trapped: Trapped::Fully,
+        own: vec![("Shelf".to_owned(), "B 12".to_owned())],
     };
     let xmp = Xmp::from_properties(vec![
         (

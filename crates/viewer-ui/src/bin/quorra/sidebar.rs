@@ -223,6 +223,94 @@ impl App {
         self.panel = panel;
     }
 
+    /// What the document says of itself, read again after an edit of it or once another document is in
+    /// front: the rows, the tab's name and the title bar follow (ADR 11314). A comparison on every
+    /// other frame.
+    pub(crate) fn follow_what_is_said(&mut self) {
+        let document = self.documents.focused();
+        let of = (document, self.viewer.information_count(document));
+        if self.lists_due || self.said_of == Some(of) {
+            return;
+        }
+        let another = self.said_of.is_none_or(|(before, _)| before != document);
+        self.said_of = Some(of);
+        self.panel.known_changed();
+        if another {
+            self.panel.say_nothing();
+        }
+        if !another || of.1 > 0 {
+            self.take_what_is_said();
+            self.retitle();
+        }
+    }
+
+    /// Offers the largest line of the first page as the title, where *About* is looked at and the
+    /// document needs one.
+    pub(crate) fn offer_the_title(&mut self) {
+        if self.lists_due || !self.panel.shows_the_changes() {
+            return;
+        }
+        let line = viewer_host::about::title_offered(
+            &self.viewer,
+            &self.information,
+            self.metadata.as_ref(),
+        );
+        self.panel.offer_the_title(line);
+    }
+
+    /// Says of the document what a row of *About* says.
+    fn say_of_it(&mut self, said: &RowAction) {
+        if let Some(command) = viewer_host::about::command(said) {
+            self.dispatch(command);
+        }
+    }
+
+    /// Ends the typing into a line of *About*, saying what was typed, or what stands in it where Enter
+    /// ended it.
+    pub(crate) fn leave_the_line(&mut self, entered: bool) {
+        if let Some(said) = self.panel.say_it(entered) {
+            self.say_of_it(&said);
+        }
+    }
+
+    /// A key while a line of *About* is typed into, which takes all of them: whether one is.
+    pub(crate) fn about_key(&mut self, key: &winit::keyboard::Key<&str>) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+
+        if !self.panel.is_typed_into() {
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::Enter) => self.leave_the_line(true),
+            Key::Named(NamedKey::Tab) => self.leave_the_line(false),
+            Key::Named(NamedKey::Escape) => self.panel.say_nothing(),
+            Key::Named(NamedKey::Backspace | NamedKey::Delete) => self.panel.rub_out(),
+            Key::Named(NamedKey::Space) => self.panel.typed(" "),
+            Key::Named(
+                NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End,
+            ) => {
+                self.panel.mark_all(false);
+            }
+            Key::Character(text) if self.control && !self.alt => {
+                if text.eq_ignore_ascii_case("a") {
+                    self.panel.mark_all(true);
+                } else if text.eq_ignore_ascii_case("v") {
+                    // One line, whatever was copied.
+                    let line = self
+                        .clipboard
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    self.panel.typed(&line);
+                }
+            }
+            Key::Character(text) if !text.is_empty() => self.panel.typed(text),
+            _ => {}
+        }
+        self.redraw();
+        true
+    }
+
     /// The *What I Changed* of the *Edit* menu: the panel at that list, with the keyboard on its newest
     /// line (ADR 11280).
     pub(crate) fn show_the_changes(&mut self) {
@@ -502,6 +590,18 @@ impl App {
                 RowAction::BackTo(at) => self.dispatch(Command::BackTo(at)),
                 RowAction::TakeOut(at) => self.dispatch(Command::TakeOut(at)),
                 RowAction::CopyChanges => self.copy_the_changes(),
+                RowAction::Type { key, value } => {
+                    self.panel.type_into(&key, &value);
+                    self.panel.take_the_keyboard();
+                    self.redraw();
+                }
+                RowAction::SaveKnown => {
+                    let said = viewer_host::about::saved_beside(&self.viewer, &self.path);
+                    viewer_host::tell!("{said}");
+                }
+                said @ (RowAction::Say { .. } | RowAction::TakeOutKnown(_)) => {
+                    self.say_of_it(&said);
+                }
                 RowAction::Activate(_)
                 | RowAction::Toggle { .. }
                 | RowAction::Extract { .. }

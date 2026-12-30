@@ -35,7 +35,7 @@ pub const KEYS: &str = "Enter does it  ·  ↑ ↓ choose  ·  Esc closes";
 /// One command in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
-    /// Its place in [`ENTRIES`], or in the table that was given ([`found_among`]).
+    /// Its place in [`ENTRIES`].
     pub entry: usize,
     /// Its name.
     pub name: &'static str,
@@ -98,32 +98,17 @@ pub fn found(
     recent: &Recent,
     dimmed: &dyn Fn(&Entry) -> Option<&'static str>,
 ) -> Vec<Line> {
-    let table: Vec<_> = ENTRIES.iter().collect();
-    found_among(&table, system, typed, recent, dimmed)
-}
-
-/// [`found`] in the `table` of a window that has more commands than the shared one, whose lines and
-/// `recent` count from the first of it.
-#[must_use]
-pub fn found_among(
-    table: &[&'static Entry],
-    system: System,
-    typed: &str,
-    recent: &Recent,
-    dimmed: &dyn Fn(&Entry) -> Option<&'static str>,
-) -> Vec<Line> {
     let whole = plain(typed);
     let words = wanted(&whole);
-    let offered = table
+    let offered = ENTRIES
         .iter()
-        .copied()
         .enumerate()
         .filter(|(_, entry)| entry.acts(system) != Some(WindowAct::FindCommand));
     if words.is_empty() {
         let first = recent
             .0
             .iter()
-            .filter_map(|&index| Some((index, *table.get(index)?)));
+            .filter_map(|&index| Some((index, ENTRIES.get(index)?)));
         let others = offered.filter(|(index, _)| !recent.0.contains(index));
         return first
             .chain(others)

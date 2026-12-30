@@ -34,6 +34,9 @@ pdf-syntax.workspace = true
 # written a third time. ADR 0246 decision 3: a native host on this boundary is mostly not
 # toolkit code, and a C host is a native host.
 viewer-host.workspace = true
+# How a command becomes bytes, for the list of what a person has not saved, which is the form it has on
+# its way to a confined worker (ADRs 11291, 11321).
+viewer-confined.workspace = true
 # ISO 19005's conversion, run here for a C caller that cannot run it: the target named in the
 # judgement crate's words and the profile list the converter compiles in (ADR 1954).
 pdf-archive.workspace = true

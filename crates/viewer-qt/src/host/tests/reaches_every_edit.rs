@@ -135,7 +135,11 @@ fn a_free_text_annotation_is_drawn_typed_and_retyped() {
     host.pointer(420.0, 260.0, 2);
     host.pointer(500.0, 320.0, 3);
     assert!(host.take_update().free_text, "the editor is asked for");
-    assert_eq!(host.free_text(), "", "a rectangle just drawn says nothing");
+    assert_eq!(
+        host.free_text().text,
+        "",
+        "a rectangle just drawn says nothing"
+    );
     host.set_free_text("what the reader wrote");
     match host
         .state
@@ -151,7 +155,46 @@ fn a_free_text_annotation_is_drawn_typed_and_retyped() {
         host.take_update().free_text,
         "a press on it opens the editor"
     );
-    assert_eq!(host.free_text(), "what the reader wrote");
+    assert_eq!(host.free_text().text, "what the reader wrote");
+    // Every change is the box's at once, and the end of the typing loses none of them (ADR 11313).
+    host.set_free_text("what the reader wrote,");
+    host.set_free_text("what the reader wrote, and more");
+    host.end_free_text();
+    assert!(!host.free_text().stands, "the editor is asked away");
+    host.pointer(400.0, 260.0, 1);
+    host.pointer(400.0, 260.0, 3);
+    assert_eq!(host.free_text().text, "what the reader wrote, and more");
+    // A press beside the box ends the typing too.
+    host.pointer(100.0, 100.0, 1);
+    host.pointer(100.0, 100.0, 3);
+    assert!(
+        !host.free_text().stands,
+        "a press beside it ends the typing"
+    );
+}
+
+/// Enter with the *Text Box* tool in the hand puts a box in the middle of the page, and a second goes
+/// below the first (ADR 11313).
+#[test]
+fn a_text_box_is_made_by_key() {
+    let mut host = opened(&committed());
+    let enter = 0x0100_0004;
+    host.key(enter, false, false, false);
+    assert!(!host.take_update().free_text, "no tool, no box");
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        host.choose_command(labelled("Text Box"));
+        host.key(enter, false, false, false);
+        assert!(host.take_update().free_text, "the box is typed into");
+        let placed = host.free_text();
+        assert!(placed.stands, "{}", host.status());
+        made.push((placed.x, placed.y, placed.height));
+    }
+    let [(x, y, height), (second_x, second_y, _)] = made[..] else {
+        panic!("two boxes");
+    };
+    assert!((x - second_x).abs() < 0.5, "{x} {second_x}");
+    assert!(second_y >= y + height, "the second hides the first");
 }
 
 /// **A dropped file opens beside the document; a dropped address is refused by name** (review

@@ -291,7 +291,8 @@ internal sealed class WindowDialogs
                 break;
             case Native.QUORRA_OWED_FREE_TEXT:
                 // ADRs 4148, 8430: the editor on a free text annotation the person drew or pressed
-                // on; the record is what it says now. OK sends what the box holds, Cancel nothing.
+                // on; the record is what it says now. Every way out of it keeps what was typed, Escape
+                // among them, and an undo takes it back (ADR 11313).
                 var freeTextBox = new TextBox
                 {
                     Text = record.Text,
@@ -299,13 +300,14 @@ internal sealed class WindowDialogs
                     TextWrapping = TextWrapping.Wrap,
                     MinHeight = 120,
                 };
+                // What the box makes of it: it spells a line break its own way.
+                string began = freeTextBox.Text;
                 card.Title = "Text Box";
                 card.Content = Stack(Text("What the annotation says:"), freeTextBox);
-                card.PrimaryButtonText = "OK";
-                card.CloseButtonText = "Cancel";
-                card.DefaultButton = ContentDialogButton.Primary;
-                answer = (open, result) =>
-                    open.SetFreeText(result == ContentDialogResult.Primary ? freeTextBox.Text : null);
+                card.CloseButtonText = "Done";
+                card.DefaultButton = ContentDialogButton.Close;
+                answer = (open, _) =>
+                    open.SetFreeText(freeTextBox.Text == began ? null : freeTextBox.Text);
                 break;
             default:
                 throw new QuorraException($"no dialogue for {Library.OwedName(record.Kind)}");

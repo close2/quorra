@@ -1573,12 +1573,18 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
             home: crate::command::AttachHome::Document,
             ..
         }
+        | crate::command::Edit::SetInformation { .. }
+        | crate::command::Edit::TakeOutMetadata { .. }
         | crate::command::Edit::Detach { .. } => pdf_model::restriction::Operation::Modify,
     }
 }
 
 /// The sentence for an edit that would change nothing, said before the log is touched: an entry
 /// that did nothing would be an undo step over nothing.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each kind of edit, and each a sentence of its own"
+)]
 fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
     let note = match edit {
         crate::command::Edit::Attach { name, .. }
@@ -1678,9 +1684,51 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
         {
             format!("no file called {name:?} is attached to this document — nothing was detached")
         }
+        crate::command::Edit::SetInformation { key, value } => {
+            return says_nothing_new(open, |view| {
+                view.state_information(pdf_model::metadata::stating::InfoEntry {
+                    key: key.clone(),
+                    value: value.clone(),
+                });
+            });
+        }
+        crate::command::Edit::TakeOutMetadata { name } => {
+            return says_nothing_new(open, |view| view.take_out_metadata(name.clone()));
+        }
         _ => return None,
     };
     Some(note)
+}
+
+/// The sentence for `say`, something said of the document, where the writer would not write it or the
+/// file would say what it says now.
+fn says_nothing_new(
+    open: &Open,
+    say: impl FnOnce(&mut pdf_model::view::ViewState),
+) -> Option<String> {
+    use pdf_model::metadata::stating::StatingError;
+    let mut view = open.view.clone();
+    say(&mut view);
+    if let Some(refused) = view.information_refused(&open.document) {
+        return Some(match refused {
+            StatingError::DateRequired => {
+                "This date stays: the document holds another program's private data, which is \
+                 compared with it."
+                    .to_owned()
+            }
+            _ => "The document cannot say that of itself, so nothing was changed.".to_owned(),
+        });
+    }
+    let (before, after) = (
+        open.view.about_the_document(&open.document),
+        view.about_the_document(&open.document),
+    );
+    let same = before.information == after.information
+        && match (&before.metadata, &after.metadata) {
+            (Some(Ok(before)), Some(Ok(after))) => before == after,
+            (before, after) => before.is_some() == after.is_some(),
+        };
+    same.then(|| "The document says that already, or cannot be made to say it.".to_owned())
 }
 
 /// Which field an [`crate::Edit`] names, where it names one.
@@ -1705,6 +1753,8 @@ fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedNa
         | crate::command::Edit::Move { .. }
         | crate::command::Edit::Resize { .. }
         | crate::command::Edit::Attach { .. }
+        | crate::command::Edit::SetInformation { .. }
+        | crate::command::Edit::TakeOutMetadata { .. }
         | crate::command::Edit::Detach { .. } => None,
     }
 }
@@ -1747,6 +1797,8 @@ fn annotation_of(edit: &crate::command::Edit) -> Option<ObjectId> {
         | crate::command::Edit::Reply { .. }
         | crate::command::Edit::State { .. }
         | crate::command::Edit::Attach { .. }
+        | crate::command::Edit::SetInformation { .. }
+        | crate::command::Edit::TakeOutMetadata { .. }
         | crate::command::Edit::Detach { .. } => None,
     }
 }

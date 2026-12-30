@@ -144,6 +144,20 @@ pub enum Deed {
         /// Its name.
         file: String,
     },
+    /// Something said of the document itself: its title, its author and the like.
+    Information {
+        /// The entry, as the information dictionary names it.
+        key: String,
+        /// What it says now, or `None` where it was taken out.
+        value: Option<String>,
+        /// Whether the file as it was opened says something there, which a save leaves in it.
+        stated: bool,
+    },
+    /// A property taken out of what the metadata says of the document.
+    MetadataTakenOut {
+        /// Its name.
+        name: String,
+    },
     /// A file taken out of the document.
     Detached {
         /// Its name.

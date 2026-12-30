@@ -29,6 +29,7 @@ OUT = ROOT / "crates/viewer-host/src/pictures"
 # Commands the page names only in its first table, which states no family names, and which stand
 # without words (ADR 11128 point 6, ADR 11188).
 IN_SIGHT = [("Undo", "Arrow Undo"), ("Redo", "Arrow Redo"), ("more", "More Horizontal"),
+            ("Find a Command…", "Lightbulb"),
             ("Large with Words", "Panel Top Expand"), ("Small in One Row", "Panel Top Contract"),
             # The line above the page: one for each kind it has, and *Hide It* (ADR 11213).
             ("a question", "Question Circle"), ("a warning", "Warning"), ("a hint", "Info"),

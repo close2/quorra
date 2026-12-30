@@ -78,7 +78,7 @@ use viewer_host::trace::{Topic, Trace};
 use crate::bridge::ffi::{QtQuad, QtUpdate};
 
 pub(crate) use input::wheel_in_pixels;
-pub(crate) use input::{command_not_found, command_prompt};
+pub(crate) use input::{command_not_found, command_prompt, no_page_field};
 pub(crate) use notes::{leader_cycles, reached_stop, rule_pieces, rule_thickness};
 pub(crate) use panels::outline_ink;
 pub(crate) use ribbon::in_two_lines;
@@ -322,9 +322,8 @@ pub struct Host {
     files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// The file the dialogue of *Save a Copy…* asks about.
     copy_of: Option<viewer_host::OpenedOver<()>>,
-    /// §12.5.6.6's annotation the free text editor is up on, and what it said when the editor
-    /// opened, which the editor starts from (ADR 4148), with the file it is an object of: the
-    /// editor's text goes to no other file's annotation of the same number (ADR 9603).
+    /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
+    /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).
     free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
     /// §12.5.6.4's note whose window is being typed into, held over the file it is an object of: a
     /// letter typed after another file took the front goes into no note there (ADR 10348).
@@ -379,6 +378,7 @@ fn nothing_changed() -> QtUpdate {
         notices: false,
         said: false,
         find_command: false,
+        type_a_page: false,
         print_dialogue: false,
         archive_dialogue: false,
         documents: false,

@@ -14,51 +14,13 @@
 //! asks for one, and none forbids it, so the output states the same dictionary in the shape every
 //! writer here already writes.
 
+pub use pdf_model::metadata::stating::{Holder, stated};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId};
 use pdf_syntax::serialize::{Assembly, AssemblyError};
 
 /// The deepest a direct dictionary's nesting is followed when its references are carried.
 const MAX_DEPTH: usize = 64;
-
-/// How a source's trailer states its information dictionary.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Information {
-    /// The object that is the dictionary, whatever chain of references the trailer reaches it by.
-    Indirect(ObjectId),
-    /// The dictionary itself, written in the trailer.
-    Direct(Dictionary),
-}
-
-impl Information {
-    /// The dictionary, resolved.
-    pub fn dictionary(&self, document: &Document) -> Dictionary {
-        match self {
-            Self::Indirect(id) => document
-                .value_of(*id)
-                .as_dict()
-                .cloned()
-                .unwrap_or_default(),
-            Self::Direct(dict) => dict.clone(),
-        }
-    }
-}
-
-/// The information dictionary `document`'s trailer states, direct or indirect; `None` where it
-/// states none, or names an object that is not a dictionary (§7.3.10 makes a reference to a
-/// missing object a null, and a null states no dictionary).
-pub fn stated(document: &Document) -> Option<Information> {
-    match document.trailer().get("Info")? {
-        Object::Reference(id) => {
-            let (place, held) = document.place_of(*id);
-            held.as_dict()
-                .is_some()
-                .then_some(Information::Indirect(place))
-        }
-        Object::Dictionary(dict) => Some(Information::Direct(dict.clone())),
-        _ => None,
-    }
-}
 
 /// The information dictionary as the output will hold it, before it has a number.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,8 +61,8 @@ pub fn carry<E>(
 ) -> Result<Option<Carried>, E> {
     match stated(document) {
         None => Ok(None),
-        Some(Information::Indirect(id)) => Ok(copy(id)?.map(Carried::Placed)),
-        Some(Information::Direct(dict)) => {
+        Some(Holder::Indirect(id)) => Ok(copy(id)?.map(Carried::Placed)),
+        Some(Holder::Direct(dict)) => {
             let restated = restate(&Object::Dictionary(dict), &mut copy, 0)?;
             Ok(restated.as_dict().cloned().map(Carried::Restated))
         }

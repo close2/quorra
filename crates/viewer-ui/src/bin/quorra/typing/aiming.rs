@@ -333,7 +333,9 @@ impl App {
     /// the producer's too, and `Edit::SetFreeText` already named its target by object. A capability
     /// that arrives through an existing message is what `doc/ui-boundary.md` is arguing for.
     pub(super) fn aim_at_free_text(&mut self, at: (f32, f32)) -> Option<Typing> {
-        let Answer::FreeText { annotation, text } = self.viewer.query(Query::FreeTextAt { at })
+        let Answer::FreeText {
+            annotation, text, ..
+        } = self.viewer.query(Query::FreeTextAt { at })
         else {
             return None;
         };

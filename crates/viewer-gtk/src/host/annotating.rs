@@ -6,10 +6,8 @@
 //! `viewer_host::dropped`'s, so this window and `viewer-qt` author and open alike. What is GTK's is
 //! each dialogue and the drop target.
 //!
-//! **The free text editor is a dialogue rather than a caret on the page** (ADR 4148): this window
-//! shows the page as a picture the core drew, and the core draws the annotation from what it says,
-//! so the text is typed into a `GtkTextView` and the page redraws when it is accepted. `quorra`,
-//! which draws its own page, lays the text out under a caret as it is typed.
+//! A text box is typed into where it stands ([`super::text_box`]); the confined window, whose page is
+//! in another process, puts [`free_text_editor`] up instead.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -17,12 +15,11 @@ use std::rc::Weak;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use pdf_syntax::ObjectId;
 use viewer_core::PointerAction;
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
 use viewer_host::native_window::{NativeWindow, saves};
-use viewer_host::{OpenedOver, Pointed, Topic, annotating, c_text};
+use viewer_host::{OpenedOver, Pointed, annotating, c_text};
 
 use super::questions::closes_on_escape;
 use super::{Host, with};
@@ -126,6 +123,10 @@ impl Host {
     /// One pointer event at `at`, in device pixels, offered to the gesture first: answers whether
     /// the gesture took it.
     pub(super) fn annotating_pointer(&mut self, at: (f32, f32), action: PointerAction) -> bool {
+        // A press beside the box being typed into ends the typing, and is about what is under it.
+        if action == PointerAction::Pressed {
+            self.end_the_text_box();
+        }
         let pointed = annotating::pointed(self, at, action);
         self.after_the_gesture(pointed)
     }
@@ -139,30 +140,6 @@ impl Host {
             Pointed::Type(annotation, text) => self.edit_free_text(annotation, &text),
         }
         true
-    }
-
-    /// [`free_text_editor`] on what `annotation` says now; its text, accepted, is what it says
-    /// next, in the file the editor was put up over: an arrival can open and take the front while
-    /// it is up, and then the text goes into neither and the window says so.
-    fn edit_free_text(&mut self, annotation: OpenedOver<ObjectId>, text: &str) {
-        let named = annotation.what();
-        self.state.trace.say(
-            Topic::Events,
-            format_args!(
-                "typing into the text box {} {}",
-                named.number, named.generation
-            ),
-        );
-        let me = self.me.clone();
-        free_text_editor(self.ui.window.upcast_ref(), text, move |typed| {
-            with(&me, |host| {
-                if let Some(annotation) =
-                    annotation.clone().take(host, annotating::TYPED_FOR_ANOTHER)
-                {
-                    host.dispatch_to_the_shown(annotating::set_free_text(annotation, &typed));
-                }
-            });
-        });
     }
 
     /// A drop of `uri` on the window: a file on this machine opens beside the document in front,
@@ -309,12 +286,16 @@ pub(crate) fn choose_a_file_to_remove(
     dialog.present();
 }
 
-/// A `GtkTextView` on `text`, what a free text annotation says now; what is in it when OK is
-/// pressed is handed to `accepted`, which sends `Edit::SetFreeText` (ADR 4148).
+/// A `GtkTextView` on `text`, what a free text annotation says now, in a window of its own; what is in it
+/// as the window closes is handed to `typed` where it is something else, which sends
+/// `Edit::SetFreeText`.
+///
+/// *Done*, Escape and the window's own close button are one thing: what a person typed is never thrown
+/// away by the key that ends the typing, and *Undo* takes it back (ADR 11313).
 pub(crate) fn free_text_editor(
     parent: &gtk4::Window,
     text: &str,
-    accepted: impl Fn(String) + 'static,
+    typed: impl Fn(String) + 'static,
 ) {
     let dialog = gtk4::Window::new();
     dialog.set_title(Some("Text Box"));
@@ -323,21 +304,26 @@ pub(crate) fn free_text_editor(
     dialog.set_default_size(420, 220);
     let column = framed();
     let view = gtk4::TextView::new();
-    column.append(&prompt(&view, "What the annotation says:"));
+    column.append(&prompt(&view, "What the text box says:"));
     view.set_wrap_mode(gtk4::WrapMode::WordChar);
     view.set_vexpand(true);
     view.buffer().set_text(&c_text::shown(text));
-    let held = text.to_owned();
     column.append(&view);
-    let accept = gtk4::Button::with_label("OK");
-    let (dialogue, typed) = (dialog.clone(), view.buffer());
-    accept.connect_clicked(move |_| {
-        let (start, end) = typed.bounds();
-        accepted(c_text::typed_over(&held, &typed.text(&start, &end, false)));
-        dialogue.close();
-    });
-    column.append(&buttons(&dialog, &accept));
+    let done = gtk4::Button::with_label("Done");
+    done.add_css_class("suggested-action");
+    done.set_halign(gtk4::Align::End);
+    let dialogue = dialog.clone();
+    done.connect_clicked(move |_| dialogue.close());
+    column.append(&done);
     dialog.set_child(Some(&column));
+    let (held, buffer) = (text.to_owned(), view.buffer());
+    dialog.connect_close_request(move |_| {
+        let now = c_text::typed_over(&held, &super::notes::all_of(&buffer));
+        if now != held {
+            typed(now);
+        }
+        glib::Propagation::Proceed
+    });
     closes_on_escape(&dialog);
     dialog.present();
     view.grab_focus();

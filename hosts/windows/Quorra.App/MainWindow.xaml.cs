@@ -123,7 +123,7 @@ public sealed partial class MainWindow : Window
             FromAMenu, Say, ToThePage);
         ribbon = new Ribbon(new RibbonRooms(RibbonBar, RibbonLine, RibbonBeneath, RibbonOver), Look,
             StepTheRibbon, ToThePage);
-        tools = new WindowTools(ToolRow, TaskBar, ribbon, commandList, () => window, Do, Commit, ToThePage);
+        tools = new WindowTools(ToolRow, TaskBar, TaskOver, ribbon, commandList, () => window, Do, Commit, ToThePage);
         system.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Guard("another size of text", () =>
         {
             ribbon.KeepRoom(ribbonStands);
@@ -132,7 +132,9 @@ public sealed partial class MainWindow : Window
             // The line above the page has another height.
             Resize();
         }));
-        messages = new MessageLine(MessageOver, PageRoom, Area, Look, () => window, Commit, FromTheLine,
+        PageRoom.SizeChanged += (_, room) => Guard("the bar's room",
+            () => tools.SetBarRoom(room.NewSize.Width - TaskOver.Padding.Left - TaskOver.Padding.Right));
+        messages = new MessageLine(MessageOver, TaskOver, PageRoom, Area, Look, () => window, Commit, FromTheLine,
             () => system.TextScaleFactor);
         pointerMenu = new PointerMenu(Area, () => window, () => commands, Guard, FromThePointersMenu);
         find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
@@ -869,19 +871,22 @@ public sealed partial class MainWindow : Window
         return taken;
     }
 
-    // F6: the keyboard goes from the tools to the panel, to the page, to the line above it and round again,
-    // and backwards with Shift.
+    // F6: the keyboard goes from the tools to the bar of the task, to the panel, to the page, to the line
+    // above it and round again, and backwards with Shift.
     private void GoRound(bool backwards)
     {
         bool Tool() => RibbonBar.Visibility == Visibility.Visible
             ? ribbon.TakeKeyboard()
             : (FocusManager.FindFirstFocusableElement(Tools.Visibility == Visibility.Visible ? Tools : Menu)
                 as Microsoft.UI.Xaml.Controls.Control)?.Focus(FocusState.Keyboard) == true;
+        bool Bar() => TaskOver.Visibility == Visibility.Visible
+            && (FocusManager.FindFirstFocusableElement(TaskOver) as Microsoft.UI.Xaml.Controls.Control)
+                ?.Focus(FocusState.Keyboard) == true;
         bool Panel() => Navigation.IsPaneOpen && PanelChoice.Focus(FocusState.Keyboard);
         bool Page() => Area.Focus(FocusState.Keyboard);
-        var stops = new Func<bool>[] { Tool, Panel, Page, messages.TakeKeyboard };
+        var stops = new Func<bool>[] { Tool, Bar, Panel, Page, messages.TakeKeyboard };
         var at = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
-        int from = 2;
+        int from = 3;
         for (; at is not null; at = VisualTreeHelper.GetParent(at))
         {
             if (at == RibbonBar || at == RibbonOver || at == Tools || at == Menu)
@@ -889,14 +894,19 @@ public sealed partial class MainWindow : Window
                 from = 0;
                 break;
             }
-            if (at == PanelChoice || at == PanelRows)
+            if (at == TaskOver)
             {
                 from = 1;
                 break;
             }
+            if (at == PanelChoice || at == PanelRows)
+            {
+                from = 2;
+                break;
+            }
             if (at == messages.Element)
             {
-                from = 3;
+                from = 4;
                 break;
             }
         }
@@ -932,6 +942,7 @@ public sealed partial class MainWindow : Window
         }
         Menu.Visibility = If(rooms.Menu);
         Tools.Visibility = If(rooms.Row);
+        tools.RowStands(rooms.Row);
         RibbonBar.Visibility = If(rooms.Ribbon);
         if (rooms.Menu && fill)
         {
@@ -1068,7 +1079,7 @@ public sealed partial class MainWindow : Window
                 }
                 ShowRooms(ToolRooms.MayBeFilled(window is not null, framed, atRest));
                 byte[] states = QuorraWindow.CommandStates(window);
-                menus.Show(states, row => QuorraWindow.WhyNot(window, row));
+                menus.Show(states, new WordsNow(() => window));
                 tools.Show(moved, states);
                 find.Refresh();
             });
@@ -1122,6 +1133,9 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_SAVE_COPY:
                 Begin("a copy", () => SaveCopy(open));
                 return;
+            case Native.QUORRA_ACT_GO_TO_PAGE:
+                tools.TypeAPage();
+                return;
             case Native.QUORRA_ACT_FIND:
                 find.Open();
                 return;
@@ -1146,6 +1160,9 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_ACT_SHOW_PANEL:
                 panels.Show((int)by);
+                break;
+            case Native.QUORRA_ACT_SHOW_CHANGES:
+                panels.ShowTheChanges((int)by);
                 break;
             case Native.QUORRA_ACT_NEXT_DOCUMENT:
                 (nuint count, nuint focused) = open.Strip;

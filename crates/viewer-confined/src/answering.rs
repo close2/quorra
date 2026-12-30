@@ -43,7 +43,9 @@ pub(crate) fn check(query: Query<'_>, reply: &Reply) -> Result<(), &'static str>
             "Reply::Collection",
         ),
         Query::Articles => (matches!(reply, Reply::Articles(_)), "Reply::Articles"),
-        Query::PageLabel(_) => (matches!(reply, Reply::Label(_)), "Reply::Label"),
+        Query::PageLabel(_) | Query::TitleOnThePage => {
+            (matches!(reply, Reply::Label(_)), "Reply::Label")
+        }
         Query::Thumbnail(_) | Query::AttachmentPreview(_) => {
             (matches!(reply, Reply::Thumbnail(_)), "Reply::Thumbnail")
         }

@@ -453,6 +453,13 @@ pub(super) fn build_window(
     foot.append(&tools.foot_start);
     foot.append(&status);
     foot.append(&tools.foot_end);
+    // A foot that asks for no width itself makes no window wider: what there is no room for is hidden
+    // (`ToolWidgets::fit_the_foot`).
+    let foot = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::External)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .child(&foot)
+        .build();
     let loading = gtk4::ProgressBar::new();
     let status_bar = status_bar(&foot, &loading);
 

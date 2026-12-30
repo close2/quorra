@@ -74,6 +74,22 @@ fn holds(window: &impl NativeWindow) -> Option<String> {
     }
 }
 
+/// Types `title` into the row of the document's title (ADR 11314).
+fn entitle(window: &mut impl NativeWindow, title: &str) {
+    window.dispatch(Command::Edit(Edit::SetInformation {
+        key: "Title".to_owned(),
+        value: Some(title.to_owned()),
+    }));
+}
+
+/// The title the document states as the window has it.
+fn is_called(window: &impl NativeWindow) -> Option<String> {
+    match window.state().viewer.query(Query::Properties) {
+        Answer::Properties { information, .. } => information.title.clone(),
+        _ => None,
+    }
+}
+
 /// Whether something is said about `subject`.
 fn is_said(window: &impl NativeWindow, subject: Subject) -> bool {
     let state = window.state();
@@ -89,15 +105,27 @@ pub(crate) fn saves_and_ends(window: &mut impl NativeWindow, directory: &Path, c
     let document = directory.join("form.pdf");
     let before = std::fs::read(&document).expect("the form");
     fill(window, "Grace");
+    entitle(window, "A First Title");
     window.dispatch(Command::Save);
     assert!(is_said(window, Subject::WhereToSave));
     assert_eq!(std::fs::read(&document).expect("the form"), before);
     window.replied(Reply::SaveTo(SaveTo::IntoTheFile));
     let saved = std::fs::read(&document).expect("the form");
     assert!(saved.starts_with(&before) && saved.len() > before.len());
+    let written = pdf_syntax::Document::open(saved).expect("what was saved");
+    let title = pdf_model::metadata::stating::stated_information(&written)
+        .into_iter()
+        .find(|entry| entry.key == "Title")
+        .and_then(|entry| entry.value);
+    assert_eq!(
+        title.as_deref(),
+        Some("A First Title"),
+        "a save writes the title"
+    );
     assert_eq!(holds(window).as_deref(), Some("Grace"));
 
     fill(window, "Hedy");
+    entitle(window, "A Second Title");
     std::thread::sleep(viewer_host::left_unsaved::SOON);
     window.take_the_answers();
 }
@@ -116,12 +144,16 @@ pub(crate) fn puts_them_back(window: &mut impl NativeWindow, directory: &Path, c
         window.take_the_answers();
     }
     assert_eq!(holds(window).as_deref(), Some("Grace"));
+    assert_eq!(is_called(window).as_deref(), Some("A First Title"));
     window.replied(Reply::PutBack);
-    while holds(window).as_deref() != Some("Hedy") {
+    while is_called(window).as_deref() != Some("A Second Title") {
         assert!(began.elapsed() < Duration::from_mins(1), "not put back");
         std::thread::sleep(Duration::from_millis(10));
         window.take_the_answers();
     }
+    assert_eq!(holds(window).as_deref(), Some("Hedy"));
+    window.dispatch(Command::Undo);
+    assert_eq!(is_called(window).as_deref(), Some("A First Title"));
     window.dispatch(Command::Undo);
     assert_eq!(holds(window).as_deref(), Some("Grace"));
     let dirty = window.state().viewer.query(Query::Dirty);

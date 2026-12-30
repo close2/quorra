@@ -74,16 +74,18 @@ fn type_and_accept(editor: &gtk4::Window, text: &str) {
         .expect("the editor has a text view");
     view.buffer().set_text(text);
     descendant::<gtk4::Button>(editor.upcast_ref(), &|button| {
-        button.label().as_deref() == Some("OK")
+        button.label().as_deref() == Some("Done")
     })
-    .expect("the editor has an OK button")
+    .expect("the editor has a Done button")
     .emit_clicked();
 }
 
 /// What `answering` says of the free text annotation at `at`.
 fn free_text(answering: &dyn Answering, at: (f32, f32)) -> Option<(pdf_syntax::ObjectId, String)> {
     match answering.query(Query::FreeTextAt { at }) {
-        Answer::FreeText { annotation, text } => Some((annotation, text)),
+        Answer::FreeText {
+            annotation, text, ..
+        } => Some((annotation, text)),
         _ => None,
     }
 }

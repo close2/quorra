@@ -55,7 +55,7 @@ fn every_row_of_the_menus_is_somewhere_in_the_ribbon() {
         .map(|row| rows[row].label)
         .collect();
     assert!(missing.is_empty(), "nowhere in the ribbon: {missing:?}");
-    assert_eq!(rows.len(), ENTRIES.len() - 2);
+    assert_eq!(rows.len(), ENTRIES.len());
 }
 
 /// *Save a Copy…* stands beneath *Save*, once, where the menu bar has it.

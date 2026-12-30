@@ -2741,6 +2741,11 @@ fn a_free_text_annotation_the_file_states_is_retyped_redrawn_and_written_back() 
         Some((annotation, "the producer's".to_owned())),
         "a point inside the rectangle names the file's own annotation and what it says"
     );
+    assert_eq!(
+        view.free_text_ink(&document, &page, 100.0, 55.0),
+        Some([0.0; 3]),
+        "its `/DA` says `0 g`"
+    );
     assert!(
         view.set_free_text(&document, annotation, "i"),
         "an annotation the file states takes the text"

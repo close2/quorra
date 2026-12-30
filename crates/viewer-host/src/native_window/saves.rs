@@ -13,13 +13,10 @@ use crate::saving::{Landed, SaveTo, Whither, copied_with_an_update, save_update}
 /// Whether `command` is a save that has to wait, because nobody has said yet where saves go: then
 /// the question stands in the line, and its answer makes the save.
 ///
-/// A window without the line, or without a way of putting a file in place, has nothing to ask, and its saves go beside the document. So does what
+/// A window without the line has nothing to ask with, and its saves go beside the document. So does what
 /// has no file of its own to be written into, and a copy goes where the person said.
 pub(super) fn asks_where(window: &mut (impl NativeWindow + ?Sized), command: &Command) -> bool {
-    if !matches!(command, Command::Save)
-        || window.message_row() == 0
-        || !window.saves_into_the_file()
-    {
+    if !matches!(command, Command::Save) || window.message_row() == 0 {
         return false;
     }
     read_the_rest(window);

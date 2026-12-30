@@ -530,7 +530,7 @@ impl NoteStyle {
 }
 
 /// Everything a buffer holds.
-fn all_of(buffer: &gtk4::TextBuffer) -> glib::GString {
+pub(super) fn all_of(buffer: &gtk4::TextBuffer) -> glib::GString {
     let (start, end) = buffer.bounds();
     buffer.text(&start, &end, false)
 }

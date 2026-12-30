@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        556,
+        563,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -237,6 +237,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_other_half_of_the_queries(&mut expected);
     the_eight_commands(&mut expected);
     the_keyboard(&mut expected);
+    expected.insert("QUORRA_ACT_COUNT".to_owned(), i64::from(ActKind::COUNT));
     the_window(&mut expected);
     the_menus_and_the_tools(&mut expected);
     the_ribbon(&mut expected);
@@ -687,6 +688,10 @@ fn the_answered_enumerations(expected: &mut BTreeMap<String, i64>) {
         ("QUORRA_ROW_TOGGLE", RowKind::Toggle),
         ("QUORRA_ROW_EXTRACT", RowKind::Extract),
         ("QUORRA_ROW_INERT", RowKind::Inert),
+        ("QUORRA_ROW_SHOW_CHANGE", RowKind::ShowChange),
+        ("QUORRA_ROW_BACK_TO", RowKind::BackTo),
+        ("QUORRA_ROW_TAKE_OUT", RowKind::TakeOut),
+        ("QUORRA_ROW_COPY_CHANGES", RowKind::CopyChanges),
     ] {
         expected.insert(name.to_owned(), i64::from(kind.code()));
     }
@@ -789,6 +794,10 @@ fn the_eight_commands(expected: &mut BTreeMap<String, i64>) {
 ///
 /// The names are spelled out here, as every enumeration above is, rather than derived from the
 /// library's: what is being checked is that the *published* name carries the library's number.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line for each name the header publishes"
+)]
 fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
     for (name, kind) in [
         ("A", KeyKind::A),
@@ -840,6 +849,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("F7", KeyKind::F7),
         ("F9", KeyKind::F9),
         ("Q", KeyKind::Q),
+        ("N", KeyKind::N),
     ] {
         expected.insert(format!("QUORRA_KEY_{name}"), kind as i64);
     }
@@ -886,10 +896,11 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("FIND_COMMAND", ActKind::FindCommand),
         ("SAVE_COPY", ActKind::SaveCopy),
         ("SAID", ActKind::Said),
+        ("GO_TO_PAGE", ActKind::GoToPage),
+        ("SHOW_CHANGES", ActKind::ShowChanges),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
-    expected.insert("QUORRA_ACT_COUNT".to_owned(), i64::from(ActKind::COUNT));
 }
 
 /// What is read of the menus, the row of buttons and its fields, and the bits of their states (ADRs
@@ -920,6 +931,7 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("MENU_WORDS", i64::from(MenuFlags::WORDS)),
         ("MENU_TOOL", i64::from(MenuFlags::TOOL)),
         ("MENU_HOLDS", i64::from(MenuFlags::HOLDS)),
+        ("MENU_STEPS", i64::from(MenuFlags::STEPS)),
         ("MENU_DIMMED", i64::from(MenuFlags::DIMMED)),
         ("MENU_TICKED", i64::from(MenuFlags::TICKED)),
         ("MENU_LIT", i64::from(MenuFlags::LIT)),
@@ -965,6 +977,12 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("MESSAGE_KIND_MAY_BE_WRONG", MessageKind::MayBeWrong as i64),
         ("MESSAGE_KIND_CAN_BE_DONE", MessageKind::CanBeDone as i64),
         ("MESSAGE_KIND_DONE", MessageKind::Done as i64),
+        ("STANDS_DONE", viewer_ffi::StandsKind::Done as i64),
+        (
+            "STANDS_TAKEN_BACK",
+            viewer_ffi::StandsKind::TakenBack as i64,
+        ),
+        ("STANDS_TAKEN_OUT", viewer_ffi::StandsKind::TakenOut as i64),
         ("NOTICE_DOCUMENT", NoticeTextKind::Document as i64),
         ("NOTICE_SENTENCE", NoticeTextKind::Sentence as i64),
         ("NOTICE_WORDS", NoticeTextKind::Words as i64),

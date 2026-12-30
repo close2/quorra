@@ -121,6 +121,25 @@ pub enum RowAction {
     TakeOut(Moment),
     /// The list of what was changed, written out onto the clipboard ([`crate::past::written_out`]).
     CopyChanges,
+    /// *About*: the row becomes a line to type in, holding `value`, and Enter says it of the document
+    /// ([`crate::about::say`]).
+    Type {
+        /// The entry's key.
+        key: String,
+        /// What the line holds as it opens.
+        value: String,
+    },
+    /// *About*: say this of the document at once, or take the entry out ([`crate::about::command`]).
+    Say {
+        /// The entry's key.
+        key: String,
+        /// What it says, or `None` to take it out.
+        value: Option<String>,
+    },
+    /// *About*: this property goes out of what is known about the file.
+    TakeOutKnown(pdf_model::xmp::Name),
+    /// *About*: the list of all that is known, written beside the document as a text.
+    SaveKnown,
     /// A row that does nothing when acted on.
     ///
     /// §8.11.4.3's leading text string is exactly this: an array *with* one is "a collection of
@@ -286,7 +305,7 @@ impl ItemStyle {
 }
 
 /// WCAG 2.2's relative luminance of an sRGB colour: 0 for black and 1 for white.
-fn luminance(colour: [u8; 3]) -> f32 {
+pub(crate) fn luminance(colour: [u8; 3]) -> f32 {
     let [red, green, blue] = colour.map(|component| {
         let component = f32::from(component) / 255.0;
         if component <= 0.040_45 {
@@ -299,7 +318,7 @@ fn luminance(colour: [u8; 3]) -> f32 {
 }
 
 /// WCAG 2.2's contrast ratio of two luminances, from 1 to 21.
-fn contrast(one: f32, other: f32) -> f32 {
+pub(crate) fn contrast(one: f32, other: f32) -> f32 {
     (one.max(other) + 0.05) / (one.min(other) + 0.05)
 }
 
@@ -583,7 +602,7 @@ fn row_of_item(item: &Item, language: Option<&str>) -> PanelRow {
 }
 
 /// A `DeviceRGB` component in 0.0 to 1.0 as the eight bits a toolkit draws text in.
-fn eight_bits(component: f32) -> u8 {
+pub(crate) fn eight_bits(component: f32) -> u8 {
     // Clamped to 0..=255 first, so the conversion cannot truncate; a NaN clamps to NaN and
     // `as` turns that into 0, which is the table's default black.
     #[expect(

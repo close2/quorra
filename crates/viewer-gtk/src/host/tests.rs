@@ -62,6 +62,7 @@ fn every_key_the_table_states_has_one_in_this_toolkit() {
             Stated::K => Gdk::k,
             Stated::L => Gdk::l,
             Stated::M => Gdk::m,
+            Stated::N => Gdk::n,
             Stated::O => Gdk::o,
             Stated::P => Gdk::p,
             Stated::R => Gdk::r,

@@ -1271,6 +1271,15 @@ void MainWindow::listCommands(QListWidget* list, QLabel* none, const QString& ty
     none->setVisible(list->count() == 0);
 }
 
+void MainWindow::typeAPage()
+{
+    if (pageEntry_ == nullptr || !pageEntry_->isVisible()) {
+        sayWhenFree(text(no_page_field()));
+        return;
+    }
+    pageEntry_->setFocus(Qt::ShortcutFocusReason);
+}
+
 void MainWindow::findACommand()
 {
     if (busy_) {

@@ -27,15 +27,20 @@ internal sealed record Message(ulong Number, uint Kind, string Sentence, string 
 /// <summary>The line, the list of those behind it, and the room the page's area leaves it.</summary>
 internal sealed class MessageLine
 {
-    // The narrowest page's area in which the line shows its buttons; in a narrower one they stand in the
-    // list its last button opens.
+    // The narrowest page's area in which the line shows two buttons, and how much a third asks for; in a
+    // narrower one they stand in the list its last button opens.
     private const double RoomForButtons = 620;
+    private const double RoomForAnother = 120;
 
     // A line of words beside buttons of WinUI's own height, before one was laid out.
     private const double WordsHigh = 20;
     private const double AroundThem = 28;
 
+    // The same for the bar of a task: a line of words in a button of WinUI's own, and what is round it.
+    private const double AroundTheBar = 21;
+
     private readonly Border over;
+    private readonly Border bar;
     private readonly FrameworkElement room;
     private readonly PageArea page;
     private readonly Func<string, Style> look;
@@ -52,12 +57,13 @@ internal sealed class MessageLine
     private bool held;
 
     /// <summary>The line in <paramref name="over"/>, at the top of the <paramref name="room"/> the
-    /// <paramref name="page"/> stands in.</summary>
-    internal MessageLine(Border over, FrameworkElement room, PageArea page, Func<string, Style> look,
+    /// <paramref name="page"/> stands in and beneath the <paramref name="bar"/> of a task.</summary>
+    internal MessageLine(Border over, Border bar, FrameworkElement room, PageArea page, Func<string, Style> look,
         Func<QuorraWindow?> window, Action<string, Action<QuorraWindow>> commit, Action<uint, float, string> act,
         Func<double> textScale)
     {
         this.over = over;
+        this.bar = bar;
         this.room = room;
         this.page = page;
         this.look = look;
@@ -66,13 +72,19 @@ internal sealed class MessageLine
         this.act = act;
         this.textScale = textScale;
         over.SizeChanged += (_, _) => Tell();
+        bar.SizeChanged += (_, _) =>
+        {
+            Tell();
+            Beneath();
+        };
+        bar.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => Beneath());
         over.PointerEntered += (_, _) => Hold(pointed = true);
         over.PointerExited += (_, _) => Hold(pointed = false);
         over.GotFocus += (_, _) => Hold(pointed);
         over.LostFocus += (_, _) => Hold(pointed);
         room.SizeChanged += (_, _) =>
         {
-            if (all.Count > 0 && wide != room.ActualWidth >= RoomForButtons)
+            if (all.Count > 0 && wide != IsWide())
             {
                 // From the queue: the line is not made again inside its own layout.
                 over.DispatcherQueue.TryEnqueue(Make);
@@ -120,9 +132,23 @@ internal sealed class MessageLine
 
     private void Tell()
     {
-        double foreseen = WordsHigh * textScale() + AroundThem;
-        window()?.MessageMeasured((uint)Math.Ceiling(Math.Max(foreseen, IsShown ? over.ActualHeight : 0) * scale));
+        if (window() is not QuorraWindow open)
+        {
+            return;
+        }
+        double words = WordsHigh * textScale();
+        uint Pixels(double foreseen, Border one) => (uint)Math.Ceiling(
+            Math.Max(foreseen, one.Visibility == Visibility.Visible ? one.ActualHeight : 0) * scale);
+        open.MessageMeasured(Pixels(words + AroundThem, over));
+        open.BarMeasured(Pixels(words + AroundTheBar, bar));
     }
+
+    // The line begins where the bar ends.
+    private void Beneath() => over.Margin = new Thickness(
+        0, bar.Visibility == Visibility.Visible ? bar.ActualHeight : 0, 0, 0);
+
+    private bool IsWide() => room.ActualWidth
+        >= RoomForButtons + RoomForAnother * Math.Max(0, all[0].Acts.Count - 2);
 
     private void Hold(bool on)
     {
@@ -143,7 +169,6 @@ internal sealed class MessageLine
         bool hadKeyboard = HasKeyboard();
         rest?.Hide();
         rest = null;
-        wide = room.ActualWidth >= RoomForButtons;
         if (all.Count == 0)
         {
             over.Visibility = Visibility.Collapsed;
@@ -155,6 +180,7 @@ internal sealed class MessageLine
             }
             return;
         }
+        wide = IsWide();
         Message front = all[0];
         Grid line = Line(front, wide, out TextBlock words);
         AutomationProperties.SetName(line, front.Aloud);
@@ -307,6 +333,10 @@ internal sealed unsafe partial class QuorraWindow
     /// <summary>The line above the page is this many device pixels tall, or will be.</summary>
     internal void MessageMeasured(uint height) => Library.Check("quorra_window_message_measured",
         Native.quorra_window_message_measured(handle, height));
+
+    /// <summary>The bar of a task is this many device pixels tall, or will be.</summary>
+    internal void BarMeasured(uint height) => Library.Check("quorra_window_bar_measured",
+        Native.quorra_window_bar_measured(handle, height));
 
     /// <summary>Whether other lines stand than at the last asking, and how far down the page's area
     /// begins, in device pixels.</summary>

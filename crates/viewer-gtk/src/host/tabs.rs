@@ -20,7 +20,14 @@ impl Host {
         let label = viewer_host::documents::titled(information, &self.state.showing.path);
         self.state
             .documents
-            .relabel(self.state.documents.focused(), label.clone());
+            .relabel(self.state.documents.focused(), label);
+        self.show_the_tab_s_name();
+    }
+
+    /// The name of the document in front, as the list of open documents has it, on its tab.
+    pub(super) fn show_the_tab_s_name(&mut self) {
+        let documents = &self.state.documents;
+        let label = documents.label_of(documents.focused());
         if let Some(page) = u32::try_from(self.state.documents.focused_index())
             .ok()
             .and_then(|index| self.ui.documents.nth_page(Some(index)))

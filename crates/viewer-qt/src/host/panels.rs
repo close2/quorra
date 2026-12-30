@@ -44,10 +44,36 @@ impl Host {
             // A switch is moved by `toggle_row` and a heading does nothing: §8.11.4.3's leading
             // text string is "a collection of related groups" under a heading, and the heading is
             // not a layer.
-            RowAction::Toggle { .. } | RowAction::Inert => return,
+            // The tree opens the line to type in, whose answer is `say_row`'s.
+            RowAction::Toggle { .. } | RowAction::Type { .. } | RowAction::Inert => return,
+            RowAction::SaveKnown => {
+                let said =
+                    viewer_host::about::saved_beside(&self.state.viewer, &self.state.showing.path);
+                self.say(&said);
+                return;
+            }
+            said @ (RowAction::Say { .. } | RowAction::TakeOutKnown(_)) => {
+                let Some(command) = viewer_host::about::command(&said) else {
+                    return;
+                };
+                command
+            }
         };
         if self.a_row_may_act() {
             self.dispatch(command);
+        }
+    }
+
+    /// `words` typed into the line a row of *About* became: what the document says of itself from now
+    /// on (ADR 11314).
+    pub(crate) fn say_row(&mut self, tree: u8, index: usize, words: &str) {
+        let Some(flat) = self.flat(tree, index) else {
+            return;
+        };
+        if let RowAction::Type { key, .. } = flat.action.clone()
+            && self.a_row_may_act()
+        {
+            self.dispatch(viewer_host::about::say(&key, Some(words)));
         }
     }
 
@@ -307,7 +333,16 @@ impl Host {
                         .documents
                         .relabel(self.state.documents.focused(), label);
                     self.documents_moved = true;
-                    let mut rows = property_rows(&information, metadata.as_ref());
+                    let offered = viewer_host::about::title_offered(
+                        &self.state.viewer,
+                        &information,
+                        metadata.as_ref(),
+                    );
+                    let mut rows = viewer_host::about::rows(
+                        &information,
+                        metadata.as_ref(),
+                        offered.as_deref(),
+                    );
                     let in_sight = self.the_changes_are_in_sight();
                     rows.extend(self.state.change_rows(in_sight));
                     rows
@@ -343,6 +378,10 @@ impl Host {
 
     /// Builds the panels owed, *What I Changed* among them where it is in sight and has moved.
     pub(super) fn build_the_panels_owed(&mut self) {
+        if self.state.follow_the_title() {
+            self.documents_moved = true;
+            self.update.chrome = true;
+        }
         let in_sight = self.the_changes_are_in_sight();
         self.state.owe_the_changes(in_sight);
         let owed = self.state.take_the_panels_owed();
@@ -493,8 +532,15 @@ fn push_rows(rows: &[PanelRow], depth: u32, within: bool, into: &mut Vec<Flat>) 
             | RowAction::BackTo(_)
             | RowAction::TakeOut(_)
             | RowAction::CopyChanges => (4, false, false),
+            RowAction::Type { .. } => (5, false, false),
+            RowAction::Say { .. } | RowAction::TakeOutKnown(_) | RowAction::SaveKnown => {
+                (6, false, false)
+            }
         };
-        let beneath = within || row.change.is_some();
+        let all_known = row.label == viewer_host::about::ALL_THAT_IS_KNOWN;
+        // What is asked under one of *About*'s fields is a sentence, with no column for a second half.
+        let asked = depth > 0 && (matches!(action, 5 | 6) || row.note);
+        let beneath = within || row.change.is_some() || all_known || asked;
         into.push(Flat {
             row: QtRow {
                 label: row.label.clone(),
@@ -529,6 +575,12 @@ fn push_rows(rows: &[PanelRow], depth: u32, within: bool, into: &mut Vec<Flat>) 
                 key: match (&row.action, row.change) {
                     (RowAction::Extract { name }, _) => name.clone(),
                     (_, Some(change)) => format!("{}.{}", change.at.edits, change.at.acts),
+                    // The one line of *About* that stays open while its things are taken out.
+                    _ if all_known => "known".to_owned(),
+                    _ => String::new(),
+                },
+                typed: match &row.action {
+                    RowAction::Type { value, .. } => value.clone(),
                     _ => String::new(),
                 },
                 beneath,

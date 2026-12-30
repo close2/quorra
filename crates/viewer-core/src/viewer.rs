@@ -1322,6 +1322,15 @@ impl Viewer {
         self.documents.get(&document).map_or(0, Open::past_count)
     }
 
+    /// A number that is another one whenever what `document` says of itself may have changed by an edit,
+    /// and 0 while none was made of it: what a window compares before it reads a title again.
+    #[must_use]
+    pub fn information_count(&self, document: DocumentId) -> u64 {
+        self.documents
+            .get(&document)
+            .map_or(0, Open::information_count)
+    }
+
     /// What [`Command::Undo`] would take back in `document` now, and what [`Command::Redo`] would do
     /// again: the two sentences a window's menu wants without the list ([`Self::past`]).
     #[must_use]

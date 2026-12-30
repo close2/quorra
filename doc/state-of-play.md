@@ -471,7 +471,7 @@ because an ABI has no gestures.
 the page. The page's field shows the name the document gives the page (§12.4.2) and its place, takes either, and refuses a page that is not there without
 moving; the size's field takes a number or a name from its list. The tasks are the ribbon's tabs; a tool taken up brings its bar and Escape goes back a step at a
 time. The bar lies over the top of the page, which stands still, and has a row of its own once the page moves anyway (ADR 11296). `quorra` draws the row and the
-bars itself, with their tips, lists and fields, and F6 goes round them (ADR 11297). What stands where is `viewer_host::tools`'s, and the widgets come after page one (ADR 11164). The Windows window has the row and its bars too, read over the C interface (ADR 11173).
+bars itself, with their tips, lists and fields, and F6 goes round them (ADR 11297). What stands where is `viewer_host::tools`'s, and the widgets come after page one (ADR 11164). The Windows window has the row and its bars too, read over the C interface (ADR 11173), and its bar lies over the page as theirs do (ADR 11323).
 
 **The same tools large, with words: a ribbon.** *View ▸ Tools* or the button at the end of the row changes the form at once, and the page, the tool and what is being typed stay. The ribbon
 has *File*, a tab for each task that has a command, the page and the size, and a field in which a command is found; a narrow window makes its groups small, then one button each. Ctrl+F1 or a press on the
@@ -498,8 +498,8 @@ Ctrl+Shift+S, writes the same bytes under a name. One line says after a save tha
 **What was changed and not saved is there after a crash** (ADRs 10983, 11291 to 11293): the list of commands lies in the person's own
 state directory a few seconds after a change, readable by them alone, and is offered at the next opening once page one is up. It is put
 back only into the bytes it was made in; words typed into a field that hides them are not in it, and a document with a password has
-none unless the person says so. `viewer_host::left_unsaved`. All of it in Qt, GTK and `quorra`, and on a card with a yes and a no in the two
-windows of a locked worker; the window over the C interface saves beside the file and keeps no list.
+none unless the person says so. `viewer_host::left_unsaved`. All of it in Qt, GTK, `quorra` and the Windows window, where the file's name is
+taken by the same steps (ADRs 11320, 11321), and on a card with a yes and a no in the two windows of a locked worker.
 
 ### What a person chose, kept for the next window
 
