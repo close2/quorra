@@ -1,6 +1,6 @@
 # 11307 — Notices has one entry for each thing, its answer first
 
-Status: accepted, 2026-12-30. Amends point 10 of ADR [11213](11213-one-line-above-the-page-its-kinds-and-the-list-that-keeps-them.md) and point 4 of ADR
+Status: accepted, its table replaced by ADR 11337, 2026-12-30. Amends point 10 of ADR [11213](11213-one-line-above-the-page-its-kinds-and-the-list-that-keeps-them.md) and point 4 of ADR
 [11304](11304-a-window-speaks-in-the-readers-words-and-the-terminal-in-the-standards.md). Code: `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`,
 `crates/viewer-host/src/message_line/kept.rs`.
 

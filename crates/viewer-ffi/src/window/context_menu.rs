@@ -144,6 +144,10 @@ impl Window {
                 self.close_behind(tab)?;
                 nothing
             }
+            CarriedOut::ShowSigned(place) => {
+                self.show_as_signed(place);
+                nothing
+            }
         };
         self.settle();
         Ok(answer)

@@ -48,6 +48,13 @@ pub enum Unbound {
     /// The range stops neither at the file's end nor at the `%%EOF` ending a revision, so the
     /// rest of the revision it signed is parsed and unsigned.
     StopsInsideARevision,
+    /// The range runs, pair after pair from the file's first byte, to a place this file does not
+    /// have: what was signed ends after the file does, which is what a file cut off on its way
+    /// looks like (ADR 11337).
+    EndsPastTheFile {
+        /// How many of the bytes it names are not there.
+        missing: u64,
+    },
     /// The range does not describe this file at all.
     NotThisFile,
 }
@@ -67,6 +74,11 @@ impl fmt::Display for Unbound {
             }
             Self::StopsInsideARevision => f.write_str(
                 "it stops inside the revision it signed rather than at that revision's %%EOF",
+            ),
+            Self::EndsPastTheFile { missing } => write!(
+                f,
+                "it runs {missing} byte(s) past the end of this file, whose end is missing or \
+                 was never what was signed"
             ),
             Self::NotThisFile => f.write_str("it does not describe this file"),
         }
@@ -162,6 +174,22 @@ impl fmt::Display for Later {
     }
 }
 
+/// Which of the two a range is that does not describe `file`: one [`Coverage`] would take as it
+/// stands of a longer file, or none of any file.
+fn not_this_file(signature: &Signature, file: &FileBytes) -> Unbound {
+    let length = file.len() as u64;
+    let end = signature
+        .byte_range
+        .last()
+        .map_or(0, |(start, size)| start.saturating_add(*size));
+    match end.checked_sub(length) {
+        Some(missing) if missing > 0 && signature.coverage(end) != Coverage::Malformed => {
+            Unbound::EndsPastTheFile { missing }
+        }
+        _ => Unbound::NotThisFile,
+    }
+}
+
 /// What a signature binds beside its digest, as [`super::Verdict::reached`] reads it.
 ///
 /// **Made from the signature and the file, and from nothing else** ([`Self::of_range`]): there is
@@ -189,12 +217,12 @@ impl Binding {
                 Some(Unbound::NotTheSignatureValue { at, length })
             }
             Excluded::MoreThanOneRegion { regions } => Some(Unbound::MoreThanOneRegion { regions }),
-            Excluded::RangeNotInThisFile => Some(Unbound::NotThisFile),
+            Excluded::RangeNotInThisFile => Some(not_this_file(signature, file)),
             _ => None,
         };
         let range = excluded.or_else(|| {
             match signature.coverage(file.len() as u64) {
-                Coverage::Malformed => Some(Unbound::NotThisFile),
+                Coverage::Malformed => Some(not_this_file(signature, file)),
                 // §12.8.1's end of the range, and Table 255's "shall cover the entire PDF file"
                 // for the dictionaries `Signature::must_cover_whole_file` names, read as up to
                 // the `%%EOF` ending the signature's own update (ADR 3230). The same test serves

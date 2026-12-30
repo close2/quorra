@@ -538,14 +538,20 @@ impl Named {
     /// first, because a signer's name with a slash in it is a name and not a path, and
     /// `file_name` keeps only a path's last component. A name `file_name` refuses outright is
     /// called `signed version (read-only)`, which is a choice (ADR 9050).
+    ///
+    /// Where the signature does not hold (`holds`), the title says no more than whose it is.
     #[must_use]
-    pub fn signed_revision(path: &std::path::Path, signature: &str) -> Self {
+    pub fn signed_revision(path: &std::path::Path, signature: &str, holds: bool) -> Self {
         let file = path.file_name().map_or_else(
             || "document".to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let title =
-            format!("{file} as {signature} signed it (read-only)").replace(['/', '\\'], "\u{2215}");
+        let title = if holds {
+            format!("{file} as {signature} signed it (read-only)")
+        } else {
+            format!("{file}, what the signature of {signature} is for (read-only)")
+        }
+        .replace(['/', '\\'], "\u{2215}");
         let single = crate::saving::file_name(&title).map_or_else(
             |_refused| std::path::PathBuf::from("signed version (read-only)"),
             |cleaned| std::path::PathBuf::from(cleaned.name),
@@ -584,6 +590,31 @@ impl Named {
             fragment,
         }
     }
+}
+
+/// Whose signature the one at `place` of `document` is, for the title of its tab: the name, once the
+/// signatures were checked, and nothing where that says too little to tell two of them apart. With it,
+/// whether that signature is known not to fit the file.
+#[must_use]
+pub fn as_signed(
+    viewer: &viewer_core::Viewer,
+    document: DocumentId,
+    place: usize,
+) -> (Option<String>, bool) {
+    let signed = viewer
+        .facts(document)
+        .and_then(|facts| facts.signatures)
+        .unwrap_or_default();
+    let Some(by) = signed.iter().find(|by| by.place == place) else {
+        return (None, true);
+    };
+    let alone = signed.iter().filter(|other| other.name == by.name).count() == 1;
+    let named = by
+        .name
+        .as_ref()
+        .filter(|_| alone)
+        .map(crate::message_line::about::named);
+    (named, by.fits())
 }
 
 /// A document a reader named, on its way to a tab of its own.
@@ -1286,6 +1317,7 @@ mod tests {
         let named = Named::signed_revision(
             std::path::Path::new("/d/x.pdf"),
             "signature 1 by \\..\\..\\x/../y\0z",
+            true,
         );
         assert_eq!(named.path.parent(), Some(std::path::Path::new("/d")));
         let name = named
@@ -1298,6 +1330,7 @@ mod tests {
         let long = Named::signed_revision(
             std::path::Path::new("/d/x.pdf"),
             &format!("signature 1 by {}", "é".repeat(400)),
+            true,
         );
         let name = long.path.file_name().expect("a file name");
         assert!(name.len() <= crate::saving::NAME_BYTES, "{}", name.len());

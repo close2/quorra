@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use viewer_core::{Command, Damage, DocumentId, Facts, Stands, Viewer};
+use viewer_core::{Command, Damage, DocumentId, Facts, Outcome, Viewer};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 const PAGES: &str = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
@@ -129,5 +129,5 @@ fn a_signature_stands_once_the_report_is_made() {
         .and_then(|facts| facts.signatures)
         .expect("the report is made");
     assert_eq!(signed.len(), 1, "{signed:?}");
-    assert_ne!(signed[0].stands, Stands::Broken, "{signed:?}");
+    assert_ne!(signed[0].outcome(), Outcome::DoNotRely, "{signed:?}");
 }

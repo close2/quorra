@@ -1116,18 +1116,34 @@ pub trait NativeWindow {
             .checked_rem(signatures.len())
             .unwrap_or(0);
         self.state_mut().showing.signed_shown = index.saturating_add(1);
-        let Some(signature) = signatures.get(index) else {
+        self.show_as_signed(index);
+    }
+
+    /// The document in front as the signature at `place` signed it, in a tab of its own beside it
+    /// ([`viewer_core::SignedBy::place`], ADR 10906).
+    fn show_as_signed(&mut self, place: usize) {
+        let state = self.state();
+        let Answer::Signatures(signatures) = state.viewer.query(Query::Signatures) else {
             return;
         };
-        let of = self.state().documents.focused();
-        let named = crate::Named::signed_revision(&self.state().showing.path, signature);
-        let bytes = self.state().showing.bytes.clone();
-        self.say(&format!(
+        let Some(signature) = signatures.get(place) else {
+            return;
+        };
+        let of = state.documents.focused();
+        let (title, fits) = crate::documents::as_signed(&state.viewer, of, place);
+        let named = crate::Named::signed_revision(
+            &state.showing.path,
+            title.as_deref().unwrap_or(signature),
+            fits,
+        );
+        let bytes = state.showing.bytes.clone();
+        let what = format!(
             "opening the document as {signature} signed it, read-only (ISO 32000-2 §12.8.1)"
-        ));
+        );
+        self.say(&what);
         self.state_mut()
             .arrivals
-            .wait_signed(named, Some(bytes), of, index);
+            .wait_signed(named, Some(bytes), of, place);
         self.later_open_the_next();
     }
 
@@ -1193,6 +1209,11 @@ pub trait NativeWindow {
         };
         let known = facts.signatures.is_some();
         for saying in crate::message_line::about::document(&facts) {
+            self.raise(Some(document), saying);
+        }
+        if self.state().showing.dirty
+            && let Some(saying) = crate::message_line::about::changed_after_signing(&facts)
+        {
             self.raise(Some(document), saying);
         }
         if known {
@@ -2129,6 +2150,9 @@ pub trait NativeWindow {
         if state.documents.focused() == document {
             state.showing.dirty = dirty;
             self.retitle();
+            if dirty {
+                self.say_what_stands();
+            }
         } else if let Some(showing) = state.documents.parked_mut(document) {
             showing.dirty = dirty;
         }
@@ -4340,6 +4364,7 @@ pub trait NativeWindow {
                     .withdraw(Some(document), Subject::EarlierText);
                 self.keep(crate::kept_settings::Value::EarlierText(false));
             }
+            Reply::ShowSigned(place) => self.show_as_signed(place),
             Reply::PutBack => unsaved_changes::wanted_back(self),
             Reply::ThrowAway => unsaved_changes::thrown_away(self),
             Reply::KeepAnyway => unsaved_changes::kept_anyway(self),

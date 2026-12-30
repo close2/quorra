@@ -1,0 +1,21 @@
+# 3502 — The right sentence about a signature
+
+2026-12-30, `pdf-viewer-lane3`, branch `round-3502`, on `5e21a5782`.
+
+- **One finding, one sentence** ([ADR 11337](../adr/11337-one-finding-is-one-sentence.md)). A digest that differs, a value that is not under its key, a range that leaves bytes out, a range that ends inside a save, a
+  signature a later save took out and a place nobody signed were a few sentences between them. Each is a finding now with words that claim what its check found. The gravest stands on the line, the others under
+  *Details*.
+- **Several signatures** ([ADR 11338](../adr/11338-the-line-names-the-signature-that-is-the-trouble.md)) are counted, and the line names those that do not hold.
+- **Three results**: *Confirmed*, *Not confirmed*, *Do not rely on this*, each with its reason, the same words in every window. The terminal keeps its own.
+- **What was signed** ([ADR 11339](../adr/11339-what-was-signed-opens-from-the-signature-and-a-change-is-told-once.md)) opens read-only from the line and from the menu over the signature, at the page and place the person
+  is at. The first change to a signed file says once what it does to the signatures.
+- **A file cut inside its last save** ([ADR 11340](../adr/11340-a-file-cut-inside-its-last-save-says-so.md)) opened in silence as the version before anybody signed. Found by cutting thirty bytes from one of the files. It
+  says now that its end is missing.
+- **Two answers were too soft**: a certificate that is not the one the signature names, and a value that is under its key over attributes that do not fit. Both are *Do not rely on this*.
+- **The eighteen signed files** of `doc/products/signature-layer.md` each hold their first sentence, written from how the file was made.
+
+**Gates.** Clippy over the viewer crates and `pdf-signature` exit 0, the Windows lint exit 0, rustdoc with warnings as errors exit 0 after two links were mended. Tests of those crates: 4,968 of 4,981 passed. The
+thirteen others, twelve of `viewer-device` and one of `viewer-gtk`, ran out of their time while another account held the graphics device; run again when it was free, 13 of 13 passed. Conformance whole: 612 of 612 passed,
+before this record was written. Counted `launch_path`: exit 101 in two of two runs, on the two rows Q2949 asks about (the first
+frame of `xfa_filled_imm1344e.pdf` and of `PDF20_AN001-BPC.pdf`, both below their bands). In the first run the memory high-water of `opt_demo.pdf` was also outside, 6.477 MiB against 6.000; the second gave 5.402, and
+five runs of earlier rounds lie between 5.1 and 5.8. The heap counted in the first run was not higher than in those. Why one run took more is not known. No function of the C interface changed, so `tools/dotnet-check.sh` was not run. No walk was run.

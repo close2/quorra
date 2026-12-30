@@ -239,6 +239,7 @@ impl App {
                 self.redraw();
             }
             Some(CarriedOut::Close(tab)) => self.close_the_tab(tab),
+            Some(CarriedOut::ShowSigned(place)) => self.show_as_signed(place),
         }
     }
 

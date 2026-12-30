@@ -245,6 +245,7 @@ impl App {
                 self.messages.withdraw(Some(front), Subject::EarlierText);
                 self.keep_setting(viewer_host::kept_settings::Value::EarlierText(false));
             }
+            Reply::ShowSigned(place) => self.show_as_signed(place),
             Reply::PutBack => self.want_the_changes_back(),
             Reply::ThrowAway => self.throw_the_changes_away(),
             Reply::KeepAnyway => self.keep_the_changes_anyway(),

@@ -456,6 +456,9 @@ pub enum Reservation {
     Revoked {
         /// How far down the path the revoked certificate is, the target being 0.
         position: usize,
+        /// From when, by its issuer: the revocation date, or RFC 5280 section 5.3.2's invalidity
+        /// date where that is earlier.
+        from: Instant,
     },
     /// No revocation status could be determined, and this host's [`Acceptance`] does not admit one.
     #[error("the revocation status of a certificate on the path is undetermined: {why}")]
@@ -831,6 +834,7 @@ fn revocation_reserves(
             if !(when.is_proven() && from.unix_seconds() > when.at().unix_seconds()) {
                 return Some(Reservation::Revoked {
                     position: *position,
+                    from,
                 });
             }
         }

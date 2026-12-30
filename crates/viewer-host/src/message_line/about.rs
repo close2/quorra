@@ -5,7 +5,7 @@
 //! made harmless ([`crate::untrusted`]), and the rest is this program's.
 
 use pdf_model::restriction::Operation;
-use viewer_core::{Damage, Facts, SignedBy, SignedName, Stands};
+use viewer_core::{Damage, Facts, SignedName};
 
 use super::{Act, Kind, Reply, Saying, Subject};
 use crate::saving::{Landed, SaveTo, Whither};
@@ -21,7 +21,7 @@ const LEVELS: &str = "What This Document May Do";
 #[must_use]
 pub fn document(facts: &Facts) -> Vec<Saying> {
     [
-        facts.signatures.as_deref().and_then(signatures),
+        super::signed::line(facts),
         damage(facts.damage),
         facts.pages_in_a_guessed_order.then(page_order),
         facts.asks_for_more.then(asks_for_more),
@@ -35,8 +35,15 @@ pub fn document(facts: &Facts) -> Vec<Saying> {
     .collect()
 }
 
+/// What the first change to a signed document does to its signatures (ADR 10926): raised where a document
+/// has unsaved changes and its signatures were checked, and said once.
+#[must_use]
+pub fn changed_after_signing(facts: &Facts) -> Option<Saying> {
+    super::signed::before_it_is_changed(facts)
+}
+
 /// A saying of these parts.
-fn saying(
+pub(super) fn saying(
     subject: Subject,
     kind: Kind,
     sentence: impl Into<String>,
@@ -53,87 +60,10 @@ fn saying(
     }
 }
 
-/// The signature the line speaks of, where there is one.
-pub(super) fn worst(signed: &[SignedBy]) -> Option<&SignedBy> {
-    signed.iter().max_by_key(|by| by.stands)
-}
-
 /// The signer's name, cut and made harmless.
-pub(super) fn signer(by: &SignedBy) -> Option<String> {
-    by.name.as_ref().map(|name| match name {
-        SignedName::Certificate(name) | SignedName::File(name) => said(name, NAME_BYTES),
-    })
-}
-
-/// The worst of the signatures, by ADR 10900's table. A signature that is confirmed and one whose
-/// signer is not are different things to a person, and the word *valid* is about neither.
-fn signatures(signed: &[SignedBy]) -> Option<Saying> {
-    let worst = worst(signed)?;
-    let named = signer(worst);
-    let who = named.clone().unwrap_or_else(|| "the signer".to_owned());
-    let details = Some(Act::notices("Details"));
-    let why = Some(Act::notices("Why?"));
-    let as_signed = Act::command("Show What Was Signed", "Show the Signed Version");
-    let (kind, sentence, longer, acts) = match worst.stands {
-        Stands::Confirmed => (
-            Kind::CanBeDone,
-            named.map_or_else(
-                || "This is signed. You see what was signed.".to_owned(),
-                |name| format!("Signed by {name}. You see what was signed."),
-            ),
-            "The signature was checked against the authorities you trust, and nothing in the document \
-             was changed after it.",
-            [details, None],
-        ),
-        Stands::SignerNotConfirmed => (
-            Kind::MayBeWrong,
-            match (&worst.name, named) {
-                (Some(SignedName::Certificate(_)), Some(name)) => format!(
-                    "Unchanged since it was signed. Who signed cannot be confirmed; the certificate \
-                     says {name}."
-                ),
-                (_, Some(name)) => format!(
-                    "Unchanged since it was signed. Who signed cannot be confirmed; the file says \
-                     {name}."
-                ),
-                (_, None) => {
-                    "Unchanged since it was signed. Who signed cannot be confirmed.".to_owned()
-                }
-            },
-            "What was signed is what you see. A signature says who signed only where an authority you \
-             trust vouches for the signer's certificate, and none does here.",
-            [why, None],
-        ),
-        Stands::ChangedSince => (
-            Kind::MayBeWrong,
-            format!("Something was added or changed after {who} signed this."),
-            "The part that was signed is still whole inside the file, and something was written after \
-             it. That is usual where a second person signs or a form is filled in, and it may also be \
-             a change the signer never saw.",
-            [as_signed, details],
-        ),
-        Stands::Undecided => (
-            Kind::MayBeWrong,
-            format!("Whether this is still what {who} signed could not be checked."),
-            "The signature is made in a way this program does not know, or part of it is missing.",
-            [why, None],
-        ),
-        Stands::Broken => (
-            Kind::MayBeWrong,
-            format!("Do not rely on this: what {who} signed was altered or damaged."),
-            "The signature does not fit the file. Nobody can tell from it what was changed, or where.",
-            [details, None],
-        ),
-    };
-    let longer = if signed.len() > 1 {
-        format!(
-            "{longer} This document has {} signatures, and the line speaks of the worst.",
-            signed.len()
-        )
-    } else {
-        longer.to_owned()
-    };
-    Some(saying(Subject::Signatures, kind, sentence, longer, acts))
+pub(crate) fn named(name: &SignedName) -> String {
+    let (SignedName::Certificate(name) | SignedName::File(name)) = name;
+    said(name, NAME_BYTES)
 }
 
 /// A damaged file. What a rebuild by scanning (Annex C.4) reached is all this program can say of it
@@ -145,6 +75,12 @@ fn damage(damage: Damage) -> Option<Saying> {
             "This file is damaged. It was mended for reading, and something may be missing.",
             "The list of where everything in the file stands, its cross-reference table, could not be \
              used. It was made again by looking through the whole file. The file on disk is as it was.",
+        ),
+        Damage::EndMissing => (
+            "The end of this file is missing. What was added to it last, such as a signature, is not \
+             shown.",
+            "You see the file as it was saved before that. The last save was cut off, perhaps on its way \
+             to you. Get the file again from where it came from. The file on disk is as it was.",
         ),
         Damage::PartsLost => (
             "This file is damaged, and part of it could not be read.",

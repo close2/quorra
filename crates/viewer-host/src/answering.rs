@@ -66,6 +66,12 @@ pub trait Answering {
         false
     }
 
+    /// Which signature is shown at `holding` ([`Viewer::signature`]); none from a viewer that cannot
+    /// say.
+    fn signature(&self, _holding: Holding) -> Option<usize> {
+        None
+    }
+
     /// The link `holding` names: the one under a point, or this annotation where it is one.
     ///
     /// A viewer behind a pipe says only whether a link is somewhere, so here a point has none that can be
@@ -102,6 +108,10 @@ pub const NOT_ANSWERED_YET: &str = "the document is still being read, so nothing
                                     try this again in a moment";
 
 impl Answering for Viewer {
+    fn signature(&self, holding: Holding) -> Option<usize> {
+        Viewer::signature(self, holding)
+    }
+
     fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
         Ok(Viewer::query(self, query))
     }

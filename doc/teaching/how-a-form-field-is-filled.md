@@ -427,7 +427,8 @@ committed first (`crates/viewer-core/src/viewer/pointer.rs::raise`, ADR 1592); a
 annotation raises that `/Bl` before the new annotation's `/D` (ADR 7936). The host hears
 `Event::Dirty`, which says whether a save would now write something the file does not hold — a
 comparison of the edits themselves and never of a position in the log
-(`crates/pdf-model/src/view/work.rs::Work`, ADR 9527) — and, where a script refused, `Event::Reported`. **Escape is a third command**:
+(`crates/pdf-model/src/view/work.rs::Work`, ADR 9527), and by which a window tells the first change to a
+signed document (ADR 11339) — and, where a script refused, `Event::Reported`. **Escape is a third command**:
 `Command::CancelField` reaches `editing.rs::cancel_field`, and `Open::abandon_field` logs
 `Done::AbandonField`, which puts back what the field showed before the typing began; no commit
 script runs (ADR 2756), and nothing is recalculated, since the typing calculated nothing (ADR 7654).

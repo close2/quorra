@@ -795,15 +795,29 @@ impl App {
         }
         let index = self.signed_shown.checked_rem(signatures.len()).unwrap_or(0);
         self.signed_shown = index.saturating_add(1);
-        let Some(signature) = signatures.get(index) else {
+        self.show_as_signed(index);
+    }
+
+    /// The document in front as the signature at `place` signed it, in a tab of its own beside it
+    /// (ADR 10906) — the other three windows' `show_as_signed`.
+    pub(crate) fn show_as_signed(&mut self, place: usize) {
+        let Answer::Signatures(signatures) = self.viewer.query(Query::Signatures) else {
+            return;
+        };
+        let Some(signature) = signatures.get(place) else {
             return;
         };
         let of = self.documents.focused();
-        let named = viewer_host::Named::signed_revision(&self.path, signature);
+        let (title, fits) = viewer_host::documents::as_signed(&self.viewer, of, place);
+        let named = viewer_host::Named::signed_revision(
+            &self.path,
+            title.as_deref().unwrap_or(signature),
+            fits,
+        );
         viewer_host::tell!(
             "note: opening the document as {signature} signed it, read-only (ISO 32000-2 §12.8.1)"
         );
-        self.arrivals.wait_signed(named, None, of, index);
+        self.arrivals.wait_signed(named, None, of, place);
         self.open_the_next();
     }
 
@@ -1378,6 +1392,7 @@ answers in two places"
                 self.retitle();
                 if dirty {
                     viewer_host::tell!("note: this document has unsaved changes");
+                    self.say_what_stands();
                 }
             }
             Event::Reported { page, notes, .. } => {

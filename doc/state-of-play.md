@@ -1576,8 +1576,13 @@ mutating anything**, because §7.5.6 makes a signed revision a byte prefix of th
 is opened as a second immutable `Document` and the two are diffed object by object, each change
 ranked by which *entries* the update wrote rather than by what the object is (ADRs 1043, 1049). A form field that such a change left showing other words
 than its value is named (ADR 11180).
-Shift with `o` opens that prefix in a read-only tab titled with the signature, drawn by the ordinary
-page path, every edit and save on it refused (§12.8.1 NOTE 1, ADR 3992).
+Shift with `o`, the line above the page and the menu of a signature on the page open that prefix in a
+read-only tab titled with the signature, at the page one was at, drawn by the ordinary page path, every
+edit and save on it refused (§12.8.1 NOTE 1, ADRs 3992, 11339).
+**A window says of the signatures what was found, one sentence for each finding** (`viewer_core::Finding`):
+confirmed, cannot be confirmed, or do not rely on this, and why; of several it names the one that is the
+trouble (ADRs 11337, 11338). The first change to a signed document is told once, and a file cut inside its
+last save says so (ADRs 11339, 11340).
 **All three of §12.8.2's transform methods are read, scoped by their own parameters, and ranked on
 that comparison** — `/DocMDP` against Table 257's `/P`, `FieldMDP` against Table 259's `/Action` and
 `/Fields`, and `UR` against Table 258's rights, which are a *grant* rather than a restriction, so a

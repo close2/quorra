@@ -1264,6 +1264,23 @@ impl Viewer {
         }
     }
 
+    /// Which of the document's signatures an annotation shows, by its place as
+    /// [`Command::OpenSignedRevision`] counts them: the value of the signature field the widget belongs
+    /// to (ISO 32000-2 §12.7.5.5). `None` for everything else, and for a field nobody has signed.
+    #[must_use]
+    pub fn signature(&self, holding: crate::Holding) -> Option<usize> {
+        let open = self.focused()?;
+        let widget = match holding {
+            crate::Holding::At(at) => {
+                let (page, (x, y)) = self.user_space(open, at)?;
+                let page = open.placed_page(page)?;
+                pdf_model::view::annotation_at(&open.document, page, &open.view, x, y)?
+            }
+            crate::Holding::Object(object) => object,
+        };
+        signed_revision::shown_by(open, widget)
+    }
+
     /// The file `document` was opened from, held as this viewer holds it: what a host copies under
     /// an [`crate::Event::Appended`]. A clone names the same open file and costs a reference count.
     #[must_use]

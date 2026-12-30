@@ -6,21 +6,21 @@
 //! what it means before why. So each entry has a sentence that names the thing, a few words of what it
 //! means for them, and the facts, each a sentence of its own.
 //!
-//! **No short answer says more than the facts found.** A signature's is worded from
-//! [`viewer_core::Stands`] alone, whose every value is made by the check; the name and the date are given
-//! as somebody's words, because that is all they are until an authority is named.
+//! **No short answer says more than the facts found.** A signature's is worded from its
+//! [`viewer_core::Finding`]s alone, each made by one check (`message_line::signed`); the name and the date are
+//! given as somebody's words, because that is all they are until an authority is named.
 
 use std::time::SystemTime;
 
 use pdf_syntax::Date;
-use viewer_core::{DocumentId, Facts, SignedBy, SignedName, Stands, Told, Topic, Viewer, Word};
+use viewer_core::{DocumentId, Facts, SignedBy, Told, Topic, Viewer, Word};
 
-use super::about::{self, facts_of, signer};
+use super::about::{self, facts_of, named};
 use super::kept::{self, Line, Notice};
-use super::{Kind, Saying, Subject};
+use super::{Kind, Saying, Subject, signed};
 
 /// The months, as a date is written out.
-const MONTHS: [&str; 12] = [
+pub(super) const MONTHS: [&str; 12] = [
     "January",
     "February",
     "March",
@@ -94,7 +94,7 @@ pub fn entries(name: &str, report: &[Told], facts: &Facts) -> Vec<Notice> {
     let lines = about::document(facts);
     let line_of = |subject| lines.iter().find(|line: &&Saying| line.subject == subject);
     let people = facts.signatures.as_deref().unwrap_or_default();
-    let mut worst = about::worst(people);
+    let mut worst = signed::worst(people);
     let signatures = report
         .iter()
         .filter(|told| matches!(told.topic, Topic::Signature { .. }))
@@ -117,7 +117,8 @@ pub fn entries(name: &str, report: &[Told], facts: &Facts) -> Vec<Notice> {
         }
         let mut entry = match &told.topic {
             Topic::Signature { by, word } => {
-                let mut entry = signature(name, by, *word);
+                let (mut entry, more) = signature(name, by, *word);
+                before = more;
                 if *word == Word::Signer && worst == Some(by) {
                     worst = None;
                     entry.stood = line_of(Subject::Signatures).map(|line| line.sentence.clone());
@@ -127,6 +128,12 @@ pub fn entries(name: &str, report: &[Told], facts: &Facts) -> Vec<Notice> {
             Topic::AllSignatures { authority_named } => {
                 all_signatures(name, signatures, *authority_named)
             }
+            Topic::PlacesToSign { count } => entry(
+                name,
+                Kind::CanBeDone,
+                signed::places(*count).unwrap_or_default(),
+                "Nobody has signed there. The document is no less good for it.".to_owned(),
+            ),
             topic => {
                 let (subject, heading, words) = thing(topic);
                 match subject.and_then(line_of) {
@@ -200,7 +207,10 @@ const fn thing(topic: &Topic) -> (Option<Subject>, &'static str, &'static str) {
             "The form you see and fill in is the ordinary one. What only the second one does is not done \
              here.",
         ),
-        Topic::Structure | Topic::Signature { .. } | Topic::AllSignatures { .. } => (
+        Topic::Structure
+        | Topic::Signature { .. }
+        | Topic::AllSignatures { .. }
+        | Topic::PlacesToSign { .. } => (
             None,
             "A screen reader may not say everything about this document.",
             "Some of its parts are named in a way that cannot be told in full.",
@@ -208,66 +218,19 @@ const fn thing(topic: &Topic) -> (Option<Subject>, &'static str, &'static str) {
     }
 }
 
-/// One signature: whose name it is in and its date, whether it fits the file, and what that means.
-fn signature(name: &str, by: &SignedBy, word: Word) -> Notice {
-    let (kind, answer, means) = match by.stands {
-        Stands::Confirmed => (
-            Kind::CanBeDone,
-            "It fits the file.",
-            "What you see is what was signed, and an authority you trust vouches for the signer.",
-        ),
-        Stands::SignerNotConfirmed => (
-            Kind::MayBeWrong,
-            "It fits the file.",
-            "What you see is what was signed.",
-        ),
-        Stands::ChangedSince => (
-            Kind::MayBeWrong,
-            "It was made, and later something was added to the file.",
-            "What was signed is still whole inside the file. The addition may be a second signature or a \
-             form filled in, and it may be a change the signer never saw.",
-        ),
-        Stands::Undecided => (
-            Kind::MayBeWrong,
-            "Whether it fits the file cannot be told.",
-            "This program does not know the way it was made, or part of it is missing or cannot be read. \
-             Take it as if it were not there.",
-        ),
-        Stands::Broken => (
-            Kind::MayBeWrong,
-            "It does not fit the file.",
-            "Do not rely on it. What was signed was changed or damaged, or the signature is not the \
-             signer's, or it leaves part of the file out.",
-        ),
-    };
-    let whose = match (word, by.stands, &by.name) {
-        (Word::TimeStamp, ..) => {
-            "It is an authority's word about when the document existed, and nobody's signature under what \
-             it says."
-        }
-        (Word::Rights, ..) => {
-            "It lets certain programs do more with the file, and is nobody's signature under what it says."
-        }
-        (Word::Signer, Stands::Confirmed, _) => "",
-        (Word::Signer, _, Some(SignedName::Certificate(_))) => {
-            "The name is the one in the certificate that came with the file. Whether it is that person's \
-             is not confirmed."
-        }
-        (Word::Signer, _, Some(SignedName::File(_))) => {
-            "The name was typed into the file, and nothing here bears it out."
-        }
-        (Word::Signer, _, None) => "Who signed is not confirmed.",
-    };
-    let words = [answer, means, whose];
-    let words: Vec<&str> = words.into_iter().filter(|part| !part.is_empty()).collect();
-    entry(name, kind, heading(by, word), words.join(" "))
+/// One signature: whose name it is in and its date, what its check came to, and what that means. Beside
+/// it, whatever else was found, which stands first among its facts.
+fn signature(name: &str, by: &SignedBy, word: Word) -> (Notice, Vec<String>) {
+    let (kind, words, more) = signed::entry(by, word);
+    (entry(name, kind, heading(by, word), words), more)
 }
 
 /// Whose name a signature is in, and the date it states.
 fn heading(by: &SignedBy, word: Word) -> String {
-    let named = signer(by);
-    let mut heading = match (word, named, by.stands) {
-        (Word::Signer, Some(named), Stands::Confirmed) => format!("Signed by {named}"),
+    let named = by.name.as_ref().map(named);
+    let mut heading = match (word, named, by.vouched_for) {
+        // Whoever vouches for the certificate does not vouch for bytes it does not fit.
+        (Word::Signer, Some(named), true) if by.fits() => format!("Signed by {named}"),
         (Word::Signer, Some(named), _) => format!("Signed in the name of {named}"),
         (Word::Signer, None, _) => "Signed without a name".to_owned(),
         (Word::TimeStamp, Some(named), _) => format!("Time stamp in the name of {named}"),
@@ -283,9 +246,15 @@ fn heading(by: &SignedBy, word: Word) -> String {
     heading
 }
 
+/// The day of `at` as a person writes it; `None` for a month there is not.
+pub(crate) fn on_the_day(at: Date) -> Option<String> {
+    let month = MONTHS.get(usize::from(at.month).checked_sub(1)?)?;
+    Some(format!("{} {month} {}", at.day, at.year))
+}
+
 /// `at` as a person writes it, in the time of the place it states; `None` for a month there is not.
 fn written(at: Date) -> Option<String> {
-    let month = MONTHS.get(usize::from(at.month).checked_sub(1)?)?;
+    let day = on_the_day(at)?;
     let zone = match at.offset {
         None => String::new(),
         Some(0) => " UTC".to_owned(),
@@ -296,10 +265,7 @@ fn written(at: Date) -> Option<String> {
             minutes.unsigned_abs() % 60
         ),
     };
-    Some(format!(
-        "{} {month} {} at {:02}:{:02}{zone}",
-        at.day, at.year, at.hour, at.minute
-    ))
+    Some(format!("{day} at {:02}:{:02}{zone}", at.hour, at.minute))
 }
 
 /// What is said once for all the signatures: what this program can know of a signer.

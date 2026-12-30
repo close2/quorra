@@ -3,7 +3,8 @@
 
 use pdf_syntax::Date;
 use viewer_core::{
-    Command, DocumentId, Facts, SignedBy, SignedName, Stands, Told, Topic, Viewer, Word,
+    Command, DocumentId, Facts, Finding, Outcome, SignedBy, SignedName, Since, Told, Topic, Viewer,
+    Word,
 };
 
 use super::super::kept::{self, Notice};
@@ -12,20 +13,15 @@ use super::{entries, keep, of_a_page, written};
 
 const ONE: DocumentId = DocumentId(1);
 
-/// Every way a signature may stand.
-const EVERY: [Stands; 5] = [
-    Stands::Confirmed,
-    Stands::SignerNotConfirmed,
-    Stands::ChangedSince,
-    Stands::Undecided,
-    Stands::Broken,
-];
-
-fn by(name: &str, stands: Stands) -> SignedBy {
+fn by(name: &str, findings: &[Finding]) -> SignedBy {
     SignedBy {
+        place: 0,
         name: Some(SignedName::Certificate(name.to_owned())),
         at: Date::parse("D:20210303140500Z"),
-        stands,
+        allows: None,
+        since: Since::Nothing,
+        vouched_for: findings.is_empty(),
+        findings: findings.to_vec(),
     }
 }
 
@@ -57,7 +53,7 @@ fn sentence(notice: &Notice) -> &str {
 /// the line above the page speaks of is where that line's button leads.
 #[test]
 fn a_signature_is_one_entry() {
-    let people = [by("Ada", Stands::Confirmed), by("Ben", Stands::Broken)];
+    let people = [by("Ada", &[]), by("Ben", &[Finding::Altered])];
     let facts = Facts {
         signatures: Some(people.to_vec()),
         ..Facts::default()
@@ -89,32 +85,38 @@ fn a_signature_is_one_entry() {
     assert_eq!(led_to, [false, true, false]);
 }
 
-/// The short part says that a signature fits, who signed, or that nothing came after it only where the
-/// check found that, and never calls one valid.
+/// The short part says the result every finding has, says that a signature is confirmed only where
+/// nothing was found, and never calls one valid.
 #[test]
 fn no_short_answer_is_stronger_than_the_facts() {
-    for stands in EVERY {
+    let mut every: Vec<Vec<Finding>> = Finding::EVERY.iter().map(|one| vec![*one]).collect();
+    every.push(Vec::new());
+    for findings in every {
         for word in [Word::Signer, Word::TimeStamp, Word::Rights] {
-            let topic = Topic::Signature {
-                by: by("Ada", stands),
-                word,
-            };
+            let by = by("Ada", &findings);
+            let (outcome, fits) = (by.outcome(), by.fits());
+            let topic = Topic::Signature { by, word };
             let entry = entries("a.pdf", &[told(topic, &["a fact"])], &Facts::default()).remove(0);
             let short = format!("{} {}", sentence(&entry), entry.words);
-            let fits = matches!(stands, Stands::Confirmed | Stands::SignerNotConfirmed);
-            assert_eq!(short.contains("It fits the file."), fits, "{short}");
-            assert_eq!(short.contains("What you see is"), fits, "{short}");
+            let of_a_person = word == Word::Signer;
+            if of_a_person {
+                let result = match outcome {
+                    Outcome::Confirmed => "Confirmed.",
+                    Outcome::CannotBeConfirmed => "Cannot be confirmed: ",
+                    Outcome::DoNotRely => "Do not rely on this: ",
+                };
+                assert!(entry.words.starts_with(result), "{short}");
+            }
+            if !fits {
+                assert!(!short.contains("It fits the file"), "{short}");
+                assert!(!short.contains("Unchanged"), "{short}");
+            }
             assert_eq!(
                 short.contains("Signed by"),
-                stands == Stands::Confirmed && word == Word::Signer,
+                outcome == Outcome::Confirmed && of_a_person,
                 "{short}"
             );
-            assert_eq!(
-                short.contains("not confirmed"),
-                stands != Stands::Confirmed && word == Word::Signer,
-                "{short}"
-            );
-            assert_eq!(short.contains("nobody's signature"), word != Word::Signer);
+            assert_eq!(short.contains("nobody's signature"), !of_a_person);
             assert!(!short.to_lowercase().contains("valid"), "{short}");
         }
     }

@@ -108,6 +108,15 @@ pub(crate) enum Reached {
     AtAPlace,
 }
 
+/// Which signature's signed revision a document is shown as.
+#[derive(Debug)]
+pub(crate) struct SignedView {
+    /// The sentence [`crate::Query::Signatures`] names the signature with.
+    pub(crate) named: String,
+    /// Whose it is, for a window.
+    pub(crate) shown: crate::ShownAsSigned,
+}
+
 /// One document, open.
 #[derive(Debug)]
 pub(crate) struct Open {
@@ -415,12 +424,12 @@ pub(crate) struct Open {
     /// the credential takes them, and a reopen without one drops them with the document it
     /// replaces (`viewer::authorizing`).
     pub(crate) authorizing: Vec<Withheld>,
-    /// Which signature's signed revision this document is, where it was opened as one, in the
-    /// sentence [`crate::Query::Signatures`] names it with (`doc/questions/A1198`, ADR 3992).
+    /// Which signature's signed revision this document is, where it was opened as one
+    /// (`doc/questions/A1198`, ADR 3992).
     ///
     /// `Some` makes the document read-only: every edit and every save is refused, because what
     /// it shows is the document as that signature signed it and nothing after.
-    pub(crate) signed_view: Option<String>,
+    pub(crate) signed_view: Option<SignedView>,
     /// The sheet of a print operation that has been granted, or nothing.
     ///
     /// **`Some` is §8.11.4.5's "duration of the print operation"**, and the two things that end

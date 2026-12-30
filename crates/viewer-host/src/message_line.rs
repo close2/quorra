@@ -29,6 +29,7 @@ use crate::saving::SaveTo;
 pub mod about;
 pub mod kept;
 pub mod room;
+mod signed;
 pub mod told;
 
 #[cfg(test)]
@@ -94,6 +95,8 @@ pub enum Subject {
     LeftUnsaved,
     /// A file that did not open.
     NotOpened,
+    /// What a change does to the document's signatures.
+    SignedAndChanged,
     /// How the document's signatures stand.
     Signatures,
     /// The file is damaged.
@@ -188,6 +191,9 @@ pub enum Reply {
     PutBack,
     /// What was not saved is thrown away.
     ThrowAway,
+    /// The document opens as it was signed, beside the one in front, by the signature at this place
+    /// ([`viewer_core::SignedBy::place`]).
+    ShowSigned(usize),
     /// What is changed in this document is kept against a crash although it has a password (ADR
     /// 11292).
     KeepAnyway,

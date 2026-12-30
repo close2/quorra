@@ -111,6 +111,7 @@ mod script_question;
 mod scripting;
 mod search;
 mod select;
+mod signed;
 mod submitted;
 mod told;
 mod viewer;
@@ -132,7 +133,7 @@ pub use event::{
     Associated, Event, Extraction, Found, Media, MediaOperation, Recording, RenderRequest, Screen,
     SoundData,
 };
-pub use facts::{Damage, Facts, SignedBy, SignedName, Stands};
+pub use facts::{Damage, Facts, ShownAsSigned};
 pub use interact::states_a_pdf_header;
 pub use located::Located;
 pub use notes::is_a_repair;
@@ -163,6 +164,9 @@ pub use recipient::RecipientSecret;
 pub use saves::SaveNumber;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};
 pub use scripting::{ScriptAsks, ScriptRunners, Scripting};
+pub use signed::{
+    About as FindingAbout, Allows, Day, Finding, Outcome, SignedBy, SignedName, Since,
+};
 pub use told::{Told, Topic, Word};
 // §7.6.4.1's password is `pdf-syntax`'s type, named here for the hosts that hand it on
 // (`doc/adr/5680`).
