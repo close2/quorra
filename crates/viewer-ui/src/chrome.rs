@@ -52,24 +52,30 @@ use viewer_core::{Layer, Moment};
 
 use listing::{Listed, Listing};
 
+mod about;
 mod archive;
 mod commands;
 mod context_menu;
+mod list;
 mod listing;
 mod message_line;
 mod panel_keys;
 mod print;
 mod rich;
 mod spoken;
+mod tools;
 
+pub use about::Said;
 pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
 pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
+pub use list::{ListCard, ListPress};
 pub use message_line::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
 };
 pub use print::{a_page, print_card};
 pub use spoken::panel_aloud;
+pub use tools::{StripPlace, TOOLS_HEIGHT, ToolPart, ToolStrip, TypedField, moved_down};
 
 /// How wide the panel is, in logical pixels.
 ///
@@ -1058,6 +1064,13 @@ enum Marker {
         /// Whether what can be done with it is showing.
         open: bool,
     },
+    /// The same on *All That Is Known About This File* and on each thing under it (ADR 11314).
+    Known {
+        /// Nothing for the heading, and from one on the things under it.
+        at: usize,
+        /// Whether what is beneath it is showing.
+        open: bool,
+    },
     /// The picture a §12.3.5 row carries: Table 153's `/View T` "small icon", and §12.3.6's
     /// larger thumbnail and preview.
     ///
@@ -1080,8 +1093,7 @@ enum Act {
     Extract(String),
     /// §12.3.4: show this page, by its zero-based index.
     GoTo(usize),
-    /// Something of *What I Changed*: a line's place, going back to it, taking it out, or the list
-    /// copied.
+    /// Something of *What I Changed*, or something said of the document in *About*.
     Change(viewer_host::RowAction),
 }
 
@@ -1121,6 +1133,8 @@ struct Row {
     line: Option<Moment>,
     /// Whether the label is struck through.
     struck: bool,
+    /// The line typed into in the place of [`Self::detail`].
+    typed: Option<Said>,
 }
 
 impl Row {
@@ -1139,6 +1153,7 @@ impl Row {
             image: None,
             line: None,
             struck: false,
+            typed: None,
         }
     }
 }
@@ -1302,7 +1317,7 @@ pub enum Hit {
         on: bool,
     },
     /// Something of *What I Changed*: a line's place, going back to it, taking it out, or the list
-    /// copied.
+    /// copied; or something of *About*: a line to type in, what is said in it, a thing taken out.
     Change(viewer_host::RowAction),
     /// The sidebar changed shape — a tab, a disclosure — and wants drawing again.
     Redraw,
@@ -1326,6 +1341,12 @@ pub struct Sidebar {
     toggled: std::collections::BTreeSet<usize>,
     /// The lines of *What I Changed* under which what can be done with them is showing.
     opened: std::collections::BTreeSet<Moment>,
+    /// Which of the things known show what is beneath them, by [`Marker::Known`]'s numbers.
+    known: std::collections::BTreeSet<usize>,
+    /// The largest line of the first page, where the document needs a title.
+    from_the_page: Option<String>,
+    /// The line of *About* typed into.
+    said: Option<Said>,
     /// How far each list is scrolled, in logical pixels, never negative.
     scroll: [f32; 6],
     /// Which row the pointer is over, for the hover highlight.
@@ -1677,6 +1698,10 @@ impl Sidebar {
                         self.disclose_line(at);
                         Hit::Redraw
                     }
+                    Marker::Known { at, .. } => {
+                        self.disclose_known(at);
+                        Hit::Redraw
+                    }
                     // §8.11.4.3 on `/Locked`: "[t]he state of a locked group cannot be changed
                     // through the user interface of an interactive PDF processor." So the switch is
                     // drawn — a person is entitled to see the state — and clicking it does nothing.
@@ -1691,6 +1716,11 @@ impl Sidebar {
                     }
                 });
             }
+        }
+        if let (Marker::Known { at, .. }, Act::None) = (row.marker, &row.act) {
+            // Its name does nothing else.
+            self.disclose_known(at);
+            return Some(Hit::Redraw);
         }
         Some(row.act.into())
     }
@@ -1923,6 +1953,7 @@ impl Sidebar {
                 image: None,
                 line: None,
                 struck: false,
+                typed: None,
             });
             if item.children.is_empty() {
                 continue;
@@ -1939,11 +1970,9 @@ impl Sidebar {
         }
     }
 
-    /// §14.3.3's information, and under it what the person changed.
+    /// What the document says of itself, and under it what the person changed.
     fn document_rows(&self, content: Content<'_>, out: &mut Listing) {
-        for row in &viewer_host::property_rows(content.information, content.metadata) {
-            out.push(shared_row(row));
-        }
+        self.about_rows(content, out);
         for row in content.changes {
             let mut drawn = changes_row(row, None);
             let open = drawn.line.is_some_and(|at| self.opened.contains(&at));
@@ -1990,7 +2019,11 @@ impl Sidebar {
             let middle = baseline - size * 0.28;
             rectangle(list, (indent, middle, after - indent, scale), row.colour);
         }
-        if let Some(detail) = &row.detail {
+        if let Some(said) = &row.typed {
+            let left = after + 6.0 * scale;
+            let room = width - left - 6.0 * scale;
+            about::draw_the_line(list, chrome, said, (left, room, baseline), scale);
+        } else if let Some(detail) = &row.detail {
             let (left, baseline) = if row.line.is_some() {
                 (indent, baseline + row_height * 0.9)
             } else {
@@ -2542,7 +2575,9 @@ fn draw_marker(list: &mut DisplayList, marker: Marker, centre: (f32, f32), scale
     let (cx, cy) = centre;
     match marker {
         Marker::None => {}
-        Marker::Disclosure { open, .. } | Marker::Line { open, .. } => {
+        Marker::Disclosure { open, .. }
+        | Marker::Line { open, .. }
+        | Marker::Known { open, .. } => {
             let size = 7.0 * scale;
             let (half, reach) = (size * 0.5, size * 0.45);
             let corners = if open {
@@ -2699,16 +2734,25 @@ impl About {
         self.scroll = line * NOTICE_SIZE * NOTICE_LEADING;
     }
 
-    /// Scrolls the notice by a number of **logical** pixels, clamped to its own ends.
-    pub fn scroll(&mut self, by: f32, notice: &str, height: u32, scale: f32) {
+    /// The line of the text that stands first on the card.
+    #[must_use]
+    pub fn first_line(&self) -> usize {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the scroll is never negative, and a text has thousands of lines at most"
+        )]
+        let line = (self.scroll / (NOTICE_SIZE * NOTICE_LEADING)).round() as usize;
+        line
+    }
+
+    /// Scrolls the notice, of `lines` lines, by a number of **logical** pixels, clamped to its own ends.
+    pub fn scroll(&mut self, by: f32, lines: usize, height: u32, scale: f32) {
         #[expect(
             clippy::cast_precision_loss,
             reason = "a line count and a window height, both thousands at most"
         )]
-        let (lines, tall) = (
-            notice.lines().count() as f32,
-            height as f32 / scale.max(0.01),
-        );
+        let (lines, tall) = (lines as f32, height as f32 / scale.max(0.01));
         let content = lines * NOTICE_SIZE * NOTICE_LEADING;
         let furthest = (content - (tall - NOTICE_MARGIN * 4.0)).max(0.0);
         self.scroll = (self.scroll + by).clamp(0.0, furthest);
@@ -4292,6 +4336,8 @@ pub struct QuestionCard {
     /// 1628): the title naming the document, the keys that answer it, and the entry an
     /// `app.response` is typed into.
     script: Option<ScriptAsked>,
+    /// What the two keys do, where the question says so itself.
+    answers: Option<viewer_host::restriction::Answers>,
 }
 
 /// A script's question as [`QuestionCard`] holds it.
@@ -4319,6 +4365,17 @@ impl QuestionCard {
         self.shown = true;
         self.reasons.clone_from(&words.reasons);
         self.choice.clone_from(&words.choice);
+        self.answers = None;
+    }
+
+    /// [`Self::ask`], where the two keys do what `answers` say (ADR 11126, sentence 4).
+    pub fn ask_with(
+        &mut self,
+        words: &viewer_host::Question,
+        answers: viewer_host::restriction::Answers,
+    ) {
+        self.ask(words);
+        self.answers = Some(answers);
     }
 
     /// Puts a script's question up: `app.alert`'s message with the keys for its buttons, or
@@ -4384,18 +4441,18 @@ impl QuestionCard {
         self.reasons = String::new();
         self.choice = String::new();
         self.script = None;
+        self.answers = None;
     }
 
     /// The line that names each key and the answer it gives.
     fn keys(&self) -> String {
-        match &self.script {
-            Some(asked) => asked.keys.clone(),
-            None => format!(
-                "Enter — {}   ·   Escape — {}",
-                viewer_host::restriction::GO_AHEAD,
-                viewer_host::restriction::DO_NOT
-            ),
+        if let Some(asked) = &self.script {
+            return asked.keys.clone();
         }
+        let answers = self
+            .answers
+            .unwrap_or(viewer_host::restriction::Answers::GO_AHEAD_OR_NOT); // not a repair: the card's usual two.
+        format!("Enter — {}   ·   Escape — {}", answers.yes, answers.no)
     }
 
     /// The card's lines in a window `tall` device pixels high, each with whether it is this program's own,
@@ -5355,8 +5412,12 @@ mod tests {
             .map(|(depth, _, note)| (depth, note));
         assert_eq!(
             heading,
-            Some((1.0, "ISO 32000-2 §O.2.1's ef parameter")),
-            "the act heads its levels at the operations' depth, with its clause"
+            Some((
+                1.0,
+                "Opening a file carried inside the document, where the address of the \
+                         document asks for it"
+            )),
+            "the act heads its levels at the operations' depth, with what it is"
         );
         let mut card = RestrictionsCard::default();
         card.toggle(restrictions.rows());

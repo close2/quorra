@@ -276,6 +276,7 @@ pub trait PresentationPump: NativeWindow {
         } else {
             ("hidden", "is parked")
         };
+        // exact words: for a trace, which no window shows.
         let held = if state.clock.is_some() {
             "§12.4.4.1's clock"
         } else {
@@ -391,7 +392,7 @@ pub(crate) fn follow_the_files<W: NativeWindow + ?Sized>(
     if state.fresh_copy_for == Some(document) {
         state.fresh_copy_for = None;
     }
-    state.copy_to.take_if(|(copied, _)| *copied == document);
+    state.copy_to.take_if(|copy| copy.document == document);
     if matches!(event, viewer_core::Event::Opened { .. }) {
         // What waited behind a page's read was given for the file that stood here (ADR 9993).
         let waited = crate::kept_edits::take_what_waits_for_the_last_file(queue, document);

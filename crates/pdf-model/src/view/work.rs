@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_syntax::ObjectId;
 
 use super::added_pages::Pages;
+use super::information::Said;
 use super::script_model::Property;
 use super::{Added, Entry, Filed, Placement, ViewState};
 use crate::forms_data::Import;
@@ -44,6 +45,8 @@ pub struct Work {
     filed: Vec<Filed>,
     /// The files taken out.
     unfiled: Vec<Vec<u8>>,
+    /// What was said of the document itself.
+    said: Said,
     /// The properties scripts set that a save writes.
     drawn: BTreeMap<ObjectId, Vec<Property>>,
     /// Which of them were set on one widget of its field alone.
@@ -73,6 +76,7 @@ static NONE: Work = Work {
     regrouped: BTreeMap::new(),
     filed: Vec::new(),
     unfiled: Vec::new(),
+    said: Said::none(),
     drawn: BTreeMap::new(),
     one_widget: BTreeSet::new(),
     annotations_hidden: BTreeMap::new(),
@@ -99,6 +103,7 @@ impl ViewState {
             regrouped,
             filed,
             unfiled,
+            said,
             scripting,
             optional_content: _,
             hidden_forms: _,
@@ -153,6 +158,7 @@ impl ViewState {
             regrouped: regrouped.clone(),
             filed: filed.clone(),
             unfiled: unfiled.clone(),
+            said: said.clone(),
             drawn: scripting.drawn.clone(),
             one_widget: scripting.one_widget.clone(),
             annotations_hidden: scripting.annotations.hidden.clone(),
@@ -194,6 +200,7 @@ impl ViewState {
             regrouped,
             filed,
             unfiled,
+            said,
             drawn,
             one_widget,
             annotations_hidden,
@@ -210,6 +217,7 @@ impl ViewState {
             || *regrouped != self.regrouped
             || *filed != self.filed
             || *unfiled != self.unfiled
+            || *said != self.said
             || *drawn != self.scripting.drawn
             || *one_widget != self.scripting.one_widget
             || *annotations_hidden != self.scripting.annotations.hidden

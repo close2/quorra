@@ -53,9 +53,9 @@ prints on its terminal, once the first page is on the screen, is read off a `dev
 under Xvfb — one sentence a line:
 
 ```text
-note: this document is signed by Paul Frey (Qualified Signature) (the name in the signer's certificate, which the file carries), reason: Scopo della firma: Genehmigt, at 2011-01-17T23:52:39+01:00 as the file states it in /M
-note: and that signature verifies under the 2048-bit RSA (PKCS #1 v1.5) key in a certificate the file itself carries, directly over the bytes its /ByteRange names — so those bytes are the ones that were signed and none of them has changed since
-note: that signature carries a timestamp of its own (§12.8.3.3.1's unsigned signature timestamp attribute, RFC 3161 Appendix A), stating genTime 20110117225318.526Z. The imprint inside it is the digest of this signature's own bytes. Whether the authority that issued it is one to believe is the same unanswered question as above
+note: this document is signed by Paul Frey (Qualified Signature) (the name in the signer's certificate, which the file carries), reason: Scopo della firma: Genehmigt, at 2011-01-17T23:52:39+01:00 as the file states it
+note: and that signature verifies under the 2048-bit RSA (PKCS #1 v1.5) key in a certificate the file itself carries, directly over the signed part of the file — so those bytes are the ones that were signed and none of them has changed since
+note: that signature carries a timestamp of its own, of 20110117225318.526Z, made for this signature (ISO 32000-2 §12.8.3.3.1's unsigned signature timestamp attribute, RFC 3161 Appendix A: the genTime it states, and the imprint inside it is the digest of this signature's own bytes). Whether the authority that issued it is one to believe is the same unanswered question as above
 note: of the three questions a signature asks, this program answers two: whether the bytes it covers changed since it was signed (§12.8.1's digest, recomputed above) and whether the signature verifies under the public key in the certificate the file itself carries (§12.8.3.3.1). It does not answer the third — it has no certificate store and makes no network request, so it does not know whether that certificate belongs to anyone you have reason to believe. It says whether a certificate was revoked only from the material the file itself carries, and only once somebody names a certification authority to end the chain at, which nobody has done for this reading. A signature that verifies here was made by whoever holds the key in a certificate that arrived with the document, which is not the same as a valid signature. Nothing here says valid
 ```
 
@@ -135,7 +135,8 @@ those bytes still hash to what the signature recorded?
    fields unwalked. A field whose `/FT` is `/Sig`, its own or the one it inherits from the field
    above (Table 226), and whose `/V` is a dictionary is handed to `crates/pdf-signature/src/signature.rs::read`, which makes Table 255's
    `Signature` — and answers `None` for a dictionary with neither `/ByteRange` nor `/Contents`,
-   which is a field prepared for a signature and never signed. `notes.rs`'s `every_signature` adds
+   which is a field prepared for a signature and never signed, and is counted as a place still to sign at
+   (`signature.rs::places_not_signed`). `notes.rs`'s `every_signature` adds
    the two signatures §12.8.6's `/Perms` names (the `/DocMDP` and `/UR3` ones), which may be
    reachable from nowhere else. A usage rights signature is referenced from `/Perms` alone, so a
    later update that wrote a catalog without it would hide it; `signature.rs::usage_rights_signatures`
@@ -165,7 +166,10 @@ those bytes still hash to what the signature recorded?
    `crates/pdf-signature/src/verdict/binding.rs::Binding` measures the range against the file
    (`Binding::of_range`): the gap must hold only the signature value, where
    `Excluded::TheSignatureValue`, `Excluded::TheDigitsOfTheSignatureValue` and `Excluded::Nothing`
-   hide nothing, and the range must cover its revision (`Signature::covers_its_revision`). Stage 5's
+   hide nothing, and the range must cover its revision (`Signature::covers_its_revision`). A range that goes
+   on behind the last byte is told apart from one that fits no file (`Unbound::EndsPastTheFile`, ADR 11337),
+   and a file cut inside its last save, which opens as the save before it, is known by the objects behind
+   its last `startxref` (`signature.rs::ends_in_an_unfinished_save`, ADR 11340). Stage 5's
    verdict reads that `Binding`, so a range that hides bytes is never called valid (§12.8.1,
    ADR 3937).
 4. **The recorded digest is found by the `/SubFilter`, never by trying.** `Signature::integrity`
@@ -218,7 +222,7 @@ flowchart TD
 `crates/pdf-signature/src/cms.rs` (`signed_data`), `crates/pdf-signature/src/eddsa.rs`,
 `crates/pdf-signature/src/verdict/binding.rs` (`Binding`, `of_range`),
 `crates/viewer-core/src/notes.rs` (`every_signature`, `range_notes`), ADR 0215, ADR 0812, ADR 2814,
-ADR 3230, ADR 3937, ADR 4063 and ADR 9038.
+ADR 3230, ADR 3937, ADR 4063, ADR 9038, ADR 11337 and ADR 11340.
 Redraw it when a new `/SubFilter` places its digest somewhere else, when the walk starts to depend on
 `/SigFlags`, or when a route other than `EdDSA`'s starts holding the signed bytes in memory. A test of this stage's
 behaviour over real files is `crates/pdf-signature/tests/signatures.rs`.
@@ -447,7 +451,7 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    statement its issuer made and an expiry window does not withdraw it (ADR 1067). Nothing here
    opens a socket.
 4. **The instant is proven, not read.** `viewer-core`'s `notes.rs::signatures` asks the path at a
-   `BestSignatureTime`: the reader's clock, unless something proved the signature existed earlier —
+   `BestSignatureTime`, which `notes.rs::time_it_is_judged_at` chooses: the reader's clock, unless something proved the signature existed earlier —
    a §12.8.5 document timestamp that vouches for it (`timestamp.rs::Link::vouches_for`: its range
    covers every byte up to the signature's end and its imprint is the digest of that range, ADR
    9039), or the signature's own RFC 3161 timestamp attribute — and
@@ -495,7 +499,7 @@ flowchart TD
 (`Time::usable`), `crates/pdf-signature/src/trusted_list.rs` (`listed_anchors`),
 `crates/pdf-signature/src/signature.rs` (`trust`, `trust_beside`, `StoredCertificates`,
 `with_stored`), `crates/viewer-core/src/notes.rs`
-(`signatures`, `verdicts`, `BestSignatureTime`'s use, `listed_or_local`, `candidates`, `trust_as_of`, `signature_timestamps_instant`),
+(`signatures`, `time_it_is_judged_at`, `verdicts`, `BestSignatureTime`'s use, `listed_or_local`, `candidates`, `trust_as_of`, `signature_timestamps_instant`),
 `crates/viewer-core/src/command.rs` (`Trust`, `RevocationMaterial`), `crates/viewer-host/src/policy.rs`,
 `crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
 `crates/viewer-host/src/revocation_fetch.rs`,
@@ -746,14 +750,24 @@ or when a broken constraint stops withholding the verdict of stage 5.
    `crates/viewer-core/src/open/deferred.rs::about` — a `OnceLock`, so a second asking is free,
    which `forget_about` drops when `Command::Trust` changes whom the reader believes or a fetched
    policy copy arrives, or revocation material that reads as its kind (ADR 8366); a report that was being made under what has been dropped is dropped with it and made
-   again. Every window prints each sentence as a `note:` line and keeps it in *Notices*
-   (`crates/viewer-ui/src/bin/quorra/dispatch.rs`, `crates/viewer-host/src/native_window.rs`).
+   again. Every window prints each sentence as a `note:` line
+   (`crates/viewer-ui/src/bin/quorra/dispatch.rs`, `crates/viewer-host/src/native_window.rs`), and *Notices* has
+   them by what they are about: `Viewer::report` cuts the report into topics (`crates/viewer-core/src/told.rs`),
+   and `crates/viewer-host/src/message_line/told.rs` makes one entry of each signature, the result and its reason
+   first and the sentences beneath it as facts, without the brackets that state a source
+   (`crates/viewer-host/src/plain.rs`, ADRs 11304, 11307, 11337), and
+   of the sentence that the signatures are still being checked one entry for each document, however often it was said
+   (ADR 11390).
 5. **One line above the page says it to anybody.** The same walk over the signatures leaves a value beside
-   the sentences: for each signature of a person, who signed and how it stands, `Stands`
-   (`notes.rs::signed_by`, `crates/viewer-core/src/facts.rs`). A usage rights signature and a time stamp
-   are no person's word and leave none. `Stands::Confirmed` is made only of a `Valid`, so the line
-   cannot say more than the verdict does. A window shows the worst of them in one plain sentence
-   (`crates/viewer-host/src/message_line/about.rs`, ADR 11213).
+   the sentences: for each signature of a person, who signed, the date it states and each thing the check found
+   against it, a `Finding`, the gravest first (`notes.rs::signed_by`, `crates/viewer-core/src/signed.rs`,
+   `crates/viewer-core/src/facts.rs`, ADR 11337). A usage rights signature and a time stamp
+   are no person's word: the line does not speak of them, and *Notices* says whose word they are. Whatever keeps the
+   verdict from being a `Valid` is a finding, and `Outcome::Confirmed` is a signature with none, so the line
+   cannot say more than the verdict does. A window words each finding once and says the gravest, how many
+   signatures do not hold and whose (`crates/viewer-host/src/message_line/signed.rs`, reached through
+   `crates/viewer-host/src/message_line/about.rs`, ADRs 11213, 11338). The same line tells the first change to a
+   signed document, once (ADR 11339).
 
 The example's four lines are all `about_one`'s and `signatures`' wording: the signer, the
 verification (which settles the digest, so `changed` is not said), the signature's own timestamp,
@@ -775,7 +789,7 @@ flowchart TD
     WORDS["notes.rs::about_one and verdicts: changed, verifies, the verdict and its instant"]
     CLOSE["signatures: store, timestamps, anchors, the three questions"]
     EVENT["report_the_document: Event::Reported, page None"]
-    WINDOW["the window: every sentence in Notices, and one line for the worst signature<br/>ADR 11213"]
+    WINDOW["the window: an entry for each signature in Notices, and one line for the worst<br/>ADRs 11213, 11307"]
 
     I --> OF
     BINDING --> REACHED
@@ -807,7 +821,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185 and ADR 11213, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213, ADR 11304, ADR 11307, ADR 11337, ADR 11338, ADR 11339 and ADR 11390, `crates/viewer-host/src/plain.rs`, `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-core/src/signed.rs`, `crates/viewer-host/src/message_line/signed.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

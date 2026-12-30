@@ -125,6 +125,12 @@ impl ViewState {
         }
     }
 
+    /// Whether the page is one a person fills in at a host with no controls of its own.
+    fn is_operated(&self) -> bool {
+        self.widget_appearances == super::WidgetAppearances::Operated
+            && self.purpose == crate::optional_content::Purpose::View
+    }
+
     /// The flag changes an import made to this widget's field, which stand under a person's
     /// entry as well as under the imported value (ADR 3965).
     pub(super) fn imported_flags(&self, widget: ObjectId) -> crate::forms_data::FlagChange {
@@ -175,6 +181,7 @@ impl ViewState {
             displayed: self.displayed(annotation),
             scripted: self.scripted(annotation),
             snapshot: self.shows_snapshot(annotation),
+            operated: self.is_operated(),
             layers: self.optional_content.as_ref(),
             past_read_only: self.reaches_read_only(),
         }
@@ -214,6 +221,7 @@ impl ViewState {
                 paper: self.paper,
                 layers: self.optional_content.as_ref(),
                 past_read_only: self.reaches_read_only(),
+                operated: self.is_operated(),
                 ..AnnotationView::default()
             },
         }

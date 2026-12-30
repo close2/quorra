@@ -248,7 +248,7 @@ fn with_no_runner_the_scripts_refusal_is_said() {
     events.extend(point(&mut viewer, on, PointerAction::Released));
     let refused = said(&events)
         .into_iter()
-        .filter(|note| note.contains("declines — JavaScript"))
+        .filter(|note| note.contains("was not done — JavaScript"))
         .count();
     assert!(refused >= 4, "{events:?}");
 }
@@ -360,9 +360,9 @@ fn with_no_runner_an_outline_items_script_is_refused_out_loud() {
     let mut viewer = opened(None);
     let events: Vec<Event> = viewer.handle(Command::Activate(OUTLINE_ITEM)).collect();
     assert!(
-        said(&events)
-            .iter()
-            .any(|note| note.contains("this item declines — JavaScript")),
+        said(&events).iter().any(
+            |note| note.contains("this item asks for something that was not done — JavaScript")
+        ),
         "{events:?}"
     );
 }

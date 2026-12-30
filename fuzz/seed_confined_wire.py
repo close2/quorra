@@ -163,6 +163,7 @@ QUERIES = {
     "ARTICLES": b"",
     "THUMBNAIL": usize(0),
     "PROPERTIES": b"",
+    "TITLE_ON_THE_PAGE": b"",
     "OPENING": b"",
     "PREFERENCES": b"",
     "POPUPS": b"",

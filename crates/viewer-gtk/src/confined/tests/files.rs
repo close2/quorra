@@ -8,8 +8,8 @@ use viewer_core::{Event, PointerAction, Purpose};
 
 use super::panels::a_document;
 use super::pointer::{both_sides, hover, on_page_one, point};
+use super::shown_of_the_worker;
 use super::{a_window_confined, nothing_restricted, turn_until, written};
-use crate::confined::of_the_worker;
 
 /// One page of 300 by 200 points whose §12.5.6.5 link over [20 20 120 50] is a Table 203 remote
 /// go-to to `name`'s page two (`/D [1 /Fit]`, the integer form a remote destination takes).
@@ -215,7 +215,7 @@ fn a_remote_go_to_refused_is_said_and_opens_nothing() {
     ) else {
         panic!("the refuse level refuses");
     };
-    let why = of_the_worker(why);
+    let why = shown_of_the_worker(why);
     turn_until(&window, "said the refusal", |window| {
         window.said.as_deref() == Some(why.as_str())
     });
@@ -278,7 +278,7 @@ fn launch(stem: &str, bytes: &[u8], level: viewer_host::LaunchedDocuments) -> St
     else {
         panic!("the file is one the level does not hand over");
     };
-    let said = of_the_worker(said);
+    let said = shown_of_the_worker(said);
     turn_until(&window, "said what became of the launched file", |window| {
         window.said.as_deref() == Some(said.as_str())
     });
@@ -339,7 +339,7 @@ fn an_import_named_by_a_url_refused_is_said_and_fetches_nothing() {
     else {
         panic!("the refuse level refuses");
     };
-    let said = of_the_worker(viewer_host::fetch_note(url, Some(&why)));
+    let said = shown_of_the_worker(viewer_host::fetch_note(url, Some(&why)));
     turn_until(&window, "said the refusal", |window| {
         window.said.as_deref() == Some(said.as_str())
     });
@@ -422,7 +422,7 @@ fn an_embedded_document_refused_is_said_and_opens_nothing() {
     ) else {
         panic!("the level refuses");
     };
-    let said = of_the_worker(why);
+    let said = shown_of_the_worker(why);
     let (window, path) = opened_with_ef(
         "ef-refuse",
         viewer_host::EmbeddedDocuments::Refuse,

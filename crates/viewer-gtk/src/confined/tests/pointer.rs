@@ -16,8 +16,9 @@ use std::rc::Rc;
 use viewer_core::{Answer, Command, Event, PointerAction, Query, Viewer};
 use viewer_host::answering::Answering;
 
+use super::shown_of_the_worker;
 use super::{a_window, shown, turn_until, written};
-use crate::confined::{ConfinedWindow, DOCUMENT, of_the_worker};
+use crate::confined::{ConfinedWindow, DOCUMENT};
 
 /// The URI §12.6.4.8's link names; absolute, so resolving it against the file changes nothing.
 const URI: &str = "https://example.org/confined";
@@ -202,7 +203,7 @@ fn a_link_clicked_through_the_worker_is_followed_as_in_process() {
     ) else {
         panic!("the refuse level answers with a sentence");
     };
-    let note = of_the_worker(note);
+    let note = shown_of_the_worker(note);
     turn_until(
         &window,
         "carried the URI out at the reader's level",

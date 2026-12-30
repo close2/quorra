@@ -61,6 +61,7 @@ impl Host {
             self.accessibility = Some(Bridge::new(move || {
                 pending.store(true, Ordering::Relaxed);
             }));
+            // exact words: for a trace, which no window shows.
             let said = match Bridge::shortfall() {
                 None => "accessibility bridge up",
                 Some(_) => {

@@ -1060,8 +1060,8 @@ const HORIZONTAL_BOUND: f64 = 0.5;
 /// `centre_ours − centre_theirs` is the **baseline** difference — §9.4.4's arithmetic, the
 /// quantity [`HORIZONTAL_BOUND`] is about — plus half the difference of the two bands. Where
 /// §9.8.1's Table 120 states a pair both readers use, the second term is zero and the measure
-/// is the first. Where the file states no usable pair, this tree answers §9.2.2's em box and
-/// the reference answers something of its own, and the second term is of the same size as the
+/// is the first. Where the file states no usable pair, this tree asks what else
+/// states the font's reach and the reference answers something of its own, and the second term is of the same size as the
 /// bound: the measure then reports a convention and cannot report a position.
 ///
 /// The arithmetic behind "the same size as the bound" is worth stating, because it makes the
@@ -1071,9 +1071,9 @@ const HORIZONTAL_BOUND: f64 = 0.5;
 /// baseline, so a ratio *below* 1.0 is consistent with the two words sharing a baseline however
 /// far apart the centres read. `bug868745.pdf` and `issue1350.pdf` state pairs ADR 0216's
 /// plausibility band refuses (`/Ascent 8 /Descent -2`, `/Ascent 9.464 /Descent -2.73`), so
-/// `pdftotext` obeys the file into a 0.2 pt band on a ten-point word while this tree answers the
-/// em box — and the ratio reads 0.98 for every word on the page, whatever the words' positions,
-/// because the reference's band sits at the em box's own lower edge.
+/// `pdftotext` obeys the file into a 0.2 pt band on a ten-point word while this tree answers
+/// from the font's other statements — and the ratio is large for every word on the page, whatever
+/// the words' positions.
 ///
 /// **The number itself did not move, and that is a decision.** The derivation now prints its
 /// spread over the same two populations, where neither side is this tree, and the stated-band
@@ -1132,8 +1132,8 @@ const VERTICAL_CENTRE_BOUND: f64 = 0.5;
 /// than two** (ADR 0759). `bug868745.pdf` (`/Ascent 8 /Descent -2`), `issue1350.pdf`
 /// (`/Ascent 9.464 /Descent -2.73`) and `issue4665.pdf` (`/Ascent 3117 /Descent -2463`) state
 /// pairs ADR 0216's plausibility band refuses, and `issue6605.pdf` is a Type 3 font Table 120
-/// excuses from stating one at all; on all four this tree answers §9.2.2's em box while
-/// `pdftotext` builds a band of its own — 0.2 pt tall on `bug868745.pdf`'s `Perenimi`, 41 pt on
+/// excuses from stating one at all; on all four this tree answers from what else states the
+/// font's reach while `pdftotext` builds a band of its own — 0.2 pt tall on `bug868745.pdf`'s `Perenimi`, 41 pt on
 /// `issue4665.pdf`'s `chances`. All four agreed to **0.00 pt on both reading-axis edges**, which
 /// is what says the disagreement was never about where the word is. What the centre measure was
 /// reporting on them is the band, and the band is Finding 3's excluded quantity: the four left
@@ -2085,7 +2085,7 @@ fn placed_by_this_processor(
 /// same box about the same baseline; the difference of their centres is then the difference of
 /// their **baselines**, which is §9.4.4's arithmetic and is the quantity this instrument judges
 /// on the other axis. Where the file states no usable pair, each reader invents a band — this
-/// tree answers §9.2.2's nominal line, the em box (`pdf_font::vertical_extent`, ADR 0216) — and
+/// tree asks what else states the font's reach (`pdf_font::vertical_extent`, ADR 11362) — and
 /// the difference of the centres is the difference of two inventions.
 ///
 /// A pair whose page fails this question keeps both of its reading-axis edges in the verdict,

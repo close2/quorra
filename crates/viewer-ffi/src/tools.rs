@@ -9,7 +9,7 @@
 //! A command in a list is named by its row in the menus ([`crate::menu::rows`]), so that its words,
 //! its picture and its state are read the one way.
 
-use viewer_host::menu::{ENTRIES, Task, row_of};
+use viewer_host::menu::{ENTRIES, Task};
 use viewer_host::tools::{self, Aim, Place, TASKS};
 
 use crate::keyboard::SYSTEM;
@@ -184,12 +184,11 @@ pub(crate) fn places(list: ToolsKind, task: Task) -> Vec<Place> {
 /// `place` as its kind and the row of the menus it is about: a command's own, and a submenu's
 /// first. Zero for a place that is about none.
 pub(crate) fn placed(place: Place) -> (PlaceKind, usize) {
-    let row = |index| row_of(index).unwrap_or_default();
     match place {
-        Place::Command(index) => (PlaceKind::Command, row(index)),
+        Place::Command(index) => (PlaceKind::Command, index),
         Place::Menu(menu) => {
             let first = ENTRIES.iter().position(|entry| entry.within == Some(menu));
-            (PlaceKind::Menu, first.map_or(0, row))
+            (PlaceKind::Menu, first.unwrap_or_default())
         }
         Place::Page => (PlaceKind::Page, 0),
         Place::Size => (PlaceKind::Size, 0),
@@ -216,7 +215,7 @@ pub(crate) fn numbers(look: &tools::Look) -> WindowTools {
             .and_then(|at| u32::try_from(at).ok())
             .unwrap_or_default(),
         hidden: u32::from(look.hidden),
-        hand: at(look.apart.and_then(row_of)),
+        hand: at(look.apart),
         aim: match look.aim {
             Aim::Nothing => 0,
             Aim::Point => 1,

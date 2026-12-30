@@ -124,7 +124,9 @@ impl App {
         let (grant, template) = (panel.grant(), panel.template());
         let title = panel.title().to_owned();
         let queue = route.queue().to_owned();
-        viewer_host::tell!("note: printing to {queue} in the press's colourants, over IPP");
+        viewer_host::tell!(
+            "note: printing to {queue} with the inks of the press the document was made for"
+        );
         // The job spools in the press's colourants, so its pages are drawn for that press
         // (§11.4.7's output device, ADR 9174).
         self.dispatch(Command::Print(Printing::OntoPress));

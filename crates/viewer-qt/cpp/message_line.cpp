@@ -11,6 +11,7 @@
 #include <QAccessible>
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -52,6 +53,15 @@ QLabel* wrapped(const QString& words, QWidget* parent)
 PageRoom::PageRoom(QWidget* page) : page_(page)
 {
     page_->setParent(this);
+}
+
+void PageRoom::setBar(QWidget* bar)
+{
+    bar_ = bar;
+    bar_->setParent(this);
+    // It may lie over the page, so it has the window's own ground.
+    bar_->setAutoFillBackground(true);
+    bar_->hide();
 }
 
 void PageRoom::setLine(QWidget* line)
@@ -108,8 +118,15 @@ void PageRoom::resizeEvent(QResizeEvent* event)
 void PageRoom::place()
 {
     page_->setGeometry(0, row_, width(), std::max(1, height() - row_));
+    int above = 0;
+    if (bar_ != nullptr && !bar_->isHidden()) {
+        above = bar_->sizeHint().height();
+        bar_->setGeometry(0, 0, width(), above);
+        bar_->raise();
+    }
     if (line_ != nullptr) {
-        line_->setGeometry(0, 0, width(), std::max(row_, lineHeight()));
+        line_->setGeometry(0, above, width(), std::max(row_ - above, lineHeight()));
+        line_->raise();
     }
 }
 
@@ -341,6 +358,47 @@ void MainWindow::placeTheLine()
     room_->setRow(qRound(host_->message_row() / room_->devicePixelRatioF()));
 }
 
+namespace {
+
+/// What stands beneath a notice's words: *Copy*, which takes all of it, and the facts folded under *Details*.
+QWidget* beneathANotice(const QtNotice& notice, QWidget* list)
+{
+    auto* beneath = new QWidget(list);
+    auto* down = new QVBoxLayout(beneath);
+    down->setContentsMargins(0, 0, 0, 0);
+    auto* row = new QHBoxLayout;
+    down->addLayout(row);
+    if (!notice.details.empty()) {
+        QLabel* facts = wrapped(text(notice.details), beneath);
+        facts->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        facts->hide();
+        auto* fold = new QToolButton(beneath);
+        fold->setText(QStringLiteral("Details"));
+        fold->setCheckable(true);
+        fold->setAutoRaise(true);
+        fold->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        fold->setArrowType(Qt::RightArrow);
+        QObject::connect(fold, &QToolButton::toggled, facts, [fold, facts](bool open) {
+            fold->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+            facts->setVisible(open);
+        });
+        row->addWidget(fold);
+        down->addWidget(facts);
+    }
+    auto* copy = new QToolButton(beneath);
+    copy->setText(QStringLiteral("Copy"));
+    copy->setToolTip(QStringLiteral("Copy All of This Notice"));
+    copy->setAutoRaise(true);
+    QObject::connect(copy, &QToolButton::clicked, copy, [whole = text(notice.whole)] {
+        QGuiApplication::clipboard()->setText(whole);
+    });
+    row->addWidget(copy);
+    row->addStretch(1);
+    return beneath;
+}
+
+} // namespace
+
 void MainWindow::showWhatWasSaid()
 {
     auto* dialog = new QDialog(this);
@@ -355,7 +413,6 @@ void MainWindow::showWhatWasSaid()
     auto* down = new QVBoxLayout(list);
     down->setSpacing(4);
     const rust::Vec<QtNotice> said = host_->said_so_far();
-    const QString about = text(host_->said_about());
     QPointer<QWidget> asked;
     for (const QtNotice& notice : said) {
         QStringList head;
@@ -379,13 +436,15 @@ void MainWindow::showWhatWasSaid()
             bold.setBold(true);
             sentence->setFont(bold);
             down->addWidget(sentence);
-            if (asked.isNull() && sentence->text() == about) {
+            if (notice.asked) {
                 asked = sentence;
             }
         }
         QLabel* words = wrapped(text(notice.words), list);
         words->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        words->setVisible(!notice.words.empty());
         down->addWidget(words);
+        down->addWidget(beneathANotice(notice, list));
         down->addSpacing(12);
     }
     if (said.empty()) {
@@ -559,6 +618,16 @@ rust::Vec<rust::String> message_checks(rust::Box<Host> host)
     }
     window.showWhatWasSaid();
     auto* notices = window.findChild<QDialog*>(QStringLiteral("notices"));
+    int copies = 0;
+    for (const QToolButton* button : notices->findChildren<QToolButton*>()) {
+        copies += button->text() == QStringLiteral("Copy") ? 1 : 0;
+        if (button->isCheckable() && button->isChecked()) {
+            fail(QStringLiteral("the facts of a notice stand open"));
+        }
+    }
+    if (copies < 2) {
+        fail(QStringLiteral("%1 notices can be copied").arg(copies));
+    }
     QStringList kept;
     for (const QLabel* label : notices->findChildren<QLabel*>()) {
         kept << label->text();

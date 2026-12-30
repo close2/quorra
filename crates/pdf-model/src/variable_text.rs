@@ -3119,7 +3119,7 @@ impl Metrics {
     /// two constants either would have needed.
     ///
     /// A pair the band refuses gets [`DEFAULT_ASCENT`] and [`DEFAULT_DESCENT`] rather than
-    /// `pdf_font::vertical_extent`'s em box, and the difference is not an oversight: that one
+    /// what `pdf_font::vertical_extent` reads in its place, and the difference is not an oversight: that one
     /// answers *how tall is this line* for a selection highlight, and this one answers *where in
     /// its box does this field's text sit*, which is the choice those two constants record.
     pub(crate) fn read(document: &Document, dict: &Dictionary) -> Self {
@@ -4408,6 +4408,27 @@ const PERMITTED: [&[u8]; 27] = [
 ];
 
 impl DefaultAppearance {
+    /// The colour its letters are set in: the last `g`, `rg` or `k` of the string (§8.6.8), and black where
+    /// it has none.
+    pub(crate) fn ink(&self) -> [f32; 3] {
+        let words: Vec<&str> = self.operators.split_ascii_whitespace().collect();
+        let stated = words.iter().enumerate().rev().find_map(|(at, word)| {
+            let (space, operands) = match *word {
+                "g" => (crate::colour::ColourSpace::Gray, 1),
+                "rg" => (crate::colour::ColourSpace::Rgb, 3),
+                "k" => (crate::colour::ColourSpace::Cmyk, 4),
+                _ => return None,
+            };
+            let components = words
+                .get(at.checked_sub(operands)?..at)?
+                .iter()
+                .map(|number| number.parse::<f32>().ok())
+                .collect::<Option<Vec<f32>>>()?;
+            Some(space.to_rgb(&components))
+        });
+        stated.map_or([0.0; 3], |colour| [colour.r, colour.g, colour.b])
+    }
+
     /// The `Tf`'s size, as the layouts read it.
     ///
     /// ISO 32000-2 §12.7.4.3: the `/DA` string "shall include a Tf (text font) operator along

@@ -38,16 +38,17 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath |  | ADR 10978 |
 | Reopen Closed Tab |  | Ctrl+Shift+T | missing beneath |  | ADR 10978 |
 | · | | | | | |
-| Save |  | Ctrl+S | there | Ctrl+S; writes a new file beside the old | ADR 10842 |
-| Save a Copy… |  | Ctrl+Shift+S | missing beneath |  | ADR 10842 |
-| Save a Clean Copy… |  |  | missing; beneath only partly: the writer is in `quorra-transform` |  | ADR 10842 |
+| Save |  | Ctrl+S | there | Ctrl+S; into this file or beside it, asked once | ADR 10842, 11288 |
+| Save a Copy… |  | Ctrl+Shift+S | there |  | ADR 10842, 11290 |
+| Save Goes ▸ | Into This File; Beside It |  | there |  | ADR 11288 |
+| Save a Clean Copy… |  |  | there |  | ADR 10842, 11329, 11330 |
 | Save a Copy with a Password… |  |  | missing in every window; beneath it is there |  | ADR 10974 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) |  | ADR 10963, 10964, 10958 |
 | · | | | | | |
 | Print… |  | Ctrl+P | there | Ctrl+P | ADR 11061, 11067 |
 | Print Several… |  |  | missing beneath |  | ADR 11068 |
 | · | | | | | |
-| Details… |  | Alt+Return | there: it opens the panel's *About*, which is the same thing under the name a panel has room for; to be read only | O, panel *About* | ADR 11062, 10837, 10990 |
+| Details… |  | Alt+Return | there: it opens the panel's *About*, which is the same thing under the name a panel has room for; the title, author, subject and keywords are typed there | O, panel *About* | ADR 11062, 10837, 10990, 11314 |
 | Open Containing Folder |  |  | missing beneath |  |  |
 | Next Document |  | Ctrl+Tab | there | Ctrl+Tab |  |
 | Close Tab |  | Ctrl+W | there | Ctrl+W |  |
@@ -57,7 +58,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
-| Undo |  | Ctrl+Z | there | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840 |
+| Undo |  | Ctrl+Z | there, and in the row of tools | Ctrl+Z, Z; says what (ADR 11256) | ADR 10840, 11312 |
 | Redo |  | Ctrl+Shift+Z | there | Ctrl+Shift+Z, Ctrl+Y, Y; says what | ADR 10840 |
 | What I Changed |  |  | there: a list in the panel, under *About* | click, *Back to Here*, *Take This One Out* | ADR 10840, 11280 |
 | · | | | | | |
@@ -122,7 +123,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page |  | Page Up | there | Left, Page Up |  |
 | First Page |  | Ctrl+Home | there | Home |  |
 | Last Page |  | Ctrl+End | there | End |  |
-| Go to Page… |  | Ctrl+Shift+N | missing in every window; beneath it is there |  | ADR 10757 |
+| Go to Page… |  | Ctrl+Shift+N | there: it puts the keyboard into the page field | the page field | ADR 10757, 11312 |
 | · | | | | | |
 | Back |  | Alt+Left | there | Shift+Left |  |
 | Forward |  | Alt+Right | there | Shift+Right |  |
@@ -218,7 +219,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Attach a File… |  |  | there elsewhere: in *Edit*, *Attach a file to the document…* | Ctrl+D; in Edit | ADR 10838 |
 | Remove an Attached File… |  |  | there elsewhere: in *Edit* | Ctrl+Del; in Edit |  |
 | What Else Is in This File… |  |  | missing; beneath only partly |  | ADR 10956 |
-| Earlier States… |  |  | missing; beneath only partly: signed ones can be opened |  | ADR 10842, 11071 |
+| Earlier States… |  |  | there |  | ADR 10842, 11071, 11332 |
 | Open as a Folder |  |  | missing in every window; beneath it is there |  | ADR 11070 |
 | · | | | | | |
 | What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: as own menus beside the four | R, and a menu for each question | ADR 10754 |

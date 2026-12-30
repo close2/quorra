@@ -1034,13 +1034,13 @@ fn the_about_card_shows_the_notice_and_scrolls_it() {
 
     // Scrolling moves the text and nothing else: the same band of the card shows different ink
     // afterwards. A card that ignored the scroll would give the identical count.
-    about.scroll(400.0, notice, HEIGHT, 1.0);
+    about.scroll(400.0, notice.lines().count(), HEIGHT, 1.0);
     let scrolled = about.draw(&chrome, notice, WIDTH, HEIGHT, 1.0);
     assert_ne!(ink(&scrolled, 30..120), top, "the notice did not move");
 
     // And it cannot be scrolled past its own end: this window is 300 pixels tall and the notice
     // is 123 lines, so the clamp is what stops the card going blank.
-    about.scroll(1_000_000.0, notice, HEIGHT, 1.0);
+    about.scroll(1_000_000.0, notice.lines().count(), HEIGHT, 1.0);
     let far = about.draw(&chrome, notice, WIDTH, HEIGHT, 1.0);
     assert!(
         ink(&far, 30..120) > 200,
@@ -1086,17 +1086,18 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         Some(Hit::Redraw),
         "the About tab"
     );
-    // Three stated entries, three rows, and a fourth row only where there is XMP to name.
-    for (row, band) in [(0, 26..46), (1, 46..66), (2, 66..86)] {
+    // Four fields to type in, whether they say something or not; who made it and when; and what is
+    // known besides.
+    for (row, band) in (0..7).map(|row: u32| (row, 26 + 20 * row..46 + 20 * row)) {
         assert!(
             ink(&panel.draw(&chrome, stated, HEIGHT, 1.0), band) > 20,
             "row {row}"
         );
     }
     assert_eq!(
-        ink(&panel.draw(&chrome, stated, HEIGHT, 1.0), 86..106),
+        ink(&panel.draw(&chrome, stated, HEIGHT, 1.0), 166..186),
         0,
-        "a fourth row with nothing to say"
+        "an eighth row with nothing to say"
     );
 
     let packet = pdf_model::xmp::Xmp::parse(
@@ -1128,7 +1129,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         ..stated
     };
     assert!(
-        ink(&panel.draw(&chrome, broken, HEIGHT, 1.0), 86..106) > 40,
+        ink(&panel.draw(&chrome, broken, HEIGHT, 1.0), 146..166) > 40,
         "a stream that would not read must say so"
     );
 

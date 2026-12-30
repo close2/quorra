@@ -145,7 +145,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        viewer_host::tell!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
+        viewer_host::trace_line!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
     }
 
     /// A continuation of the line above: indented under the message column, and carrying no
@@ -154,7 +154,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        viewer_host::tell!("trace: {:9}   {what}", "");
+        viewer_host::trace_line!("trace: {:9}   {what}", "");
     }
 }
 
@@ -489,6 +489,9 @@ pub(crate) fn describe_command(command: &Command) -> String {
         Command::Reopened { document, .. } => format!("{document:?} is open again"),
         Command::OpenSignedRevision { id, of, signature } => {
             format!("open {id:?} as signature {signature} of {of:?} signed it")
+        }
+        Command::OpenEarlierState { id, of, state } => {
+            format!("open {id:?} as state {state} of {of:?}")
         }
         Command::Report => "report on the document".to_owned(),
         Command::Respond { source, bytes, .. } => format!("respond from {source}, {}", bytes.len()),

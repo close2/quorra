@@ -59,6 +59,10 @@ fn shift_a_converts_in_the_worker_and_shift_escape_ends_it() {
         }
     }
 
+    {
+        let converter = &mut host.borrow_mut().state.converter;
+        *converter = std::mem::take(converter).holding_the_worker();
+    }
     // The window's timer is not turned from here on, so what the conversion says is read off its
     // converter by this test rather than taken by the window.
     assert!(

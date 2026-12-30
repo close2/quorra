@@ -6549,6 +6549,7 @@ dependencies = [
  "render-cpu",
  "serde_json",
  "tempfile",
+ "viewer-confined",
  "viewer-core",
  "viewer-host",
 ]
@@ -6604,9 +6605,11 @@ dependencies = [
  "rustix 1.1.6",
  "rustls",
  "rustls-native-certs",
+ "sha2",
  "thiserror 2.0.21",
  "ureq",
  "viewer-core",
+ "windows-sandbox",
 ]
 
 [[package]]
@@ -6625,6 +6628,7 @@ dependencies = [
  "render-cpu",
  "thiserror 2.0.21",
  "viewer-accessibility",
+ "viewer-confined",
  "viewer-core",
  "viewer-device",
  "viewer-host",

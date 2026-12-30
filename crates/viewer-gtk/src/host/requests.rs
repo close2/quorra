@@ -16,6 +16,8 @@ impl Host {
             with(&me, |host| {
                 // A conversion's report is collected inside it too (ADR 1954).
                 host.take_the_answers();
+                // What an answer has to say, which no key or click brings to the line.
+                host.show_the_line();
                 more = host.state.looking();
             });
             if more {

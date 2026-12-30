@@ -80,17 +80,17 @@ pub const ALREADY_ASKED: &str =
 /// What a host puts above its entry box, in the two parts every one of them draws separately.
 ///
 /// **One format string for three hosts** (ADR 0545), so a person cannot tell which build they
-/// picked up by reading the question. The clause number is in it deliberately: this program says
-/// which sentence it is obeying wherever it has room to.
+/// picked up by reading the question. The clause is stated here and not in the question, which a
+/// window shows (ADR 11304).
 ///
 /// Two strings rather than one because the hosts draw them differently and none of them may make
 /// that up: a `gtk4::Label` apiece, one `QLabel` with both, and two lines of the card in two
-/// colours.
+/// colours. The password is ISO 32000-2 §7.6.4.1's.
 #[must_use]
 pub fn prompt(name: &str, attempt: u32, of: u32) -> Wording {
     Wording {
         question: format!(
-            "{} is encrypted (ISO 32000-2 §7.6.4.1) and needs a password.",
+            "{} is locked and needs a password to be opened.",
             pdf_model::quoting::quoted(name)
         ),
         counted: format!("Attempt {attempt} of {of}."),
@@ -358,12 +358,12 @@ mod tests {
         assert!(matches!(asking.required(), Ask::Prompt { attempt: 1, .. }));
     }
 
-    /// One question for three hosts, and it says which clause it is obeying.
+    /// One question for three hosts, and it says what the person has to do about the file.
     #[test]
-    fn the_prompt_is_one_sentence_and_names_its_clause() {
+    fn the_prompt_is_one_sentence_that_names_the_file_and_asks_for_the_password() {
         let words = super::prompt("locked.pdf", 2, ATTEMPTS);
         assert!(words.question.contains("locked.pdf"));
-        assert!(words.question.contains("7.6.4.1"));
+        assert!(words.question.contains("needs a password"));
         assert_eq!(words.counted, format!("Attempt 2 of {ATTEMPTS}."));
     }
 

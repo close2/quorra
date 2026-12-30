@@ -168,3 +168,24 @@ fn a_save_the_window_could_not_write_leaves_the_unsaved_mark_on() {
         "a save written takes the mark off"
     );
 }
+
+#[path = "../../../../tools/conformance/test-support/left_unsaved.rs"]
+mod left_unsaved;
+
+/// **A save asks once where it goes, and what is changed behind it is there in the next window**
+/// (ADRs 11288, 10983).
+#[gtk4::test]
+fn a_save_asks_where_and_what_was_not_saved_is_put_back() {
+    let (directory, document) = left_unsaved::a_form("gtk");
+    left_unsaved::saves_and_ends(
+        &mut *a_window_on(&document).borrow_mut(),
+        &directory,
+        crate::CODEC,
+    );
+    left_unsaved::puts_them_back(
+        &mut *a_window_on(&document).borrow_mut(),
+        &directory,
+        crate::CODEC,
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}

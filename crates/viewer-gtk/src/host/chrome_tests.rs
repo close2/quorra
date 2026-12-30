@@ -38,6 +38,10 @@ fn the_tools_are_named_in_words_and_come_after_page_one() {
             "Large with Words",
             "Previous Page",
             "Next Page",
+            "Undo",
+            "Redo",
+            "Text Box",
+            "Find a Command…",
             "Zoom Out",
             "Zoom In"
         ]
@@ -275,7 +279,10 @@ pub(super) fn a_window_opening_beside(
     )
     .expect("the committed document is on disk");
     let app = super::test_application::registered();
-    Host::open(&app, opening, Trace::off(Instant::now()))
+    let host = Host::open(&app, opening, Trace::off(Instant::now()));
+    // Somebody who has said where saves go: the question is the tests' that are about it.
+    host.borrow_mut().state.look.save = viewer_host::saving::SaveTo::Beside;
+    host
 }
 
 /// **The Cyrillic `щ` and the panel's menu entry each move the panel**, as `o` does; without its
@@ -317,7 +324,7 @@ fn a_russian_o_key_and_the_menu_reach_what_the_keys_reach() {
         .position(|entry| entry.label == "Layers")
         .expect("the panel's tabs have entries");
     let said = host.ui.status.text();
-    assert!(said.contains("substitute"), "{said}");
+    assert!(said.contains("shown in another font"), "{said}");
     host.choose_command(layers);
     assert!(host.panel_wanted, "the entry shows the panel");
     let shown = host.ui.tabs.current_page();
@@ -424,6 +431,81 @@ fn a_file_is_attached_and_removed_from_the_menu() {
     std::fs::remove_dir_all(&folder).expect("the folder is removed");
 }
 
+/// The text of the editor that lies over the text box.
+fn typing_into(host: &Rc<RefCell<Host>>) -> gtk4::TextBuffer {
+    host.borrow()
+        .text_box_editor
+        .as_ref()
+        .expect("an editor over the box")
+        .buffer()
+}
+
+/// **Enter with the tool in the hand puts a box in the middle of the page**, and Escape out of it loses
+/// no letter: every one is in the document as it is typed (ADR 11313). An undo of the words is shown in
+/// the editor, and an undo of the box takes the editor away.
+#[gtk4::test]
+fn a_text_box_is_made_and_typed_into_by_key_and_escape_keeps_its_words() {
+    use viewer_core::{Answer, Query};
+    let host = a_window();
+    let says = || match host.borrow().state.viewer.query(Query::Dirty) {
+        Answer::Dirty(true) => {
+            let host = host.borrow();
+            let (from, to) =
+                viewer_host::annotating::box_in_the_middle(&host.state.viewer, host.state.viewport)
+                    .expect("a page is shown");
+            // A box in the middle sends the next one below it, by a tenth of its height more.
+            let middle = (
+                f32::midpoint(from.0, to.0),
+                f32::midpoint(from.1, to.1) - (to.1 - from.1) * 1.1,
+            );
+            viewer_host::annotating::free_text_at(&host.state.viewer, middle).map(|(_, text)| text)
+        }
+        _ => None,
+    };
+    let enter = || {
+        host.borrow_mut()
+            .key(gtk4::gdk::Key::Return, viewer_host::Modifiers::NONE)
+    };
+    enter();
+    assert!(host.borrow().text_box_editor.is_none(), "no tool, no box");
+    let free_text = viewer_host::menu::ENTRIES
+        .iter()
+        .position(|entry| entry.label == "Text Box")
+        .expect("a free text entry");
+    host.borrow_mut().choose_command(free_text);
+    assert!(enter(), "the tool takes the key");
+    let typed = typing_into(&host);
+    typed.insert(&mut typed.end_iter(), "kept");
+    assert_eq!(says().as_deref(), Some("kept"));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a colour's part is from nought to one"
+    )]
+    let red = viewer_host::annotating::FREE_TEXT_INK.map(|part| (part * 255.0).round() as u8);
+    assert_eq!(
+        host.borrow()
+            .text_box_editor
+            .as_ref()
+            .and_then(super::text_box::TextBoxEditor::colours)
+            .map(|colours| (colours.paper, colours.ink, colours.mark)),
+        Some(([255; 3], red, red)),
+        "the editor is the page's paper and the box's ink"
+    );
+    host.borrow_mut().end_the_text_box();
+    assert_eq!(
+        says().as_deref(),
+        Some("kept"),
+        "Escape lost what was typed"
+    );
+    host.borrow_mut().dispatch(viewer_core::Command::Undo);
+    turn_until(&host, "took back the words", |_| {
+        says().is_some_and(|said| said.is_empty())
+    });
+    host.borrow_mut().dispatch(viewer_core::Command::Undo);
+    turn_until(&host, "took back the box", |_| says().is_none());
+}
+
 /// **§12.5.6.6's annotation is drawn as a rectangle and typed into** in this window, where `t`
 /// answered before that it could not draw one (review 2392-Q08, ADR 4148).
 #[gtk4::test]
@@ -441,10 +523,8 @@ fn a_free_text_annotation_is_drawn_and_typed_into() {
     ] {
         host.borrow_mut().pointer(x, y, action);
     }
-    let dialog = dialogue(&host, "Text Box");
-    let view = descendant::<gtk4::TextView>(dialog.upcast_ref(), &|_| true).expect("an editor");
-    view.buffer().set_text("what the reader wrote");
-    click(&dialog, "OK");
+    let typed = typing_into(&host);
+    typed.set_text("what the reader wrote");
     let scale = host.borrow().scale;
     #[expect(
         clippy::cast_possible_truncation,
@@ -478,7 +558,7 @@ fn a_free_text_accepted_after_the_focus_moved_is_refused_and_edits_neither() {
     ] {
         host.borrow_mut().pointer(x, y, action);
     }
-    let dialog = dialogue(&host, "Text Box");
+    let typed = typing_into(&host);
     let first = host.borrow().state.documents.focused();
     let document = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../doc/PDF20_AN001-BPC.pdf")
@@ -489,9 +569,7 @@ fn a_free_text_accepted_after_the_focus_moved_is_refused_and_edits_neither() {
     turn_until(&host, "opened the dropped file", |host| {
         host.state.documents.len() == 2 && host.state.documents.focused() != first
     });
-    let view = descendant::<gtk4::TextView>(dialog.upcast_ref(), &|_| true).expect("an editor");
-    view.buffer().set_text("what the reader wrote");
-    click(&dialog, "OK");
+    typed.set_text("what the reader wrote");
     let said = host.borrow().ui.status.text();
     assert!(said.contains("no longer in front"), "{said}");
     assert!(
@@ -526,11 +604,9 @@ fn a_free_text_accepted_after_the_file_was_replaced_is_refused() {
     ] {
         host.borrow_mut().pointer(x, y, action);
     }
-    let dialog = dialogue(&host, "Text Box");
+    let typed = typing_into(&host);
     host.borrow_mut().state.showing.replaced_in_place();
-    let view = descendant::<gtk4::TextView>(dialog.upcast_ref(), &|_| true).expect("an editor");
-    view.buffer().set_text("what the reader wrote");
-    click(&dialog, "OK");
+    typed.set_text("what the reader wrote");
     let host = host.borrow();
     assert_eq!(
         host.ui.status.text(),

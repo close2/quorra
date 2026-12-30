@@ -125,6 +125,7 @@ mod courier;
 mod files;
 mod filling;
 mod heard;
+mod left_unsaved;
 mod media;
 mod panels;
 mod printing;
@@ -474,6 +475,11 @@ pub struct ConfinedWindow {
     /// The editing commands sent for the document, which a worker that replaces a dead one is sent
     /// again (ADR 9821).
     kept: viewer_host::kept_edits::KeptEdits,
+    /// The list of what is not saved, for after a crash (ADR 10983), and the timer it is looked at by.
+    left: viewer_host::left_unsaved::ByQuestion,
+    looks_at_the_list: Option<glib::SourceId>,
+    /// Where the next save goes, a place the person chose for a copy.
+    copy_to: Option<std::path::PathBuf>,
     /// Whether the document's report and its open sequence are still owed, which its first frame on
     /// the screen asks for (ADRs 1044, 1602).
     report_due: viewer_host::report::Due,
@@ -603,6 +609,13 @@ fn page_area() -> gtk4::DrawingArea {
     area
 }
 
+/// What the form's controls stand on over the page, which a press beside them goes through.
+fn controls_layer() -> gtk4::Fixed {
+    let fixed = gtk4::Fixed::new();
+    fixed.set_can_target(false);
+    fixed
+}
+
 /// The layer §12.5.6.14's windows are put in: over the pages, taking no click where none stands.
 fn popups_layer() -> gtk4::Fixed {
     let popups = gtk4::Fixed::new();
@@ -641,6 +654,7 @@ impl ConfinedWindow {
         for owed in keeper.owed() {
             self.say(&owed);
         }
+        self.left.shelf = keeper.shelf(crate::CODEC);
         *self.strip.keeper.borrow_mut() = keeper;
     }
 
@@ -667,15 +681,12 @@ impl ConfinedWindow {
         trace: Trace,
     ) -> Rc<RefCell<Self>> {
         let area = page_area();
-        let fixed = gtk4::Fixed::new();
-        fixed.set_can_target(false);
+        let fixed = controls_layer();
         let chrome = Rc::new(RefCell::new(crate::host::Chrome::default()));
         let chrome_layer = crate::host::chrome_layer(&chrome);
         let popups = popups_layer();
         let overlay = stacked(&area, &fixed, &popups, &chrome_layer);
-        let positions = filling::Positions::default();
-        let placing = Rc::clone(&positions);
-        overlay.connect_get_child_position(move |_, child| filling::position_of(&placing, child));
+        let positions = filling::placed_in(&overlay);
         let find = crate::host::find_bar();
         let mut side = panels::Side::new();
         let column = one_under_the_other(&find.0, &side.beside(&overlay));
@@ -705,6 +716,9 @@ impl ConfinedWindow {
                 on_a_control: crate::controls::OnAControl::default(),
                 edits: viewer_host::unsaved::Edits::default(),
                 kept: viewer_host::kept_edits::KeptEdits::default(),
+                left: left_unsaved::of(strip),
+                looks_at_the_list: None,
+                copy_to: None,
                 report_due: viewer_host::report::Due::default(),
                 pictures: Vec::new(),
                 textures: crate::page::Textures::default(),
@@ -1184,6 +1198,7 @@ impl ConfinedWindow {
             again
         } else {
             let commands = next_batch(&self.file, &mut self.held);
+            left_unsaved::hide_what_is_hidden(&mut self.kept, &self.heard, &commands);
             self.kept.sending(&commands);
             self.steps.sent(&commands);
             commands
@@ -1197,6 +1212,10 @@ impl ConfinedWindow {
         if !caught_up {
             self.reask |= !free_texts.is_empty() || self.arranging.typing.removal_owed;
             free_texts.clear();
+        }
+        // Asked in the exchange that carries the change, so that the answer is of the document after it.
+        if self.side.notebook.is_visible() && commands.iter().any(viewer_host::about::may_move) {
+            self.side.wanted.owe(viewer_host::Tab::Document);
         }
         self.changed_in_the_batch = commands
             .iter()
@@ -1340,6 +1359,7 @@ impl ConfinedWindow {
             WindowAct::Arrange => self.toggle_arranging(),
             WindowAct::DeleteHeld => self.delete_held(),
             WindowAct::Files(files) => self.ask_for_files(files),
+            WindowAct::SaveCopy => self.ask_for_a_copy(),
             WindowAct::AbortDrawing => self.abort(),
             // The strip's own rows, which it takes before a document is given the key.
             WindowAct::NextDocument | WindowAct::CloseDocument | WindowAct::OpenDocument => {
@@ -1347,8 +1367,11 @@ impl ConfinedWindow {
             }
             WindowAct::Restrictions
             | WindowAct::ShowChanges
+            | WindowAct::CleanCopy
+            | WindowAct::EarlierStates
             | WindowAct::Notices
             | WindowAct::FindCommand
+            | WindowAct::GoToPage
             | WindowAct::Present
             | WindowAct::Preferences
             | WindowAct::LeaveFullScreen
@@ -1578,8 +1601,13 @@ impl ConfinedWindow {
         self.print_closed();
         let waits = self.kept.a_change_is_out()
             || self.held.iter().any(viewer_host::kept_edits::is_a_change);
-        if let Some(said) = self.edits.closed(closing, waits) {
+        if self.left.closes(&self.kept, &self.file) {
+            self.say(viewer_host::left_unsaved::WRITTEN_DOWN);
+        } else if let Some(said) = self.edits.closed(closing, waits) {
             self.say(said);
+        }
+        if let Some(looks) = self.looks_at_the_list.take() {
+            looks.remove();
         }
         self.sounds.end();
         self.clips.end();
@@ -1638,9 +1666,8 @@ impl ConfinedWindow {
     /// One sentence for the reader, on standard error as the window's other notes are — escaped,
     /// because a needle and a copy's count can carry what the reader typed or the document holds.
     fn say(&mut self, what: &str) {
-        let said = of_the_worker(what.to_owned());
-        viewer_host::say!("{said}");
-        self.said = Some(said);
+        viewer_host::say!("{what}");
+        self.said = Some(of_the_worker(viewer_host::plain::plain(what).into_owned()));
     }
 
     /// Says a [`viewer_host::Said`] that may carry a reader's warning (ADR 4062). This window's
@@ -1876,9 +1903,7 @@ impl ConfinedWindow {
         if let Some(said) = kept {
             self.say(&said);
         }
-        if let Some(dirty) = self.kept.moved_mark() {
-            self.marked(dirty);
-        }
+        self.what_is_not_saved(answers_a_batch);
         // The worker is free from here and not from the first event: what an event sends is held
         // until every one is read, since the events left are still about the batch before it.
         if answers_a_batch {
@@ -2332,6 +2357,9 @@ impl ConfinedWindow {
             for command in viewer_host::report::owed() {
                 self.dispatch(command);
             }
+            self.read_the_rest_of_the_settings();
+            self.left.first_page_is_up(&self.file);
+            self.keep_looking_at_the_list();
         }
     }
 
@@ -2437,7 +2465,7 @@ impl ConfinedWindow {
         }
         if self.strip.is_front(self.column.upcast_ref()) {
             self.window
-                .set_title(Some(&viewer_host::terminal::line(format_args!("{title}"))));
+                .set_title(Some(&viewer_host::terminal::title(format_args!("{title}"))));
         }
     }
 
@@ -2585,7 +2613,10 @@ fn of_the_worker(said: String) -> String {
 /// `doc/todo/15`'s list names it.
 fn unserved(event: &Event) -> &'static str {
     match event {
-        Event::RecipientRequired { .. } => "§7.6.5's recipient key",
+        Event::RecipientRequired { .. } => {
+            "a document encrypted for certain people, which needs \
+             a certificate and its key"
+        }
         Event::Closed(_) => "a document closed",
         Event::NeedsRender(_) => "a page drawn by this side",
         Event::Submit { .. } => "a form sent to a server (§12.7.6.2)",

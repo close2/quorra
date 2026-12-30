@@ -801,6 +801,26 @@ impl Ranking {
     }
 }
 
+/// The most of what the updates after a signature brought, from the least to the most
+/// ([`Comparison::brought`]).
+///
+/// **It says what was written and not what it covers**: a signature's box or a mark may lie over
+/// words that were signed, which is a question about the drawn page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Brought {
+    /// Nothing that counts as a change at Table 257's strictest level: no object, validation
+    /// material, a time stamp.
+    Nothing,
+    /// Signatures, and what goes with signing.
+    Signatures,
+    /// Fields filled in, and perhaps signatures.
+    FilledIn,
+    /// Annotations made, changed or taken away, and perhaps what stands above.
+    Marks,
+    /// Anything else, or something this reader could not place.
+    More,
+}
+
 /// What Table 257's `/P` says about a set of changes.
 ///
 /// Three answers where something changed, and the fourth answer this deliberately does not have
@@ -1404,6 +1424,59 @@ impl Comparison {
                 (kind, objects)
             })
             .collect()
+    }
+
+    /// The most of what the updates brought, for whoever words it for a person (ADR 11337).
+    ///
+    /// **It errs to [`Brought::More`]**: every answer before it needs each changed object to be one
+    /// a level of Table 257 names, so a change that could not be placed, a trailer that says less
+    /// than it did, a page made from a pattern and a field that shows another state than it holds are
+    /// all the last answer. `current` is the document the comparison was made with.
+    #[must_use]
+    pub fn brought(&self, current: &Document) -> Brought {
+        let within = |level| {
+            matches!(
+                self.rank(level).judgement(),
+                Judgement::NoChangeToRank | Judgement::WithinWhatIsPermitted { .. }
+            )
+        };
+        if !self.left_out_of_the_trailer.is_empty() || self.beside.shows_another_state {
+            return Brought::More;
+        }
+        if within(Modification::None) {
+            return Brought::Nothing;
+        }
+        // What an update Table 257 disregards holds is no change, whatever its kind.
+        let holds = |kinds: &[Kind]| {
+            self.tally.keys().any(|(kind, disposition)| {
+                *disposition != Disposition::Disregarded && kinds.contains(kind)
+            })
+        };
+        if holds(&[Kind::TemplateInstantiated]) {
+            return Brought::More;
+        }
+        // A signature's box has an appearance as any field's has, so the field says which was drawn.
+        let filled = holds(&[Kind::FieldFilledIn, Kind::FieldDrawnAgain])
+            || self.fields_touched(current).into_iter().any(|field| {
+                let field = current.get(field);
+                field
+                    .as_dict()
+                    .and_then(|field| field_type(current, field))
+                    .is_none_or(|of| of != "Sig")
+            });
+        if within(Modification::FormFilling) {
+            return if filled {
+                Brought::FilledIn
+            } else if holds(&[Kind::Signing]) {
+                Brought::Signatures
+            } else {
+                Brought::More
+            };
+        }
+        if within(Modification::FormFillingAndAnnotation) {
+            return Brought::Marks;
+        }
+        Brought::More
     }
 
     /// Whether the updates declare a developer extension in the catalog beside validation material

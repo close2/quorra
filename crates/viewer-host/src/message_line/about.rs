@@ -5,9 +5,10 @@
 //! made harmless ([`crate::untrusted`]), and the rest is this program's.
 
 use pdf_model::restriction::Operation;
-use viewer_core::{Damage, Facts, SignedBy, SignedName, Stands};
+use viewer_core::{Damage, Facts, SignedName};
 
-use super::{Act, Kind, Saying, Subject};
+use super::{Act, Kind, Reply, Saying, Subject};
+use crate::saving::{Landed, SaveTo, Whither};
 use crate::untrusted::said;
 
 /// The most bytes of a name a document or a file system gives that a sentence takes in.
@@ -20,7 +21,7 @@ const LEVELS: &str = "What This Document May Do";
 #[must_use]
 pub fn document(facts: &Facts) -> Vec<Saying> {
     [
-        facts.signatures.as_deref().and_then(signatures),
+        super::signed::line(facts),
         damage(facts.damage),
         facts.pages_in_a_guessed_order.then(page_order),
         facts.asks_for_more.then(asks_for_more),
@@ -34,94 +35,35 @@ pub fn document(facts: &Facts) -> Vec<Saying> {
     .collect()
 }
 
+/// What the first change to a signed document does to its signatures (ADR 10926): raised where a document
+/// has unsaved changes and its signatures were checked, and said once.
+#[must_use]
+pub fn changed_after_signing(facts: &Facts) -> Option<Saying> {
+    super::signed::before_it_is_changed(facts)
+}
+
 /// A saying of these parts.
-fn saying(
+pub(super) fn saying(
     subject: Subject,
     kind: Kind,
     sentence: impl Into<String>,
     longer: impl Into<String>,
-    acts: [Option<Act>; 2],
+    [first, second]: [Option<Act>; 2],
 ) -> Saying {
     Saying {
         subject,
         kind,
         sentence: sentence.into(),
         longer: longer.into(),
-        acts,
+        details: Vec::new(),
+        acts: [first, second, None],
     }
 }
 
-/// The worst of the signatures, by ADR 10900's table. A signature that is confirmed and one whose
-/// signer is not are different things to a person, and the word *valid* is about neither.
-fn signatures(signed: &[SignedBy]) -> Option<Saying> {
-    let worst = signed.iter().max_by_key(|by| by.stands)?;
-    let named = worst.name.as_ref().map(|name| match name {
-        SignedName::Certificate(name) | SignedName::File(name) => said(name, NAME_BYTES),
-    });
-    let who = named.clone().unwrap_or_else(|| "the signer".to_owned());
-    let details = Some(Act::notices("Details"));
-    let why = Some(Act::notices("Why?"));
-    let as_signed = Act::command("Show What Was Signed", "Show the Signed Version");
-    let (kind, sentence, longer, acts) = match worst.stands {
-        Stands::Confirmed => (
-            Kind::CanBeDone,
-            named.map_or_else(
-                || "This is signed. You see what was signed.".to_owned(),
-                |name| format!("Signed by {name}. You see what was signed."),
-            ),
-            "The signature was checked against the authorities you trust, and nothing in the document \
-             was changed after it.",
-            [details, None],
-        ),
-        Stands::SignerNotConfirmed => (
-            Kind::MayBeWrong,
-            match (&worst.name, named) {
-                (Some(SignedName::Certificate(_)), Some(name)) => format!(
-                    "Unchanged since it was signed. Who signed cannot be confirmed; the certificate \
-                     says {name}."
-                ),
-                (_, Some(name)) => format!(
-                    "Unchanged since it was signed. Who signed cannot be confirmed; the file says \
-                     {name}."
-                ),
-                (_, None) => {
-                    "Unchanged since it was signed. Who signed cannot be confirmed.".to_owned()
-                }
-            },
-            "What was signed is what you see. A signature says who signed only where an authority you \
-             trust vouches for the signer's certificate, and none does here.",
-            [why, None],
-        ),
-        Stands::ChangedSince => (
-            Kind::MayBeWrong,
-            format!("Something was added or changed after {who} signed this."),
-            "The part that was signed is still whole inside the file, and something was written after \
-             it. That is usual where a second person signs or a form is filled in, and it may also be \
-             a change the signer never saw.",
-            [as_signed, details],
-        ),
-        Stands::Undecided => (
-            Kind::MayBeWrong,
-            format!("Whether this is still what {who} signed could not be checked."),
-            "The signature is made in a way this program does not know, or part of it is missing.",
-            [why, None],
-        ),
-        Stands::Broken => (
-            Kind::MayBeWrong,
-            format!("Do not rely on this: what {who} signed was altered or damaged."),
-            "The signature does not fit the file. Nobody can tell from it what was changed, or where.",
-            [details, None],
-        ),
-    };
-    let longer = if signed.len() > 1 {
-        format!(
-            "{longer} This document has {} signatures, and the line speaks of the worst.",
-            signed.len()
-        )
-    } else {
-        longer.to_owned()
-    };
-    Some(saying(Subject::Signatures, kind, sentence, longer, acts))
+/// The signer's name, cut and made harmless.
+pub(crate) fn named(name: &SignedName) -> String {
+    let (SignedName::Certificate(name) | SignedName::File(name)) = name;
+    said(name, NAME_BYTES)
 }
 
 /// A damaged file. What a rebuild by scanning (Annex C.4) reached is all this program can say of it
@@ -133,6 +75,12 @@ fn damage(damage: Damage) -> Option<Saying> {
             "This file is damaged. It was mended for reading, and something may be missing.",
             "The list of where everything in the file stands, its cross-reference table, could not be \
              used. It was made again by looking through the whole file. The file on disk is as it was.",
+        ),
+        Damage::EndMissing => (
+            "The end of this file is missing. What was added to it last, such as a signature, is not \
+             shown.",
+            "You see the file as it was saved before that. The last save was cut off, perhaps on its way \
+             to you. Get the file again from where it came from. The file on disk is as it was.",
         ),
         Damage::PartsLost => (
             "This file is damaged, and part of it could not be read.",
@@ -264,43 +212,57 @@ pub fn no_pages() -> Saying {
     )
 }
 
+/// `notes` as sentences, each cut and made harmless.
+pub(super) fn facts_of(notes: &[String]) -> Vec<String> {
+    crate::plain::sentences(notes)
+        .iter()
+        .map(|sentence| said(sentence, crate::untrusted::SENTENCE_BYTES))
+        .collect()
+}
+
 /// `page`, zero-based, is not drawn in all as the file describes it; `notes` say what.
 #[must_use]
 pub fn page_differs(page: usize, notes: &[String]) -> Saying {
-    saying(
+    let mut saying = saying(
         Subject::PageDiffers,
         Kind::MayBeWrong,
         format!(
             "Something on page {} may not look as it was meant.",
             page.saturating_add(1)
         ),
-        said(&notes.join("; "), crate::untrusted::SENTENCE_BYTES),
+        "This is what was met while the page was drawn.",
         [Some(Act::notices("What Is It?")), None],
-    )
+    );
+    saying.details = facts_of(notes);
+    saying
 }
 
 /// Something was refused, since the document forbids it and the reader's level is to obey.
 #[must_use]
 pub fn not_allowed(notes: &[String]) -> Saying {
-    saying(
+    let mut saying = saying(
         Subject::NotAllowed,
         Kind::MayBeWrong,
         "This was not done, because the file asks that it is not.",
-        said(&notes.join("; "), crate::untrusted::SENTENCE_BYTES),
+        "What This Document May Do, in the menus, changes what this program does with such a wish.",
         [Act::command("Decide…", LEVELS), Some(Act::notices("Why?"))],
-    )
+    );
+    saying.details = facts_of(notes);
+    saying
 }
 
 /// Something was done at the level that warns.
 #[must_use]
 pub fn done_anyway(notes: &[String]) -> Saying {
-    saying(
+    let mut saying = saying(
         Subject::DoneAnyway,
         Kind::Done,
         "Done, though the file asks that it is not.",
-        said(&notes.join("; "), crate::untrusted::SENTENCE_BYTES),
+        "This program was told to say so and not to stop you.",
         [Act::command("Decide…", LEVELS), None],
-    )
+    );
+    saying.details = facts_of(notes);
+    saying
 }
 
 /// What became of a save; both are the sentence the window says otherwise.
@@ -313,8 +275,233 @@ pub fn written(outcome: Result<&str, &str>) -> Saying {
             Kind::MayBeWrong,
             "This was not saved.",
             longer,
+            [
+                Act::command("Save a Copy…", "Save a Copy…"),
+                Some(Act::notices("Why?")),
+            ],
+        ),
+    }
+}
+
+/// A save that is on the disk. Where it did not go into the file although the person has it so, the
+/// line stays: they would look for their changes there.
+#[must_use]
+pub fn landed(landed: &Landed) -> Saying {
+    let name = landed.path.file_name().map_or_else(String::new, |name| {
+        said(&name.to_string_lossy(), NAME_BYTES)
+    });
+    let longer = landed.sentence();
+    match &landed.whither {
+        Whither::Into => written(Ok(&longer)),
+        Whither::Beside(None) => saying(
+            Subject::Saved,
+            Kind::Done,
+            format!("Saved beside the file, as {name}."),
+            longer,
+            [None, None],
+        ),
+        Whither::Beside(Some(_)) => saying(
+            Subject::SavedBeside,
+            Kind::MayBeWrong,
+            format!("The file itself was left as it is. Your changes are beside it, in {name}."),
+            longer,
             [Some(Act::notices("Why?")), None],
         ),
+    }
+}
+
+/// The first save of a person who has not said where saves go (ADR 11288).
+#[must_use]
+pub fn where_to_save() -> Saying {
+    saying(
+        Subject::WhereToSave,
+        Kind::Decide,
+        "Nothing is saved yet: choose whether Save writes into this file or beside it.",
+        "Into this file: the file you opened holds your changes afterwards, behind everything that was \
+         in it. Beside it: the file stays as it is, and another one with your changes is written next to \
+         it. You are asked once, and Save Goes, in the File menu, changes it.",
+        [
+            Some(Act::reply(
+                "Into This File",
+                Reply::SaveTo(SaveTo::IntoTheFile),
+            )),
+            Some(Act::reply("Beside It", Reply::SaveTo(SaveTo::Beside))),
+        ],
+    )
+}
+
+/// A save after something of the document's own was changed or taken away: §7.5.6's update leaves
+/// "its original contents intact" (ADR 10842 point 4). It says that the document was saved too, so a
+/// window takes [`Subject::Saved`]'s line down for it: that one would stand in front of this.
+#[must_use]
+pub fn earlier_text() -> Saying {
+    saying(
+        Subject::EarlierText,
+        Kind::CanBeDone,
+        "Saved. What this said before you changed it is still in the file.",
+        "A save adds your changes behind what was there and removes nothing, so that signatures hold and \
+         nothing is lost. A program that looks for it can show the earlier text. Think of that before you \
+         send the file to somebody who should not read it.",
+        [
+            Act::command(crate::clean::COMMAND, crate::clean::COMMAND),
+            Some(Act::reply("Do Not Say This Again", Reply::EarlierTextKnown)),
+        ],
+    )
+}
+
+/// A clean copy is being made (ADR 11330).
+#[must_use]
+pub fn cleaning() -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::CanBeDone,
+        "A clean copy is being made.",
+        "It is written whole and then read again, which takes a while for a large file. You can go on \
+         working. Nothing is on the disk until it is finished.",
+        [Some(Act::reply("Stop", Reply::StopCleanCopy)), None],
+    )
+}
+
+/// The clean copy was stopped (ADR 11330).
+#[must_use]
+pub fn cleaning_stopped() -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::Done,
+        "No clean copy was made: you stopped it.",
+        "Nothing was written, and this document is as it was.",
+        [None, None],
+    )
+}
+
+/// The clean copy is on the disk as `name`: how large it is and how large the document, and what it
+/// still says of its past, where it does (ADR 11330).
+#[must_use]
+pub fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
+    let size = pdf_transform::smaller::size;
+    let sizes = format!(
+        "{}, the document is {}",
+        size(made.bytes.len()),
+        size(made.before)
+    );
+    let name = said(name, NAME_BYTES);
+    let files = match made.files {
+        0 => String::new(),
+        1 => " One attached file is in it, as it was put there.".to_owned(),
+        many => format!(" {many} attached files are in it, as they were put there."),
+    };
+    if made.left.is_empty() {
+        return saying(
+            Subject::CleanCopy,
+            Kind::Done,
+            format!("The clean copy is written: {sizes}."),
+            format!(
+                "It is called {name}.{files} It was read again after it was written. It has no earlier \
+                 state, nothing that no page leads to, and nothing of what you ticked. An attached \
+                 file, a picture and the text itself were not searched for names."
+            ),
+            [None, None],
+        );
+    }
+    saying(
+        Subject::CleanCopy,
+        Kind::MayBeWrong,
+        format!("The copy is written and is not clean: {sizes}."),
+        format!(
+            "It is called {name}.{files} It was read again after it was written, and this is still in \
+             it: {}.",
+            made.left.join("; ")
+        ),
+        [Some(Act::notices("What Is Left")), None],
+    )
+}
+
+/// No clean copy was made, and `why` (ADR 11330).
+#[must_use]
+pub fn no_clean_copy(why: &str) -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::MayBeWrong,
+        "No clean copy was made. This document is as it was.",
+        why,
+        [Some(Act::notices("Why?")), None],
+    )
+}
+
+/// A document with a password was changed (ADR 11292).
+#[must_use]
+pub fn not_kept() -> Saying {
+    saying(
+        Subject::NotKept,
+        Kind::CanBeDone,
+        "If this program stops before you save, your changes to this document are gone.",
+        "What you change is otherwise written down every few seconds, so that it can be put back. This \
+         document has a password, and what you type would lie on this computer without one, so it is not \
+         written down unless you say so.",
+        [
+            Some(Act::reply("Keep Them Anyway", Reply::KeepAnyway)),
+            Some(Act::notices("Why?")),
+        ],
+    )
+}
+
+/// The changes to a document are not written down any more, and `why` (ADR 11291).
+#[must_use]
+pub fn no_longer_kept(why: &str) -> Saying {
+    saying(
+        Subject::NotKept,
+        Kind::MayBeWrong,
+        "If this program stops before you save, your changes to this document are gone.",
+        format!(
+            "What you change is otherwise written down every few seconds, so that it can be put back. \
+             That has ended for this document, because {why}. Save, and nothing is lost."
+        ),
+        [Some(Act::notices("Why?")), None],
+    )
+}
+
+/// Changes were put back that lack what was typed into a field that hides it (ADR 11292).
+#[must_use]
+pub fn type_it_again() -> Saying {
+    saying(
+        Subject::NotKept,
+        Kind::MayBeWrong,
+        "Your changes are back, but for what you typed into a field that hides it: type that again.",
+        "What is typed into such a field, a password for example, is written down nowhere.",
+        [None, None],
+    )
+}
+
+/// Changes are to be put back into a document that has been changed again (ADR 11293).
+#[must_use]
+pub fn undo_first() -> Saying {
+    left_unsaved(
+        "Undo what you changed since you opened this, and what was not saved can be put back.".to_owned(),
+        "The changes that were not saved begin where the document was as you opened it. Between them and \
+         other changes one would undo the other."
+            .to_owned(),
+        Some("Put Them Back"),
+    )
+}
+
+/// What an earlier sitting left unsaved: `sentence` and `longer` are [`crate::left_unsaved`]'s. `put_back`
+/// is what putting it back is called, where it fits the document as it is now; otherwise it can only be
+/// read (ADR 10983 point 3).
+#[must_use]
+pub fn left_unsaved(sentence: String, longer: String, put_back: Option<&'static str>) -> Saying {
+    let throw_away = Some(Act::reply("Throw Away", Reply::ThrowAway));
+    let look = Some(Act::notices("Look First"));
+    Saying {
+        subject: Subject::LeftUnsaved,
+        kind: Kind::Decide,
+        sentence,
+        longer,
+        details: Vec::new(),
+        acts: if let Some(label) = put_back {
+            [Some(Act::reply(label, Reply::PutBack)), look, throw_away]
+        } else {
+            [look, throw_away, None]
+        },
     }
 }
 

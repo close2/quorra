@@ -26,6 +26,12 @@ const DOCUMENT: DocumentId = DocumentId(1);
 /// The producer's note on the first page.
 const THEIRS: ObjectId = ObjectId::new(10, 0);
 
+/// What the document knows of itself: one property of somebody's own (§14.3.2).
+const PACKET: &str = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF \
+                      xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description \
+                      rdf:about='' xmlns:a='urn:a'><a:of>theirs</a:of></rdf:Description></rdf:RDF>\
+                      </x:xmpmeta>";
+
 /// A document of two pages, called i and ii, with a form: a text field that says *30 May*, one that
 /// hides what is typed, a check box, and one that a file is chosen in (Table 231, bit 21).
 fn bytes() -> Vec<u8> {
@@ -39,7 +45,7 @@ fn bytes() -> Vec<u8> {
     let widget = "/Type /Annot /Subtype /Widget /F 4";
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >>] >> /AcroForm << \
-         /Fields [7 0 R 8 0 R 9 0 R 11 0 R] /DR << /Font << /F1 5 0 R >> >> /DA (/F1 12 Tf 0 g) >> >>"
+         /Fields [7 0 R 8 0 R 9 0 R 11 0 R] /DR << /Font << /F1 5 0 R >> >> /DA (/F1 12 Tf 0 g) >> /Metadata 12 0 R >>"
             .to_owned(),
         "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_owned(),
         page("10 0 R"),
@@ -56,6 +62,10 @@ fn bytes() -> Vec<u8> {
         ),
         "<< /Type /Annot /Subtype /Text /Rect [20 20 40 40] /Contents (theirs) >>".to_owned(),
         format!("<< {widget} /FT /Tx /Ff 1048576 /T (scan) /Rect [100 220 200 240] >>"),
+        format!(
+            "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n{PACKET}\nendstream",
+            PACKET.len()
+        ),
     ];
     let mut file = String::from("%PDF-2.0\n");
     let mut offsets = Vec::new();
@@ -611,10 +621,13 @@ fn kind(edit: &Edit) -> usize {
         Edit::Delete { .. } => 12,
         Edit::Move { .. } => 13,
         Edit::Resize { .. } => 14,
+        Edit::SetInformation { .. } => 15,
+        Edit::TakeOutMetadata { .. } => 16,
     }
 }
 
 /// One edit of each kind, with the edits that have to stand before it.
+#[expect(clippy::too_many_lines, reason = "one entry for each kind of edit")]
 fn every_kind() -> Vec<(Vec<Edit>, Edit)> {
     let attach = |name: &str| Edit::Attach {
         bytes: b"kept".to_vec().into(),
@@ -628,8 +641,8 @@ fn every_kind() -> Vec<(Vec<Edit>, Edit)> {
         to: (200.0, 140.0),
         colour: [0.0; 3],
     };
-    // The first number past the file's eleven objects is the first thing put on a page.
-    let made = ObjectId::new(12, 0);
+    // The first number past the file's twelve objects is the first thing put on a page.
+    let made = ObjectId::new(13, 0);
     let text = String::from("words");
     vec![
         (
@@ -712,6 +725,22 @@ fn every_kind() -> Vec<(Vec<Edit>, Edit)> {
                 to: (250.0, 180.0),
             },
         ),
+        (
+            vec![],
+            Edit::SetInformation {
+                key: "Title".to_owned(),
+                value: Some("A title".to_owned()),
+            },
+        ),
+        (
+            vec![],
+            Edit::TakeOutMetadata {
+                name: pdf_model::xmp::Name {
+                    namespace: "urn:a".to_owned(),
+                    local: "of".to_owned(),
+                },
+            },
+        ),
     ]
 }
 
@@ -722,7 +751,7 @@ fn no_kind_of_edit_is_without_its_undo() {
     let all = every_kind();
     let mut kinds: Vec<usize> = all.iter().map(|(_, edit)| kind(edit)).collect();
     kinds.sort_unstable();
-    assert_eq!(kinds, (0..15).collect::<Vec<_>>(), "one of each kind");
+    assert_eq!(kinds, (0..17).collect::<Vec<_>>(), "one of each kind");
     for (before, wanted) in all {
         let mut viewer = opened();
         does(&mut viewer, Command::Select(Selection::All));
@@ -732,6 +761,13 @@ fn no_kind_of_edit_is_without_its_undo() {
             edit(&mut viewer, one);
         }
         let said = format!("{wanted:?}");
+        let kind_is_of_no_page = matches!(
+            wanted,
+            Edit::Attach { .. }
+                | Edit::Detach { .. }
+                | Edit::SetInformation { .. }
+                | Edit::TakeOutMetadata { .. }
+        );
         let (stood, on_disk) = (viewer.undo_and_redo(DOCUMENT).0, save(&mut viewer));
         does(
             &mut viewer,
@@ -746,7 +782,7 @@ fn no_kind_of_edit_is_without_its_undo() {
         let done = viewer.undo_and_redo(DOCUMENT).0.expect("a step to undo");
         assert_ne!(Some(&done), stood.as_ref(), "{said}");
         assert!(
-            !done.pages.is_empty() || said.contains("tach"),
+            !done.pages.is_empty() || kind_is_of_no_page,
             "{said}: {done:?}"
         );
         does(&mut viewer, Command::Undo);
@@ -809,6 +845,7 @@ fn reach(command: &Command) -> Reach {
         | Command::OnDisk { .. }
         | Command::Extract { .. }
         | Command::OpenSignedRevision { .. }
+        | Command::OpenEarlierState { .. }
         | Command::Archive(_)
         | Command::Print(_)
         | Command::Copy => Reach::AFile,

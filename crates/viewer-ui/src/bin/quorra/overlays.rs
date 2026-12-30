@@ -14,7 +14,10 @@ use pdf_render::{
 };
 use viewer_core::{Answer, Query};
 
+use viewer_ui::chrome::moved_down;
+
 use crate::app::App;
+use crate::tools::Strip;
 use crate::trace::Topic;
 
 /// The colour §12.5.1's focus ring is drawn in.
@@ -603,7 +606,8 @@ impl App {
         }
         let chrome = self.chrome.as_ref()?;
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        self.strip.draw(chrome, width, scale)
+        let strip = self.strip.draw(chrome, width, scale)?;
+        Some(moved_down(strip, self.tools_height()))
     }
 }
 
@@ -657,6 +661,12 @@ pub(crate) struct Overlays {
     /// The strip of open documents, beside the find bar and for its reason: both are bands of
     /// this host's own chrome about the *document* rather than about the page area.
     documents: Option<pdf_render::DisplayList>,
+    /// The bar of the task, over the page's top (ADR 11296).
+    bar: Option<pdf_render::DisplayList>,
+    /// The row of tools, above everything that is not a card (ADR 11297).
+    tools: Option<pdf_render::DisplayList>,
+    /// The words about the button the pointer rests on, over the page.
+    tip: Option<pdf_render::DisplayList>,
     /// `/NOTICE`, where it is shown. A modal card, so the sidebar is behind it.
     about: Option<pdf_render::DisplayList>,
     /// `CLAUDE.md`'s four levels, over the notices card and under the two below it: it is the
@@ -670,6 +680,8 @@ pub(crate) struct Overlays {
     /// ISO 19005's conversion being chosen, beside the menu and for its reason: a card of the
     /// reader's own choices, over a document that is still the document (ADR 1966).
     archive: Option<pdf_render::DisplayList>,
+    /// The ticks of a clean copy or a file's earlier states, for the same reason.
+    list: Option<pdf_render::DisplayList>,
     /// The print panel, beside the archive card and for its reason (ADR 8998).
     print: Option<pdf_render::DisplayList>,
     /// `CLAUDE.md`'s question, over the menu: the core is holding an operation until it is
@@ -703,15 +715,19 @@ impl Overlays {
             popups: app.popup_list(edge, width, height),
             note_caret: app.caret_list(edge, width, height, true),
             choices: app.choices_list(width, height),
-            panel: app.panel_list(height),
+            panel: app.panel_list(),
             line: app.line_list(width, height),
             find: app.find_list(width),
             documents: app.documents_list(width),
+            bar: app.tools_list(Strip::Bar, width, height),
+            tools: app.tools_list(Strip::Row, width, height),
+            tip: app.tip_list(width, height),
             about: app.about_list(width, height),
             menu: app.menu_list(width, height),
             commands: app.commands_list(width, height),
             context_menu: app.context_menu_list(width, height),
             archive: app.archive_list(width, height),
+            list: app.list_card_list(width, height),
             print: app.print_list(width, height),
             question: app.question_list(width, height),
             password: app.password_list(width, height),
@@ -741,16 +757,20 @@ impl Overlays {
             self.choices.as_ref(),
             self.panel.as_ref(),
             self.line.as_ref(),
+            self.bar.as_ref(),
             // The strip under the bar rather than over it: both are a band across the top, and a
             // bar a person is typing into that the strip covered would take keys it did not show
             // (ADR 1275).
             self.documents.as_ref(),
             self.find.as_ref(),
+            self.tools.as_ref(),
+            self.tip.as_ref(),
             self.about.as_ref(),
             self.menu.as_ref(),
             self.commands.as_ref(),
             self.context_menu.as_ref(),
             self.archive.as_ref(),
+            self.list.as_ref(),
             self.print.as_ref(),
             self.question.as_ref(),
             self.password.as_ref(),

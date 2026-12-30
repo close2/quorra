@@ -184,6 +184,8 @@ pub struct Converter {
     awaiting: Option<Job>,
     /// The worker's process, shared with the thread that started it, for [`Self::process_id`].
     canceller: Option<Canceller>,
+    /// Whether a worker that has started waits to be stopped: [`Self::holding_the_worker`].
+    held: bool,
 }
 
 impl Default for Converter {
@@ -206,6 +208,14 @@ impl Converter {
         Self::looking(Locate::At(program))
     }
 
+    /// One whose worker, once started, is given nothing to do until it is stopped, for a test of the
+    /// stop: on a machine that converts faster than the test presses the key, there would be nothing
+    /// left to end.
+    #[must_use]
+    pub fn holding_the_worker(self) -> Self {
+        Self { held: true, ..self }
+    }
+
     fn looking(worker: Locate) -> Self {
         let (sender, receiver) = channel();
         Self {
@@ -215,6 +225,7 @@ impl Converter {
             worker,
             awaiting: None,
             canceller: None,
+            held: false,
         }
     }
 
@@ -265,6 +276,7 @@ impl Converter {
         let sender = self.sender.clone();
         let started = canceller.clone();
         let asked = job.asked.clone();
+        let held = self.held;
         std::thread::Builder::new()
             .name("archive".to_owned())
             .spawn(move || {
@@ -278,14 +290,15 @@ impl Converter {
                     sender,
                     wake,
                     json: false,
+                    held,
                 });
             })
             .map_err(|error| {
                 NotStarted::NoThread(format!("archive: no thread to convert on: {error}"))
             })?;
         let said = format!(
-            "converting to {} under the profile {:?} in the confined worker {WORKER_PROGRAM}; the \
-             report follows as it runs, and {STOP_KEY} stops it",
+            "converting to {} under the profile {:?}; the report follows as it runs, and \
+             {STOP_KEY} stops it (ISO 19005: in the confined worker {WORKER_PROGRAM})",
             asked.target, asked.profile
         );
         self.canceller = Some(canceller.clone());
@@ -329,9 +342,10 @@ impl Converter {
             Ok(program) => program,
             Err(missing) => {
                 lines.push(format!(
-                    "cannot convert: the confined worker {WORKER_PROGRAM} is {missing}, and this \
-                     library converts nowhere else — build it with `cargo build -p quorra-transform \
-                     --bins`, or name it with ${WORKER_PATH_VARIABLE} (ADR 4553)"
+                    "A part of this program is missing, so nothing was converted. Installing it \
+                     again helps (ADR 4553: the confined worker {WORKER_PROGRAM} is {missing}, \
+                     and this library converts nowhere else — build it with `cargo build -p \
+                     quorra-transform --bins`, or name it with ${WORKER_PATH_VARIABLE})"
                 ));
                 return nothing(asked, lines);
             }
@@ -359,6 +373,7 @@ impl Converter {
             sender,
             wake: None,
             json: true,
+            held: false,
         });
         match ended {
             Arrived::Finished { converted, .. } => converted,
@@ -511,11 +526,10 @@ fn busy(asked: &Archiving) -> String {
 fn unconfined_question(missing: &str) -> crate::restriction::Question {
     crate::restriction::Question {
         reasons: format!(
-            "The confined worker {WORKER_PROGRAM} that converts to ISO 19005 is {missing} — build \
-             it with `cargo build -p quorra-transform --bins`, or name it with \
-             ${WORKER_PATH_VARIABLE}. Without it the conversion would run in this window's own \
-             process, unconfined: the document's bytes would reach the converter with this \
-             window's files and network, and it could not be stopped."
+            "A part of this program is missing, so nothing was converted. Installing it again \
+             helps (ISO 19005: the confined worker {WORKER_PROGRAM} is {missing} — build it with \
+             `cargo build -p quorra-transform --bins`, or name it with ${WORKER_PATH_VARIABLE}; \
+             without it the conversion would run unconfined in this window's own process)"
         ),
         choice: format!(
             "\"{}\" converts in this process, unconfined, this once; \"{}\" converts nothing \
@@ -594,6 +608,8 @@ struct Confined {
     wake: Wake,
     /// Whether the worker writes its report as JSON on its standard output.
     json: bool,
+    /// [`Converter::holding_the_worker`].
+    held: bool,
 }
 
 /// What a window says of a conversion its stop ended.
@@ -620,75 +636,36 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
         sender,
         wake,
         json,
+        held,
     } = confined;
-    let committed = Arc::new(Mutex::new(Vec::new()));
-    let mut world = WindowWorld {
+    let mut served = serve(Serving {
         bytes: job.bytes,
         password: job.password,
-        said: Said {
-            sender,
-            partial: String::new(),
-            cut: false,
-            lines: Vec::new(),
-            left_out: 0,
-            wake,
-        },
-        committed: Arc::clone(&committed),
-        json: json.then(String::new),
-    };
-    for line in lines {
-        world.said.line(line);
-    }
-    // `quorra-transform-worker` applies `Profile::Interpreter` itself on Unix; on Windows the
-    // starter lays that profile's layers and ceiling on before it runs (ADRs 5285, 5309).
-    let ended = match confined_transport::Host::start_under(
-        &program,
-        &IDENTITY,
-        pdf_sandbox::lockdown::Profile::Interpreter,
-        &canceller,
-    ) {
-        Ok(mut host) => {
-            // The faces a document names and does not embed come from this machine through the
-            // transport's port, as the command line's broker gives them (ADR 0880).
-            host.offer(Box::new(|request| {
-                pdf_font::provider::open_a_face(request)
-                    .map(|(identity, content)| confined_transport::Provided { identity, content })
-            }));
-            if let Some(process) = canceller.process_id() {
-                world.said.send(Arrived::Started(process));
-            }
-            let confinement = host.confinement();
-            if !confinement.is_enforced() {
-                world.said.line(format!(
-                    "note: {WORKER_PROGRAM} is not confined on this machine — {confinement:?} — \
-                     so the document is parsed with this user's files and network after all"
-                ));
-            }
-            pdf_transform::confined::serve(&mut host, &mut world, &fences, &arguments)
-                .map_err(|stopped| stopped.to_string())
-        }
-        Err(error) => Err(error.to_string()),
-    };
-    world.said.flush();
-    if canceller.is_cancelled() {
+        program,
+        arguments,
+        fences,
+        canceller,
+        lines,
+        sender,
+        wake,
+        json,
+        held,
+    });
+    if served.stopped {
         let stopped = Arrived::Stopped(stopped(job.asked.target));
-        return (world.said, stopped);
+        return (served.said, stopped);
     }
-    if let Err(why) = &ended {
-        world
+    if let Err(why) = &served.ended {
+        served
             .said
             .line(format!("cannot convert: {WORKER_PROGRAM}: {why}"));
     }
-    let written = std::mem::take(&mut *committed.lock().unwrap_or_else(PoisonError::into_inner))
-        .into_iter()
-        .find(|(name, _)| name == OUTPUT)
-        .map(|(_, bytes)| bytes);
     let converted = Converted {
         document: job.document,
         asked: job.asked,
-        written: if ended.is_ok() { written } else { None },
-        lines: world.said.lines.clone(),
-        json: world
+        written: served.output(OUTPUT),
+        lines: served.said.lines.clone(),
+        json: served
             .json
             .map(|json| json.trim().to_owned())
             .filter(|json| !json.is_empty()),
@@ -697,7 +674,130 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
         path: job.path,
         converted,
     };
-    (world.said, finished)
+    (served.said, finished)
+}
+
+/// One command line bound for the worker, with what the window gives it.
+pub(crate) struct Serving {
+    pub(crate) bytes: pdf_syntax::FileBytes,
+    pub(crate) password: Option<Secret>,
+    pub(crate) program: PathBuf,
+    pub(crate) arguments: Vec<String>,
+    pub(crate) fences: Fences,
+    pub(crate) canceller: Canceller,
+    /// What is said before the worker says anything.
+    pub(crate) lines: Vec<String>,
+    pub(crate) sender: Sender<Arrived>,
+    pub(crate) wake: Wake,
+    /// Whether the worker writes its report as JSON on its standard output.
+    pub(crate) json: bool,
+    /// Whether the worker, once started, waits to be stopped ([`Converter::holding_the_worker`]).
+    pub(crate) held: bool,
+}
+
+/// What became of a [`Serving`].
+pub(crate) struct Served {
+    pub(crate) said: Said,
+    /// Whether it was stopped, and what it wrote is nothing.
+    pub(crate) stopped: bool,
+    /// Whether the worker came to its end, and why not.
+    pub(crate) ended: Result<(), String>,
+    /// The outputs of the pass that committed.
+    outputs: Vec<(String, Vec<u8>)>,
+    json: Option<String>,
+}
+
+impl Served {
+    /// The output called `name`, once, where the worker came to its end with it.
+    pub(crate) fn output(&mut self, name: &str) -> Option<Vec<u8>> {
+        let outputs = std::mem::take(&mut self.outputs);
+        if self.ended.is_err() || self.stopped {
+            return None;
+        }
+        outputs
+            .into_iter()
+            .find(|(held, _)| held == name)
+            .map(|(_, bytes)| bytes)
+    }
+}
+
+/// The program every verb runs in, where it is looked for beside this one.
+///
+/// # Errors
+///
+/// Where it was looked for and is not.
+pub(crate) fn worker() -> Result<PathBuf, String> {
+    Locate::Beside.find()
+}
+
+/// Runs one command line in the worker, on the calling thread, until it ends or is stopped.
+pub(crate) fn serve(serving: Serving) -> Served {
+    let committed = Arc::new(Mutex::new(Vec::new()));
+    let mut world = WindowWorld {
+        bytes: serving.bytes,
+        password: serving.password,
+        said: Said {
+            sender: serving.sender,
+            partial: String::new(),
+            cut: false,
+            lines: Vec::new(),
+            left_out: 0,
+            wake: serving.wake,
+        },
+        committed: Arc::clone(&committed),
+        json: serving.json.then(String::new),
+    };
+    for line in serving.lines {
+        world.said.line(line);
+    }
+    // `quorra-transform-worker` applies `Profile::Interpreter` itself on Unix; on Windows the
+    // starter lays that profile's layers and ceiling on before it runs (ADRs 5285, 5309).
+    let ended = match confined_transport::Host::start_under(
+        &serving.program,
+        &IDENTITY,
+        pdf_sandbox::lockdown::Profile::Interpreter,
+        &serving.canceller,
+    ) {
+        Ok(mut host) => {
+            // The faces a document names and does not embed come from this machine through the
+            // transport's port, as the command line's broker gives them (ADR 0880).
+            host.offer(Box::new(|request| {
+                pdf_font::provider::open_a_face(request)
+                    .map(|(identity, content)| confined_transport::Provided { identity, content })
+            }));
+            if let Some(process) = serving.canceller.process_id() {
+                world.said.send(Arrived::Started(process));
+            }
+            while serving.held && !serving.canceller.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let confinement = host.confinement();
+            if !confinement.is_enforced() {
+                world.said.line(format!(
+                    "note: {WORKER_PROGRAM} is not confined on this machine — {confinement:?} — \
+                     so the document is parsed with this user's files and network after all"
+                ));
+            }
+            pdf_transform::confined::serve(
+                &mut host,
+                &mut world,
+                &serving.fences,
+                &serving.arguments,
+            )
+            .map(|_| ())
+            .map_err(|stopped| stopped.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    world.said.flush();
+    let outputs = std::mem::take(&mut *committed.lock().unwrap_or_else(PoisonError::into_inner));
+    Served {
+        said: world.said,
+        stopped: serving.canceller.is_cancelled(),
+        ended,
+        outputs,
+        json: world.json,
+    }
 }
 
 /// The accepted fallback's thread: [`convert`] in this process, its lines sent one by one, and
@@ -747,7 +847,7 @@ const MOST_LINES: usize = 10_000;
 const MOST_HELD: usize = 1 << 31;
 
 /// What the worker says, as whole lines on the window's channel.
-struct Said {
+pub(crate) struct Said {
     sender: Sender<Arrived>,
     /// The part of a line the worker has not ended yet.
     partial: String,
@@ -755,7 +855,7 @@ struct Said {
     /// passed over until it ends.
     cut: bool,
     /// Every line, for [`Converted::lines`]: at most [`MOST_LINES`] of the worker's.
-    lines: Vec<String>,
+    pub(crate) lines: Vec<String>,
     /// How many lines past that were left out, which [`Said::flush`] says.
     left_out: u64,
     wake: Wake,

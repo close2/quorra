@@ -24,10 +24,13 @@ use std::time::{Duration, Instant};
 use viewer_core::DocumentId;
 
 use crate::menu::ENTRIES;
+use crate::saving::SaveTo;
 
 pub mod about;
 pub mod kept;
 pub mod room;
+mod signed;
+pub mod told;
 
 #[cfg(test)]
 mod tests;
@@ -86,8 +89,14 @@ impl Kind {
 pub enum Subject {
     /// A page that takes long to draw.
     SlowPage,
+    /// Where a save is to go, which nobody has said yet.
+    WhereToSave,
+    /// Changes of an earlier sitting that no file holds.
+    LeftUnsaved,
     /// A file that did not open.
     NotOpened,
+    /// What a change does to the document's signatures.
+    SignedAndChanged,
     /// How the document's signatures stand.
     Signatures,
     /// The file is damaged.
@@ -104,12 +113,20 @@ pub enum Subject {
     PageDiffers,
     /// Something was not written.
     NotSaved,
+    /// A clean copy is being made, or was.
+    CleanCopy,
+    /// Something was saved, and not into the file itself.
+    SavedBeside,
     /// Something was not done, since the document forbids it.
     NotAllowed,
     /// A helper program of ours is not there.
     HelperMissing,
     /// What the author does not want done with it.
     Withheld,
+    /// What is changed in it is not kept against a crash.
+    NotKept,
+    /// The earlier text is still in the file that was saved.
+    EarlierText,
     /// It has fields.
     Fields,
     /// It carries files.
@@ -131,11 +148,16 @@ impl Subject {
         matches!(
             self,
             Self::SlowPage
+                | Self::WhereToSave
+                | Self::LeftUnsaved
+                | Self::NotKept
+                | Self::SavedBeside
                 | Self::NotOpened
                 | Self::NotSaved
                 | Self::NotAllowed
                 | Self::HelperMissing
                 | Self::Saved
+                | Self::CleanCopy
                 | Self::DoneAnyway
         )
     }
@@ -157,6 +179,29 @@ pub enum ActDoes {
     Command(usize),
     /// *Notices* opens, where the longer words are.
     Notices,
+    /// It answers what the line asks.
+    Reply(Reply),
+}
+
+/// An answer to a line that asks something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    /// Saves go here from now on, and the one that asked is made (ADR 11288).
+    SaveTo(SaveTo),
+    /// That the earlier text is still in a file is not said again (ADR 11290).
+    EarlierTextKnown,
+    /// The clean copy being made is stopped, and nothing is written of it (ADR 11330).
+    StopCleanCopy,
+    /// What was not saved is done again (ADR 11293).
+    PutBack,
+    /// What was not saved is thrown away.
+    ThrowAway,
+    /// The document opens as it was signed, beside the one in front, by the signature at this place
+    /// ([`viewer_core::SignedBy::place`]).
+    ShowSigned(usize),
+    /// What is changed in this document is kept against a crash although it has a password (ADR
+    /// 11292).
+    KeepAnyway,
 }
 
 impl Act {
@@ -171,6 +216,15 @@ impl Act {
                 label,
                 does: ActDoes::Command(place),
             })
+    }
+
+    /// An answer, under a button that says `label`.
+    #[must_use]
+    pub const fn reply(label: &'static str, reply: Reply) -> Self {
+        Self {
+            label,
+            does: ActDoes::Reply(reply),
+        }
     }
 
     /// The longer words, under a button that says `label`.
@@ -194,8 +248,10 @@ pub struct Saying {
     pub sentence: String,
     /// The longer words, for *Notices*.
     pub longer: String,
+    /// What is known beside them, one sentence each, folded beneath them there.
+    pub details: Vec<String>,
     /// What it offers to do, the first of them the likelier.
-    pub acts: [Option<Act>; 2],
+    pub acts: [Option<Act>; 3],
 }
 
 /// A line that stands or waits to.
@@ -274,9 +330,16 @@ impl Messages {
     /// before.
     ///
     /// A line of the same subject that still stands is replaced by this one, which is the newer word.
-    pub fn raise(&mut self, document: Option<DocumentId>, name: &str, saying: Saying) -> bool {
+    ///
+    /// Its words are made a window's here ([`crate::plain`]), whoever wrote them.
+    pub fn raise(&mut self, document: Option<DocumentId>, name: &str, mut saying: Saying) -> bool {
+        saying.sentence = crate::plain::plain(&saying.sentence).into_owned();
+        saying.longer = crate::plain::plain(&saying.longer).into_owned();
         let new = self.said.insert((document, saying.subject));
         if !new && !saying.subject.comes_again() {
+            if !saying.details.is_empty() {
+                kept::keep_a_line(name, &saying);
+            }
             return false;
         }
         kept::keep_a_line(name, &saying);

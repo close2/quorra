@@ -103,7 +103,7 @@ pub(crate) struct Heard {
 }
 
 /// One point [`Query::FreeTextAt`] was asked about, and its answer.
-type FreeTextAt = ((f32, f32), Option<(ObjectId, String)>);
+type FreeTextAt = ((f32, f32), Option<(ObjectId, String, [f32; 3])>);
 
 /// One of §7.11.4's files as the worker listed it, which the files panel's rows read
 /// (ADR 5301).
@@ -245,6 +245,8 @@ pub(crate) struct Panels {
     articles: Vec<pdf_model::article::Thread>,
     information: pdf_model::metadata::Information,
     metadata: Option<Result<pdf_model::xmp::Xmp, pdf_model::xmp::XmpError>>,
+    /// The largest line of page one, asked for a document nobody gave a title.
+    title_on_the_page: Option<String>,
     /// §7.11.4's embedded files, without their streams.
     files: Vec<Listed>,
     /// §14.13.2's associated files outside the document.
@@ -277,6 +279,24 @@ impl Panels {
         Ok(panels)
     }
 
+    /// The one answer a panel of these is made of; [`Answer::None`] for any other question.
+    fn answer(&self, query: Query<'_>) -> Answer<'static> {
+        match query {
+            Query::Outline => Answer::Outline(self.outline.clone()),
+            Query::Layers => Answer::Layers(self.layers.clone()),
+            Query::Articles => Answer::Articles(self.articles.clone()),
+            Query::Properties => Answer::Properties {
+                information: self.information.clone(),
+                metadata: self.metadata.clone(),
+            },
+            Query::TitleOnThePage => self
+                .title_on_the_page
+                .clone()
+                .map_or(Answer::None, Answer::Label),
+            _ => Answer::None,
+        }
+    }
+
     /// Asks what one panel shows. The page list asks a row at a time and has nothing here.
     fn fill(&mut self, confined: &mut Confined, tab: Tab) -> Result<(), ConfinedError> {
         match tab {
@@ -303,6 +323,11 @@ impl Panels {
                 } = confined.query(Query::Properties)?
                 {
                     (self.information, self.metadata) = (*information, metadata);
+                    if viewer_host::about::asks_page_one(&self.information, self.metadata.as_ref())
+                        && let Reply::Label(line) = confined.query(Query::TitleOnThePage)?
+                    {
+                        self.title_on_the_page = Some(line);
+                    }
                 }
             }
             Tab::Files => {
@@ -597,7 +622,11 @@ impl Heard {
             .iter()
             .map(|&at| {
                 let found = match confined.query(Query::FreeTextAt { at })? {
-                    Reply::FreeText { annotation, text } => Some((annotation, text)),
+                    Reply::FreeText {
+                        annotation,
+                        text,
+                        ink,
+                    } => Some((annotation, text, ink)),
                     _ => None,
                 };
                 Ok((at, found))
@@ -790,9 +819,10 @@ impl Answering for Heard {
                 .iter()
                 .find(|(asked, _)| *asked == at)
                 .and_then(|(_, found)| found.as_ref())
-                .map_or(Answer::None, |(annotation, text)| Answer::FreeText {
+                .map_or(Answer::None, |(annotation, text, ink)| Answer::FreeText {
                     annotation: *annotation,
                     text: text.clone(),
+                    ink: *ink,
                 }),
             // Only the annotations the batch asked about, as the pointer's questions are: a clip
             // started since is placed by the next exchange (ADR 5357).
@@ -806,24 +836,14 @@ impl Answering for Heard {
             Query::SaveReadsTypingLanguage => {
                 Answer::SaveReadsTypingLanguage(self.save_reads_typing_language)
             }
-            Query::Outline => self.panels.as_ref().map_or(Answer::None, |panels| {
-                Answer::Outline(panels.outline.clone())
-            }),
-            Query::Layers => self
+            Query::Outline
+            | Query::Layers
+            | Query::Articles
+            | Query::Properties
+            | Query::TitleOnThePage => self
                 .panels
                 .as_ref()
-                .map_or(Answer::None, |panels| Answer::Layers(panels.layers.clone())),
-            Query::Articles => self.panels.as_ref().map_or(Answer::None, |panels| {
-                Answer::Articles(panels.articles.clone())
-            }),
-            Query::Properties => {
-                self.panels
-                    .as_ref()
-                    .map_or(Answer::None, |panels| Answer::Properties {
-                        information: panels.information.clone(),
-                        metadata: panels.metadata.clone(),
-                    })
-            }
+                .map_or(Answer::None, |panels| panels.answer(query)),
             // A row's label first, then the reading's: both are the worker's answer about the
             // same page, asked in the same exchange where both were.
             Query::PageLabel(page) => match self

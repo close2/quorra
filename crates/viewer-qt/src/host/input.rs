@@ -12,6 +12,11 @@ use crate::keys;
 
 use super::{Host, quad};
 
+/// Said where the page's field is asked for and is not there.
+pub(crate) fn no_page_field() -> String {
+    viewer_host::tools::NO_PAGE_FIELD.to_owned()
+}
+
 /// What stands in the empty field of *Find a Command…*.
 pub(crate) fn command_prompt() -> String {
     viewer_host::command_search::PROMPT.to_owned()
@@ -73,6 +78,14 @@ impl Host {
                 self.update.chrome = true;
                 return;
             }
+        }
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
+        if matches!(stated, viewer_host::Key::Enter)
+            && !(shift || ctrl || alt)
+            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
+        {
+            self.after_the_gesture(pointed);
+            return;
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
@@ -233,6 +246,19 @@ impl Host {
         self.choose_command(index);
     }
 
+    /// The page magnified until every control on it has room for its words.
+    fn fit_the_controls(&mut self) {
+        let Some(wanted) = self.fit_magnification else {
+            self.say("every field on this page has room as it is");
+            return;
+        };
+        self.say(&viewer_host::form::enlarged(wanted));
+        self.dispatch(Command::Zoom {
+            zoom: Zoom::Scale(wanted),
+            at: None,
+        });
+    }
+
     /// The half of the key table that is a widget's rather than a message.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule applied
@@ -271,6 +297,9 @@ impl Host {
             // A file command on its chord: the same dialogue its menu entry asks for, through the
             // same flag (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
+            viewer_host::WindowAct::CleanCopy => self.ask_a_list(self.clean_copy_of_the_front()),
+            viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             // With nothing typed there is nothing to look for again, so the bar asks what.
             viewer_host::WindowAct::FindAgain { backward } => {
@@ -312,6 +341,11 @@ impl Host {
             }
             viewer_host::WindowAct::Notices => self.update.notices = true,
             viewer_host::WindowAct::FindCommand => self.update.find_command = true,
+            viewer_host::WindowAct::GoToPage => {
+                self.state.tools.hidden = false;
+                self.update.chrome = true;
+                self.update.type_a_page = true;
+            }
             viewer_host::WindowAct::Restrictions => self.update.menu = true,
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();
@@ -324,16 +358,7 @@ impl Host {
             viewer_host::WindowAct::Layout(layout) => self.lay_out(layout),
             // What `w` sends depends on what this page's controls measured, so the command cannot
             // be built from the key alone. `viewer-gtk` answers the same way.
-            viewer_host::WindowAct::FitControls => match self.fit_magnification {
-                Some(wanted) => {
-                    self.say(&format!("fitting §12.7's controls at {wanted:.3}"));
-                    self.dispatch(Command::Zoom {
-                        zoom: Zoom::Scale(wanted),
-                        at: None,
-                    });
-                }
-                None => self.say("every control on this page already fits its /Rect"),
-            },
+            viewer_host::WindowAct::FitControls => self.fit_the_controls(),
             // §12.5.6.6's annotation is authored by dragging a rectangle and then typing into it:
             // the drag is `viewer_host::Annotating`'s and the typing is Qt's own editor (ADR 4148).
             viewer_host::WindowAct::FreeText => {

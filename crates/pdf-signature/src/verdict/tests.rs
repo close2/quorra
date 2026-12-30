@@ -622,7 +622,10 @@ fn a_proof_in_hand_is_not_a_verdict() {
             Timestamps::None,
             BestSignatureTime::now(AT),
         ),
-        Verdict::Reserved(Reservation::Revoked { position: 1 }),
+        Verdict::Reserved(Reservation::Revoked {
+            position: 1,
+            from: AT
+        }),
         "a revocation is never accepted by any acceptance level"
     );
 
@@ -901,6 +904,10 @@ fn a_certificate_on_hold_is_undetermined_whatever_the_host_accepts() {
 /// `cert_status` from a CRL entry without ever reading its `revocationDate`, so nothing in the
 /// path-validation profile would have produced this rule.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arrangement and the inputs moved over it, which read together"
+)]
 fn a_revocation_after_a_proven_instant_does_not_reach_the_signature() {
     /// A year after [`AT`], which is when the certificate was revoked.
     const REVOKED_AT: Instant = Instant::from_unix_seconds(1_822_348_800);
@@ -958,7 +965,10 @@ fn a_revocation_after_a_proven_instant_does_not_reach_the_signature() {
     //    revocation — and the clause's carve-out is about a proof of existence, not a date.
     assert_eq!(
         verdict(REVOKED_AT, BestSignatureTime::now(AT)),
-        Verdict::Reserved(Reservation::Revoked { position: 1 }),
+        Verdict::Reserved(Reservation::Revoked {
+            position: 1,
+            from: REVOKED_AT
+        }),
     );
     // 2. The revocation is before the proven instant, so the signature was made under a revoked
     //    certificate.
@@ -967,12 +977,18 @@ fn a_revocation_after_a_proven_instant_does_not_reach_the_signature() {
             Instant::from_unix_seconds(STAMPED_AT.unix_seconds() - 1),
             proven
         ),
-        Verdict::Reserved(Reservation::Revoked { position: 1 }),
+        Verdict::Reserved(Reservation::Revoked {
+            position: 1,
+            from: Instant::from_unix_seconds(STAMPED_AT.unix_seconds() - 1)
+        }),
     );
     // 3. The revocation is *at* the proven instant, which the clause's "posterior to" excludes.
     assert_eq!(
         verdict(STAMPED_AT, proven),
-        Verdict::Reserved(Reservation::Revoked { position: 1 }),
+        Verdict::Reserved(Reservation::Revoked {
+            position: 1,
+            from: STAMPED_AT
+        }),
     );
     // 4. The CA processed the revocation after the proven instant, but says the certificate was
     //    already invalid before it — RFC 5280 section 5.3.2's `invalidityDate`, which "may be
@@ -991,7 +1007,10 @@ fn a_revocation_after_a_proven_instant_does_not_reach_the_signature() {
             Timestamps::None,
             proven,
         ),
-        Verdict::Reserved(Reservation::Revoked { position: 1 }),
+        Verdict::Reserved(Reservation::Revoked {
+            position: 1,
+            from: Instant::from_unix_seconds(STAMPED_AT.unix_seconds() - 1)
+        }),
     );
     // 5. The carve-out removes one reservation and no other: the document still has to be the one
     //    that was signed.

@@ -18,6 +18,7 @@
 //! and the outline keeps the functions a caller already compiled against. Both are
 //! `viewer_host::PanelRow` underneath, flattened the same way.
 
+use viewer_host::past::{Change, Stands};
 use viewer_host::{PanelRow, RowAction, attachment_rows, external_rows, layer_rows, outline_rows};
 
 use crate::kinds::RowKind;
@@ -188,6 +189,10 @@ pub struct Panel {
 
 /// One row of a panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four facts of a row that have nothing to do with each other and cross one by one"
+)]
 struct PanelEntry {
     /// What the row says.
     label: String,
@@ -207,11 +212,42 @@ struct PanelEntry {
     /// Table 99's `/Locked`, for [`RowKind::Toggle`]: "\[t]he state of a locked group cannot be
     /// changed through the user interface of an interactive PDF processor."
     locked: bool,
-    /// The `/EmbeddedFiles` key `quorra_extract` takes, for [`RowKind::Extract`].
+    /// The `/EmbeddedFiles` key `quorra_extract` takes, for [`RowKind::Extract`]; the words the line
+    /// begins with, for [`RowKind::Type`].
     name: String,
     /// The languages the label is in, as runs: [`PanelRow::languages`], which a layer panel's
     /// rows fill (§14.9.2.1's "names for optional content groups").
     languages: Vec<(usize, String)>,
+    /// What a row of *What I Changed* is about, and how a line of it stands.
+    change: Option<Change>,
+    /// Whether it is the name of the rows after it.
+    heading: bool,
+    /// What a row of *About* does, which no number names ([`Panel::says`]).
+    says: Option<RowAction>,
+}
+
+/// Whether the document has what a line of *What I Changed* says: `QUORRA_STANDS_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum StandsKind {
+    /// It has.
+    Done = 0,
+    /// It is taken back, and pale until something new is done.
+    TakenBack = 1,
+    /// It was taken out by itself, and is struck through.
+    TakenOut = 2,
+}
+
+impl StandsKind {
+    /// How `stands` crosses.
+    #[must_use]
+    pub const fn of(stands: Stands) -> Self {
+        match stands {
+            Stands::Done => Self::Done,
+            Stands::TakenBack => Self::TakenBack,
+            Stands::TakenOut => Self::TakenOut,
+        }
+    }
 }
 
 impl Panel {
@@ -253,6 +289,32 @@ impl Panel {
         let mut out = Vec::new();
         push_panel(rows, 0, &mut out);
         Self { rows: out }
+    }
+
+    /// Adds `rows` beneath those there are.
+    pub(crate) fn goes_on_with(&mut self, rows: &[PanelRow]) {
+        push_panel(rows, 0, &mut self.rows);
+    }
+
+    /// Whether the row is the name of those after it, which a caller sets apart by its look.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such row.
+    pub fn heading(&self, row: usize) -> Result<bool, Status> {
+        let row = self.rows.get(row).ok_or(Status::OutOfRange)?;
+        Ok(row.heading)
+    }
+
+    /// What a row of *What I Changed* is about, and how a line of it stands.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such row, and [`Status::NoAnswer`] for one that is about no
+    /// change.
+    pub fn change(&self, row: usize) -> Result<Change, Status> {
+        let row = self.rows.get(row).ok_or(Status::OutOfRange)?;
+        row.change.ok_or(Status::NoAnswer)
     }
 
     /// How many rows there are, counting every level.
@@ -305,7 +367,19 @@ impl Panel {
             .ok_or(Status::OutOfRange)
     }
 
-    /// The `/EmbeddedFiles` key for a [`RowKind::Extract`] row, and `""` for any other.
+    /// What a row of *About* does (`viewer_host::about`).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such row, and [`Status::WrongKind`] for a row of another
+    /// list.
+    pub(crate) fn says(&self, row: usize) -> Result<&RowAction, Status> {
+        let row = self.rows.get(row).ok_or(Status::OutOfRange)?;
+        row.says.as_ref().ok_or(Status::WrongKind)
+    }
+
+    /// The `/EmbeddedFiles` key for a [`RowKind::Extract`] row, the words the line of a
+    /// [`RowKind::Type`] row begins with, and `""` for any other.
     ///
     /// # Errors
     ///
@@ -366,13 +440,26 @@ fn push_panel(rows: &[PanelRow], depth: u32, into: &mut Vec<PanelEntry>) {
                 String::new(),
             ),
             RowAction::Extract { name } => (RowKind::Extract, (0, 0), false, false, name.clone()),
-            // The lines of *What I Changed*, which the lists of this interface do not have yet.
-            RowAction::ShowChange(_)
-            | RowAction::BackTo(_)
-            | RowAction::TakeOut(_)
-            | RowAction::CopyChanges
-            | RowAction::Inert => (RowKind::Inert, (0, 0), false, false, String::new()),
+            RowAction::ShowChange(_) => (RowKind::ShowChange, (0, 0), false, false, String::new()),
+            RowAction::BackTo(_) => (RowKind::BackTo, (0, 0), false, false, String::new()),
+            RowAction::TakeOut(_) => (RowKind::TakeOut, (0, 0), false, false, String::new()),
+            RowAction::CopyChanges => (RowKind::CopyChanges, (0, 0), false, false, String::new()),
+            RowAction::Type { value, .. } => (RowKind::Type, (0, 0), false, false, value.clone()),
+            RowAction::Say { .. } | RowAction::TakeOutKnown(_) => {
+                (RowKind::Say, (0, 0), false, false, String::new())
+            }
+            RowAction::SaveKnown => (RowKind::SaveKnown, (0, 0), false, false, String::new()),
+            RowAction::Inert => (RowKind::Inert, (0, 0), false, false, String::new()),
         };
+        let does = |at| Change {
+            at,
+            saved: false,
+            stands: Stands::Done,
+        };
+        let change = row.change.or(match row.action {
+            RowAction::BackTo(at) | RowAction::TakeOut(at) => Some(does(at)),
+            _ => None,
+        });
         into.push(PanelEntry {
             label: row.label.clone(),
             detail: row.detail.clone(),
@@ -384,6 +471,10 @@ fn push_panel(rows: &[PanelRow], depth: u32, into: &mut Vec<PanelEntry>) {
             locked,
             name,
             languages: row.languages.clone(),
+            change,
+            heading: row.emphasis,
+            says: matches!(kind, RowKind::Type | RowKind::Say | RowKind::SaveKnown)
+                .then(|| row.action.clone()),
         });
         push_panel(&row.children, depth.saturating_add(1), into);
     }
@@ -410,6 +501,10 @@ fn push_rows(rows: &[PanelRow], depth: u32, into: &mut Vec<Row>) {
                 | RowAction::BackTo(_)
                 | RowAction::TakeOut(_)
                 | RowAction::CopyChanges
+                | RowAction::Type { .. }
+                | RowAction::Say { .. }
+                | RowAction::TakeOutKnown(_)
+                | RowAction::SaveKnown
                 | RowAction::Inert => (0, 0),
             },
             style: OutlineStyle {

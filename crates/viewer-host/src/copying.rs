@@ -46,7 +46,10 @@ impl ContentOrder {
     #[must_use]
     pub const fn stated(self) -> &'static str {
         match self {
-            Self::Logical => "§14.8.2.5's logical content order",
+            Self::Logical => {
+                "the document's reading order (ISO 32000-2 §14.8.2.5's logical \
+                 content order)"
+            }
             Self::PageContent => "page content order",
         }
     }
@@ -179,7 +182,8 @@ mod tests {
     fn each_order_states_itself() {
         assert_eq!(
             ContentOrder::Logical.stated(),
-            "§14.8.2.5's logical content order"
+            "the document's reading order (ISO 32000-2 \
+                §14.8.2.5's logical content order)"
         );
         assert_eq!(ContentOrder::PageContent.stated(), "page content order");
         assert_eq!(

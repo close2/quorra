@@ -111,6 +111,10 @@ impl Open {
                 past_read_only: false,
             }),
             crate::command::Edit::Detach { name } => Some(Done::Detach { name }),
+            crate::command::Edit::SetInformation { key, value } => {
+                Some(Done::SetInformation { key, value })
+            }
+            crate::command::Edit::TakeOutMetadata { name } => Some(Done::TakeOutMetadata { name }),
             crate::command::Edit::Attach {
                 bytes,
                 name,
@@ -295,6 +299,7 @@ impl Open {
         self.view.clear_all_additions();
         self.view.clear_all_free_text();
         self.view.clear_all_attachments();
+        self.view.clear_all_information();
         self.view.clear_all_rearrangements();
         self.view.clear_added_pages();
         self.view.clear_all_looks();
@@ -625,6 +630,14 @@ impl Open {
             Done::Attach { filing } => {
                 let _ = self.view.attach(&self.document, filing.clone());
             }
+            Done::SetInformation { key, value } => {
+                self.view
+                    .state_information(pdf_model::metadata::stating::InfoEntry {
+                        key: key.clone(),
+                        value: value.clone(),
+                    });
+            }
+            Done::TakeOutMetadata { name } => self.view.take_out_metadata(name.clone()),
             Done::Detach { name } => {
                 self.view.detach(&self.document, name);
             }

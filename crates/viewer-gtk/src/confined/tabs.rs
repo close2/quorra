@@ -66,6 +66,8 @@ pub(crate) struct Strip {
     /// Where the size the person gives the window is kept: on this side, which has the filesystem
     /// (ADR 11240).
     pub(super) keeper: RefCell<viewer_host::kept_settings::Keeper>,
+    /// Where *Save* writes, for each of the window's documents (ADR 11288).
+    pub(super) save: Cell<viewer_host::saving::SaveTo>,
 }
 
 /// Not derived: each document holds its strip, so a derived form would print the strip inside
@@ -107,6 +109,7 @@ impl Strip {
             archive: RefCell::new(confining.reader.archive.clone()),
             questions: super::asking::Questions::default(),
             keeper: RefCell::default(),
+            save: Cell::new(confining.reader.look.save),
             confining,
             trace,
             closed: Cell::new(false),

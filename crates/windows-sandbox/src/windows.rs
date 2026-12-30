@@ -143,7 +143,7 @@ mod section;
 #[cfg(test)]
 mod started_together;
 
-pub use carried::{Guard, Guarded, stream_names};
+pub use carried::{FileIdentity, Guard, Guarded, file_identity, stream_names};
 pub use section::{SharedSection, SharedView};
 
 /// `DisallowWin32kSystemCalls`, the policy's first bit.

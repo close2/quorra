@@ -297,7 +297,9 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
 
     let _ = window.take_owed();
     assert_eq!(window.offer_detach(), 0);
-    assert!(said(&mut window).contains(viewer_host::attaching::NOTHING_TO_DETACH));
+    assert!(said(&mut window).contains(&*viewer_host::plain::plain(
+        viewer_host::attaching::NOTHING_TO_DETACH
+    )));
 }
 
 /// The free text annotation of [`pages`], and a point of page one inside it.

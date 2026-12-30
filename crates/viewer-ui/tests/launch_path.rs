@@ -1768,11 +1768,14 @@ fn counted_settings(into: &Path) -> Result<(f64, f64), String> {
     std::fs::create_dir_all(&directory).map_err(|error| format!("no directory: {error}"))?;
     let (full, absent) = (directory.join("settings.txt"), directory.join("none.txt"));
     let mut text = String::new();
-    for name in Name::all() {
+    // The settings that wait for page one lie in a file this read does not open.
+    for name in Name::all().filter(|name| !name.waits_for_page_one()) {
         let value = match name {
             Name::WindowSize => "1234x987",
             Name::Tools => "ribbon",
             Name::PageLayout => "two-pages-cover-alone-continuous",
+            Name::Save => "into-the-file",
+            Name::EarlierText => "off",
             Name::Restriction(_) | Name::Act(_) => "warn",
         };
         let _ = writeln!(text, "{name} = {value}"); // Writing into a string does not fail.
@@ -1825,7 +1828,8 @@ fn phase_count_first_frame() {
     let path = document_of_the_child();
     let (mut viewer, pages) = open_document(&path, None);
     // Whether the line above the page gets its row is asked twice before page one: by the thread that
-    // draws it early, and by the window that takes the document in (ADR 11214).
+    // draws it early, and by the window that takes the document in (ADR 11214). The viewer finds the
+    // answer once and keeps it (ADR 11305).
     std::hint::black_box(viewer.front_may_have_something_to_say());
     viewer.anticipate().for_each(drop);
     std::hint::black_box(viewer.front_may_have_something_to_say());

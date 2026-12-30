@@ -102,6 +102,32 @@ impl StandardFont {
         }
     }
 
+    /// How far the face's glyphs reach above and below the baseline, in thousandths of an em:
+    /// Table 120's `/Ascent` and `/Descent`, which ISO 32000-2 §9.6.2.2's fourteen owe no
+    /// descriptor for.
+    ///
+    /// Table 120 defines both as measurements of the glyphs, "\[t]he maximum height above the
+    /// baseline reached by glyphs in this font" and the depth below it, accented characters
+    /// excluded from the height, so they are measured over the character boxes the same AFM files
+    /// publish, by the rule `crate::shipped_program` measures a shipped face by: over a Latin face
+    /// the printable ASCII characters, over the two symbolic ones every glyph. The files' own
+    /// `Ascender` and `Descender` are the tops of `d` and `p`, short of a `g`'s tail in Helvetica
+    /// (ADR 11362).
+    #[must_use]
+    pub(crate) fn reach(self) -> (f32, f32) {
+        match self {
+            Self::Courier => (750.0, -250.0),
+            Self::Helvetica
+            | Self::HelveticaBold
+            | Self::HelveticaOblique
+            | Self::HelveticaBoldOblique => (775.0, -225.0),
+            Self::TimesRoman | Self::TimesBold | Self::TimesBoldItalic => (782.0, -218.0),
+            Self::TimesItalic => (783.0, -217.0),
+            Self::Symbol => (1010.0, -293.0),
+            Self::ZapfDingbats => (820.0, -143.0),
+        }
+    }
+
     /// Returns a glyph's advance in thousandths of an em, by its name.
     ///
     /// `None` means this face has no such glyph, which is not the same as zero: the caller
@@ -951,6 +977,7 @@ static ZAPFDINGBATS_WIDTHS: [(&str, u16); 202] = [
 #[cfg(test)]
 mod tests {
     use super::{HELVETICA_WIDTHS, SYMBOL_WIDTHS, StandardFont, ZAPFDINGBATS_WIDTHS};
+    use crate::substitute::{Family, Request};
 
     /// Every table is looked up by binary search, which silently returns nonsense on
     /// unsorted input. The generator sorts them; this is what proves it kept doing so.
@@ -1039,6 +1066,71 @@ mod tests {
         // A glyph no standard face has must be absent rather than zero.
         assert_eq!(StandardFont::Helvetica.width("notaglyphname"), None);
     }
+
+    /// Every [`StandardFont::reach`] is Table 120's two definitions measured over its AFM file's
+    /// character boxes, the printable ASCII characters of a Latin face and every glyph of a
+    /// symbolic one; so a `g`'s tail, 220 below the baseline in Helvetica, is inside the reach.
+    #[test]
+    fn every_reach_is_its_afm_files_character_boxes() {
+        for request in EVERY_FACE {
+            let face = StandardFont::for_request(request);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data/standard-fonts/afm")
+                .join(format!("{}.afm", face.name()));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let symbolic = matches!(face, StandardFont::Symbol | StandardFont::ZapfDingbats);
+            let (mut top, mut bottom) = (f32::MIN, f32::MAX);
+            for line in text.lines().filter(|line| line.starts_with("C ")) {
+                let field = |key: &str| {
+                    line.split(';')
+                        .map(str::trim)
+                        .find_map(|pair| pair.strip_prefix(key))
+                };
+                let name = field("N ").expect("a glyph has a name");
+                let printable = skrifa::raw::ps::agl::name_to_char(name)
+                    .is_some_and(|character| character.is_ascii_graphic());
+                if !symbolic && !printable {
+                    continue;
+                }
+                let corners: Vec<f32> = field("B ")
+                    .expect("a glyph has a box")
+                    .split_whitespace()
+                    .map(|number| number.parse().expect("a number"))
+                    .collect();
+                let [_, low, _, high] = corners[..] else {
+                    panic!("{name}'s box is four numbers");
+                };
+                (top, bottom) = (top.max(high), bottom.min(low));
+            }
+            assert_eq!(face.reach(), (top, bottom), "{face:?}");
+        }
+    }
+
+    /// One request for each face.
+    const EVERY_FACE: [Request; 11] = {
+        const fn latin(family: Family, bold: bool, italic: bool) -> Request {
+            Request {
+                family,
+                bold,
+                italic,
+                standard: true,
+            }
+        }
+        [
+            latin(Family::Symbol, false, false),
+            latin(Family::ZapfDingbats, false, false),
+            latin(Family::Monospace, false, false),
+            latin(Family::Serif, false, false),
+            latin(Family::Serif, true, false),
+            latin(Family::Serif, false, true),
+            latin(Family::Serif, true, true),
+            latin(Family::SansSerif, false, false),
+            latin(Family::SansSerif, true, false),
+            latin(Family::SansSerif, false, true),
+            latin(Family::SansSerif, true, true),
+        ]
+    };
 
     /// The name and `WX` of every line between an AFM file's `StartCharMetrics` and
     /// `EndCharMetrics`, as Adobe Technical Note #5004 writes them: `key value ;` pairs.

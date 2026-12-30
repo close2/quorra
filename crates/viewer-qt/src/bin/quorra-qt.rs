@@ -181,6 +181,7 @@ fn main() -> std::process::ExitCode {
         }
     };
     host.state_mut().keeper = start.keeper();
+    host.state_mut().shelf = start.keeper().shelf(viewer_qt::CODEC);
     host.retain_pages(arguments.proxy_pages);
     if let Some(lane) = lane {
         host.draw_on_the_device(lane);

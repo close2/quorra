@@ -399,6 +399,7 @@ impl ConfinedWindow {
                 self.raise(super::asking::Dialogue::Question {
                     title: viewer_host::printing::PRINT_LOSSES_TITLE.to_owned(),
                     words: question.with_each(&each),
+                    answers: viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
                     answer: Rc::new(move |proceed| {
                         let declined = declined.clone();
                         later(&me, move |window| {
@@ -537,7 +538,7 @@ impl ConfinedWindow {
             awaiting: None,
         });
         self.say(&format!(
-            "printing to {queue} in the press's colourants, over IPP"
+            "printing to {queue} with the inks of the press the document was made for"
         ));
         let me = self.me.clone();
         glib::timeout_add_local(viewer_host::printing::POLL, move || {

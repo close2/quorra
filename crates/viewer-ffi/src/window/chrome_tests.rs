@@ -18,7 +18,7 @@ fn document_lasting(path: &Path, dur: &str) {
 }
 
 /// The same, with `catalog` in its catalog besides.
-fn document_stating(path: &Path, catalog: &str, dur: &str) {
+pub(super) fn document_stating(path: &Path, catalog: &str, dur: &str) {
     let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let first = format!(
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Resources << >> /Dur {dur} >>"
@@ -312,7 +312,7 @@ fn a_warning_said_in_full_screen_brings_the_status_line_back() {
         "full screen hides it"
     );
     drop(window.take_owed());
-    window.warned(&["the edit went ahead (§12.8.2.2's /DocMDP)".to_owned()]);
+    window.warned(&["the edit went ahead (ISO 32000-2 §12.8.2.2's /DocMDP)".to_owned()]);
     assert!(
         window.state.presenting.chrome().window_ui,
         "the line is back"
@@ -328,7 +328,9 @@ fn a_warning_said_in_full_screen_brings_the_status_line_back() {
     let said = (0..owed.len())
         .position(|index| {
             owed.kind(index) == Some(super::owed::OwedKind::Said)
-                && owed.text(index).is_ok_and(|text| text.contains("/DocMDP"))
+                && owed.text(index).is_ok_and(|text| {
+                    text.contains("the edit went ahead") && !text.contains("DocMDP")
+                })
         })
         .expect("the warning is said");
     assert!(

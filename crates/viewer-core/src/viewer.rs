@@ -36,6 +36,7 @@ pub(crate) mod allowance;
 mod answers;
 mod anticipation;
 mod authorizing;
+mod earlier_states;
 mod editing;
 mod geometry;
 mod history;
@@ -53,6 +54,8 @@ mod search;
 mod signed_revision;
 
 pub use self::anticipation::{Anticipated, Anticipating, Foreseen, ReadOut, Reader};
+pub use self::earlier_states::{Did, EarlierState, Listed};
+pub use self::editing::NOTHING_TO_SAVE;
 use self::editing::{form_selection, opened_list};
 use self::layout::damage;
 pub(crate) use self::layout::px;
@@ -1106,6 +1109,9 @@ impl Viewer {
             Command::OpenSignedRevision { id, of, signature } => {
                 self.open_signed_revision(id, of, signature, events);
             }
+            Command::OpenEarlierState { id, of, state } => {
+                self.open_earlier_state(id, of, state, events);
+            }
             Command::Extract { name } => self.extract(&name, Extraction::Asked, None, events),
             Command::Select(selection) => {
                 let viewport = self.viewport;
@@ -1264,6 +1270,23 @@ impl Viewer {
         }
     }
 
+    /// Which of the document's signatures an annotation shows, by its place as
+    /// [`Command::OpenSignedRevision`] counts them: the value of the signature field the widget belongs
+    /// to (ISO 32000-2 §12.7.5.5). `None` for everything else, and for a field nobody has signed.
+    #[must_use]
+    pub fn signature(&self, holding: crate::Holding) -> Option<usize> {
+        let open = self.focused()?;
+        let widget = match holding {
+            crate::Holding::At(at) => {
+                let (page, (x, y)) = self.user_space(open, at)?;
+                let page = open.placed_page(page)?;
+                pdf_model::view::annotation_at(&open.document, page, &open.view, x, y)?
+            }
+            crate::Holding::Object(object) => object,
+        };
+        signed_revision::shown_by(open, widget)
+    }
+
     /// The file `document` was opened from, held as this viewer holds it: what a host copies under
     /// an [`crate::Event::Appended`]. A clone names the same open file and costs a reference count.
     #[must_use]
@@ -1282,6 +1305,14 @@ impl Viewer {
         self.documents.get(&document).map(crate::facts::facts)
     }
 
+    /// The report on `document` by what it is about: the sentences [`crate::Event::Reported`] has, in
+    /// their order. `None` until it was made.
+    #[must_use]
+    pub fn report(&self, document: DocumentId) -> Option<Vec<crate::Told>> {
+        let about = self.documents.get(&document)?.about.get()?;
+        Some(about.topics.cut(&about.notes))
+    }
+
     /// Everything done to `document`, the newest first: what an undo would take back, what a redo
     /// would do again, and where it was saved. Empty for a document not open and for one nothing was
     /// done to.
@@ -1295,6 +1326,15 @@ impl Viewer {
     #[must_use]
     pub fn past_count(&self, document: DocumentId) -> u64 {
         self.documents.get(&document).map_or(0, Open::past_count)
+    }
+
+    /// A number that is another one whenever what `document` says of itself may have changed by an edit,
+    /// and 0 while none was made of it: what a window compares before it reads a title again.
+    #[must_use]
+    pub fn information_count(&self, document: DocumentId) -> u64 {
+        self.documents
+            .get(&document)
+            .map_or(0, Open::information_count)
     }
 
     /// What [`Command::Undo`] would take back in `document` now, and what [`Command::Redo`] would do

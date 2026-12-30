@@ -13,6 +13,22 @@ using Quorra.Interop;
 
 namespace Quorra.App;
 
+/// <summary>What a command says at this moment in the window that shows it.</summary>
+/// <param name="window">The window, or null while there is none.</param>
+internal readonly struct WordsNow(Func<QuorraWindow?> window)
+{
+    /// <summary>Its name in a menu, in which undo and redo say what they would do.</summary>
+    internal string Label(Command command) => Of(command, Native.QUORRA_MENU_LABEL, command.Label);
+
+    /// <summary>What will happen, or why nothing can.</summary>
+    internal string Tip(Command command, bool dimmed) =>
+        (dimmed ? QuorraWindow.WhyNot(window(), command.Row) : null)
+        ?? Of(command, Native.QUORRA_MENU_TIP, command.Tip);
+
+    private string Of(Command command, uint part, string always) =>
+        command.Is(Native.QUORRA_MENU_STEPS) ? QuorraWindow.WordsNow(window(), command.Row, part) : always;
+}
+
 /// <summary>One menu item or button that shows a command, kept as the command's state changes.</summary>
 internal static class CommandLook
 {
@@ -27,21 +43,25 @@ internal static class CommandLook
         {
             AutomationProperties.SetAcceleratorKey(shown, command.Chord);
         }
-        Say(shown, command, null);
+        Say(shown, command, command.Tip);
     }
 
-    /// <summary>Shows whether the command can be used, and why not.</summary>
-    internal static void Show(FrameworkElement shown, Command command, byte state, Func<int, string?> whyNot)
+    /// <summary>Shows whether the command can be used, and why not, or what it would do.</summary>
+    internal static void Show(FrameworkElement shown, Command command, byte state, WordsNow words)
     {
         bool dimmed = (state & Native.QUORRA_MENU_DIMMED) != 0;
         shown.Opacity = dimmed ? Dimmed : 1.0;
         AutomationProperties.SetItemStatus(shown, dimmed ? "Unavailable" : string.Empty);
-        Say(shown, command, dimmed ? whyNot(command.Row) : null);
+        if (shown is MenuFlyoutItem item && command.Is(Native.QUORRA_MENU_STEPS))
+        {
+            item.Text = words.Label(command);
+            AutomationProperties.SetName(item, item.Text);
+        }
+        Say(shown, command, words.Tip(command, dimmed));
     }
 
-    private static void Say(FrameworkElement shown, Command command, string? whyNot)
+    private static void Say(FrameworkElement shown, Command command, string said)
     {
-        string said = whyNot ?? command.Tip;
         if (AutomationProperties.GetHelpText(shown) == said)
         {
             return;
@@ -95,12 +115,12 @@ internal sealed class CommandRows
     }
 
     /// <summary>Shows each row as <paramref name="states"/> says, by the command's row in the table.</summary>
-    internal void Show(byte[] states, Func<int, string?> whyNot)
+    internal void Show(byte[] states, WordsNow words)
     {
         foreach ((MenuFlyoutItem item, Command command) in made)
         {
             byte state = states[command.Row];
-            CommandLook.Show(item, command, state, whyNot);
+            CommandLook.Show(item, command, state, words);
             // A press turned the tick itself, whether or not the command changed what it stands for.
             if (item is ToggleMenuFlyoutItem ticked)
             {
@@ -174,5 +194,5 @@ internal sealed class WindowMenus
     }
 
     /// <summary>The rows as <paramref name="states"/> says.</summary>
-    internal void Show(byte[] states, Func<int, string?> whyNot) => rows.Show(states, whyNot);
+    internal void Show(byte[] states, WordsNow words) => rows.Show(states, words);
 }

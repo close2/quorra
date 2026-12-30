@@ -164,6 +164,8 @@ public:
 Q_SIGNALS:
     /// §8.11.4.3: a person moved a group's switch.
     void switched(int flatRow, bool on);
+    /// *About*: a person typed `words` into the line the row became, and pressed Enter or went on.
+    void typed(int flatRow, const QString& words);
 
 private:
     /// One node of the tree, holding its place rather than its data.
@@ -703,9 +705,18 @@ private:
     /// whose file the Rust side attaches, or a list of the attached files' names whose choice it
     /// removes (ADR 4147).
     void chooseFiles(unsigned char files);
-    /// §12.5.6.6's editor: Qt's own multi-line editor on what the annotation says now, whose
-    /// accepted text is what it says next (ADR 4148).
+    // The place of a copy, asked in Qt's own dialogue, which asks before a file is written over.
+    void chooseACopy();
+    /// §12.5.6.6's text box typed into where it stands: an editor over it on the page, every change
+    /// sent at once, so that Escape and a press beside it lose nothing (ADR 11313).
+    /// The dialogue that is a list: ticks, or rows of which one is chosen (ADRs 11330, 11332).
+    void askAList();
     void editFreeText();
+    /// The editor put where its box is now, showing what the box says; taken away where the box is
+    /// gone.
+    void placeTextBox();
+    /// Takes the editor away and gives the page the keyboard.
+    void endTextBox();
     /// The preferences dialogue (`QtUpdate::preferences`): the annotation author and the document
     /// memo's budget in two labelled `QLineEdit`s, whose accepted text the Rust side reads as the
     /// command line's two words are read (ADR 4191).
@@ -765,6 +776,8 @@ private:
     /// *Find a Command…* (`QtUpdate::find_command`): a list in which a person types what they want
     /// (ADR 11166).
     void findACommand();
+    /// Puts the keyboard into the page's field, with the number marked.
+    void typeAPage();
     /// Runs RFC 0004 §5's `QPrintDialog` and paints the job — ISO 32000-2 §7.6.4.2's bit 3,
     /// already granted by the time this is reached.
     ///
@@ -1048,6 +1061,8 @@ private:
     /// The editor standing in a note's window while a person types into it, and that note's
     /// object (ADR 1726).
     QPlainTextEdit* noteEditor_ = nullptr;
+    /// The editor over the text box a person is typing into (ADR 11313).
+    QPlainTextEdit* textBoxEditor_ = nullptr;
     /// What holds the editor and the sentence under it, placed where the window is.
     QWidget* noteFrame_ = nullptr;
     /// What the editor does not draw of a rich note, under it.

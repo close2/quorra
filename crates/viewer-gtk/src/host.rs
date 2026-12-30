@@ -72,6 +72,7 @@ mod context_menu_tests;
 mod drawing;
 #[cfg(test)]
 mod early_zoom_tests;
+mod lists;
 #[cfg(test)]
 mod note_editor_tests;
 mod observation;
@@ -129,6 +130,7 @@ mod tabs;
 mod test_application;
 #[cfg(test)]
 mod tests;
+mod text_box;
 mod tools;
 #[cfg(test)]
 mod trusted_lists_shift_t;
@@ -570,6 +572,8 @@ pub struct Host {
     /// The note whose window a person is typing into, and the editor standing in that window's
     /// place (ADR 1726).
     note_editor: Option<NoteEditor>,
+    /// The text box a person is typing into, and the editor over it (ADR 11313).
+    text_box_editor: Option<text_box::TextBoxEditor>,
     /// The note whose window the press now held went down on, which its release does not reach
     /// the page for either.
     pressed_a_note: Option<pdf_syntax::ObjectId>,
@@ -724,6 +728,7 @@ impl Host {
                 popups: Vec::new(),
                 popups_shown: Vec::new(),
                 note_editor: None,
+                text_box_editor: None,
                 keys_told: pdf_model::view::Keys::default(),
                 pressed_a_note: None,
                 on_a_control: crate::controls::OnAControl::default(),
@@ -773,12 +778,16 @@ impl NativeWindow for Host {
 
     fn note(&mut self, what: &str) {
         if !what.is_empty() {
-            viewer_host::tell!("note: {what}");
+            viewer_host::trace_line!("note: {what}");
         }
     }
 
     fn message_row(&self) -> u32 {
         self.row_of_the_line()
+    }
+
+    fn bar_row(&self) -> u32 {
+        self.row_of_the_bar()
     }
 
     fn change_the_room(&mut self, change: viewer_host::message_line::room::Change, scrolled: bool) {

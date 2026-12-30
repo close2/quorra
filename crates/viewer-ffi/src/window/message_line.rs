@@ -76,6 +76,9 @@ impl MessageKind {
 pub(super) struct Line {
     /// How tall the caller's line is or will be, in device pixels; zero for a caller that has none.
     pub(super) height: u32,
+    /// How tall the caller's bar of a task is, in device pixels; zero for a caller whose bar takes its
+    /// place from the page's area itself (ADR 11323).
+    pub(super) bar: u32,
     /// How far the page is scrolled on once its area has its new height, in device pixels.
     pub(super) scrolls: Option<i32>,
     /// When the line is to be looked at again, because one that says what was done goes by itself.
@@ -93,6 +96,12 @@ impl Window {
         self.line.height = height;
     }
 
+    /// The caller's bar of a task is `height` device pixels tall, or will be, and stands over the room
+    /// above the page: said as [`Self::message_measured`] is.
+    pub const fn bar_measured(&mut self, height: u32) {
+        self.line.bar = height;
+    }
+
     /// Whether other lines stand above the page than when this was last asked.
     pub fn messages_moved(&mut self) -> bool {
         let now = (
@@ -104,7 +113,8 @@ impl Window {
         now.0 != 0 && self.line.shown.replace(now) != Some(now)
     }
 
-    /// By how many device pixels the page's area is to begin lower than its room, for the line.
+    /// By how many device pixels the page's area is to begin lower than its room, for the bar of a task
+    /// and the line beneath it.
     #[must_use]
     pub const fn message_row(&self) -> u32 {
         self.state.room.row()
@@ -194,6 +204,10 @@ impl Window {
                 .get(entry)
                 .map(|entry| self.choose_entry(entry)),
             Some(ActDoes::Notices) => Some((ActKind::Said, 0.0)),
+            Some(ActDoes::Reply(reply)) => {
+                self.replied(reply);
+                None
+            }
             None => None,
         };
         self.settle();
@@ -306,6 +320,7 @@ impl Notices {
             .newest_first()
             .map(|notice| {
                 let line = notice.line.as_ref();
+                let (sentence, words) = notice.under_its_line();
                 Said {
                     at: notice
                         .at
@@ -315,8 +330,8 @@ impl Notices {
                         .unwrap_or(-1),
                     times: notice.times,
                     document: line.map_or_else(String::new, |line| line.document.clone()),
-                    sentence: line.map_or_else(String::new, |line| line.sentence.clone()),
-                    words: notice.words.clone(),
+                    sentence,
+                    words,
                 }
             })
             .chain(missing)

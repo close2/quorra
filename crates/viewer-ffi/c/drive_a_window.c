@@ -1101,7 +1101,7 @@ static int the_settings(const char *path)
             quorra_window_free(window);
             return 0;
         }
-        if (strstr(seen.said, "submit-form") != NULL) {
+        if (strstr(seen.said, "set to send no form") != NULL) {
             snprintf(refused, sizeof refused, "%s", seen.said);
         }
     }
@@ -1477,7 +1477,7 @@ static int the_held_question(const char *path)
         return 0;
     }
     printf("window held: presenting %d, %d question(s) while presenting, \"%.60s\"; after Escape "
-           "presenting %d, %d question(s), answered: %.40s; title: %s\n",
+           "presenting %d, %d question(s), answered: %.34s; title: %s\n",
            presenting ? 1 : 0, while_presenting, waited, after ? 1 : 0, seen.questions, seen.said,
            seen.title);
     quorra_window_free(window);

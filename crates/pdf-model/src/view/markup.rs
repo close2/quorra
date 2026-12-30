@@ -782,6 +782,24 @@ impl ViewState {
         Some((id, text))
     }
 
+    /// The colour the text box at `(x, y)` sets its text in, where [`Self::free_text_at`] finds one.
+    ///
+    /// §12.5.6.6's `/DA` states it by the last of §8.6.8's operators for a device colour. One that states
+    /// none is black, which is what §8.6.8 begins with.
+    #[must_use]
+    pub fn free_text_ink(
+        &self,
+        document: &Document,
+        page: &crate::Page,
+        x: f32,
+        y: f32,
+    ) -> Option<[f32; 3]> {
+        let (_, dict) = self.free_text_dict_at(document, page, x, y)?;
+        // not a repair: a box without the entry is set in black by the page as well.
+        let stated = crate::variable_text::bytes(document, &[&dict], "DA").unwrap_or_default();
+        Some(crate::variable_text::DefaultAppearance::parse(&stated).ink())
+    }
+
     /// [`Self::free_text_at`] with the dictionary rather than the text, for the caret's three
     /// questions.
     fn free_text_dict_at(

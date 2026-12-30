@@ -1332,7 +1332,9 @@ fn a_free_text_annotation_is_drawn_typed_and_saved_behind_the_filter() {
         .expect("a drag crosses");
 
     let middle = (f32::midpoint(from.0, to.0), f32::midpoint(from.1, to.1));
-    let Ok(Reply::FreeText { annotation, text }) = confined.query(Query::FreeTextAt { at: middle })
+    let Ok(Reply::FreeText {
+        annotation, text, ..
+    }) = confined.query(Query::FreeTextAt { at: middle })
     else {
         panic!("the annotation the drag made is under the point");
     };
@@ -2150,7 +2152,7 @@ fn a_type_1_grids_fault_crosses_after_a_worker_drawn_window() {
     let is_a_fault = |event: &Event| {
         matches!(event, Event::Reported { page: Some(0), notes, .. }
         if notes.iter().any(|note| {
-            note.starts_with("the document's function met an error for some inputs")
+            note.starts_with("a colour the document works out could not be worked out")
         }))
     };
     let mut confined = Confined::start().expect("a confined viewer starts");

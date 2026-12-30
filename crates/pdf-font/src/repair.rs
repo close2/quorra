@@ -166,14 +166,14 @@ classes! {
     /// A font descriptor's `/Ascent` and `/Descent` that state no line a face could measure
     /// (`crate::measured_extent`), where a line's height is asked of them.
     DESCRIPTOR_EXTENT_IMPLAUSIBLE = "font/descriptor-extent-implausible", "ISO 32000-2 §9.8.1",
-        "a font descriptor's /Ascent and /Descent stating no line a face could measure were read \
-         as the em box, 1 above the baseline and 0 below";
+        "a font descriptor's /Ascent and /Descent stating no line a face could measure were set \
+         aside for what else states the font's reach";
     /// A font descriptor of a font other than Type 3 that states no `/Ascent` or no `/Descent`,
     /// or either as no number: Table 120 requires both of every font but a Type 3 one, and types
     /// both as numbers.
     DESCRIPTOR_EXTENT_UNSTATED = "font/descriptor-extent-unstated", "ISO 32000-2 §9.8.1",
         "a font descriptor of a font other than Type 3 stating no /Ascent or no /Descent, or \
-         either as no number, was read as the em box, 1 above the baseline and 0 below";
+         either as no number, had its reach read from what else states it";
     /// A font descriptor's `/Descent` above zero, where Table 120, as Issue #190 corrects it, has
     /// the value be a number less than or equal to zero.
     DESCENT_POSITIVE = "font/descent-positive", "ISO 32000-2 §9.8.1",

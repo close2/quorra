@@ -201,10 +201,10 @@ pub fn swapchain(
         }
         raster_gpu::SurfaceProblem::Validation => Swapchain::Refused(match said {
             Some(said) => format!(
-                "the window's swapchain could not be rebuilt, and the graphics device said: {}",
+                "the window's picture could not be set up again, and the graphics device said: {}",
                 said.last.trim()
             ),
-            None => "the window's swapchain could not be rebuilt, and the graphics device gave \
+            None => "the window's picture could not be set up again, and the graphics device gave \
                      no account of why"
                 .to_owned(),
         }),
@@ -440,7 +440,7 @@ mod tests {
             panic!("a validation state is not something a retry clears");
         };
         assert!(
-            why.contains("could not be rebuilt"),
+            why.contains("could not be set up again"),
             "it says what happened: {why}"
         );
         assert!(

@@ -85,8 +85,8 @@ impl App {
                 );
             } else {
                 viewer_host::tell!(
-                    "note: {said} states Table 233 bit 19 clear, so it shall include only a \
-                     drop-down list — the arrows select one of its options, and Space shows them"
+                    "note: {said} takes one of its own entries and nothing typed — the arrows \
+                     choose one, and Space shows them all (ISO 32000-2 Table 233 bit 19 is clear)"
                 );
             }
             return None;
@@ -333,7 +333,9 @@ impl App {
     /// the producer's too, and `Edit::SetFreeText` already named its target by object. A capability
     /// that arrives through an existing message is what `doc/ui-boundary.md` is arguing for.
     pub(super) fn aim_at_free_text(&mut self, at: (f32, f32)) -> Option<Typing> {
-        let Answer::FreeText { annotation, text } = self.viewer.query(Query::FreeTextAt { at })
+        let Answer::FreeText {
+            annotation, text, ..
+        } = self.viewer.query(Query::FreeTextAt { at })
         else {
             return None;
         };

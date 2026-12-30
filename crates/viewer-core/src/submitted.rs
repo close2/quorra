@@ -41,8 +41,8 @@ impl Submitted {
             return None;
         }
         Some(format!(
-            "{subject} declines, and so does every submission after it until one before it has \
-             ended — {} wait to be sent or declined and hold {} byte(s), and past \
+            "{subject} was not followed, and neither is every submission after it until one \
+             before it has ended — {} wait to be sent or declined and hold {} byte(s), and past \
              {MAX_SUBMITTED_BYTES} no more is composed (ADR 10534)",
             self.held.len(),
             self.bytes()

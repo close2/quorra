@@ -82,7 +82,8 @@ fn done() -> Saying {
         kind: Kind::Done,
         sentence: "Saved.".to_owned(),
         longer: String::new(),
-        acts: [None, None],
+        details: Vec::new(),
+        acts: [None, None, None],
     }
 }
 
@@ -181,7 +182,7 @@ fn the_longer_words_are_in_the_list_of_notices() {
         Saying {
             longer: words.to_owned(),
             sentence: "Something is said here.".to_owned(),
-            acts: [Some(Act::notices("Why?")), None],
+            acts: [Some(Act::notices("Why?")), None, None],
             ..done()
         },
     );
@@ -199,6 +200,110 @@ fn the_longer_words_are_in_the_list_of_notices() {
     assert!(kept.at > 0);
     window.message_hide(number);
     assert_eq!(window.message_act(number, 0), (ActKind::Nothing, 0.0));
+}
+
+/// A caller that shows a sentence and words has the whole of a notice in them, and finds it by the line
+/// whose button asked for it.
+#[test]
+fn a_notice_is_whole_over_the_interface() {
+    let mut window = opened("whole", false, ROW);
+    let notes = ["a picture was left out".to_owned()];
+    window.raise(
+        None,
+        viewer_host::message_line::about::page_differs(6, &notes),
+    );
+    let notices = Notices::so_far();
+    let kept = (0..notices.len())
+        .filter_map(|index| notices.get(index))
+        .find(|said| {
+            said.text(NoticeTextKind::Sentence)
+                == "Something on page 7 may not look as it was meant."
+        })
+        .expect("it is found by its line");
+    assert_eq!(
+        kept.text(NoticeTextKind::Words),
+        "This is what was met while the page was drawn.\nA picture was left out."
+    );
+}
+
+/// The first save asks where it goes, in three buttons, and waits for the answer; *Beside It* writes there,
+/// and the next save asks nothing (ADR 11288). The one about the earlier text is not said again once a
+/// person has read it (ADR 11290).
+#[test]
+fn a_save_asks_once_and_a_reply_is_the_window_s() {
+    let mut window = opened("reply", true, ROW);
+    let fill = |window: &mut Window, text: &str| {
+        window.dispatch(Command::Edit(viewer_core::Edit::SetField {
+            field: pdf_model::view::QualifiedName::root("name"),
+            value: viewer_core::Entered::Text(text.to_owned()),
+        }));
+        window.dispatch(Command::Save);
+    };
+    let subjects = |window: &Window| -> Vec<Subject> {
+        let messages = window.messages();
+        messages
+            .iter()
+            .map(|message| message.saying.subject)
+            .collect()
+    };
+    let beside = |window: &Window| -> std::path::PathBuf {
+        let sentence = sentence(window, 0);
+        let name = sentence
+            .strip_prefix("Saved beside the file, as ")
+            .and_then(|rest| rest.strip_suffix('.'));
+        std::env::temp_dir().join(name.expect("where it went"))
+    };
+    fill(&mut window, "Ada");
+    assert_eq!(subjects(&window).first(), Some(&Subject::WhereToSave));
+    let (number, _, acts) = window.message(0).expect("the question");
+    let asked = |act| window.message_text(0, MessageTextKind::Act, act);
+    let at = (0..acts)
+        .position(|act| asked(act).is_ok_and(|words| words == "Beside It"))
+        .expect("its button");
+    assert_eq!(window.message_act(number, at), (ActKind::Nothing, 0.0));
+    assert_eq!(subjects(&window).first(), Some(&Subject::Saved));
+    let place = beside(&window);
+    std::fs::remove_file(&place).expect("the save is there");
+
+    fill(&mut window, "Grace");
+    assert!(!subjects(&window).contains(&Subject::WhereToSave));
+    std::fs::remove_file(&place).expect("the second save is there");
+
+    let front = window.state.documents.focused();
+    window.raise(
+        Some(front),
+        viewer_host::message_line::about::earlier_text(),
+    );
+    let at = subjects(&window)
+        .iter()
+        .position(|subject| *subject == Subject::EarlierText)
+        .expect("the line");
+    let (number, ..) = window.message(at).expect("the line");
+    // The first answer is the way to send the file without it; the second is the setting (ADR 11330).
+    assert_eq!(window.message_act(number, 0), (ActKind::CleanCopy, 0.0));
+    assert!(!window.state.look.earlier_text_known);
+    assert_eq!(window.message_act(number, 1), (ActKind::Nothing, 0.0));
+    assert!(window.state.look.earlier_text_known);
+    assert!(!subjects(&window).contains(&Subject::EarlierText));
+}
+
+/// The bar of a task and the line share the room above the page: page one is drawn beneath the line, a
+/// task taken up moves nothing, and the row holds the bar as well once the page moves (ADR 11323).
+#[test]
+fn the_bar_of_a_task_has_its_room_above_the_page() {
+    const BAR: u32 = 40;
+    let mut window = opened("bar", true, ROW);
+    window.bar_measured(BAR);
+    assert_eq!(window.message_row(), ROW, "no task, no bar");
+    window.state.tools.form = viewer_host::tools::Form::Small;
+    window.choose_task(1).expect("a task with a bar");
+    assert_eq!(window.message_row(), ROW, "the page has not moved");
+    window.resize(400, 352, 1.0).expect("resize");
+    window.dispatch(Command::RotateView(RotateView::Left));
+    assert_eq!(window.message_row(), ROW + BAR);
+    window.choose_task(0).expect("no task");
+    window.dispatch(Command::RotateView(RotateView::Right));
+    assert_eq!(window.message_row(), ROW);
 }
 
 /// The menus' *Notices* asks the caller for the same list.

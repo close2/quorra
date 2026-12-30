@@ -479,8 +479,7 @@ void MainWindow::buildTools()
     // click on another bar: *Tool Bar* in the View menu is the way both go.
     setContextMenuPolicy(Qt::NoContextMenu);
     const int height = std::max(36, fontMetrics().height() + 18);
-    const auto strip = [this, height](const QString& name, bool row) {
-        QToolBar* bar = addToolBar(name);
+    const auto strip = [this, height](QToolBar* bar, bool row) {
         bar->setMovable(false);
         auto* held = new ToolStrip(
             bar, height,
@@ -500,11 +499,13 @@ void MainWindow::buildTools()
     ribbonBar_->setMovable(false);
     ribbonBar_->hide();
     addToolBarBreak();
-    std::tie(navigate_, row_) = strip(QStringLiteral("Tools"), true);
+    std::tie(navigate_, row_) = strip(addToolBar(QStringLiteral("Tools")), true);
     addToolBarBreak();
-    std::tie(taskBar_, bar_) = strip(QStringLiteral("Task"), false);
-    taskBar_->hide();
-    addToolBarBreak();
+    // Among the window's own bars it would make the page's area shorter as it comes, and the page would
+    // move: it lies above the page as the line does (ADR 11296).
+    std::tie(taskBar_, bar_) = strip(new QToolBar(QStringLiteral("Task"), room_), false);
+    room_->setBar(taskBar_);
+    host_->bar_measured(static_cast<std::uint32_t>(taskBar_->sizeHint().height()));
     // The first page on the screen fills them (`arrive`); a document that shows none does not.
     QTimer::singleShot(1000, this, [this] { fillTools(); });
 }
@@ -744,6 +745,7 @@ void MainWindow::showTools()
         row_->arrange();
     }
     taskBar_->setVisible(!look.large && task != 0 && host_->chrome().tool_bar);
+    room_->barMoved();
     std::vector<ToolStrip*> strips = {row_, bar_};
     if (ribbon_ != nullptr) {
         strips.push_back(ribbon_->line);
@@ -929,6 +931,7 @@ void MainWindow::buildFindBar()
     needle_ = new QLineEdit(find_);
     needle_->setClearButtonEnabled(true);
     needle_->setPlaceholderText(QStringLiteral("Find in document"));
+    needle_->setAccessibleName(QStringLiteral("Find in the Document"));
     needle_->setMaximumWidth(360);
     find_->addWidget(needle_);
 
@@ -1266,6 +1269,15 @@ void MainWindow::listCommands(QListWidget* list, QLabel* none, const QString& ty
     list->setCurrentRow(0);
     none->setText(text(command_not_found(words)));
     none->setVisible(list->count() == 0);
+}
+
+void MainWindow::typeAPage()
+{
+    if (pageEntry_ == nullptr || !pageEntry_->isVisible()) {
+        sayWhenFree(text(no_page_field()));
+        return;
+    }
+    pageEntry_->setFocus(Qt::ShortcutFocusReason);
 }
 
 void MainWindow::findACommand()

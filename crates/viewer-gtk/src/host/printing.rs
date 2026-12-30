@@ -876,7 +876,7 @@ impl Host {
             chosen.template,
         ));
         self.say(&format!(
-            "printing to {queue} in the press's colourants, over IPP"
+            "printing to {queue} with the inks of the press the document was made for"
         ));
         let me = self.me();
         glib::timeout_add_local(viewer_host::printing::POLL, move || {

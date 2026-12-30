@@ -25,6 +25,8 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::RotateView(asked) => Meaning::Send(viewer_core::Command::RotateView(asked)),
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Meaning::Window(WindowAct::ShowChanges),
+        Does::CleanCopy => Meaning::Window(WindowAct::CleanCopy),
+        Does::EarlierStates => Meaning::Window(WindowAct::EarlierStates),
         Does::WavyUnderline => {
             Meaning::Send(crate::keys::markup(pdf_model::view::Markup::Squiggly))
         }
@@ -32,6 +34,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         | Does::Notices
         | Does::ToolBar
         | Does::Tools(_)
+        | Does::SavesTo(_)
         | Does::FoldTools
         | Does::NullFontSubstitute => return None,
     };
@@ -102,6 +105,7 @@ fn every_entry_is_one_meaning_of_its_own() {
                 | Does::Notices
                 | Does::ToolBar
                 | Does::Tools(_)
+                | Does::SavesTo(_)
                 | Does::FoldTools
                 | Does::NullFontSubstitute
         ) {
@@ -188,6 +192,8 @@ fn each_label_names_what_it_does() {
     let expected = [
         ("Open…", "Window(OpenDocument)"),
         ("Save", "Send(Save)"),
+        ("Save a Copy…", "Window(SaveCopy)"),
+        ("Save a Clean Copy…", "Window(CleanCopy)"),
         ("Print…", "Window(Print)"),
         ("Details…", "Window(ShowPanel(Document))"),
         ("Next Document", "Window(NextDocument)"),
@@ -238,6 +244,7 @@ fn each_label_names_what_it_does() {
         ("Previous Page", "Send(GoTo(Previous))"),
         ("First Page", "Send(GoTo(First))"),
         ("Last Page", "Send(GoTo(Last))"),
+        ("Go to Page…", "Window(GoToPage)"),
         ("Back", "Send(History(Back))"),
         ("Forward", "Send(History(Forward))"),
         ("Next Field", "Send(Focused(Next))"),
@@ -257,6 +264,7 @@ fn each_label_names_what_it_does() {
         ("Choose the Archive Kind…", "Window(ChooseArchive)"),
         ("Stop the Conversion", "Window(StopArchive)"),
         ("Attach a File…", "Window(Files(AttachToDocument))"),
+        ("Earlier States…", "Window(EarlierStates)"),
         ("Remove an Attached File…", "Window(Files(Detach))"),
         ("What This Document May Do", "Window(Restrictions)"),
         ("Find a Command…", "Window(FindCommand)"),
@@ -419,9 +427,12 @@ fn the_plain_row_is_in_its_order() {
             "Next Page",
             "Zoom Out",
             "Zoom In",
+            "Undo",
+            "Redo",
             "Highlight",
             "Text Box",
             "Find…",
+            "Find a Command…",
             "Save",
             "Print…",
         ]

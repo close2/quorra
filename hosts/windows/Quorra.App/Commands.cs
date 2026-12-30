@@ -16,7 +16,7 @@ namespace Quorra.App;
 /// <param name="Submenu">The menu inside the heading's that it stands in, or empty.</param>
 /// <param name="SubmenuTip">What is inside that menu.</param>
 /// <param name="Chord">The keys that do the same, as a person reads them, or empty.</param>
-/// <param name="Shape">Its QUORRA_MENU_LINE, _SWITCH, _WORDS, _TOOL and _HOLDS.</param>
+/// <param name="Shape">Its QUORRA_MENU_LINE, _SWITCH, _WORDS, _TOOL, _HOLDS and _STEPS.</param>
 internal sealed record Command(
     int Row,
     string Heading,
@@ -170,6 +170,15 @@ internal sealed unsafe partial class QuorraWindow
         nint handle = HandleOf(window);
         return Library.ReadTextOrNone("quorra_window_menu_reason",
             (into, cap, needed) => Native.quorra_window_menu_reason(handle, (nuint)row, into, cap, needed));
+    }
+
+    /// <summary>One of a command's words as it is now, a QUORRA_MENU_*: undo and redo say what they would
+    /// do.</summary>
+    internal static string WordsNow(QuorraWindow? window, int row, uint part)
+    {
+        nint handle = HandleOf(window);
+        return Library.ReadText("quorra_window_menu_text",
+            (into, cap, needed) => Native.quorra_window_menu_text(handle, (nuint)row, part, into, cap, needed));
     }
 
     /// <summary>A command chosen, and what of it only this window can do; null where there is no

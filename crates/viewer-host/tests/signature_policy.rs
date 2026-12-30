@@ -95,14 +95,10 @@ fn serve_once(
 
 /// The sentence an outcome ends with where the server answered with a copy, which the window hands
 /// to the document's validation as `viewer_core::Command::PolicyCopy` (ADR 2624).
-const HANDED: &str = "§12.8.3.4.4 also requires a signature handler to enforce the policy's \
-                      constraints: the copy goes on to this document's validation, which enforces \
-                      them from it where it is bound to the signature and says what came of them";
+const HANDED: &str = "The rules in it are applied to the signature when this document is checked";
 
 /// The sentence an outcome ends with where no copy came back, or none was fetched.
-const NOT_HANDED: &str = "§12.8.3.4.4 also requires a signature handler to enforce the policy's \
-                          constraints, and none was enforced from that URL, because no copy came \
-                          from it";
+const NOT_HANDED: &str = "The rules in it were not applied to the signature";
 
 /// The whole path at `send`: the level lets it through, the GET reaches the server, the copy
 /// hashes to the signed digest, and it comes back as a document to open beside this one.
@@ -261,13 +257,7 @@ fn a_copy_a_c_caller_was_handed_is_compared_and_enforced_once_handed_on() {
             .contains("that this program was handed (142 byte(s)), and that copy is the document"),
         "{note}"
     );
-    assert!(
-        note.words().contains(
-            "they are enforced from this copy once it is handed on to this document's \
-             validation, which binds it to the signature and says what came of them"
-        ),
-        "{note}"
-    );
+    assert!(note.words().contains(HANDED), "{note}");
 }
 
 /// A handed copy that is not a PDF is said without pointing at a media type its sentence never

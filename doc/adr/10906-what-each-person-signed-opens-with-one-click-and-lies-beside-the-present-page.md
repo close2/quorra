@@ -1,6 +1,6 @@
 # 10906 — What each person signed opens with one click, and lies beside the present page
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
+Status: accepted, points 1 and 2 built by ADR 11339 but for the frame (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
 
 Builds on ADR 3992.
 

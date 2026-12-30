@@ -2,6 +2,7 @@
 //! order and for how long is `viewer_host::message_line`'s; the widgets are `cpp/message_line.cpp`'s.
 
 use std::time::{Instant, UNIX_EPOCH};
+use viewer_host::native_window::NativeWindow as _;
 
 use viewer_core::{Command, DocumentId};
 use viewer_host::message_line::{ActDoes, Kind, kept};
@@ -18,6 +19,8 @@ const FORESEEN: f32 = 44.0;
 pub(super) struct Line {
     /// How tall the last one was laid out, in device pixels.
     measured: u32,
+    /// How tall the bar of a task is above it, in logical pixels.
+    bar: u32,
     /// How far the page is scrolled on once its area has its new height, in device pixels.
     pub(super) scrolls: Option<i32>,
     /// The sentence whose words *Notices* is asked for.
@@ -38,6 +41,18 @@ impl Line {
         )]
         let foreseen = (FORESEEN * scale).round() as u32;
         self.measured.max(foreseen)
+    }
+
+    /// How tall the bar of a task is, in device pixels.
+    pub(super) fn bar(&self, scale: f32) -> u32 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a row of buttons' height at a display's scale, as in `Self::height`"
+        )]
+        let bar = (self.bar as f32 * scale).round() as u32;
+        bar
     }
 }
 
@@ -115,6 +130,7 @@ impl Host {
             });
         match asked {
             Some((ActDoes::Command(entry), _)) => self.choose_command(entry),
+            Some((ActDoes::Reply(reply), _)) => self.replied(reply),
             Some((ActDoes::Notices, sentence)) => {
                 self.line.about = sentence;
                 self.update.said = true;
@@ -123,17 +139,17 @@ impl Host {
         }
     }
 
-    /// The sentence whose words were asked for by a line's button, once.
-    pub(crate) fn said_about(&mut self) -> String {
-        std::mem::take(&mut self.line.about)
-    }
-
     /// The line was laid out `height` device pixels tall.
     pub(crate) fn message_measured(&mut self, height: u32) {
         self.line.measured = height;
     }
 
-    /// How tall the row is that the line has of its own, in device pixels.
+    /// The bar of a task is `height` logical pixels tall, whichever task it is of.
+    pub(crate) fn bar_measured(&mut self, height: u32) {
+        self.line.bar = height;
+    }
+
+    /// How tall the row is that the bar and the line have of their own, in device pixels.
     pub(crate) fn message_row(&self) -> u32 {
         self.state.room.row()
     }
@@ -150,23 +166,31 @@ impl Host {
         }
     }
 
-    /// Everything the program said, the newest first.
-    #[expect(
-        clippy::unused_self,
-        reason = "the bridge asks its questions of the host; the list is the process's"
-    )]
-    pub(crate) fn said_so_far(&self) -> Vec<QtNotice> {
+    /// Everything the program said, the newest first, with the one a line's button asked for marked, once.
+    pub(crate) fn said_so_far(&mut self) -> Vec<QtNotice> {
+        let about = std::mem::take(&mut self.line.about);
         let so_far = kept::so_far();
+        let asked = (!about.is_empty())
+            .then(|| {
+                so_far
+                    .newest_first()
+                    .position(|notice| notice.is_about(&about))
+            })
+            .flatten();
         let missing = so_far.missing().map(|words| QtNotice {
             at: -1,
             times: 1,
             document: String::new(),
             sentence: String::new(),
+            whole: words.clone(),
             words,
+            details: String::new(),
+            asked: false,
         });
         so_far
             .newest_first()
-            .map(|notice| QtNotice {
+            .enumerate()
+            .map(|(at, notice)| QtNotice {
                 at: notice
                     .at
                     .duration_since(UNIX_EPOCH)
@@ -183,6 +207,9 @@ impl Host {
                     .as_ref()
                     .map_or_else(String::new, |line| line.sentence.clone()),
                 words: notice.words.clone(),
+                details: notice.details.join("\n"),
+                whole: notice.whole(),
+                asked: asked == Some(at),
             })
             .chain(missing)
             .collect()

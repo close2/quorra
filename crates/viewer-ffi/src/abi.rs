@@ -50,6 +50,7 @@
 // gives up is replaced by a test that reads the sources back.
 #![allow(unsafe_op_in_unsafe_fn)]
 
+mod change_calls;
 mod collection_reads;
 mod command_list;
 mod commands;
@@ -62,6 +63,7 @@ mod host;
 pub(crate) mod identity;
 mod kept_calls;
 pub(crate) mod layouts;
+mod list_calls;
 mod menu_calls;
 mod message_calls;
 mod page_reads;
@@ -77,6 +79,7 @@ mod structure_reads;
 mod tool_calls;
 mod window_calls;
 
+pub use self::change_calls::*;
 pub use self::collection_reads::*;
 pub use self::command_list::*;
 pub use self::commands::*;
@@ -89,6 +92,7 @@ pub use self::host::*;
 pub use self::identity::*;
 pub use self::kept_calls::*;
 pub use self::layouts::*;
+pub use self::list_calls::*;
 pub use self::menu_calls::*;
 pub use self::message_calls::*;
 pub use self::page_reads::*;

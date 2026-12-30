@@ -217,6 +217,19 @@ pub mod wire {
         protocol::decode_answer_reusing(bytes, &mut held)
     }
 
+    /// One command as the bytes a confined worker reads: what a list of unsaved changes is written
+    /// in (ADR 11291). `None` for one that stays on this side.
+    #[must_use]
+    pub fn encode_command(command: &Command) -> Option<Vec<u8>> {
+        protocol::encode_command(command).ok()
+    }
+
+    /// The command those bytes are; `None` where they are none.
+    #[must_use]
+    pub fn decode_command(bytes: &[u8]) -> Option<Command> {
+        protocol::decode_command(bytes).ok()
+    }
+
     /// Reads one command, as a confined worker reads it.
     ///
     /// # Errors
@@ -334,8 +347,10 @@ const MOST_BEHIND: usize = 16 * 1024;
 pub enum ConfinedError {
     /// The worker program could not be found.
     #[error(
-        "the confined viewer `{WORKER_PROGRAM}` was not found next to {executable} — build it \
-         with `cargo build -p viewer-confined --bins`, or name it with ${WORKER_PATH_VARIABLE}"
+        "a part of this program is missing, so nothing can be shown; installing it again helps \
+         (ADR 0846: the confined viewer `{WORKER_PROGRAM}` was not found next to {executable} — \
+         build it with `cargo build -p viewer-confined --bins`, or name it with \
+         ${WORKER_PATH_VARIABLE})"
     )]
     WorkerMissing {
         /// The executable whose directory was searched.
@@ -735,6 +750,8 @@ pub enum Reply {
         annotation: ObjectId,
         /// What it says.
         text: String,
+        /// The colour of its letters.
+        ink: [f32; 3],
     },
     /// Where a string occurs, one entry per occurrence.
     Found(Vec<Vec<[f32; 8]>>),

@@ -94,14 +94,21 @@ fn the_last_picture_stands_until_the_size_wanted_last_is_drawn() {
         ));
         assert_eq!(standing(&window.borrow()), was);
     }
-    // What an exchange does after it has given the frames over.
-    window.borrow_mut().keep_polling();
+    // The window's own loop is not turned here. The worker behind it is a real one and knows nothing of
+    // the two sizes above, so a page it sends once more, for a line that came or went above the page,
+    // would put the first size back for good. What is waited for is the drawing itself, however long the
+    // machine takes over it.
     let wanted = at_times(first, 3);
-    turn_until(&window, "drew the size wanted last", |window| {
-        let now = standing(window);
+    while window.borrow().drawing.interval().is_some() {
+        std::thread::sleep(Duration::from_millis(2));
+        window.borrow_mut().take_the_drawn();
+        let now = standing(&window.borrow());
         assert!(now == was || now == Some((wanted.width, wanted.height)));
-        now != was
-    });
+    }
+    assert_eq!(
+        standing(&window.borrow()),
+        Some((wanted.width, wanted.height))
+    );
     assert!(matches!(
         slot(&window.borrow()).content,
         Content::Pixels(..)

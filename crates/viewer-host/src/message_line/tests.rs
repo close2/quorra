@@ -4,10 +4,15 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use pdf_model::restriction::Operation;
-use viewer_core::{Command, Damage, DocumentId, Facts, RotateView, SignedBy, SignedName, Stands};
+use viewer_core::{
+    Allows, Command, Damage, Day, DocumentId, Facts, Finding, Outcome, RotateView, ShownAsSigned,
+    SignedBy, SignedName, Since,
+};
 
 use super::kept::{Kept, Line, MOST_KEPT, Notice, ago, so_far};
 use super::room::{Change, Room, moves_the_page, scrolls};
+use crate::saving::{Landed, Whither};
+
 use super::{ActDoes, Kind, Messages, STANDS_FOR, Saying, Subject, about};
 
 const ONE: DocumentId = DocumentId(1);
@@ -32,29 +37,109 @@ fn subjects(messages: &Messages, document: DocumentId) -> Vec<Subject> {
         .collect()
 }
 
+/// A signature that says `name`, with `findings` against it.
+fn by(name: Option<SignedName>, findings: Vec<Finding>) -> SignedBy {
+    SignedBy {
+        place: 0,
+        name,
+        at: None,
+        allows: None,
+        since: if findings.contains(&Finding::Changed) {
+            Since::Found
+        } else {
+            Since::Nothing
+        },
+        vouched_for: findings.is_empty(),
+        findings,
+    }
+}
+
+fn certified(name: &str, findings: Vec<Finding>) -> SignedBy {
+    by(Some(SignedName::Certificate(name.to_owned())), findings)
+}
+
+fn with(signatures: Vec<SignedBy>) -> Facts {
+    Facts {
+        signatures: Some(signatures),
+        ..Facts::default()
+    }
+}
+
+/// Every finding there is, those with a day also with one, and none.
+fn all_findings() -> Vec<Vec<Finding>> {
+    let day = Some(Day {
+        year: 2026,
+        month: 6,
+        day: 1,
+    });
+    let mut all: Vec<Vec<Finding>> = Finding::EVERY.iter().map(|one| vec![*one]).collect();
+    all.extend([
+        vec![Finding::Withdrawn {
+            from: day,
+            own: false,
+        }],
+        vec![Finding::RanOut { on: day }],
+        Vec::new(),
+    ]);
+    all
+}
+
+/// What is said when a signed file is changed for the first time, for everything a signer may allow.
+fn every_word_at_the_first_change() -> Vec<Saying> {
+    let mut all = Vec::new();
+    for allows in [
+        None,
+        Some(Allows::Nothing),
+        Some(Allows::FillingIn),
+        Some(Allows::Comments),
+    ] {
+        for one in [certified("Anna Berg", Vec::new()), by(None, Vec::new())] {
+            all.extend(about::changed_after_signing(&with(vec![SignedBy {
+                allows,
+                ..one
+            }])));
+        }
+    }
+    all
+}
+
+/// A finished clean copy with `left` still in it.
+fn made(left: &[&str]) -> crate::clean::Made {
+    crate::clean::Made {
+        bytes: vec![0; 1200],
+        before: 5_200_000,
+        left: left.iter().map(|&left| left.to_owned()).collect(),
+        files: left.len(),
+    }
+}
+
 /// Every saying there is, each once or in its several wordings.
 fn every_saying() -> Vec<Saying> {
-    let signed = |stands| {
-        [
+    let mut facts: Vec<Facts> = Vec::new();
+    for findings in all_findings() {
+        for name in [
             Some(SignedName::Certificate("Anna Berg".to_owned())),
             Some(SignedName::File("Anna Berg".to_owned())),
             None,
-        ]
-        .map(|name| Facts {
-            signatures: Some(vec![SignedBy { name, stands }]),
-            ..Facts::default()
-        })
-    };
-    let mut facts: Vec<Facts> = [
-        Stands::Confirmed,
-        Stands::SignerNotConfirmed,
-        Stands::ChangedSince,
-        Stands::Undecided,
-        Stands::Broken,
-    ]
-    .into_iter()
-    .flat_map(signed)
-    .collect();
+        ] {
+            let one = by(name, findings.clone());
+            facts.push(with(vec![one.clone()]));
+            facts.push(with(vec![certified("Carl Dahl", Vec::new()), one.clone()]));
+            facts.push(with(vec![one.clone(), one]));
+        }
+    }
+    facts.push(Facts {
+        places_to_sign: 2,
+        ..with(vec![certified("Anna Berg", Vec::new())])
+    });
+    facts.extend([true, false].map(|holds| Facts {
+        shown_as_signed: Some(ShownAsSigned {
+            name: None,
+            at: None,
+            holds,
+        }),
+        ..Facts::default()
+    }));
     facts.extend([1, 3].map(|files_inside| Facts {
         files_inside,
         ..Facts::default()
@@ -75,6 +160,7 @@ fn every_saying() -> Vec<Saying> {
     });
     let notes = ["§9.6.5.4: a long word about it".to_owned()];
     let mut all: Vec<Saying> = facts.iter().flat_map(about::document).collect();
+    all.extend(every_word_at_the_first_change());
     all.extend([
         about::not_opened("letter.pdf", "no header"),
         about::no_pages(),
@@ -88,7 +174,40 @@ fn every_saying() -> Vec<Saying> {
         about::slower_way("page 3 on the processor"),
         about::only_the_view_is_turned("Only the view is turned, and the file stays as it is."),
         about::helper_missing("the sound helper was not found"),
+        about::where_to_save(),
+        about::earlier_text(),
+        about::cleaning(),
+        about::cleaning_stopped(),
+        about::clean_copy("letter.clean.pdf", &made(&[])),
+        about::clean_copy("letter.clean.pdf", &made(&["2 note(s)"])),
+        about::no_clean_copy("the disk is full"),
+        about::not_kept(),
+        about::left_unsaved(
+            "Two changes made an hour ago were not saved.".to_owned(),
+            "words".to_owned(),
+            Some("Put Them Back"),
+        ),
+        about::left_unsaved(
+            "Two changes made an hour ago were not saved.".to_owned(),
+            "words".to_owned(),
+            None,
+        ),
     ]);
+    all.extend(
+        [
+            Whither::Into,
+            Whither::Beside(None),
+            Whither::Beside(Some("it has another name".to_owned())),
+        ]
+        .map(|whither| {
+            about::landed(&Landed {
+                path: "letter.pdf".into(),
+                length: 7,
+                whither,
+                stands: None,
+            })
+        }),
+    );
     all
 }
 
@@ -279,7 +398,7 @@ fn nothing_is_lost() {
         messages.raise(Some(document), "kept.pdf", saying.clone());
         messages.forget(document);
     }
-    let _ = super::kept::printed("note: nothing_is_lost on the terminal".to_owned());
+    super::kept::printed("note: nothing_is_lost on the terminal");
     let kept = so_far();
     for saying in &sayings {
         assert!(
@@ -314,6 +433,8 @@ fn the_list_is_bounded_and_says_so() {
         at: SystemTime::now(),
         line: None,
         words,
+        details: Vec::new(),
+        stood: None,
         times: 1,
     };
     kept.keep(notice("the same".to_owned()));
@@ -343,6 +464,44 @@ fn the_list_is_bounded_and_says_so() {
     );
 }
 
+/// That a document's signatures are still being checked is one entry for that document, also where something
+/// else was said between the status line and the report; another document has its own, and a later check of
+/// the first is the newest again (ADR 11390).
+#[test]
+fn a_wait_is_one_entry_for_each_document() {
+    let mut kept = Kept::default();
+    let notice = |words: &str| Notice {
+        at: SystemTime::now(),
+        line: None,
+        words: words.to_owned(),
+        details: Vec::new(),
+        stood: None,
+        times: 1,
+    };
+    let wait = "the signatures are still being checked";
+    let said_of = |kept: &mut Kept, document: &str| {
+        kept.keep(notice(wait));
+        kept.keep(notice("something else"));
+        kept.keep_whole(super::kept::about(document, notice(wait)), false);
+    };
+    let waits = |kept: &Kept| {
+        kept.newest_first()
+            .filter(|notice| notice.whole() == wait)
+            .map(|notice| {
+                let document = notice.line.as_ref().map(|line| line.document.clone());
+                (document.unwrap_or_default(), notice.times)
+            })
+            .collect::<Vec<_>>()
+    };
+    let one = |document: &str| (document.to_owned(), 1);
+    said_of(&mut kept, "deed.pdf");
+    assert_eq!(waits(&kept), [one("deed.pdf")]);
+    said_of(&mut kept, "will.pdf");
+    assert_eq!(waits(&kept), [one("will.pdf"), one("deed.pdf")]);
+    said_of(&mut kept, "deed.pdf");
+    assert_eq!(waits(&kept), [one("deed.pdf"), one("will.pdf")]);
+}
+
 /// Every line offers only what there is: a button for a command finds it in the one table.
 #[test]
 fn every_line_offers_what_there_is() {
@@ -356,10 +515,7 @@ fn every_line_offers_what_there_is() {
         withheld: vec![Operation::Print],
         to_fill_in: true,
         files_inside: 1,
-        signatures: Some(vec![SignedBy {
-            name: None,
-            stands: Stands::ChangedSince,
-        }]),
+        signatures: Some(vec![by(None, vec![Finding::Changed])]),
         ..Facts::default()
     };
     let offered: Vec<_> = about::document(&facts).iter().flat_map(labels).collect();
@@ -367,7 +523,7 @@ fn every_line_offers_what_there_is() {
         offered,
         [
             "Show What Was Signed",
-            "Details",
+            "Why?",
             "Decide…",
             "Next Field",
             "Show Them"
@@ -384,7 +540,9 @@ fn every_line_is_for_a_person_who_knows_nothing_of_pdf() {
     for saying in every_saying() {
         let sentence = &saying.sentence;
         assert!(sentence.ends_with('.'), "{sentence}");
-        assert!(sentence.chars().count() <= 100, "too long: {sentence}");
+        let longest = sentence.split(". ").map(|one| one.chars().count()).max();
+        assert!(longest <= Some(110), "too long: {sentence}");
+        assert!(sentence.matches(". ").count() <= 2, "too many: {sentence}");
         let lower = sentence.to_lowercase();
         for word in [
             "§",
@@ -413,44 +571,81 @@ fn every_line_is_for_a_person_who_knows_nothing_of_pdf() {
 /// A name out of a file is cut and made harmless before it stands in this program's own sentence.
 #[test]
 fn a_signers_name_cannot_write_the_line() {
-    let facts = Facts {
-        signatures: Some(vec![SignedBy {
-            name: Some(SignedName::File(format!(
-                "\u{202e}Anna\nBerg{}",
-                "g".repeat(500)
-            ))),
-            stands: Stands::Broken,
-        }]),
-        ..Facts::default()
-    };
+    let name = SignedName::File(format!("\u{202e}Anna\nBerg{}", "g".repeat(500)));
+    let facts = with(vec![by(Some(name), vec![Finding::Altered])]);
     let saying = about::document(&facts).remove(0);
     assert!(
         !saying.sentence.contains(['\u{202e}', '\n']),
         "{}",
         saying.sentence
     );
-    assert!(saying.sentence.ends_with("was altered or damaged."));
+    assert!(saying.sentence.ends_with("signed was altered or damaged."));
     assert!(saying.sentence.len() < 250);
 }
 
-/// Of several signatures the line speaks of the worst.
+/// Of several signatures the line speaks of the one that is the trouble, wherever it stands.
 #[test]
 fn the_worst_signature_is_the_one_said() {
-    let by = |name: &str, stands| SignedBy {
-        name: Some(SignedName::Certificate(name.to_owned())),
-        stands,
-    };
-    let facts = Facts {
-        signatures: Some(vec![
-            by("Anna Berg", Stands::Confirmed),
-            by("Carl Dahl", Stands::Broken),
-            by("Eva Falk", Stands::ChangedSince),
-        ]),
-        ..Facts::default()
-    };
-    let saying = about::document(&facts).remove(0);
-    assert!(saying.sentence.contains("Carl Dahl"), "{}", saying.sentence);
-    assert!(saying.longer.contains("3 signatures"), "{}", saying.longer);
+    let mut people = vec![
+        certified("Anna Berg", Vec::new()),
+        certified("Carl Dahl", vec![Finding::Altered]),
+        certified("Eva Falk", vec![Finding::NobodyVouches]),
+    ];
+    for _ in 0..people.len() {
+        people.rotate_left(1);
+        let saying = about::document(&with(people.clone())).remove(0);
+        assert!(
+            saying.sentence.starts_with(
+                "Do not rely on this: what Carl Dahl signed was altered or damaged. What "
+            ),
+            "{}",
+            saying.sentence
+        );
+        assert!(saying.longer.contains("3 signatures"), "{}", saying.longer);
+    }
+}
+
+/// One rule for every finding there is and may come to be, alone and beside others: a signature that
+/// must not be relied on is said to be so in the first words, and only one with nothing against it has
+/// its signer named as the one who signed.
+#[test]
+fn no_line_is_softer_or_harder_than_the_findings() {
+    let good = || certified("Carl Dahl", Vec::new());
+    for findings in all_findings() {
+        let one = certified("Anna Berg", findings);
+        for people in [
+            vec![one.clone()],
+            vec![good(), one.clone()],
+            vec![one.clone(), good()],
+            vec![one.clone(), one.clone()],
+        ] {
+            let saying = about::document(&with(people)).remove(0);
+            let sentence = &saying.sentence;
+            let outcome = one.outcome();
+            assert_eq!(
+                sentence.starts_with("Do not rely on this: "),
+                outcome == Outcome::DoNotRely,
+                "{sentence}"
+            );
+            assert_eq!(
+                saying.kind == Kind::CanBeDone,
+                outcome == Outcome::Confirmed,
+                "{sentence}"
+            );
+            assert_eq!(
+                sentence.contains("Signed by"),
+                outcome == Outcome::Confirmed,
+                "{sentence}"
+            );
+            if !one.fits() {
+                assert!(!sentence.contains("Unchanged"), "{sentence}");
+                assert!(
+                    !sentence.contains("Anna Berg signed is whole"),
+                    "{sentence}"
+                );
+            }
+        }
+    }
 }
 
 /// The row is given and taken back when the page moves and at no other time, and the page scrolls on

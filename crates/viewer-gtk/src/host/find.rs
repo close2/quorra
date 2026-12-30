@@ -68,6 +68,7 @@ impl Host {
 /// vocabulary of the search, and the *bar* is the platform's.
 pub(crate) fn find_bar() -> (gtk4::SearchBar, gtk4::SearchEntry) {
     let entry = gtk4::SearchEntry::new();
+    entry.update_property(&[gtk4::accessible::Property::Label("Find in the Document")]);
     entry.set_hexpand(true);
     entry.set_placeholder_text(Some("Find in document"));
     let bar = gtk4::SearchBar::new();

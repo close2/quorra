@@ -15,7 +15,7 @@
 
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
-use viewer_host::native_window::NativeWindow;
+use viewer_host::native_window::{NativeWindow, saves};
 use viewer_host::{OpenedOver, Pointed, Topic, annotating};
 
 use super::Host;
@@ -52,6 +52,58 @@ impl Host {
         }
         self.files_of = Some(names);
         self.update.files = files_code(files);
+    }
+
+    /// *Save a Copy…*, or where `clean` says what goes *Save a Clean Copy…*: where to, for the document in front now and for no other that took the front
+    /// while the dialogue was up (ADR 9993).
+    pub(super) fn ask_for_a_copy(&mut self, clean: Option<viewer_host::clean::Without>) {
+        self.copy_of = Some(OpenedOver::now(self, |_| clean));
+        self.update.copy = true;
+    }
+
+    /// Whether that dialogue is for a clean copy.
+    fn copy_is_clean(&self) -> bool {
+        self.copy_of
+            .as_ref()
+            .is_some_and(|copy_of| copy_of.what().is_some())
+    }
+
+    /// What that dialogue is called.
+    pub(crate) fn copy_title(&self) -> String {
+        if self.copy_is_clean() {
+            viewer_host::clean::PLACE_TITLE.to_owned()
+        } else {
+            saves::COPY_TITLE.to_owned()
+        }
+    }
+
+    /// The file it starts on.
+    pub(crate) fn copy_start(&self) -> String {
+        let path = &self.state.showing.path;
+        let (directory, name) = if self.copy_is_clean() {
+            viewer_host::clean::begins(path)
+        } else {
+            saves::copy_begins(path)
+        };
+        directory
+            .map_or_else(|| name.clone().into(), |directory| directory.join(&name))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// The place a person chose for the copy; empty for a dialogue dismissed, which asks for
+    /// nothing. The dialogue asked about a file that is there already.
+    pub(crate) fn copy_chosen(&mut self, path: &str) {
+        let asked_of = self.copy_of.take();
+        if path.is_empty() {
+            return;
+        }
+        let place = std::path::PathBuf::from(path);
+        match asked_of.and_then(|asked_of| asked_of.take(self, saves::COPY_OF_ANOTHER)) {
+            Some(Some(without)) => self.save_a_clean_copy(place, without),
+            Some(None) => self.save_a_copy(place),
+            None => {}
+        }
     }
 
     /// The title of the dialogue [`QtUpdate::files`](crate::bridge::ffi::QtUpdate) asked for.
@@ -119,6 +171,10 @@ impl Host {
         at: (f32, f32),
         action: viewer_core::PointerAction,
     ) -> bool {
+        // A press beside the box being typed into ends the typing, and is about what is under it.
+        if action == viewer_core::PointerAction::Pressed {
+            self.free_text = None;
+        }
         let pointed = annotating::pointed(self, at, action);
         self.after_the_gesture(pointed)
     }
@@ -155,22 +211,63 @@ impl Host {
         );
         self.free_text = Some((annotation, text));
         self.update.free_text = true;
+        self.say(annotating::TYPING);
     }
 
-    /// What the free text annotation the editor is up on says now, which the editor starts from.
-    pub(crate) fn free_text(&self) -> String {
-        self.free_text
-            .as_ref()
-            .map_or_default(|(_, text)| text.clone())
+    /// The text box being typed into, where it stands on the page and what it says.
+    pub(crate) fn free_text(&self) -> crate::bridge::ffi::QtTextBox {
+        let gone = crate::bridge::ffi::QtTextBox {
+            stands: false,
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            says: false,
+            text: String::new(),
+            dressed: false,
+            paper: 0,
+            ink: 0,
+            mark: 0,
+        };
+        let Some((annotation, began)) = self.free_text.as_ref() else {
+            return gone;
+        };
+        if !annotation.still_shown(self) {
+            return gone;
+        }
+        let Some(found) = annotating::text_box(&self.state.viewer, *annotation.what()) else {
+            return gone;
+        };
+        let colours = annotating::colours_of(&self.state.viewer, &found);
+        let named = |[red, green, blue]: [u8; 3]| u32::from_be_bytes([0, red, green, blue]);
+        let (x, y, width, height) = found.place;
+        crate::bridge::ffi::QtTextBox {
+            stands: true,
+            x,
+            y,
+            width,
+            height,
+            says: found.text.is_some() && !self.state.text_box_waits(*annotation.what()),
+            text: found.text.unwrap_or_else(|| began.clone()),
+            dressed: colours.is_some(),
+            paper: colours.map_or(0, |colours| named(colours.paper)),
+            ink: colours.map_or(0, |colours| named(colours.ink)),
+            mark: colours.map_or(0, |colours| named(colours.mark)),
+        }
     }
 
-    /// The editor was accepted: the annotation says `text` (§12.5.6.6, Table 166's `/Contents`).
+    /// The box being typed into says `text` (§12.5.6.6, Table 166's `/Contents`).
     pub(crate) fn set_free_text(&mut self, text: &str) {
-        if let Some((annotation, _)) = self.free_text.take()
+        if let Some((annotation, _)) = self.free_text.clone()
             && let Some(annotation) = annotation.take(self, annotating::TYPED_FOR_ANOTHER)
         {
             self.dispatch_to_the_shown(annotating::set_free_text(annotation, text));
         }
+    }
+
+    /// The typing into the box ended. Its words are in the document already.
+    pub(crate) fn end_free_text(&mut self) {
+        self.free_text = None;
     }
 
     /// A drop of `uri` on the window: a file on this machine opens beside the document in front,

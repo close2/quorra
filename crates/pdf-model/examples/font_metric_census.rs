@@ -33,7 +33,7 @@ const MAX_PAGES: usize = 100;
 /// What one font dictionary's vertical metrics turned out to be.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Verdict {
-    /// No descriptor, or a descriptor stating neither entry: the em box already answers.
+    /// No descriptor, or a descriptor stating neither entry: `pdf_font::vertical_extent` asks what else states the reach.
     Silent,
     /// A pair [`pdf_font::measured_extent`] accepts.
     Measured,
@@ -209,7 +209,9 @@ fn main() {
 /// The label a verdict is counted under.
 fn label(verdict: Verdict) -> &'static str {
     match verdict {
-        Verdict::Silent => "state neither /Ascent nor /Descent (the em box answers)",
+        Verdict::Silent => {
+            "state neither /Ascent nor /Descent (what else states the reach answers)"
+        }
         Verdict::Measured => "state a pair the band accepts",
         Verdict::RejectedBefore => "state a pair `ascent > descent` already rejected",
         Verdict::NewlyRejected => "state a pair `ascent > descent` ACCEPTED and the band rejects",

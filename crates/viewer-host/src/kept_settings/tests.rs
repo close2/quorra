@@ -9,12 +9,13 @@ use viewer_core::RestrictionLevel;
 
 #[cfg(unix)]
 use super::file::change;
-use super::file::{place_in, read, values, with};
+use super::file::{place_in, read, with};
 use super::{
-    AS_DELIVERED, AtLaunch, BOUND, Delivered, Keeper, Name, NotKept, SETTINGS, Trouble, Unread,
-    Value, at_launch,
+    AS_DELIVERED, AtLaunch, BOUND, Delivered, Keeper, Look, Name, NotKept, Rest, SETTINGS, Trouble,
+    Unread, Value, at_launch, later,
 };
 use crate::restriction::{Act, ActLevel, Restrictions};
+use crate::saving::SaveTo;
 use crate::tools::Form;
 
 /// A directory of this test's own, taken away when the test ends.
@@ -49,6 +50,11 @@ fn at(path: &Path) -> AtLaunch {
     AtLaunch::from(Ok(path.to_path_buf()), DELIVERED)
 }
 
+/// What the first file says where it holds `bytes`.
+fn values(bytes: &[u8]) -> (Vec<Value>, Vec<Trouble>) {
+    super::file::values(bytes, Name::read)
+}
+
 fn typed(words: &[&str]) -> Vec<OsString> {
     words.iter().map(OsString::from).collect()
 }
@@ -75,7 +81,10 @@ fn every_value_is_read_back_as_it_was_written() {
     assert!(every_value().len() > 80, "three looks and 23 levels");
     for value in every_value() {
         let written = with(b"", value.name(), Some(value));
-        assert_eq!(values(&written), (vec![value], Vec::new()), "{value:?}");
+        let read = super::file::values(&written, |word| {
+            Name::read(word).or_else(|| Name::read_later(word))
+        });
+        assert_eq!(read, (vec![value], Vec::new()), "{value:?}");
     }
 }
 
@@ -89,7 +98,10 @@ fn the_file_holds_settings_and_nothing_of_a_document() {
     for value in every_value() {
         keeper.keep(value).expect("kept");
     }
-    let text = std::fs::read_to_string(room.file()).expect("the file");
+    let second = later(&room.file());
+    let text = [room.file(), second]
+        .map(|file| std::fs::read_to_string(file).expect("the file"))
+        .concat();
     let names: Vec<String> = Name::all().map(|name| name.to_string()).collect();
     for line in text.lines().filter(|line| !line.starts_with('#')) {
         let (name, value) = line.split_once(" = ").expect("a name and a value");
@@ -111,7 +123,12 @@ fn the_file_holds_settings_and_nothing_of_a_document() {
     beside.sort();
     assert_eq!(
         beside,
-        ["settings.lock", "settings.txt"],
+        [
+            "settings-saving.lock",
+            "settings-saving.txt",
+            "settings.lock",
+            "settings.txt"
+        ],
         "and nothing else"
     );
 }
@@ -502,8 +519,67 @@ fn a_level_put_from_the_file_is_the_menu_s() {
     for value in every_value() {
         let Value::Act(level) = value else { continue };
         let mut settings = crate::Settings::default();
-        value.put(&mut settings, &mut super::Look::default());
+        value.put(&mut settings, &mut Look::default());
         let standing: Restrictions = crate::native_window::standing(settings);
         assert_eq!(standing.level_of(level.act()), level);
     }
+}
+
+/// Page one needs no word about saving, so a start does not read one: the second file is read when
+/// the window asks for the rest, once, and a word typed at this start stands before it.
+#[test]
+fn what_is_about_saving_is_read_after_page_one() {
+    let room = Room::new("the-rest");
+    let first = at(&room.file()).keeper();
+    first.keep(Value::Save(SaveTo::Beside)).expect("kept");
+    first.keep(Value::EarlierText(false)).expect("kept");
+    assert!(!room.file().exists(), "the first file has nothing of it");
+
+    let mut keeper = at(&room.file()).keeper();
+    let mut look = at(&room.file()).words().reader().look;
+    assert_eq!(look, Look::default(), "a start knows nothing of it");
+    assert_eq!(keeper.the_rest(&mut look), Vec::<String>::new());
+    assert_eq!((look.save, look.earlier_text_known), (SaveTo::Beside, true));
+
+    look.save = SaveTo::IntoTheFile;
+    assert_eq!(keeper.the_rest(&mut look), Vec::<String>::new());
+    assert_eq!(look.save, SaveTo::IntoTheFile, "read once");
+
+    let mut keeper = at(&room.file()).keeper();
+    keeper.rest = Some(Rest {
+        typed: vec![Name::Save],
+    });
+    let mut look = Look::default();
+    assert_eq!(keeper.the_rest(&mut look), Vec::<String>::new());
+    assert_eq!((look.save, look.earlier_text_known), (SaveTo::Ask, true));
+
+    let list = at(&room.file()).list(&typed(&["--settings"]));
+    let list = list.expect("read").expect("asked for");
+    let line = list.lines().find(|line| line.starts_with("save "));
+    let line = line.expect("a line for it");
+    assert!(
+        line.contains("beside") && line.ends_with("the file"),
+        "{line}"
+    );
+}
+
+/// A second file that is wrong is told of where it is read, and costs nothing else.
+#[test]
+fn a_wrong_word_about_saving_is_told() {
+    let room = Room::new("the-rest-is-wrong");
+    let file = later(&room.file());
+    std::fs::write(
+        &file,
+        "save = somewhere\ntools = row\nearlier-text-note = off\n",
+    )
+    .expect("written");
+    let mut look = Look::default();
+    let said = at(&room.file()).keeper().the_rest(&mut look);
+    assert!(look.earlier_text_known);
+    assert_eq!((look.save, look.tools), (SaveTo::Ask, None));
+    assert_eq!(said.len(), 1);
+    assert!(
+        said[0].contains("line 1") && said[0].contains("line 2"),
+        "{said:?}"
+    );
 }

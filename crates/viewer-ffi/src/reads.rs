@@ -249,6 +249,20 @@ impl<'a> Reads<'a> {
         }
     }
 
+    /// The line of the first page set in the largest letters, which is most often what the document is
+    /// called (ADR 11314).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where no document is focused, or its first page is not in sight or holds no
+    /// letters.
+    pub fn title_on_the_page(&self) -> Result<String, Status> {
+        match self.viewer.query(Query::TitleOnThePage) {
+            Answer::Label(line) => Ok(line),
+            _ => Err(Status::NoAnswer),
+        }
+    }
+
     /// §12.3.4's thumbnail for one page, decoded.
     ///
     /// # Errors

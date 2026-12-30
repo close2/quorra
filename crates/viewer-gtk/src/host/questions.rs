@@ -108,6 +108,7 @@ impl Host {
             &self.ui.window,
             title,
             words,
+            viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
             Rc::new(move |proceed| with(&me, |host| answer(host, proceed))),
         );
     }
@@ -174,7 +175,12 @@ pub(crate) fn beep(document: &str, sound: pdf_model::view::Sound) -> String {
         display.beep();
         viewer_host::script_timers::played(document, sound, "GDK")
     } else {
-        viewer_host::script_timers::unplayed(document, sound, "GDK has no display to sound")
+        viewer_host::script_timers::unplayed(
+            document,
+            sound,
+            "this system has no display to \
+             sound a bell on",
+        )
     }
 }
 
@@ -360,6 +366,7 @@ pub(crate) fn question_window(
     parent: &impl IsA<gtk4::Window>,
     title: &str,
     words: &viewer_host::Question,
+    answers: viewer_host::restriction::Answers,
     answer: Rc<dyn Fn(bool)>,
 ) {
     let dialog = gtk4::Window::new();
@@ -387,10 +394,7 @@ pub(crate) fn question_window(
     // `ask_for_a_password`'s reason: `GtkWindow::close` fires `close-request` synchronously,
     // so a flag the host set afterwards would still be false when the close handler read it.
     let answered = Rc::new(Cell::new(false));
-    for (label, proceed) in [
-        (viewer_host::restriction::DO_NOT, false),
-        (viewer_host::restriction::GO_AHEAD, true),
-    ] {
+    for (label, proceed) in [(answers.no, false), (answers.yes, true)] {
         let button = gtk4::Button::with_label(label);
         if proceed {
             button.add_css_class("suggested-action");

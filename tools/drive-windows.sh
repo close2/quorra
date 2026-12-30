@@ -177,6 +177,8 @@ WINDOW_STEPS+=(presentation_advances presentation_hidden presentation_behind pre
 WINDOW_STEPS+=(fit_window presentation_held)
 # Table 29's /PageMode /FullScreen asked of the reader first, answered both ways (ADR 3991).
 WINDOW_STEPS+=(presentation_asked)
+# The everyday errands of ADR 11126, their steps counted (ADR 11298).
+WINDOW_STEPS+=(errands)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -227,6 +229,12 @@ LAVAPIPE=/usr/share/vulkan/icd.d/lvp_icd.json
 export WGPU_BACKEND=vulkan VK_ICD_FILENAMES=$LAVAPIPE
 FIXTURES="$OUT/fixtures"
 mkdir -p "$FIXTURES"
+# Settings of the drive's own, as delivered but for where a save goes: the steps read the copy beside
+# the file, and the question a first save asks (ADR 11288) would leave it unwritten.
+export XDG_CONFIG_HOME="$OUT/config"
+rm -rf "$XDG_CONFIG_HOME"
+mkdir -p "$XDG_CONFIG_HOME/quorra"
+echo 'save = beside' > "$XDG_CONFIG_HOME/quorra/settings-saving.txt"
 RESULTS="$OUT/results.tsv"
 : > "$RESULTS"
 XVFB=""
@@ -341,6 +349,19 @@ pdf.Root.PageMode = Name.UseOutlines
 pdf.Root.ViewerPreferences = Dictionary(FitWindow=True, CenterWindow=True, DisplayDocTitle=True)
 pdf.docinfo[Name.Title] = String("Drive 三窗口 عنوان")
 pdf.save(f"{out}/drive.pdf")
+
+# drive-errands.pdf: 42 pages of lines, so that page 40 is a page, and one word that is on page 7
+# alone (ADR 11126's errands).
+pdf = pikepdf.new()
+lines = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica))
+for number in range(1, 43):
+    leaf = pdf.add_blank_page(page_size=(595, 842))
+    leaf.Resources = Dictionary(Font=Dictionary(F1=lines))
+    text = [f"BT /F1 24 Tf 60 780 Td (Page {number}) Tj ET"]
+    text += [f"BT /F1 12 Tf 60 {758 - 18 * row} Td (Line {row} of page {number}: the quick brown fox"
+             + (" and the quince" if number == 7 and row == 21 else "") + ".) Tj ET" for row in range(1, 39)]
+    leaf.Contents = pdf.make_stream("\n".join(text).encode())
+pdf.save(f"{out}/drive-errands.pdf")
 
 # drive-form.pdf: six widgets in two columns, page /Tabs /C and /Annots in reverse, so that §12.5.1's
 # column order (A C E B D F), row order (A B C D E F) and array order (F E D C B A) all differ.
@@ -1159,9 +1180,11 @@ else
 fi
 cat > "$OUT/asked.py" <<'PY'
 # asked.py PID ROLE NAME: the centre of the smallest showing widget of that role and name, in the
-# coordinates of the window it is in ("x y"), or nothing. "*" matches any role or any name. A
-# toolkit's own widget is preferred to the node the document's tree (a DocumentFrame) publishes for
-# the same field: the second is placed by this program's bridge and the first is what takes a click.
+# coordinates of the window it is in ("x y"), or nothing. "*" matches any role or any name, but for
+# what stands in a tool bar, which is found by its name alone: the row's own two fields are a text
+# and a combo box in every document (ADR 11298). A toolkit's own widget is preferred to the node the
+# document's tree (a DocumentFrame) publishes for the same field: the second is placed by this
+# program's bridge and the first is what takes a click.
 import sys
 import gi
 gi.require_version("Atspi", "2.0")
@@ -1172,14 +1195,15 @@ def extents(node):
     component = node.get_component_iface()
     return component.get_extents(WINDOW) if component else None
 best = None
-def walk(node, depth, origin, document=False):
+def walk(node, depth, origin, document=False, tools=False):
     global best
     if node is None or depth > 40:
         return
     try:
         here = extents(node)
         document = document or node.get_role() == Atspi.Role.DOCUMENT_FRAME
-        if (role in ("*", node.get_role_name()) and name in ("*", node.get_name())
+        tools = tools or node.get_role() == Atspi.Role.TOOL_BAR
+        if (role in ("*", node.get_role_name()) and (name == node.get_name() or name == "*" and not tools)
                 and node.get_state_set().contains(Atspi.StateType.SHOWING)
                 and here and 0 < here.width < 5000 and 0 < here.height < 5000):
             x, y = here.x + here.width // 2 - origin[0], here.y + here.height // 2 - origin[1]
@@ -1189,7 +1213,7 @@ def walk(node, depth, origin, document=False):
                 if best is None or rank < best[0]:
                     best = (rank, x, y)
         for index in range(node.get_child_count()):
-            walk(node.get_child_at_index(index), depth + 1, origin, document)
+            walk(node.get_child_at_index(index), depth + 1, origin, document, tools)
     except gi.repository.GLib.Error:
         return
 desktop = Atspi.get_desktop(0)
@@ -1549,13 +1573,14 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 pid, seen = int(sys.argv[1]), {}
 own = sys.argv[2] == "quorra"
-def walk(node, depth, document=False):
+def walk(node, depth, document=False, tools=False):
     if node is None or depth > 40:
         return
     try:
         role, name = node.get_role_name(), node.get_name()
         document = document or node.get_role() == Atspi.Role.DOCUMENT_FRAME
-        ours = document if own else not document
+        tools = tools or node.get_role() == Atspi.Role.TOOL_BAR
+        ours = document if own else not document and not tools
         if role in ("text", "entry") and name in "ABC" and len(name) == 1 and ours:
             text = node.get_text_iface()
             seen[name] = Atspi.Text.get_text(text, 0, Atspi.Text.get_character_count(text))
@@ -1567,7 +1592,7 @@ def walk(node, depth, document=False):
             chosen = Atspi.Selection.get_selected_child(node.get_selection_iface(), 0)
             seen["E"] = chosen.get_name() if chosen is not None else "-"
         for index in range(node.get_child_count()):
-            walk(node.get_child_at_index(index), depth + 1, document)
+            walk(node.get_child_at_index(index), depth + 1, document, tools)
     except gi.repository.GLib.Error:
         return
 desktop = Atspi.get_desktop(0)
@@ -1794,9 +1819,9 @@ asked() {
 # check box D; choice E; option Blue (screen-absolute for the two toolkits' popups); push button F.
 coordinates() {
     case "$WINDOW" in
-        quorra)     ROW2="45 57";  ROW3="50 77";  PAGE="550 374"; ICON="635 147"; LINK="450 229"
-                    PAGES_TAB="75 12"; PAGE_ROW3="150 400"
-                    CHECK="461 400"; CHOICE="230 526"; BLUE="140 600"; BUTTON="568 526" ;;
+        quorra)     ROW2="45 95";  ROW3="50 115"; PAGE="550 412"; ICON="635 185"; LINK="450 267"
+                    PAGES_TAB="75 50"; PAGE_ROW3="150 438"
+                    CHECK="461 438"; CHOICE="230 564"; BLUE="140 638"; BUTTON="568 564" ;;
         quorra-gtk) ROW2="145 85"; ROW3="160 108"; PAGE="690 600"; ICON="793 228"; LINK="570 330"
                     PAGES_TAB="48 121"; PAGE_ROW3="234 126"
                     CHECK="732 482"; CHOICE="556 583"; BLUE="480 699"; BUTTON="823 581" ;;
@@ -1878,10 +1903,10 @@ drive() {
         quorra-qt) bar=text ;;
         *) bar="" ;;
     esac
-    # The find bar is the one text entry on this page in the two native windows; `quorra` draws its
-    # own and publishes nothing of it.
+    # The find bar's field has its name in the two native windows; `quorra` draws its own and
+    # publishes nothing of it.
     if [ -n "$bar" ] && [ -n "$BUS" ]; then
-        FIND_BAR=""; asked FIND_BAR "$bar" '*'
+        FIND_BAR=""; asked FIND_BAR "$bar" "Find in the Document"
         [ -n "$FIND_BAR" ] && verdict 07-find-bar works "the bar is showing, at $FIND_BAR" \
             || verdict 07-find-bar wrong "f put no find bar on the accessibility bus"
     fi
@@ -2535,10 +2560,10 @@ scripts_levels() {
     if [ "$WINDOW" = quorra-confined ]; then
         scripts_typed "$form" on; scripts_second
         seen=$(scripts_saved "$form")
-        if [ "$seen" = '12.5 7 None nothing' ] && [ "$(said 'its level for scripts is pinned to off')" -gt 0 ]; then
+        if [ "$seen" = '12.5 7 None nothing' ] && [ "$(said 'runs none of a document.s scripts, and that cannot be changed here')" -gt 0 ]; then
             verdict 40-scripts-off works "pinned: --scripts on said and declined; saved $seen"
         else
-            verdict 40-scripts-off wrong "saved ${seen:-nothing}; pinned said $(said 'pinned to off'): $LOG"
+            verdict 40-scripts-off wrong "saved ${seen:-nothing}; pinned said $(said 'runs none of a document.s scripts'): $LOG"
         fi
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
         return
@@ -5909,7 +5934,7 @@ union_declined() {
     wait_for 20 said_since 0 "$said_pattern"
     case "$WINDOW" in
         quorra) title_pattern="incomplete: [0-9]* item(s) not drawn" ;;
-        *) title_pattern="marks drawn at the library's sixteenths on page 1" ;;
+        *) title_pattern="fine edges drawn a little coarser on page 1" ;;
     esac
     wait_for 5 eval 'title | grep -q -- "$title_pattern"'
     shot "$step"
@@ -5920,7 +5945,7 @@ union_declined() {
     sleep 2
     control=$(title)
     grep -q -- "$said_pattern" "$LOG" && quiet=no
-    printf '%s' "$control" | grep -q -- "sixteenths\|incomplete" && quiet=no
+    printf '%s' "$control" | grep -q -- "coarser\|incomplete" && quiet=no
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
     if [ -z "$said" ]; then
         verdict "$step" wrong "planted, the window never said the decline: $LOG"
@@ -5961,6 +5986,194 @@ device_drawn_on() {
         *"(Cpu,"*) verdict "$step" works "$adapter" ;;
         *) verdict "$step" wrong "drew on $adapter, not on software Vulkan: $LOG" ;;
     esac
+}
+
+# The everyday errands of ADR 11126's table, each by mouse and by key, their steps counted (ADR
+# 11298). A step is one click, one chord, or one thing typed with Enter; a drag is one too. An errand
+# is `works` where its result is seen and it took no more steps than the table says, `wrong` where
+# either fails, and `not offered` where this program has no command for it, so that a gap is a line.
+STEPS_TAKEN=0
+one_step() { STEPS_TAKEN=$((STEPS_TAKEN + 1)); }
+by_click() { one_step; click "$1" "$2"; }
+by_chord() { one_step; key "$1"; }
+# Typed where the keyboard already is: a toolkit's search and its editor of a note are windows of
+# their own, and giving the keyboard to the main window would take it from them.
+by_typing() {
+    one_step
+    xdotool type --delay 300 "$1"
+    xdotool key --delay 300 Return
+    sleep 1.2
+}
+by_drag() { # x y x y
+    local x y
+    one_step
+    read -r x y <<< "$(origin)"
+    xdotool mousemove $((x + $1)) $((y + $2)) mousedown 1
+    sleep 0.2
+    xdotool mousemove $((x + $3)) $((y + $4)) mouseup 1
+    sleep 1.2
+}
+by_right_click() { # x y
+    local x y
+    one_step
+    read -r x y <<< "$(origin)"
+    xdotool mousemove $((x + $1)) $((y + $2)) click 3
+    sleep 1.3
+}
+# begin: what follows is the errand, and what came before it was only the way to its start.
+begin() { STEPS_TAKEN=0; ERRAND_MARK=$(lines); }
+# done_in NAME MOST PATTERN: the errand's result, its line in the window's log, and its length.
+done_in() {
+    local step="errand-$1"
+    if ! wait_for 10 said_since "$ERRAND_MARK" "$3"; then
+        verdict "$step" wrong "no line \"$3\" after $STEPS_TAKEN steps: $LOG"
+    elif [ "$STEPS_TAKEN" -gt "$2" ]; then
+        verdict "$step" wrong "$STEPS_TAKEN steps, the table says $2"
+    else
+        verdict "$step" works "$STEPS_TAKEN steps of $2"
+    fi
+    shot "$step"
+}
+errands() {
+    local -x XDG_CONFIG_HOME="$OUT/errands-config"
+    local field size width find command undo mark box line went found markup made typed
+    local undone fits go_to_page asked_in clean go="" signed state opens
+    local beside='(read-only)'
+    # Where each control is in a window of 1380 by 900, measured, since the row stands still there.
+    case "$WINDOW" in
+        quorra)     field="160 18"; size="480 18"; width="535 82"; find="1161 18"; command="1360 18"
+                    undo="551 18"; mark="629 18"; box="663 18"; line=138
+                    signed="1200 58"; state="490 441"; opens="454 535"
+                    go_to_page=ctrl+shift+n ;;
+        quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="847 27"
+                    command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
+                    signed="1150 71"; state="111 118"; opens="473 245"
+                    go_to_page=ctrl+l ;;
+        quorra-qt)  field="157 41"; size="464 41"; width="368 74"; find="1001 41"; command="1090 41"
+                    undo="531 41"; mark="600 41"; box="630 41"; line=157
+                    signed="1176 85"; state="104 87"; opens="383 254"
+                    go_to_page=ctrl+shift+n ;;
+    esac
+    case "$WINDOW" in
+        quorra) went='go to Index(39)'; fits='zoom FitWidth'; markup='edit Markup'; undone='undo ->'
+                made='edit FreeText'; typed='text: "Look" }' ;;
+        *)      went='GoTo(Index(39))'; fits='zoom: FitWidth'; markup='Edit(Markup'; undone='Undo ->'
+                made='Edit(FreeText'; typed='text: "Look" }' ;;
+    esac
+    found='found "quince" on page 7'
+    begin_at() { launch "$FIXTURES/$1"; xdotool windowsize --sync "$(main_window)" 1380 900; sleep 1.5
+                 xdotool windowfocus --sync "$(main_window)" 2>/dev/null; }
+
+    # shellcheck disable=SC2086 # a place is two words
+    {
+    begin_at drive-errands.pdf
+    begin; by_click $field; by_typing 40; done_in page-40-mouse 2 "$went"
+    key Home
+    begin; by_chord $go_to_page; by_typing 40; done_in page-40-key 2 "$went"
+    key Home
+    begin; by_click $find; by_typing quince; done_in find-mouse 2 "$found"
+    begin_at drive-errands.pdf
+    begin; by_chord ctrl+f; by_typing quince; done_in find-key 2 "$found"
+    begin_at drive-errands.pdf
+    begin; by_click $size; by_click $width; done_in whole-width-mouse 2 "$fits"
+    key ctrl+9
+    begin; by_chord ctrl+2; done_in whole-width-key 2 "$fits"
+
+    begin_at drive-errands.pdf
+    by_drag 470 $line 740 $line
+    begin; by_click $mark; done_in highlight-mouse 1 "$markup"
+    begin; by_click $undo; done_in take-back-mouse 1 "$undone"
+    begin_at drive-errands.pdf
+    by_drag 470 $line 740 $line
+    begin; by_chord h; done_in highlight-key 1 "$markup"
+    begin; by_chord ctrl+z; done_in take-back-key 1 "$undone"
+
+    begin_at drive-errands.pdf
+    key t
+    begin; by_click $box; done_in put-down-mouse 1 'The tool is put down'
+    key t
+    begin; by_chord Escape; done_in put-down-key 1 'The tool is put down'
+
+    # A note at a place is a text box, typed where it stands in all three windows (ADR 11313).
+    begin; by_click $box; by_drag 800 560 960 620
+    wait_for 10 said_since "$ERRAND_MARK" "$made"
+    one_step; type_in Look
+    done_in note-mouse 3 "$typed"
+    # By key the box is put in the middle of the page that shows, by the tool's own key and *Enter*.
+    begin_at drive-errands.pdf
+    begin; by_chord t; by_chord Return
+    wait_for 10 said_since "$ERRAND_MARK" "$made"
+    one_step; type_in Look
+    done_in note-key 3 "$typed"
+
+    begin_at drive-errands.pdf
+    begin; by_click $command; by_typing width; done_in a-command-mouse 2 "$fits"
+    key ctrl+9
+    begin; by_chord alt+q; by_typing width; done_in a-command-key 2 "$fits"
+
+    # Sent without its past (ADR 11330): the command, the dialogue with nothing ticked, the place it
+    # offers. GNOME's one menu has the headings a click deeper than a row of menus has.
+    in_front() { asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
+                 xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5; }
+    by_enter() { in_front; one_step; xdotool key --delay 300 Return; sleep 1.5; }
+    clean='The clean copy is written'
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
+    begin
+    case "$WINDOW" in
+        quorra)     by_click 1360 18; by_typing clean; by_click 487 552 ;;
+        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 210; go="434 308" ;;
+        quorra-qt)  by_click 18 9; by_click 95 97; go="358 228" ;;
+    esac
+    if [ "$WINDOW" != quorra ]; then
+        in_front; one_step; xdotool mousemove --window "$asked_in" $go click 1; sleep 1.5
+    fi
+    by_enter
+    done_in without-its-past-mouse "$([ "$WINDOW" = quorra-gtk ] && echo 5 || echo 4)" "$clean"
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
+    begin; by_chord alt+q; in_front; by_typing clean; by_enter; by_enter
+    done_in without-its-past-key 4 "$clean"
+    rm -f "$FIXTURES/drive-errands.clean.pdf"
+
+    # The file as a person signed it, and as an earlier save left it, each in a tab to be read (ADRs
+    # 11339, 11332): from the line's own button and from the list, on a file that was signed and then
+    # commented on.
+    cp "$ROOT/crates/pdf-signature/tests/fixtures/signed/16-valid-then-comment-added.pdf" \
+        "$FIXTURES/drive-commented.pdf"
+    begin_at drive-commented.pdf; sleep 3
+    begin; by_click $signed; done_in what-was-signed-mouse 1 "$beside"
+    begin_at drive-commented.pdf; sleep 3
+    begin; by_chord shift+o; done_in what-was-signed-key 1 "$beside"
+    begin_at drive-commented.pdf
+    begin; by_click $command; by_typing earlier
+    if [ "$WINDOW" = quorra ]; then
+        by_click $state; by_click $opens
+    else
+        in_front
+        one_step; xdotool mousemove --window "$asked_in" $state click 1; sleep 0.5
+        one_step; xdotool mousemove --window "$asked_in" $opens click 1; sleep 1.5
+    fi
+    done_in as-it-was-mouse 4 "$beside"
+    begin_at drive-commented.pdf
+    begin; by_chord alt+q; in_front; by_typing earlier
+    in_front; one_step; xdotool key --delay 300 Down
+    by_enter
+    done_in as-it-was-key 4 "$beside"
+    }
+
+    launch "$FIXTURES/drive-signed.pdf"
+    ERRAND_MARK=0; STEPS_TAKEN=0
+    done_in who-signed 0 'that signature is\|It does not answer the third\|that signature is not called valid'
+
+    # The table's other half: what this program has no command for in a window.
+    local gap
+    for gap in "page-upright:a page the right way up, for good" "take-out-pages:three pages taken out" \
+        "two-files:two files put together" "smaller:the file made smaller" \
+        "black-out:marked words blacked out" "scan-text:a scan's text read" "sign:signing with a file"; do
+        verdict "errand-${gap%%:*}" "not offered" "no command yet: ${gap#*:}"
+    done
+    kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
 }
 
 # A list can name a function that is not there; the drive stops before its first window rather

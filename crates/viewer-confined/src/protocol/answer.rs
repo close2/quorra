@@ -215,8 +215,18 @@ pub(crate) fn encode_answer_after(
                 writer.quad(*quad);
             }
         }
-        Answer::FreeText { annotation, text } => {
-            writer.u8(k::FREE_TEXT).object(*annotation).str(text);
+        Answer::FreeText {
+            annotation,
+            text,
+            ink: [red, green, blue],
+        } => {
+            writer
+                .u8(k::FREE_TEXT)
+                .object(*annotation)
+                .str(text)
+                .f32(*red)
+                .f32(*green)
+                .f32(*blue);
         }
         Answer::Dirty(dirty) => {
             writer.u8(k::DIRTY).bool(*dirty);
@@ -658,6 +668,11 @@ pub(crate) fn decode_answer_reusing(
         k::FREE_TEXT => Reply::FreeText {
             annotation: reader.object("a free text annotation")?,
             text: reader.string("a free text annotation's contents")?,
+            ink: [
+                reader.f32("a free text annotation's red")?,
+                reader.f32("a free text annotation's green")?,
+                reader.f32("a free text annotation's blue")?,
+            ],
         },
         k::DIRTY => Reply::Dirty(reader.bool("a dirty flag")?),
         k::SAVE_READS_TYPING_LANGUAGE => {

@@ -55,6 +55,8 @@ pub enum Thing {
     Link(Link),
     /// A form field.
     Field,
+    /// A signature somebody made, by its place among the document's ([`viewer_core::SignedBy::place`]).
+    Signature(usize),
     /// The tab of a document, by its place in the strip.
     Tab(usize),
 }
@@ -69,6 +71,7 @@ impl Thing {
             Self::Comment(_) => "For this comment",
             Self::Link(_) => "For this link",
             Self::Field => "For this field",
+            Self::Signature(_) => "For this signature",
             Self::Tab(_) => "For this document",
         }
     }
@@ -109,6 +112,9 @@ fn thing_at(viewer: &dyn Answering, at: (f32, f32)) -> Option<Thing> {
         && let Some(window) = windows.iter().rev().find(|window| covers(window.quad, at))
     {
         return window.parent.map(Thing::Comment);
+    }
+    if let Some(place) = viewer.signature(Holding::At(at)) {
+        return Some(Thing::Signature(place));
     }
     if matches!(viewer.query(Query::FieldAt(at)), Answer::Field { .. }) {
         return Some(Thing::Field);
@@ -151,6 +157,9 @@ pub fn focused(viewer: &dyn Answering, held: Option<ObjectId>) -> (Thing, Option
         return (kind(annotation), Some(quad));
     }
     if let Answer::Focus { object, quad } = viewer.query(Query::Focus) {
+        if let Some(place) = viewer.signature(Holding::Object(object)) {
+            return (Thing::Signature(place), Some(quad));
+        }
         let (left, top, wide, tall) = bounds(quad);
         let middle = (left + wide / 2.0, top + tall / 2.0);
         let field = matches!(viewer.query(Query::FieldAt(middle)), Answer::Field { .. });
@@ -244,6 +253,7 @@ const fn wanted(thing: Thing) -> (&'static [&'static [&'static str]], usize) {
         Thing::Comment(_) => (&[&["Move or Resize"], &["Delete"]], 0),
         Thing::Link(_) => (&[&["Follow the Link"], &["Delete"]], 0),
         Thing::Field => (&[&["Fit Fields"]], 0),
+        Thing::Signature(_) => (&[&["Show the Signed Version"], &["Notices"]], 0),
         Thing::Tab(_) => (&[&["Close Tab"]], 0),
     }
 }
@@ -329,6 +339,9 @@ pub enum CarriedOut {
     Find(String),
     /// The document whose tab this is closes, in front or behind.
     Close(usize),
+    /// The document opens as the signature at this place signed it, beside the one in front
+    /// ([`NativeWindow::show_as_signed`](crate::native_window::NativeWindow::show_as_signed)).
+    ShowSigned(usize),
 }
 
 /// The line `entry`, an index into [`ENTRIES`], was chosen in a menu opened at `thing`. `None` for an
@@ -363,6 +376,7 @@ pub fn carry_out(viewer: &dyn Answering, thing: Thing, entry: usize) -> Option<C
             "Follow the Link",
         ) => CarriedOut::Send(vec![Command::Activate(annotation)]),
         (Thing::MarkedWords, "Find…") => CarriedOut::Find(words_to_find(viewer)),
+        (Thing::Signature(place), "Show the Signed Version") => CarriedOut::ShowSigned(place),
         (Thing::Tab(at), "Close Tab") => CarriedOut::Close(at),
         _ => CarriedOut::AsFromAMenu(entry),
     })

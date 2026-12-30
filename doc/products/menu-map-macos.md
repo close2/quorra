@@ -55,9 +55,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath | missing |  | ADR 10978 |
 | Reopen Closed Tab |  | ⇧⌘T | missing beneath | missing |  | ADR 10978 |
 | · | | | | | | |
-| Save |  | ⌘S | there elsewhere: by its key only | by its key | ⌘S; writes a new file beside the old | ADR 10842 |
-| Save a Copy… |  | ⇧⌘S | missing beneath | missing |  | ADR 10842 |
-| Save a Clean Copy… |  |  | missing; beneath only partly: the writer is in `quorra-transform` | missing |  | ADR 10842 |
+| Save |  | ⌘S | there elsewhere: by its key only | by its key | ⌘S; writes a new file beside the old | ADR 10842, 11288 |
+| Save a Copy… |  | ⇧⌘S | missing beneath | missing |  | ADR 10842, 11290 |
+| Save Goes ▸ | Into This File; Beside It |  | missing: the C interface offers no choice of it | missing |  | ADR 11288 |
+| Save a Clean Copy… |  |  | missing beneath | missing |  | ADR 10842, 11329, 11330 |
 | Save a Copy with a Password… |  |  | missing in every window; beneath it is there | missing |  | ADR 10974 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) | missing |  | ADR 10963, 10964, 10958 |
 | · | | | | | | |
@@ -139,7 +140,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Previous Page |  | Page Up | there elsewhere: by its key only | by its key | Left, Page Up |  |
 | First Page |  | ⌘Home | there elsewhere: by its key only | by its key | Home |  |
 | Last Page |  | ⌘End | there elsewhere: by its key only | by its key | End |  |
-| Go to Page… |  | ⌥⌘G | missing in every window; beneath it is there | missing |  | ADR 10757 |
+| Go to Page… |  | ⌥⌘G | missing in this window; beneath it is there | missing |  | ADR 10757 |
 | · | | | | | | |
 | Back |  | ⌘[ | there elsewhere: by its key only | by its key | Shift+Left |  |
 | Forward |  | ⌘] | there elsewhere: by its key only | by its key | Shift+Right |  |
@@ -235,7 +236,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Attach a File… |  |  | there elsewhere: by its key only | not in this window | ⌘D; in Edit | ADR 10838 |
 | Remove an Attached File… |  |  | there elsewhere: by its key only | not in this window | ⌘Del; in Edit |  |
 | What Else Is in This File… |  |  | missing; beneath only partly | missing |  | ADR 10956 |
-| Earlier States… |  |  | missing; beneath only partly: signed ones can be opened | missing |  | ADR 10842, 11071 |
+| Earlier States… |  |  | missing beneath | missing |  | ADR 10842, 11071, 11332 |
 | Open as a Folder |  |  | missing in every window; beneath it is there | missing |  | ADR 11070 |
 | · | | | | | | |
 | What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: a card, by its key | by its key | R, and a menu for each question | ADR 10754 |

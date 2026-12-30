@@ -19,11 +19,12 @@ use std::collections::BTreeMap;
 use pdf_syntax::{Dictionary, Document, Object, Site};
 use skrifa::prelude::{LocationRef, Size};
 use skrifa::raw::TableProvider;
+use skrifa::raw::ps::cff::CffFontRef;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::cff;
 use crate::glyph_names::GlyphNames;
-use crate::loading::{CodeMapping, CodeSet, NOTDEF_GLYPH};
+use crate::loading::{CodeMapping, CodeSet, NOTDEF_GLYPH, within_the_fourteen};
 use crate::program::Program;
 use crate::runs::{Runs, RunsBuilder};
 use crate::standard_metrics;
@@ -952,8 +953,7 @@ const EM: f32 = 1000.0;
 ///
 /// One unit of text space is one em, so that is the same height *tightly* spaced where Table 380
 /// is a line with room around it. Both readings are inside the band below, and neither was
-/// chosen because a corpus wanted it: 1.0 is what the em-box fallback in [`vertical_extent`]
-/// already was, on other grounds, before this constant existed.
+/// chosen because a corpus wanted it.
 const REASONABLE_LINE: f32 = 1.2 * EM;
 
 /// How far from [`REASONABLE_LINE`] a stated pair may fall and still be believed.
@@ -962,8 +962,8 @@ const REASONABLE_LINE: f32 = 1.2 * EM;
 /// each way accepts every line from 0.6 em to 2.4 em, which is a wider spread of faces than
 /// exists; what it rejects is a statement no measurement of a face could produce. The size of
 /// the factor is decided by the asymmetry of the two mistakes rather than by any corpus:
-/// disbelieving a true pair costs a highlight bounded by the em box, one the person can still
-/// see and still click, while believing a false one costs the highlight altogether or puts it on
+/// disbelieving a true pair costs a highlight bounded by the font's other statements of its reach,
+/// one the person can still see and still click, while believing a false one costs the highlight altogether or puts it on
 /// a line the person did not select. So the band is set wide enough that only a statement well
 /// outside every face falls out of it — and the cost of that width is that a pair which is wrong
 /// by less than a factor of two is still believed.
@@ -972,8 +972,8 @@ const TOLERANCE: f32 = 2.0;
 /// The line a descriptor's `/Ascent` and `/Descent` measure, in ems, where they measure one.
 ///
 /// Both arguments in glyph space, which is the unit §9.8.1 states Table 120's dimensions in; see
-/// `EM`. `None` means the pair cannot be a measurement of any face, and the caller answers
-/// with the em box instead.
+/// `EM`. `None` means the pair cannot be a measurement of any face, and the caller asks what else
+/// states the font's reach.
 ///
 /// Table 120's own definitions are what make this answerable at all, because each entry is
 /// defined as a *measurement of the font* rather than as a free parameter. `/Ascent`:
@@ -1003,8 +1003,8 @@ const TOLERANCE: f32 = 2.0;
 ///
 /// **What that rejects is mostly a number in the wrong unit.** `/Ascent 8 /Descent -2` and
 /// `/Ascent 4000 /Descent -1140` are both in the corpus, and neither is a lie about a face so
-/// much as a face measured in a glyph space that is not §9.2.4's; the em box is the answer to
-/// both, because it is the one quantity that is defined whatever the file says.
+/// much as a face measured in a glyph space that is not §9.2.4's; the font's other statements
+/// answer for both.
 ///
 /// # The one repair
 ///
@@ -1048,38 +1048,36 @@ pub fn measured_extent(ascent: f32, descent: f32) -> Option<(f32, f32)> {
 ///
 /// **This is not used to place anything.** It answers a question the standard does not ask —
 /// how tall is a line of this text — which a viewer needs to lay a selection highlight over a
-/// run of glyphs. Where a font states neither entry (the standard 14, which need no descriptor,
-/// and every malformed file) the answer is the em box, 1 above the baseline and 0 below: that is
-/// a *defined* quantity rather than a guess, and §9.2.2 is where it is defined —
-///
-/// > A font defines the glyphs at one standard size. This standard is arranged so that the
-/// > nominal height of tightly spaced lines of text is 1 unit.
-///
-/// — so the fallback is the standard's own nominal line, and it is the one place a fallback here
-/// could invent a number.
+/// run of glyphs.
 ///
 /// **A stated pair is believed only where it could be a measurement**, which is
-/// [`measured_extent`] and which the em box is also the answer to. A guard of `ascent > descent`
-/// would be an ordering rather than a plausibility, and would accept three shapes a scanned page's
-/// OCR layer routinely states, each of which puts a selection highlight where the text is not
-/// (ADR 0216).
+/// [`measured_extent`]. A guard of `ascent > descent` would be an ordering rather than a
+/// plausibility, and would accept three shapes a scanned page's OCR layer routinely states, each
+/// of which puts a selection highlight where the text is not (ADR 0216). Where the pair is
+/// missing or is not believed, [`unstated_extent`] answers from what else states the font's
+/// reach (ADR 11362).
 ///
-/// A stated pair read as the em box is logged as `DESCRIPTOR_EXTENT_IMPLAUSIBLE`, which a
+/// A stated pair that is not believed is logged as `DESCRIPTOR_EXTENT_IMPLAUSIBLE`, which a
 /// validator maps to no requirement: the band is this reader's, and the extent places no mark
 /// (ADR 6445). The file's own departures from Table 120 are logged as well, and a validator maps
-/// both to the base standard (ADR 6493): `DESCRIPTOR_EXTENT_UNSTATED` where `required` and either
-/// entry is absent or no number, and `DESCENT_POSITIVE` where `/Descent` is above zero.
+/// both to the base standard (ADR 6493): `DESCRIPTOR_EXTENT_UNSTATED` where
+/// [`extent_required`] and either entry is absent or no number, and `DESCENT_POSITIVE` where
+/// `/Descent` is above zero.
 ///
-/// `required` is [`extent_required`] of the font whose descriptor this is.
+/// `font` is the simple font's dictionary or the `CIDFont`'s, and `program` the program the file
+/// embeds for it, `None` where it embeds none this crate reads.
 pub(crate) fn vertical_extent(
     document: &Document,
+    font: &Dictionary,
     descriptor: Option<&Dictionary>,
-    required: bool,
-) -> (f32, f32) {
-    /// §9.2.2's nominal line: 1 above the baseline and 0 below.
-    const EM_BOX: (f32, f32) = (1.0, 0.0);
+    program: Option<(&[u8], Program)>,
+) -> Extent {
+    let unstated = || Extent {
+        reach: unstated_extent(document, font, descriptor, program),
+        stated: false,
+    };
     let Some(descriptor) = descriptor else {
-        return EM_BOX;
+        return unstated();
     };
     let stated = |key: &str| document.get_key(descriptor, key).as_number();
     let (ascent, descent) = (stated("Ascent"), stated("Descent"));
@@ -1094,31 +1092,150 @@ pub(crate) fn vertical_extent(
     }
     match (ascent, descent) {
         // A number past `f32`'s range is no line a face could measure, and the band says so.
-        (Some(ascent), Some(descent)) => measured_extent(narrow(ascent), narrow(descent))
-            .unwrap_or_else(|| {
-                crate::repair::noted(
-                    document,
-                    &crate::repair::DESCRIPTOR_EXTENT_IMPLAUSIBLE,
-                    crate::repair::site(descriptor, "Ascent"),
-                );
-                EM_BOX
-            }),
-        (ascent, _) => {
-            if required {
-                let key = if ascent.is_none() {
-                    "Ascent"
-                } else {
-                    "Descent"
+        (Some(ascent), Some(descent)) => {
+            if let Some(reach) = measured_extent(narrow(ascent), narrow(descent)) {
+                return Extent {
+                    reach,
+                    stated: true,
                 };
-                crate::repair::noted(
-                    document,
-                    &crate::repair::DESCRIPTOR_EXTENT_UNSTATED,
-                    crate::repair::site(descriptor, key),
-                );
             }
-            EM_BOX
+            crate::repair::noted(
+                document,
+                &crate::repair::DESCRIPTOR_EXTENT_IMPLAUSIBLE,
+                crate::repair::site(descriptor, "Ascent"),
+            );
         }
+        (ascent, _) if extent_required(document, font) => {
+            let key = if ascent.is_none() {
+                "Ascent"
+            } else {
+                "Descent"
+            };
+            crate::repair::noted(
+                document,
+                &crate::repair::DESCRIPTOR_EXTENT_UNSTATED,
+                crate::repair::site(descriptor, key),
+            );
+        }
+        _ => {}
     }
+    unstated()
+}
+
+/// How far a font's glyphs reach above and below the baseline, and who says so.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Extent {
+    /// `(ascent, descent)` in ems, the descent zero or below.
+    pub(crate) reach: (f32, f32),
+    /// Whether the pair is the descriptor's own `/Ascent` and `/Descent`.
+    pub(crate) stated: bool,
+}
+
+/// The reach of a font whose descriptor gives no pair to believe, or that has no descriptor.
+///
+/// Five places state it, asked from the nearest to the pair's own definition to the furthest, and
+/// each answer has to pass [`measured_extent`] as the pair would have had to (ADR 11362):
+///
+/// 1. an embedded sfnt program's `hhea` ascender and descender, the pair a converter writes into
+///    the descriptor (ADR 6573);
+/// 2. for a font of §9.6.2.2's fourteen, which owes no descriptor because its metrics are known,
+///    those metrics: Table 120's two definitions measured over Adobe's published character boxes
+///    ([`standard_metrics::StandardFont::reach`]);
+/// 3. the descriptor's `/FontBBox`, which §9.8.1's Table 120 has enclose every glyph, so its lower
+///    edge is the depth `/Descent` states and its upper edge the height, accents included;
+/// 4. an embedded Compact Font Format program's own `FontBBox`;
+/// 5. for another simple font, the metrics of the standard font it resembles, which is where the
+///    advances of such a font come from as well (`doc/questions/A859`, ADR 2898); for a `CIDFont`,
+///    the cell Table 115's default `/DW2` describes, 880 above the baseline and 120 below it.
+///
+/// A Type 3 font states its reach in Table 110's `/FontBBox`, which `pdf_model::type3` reads; one
+/// asked about here keeps §9.2.2's nominal line, 1 above the baseline and 0 below.
+fn unstated_extent(
+    document: &Document,
+    font: &Dictionary,
+    descriptor: Option<&Dictionary>,
+    program: Option<(&[u8], Program)>,
+) -> (f32, f32) {
+    /// §9.2.2's nominal line.
+    const EM_BOX: (f32, f32) = (1.0, 0.0);
+    /// Table 115's default `/DW2` is `[880 -1000]`: a cell 1000 high that begins at 880.
+    const VERTICAL_CELL: (f32, f32) = (0.88, -0.12);
+
+    if !extent_required(document, font) {
+        return EM_BOX;
+    }
+    let of_the_program = |wanted: Program, read: fn(&[u8]) -> Option<(f32, f32)>| {
+        program
+            .filter(|(_, kind)| *kind == wanted)
+            .and_then(|(data, _)| read(data))
+            .and_then(|(ascent, descent)| measured_extent(ascent, descent))
+    };
+    let composite = document
+        .get_key(font, "Subtype")
+        .as_name()
+        .is_some_and(|subtype| subtype.as_bytes().starts_with(b"CIDFont"));
+    let published = |descriptor| {
+        let request = substitute::Request::derive(document, font, descriptor);
+        let (ascent, descent) = standard_metrics::StandardFont::for_request(request).reach();
+        measured_extent(ascent, descent)
+    };
+    of_the_program(Program::Sfnt, sfnt_reach)
+        .or_else(|| {
+            // The name settles which of the fourteen it is, whatever a descriptor adds.
+            (!composite && within_the_fourteen(document, font))
+                .then(|| published(None))
+                .flatten()
+        })
+        .or_else(|| {
+            let [_, bottom, _, top] = descriptor.and_then(|it| stated_box(document, it))?;
+            measured_extent(top, bottom)
+        })
+        .or_else(|| of_the_program(Program::BareCff, cff_reach))
+        .or_else(|| (!composite).then(|| published(descriptor)).flatten())
+        // not a repair: Table 115's own default, for a font none of whose places states a reach.
+        .unwrap_or(VERTICAL_CELL)
+}
+
+/// Table 120's `/FontBBox` in thousandths of an em, its corners in §7.9.5's normal order.
+fn stated_box(document: &Document, descriptor: &Dictionary) -> Option<[f32; 4]> {
+    let stated = document.get_key(descriptor, "FontBBox");
+    let [a, b, c, d] = stated.as_array()? else {
+        return None;
+    };
+    let number = |item: &Object| document.resolve(item).as_number().map(narrow);
+    let (x0, y0, x1, y1) = (number(a)?, number(b)?, number(c)?, number(d)?);
+    Some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
+}
+
+/// The ascender and the descender an sfnt program's `hhea` table states, in thousandths of an em.
+fn sfnt_reach(program: &[u8]) -> Option<(f32, f32)> {
+    // not a repair: a table that will not read states no reach, and the next source is asked.
+    let font = FontRef::new(program).ok()?;
+    let units = f32::from(font.head().ok()?.units_per_em());
+    let table = font.hhea().ok()?;
+    let thousandths = |value: i16| f32::from(value) * EM / units;
+    (units > 0.0).then(|| {
+        (
+            thousandths(table.ascender().to_i16()),
+            thousandths(table.descender().to_i16()),
+        )
+    })
+}
+
+/// The upper and the lower edge of a bare Compact Font Format program's `FontBBox`, in
+/// thousandths of an em.
+fn cff_reach(program: &[u8]) -> Option<(f32, f32)> {
+    // not a repair: a program that will not read states no reach, and the next source is asked.
+    let font = CffFontRef::new_cff(program, 0, None).ok()?;
+    let units = f32::from(u16::try_from(font.upem()).ok()?);
+    let stated = font.metadata()?.bbox();
+    let thousandths = |value: f32| value * EM / units;
+    (units > 0.0).then(|| {
+        (
+            thousandths(stated.y_max.to_f32()),
+            thousandths(stated.y_min.to_f32()),
+        )
+    })
 }
 
 /// Whether ISO 32000-2 §9.8.1's Table 120 requires `/Ascent` and `/Descent` of the descriptor of
@@ -2001,37 +2118,112 @@ mod measured_extent_tests {
         assert_eq!(measured_extent(100.0, 50.0), None, "still a sliver");
     }
 
-    /// A stated pair that could measure no face is read as the em box and logged, a measured pair
-    /// is the file's own, and a font with no descriptor states nothing to depart from.
+    /// The reach read for the font dictionary `entries` makes, and the departures logged over it.
+    fn read(entries: &str) -> (super::Extent, Vec<&'static str>) {
+        let (document, dict) = crate::fixture::font_dictionary(entries);
+        let descriptor = document.get_key(&dict, "FontDescriptor");
+        let extent = super::vertical_extent(&document, &dict, descriptor.as_dict(), None);
+        let said = document
+            .repairs()
+            .iter()
+            .map(|repair| repair.class.name)
+            .collect();
+        (extent, said)
+    }
+
+    /// A pair this file states.
+    fn stated(ascent: f32, descent: f32) -> super::Extent {
+        super::Extent {
+            reach: (ascent, descent),
+            stated: true,
+        }
+    }
+
+    /// A reach something else than the pair states.
+    fn otherwise(ascent: f32, descent: f32) -> super::Extent {
+        super::Extent {
+            reach: (ascent, descent),
+            stated: false,
+        }
+    }
+
+    /// What a font states of its reach beside the pair, each source where the nearer ones say
+    /// nothing (ADR 11362): the published metrics of one of §9.6.2.2's fourteen, `/FontBBox`, and
+    /// the metrics of the standard font it resembles. Table 120 has `/Descent` be the depth the
+    /// glyphs reach, so none of the three is a line that ends at the baseline.
     #[test]
-    fn a_pair_read_as_the_em_box_is_logged() {
-        let extent = |descriptor: &str| {
-            let (document, dict) = crate::fixture::font_dictionary(descriptor);
-            let descriptor = document.get_key(&dict, "FontDescriptor");
-            let extent = super::vertical_extent(&document, descriptor.as_dict(), true);
-            let said: Vec<_> = document
-                .repairs()
-                .iter()
-                .map(|repair| (repair.class.name, repair.at))
-                .collect();
-            (extent, said)
-        };
+    fn a_font_without_a_pair_reaches_as_far_as_what_else_states_it() {
         assert_eq!(
-            extent("/FontDescriptor << /Ascent 8 /Descent -2 >>"),
+            read("/BaseFont /Helvetica").0,
+            otherwise(0.775, -0.225),
+            "one of the fourteen, with no descriptor"
+        );
+        assert_eq!(
+            read("/BaseFont /Fremd /FontDescriptor << /FontBBox [-100 890 900 -240] >>").0,
+            otherwise(0.89, -0.24),
+            "the box, its corners in either order (§7.9.5)"
+        );
+        assert_eq!(
+            read("/BaseFont /TimesNewRoman /FontDescriptor << /FontBBox [0 0 0 0] /Flags 34 >>").0,
+            otherwise(0.782, -0.218),
+            "a box that encloses nothing says nothing"
+        );
+    }
+
+    /// An embedded program's own `hhea` pair comes before the box, which holds the
+    /// accents as well.
+    #[test]
+    fn an_embedded_programs_own_pair_is_read_where_the_descriptor_states_none() {
+        let reach = |family, descriptor: &str| {
+            let (program, format) = crate::standard::face(crate::substitute::Request {
+                family,
+                bold: false,
+                italic: false,
+                standard: true,
+            });
+            let (document, dict) = crate::fixture::font_dictionary(&format!(
+                "/BaseFont /Fremd /FontDescriptor << {descriptor} >>"
+            ));
+            let descriptor = document.get_key(&dict, "FontDescriptor");
+            let program = Some((program, crate::program::Program::from(format)));
+            super::vertical_extent(&document, &dict, descriptor.as_dict(), program)
+        };
+        // Liberation Sans' `hhea`: 1854 and -434 of 2048 units.
+        assert_eq!(
+            reach(
+                crate::substitute::Family::SansSerif,
+                "/FontBBox [-600 -400 2000 1100]"
+            ),
+            otherwise(1854.0 / 2048.0, -434.0 / 2048.0)
+        );
+        // A bare Compact Font Format program states no such pair: the descriptor's box answers,
+        // and the program's own where the descriptor has none.
+        let serif = crate::substitute::Family::Serif;
+        assert_eq!(
+            reach(serif, "/FontBBox [-600 -300 2000 900]"),
+            otherwise(0.9, -0.3)
+        );
+        let own = reach(serif, "/Flags 34").reach;
+        assert!(own.1 < -0.2 && own != (0.782, -0.218), "{own:?}");
+    }
+
+    /// A stated pair that could measure no face is set aside and logged, a measured pair is the
+    /// file's own, and a font with no descriptor states nothing to depart from.
+    #[test]
+    fn a_pair_that_measures_no_face_is_set_aside_and_logged() {
+        assert_eq!(
+            read("/BaseFont /Helvetica /FontDescriptor << /Ascent 8 /Descent -2 >>"),
             (
-                (1.0, 0.0),
-                vec![(
-                    "font/descriptor-extent-implausible",
-                    pdf_syntax::Site::WholeFile
-                )]
+                otherwise(0.775, -0.225),
+                vec!["font/descriptor-extent-implausible"]
             ),
             "bug868745.pdf's pair"
         );
         assert_eq!(
-            extent("/FontDescriptor << /Ascent 718 /Descent -207 >>"),
-            ((0.718, -0.207), vec![])
+            read("/FontDescriptor << /Ascent 718 /Descent -207 >>"),
+            (stated(0.718, -0.207), vec![])
         );
-        assert_eq!(extent(""), ((1.0, 0.0), vec![]), "no descriptor");
+        assert!(read("").1.is_empty(), "no descriptor");
     }
 
     /// ISO 32000-2 §9.8.1's Table 120 requires `/Ascent` and `/Descent`, both numbers, of every
@@ -2039,46 +2231,25 @@ mod measured_extent_tests {
     /// departure is the file's and is logged, beside the reading it was given (ADR 6493).
     #[test]
     fn an_unstated_extent_and_a_descent_above_zero_are_logged() {
-        let logged = |entries: &str, required: bool| {
-            let (document, dict) = crate::fixture::font_dictionary(entries);
-            let descriptor = document.get_key(&dict, "FontDescriptor");
-            let extent = super::vertical_extent(&document, descriptor.as_dict(), required);
-            let said: Vec<_> = document
-                .repairs()
-                .iter()
-                .map(|repair| repair.class.name)
-                .collect();
-            (extent, said)
-        };
         let unstated = "font/descriptor-extent-unstated";
-        assert_eq!(
-            logged("/FontDescriptor << /Descent -207 >>", true),
-            ((1.0, 0.0), vec![unstated]),
-            "no /Ascent"
-        );
-        assert_eq!(
-            logged("/FontDescriptor << /Ascent 718 /Descent /Deep >>", true),
-            ((1.0, 0.0), vec![unstated]),
-            "a /Descent that is no number"
-        );
-        assert_eq!(
-            logged("/FontDescriptor << /Flags 32 >>", false),
-            ((1.0, 0.0), vec![]),
-            "a Type 3 font's descriptor owes neither"
-        );
+        for (entries, said) in [
+            ("/Descent -207", vec![unstated]),
+            ("/Ascent 718 /Descent /Deep", vec![unstated]),
+            ("/Descent 211", vec!["font/descent-positive", unstated]),
+        ] {
+            let read = read(&format!(
+                "/BaseFont /Helvetica /FontDescriptor << /Flags 32 {entries} >>"
+            ));
+            assert_eq!(read, (otherwise(0.775, -0.225), said), "{entries}");
+        }
         // Arial's metrics with the sign dropped: read as the depth, and the departure logged.
         assert_eq!(
-            logged("/FontDescriptor << /Ascent 905 /Descent 211 >>", true),
-            ((0.905, -0.211), vec!["font/descent-positive"])
+            read("/FontDescriptor << /Ascent 905 /Descent 211 >>"),
+            (stated(0.905, -0.211), vec!["font/descent-positive"])
         );
         assert_eq!(
-            logged("/FontDescriptor << /Descent 211 >>", true),
-            ((1.0, 0.0), vec!["font/descent-positive", unstated]),
-            "both departures, each logged"
-        );
-        assert_eq!(
-            logged("/FontDescriptor << /Ascent 718 /Descent 0 >>", true),
-            ((0.718, 0.0), vec![]),
+            read("/FontDescriptor << /Ascent 718 /Descent 0 >>"),
+            (stated(0.718, 0.0), vec![]),
             "zero is Issue #190's floor"
         );
     }

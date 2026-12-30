@@ -167,7 +167,7 @@ pub use kinds::{
     ScriptTextKind, ScriptsKind, SelectKind, ShortfallKind, TextKind, ZoomKind,
 };
 pub use menu::{MenuFlags, MenuTextKind};
-pub use panels::{Outline, OutlineStyle, Panel};
+pub use panels::{Outline, OutlineStyle, Panel, StandsKind};
 pub use printing::{PrintFindingKind, PrintLosses};
 pub use reads::Reads;
 pub use ribbon::{ReachKind, RibbonKind, RibbonState, RibbonStep, RibbonTextKind, ShapeKind};
@@ -180,6 +180,7 @@ pub use shapes::Quads;
 pub use status::Status;
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
-    AskedKind, MessageKind, MessageTextKind, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo,
-    Repainted, Said, WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement,
+    AskedKind, AskedList, ListTextKind, MessageKind, MessageTextKind, NoticeTextKind, Notices,
+    OwedKind, Owing, PictureInfo, Repainted, Said, WheelKind, Window, WindowChrome, WindowExtents,
+    WindowPlacement,
 };

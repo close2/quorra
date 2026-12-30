@@ -2,6 +2,7 @@
 
 Session 2748. Status: **accepted and built** (`quorra-gtk`'s `Ui::commands`, `quorra-qt`'s
 `applyChrome`, `viewer_host::restriction::NOT_THE_DOCUMENTS_TO_HIDE`).
+Amended by ADR 11297: `quorra` has a tool bar, and `/HideToolbar` hides it.
 Context: `doc/questions/A2234` (option 1); ADRs 1145, 4140, 6069; ISO 32000-2 §12.2, Table 147.
 
 ## Context

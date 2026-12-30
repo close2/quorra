@@ -76,8 +76,8 @@ impl ConfinedWindow {
                 let what = super::unserved(&other);
                 if self.unserved.insert(what) {
                     viewer_host::say!(
-                        "note: the document asked for {what}, which the confined GTK window does \
-                         not yet serve (doc/todo/15); open it without --confined for it"
+                        "note: the document asked for {what}, which this confined window cannot \
+                         do; the ordinary window can"
                     );
                 }
             }

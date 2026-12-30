@@ -34,6 +34,9 @@
 //! chooser, a script's question and a print let through — are records the caller answers, the
 //! window asking each as every window asks it (ADR 2121).
 
+mod about;
+#[cfg(test)]
+mod about_tests;
 #[cfg(test)]
 mod activated_tests;
 mod annotating;
@@ -48,6 +51,9 @@ mod arranging;
 mod arranging_tests;
 #[cfg(test)]
 mod asker_tests;
+mod changes;
+#[cfg(test)]
+mod changes_tests;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -70,6 +76,9 @@ mod kept_pixels_tests;
 mod kept_settings;
 #[cfg(test)]
 mod kept_settings_tests;
+mod lists;
+#[cfg(test)]
+mod lists_tests;
 #[cfg(test)]
 mod made_again_tests;
 mod message_line;
@@ -133,6 +142,7 @@ use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
 pub use context_menu::AskedKind;
+pub use lists::{AskedList, ListTextKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
@@ -227,6 +237,9 @@ pub struct Window {
     shown: shown::Shown,
     /// ISO 19005's chooser while it is out, answered once by [`Self::archive`] (ADR 2121).
     choosing: Option<viewer_host::archiving::Choosing>,
+    /// The clean copy whose place the caller was asked for, `None` where the place is a plain
+    /// copy's (ADR 11330).
+    clean_copy: Option<viewer_host::clean::Without>,
     /// A script's question while it is out, and when the window last looked for its withdrawal:
     /// answered once by [`Self::answer_script`], or withdrawn by the core past its wait (ADR 1643).
     script: Option<(DocumentId, viewer_core::ScriptQuestion, std::time::Instant)>,
@@ -325,6 +338,7 @@ impl Window {
             bar_said: false,
             shown: shown::Shown::default(),
             choosing: None,
+            clean_copy: None,
             script: None,
             zoom_wheel: viewer_host::ZoomWheel::default(),
             refused,
@@ -350,6 +364,7 @@ impl Window {
     ) -> Result<Self, Status> {
         let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
         window.state.keeper = settings.keeper();
+        window.state.shelf = window.state.keeper.shelf(CODEC);
         Ok(window)
     }
 
@@ -564,8 +579,14 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
-        if Self::is_the_copy_s_chord(key, held) {
-            return (ActKind::SaveCopy, 0.0);
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
+        if matches!(key, viewer_host::Key::Enter)
+            && held == viewer_host::Modifiers::default()
+            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
+        {
+            self.after_the_gesture(pointed);
+            self.settle();
+            return (ActKind::Nothing, 0.0);
         }
         // The page has the keyboard: a control the caller placed over it that has it keeps its own
         // keys, and does not pass them here.
@@ -1312,7 +1333,23 @@ impl Window {
                 self.presentation(matches!(act, WindowAct::LeaveFullScreen));
                 return ActKind::of(act);
             }
+            // Tools the person hid come back for it; those the document hid do not, which is said here so
+            // that no caller finds out by itself (ADR 11312).
+            WindowAct::GoToPage => {
+                self.state.tools.hidden = false;
+                if !self.state.presenting.chrome().tool_bar {
+                    self.say(viewer_host::tools::NO_PAGE_FIELD);
+                    return (ActKind::Nothing, 0.0);
+                }
+                return ActKind::of(act);
+            }
+            WindowAct::SaveCopy => {
+                self.clean_copy = None;
+                return ActKind::of(act);
+            }
             WindowAct::Find
+            | WindowAct::CleanCopy
+            | WindowAct::EarlierStates
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges
@@ -1405,7 +1442,7 @@ impl Window {
             Err(error) => {
                 self.say(&format!(
                     "cannot keep {} open for a second attempt: {error}",
-                    path.display()
+                    viewer_host::place::shown(&path)
                 ));
                 return None;
             }
@@ -1539,6 +1576,13 @@ impl Window {
     }
 }
 
+/// How a command becomes bytes in the list of what a person has not saved: as it crosses to a confined
+/// worker (ADR 11291).
+const CODEC: viewer_host::left_unsaved::Codec = viewer_host::left_unsaved::Codec {
+    encode: viewer_confined::wire::encode_command,
+    decode: viewer_confined::wire::decode_command,
+};
+
 /// What the window says of a key it kept until its page was there and that then came to an act the caller
 /// carries out: the caller has long been answered that there is none.
 const KEPT_FOR_THE_CALLER: &str = "the page this key was for had still to be read; press it again";
@@ -1547,9 +1591,7 @@ const KEPT_FOR_THE_CALLER: &str = "the page this key was for had still to be rea
 /// what a window prints: this library prints nothing, so its sentences are kept where they are owed.
 fn keep_for_the_notices(what: &str) {
     if !what.is_empty() {
-        let _ = viewer_host::message_line::kept::printed(viewer_host::terminal::line(
-            format_args!("{what}"),
-        )); // What it gives back is the line for a terminal.
+        viewer_host::message_line::kept::printed(what);
     }
 }
 
@@ -1569,22 +1611,30 @@ impl NativeWindow for Window {
             return;
         }
         keep_for_the_notices(what);
+        let what = viewer_host::plain::plain(what).into_owned();
         what.clone_into(&mut self.status);
-        self.owing.owe(Owed::Said(what.to_owned()));
+        self.owing.owe(Owed::Said(what));
     }
 
-    /// Kept for the list of notices where the caller shows a line above the page, which says the same
-    /// in a person's words; said as anything else where it shows none.
+    /// Said to a caller that shows no line above the page. One that does has it from that line, and every
+    /// caller has it in the list of notices, whose shape is `viewer_host::message_line::told`'s.
     fn note(&mut self, what: &str) {
-        if self.message_row() == 0 {
-            self.tell(what);
-        } else {
-            keep_for_the_notices(what);
+        if self.message_row() == 0 && !what.is_empty() {
+            if self.state.presenting.heard() {
+                self.apply_the_chrome();
+            }
+            let what = viewer_host::plain::plain(what).into_owned();
+            what.clone_into(&mut self.status);
+            self.owing.owe(Owed::Said(what));
         }
     }
 
     fn message_row(&self) -> u32 {
         self.line.height
+    }
+
+    fn bar_row(&self) -> u32 {
+        self.line.bar
     }
 
     /// The caller reads the row after each call and gives the page's area its new size; the page is

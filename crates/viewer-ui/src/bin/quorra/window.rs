@@ -44,10 +44,15 @@ impl App {
 
     /// [`Self::arrange`], for an event whose turn has come.
     pub(crate) fn arrange_now(&mut self, at: (f32, f32), action: PointerAction) {
-        if let viewer_host::Placed::Arranged(Some(command)) =
-            self.arranging.pointer(&self.viewer, at, action)
-        {
-            self.dispatch(command);
+        match self.arranging.pointer(&self.viewer, at, action) {
+            viewer_host::Placed::Arranged(Some(command)) => self.dispatch(command),
+            // The file's pin is on the page, and the tool that put it there is down.
+            viewer_host::Placed::Attached(command) => {
+                self.dragging = false;
+                self.dispatch(command);
+                self.mind_the_tools();
+            }
+            _ => {}
         }
         self.redraw();
     }
@@ -65,7 +70,6 @@ impl App {
             self.delete_the_held();
         } else {
             tell!("note: {}", self.arranging.toggle_arranging());
-            self.drawing = None;
         }
         self.redraw();
     }
@@ -88,16 +92,6 @@ impl App {
             Some(command) => self.dispatch(command),
             None => tell!("note: {}", viewer_host::annotating::NOTHING_HELD),
         }
-    }
-
-    /// Escape while `e`'s mode is on: it lets go, and the selection stays. Whether it was on.
-    fn let_go_of_annotations(&mut self) -> bool {
-        let arranging = self.arranging.let_go();
-        if arranging {
-            tell!("note: the page's annotations are let go");
-            self.redraw();
-        }
-        arranging
     }
 
     /// One end of a click on the page, at a point of the page's own viewport.
@@ -144,17 +138,22 @@ impl App {
     fn click(&mut self, at: (f32, f32), element: ElementState, whole: bool) {
         // Everything a click comes to is made out of what stands under the point; each mode of the
         // pointer keeps its own presses.
-        let moded = self.arranging.is_arranging() || self.measuring.is_on();
+        let moded = self.places_on_the_page() || self.measuring.is_on();
         if moded || !self.keeps_the_click(at, element, whole) {
             self.click_now(at, element, whole);
         }
     }
 
+    /// Whether a press on the page is the one that holds what is there or puts a file's pin down.
+    fn places_on_the_page(&self) -> bool {
+        self.arranging.is_arranging() || self.arranging.is_carrying()
+    }
+
     /// [`Self::click`], for one whose turn has come.
     pub(crate) fn click_now(&mut self, at: (f32, f32), element: ElementState, whole: bool) {
         // `e`'s mode takes the press as §12.9's does: a person holding annotations has not said
-        // "follow the link underneath" (ADR 8389).
-        if self.arranging.is_arranging() {
+        // "follow the link underneath" (ADR 8389). So does a file whose pin is still to be put down.
+        if self.places_on_the_page() {
             let pressed = element == ElementState::Pressed;
             self.dragging = pressed;
             let action = if pressed {
@@ -226,7 +225,7 @@ impl App {
     /// The points are this window's — a rubber band is chrome — and the arithmetic is the
     /// document's, which is the split [`viewer_core::Query::Measure`] exists for: Table 267's
     /// conversions and §12.9.2's formatting are a reading of the file, and no host holds either.
-    fn measure(&mut self, at: (f32, f32)) {
+    pub(crate) fn measure(&mut self, at: (f32, f32)) {
         if !self.keeps_the_point(at) {
             self.measure_now(at);
         }
@@ -318,8 +317,26 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // What a person changed is written down a few seconds later (ADR 11291).
+        if let Some(due) = self.look_at_the_unsaved_changes() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         // A line for something done goes in its time (ADR 11213).
         if let Some(due) = self.look_at_the_line() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
+        // And the words about a button come in theirs.
+        if let Some(due) = self.look_at_the_tip() {
             let flow = match event_loop.control_flow() {
                 ControlFlow::Poll => ControlFlow::Poll,
                 ControlFlow::Wait => ControlFlow::WaitUntil(due),
@@ -411,6 +428,7 @@ impl ApplicationHandler for App {
         // 1855): that is when the first part of a page still being read is drawn, and a window
         // inside this wait answers nothing, so a wait to `WARN` would hold the first look back by
         // half a second. A document ready in between is taken in on the tick that finds it.
+        self.give_the_line_its_row();
         self.tell_the_opening();
         let waited = self.opening.as_ref().map(|opening| match self.ahead {
             Some(_) => opening.wait_within(viewer_host::drawing::GLIMPSE_AFTER),
@@ -448,7 +466,8 @@ impl ApplicationHandler for App {
                 self.cursor = (position.x, position.y);
                 // A drag the page began is the page's to its end, over the line too.
                 if !self.pointed_at_the_context_menu()
-                    && (self.dragging || !self.pointed_at_the_line())
+                    && (self.dragging
+                        || !(self.pointed_at_the_tools() || self.pointed_at_the_line()))
                 {
                     self.pointer_moved();
                 }
@@ -772,12 +791,21 @@ impl App {
         }
         // The release of a press the page had is the page's, wherever it comes: kept from it, the button
         // would stay down there.
-        if !self.menu.shown && !self.dragging && self.pressed_the_line(at, element) {
+        if !self.menu.shown
+            && !self.dragging
+            && (self.pressed_the_tools(at, element) || self.pressed_the_line(at, element))
+        {
             return;
         }
         if self.menu.shown {
             if element == ElementState::Pressed {
                 self.pressed_the_menu(at);
+            }
+            return;
+        }
+        if self.list_card.shown() {
+            if self.cards.on_the_screen(self.card_up()) {
+                self.pressed_the_list(at, element);
             }
             return;
         }
@@ -793,6 +821,9 @@ impl App {
             && (self.pressed_the_strip(at) || self.press_the_bar(at))
         {
             return;
+        }
+        if element == ElementState::Pressed {
+            self.leave_the_line(false);
         }
         if self.over_panel() {
             // Answered once, on the press: a panel that acted on both ends of a click
@@ -882,7 +913,11 @@ impl App {
             _ => {}
         }
         if card.is_none()
-            && (self.context_menu_key(key) || self.commands_key(key) || self.line_key(key))
+            && (self.context_menu_key(key)
+                || self.commands_key(key)
+                || self.about_key(key)
+                || self.tools_key(key)
+                || self.line_key(key))
         {
             return;
         }
@@ -905,6 +940,8 @@ impl App {
             || self.commands.search.shown
             || self.context_menu.is_some()
             || self.line.has_the_keyboard()
+            || self.panel.is_typed_into()
+            || self.tool_state.has_the_keyboard()
             || self.find.shown
             || self.about.shown
             || self.typed_line_is_up()
@@ -937,9 +974,13 @@ impl App {
             if self.stop_the_sound() || pictures {
                 return;
             }
-            if self.let_go_of_annotations() {
+            if self.step_back_in_the_tools() {
                 return;
             }
+        }
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
+        if matches!(key, Key::Named(NamedKey::Enter)) && self.box_by_key() {
+            return;
         }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
@@ -985,6 +1026,10 @@ impl App {
             self.menu_key(key);
             return;
         }
+        if card == Some(Card::List) {
+            self.list_key(key);
+            return;
+        }
         // And the archive card, for the menu's reason (ADR 1966).
         if card == Some(Card::Archive) {
             self.archive_key(key);
@@ -1013,6 +1058,9 @@ impl App {
                 self.about.toggle();
                 self.redraw();
             }
+            if matches!(key, Key::Character("c" | "C")) {
+                self.copy_the_first_notice();
+            }
             // A list longer than the window is read with the keyboard too.
             let by = match key {
                 Key::Named(NamedKey::ArrowDown) => 40.0,
@@ -1022,8 +1070,8 @@ impl App {
                 _ => return,
             };
             if let Some((_, height, scale)) = self.window() {
-                let words = self.notices.as_deref().unwrap_or(crate::NOTICE);
-                self.about.scroll(by, words, height, scale);
+                let lines = self.on_the_card().lines().count();
+                self.about.scroll(by, lines, height, scale);
                 self.redraw();
             }
             return;
@@ -1061,7 +1109,10 @@ impl App {
         } else if self.password.shown {
             Some(Card::Password)
         } else {
-            self.archive_card.shown().then_some(Card::Archive)
+            self.list_card
+                .shown()
+                .then_some(Card::List)
+                .or_else(|| self.archive_card.shown().then_some(Card::Archive))
         }
     }
 
@@ -1185,6 +1236,9 @@ impl App {
             // §7.11.4's three file commands, each on a typed line where the toolkit windows put a
             // dialogue (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
+            viewer_host::WindowAct::CleanCopy => self.ask_for_a_clean_copy(),
+            viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
             // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
             // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
             // what closes it and sends `Find::Stop`.
@@ -1240,11 +1294,9 @@ impl App {
             // sends no `Command::Delegate` and places no toolkit control: what it draws is the
             // widget's own appearance stream, which is inside that rectangle by construction. So
             // the answer is the same one the native hosts give for a page whose controls all fit.
-            viewer_host::WindowAct::FitControls => tell!(
-                "note: every §12.7 control on this page already fits its /Rect — this host draws \
-                 the widget's own appearance rather than placing a toolkit control, so there is \
-                 no minimum size to magnify for"
-            ),
+            viewer_host::WindowAct::FitControls => {
+                tell!("note: every field on this page has room as it is");
+            }
             // §12.5.6.6: whether the next drag draws a text box is a mode this host is in, and
             // `viewer-core` has no opinion about chrome by construction (rule 5). The command
             // goes out on the *release*, with both corners.
@@ -1282,16 +1334,19 @@ impl App {
                 self.arranging_act(act);
             }
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
+            viewer_host::WindowAct::GoToPage => self.type_a_page(),
             viewer_host::WindowAct::FreeText => {
                 self.drawing = if self.drawing.is_some() {
-                    tell!("note: not drawing a text box after all");
+                    tell!("note: {}", viewer_host::tools::PUT_DOWN);
                     None
                 } else {
-                    tell!("note: drag out a rectangle for a text box");
+                    tell!("note: {}", viewer_host::annotating::TOOL_IN_THE_HAND);
                     Some(Drawing::Armed)
                 };
             }
         }
+        // Whichever way a tool was taken up or put down, it was one of these.
+        self.mind_the_tools();
     }
 
     /// ISO 19005's card over the page, with the choice as it begins (ADR 1966).

@@ -39,6 +39,7 @@ mod field_name;
 mod field_tree;
 mod fields;
 mod form_import;
+mod information;
 mod looks;
 mod markup;
 mod optional_content;
@@ -70,6 +71,7 @@ pub(crate) use field_tree::{Omitted, field_table, field_table_on_page, widgets_u
 pub use field_tree::{field_of_widget, widgets_by_field_name, widgets_on_page_by_field_name};
 pub(crate) use fields::alternative_name;
 pub use fields::{entered_at_most, field_at, field_at_in_view, field_name, is_file_select};
+pub use information::AboutTheDocument;
 pub use looks::Looks;
 pub use script_model::{
     Alignment, AnnotationChange, AnnotationReach, AnnotationState, BookmarkState, BorderStyle,
@@ -432,6 +434,8 @@ pub struct ViewState {
     /// person removed (ADR 8125). An annotation this session added is dropped from `added`
     /// instead, since nothing of it was ever in the file.
     removed: BTreeMap<ObjectId, ObjectId>,
+    /// What a person said of the document itself: its title, its author and the rest (ADR 11314).
+    said: information::Said,
     /// Where a person moved or resized each annotation the file states: one [`Placement`] in
     /// default user space, composed over every move and resize of it this viewing session.
     ///
@@ -1100,6 +1104,11 @@ pub enum WantedPage {
 /// Two of them are facts about the *output* rather than about the annotation, and they are here
 /// because §12.5.3 and §12.5.6.22 make them this annotation's own questions; see `purpose` and
 /// `paper`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is an answer to its own question about one annotation, and any of them holds \
+              beside any other"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AnnotationView<'a> {
     /// §12.6.4.11: `Some(true)` where a hide action hid this annotation, `Some(false)` where one
@@ -1182,6 +1191,9 @@ pub struct AnnotationView<'a> {
     /// `crate::annotation::decide` sets the stored appearance aside for the image while this is
     /// `true` (ADR 3889).
     pub snapshot: bool,
+    /// Whether a check box or a radio button the file gives no look is to be shown all the same:
+    /// [`WidgetAppearances::Operated`], on a screen.
+    pub operated: bool,
     /// The optional content configuration as this view now stands — the layer panel's and the
     /// actions' changes included — which an annotation's `/OC` is asked against.
     ///
@@ -1324,6 +1336,17 @@ pub enum WidgetAppearances {
     Drawn,
     /// The host draws them, so the page is interpreted without them.
     Delegated,
+    /// This crate draws them on a page a person fills in, for a host with no controls of its own:
+    /// [`Self::Drawn`], and a check box or a radio button the file gives no look is shown as a
+    /// box or a ring, with its mark where it is on.
+    ///
+    /// §12.7.5.2.3 has a check box's states "defined by an appearance stream in the appearance
+    /// dictionary of the field's widget annotation", and a file that states none leaves a person
+    /// a button they cannot see. The other hosts show their toolkit's button there, which is the
+    /// same answer; what the button looks like is this program's choice, since the clause gives
+    /// it none (ADR 11363). The screen's alone: a page that is printed, exported or saved says
+    /// what the file says.
+    Operated,
 }
 
 /// What a change of magnification obliges a caller to do.
@@ -1405,6 +1428,7 @@ impl ViewState {
             added: Vec::new(),
             retyped: BTreeMap::new(),
             removed: BTreeMap::new(),
+            said: information::Said::none(),
             moved: BTreeMap::new(),
             regrouped: BTreeMap::new(),
             filed: Vec::new(),
@@ -1552,6 +1576,9 @@ pub enum SaveError {
     /// The whole copy was refused.
     #[error(transparent)]
     FreshCopy(pdf_syntax::write::FreshCopyError),
+    /// What a person said of the document cannot be written.
+    #[error("{0}")]
+    Information(crate::metadata::stating::StatingError),
     /// The whole copy would lack something this state shows or holds, so none was written
     /// (ADR 10327).
     #[error(

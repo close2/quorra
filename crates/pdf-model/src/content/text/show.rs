@@ -1,7 +1,7 @@
 //! §9.4.3's showing operators: one string's codes placed, drawn and read back in a single pass.
 
 use super::glyph_painting::{GlyphPainting, Parts};
-use super::readback::{Readback, TextOf, glyph_quad};
+use super::readback::{Readback, TextOf, baseline_share, glyph_quad};
 use super::{Coverage, TextObject};
 use pdf_font::{Code, LoadedFont};
 use pdf_render::{ClipId, Transform};
@@ -161,7 +161,11 @@ impl Interpreter<'_> {
         {
             self.count_stand_ins(&state.text, program, &codes);
         }
-        self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
+        self.append_reversed(
+            &show.pieces,
+            show.reversed_quads,
+            (show.vertical, show.baseline),
+        );
         if self.ledger.is_some() {
             self.note_assumed_text(&font, &state.text, &codes, placed);
             self.note_clipped_text(state.clip, placed);
@@ -487,6 +491,7 @@ impl Interpreter<'_> {
                 quad,
                 presence,
                 vertical: show.vertical,
+                baseline: show.baseline,
             });
         } else {
             show.keep_off_the_page(quad);
@@ -1021,7 +1026,11 @@ impl Interpreter<'_> {
             self.place_in_text_layer(&mut show, text, advance_em, program_metrics.1, start);
             self.advance_past(&show, text, code, advance_em, program_metrics.0[1]);
         }
-        self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
+        self.append_reversed(
+            &show.pieces,
+            show.reversed_quads,
+            (show.vertical, show.baseline),
+        );
         if self.ledger.is_some() {
             self.note_assumed_text(font, &state.text, &codes, placed);
             self.note_clipped_text(state.clip, placed);
@@ -1070,6 +1079,8 @@ struct ShowString<'a> {
     vertical: bool,
     /// Table 120's `/Ascent` and `/Descent`.
     extent: (f32, f32),
+    /// `Placed::baseline` of every code of the string, which the font's extent decides.
+    baseline: f32,
     /// Whose text the string's codes are, decided once per string.
     text_of: TextOf,
     /// The readback of each code of a [`TextOf::Reversed`] string.
@@ -1129,6 +1140,7 @@ impl<'a> ShowString<'a> {
             scale: state.text.horizontal_scale,
             vertical: font.is_vertical(),
             extent,
+            baseline: baseline_share(extent),
             text_of,
             pieces,
             reversed_quads,

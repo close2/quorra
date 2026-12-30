@@ -380,10 +380,8 @@ impl Bridge {
         #[cfg(not(target_os = "linux"))]
         {
             Some(
-                "this build has no accessibility bridge — AccessKit's macOS and Windows adapters \
-                 exist and are not wired in here, so a screen reader sees the window and not the \
-                 page's structure. ISO 32000-2 §14.7's tree is still read and is still what \
-                 `Query::AccessibilityTree` answers with",
+                "this build cannot speak to a screen reader on this system, so a screen reader \
+                 hears the window's own controls and nothing of the page",
             )
         }
     }

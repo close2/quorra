@@ -1,6 +1,6 @@
 # 4148 — Free text is drawn by a shared drag and typed into a dialogue in the toolkit windows
 
-Session 2428. Status: **accepted**. Context: review 2392 finding Q08; ADR 0238 (`Edit::FreeText` from
+Session 2428. Status: **accepted**, amended by ADR 11313 (the words are typed where the box stands). Context: review 2392 finding Q08; ADR 0238 (`Edit::FreeText` from
 a drag); ADR 2886 (`t` is §12.5.6.6's free text); `doc/todo/30`.
 
 `t` in the Qt and GTK windows answered "this host cannot draw a §12.5.6.6 free text annotation

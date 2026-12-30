@@ -266,7 +266,7 @@ impl CommandCard {
     }
 }
 
-/// The picture of the command called `name`, where it has one, with its corner at `at`.
+/// The picture of the command called `name` as a menu has it, where it has one, with its corner at `at`.
 pub(super) fn draw_picture(
     list: &mut DisplayList,
     name: &str,
@@ -274,10 +274,22 @@ pub(super) fn draw_picture(
     scale: f32,
     faint: bool,
 ) {
+    draw_picture_of(list, name, at, scale, faint, PictureSize::Menu);
+}
+
+/// [`draw_picture`] at another size.
+pub(super) fn draw_picture_of(
+    list: &mut DisplayList,
+    name: &str,
+    at: (f32, f32),
+    scale: f32,
+    faint: bool,
+    size: PictureSize,
+) {
     let Some(picture) = picture(name) else {
         return;
     };
-    let shapes = picture.shapes(PictureSize::Menu, false);
+    let shapes = picture.shapes(size, false);
     let place = Transform::scale(scale, scale).then(Transform::translate(at.0, at.1));
     let (ink, red) = if faint {
         (DIMMED, DIMMED)

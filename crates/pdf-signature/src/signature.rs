@@ -1807,6 +1807,29 @@ impl Signature {
         signer_certificate(&cms).map(|value| value.encoding().to_vec())
     }
 
+    /// Whether the signer's certificate was issued under the signer's own name and own key, so that
+    /// it proves a key and no person: nobody else vouches for it (RFC 5280 section 3.2, "self-signed").
+    ///
+    /// `false` as well where the certificate is not there, cannot be read or states a signature this
+    /// program does not compute: then nothing is known of who issued it.
+    #[must_use]
+    pub fn signer_vouches_for_itself(&self) -> bool {
+        let Some(der) = self.signer_certificate() else {
+            return false;
+        };
+        x509::parse(&der).is_ok_and(|certificate| {
+            certificate.issuer == certificate.subject
+                && crate::certificate_signature::verify(
+                    certificate.tbs,
+                    certificate.signature_algorithm,
+                    certificate.signature_parameters,
+                    certificate.signature,
+                    certificate.public_key,
+                )
+                .is_ok_and(|holds| holds)
+        })
+    }
+
     /// Every certificate the signature carries, as DER: `/Cert`'s entries for §12.8.3.2's value,
     /// and the CMS object's `certificates` otherwise — the pool [`Self::trust`] builds paths over.
     #[must_use]
@@ -3509,7 +3532,60 @@ pub fn signature_walk_was_cut(document: &Document) -> bool {
     collected(document).cut
 }
 
-/// The walk behind [`signatures`] and [`signature_walk_was_cut`].
+/// How many signature fields of the form hold no signature: the places somebody is still to sign at
+/// (§12.7.5.5). One whose dictionary was prepared and never filled in is such a place too.
+#[must_use]
+pub fn places_not_signed(document: &Document) -> usize {
+    collected(document).unsigned
+}
+
+/// Whether objects stand behind the last save of the file that says where it ends, so that nothing in
+/// the document names them: a save that was cut off or never finished, and with it perhaps a signature.
+///
+/// §7.5.5 ends a file with a `startxref`, its offset and an end-of-file marker, and §7.5.6 ends every
+/// update so. A file cut inside its last update therefore opens as the one before it, whole and
+/// without a word. One rebuilt from its objects has read these too, and answers `false`.
+#[must_use]
+pub fn ends_in_an_unfinished_save(document: &Document) -> bool {
+    /// §7.5.5's keyword.
+    const KEYWORD: &[u8] = b"startxref";
+    if document.was_recovered() {
+        return false;
+    }
+    let bytes = document.bytes();
+    let mut window = 1_usize << 12;
+    loop {
+        // From the end, since the keyword is in the last bytes of nearly every file.
+        let tail = bytes.read(bytes.len().saturating_sub(window)..bytes.len());
+        let last = tail
+            .windows(KEYWORD.len())
+            .rposition(|candidate| candidate == KEYWORD);
+        match last {
+            Some(at) => return holds_an_object(tail.get(at..).unwrap_or_default()),
+            None if window >= bytes.len() => return false,
+            None => window = window.saturating_mul(4),
+        }
+    }
+}
+
+/// Whether `bytes` hold the beginning of an indirect object: two numbers and `obj` (§7.3.10).
+fn holds_an_object(bytes: &[u8]) -> bool {
+    bytes
+        .split(|byte| matches!(byte, b'\n' | b'\r'))
+        .any(|line| {
+            let mut words = line
+                .split(u8::is_ascii_whitespace)
+                .filter(|word| !word.is_empty());
+            let mut number = || {
+                words
+                    .next()
+                    .is_some_and(|word| word.iter().all(u8::is_ascii_digit))
+            };
+            number() && number() && words.next().is_some_and(|word| word.starts_with(b"obj"))
+        })
+}
+
+/// The walk behind [`signatures`], [`signature_walk_was_cut`] and [`places_not_signed`].
 fn collected(document: &Document) -> Collected {
     let Ok(catalog) = document.catalog() else {
         return Collected::default();
@@ -3541,6 +3617,8 @@ struct Collected {
     arrays: std::collections::BTreeSet<(ObjectId, bool)>,
     /// How many bytes the file's own strings take in [`Self::signatures`].
     octets: usize,
+    /// The signature fields with no signature in them.
+    unsigned: usize,
     /// Whether the form holds more than was walked.
     cut: bool,
 }
@@ -3579,10 +3657,26 @@ fn collect(
                     && crate::revision::field_type(document, dict).as_deref() == Some("Sig"))
         }
     };
-    if signs
-        && let Some(value) = document.get_key(dict, "V").as_dict()
-        && let Some(signature) = read(document, value)
-    {
+    let signature = signs
+        .then(|| {
+            let value = document.get_key(dict, "V");
+            read(document, value.as_dict()?)
+        })
+        .flatten();
+    // §12.7.4.1: a kid without a partial name is a widget of the field above and no field.
+    if signs && signature.is_none() && (depth == 0 || dict.get("T").is_some()) {
+        let names_fields = document
+            .get_key(dict, "Kids")
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .any(|kid| {
+                let kid = document.resolve(kid);
+                kid.as_dict().is_some_and(|kid| kid.get("T").is_some())
+            });
+        found.unsigned = found.unsigned.saturating_add(usize::from(!names_fields));
+    }
+    if let Some(signature) = signature {
         // Many dictionaries may name one string, and each signature holds its own copy.
         found.octets = found.octets.saturating_add(signature.octets());
         if found.octets > MAX_SIGNATURE_OCTETS && !found.signatures.is_empty() {

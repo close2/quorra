@@ -12,7 +12,7 @@ use viewer_accessibility::{Asked, Part};
 use viewer_core::{Command, DocumentId};
 use viewer_host::menu::ENTRIES;
 use viewer_host::message_line::kept::{ago, so_far};
-use viewer_host::message_line::{ActDoes, Saying, Subject, about, room};
+use viewer_host::message_line::{ActDoes, Saying, Subject, about, room, told};
 use viewer_ui::chrome::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
 };
@@ -43,10 +43,37 @@ impl LineState {
     }
 }
 
+/// *Notices* as it stands on the card.
+#[derive(Debug)]
+pub(crate) struct Said {
+    /// The whole list, broken to the card's width.
+    words: String,
+    /// Each notice: the line of [`Self::words`] it begins at, and all of it unbroken.
+    entries: Vec<(usize, String)>,
+}
+
+/// `word` in parts of at most `room` letters: a file's name may have no place to break it at.
+fn parts_of(word: &str, room: usize) -> impl Iterator<Item = &str> {
+    let mut rest = word;
+    std::iter::from_fn(move || {
+        let end = rest
+            .char_indices()
+            .nth(room.max(1))
+            .map_or(rest.len(), |(at, _)| at);
+        let (part, after) = rest.split_at_checked(end)?;
+        rest = after;
+        (!part.is_empty()).then_some(part)
+    })
+}
+
 impl App {
     /// Raises `saying` about the document in front.
     pub(crate) fn raise(&mut self, saying: Saying) {
-        let document = self.documents.focused();
+        self.raise_about(self.documents.focused(), saying);
+    }
+
+    /// Raises `saying` about `document`, in front or behind.
+    pub(crate) fn raise_about(&mut self, document: DocumentId, saying: Saying) {
         let name = self.documents.label_of(document);
         self.messages.raise(Some(document), &name, saying);
         self.redraw();
@@ -74,15 +101,21 @@ impl App {
     pub(crate) fn first_page_seen(&mut self) {
         self.messages.page_seen(self.documents.focused());
         self.say_what_stands();
+        self.ask_what_was_left();
     }
 
     /// The lines the document's own state makes, each once.
-    fn say_what_stands(&mut self) {
+    pub(crate) fn say_what_stands(&mut self) {
         let document = self.documents.focused();
         let Some(facts) = self.viewer.facts(document) else {
             return;
         };
         for saying in about::document(&facts) {
+            self.raise(saying);
+        }
+        if self.dirty
+            && let Some(saying) = about::changed_after_signing(&facts)
+        {
             self.raise(saying);
         }
         if facts.signatures.is_some() {
@@ -92,17 +125,15 @@ impl App {
 
     /// What `Event::Reported` told of a page or of the document.
     pub(crate) fn say_what_was_reported(&mut self, page: Option<usize>, notes: &[String]) {
+        let document = self.documents.focused();
+        let name = self.documents.label_of(document);
         let Some(page) = page else {
+            told::keep(&self.viewer, document, &name, notes);
             self.say_what_stands();
             return;
         };
-        let differs: Vec<String> = notes
-            .iter()
-            .filter(|note| !viewer_core::is_a_repair(note))
-            .cloned()
-            .collect();
-        if !differs.is_empty() {
-            self.raise(about::page_differs(page, &differs));
+        if let Some(saying) = told::of_a_page(&name, page, notes) {
+            self.raise(saying);
         }
     }
 
@@ -143,13 +174,26 @@ impl App {
         }
     }
 
-    /// How tall the row above the page is to be, in device pixels.
+    /// How tall the row above the page is to be, in device pixels: the tools', and the bar's and the
+    /// line's where there are such.
     fn row_wanted(&self) -> u32 {
         if self.messages.wants_room(self.documents.focused()) {
-            self.line_to_come()
-        } else {
-            0
+            return self.line_to_come();
         }
+        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        let bar = self.bar_height();
+        let row = if bar > 0.0 {
+            self.above_the_line(scale) + bar
+        } else {
+            self.tools_height()
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "two rows of buttons and a strip in this window, which are hundreds of pixels"
+        )]
+        let row = row.ceil() as u32;
+        row
     }
 
     /// How tall the row is that a document with something to say has above its page, in device pixels.
@@ -171,16 +215,27 @@ impl App {
             clippy::cast_sign_loss,
             reason = "a line's height and a strip's in this window, which are hundreds of pixels"
         )]
-        let row = (self.above_the_line(place.scale) + height).ceil() as u32;
+        let row = (self.above_the_line(place.scale) + self.bar_height() + height).ceil() as u32;
         row
     }
 
-    /// How much of the window's top is the strip of open documents', which the line stands beneath.
+    /// How much of the window's top is the tools' and the strip of open documents'.
     fn above_the_line(&self, scale: f32) -> f32 {
-        if self.strip_shown() {
+        let strip = if self.strip_shown() {
             self.strip.height(scale)
         } else {
             0.0
+        };
+        self.tools_height() + strip
+    }
+
+    /// Where the bar of the task begins: beneath the strip of documents and what lies over it.
+    pub(crate) fn above_the_bar(&self, scale: f32) -> f32 {
+        let above = self.above_the_line(scale);
+        if self.find.shown || self.typed_line_is_up() {
+            above.max(self.tools_height() + viewer_ui::chrome::find_height(scale))
+        } else {
+            above
         }
     }
 
@@ -195,13 +250,9 @@ impl App {
             self.inset() as f32,
             width.saturating_sub(self.inset()) as f32,
         );
-        let mut top = self.above_the_line(scale);
-        if self.find.shown {
-            top = top.max(viewer_ui::chrome::find_height(scale));
-        }
         Some(LinePlace {
             left,
-            top,
+            top: self.above_the_bar(scale) + self.bar_height(),
             width: wide,
             scale,
         })
@@ -395,6 +446,7 @@ impl App {
                             self.do_the_command(entry);
                         }
                     }
+                    ActDoes::Reply(reply) => self.replied(reply),
                     ActDoes::Notices => {
                         let all = self.messages.all(self.documents.focused());
                         let sentence = all
@@ -469,43 +521,80 @@ impl App {
         let kept = so_far();
         let now = std::time::SystemTime::now();
         let mut words = String::from("Notices\n\n");
+        let mut entries = Vec::new();
         let mut asked = None;
         for notice in kept.newest_first() {
-            if asked.is_none()
-                && about.is_some()
-                && notice.line.as_ref().map(|line| line.sentence.as_str()) == about
-            {
-                asked = Some(words.lines().count());
+            let begins = words.lines().count();
+            if asked.is_none() && about.is_some_and(|about| notice.is_about(about)) {
+                asked = Some(begins);
             }
-            words.push_str(&ago(notice.at, now));
+            entries.push((begins, notice.whole()));
+            let mut head = ago(notice.at, now);
             if let Some(line) = notice
                 .line
                 .as_ref()
                 .filter(|line| !line.document.is_empty())
             {
-                words.push_str(" · ");
-                words.push_str(&line.document);
+                head.push_str(" · ");
+                head.push_str(&line.document);
             }
             if notice.times > 1 {
                 // Writing into a `String` cannot fail.
-                let _ = write!(words, " · {} times", notice.times);
+                let _ = write!(head, " · {} times", notice.times);
             }
-            words.push('\n');
+            self.broken(&head, &mut words);
             if let Some(line) = &notice.line {
                 self.broken(&line.sentence, &mut words);
             }
-            self.broken(&notice.words, &mut words);
+            if !notice.words.is_empty() {
+                self.broken(&notice.words, &mut words);
+            }
+            // Nothing folds on this card, so the facts stand beneath the short part.
+            if !notice.details.is_empty() {
+                words.push_str("Details:\n");
+            }
+            for fact in &notice.details {
+                self.broken(fact, &mut words);
+            }
             words.push('\n');
         }
         if kept.newest_first().next().is_none() {
             words.push_str("Nothing was said yet.\n");
+        } else {
+            words.insert_str(
+                "Notices\n".len(),
+                "C copies the notice that stands first.\n",
+            );
+            for (begins, _) in &mut entries {
+                *begins = begins.saturating_add(1);
+            }
+            asked = asked.map(|at: usize| at.saturating_add(1));
         }
         if let Some(missing) = kept.missing() {
             self.broken(&missing, &mut words);
         }
         self.about.show_at(asked.unwrap_or(0));
-        self.notices = Some(words);
+        self.notices = Some(Said { words, entries });
         self.redraw();
+    }
+
+    /// The notice that stands first on the card, or the one it is scrolled into, goes to the clipboard,
+    /// all of it.
+    pub(crate) fn copy_the_first_notice(&mut self) {
+        let first = self.about.first_line();
+        let Some(said) = &self.notices else {
+            return;
+        };
+        let whole = said
+            .entries
+            .iter()
+            .take_while(|(begins, _)| *begins <= first)
+            .last()
+            .or(said.entries.first())
+            .map(|(_, whole)| whole.clone());
+        if let Some(whole) = whole {
+            self.put_on_the_clipboard(whole);
+        }
     }
 
     /// `sentence` in lines the card has the room for, added to `words`.
@@ -513,7 +602,10 @@ impl App {
         let (width, _, scale) = self.window().unwrap_or((800, 600, 1.0));
         let room = viewer_ui::chrome::notice_columns(width, scale);
         let mut long = 0_usize;
-        for word in sentence.split_whitespace() {
+        for word in sentence
+            .split_whitespace()
+            .flat_map(|word| parts_of(word, room))
+        {
             let count = word.chars().count();
             if long > 0 && long.saturating_add(count) >= room {
                 words.push('\n');
@@ -530,6 +622,8 @@ impl App {
 
     /// What stands on the card of [`App::about`]: *Notices*, or the licences.
     pub(crate) fn on_the_card(&self) -> &str {
-        self.notices.as_deref().unwrap_or(crate::NOTICE)
+        self.notices
+            .as_ref()
+            .map_or(crate::NOTICE, |said| said.words.as_str())
     }
 }

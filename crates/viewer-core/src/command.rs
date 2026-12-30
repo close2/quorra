@@ -839,6 +839,19 @@ pub enum Command {
         /// Which of its signatures, from zero.
         signature: usize,
     },
+    /// Open document `of` as it stood at one of its earlier ends, as its own read-only document `id`
+    /// (ADR 11332).
+    ///
+    /// §7.5.6 leaves what an update found "intact", so each state a file was saved in is a prefix of
+    /// it. Answered as [`Self::OpenSignedRevision`] is, and as little to be edited or saved.
+    OpenEarlierState {
+        /// The identity the new document takes.
+        id: DocumentId,
+        /// The open document whose state it is.
+        of: DocumentId,
+        /// Which of its states, from zero, the oldest first ([`crate::Viewer::earlier_states`]).
+        state: usize,
+    },
     /// Write §7.5.6's incremental update for everything the log holds.
     ///
     /// Answered with [`crate::Event::Saved`] carrying the bytes, or with
@@ -1485,6 +1498,19 @@ pub enum Edit {
         /// What the annotation now says. Empty is an annotation with nothing in it, which is what
         /// one a person has just drawn is.
         text: String,
+    },
+    /// Say what the document's title, author, subject or keywords are, or that another of its entries is
+    /// to go (ISO 32000-2 §14.3.3), in both places a file keeps them (ADR 11314).
+    SetInformation {
+        /// The entry, as the information dictionary names it: `Title`, `Author` and the rest.
+        key: String,
+        /// Its new value, or `None` to take it out.
+        value: Option<String>,
+    },
+    /// Take one property out of the document's metadata packet (ISO 32000-2 §14.3.2, ADR 11314).
+    TakeOutMetadata {
+        /// The property, by its namespace and its name in it.
+        name: pdf_model::xmp::Name,
     },
     /// §12.5.6.4: say what a text note says, as a person typing into its popup window does.
     ///

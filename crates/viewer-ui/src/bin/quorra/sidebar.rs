@@ -14,23 +14,25 @@ use viewer_ui::winit_input::wheel_travel;
 use crate::app::{App, at};
 use crate::typing::Typing;
 
+use viewer_host::tools::Aim;
+
 impl App {
     /// The panel's own display list for this frame, or `None` when there is nothing to draw.
     ///
     /// Rebuilt per frame rather than kept: it is a few hundred glyph fills against the page's
     /// tens of thousands, and a cache would be one more thing that can disagree with the scroll
     /// position.
-    pub(crate) fn panel_list(&self, height: u32) -> Option<pdf_render::DisplayList> {
+    pub(crate) fn panel_list(&self) -> Option<pdf_render::DisplayList> {
         let chrome = self.chrome.as_ref()?;
         if !self.panel.shown {
             return None;
         }
-        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        let (height, scale) = self.panel_extent()?;
         let layers = self.layers();
-        Some(
-            self.panel
-                .draw(chrome, self.content(&layers), height, scale),
-        )
+        let panel = self
+            .panel
+            .draw(chrome, self.content(&layers), height, scale);
+        Some(viewer_ui::chrome::moved_down(panel, self.tools_height()))
     }
 
     /// The About card's display list for this frame, or `None` when it is not shown.
@@ -161,7 +163,7 @@ impl App {
             return;
         };
         self.page_count = count;
-        let Some((_, height, scale)) = self.window() else {
+        let Some((height, scale)) = self.panel_extent() else {
             return;
         };
         let wanted = self.panel.visible_pages(count, height, scale);
@@ -215,12 +217,98 @@ impl App {
                 viewer_host::past::rows(&viewer_host::past::lines(&self.viewer, document))
             },
         };
-        let (height, scale) = self
-            .window()
-            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let (height, scale) = self.panel_extent().unwrap_or((0, 1.0));
         let mut panel = std::mem::take(&mut self.panel);
         panel.follow_the_line(line, self.content(&layers), height, scale);
         self.panel = panel;
+    }
+
+    /// What the document says of itself, read again after an edit of it or once another document is in
+    /// front: the rows, the tab's name and the title bar follow (ADR 11314). A comparison on every
+    /// other frame.
+    pub(crate) fn follow_what_is_said(&mut self) {
+        let document = self.documents.focused();
+        let of = (document, self.viewer.information_count(document));
+        if self.lists_due || self.said_of == Some(of) {
+            return;
+        }
+        let another = self.said_of.is_none_or(|(before, _)| before != document);
+        self.said_of = Some(of);
+        self.panel.known_changed();
+        if another {
+            self.panel.say_nothing();
+        }
+        if !another || of.1 > 0 {
+            self.take_what_is_said();
+            self.retitle();
+        }
+    }
+
+    /// Offers the largest line of the first page as the title, where *About* is looked at and the
+    /// document needs one.
+    pub(crate) fn offer_the_title(&mut self) {
+        if self.lists_due || !self.panel.shows_the_changes() {
+            return;
+        }
+        let line = viewer_host::about::title_offered(
+            &self.viewer,
+            &self.information,
+            self.metadata.as_ref(),
+        );
+        self.panel.offer_the_title(line);
+    }
+
+    /// Says of the document what a row of *About* says.
+    fn say_of_it(&mut self, said: &RowAction) {
+        if let Some(command) = viewer_host::about::command(said) {
+            self.dispatch(command);
+        }
+    }
+
+    /// Ends the typing into a line of *About*, saying what was typed, or what stands in it where Enter
+    /// ended it.
+    pub(crate) fn leave_the_line(&mut self, entered: bool) {
+        if let Some(said) = self.panel.say_it(entered) {
+            self.say_of_it(&said);
+        }
+    }
+
+    /// A key while a line of *About* is typed into, which takes all of them: whether one is.
+    pub(crate) fn about_key(&mut self, key: &winit::keyboard::Key<&str>) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+
+        if !self.panel.is_typed_into() {
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::Enter) => self.leave_the_line(true),
+            Key::Named(NamedKey::Tab) => self.leave_the_line(false),
+            Key::Named(NamedKey::Escape) => self.panel.say_nothing(),
+            Key::Named(NamedKey::Backspace | NamedKey::Delete) => self.panel.rub_out(),
+            Key::Named(NamedKey::Space) => self.panel.typed(" "),
+            Key::Named(
+                NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End,
+            ) => {
+                self.panel.mark_all(false);
+            }
+            Key::Character(text) if self.control && !self.alt => {
+                if text.eq_ignore_ascii_case("a") {
+                    self.panel.mark_all(true);
+                } else if text.eq_ignore_ascii_case("v") {
+                    // One line, whatever was copied.
+                    let line = self
+                        .clipboard
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    self.panel.typed(&line);
+                }
+            }
+            Key::Character(text) if !text.is_empty() => self.panel.typed(text),
+            _ => {}
+        }
+        self.redraw();
+        true
     }
 
     /// The *What I Changed* of the *Edit* menu: the panel at that list, with the keyboard on its newest
@@ -228,9 +316,7 @@ impl App {
     pub(crate) fn show_the_changes(&mut self) {
         self.panel.show(viewer_host::Tab::Document);
         self.fill_the_changes();
-        let (height, scale) = self
-            .window()
-            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let (height, scale) = self.panel_extent().unwrap_or((0, 1.0));
         let layers = self.layers();
         let mut panel = std::mem::take(&mut self.panel);
         panel.enter_the_changes(self.content(&layers), height, scale);
@@ -269,7 +355,7 @@ impl App {
     /// window region shall be dedicated to the file navigation view" — and taken back the moment
     /// the document states something else, so nothing survives a second document (ADR 1252).
     pub(crate) fn fill_collection_previews(&mut self) {
-        let Some((_, height, scale)) = self.window() else {
+        let Some((height, scale)) = self.panel_extent() else {
             return;
         };
         #[expect(
@@ -330,7 +416,7 @@ impl App {
         // The struct is written out here rather than built by `content`: `self.panel` is
         // borrowed mutably, and only a *field* borrow of the other three is disjoint from it.
         let moved = self.panel.hover(
-            at(self.cursor),
+            self.in_the_panel(),
             Content {
                 outline: &self.outline,
                 layers: &layers,
@@ -403,13 +489,16 @@ impl App {
         // §12.5.6.5's activation region or the page's text, asked at pointer speed — which is
         // why each is a query rather than a command with an event coming back (ADR 2856).
         if let Some(state) = self.state.as_ref() {
-            state
-                .window
-                .set_cursor(match viewer_host::Under::at(&self.viewer, point) {
+            state.window.set_cursor(match self.aim() {
+                // A tool in the hand has the press, whatever is under it.
+                Aim::Point => winit::window::CursorIcon::Crosshair,
+                Aim::Thing => winit::window::CursorIcon::Grab,
+                Aim::Nothing => match viewer_host::Under::at(&self.viewer, point) {
                     viewer_host::Under::Link => winit::window::CursorIcon::Pointer,
                     viewer_host::Under::Text => winit::window::CursorIcon::Text,
                     viewer_host::Under::Nothing => winit::window::CursorIcon::Default,
-                });
+                },
+            });
         }
     }
 
@@ -422,7 +511,7 @@ impl App {
         // before the command goes out.
         let layers = self.layers();
         let hit = self.panel.click(
-            at(self.cursor),
+            self.in_the_panel(),
             Content {
                 outline: &self.outline,
                 layers: &layers,
@@ -501,6 +590,18 @@ impl App {
                 RowAction::BackTo(at) => self.dispatch(Command::BackTo(at)),
                 RowAction::TakeOut(at) => self.dispatch(Command::TakeOut(at)),
                 RowAction::CopyChanges => self.copy_the_changes(),
+                RowAction::Type { key, value } => {
+                    self.panel.type_into(&key, &value);
+                    self.panel.take_the_keyboard();
+                    self.redraw();
+                }
+                RowAction::SaveKnown => {
+                    let said = viewer_host::about::saved_beside(&self.viewer, &self.path);
+                    viewer_host::tell!("{said}");
+                }
+                said @ (RowAction::Say { .. } | RowAction::TakeOutKnown(_)) => {
+                    self.say_of_it(&said);
+                }
                 RowAction::Activate(_)
                 | RowAction::Toggle { .. }
                 | RowAction::Extract { .. }
@@ -538,9 +639,7 @@ impl App {
             _ => return false,
         };
         // A window not yet up has no height for a list to scroll in.
-        let (height, scale) = self
-            .window()
-            .map_or((0, 1.0), |(_, height, scale)| (height, scale));
+        let (height, scale) = self.panel_extent().unwrap_or((0, 1.0));
         let layers = self.layers();
         let mut panel = std::mem::take(&mut self.panel);
         let hit = panel.step(step, self.content(&layers), height, scale);
@@ -583,9 +682,13 @@ impl App {
             let Some((_, height, _)) = window else {
                 return;
             };
-            let words = self.notices.as_deref().unwrap_or(crate::NOTICE);
-            self.about.scroll(by, words, height, scale);
+            let lines = self.on_the_card().lines().count();
+            self.about.scroll(by, lines, height, scale);
             self.redraw();
+            return;
+        }
+        // The tools have nothing to scroll, and the page beneath them is not what was pointed at.
+        if self.tool_at(at(self.cursor)).is_some() {
             return;
         }
         // Ctrl is a magnification of the *page*, and the sidebar has no scale to change — so a
@@ -601,7 +704,7 @@ impl App {
             return;
         }
         if self.over_panel() {
-            let Some((_, height, _)) = window else {
+            let Some((height, _)) = self.panel_extent() else {
                 return;
             };
             let layers = self.layers();

@@ -21,6 +21,9 @@ impl App {
     /// A queue rather than recursion, because reacting to an event may produce a command — a
     /// password supplied, a file read — and a chain of those is a loop rather than a stack.
     pub(crate) fn dispatch(&mut self, command: Command) {
+        if matches!(command, Command::Save) && self.asks_where() {
+            return;
+        }
         self.pump(VecDeque::from([command]));
     }
 
@@ -486,11 +489,16 @@ impl App {
             // While a read is out no second one is handed out, so what comes past the test above
             // is handled whole and what it uncovers waits for `Self::take_the_turn`.
             self.moved_beside_the_read |= out && viewer_host::loading::uncovers(&command);
-            let events: Vec<Event> = if !out && viewer_host::loading::may_turn(&command) {
-                self.turn(command)
-            } else {
-                self.viewer.handle(command).collect()
-            };
+            let recorded = self.goes_on_record(&command);
+            // Changes made again are each done whole before the next.
+            let again = self.keeping.is_putting_back();
+            let mut events: Vec<Event> =
+                if !out && !again && viewer_host::loading::may_turn(&command) {
+                    self.turn(command)
+                } else {
+                    self.viewer.handle(command).collect()
+                };
+            self.came_of_it(recorded.as_ref(), &mut events);
             self.prepare_what_waits();
             if let Some(described) = described {
                 self.trace.say(
@@ -570,7 +578,7 @@ impl App {
     }
 
     /// What a conversion's thread calls when it has something to say: this loop, woken.
-    fn conversion_waker(&self) -> viewer_host::archiving::Wake {
+    pub(crate) fn conversion_waker(&self) -> viewer_host::archiving::Wake {
         self.waker.clone().map(|waker| -> Box<dyn Fn() + Send> {
             Box::new(move || {
                 // A loop that has already exited has nobody to wake, and the report it would have
@@ -626,6 +634,7 @@ impl App {
     pub(crate) fn stop_archiving(&mut self) {
         match self.converter.stop() {
             Some(said) => viewer_host::tell!("note: {said}"),
+            None if self.cleaner.stop() => {}
             None => self.dispatch(Command::Select(viewer_core::Selection::None)),
         }
     }
@@ -787,15 +796,29 @@ impl App {
         }
         let index = self.signed_shown.checked_rem(signatures.len()).unwrap_or(0);
         self.signed_shown = index.saturating_add(1);
-        let Some(signature) = signatures.get(index) else {
+        self.show_as_signed(index);
+    }
+
+    /// The document in front as the signature at `place` signed it, in a tab of its own beside it
+    /// (ADR 10906) — the other three windows' `show_as_signed`.
+    pub(crate) fn show_as_signed(&mut self, place: usize) {
+        let Answer::Signatures(signatures) = self.viewer.query(Query::Signatures) else {
+            return;
+        };
+        let Some(signature) = signatures.get(place) else {
             return;
         };
         let of = self.documents.focused();
-        let named = viewer_host::Named::signed_revision(&self.path, signature);
+        let (title, fits) = viewer_host::documents::as_signed(&self.viewer, of, place);
+        let named = viewer_host::Named::signed_revision(
+            &self.path,
+            title.as_deref().unwrap_or(signature),
+            fits,
+        );
         viewer_host::tell!(
             "note: opening the document as {signature} signed it, read-only (ISO 32000-2 §12.8.1)"
         );
-        self.arrivals.wait_signed(named, None, of, index);
+        self.arrivals.wait_signed(named, None, of, place);
         self.open_the_next();
     }
 
@@ -996,6 +1019,7 @@ impl App {
 
     /// Every server's answer that has arrived: imported, opened beside, or said (ADR 1291).
     pub(crate) fn take_the_answers(&mut self) {
+        self.look_for_the_clean_copy();
         // A conversion's thread wakes this loop the same way, and its report is said here
         // (ADR 1954).
         for arrived in self.converter.collect() {
@@ -1093,6 +1117,7 @@ answers in two places"
                     // An embedded file that took the tab comes under no name of its own, and what was
                     // put to the document before it goes as it does for one that does (ADR 10372).
                     self.put_the_keyboard_away();
+                    self.keeping.another_file();
                 }
                 self.let_go_of_the_document();
                 viewer_host::tell!("{}: {pages} page(s)", self.title);
@@ -1369,16 +1394,28 @@ answers in two places"
                 self.retitle();
                 if dirty {
                     viewer_host::tell!("note: this document has unsaved changes");
+                    self.say_what_stands();
                 }
             }
+            Event::Reported {
+                document, notes, ..
+            } if self.is_only_the_first_step(document, &notes) => {}
             Event::Reported { page, notes, .. } => {
                 for note in &notes {
-                    viewer_host::tell!("note: {}", crate::said(note));
+                    viewer_host::trace_line!("note: {}", crate::said(note));
                 }
                 self.say_what_was_reported(page, &notes);
                 self.retitle();
             }
-            Event::Refused { notes, .. } => {
+            Event::Refused {
+                document,
+                operation,
+                notes,
+            } => {
+                // A copy that may not be made is over: the next save is not one of it.
+                if operation == pdf_model::restriction::Operation::Save {
+                    self.copy_place(document);
+                }
                 Self::say_refused(&notes);
                 self.raise(viewer_host::message_line::about::not_allowed(&notes));
             }
@@ -1493,7 +1530,7 @@ answers in two places"
                 viewer_host::script_timers::unplayed(
                     &self.documents.label_of(document),
                     sound,
-                    "this window's toolkit, winit, has no system sound to play"
+                    "this window has no system sound to play"
                 )
             ),
             // `console.show`, `hide` and `clear`: this window's console is its log, so the request
@@ -2547,7 +2584,15 @@ impl App {
             );
             return false;
         };
-        match viewer_host::saving::fresh_copy(&path, bytes) {
+        let said = match self.copy_place(document) {
+            Some(copy) if copy.clean.is_some() => {
+                self.make_the_clean_copy(copy, Ok(bytes.into()));
+                return false;
+            }
+            Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
+            None => viewer_host::saving::fresh_copy(&path, bytes),
+        };
+        match said {
             Ok(said) => {
                 viewer_host::tell!("{said}");
                 true

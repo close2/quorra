@@ -59,9 +59,10 @@ use crate::Tab;
 use crate::attaching::Files;
 use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 use crate::native_window::WindowState;
+use crate::saving::SaveTo;
 use crate::tools::Form;
 
-pub use beyond::{NO_DOCUMENT, SAVE_A_COPY, row_of, with_a_copy};
+pub use beyond::NO_DOCUMENT;
 pub use table::ENTRIES;
 
 /// A heading of the menus, in the order they are shown.
@@ -315,6 +316,10 @@ pub enum Does {
     Panel(Tab),
     /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
     WhatIChanged,
+    /// The dialogue of *Save a Clean Copy…*, which no key states (ADR 11330).
+    CleanCopy,
+    /// The list of the states the file was saved in, which no key states (ADR 11332).
+    EarlierStates,
     /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
     WavyUnderline,
     /// §12.5.6.5's link the keyboard is on followed, which no key states.
@@ -326,6 +331,8 @@ pub enum Does {
     ToolBar,
     /// The tools in this form (ADR 11127), which no key states.
     Tools(Form),
+    /// Where *Save* writes, from now on (ADR 11288), which no key states.
+    SavesTo(SaveTo),
     /// The body of the ribbon folded away to its line of tabs, or brought back. Its key, Ctrl+F1, is
     /// the ribbon's own and not the key table's, since no other form of the tools has a use for it.
     FoldTools,
@@ -357,6 +364,8 @@ pub enum Needs {
     ToRedo,
     /// A list of what was changed, with what was taken back in it.
     Changes,
+    /// A file that was saved more than once, and still holds what it was before.
+    EarlierStates,
 }
 
 impl Needs {
@@ -374,6 +383,7 @@ impl Needs {
             Self::ToUndo => Some("There is no change to take back."),
             Self::ToRedo => Some("There is nothing taken back that could be done again."),
             Self::Changes => Some("You have changed nothing in this document."),
+            Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
         }
     }
 
@@ -391,6 +401,7 @@ impl Needs {
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
             Self::Changes => window.viewer.past_count(window.documents.focused()) > 0,
+            Self::EarlierStates => window.viewer.states_of(window.documents.focused()) > 1,
             Self::ToUndo | Self::ToRedo => {
                 let document = window.documents.focused();
                 let (undo, redo) = window.viewer.undo_and_redo(document);
@@ -475,12 +486,15 @@ impl Entry {
             Does::Layout(_)
             | Does::ToolBar
             | Does::Tools(_)
+            | Does::SavesTo(_)
             | Does::FoldTools
             | Does::NullFontSubstitute => true,
             Does::Files(_)
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
+            | Does::CleanCopy
+            | Does::EarlierStates
             | Does::WavyUnderline
             | Does::FollowLink
             | Does::Notices => false,
@@ -503,12 +517,15 @@ impl Entry {
             Does::Layout(layout) => Some(window.showing.layout == layout),
             Does::ToolBar => Some(!window.tools.hidden),
             Does::Tools(form) => Some(window.tools.form == form),
+            Does::SavesTo(to) => Some(window.look.save == to),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::Files(_)
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
+            | Does::CleanCopy
+            | Does::EarlierStates
             | Does::WavyUnderline
             | Does::FollowLink
             | Does::Notices => None,
@@ -613,10 +630,12 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::RotateView(_)
         | Does::Panel(_)
         | Does::WhatIChanged
+        | Does::CleanCopy
+        | Does::EarlierStates
         | Does::WavyUnderline
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
         Does::ToolBar => Chosen {
-            said: crate::tools::show_or_hide(window).map(str::to_owned),
+            said: crate::tools::show_or_hide(&mut window.tools).map(str::to_owned),
             ..Decided::Nothing.into()
         },
         Does::Tools(form) => {
@@ -625,6 +644,15 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
                 said: window
                     .keeper
                     .keep_or_say(crate::kept_settings::Value::Tools(form)),
+                ..Decided::Nothing.into()
+            }
+        }
+        Does::SavesTo(to) => {
+            window.look.save = to;
+            Chosen {
+                said: window
+                    .keeper
+                    .keep_or_say(crate::kept_settings::Value::Save(to)),
                 ..Decided::Nothing.into()
             }
         }
@@ -660,7 +688,7 @@ fn follow_the_link(viewer: &dyn crate::answering::Answering) -> Decided {
 /// What choosing `entry` means in a window in `mode` showing `viewer`: the half of [`chosen`] that
 /// changes nothing, for a window that keeps no [`WindowState`]. Nothing for the
 /// table's switches that are a window's own state: [`Does::ToolBar`], [`Does::Tools`],
-/// [`Does::FoldTools`] and [`Does::NullFontSubstitute`].
+/// [`Does::SavesTo`], [`Does::FoldTools`] and [`Does::NullFontSubstitute`].
 pub fn decided(
     system: System,
     viewer: &dyn crate::answering::Answering,
@@ -686,14 +714,18 @@ pub fn decided(
         Does::RotateView(asked) => Decided::Send(Command::RotateView(asked)),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
+        Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
+        Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
         Does::WavyUnderline => {
             crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
         }
         Does::FollowLink => follow_the_link(viewer),
         Does::Notices => Decided::Say(NO_LIST_HERE.to_owned()),
-        Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute => {
-            Decided::Nothing
-        }
+        Does::ToolBar
+        | Does::Tools(_)
+        | Does::SavesTo(_)
+        | Does::FoldTools
+        | Does::NullFontSubstitute => Decided::Nothing,
     }
 }
 
@@ -705,9 +737,10 @@ pub const NO_LIST_HERE: &str =
 #[must_use]
 pub fn null_font_note(substitute: bool) -> String {
     if substitute {
-        "text under a null /Font entry is drawn in the substitute (§9.3.1, A738)".to_owned()
+        "Words whose font the file does not name are shown in another font (ISO 32000-2 §9.3.1)"
+            .to_owned()
     } else {
-        "text under a null /Font entry is not drawn (§7.3.9, A738)".to_owned()
+        "Words whose font the file does not name are not shown (ISO 32000-2 §7.3.9)".to_owned()
     }
 }
 

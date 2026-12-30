@@ -361,7 +361,7 @@ pub static MAPPING: &[Mapped] = &[
     // row of this part states a rule for either (ADR 6445).
     base("font/flags-unusable"),
     base("font/dw2-malformed"),
-    // A stated `/Ascent` and `/Descent` read as the em box where a line's height is asked: the band
+    // A stated `/Ascent` and `/Descent` set aside where a line's height is asked: the band
     // that judges the pair is the reader's, not a number the base standard prints, and the extent
     // places no mark (ADR 6445).
     no_row(

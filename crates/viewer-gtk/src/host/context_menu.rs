@@ -173,6 +173,7 @@ impl Host {
                 self.retype(words);
             }
             CarriedOut::Close(tab) => self.close_the_tab(tab),
+            CarriedOut::ShowSigned(place) => self.show_as_signed(place),
         }
     }
 

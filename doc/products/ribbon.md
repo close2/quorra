@@ -11,7 +11,7 @@ columns: names are those of the five maps, which say what is there today. The ta
 | at the left | File · Save · Undo · Redo | Side Panel · Back · Forward |
 | the tasks | seven tabs: Read, Comment, Edit, Pages, Form, Sign, Document | one choice at the right with the same seven |
 | page and size | page number, *of 212*; zoom, at the right end of the line of tabs | page number, ‹ ›; −, zoom, + in the middle |
-| found quickly | *Find a Command…* | Highlight, Note, Text Box; *Find…*; Save, Print |
+| found quickly | *Find a Command…* | Undo, Redo; Highlight, Text Box; *Find…*, *Find a Command…*; Save, Print |
 | at the right end | the button *Small in One Row* | *more*; the button *Large with Words* |
 | under it | the body of the open tab | the bar of the task; none for *Read* |
 
@@ -88,7 +88,7 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 
 ### File, Alt F
 
-A menu and not a tab, with words and small pictures: New Window (Window New), Open… (Folder Open), Open Recent (Clock), Reopen Closed Tab (Tab Desktop Arrow Left), Save (Save), Save a Copy… (Save Copy), Save a Clean Copy… (Broom), Save a Copy with a Password… (Lock Closed), Export (Share), Print… (Print), Print Several… (Print Add), Details… (Info), Show in File Manager (Folder), Next Document (Tab Desktop), Close Tab (Dismiss), Preferences… (Settings), Keys (Keyboard), Help (Question Circle), Find a Command… (words), Notices (Alert), Third-Party Notices (Scales), About Quorra (words).
+A menu and not a tab, with words and small pictures: New Window (Window New), Open… (Folder Open), Open Recent (Clock), Reopen Closed Tab (Tab Desktop Arrow Left), Save (Save), Save a Copy… (Save Copy), Save a Clean Copy… (Broom), Save a Copy with a Password… (Lock Closed), Export (Share), Print… (Print), Print Several… (Print Add), Details… (Info), Show in File Manager (Folder), Next Document (Tab Desktop), Close Tab (Dismiss), Preferences… (Settings), Keys (Keyboard), Help (Question Circle), Find a Command… (Lightbulb), Notices (Alert), Third-Party Notices (Scales), About Quorra (words).
 
 On what is held (a drawing, a picture, marked words) one group more stands at the right end of the open tab: its colour, width, letter and place, as ADRs 10808 and 10831 have it. It never changes the tab.
 

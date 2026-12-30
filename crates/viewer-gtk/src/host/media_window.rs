@@ -124,7 +124,7 @@ fn open_the_media_window<W: ShowsPictures>(
             .map_or_else(|| label.to_owned(), |text| format!("{text} — {label}")),
         WindowKind::FullScreen => label.to_owned(),
     };
-    toplevel.set_title(Some(&viewer_host::terminal::line(format_args!("{title}"))));
+    toplevel.set_title(Some(&viewer_host::terminal::title(format_args!("{title}"))));
     let picture = gtk4::Picture::new();
     picture.set_content_fit(gtk4::ContentFit::Fill);
     picture.set_can_shrink(true);
@@ -166,8 +166,8 @@ fn open_the_media_window<W: ShowsPictures>(
                 String::new()
             };
             shows.say_about_pictures(&format!(
-                "{label}: shown in a floating window of {} by {} pixels{bounded}, which the \
-                 window manager places: GTK 4 places no window",
+                "{label}: shown in a floating window of {} by {} pixels{bounded}, where the \
+                 system puts it",
                 floating.size.0, floating.size.1
             ));
         }
@@ -268,7 +268,8 @@ fn full_screen<W: ShowsPictures>(
         Some(Ok((monitor, name))) => {
             toplevel.fullscreen_on_monitor(&monitor);
             shows.say_about_pictures(&format!(
-                "{label}: shown full screen on {name}, Table 304's {} ({})",
+                "{label}: shown on the whole of {name} (ISO 32000-2 Table 304's {} \
+                 ({}))",
                 window.monitor.value(),
                 describe(window.monitor)
             ));
@@ -276,16 +277,15 @@ fn full_screen<W: ShowsPictures>(
         Some(Err(why)) => {
             toplevel.fullscreen();
             shows.say_about_pictures(&format!(
-                "{label}: shown full screen where the window manager chooses, because \
-                 Table 304's {} cannot be found: {why}",
+                "{label}: shown on the whole of a screen the system chose, because the one the \
+                 document asks for cannot be found: {why} (ISO 32000-2 Table 304's {})",
                 window.monitor.value()
             ));
         }
         None => {
             toplevel.fullscreen();
             shows.say_about_pictures(&format!(
-                "{label}: shown full screen where the window manager chooses: GDK \
-                 names no display"
+                "{label}: shown full screen where the system chooses"
             ));
         }
     }

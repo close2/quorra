@@ -433,6 +433,7 @@ impl Host {
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges
             | WindowAct::Notices
+            | WindowAct::GoToPage
             | WindowAct::Present
             | WindowAct::Preferences
             | WindowAct::LeaveFullScreen
@@ -450,6 +451,9 @@ impl Host {
             | WindowAct::TrustedLists
             | WindowAct::FetchRevocation
             | WindowAct::SaveRevocation
+            | WindowAct::SaveCopy
+            | WindowAct::CleanCopy
+            | WindowAct::EarlierStates
             | WindowAct::SignedRevision
             | WindowAct::Files(_) => viewer_host::say!("note: {NOT_IN_THIS_WINDOW}"),
         }

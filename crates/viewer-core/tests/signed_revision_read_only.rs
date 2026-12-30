@@ -207,9 +207,10 @@ fn says_read_only(events: &[Event], word: &str) -> bool {
             document, notes, ..
         } => {
             *document == AS_SIGNED
-                && notes
-                    .iter()
-                    .any(|note| note.contains("read-only") && note.contains(word))
+                && notes.iter().any(|note| {
+                    (note.contains("read-only") || note.contains("read and not changed"))
+                        && note.contains(word)
+                })
         }
         _ => false,
     })
@@ -349,7 +350,7 @@ fn a_signed_revision_opened_after_a_question_is_read_only() {
         "{events:?}"
     );
     assert!(
-        !says_read_only(&events, "signed it"),
+        !says_read_only(&events, "later save(s)"),
         "nothing is shown as signed yet: {events:?}"
     );
     press_the_button(&mut viewer, RESET);
@@ -365,7 +366,10 @@ fn a_signed_revision_opened_after_a_question_is_read_only() {
             proceed: true,
         })
         .collect();
-    assert!(says_read_only(&events, "signed it"), "{events:?}");
+    assert!(
+        says_read_only(&events, "That signature does not fit it"),
+        "{events:?}"
+    );
     assert_eq!(shown(&viewer), "Signed");
     let events = press_the_button(&mut viewer, RESET);
     assert_eq!(shown(&viewer), "Signed", "{events:?}");
@@ -417,7 +421,10 @@ fn a_signed_revision_of_a_locked_file_opens_by_the_password_the_file_did() {
             signature: 0,
         })
         .collect();
-    assert!(says_read_only(&events, "signed it"), "{events:?}");
+    assert!(
+        says_read_only(&events, "That signature does not fit it"),
+        "{events:?}"
+    );
     assert!(
         !events
             .iter()

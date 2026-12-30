@@ -40,11 +40,15 @@ mod pcm_stream;
 mod held_annotation;
 #[path = "headless/replaced_file.rs"]
 mod replaced_file;
+#[path = "headless/saving.rs"]
+mod saving;
 #[path = "headless/searches.rs"]
 mod searches;
 
 #[path = "headless/a_box_and_a_question.rs"]
 mod a_box_and_a_question;
+#[path = "headless/about_the_document.rs"]
+mod about_the_document;
 #[path = "headless/closing.rs"]
 mod closing;
 #[path = "headless/context_menu.rs"]
@@ -53,6 +57,8 @@ mod context_menu;
 mod kept_settings;
 #[path = "headless/keys_everybody_knows.rs"]
 mod keys_everybody_knows;
+#[path = "headless/left_unsaved.rs"]
+mod left_unsaved;
 #[path = "headless/message_line.rs"]
 mod message_line;
 #[path = "headless/places_told.rs"]
@@ -61,6 +67,8 @@ mod places_told;
 mod signature_report;
 #[path = "headless/the_panel_of_the_document_in_front.rs"]
 mod the_panel_of_the_document_in_front;
+#[path = "headless/tools.rs"]
+mod tools;
 #[path = "headless/two_questions.rs"]
 mod two_questions;
 #[path = "headless/typed_during_a_read.rs"]
@@ -179,7 +187,11 @@ fn launched(
         ahead: None,
         instancing: None,
         launch,
-        look: viewer_host::kept_settings::Look::default(),
+        // Somebody who has said where saves go, which `saving` asks about.
+        look: viewer_host::kept_settings::Look {
+            save: viewer_host::saving::SaveTo::Beside,
+            ..Default::default()
+        },
         keeper: viewer_host::kept_settings::Keeper::default(),
     })
 }

@@ -42,8 +42,8 @@
 //! that one promise in one place, with a test on it, is what keeps it.
 
 use crate::host::{
-    Host, command_not_found, command_prompt, in_two_lines, leader_cycles, outline_ink,
-    reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
+    Host, command_not_found, command_prompt, in_two_lines, leader_cycles, no_page_field,
+    outline_ink, reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
 };
 
 /// The generated bridge.
@@ -76,8 +76,11 @@ pub mod ffi {
         /// What acting on the row does. 0 is inert; 1 activates an outline item (§12.3.3);
         /// 2 moves an optional content group's switch (§8.11.4.3); and 3 takes an embedded
         /// file out (§7.11.4); 4 is a line of *What I Changed*, or something done with one or with
-        /// the list.
+        /// the list; 5 is a line to type in, holding [`Self::typed`]; and 6 is a press on *About* that
+        /// says something of the document or saves what is known.
         action: u8,
+        /// For action 5 only: what the line to type in holds as it opens.
+        typed: String,
         /// For action 2 only: whether the group is on.
         on: bool,
         /// For action 2 only: Table 99's `/Locked`, which makes the switch unusable.
@@ -526,6 +529,35 @@ pub mod ffi {
         positions: bool,
     }
 
+    /// The text box a person is typing into, as the editor over it needs it (ADR 11313).
+    #[derive(Debug, Clone)]
+    struct QtTextBox {
+        /// Whether there is one: false once the pages shown have it no longer, another file is in
+        /// front or a press fell beside it, which is when the editor goes.
+        stands: bool,
+        /// Left edge, in device pixels of the viewport.
+        x: f32,
+        /// Top edge.
+        y: f32,
+        /// Width.
+        width: f32,
+        /// Height.
+        height: f32,
+        /// Whether `text` is what the box says now, so that an editor showing something else shows
+        /// this. False while letters typed here wait to be carried out.
+        says: bool,
+        /// What the box says.
+        text: String,
+        /// Whether the three colours are known, each `0xRRGGBB`: where not, the editor keeps its own.
+        dressed: bool,
+        /// The page's colour behind the letters.
+        paper: u32,
+        /// The box's own letters.
+        ink: u32,
+        /// The caret, and what is behind marked words, whose letters are then `paper`.
+        mark: u32,
+    }
+
     /// One quadrilateral of interactive chrome, in device pixels of the viewport.
     ///
     /// `[x0, y0, … x3, y3]` as eight named fields rather than an array, because the C++ reads
@@ -648,9 +680,16 @@ pub mod ffi {
         /// to the next press on a page, and `3` the list of `detach_names` whose answer is
         /// `detach_chosen`; `0` is none. A flag for `choose_document`'s reason (ADR 4147).
         files: u8,
+        /// The dialogue of *Save a Copy…* should be put up: `copy_title` and `copy_start` are what it
+        /// says and starts on, and the place chosen goes to `copy_chosen`. A flag for
+        /// `choose_document`'s reason (ADR 11288).
+        copy: bool,
+        /// The dialogue that is a list should be put up: `list_title` to `list_go` are what it shows, and
+        /// what comes back is `list_answer`. A flag for `choose_document`'s reason (ADRs 11330, 11332).
+        list: bool,
         /// §12.5.6.6's editor should be put up on the free text annotation just drawn or pressed:
-        /// `free_text` is what it says now, and the accepted text goes to `set_free_text`
-        /// (ADR 4148).
+        /// `free_text` is what it says now and where it stands, and every change goes to
+        /// `set_free_text` at once (ADR 11313).
         free_text: bool,
         /// The preferences dialogue should be put up: `preference_author`, `preference_memo` and
         /// `preference_typing` are what its three entries hold, and the accepted entries go to
@@ -691,6 +730,8 @@ pub mod ffi {
         said: bool,
         /// *Find a Command…* should be put on the screen, for `notices`' reason (ADR 11166).
         find_command: bool,
+        /// Put the keyboard into the page's field (`viewer_host::WindowAct::GoToPage`).
+        type_a_page: bool,
         /// Table 147's `/FitWindow` or `/CenterWindow` is owed now that the first frame is up:
         /// the window asks `place_window` with its own extents and resizes or moves itself by the
         /// answer, because Rust never calls a Qt object (ADR 1429).
@@ -947,6 +988,12 @@ pub mod ffi {
         sentence: String,
         /// The longer words.
         words: String,
+        /// The facts folded beneath them, one a line, or empty.
+        details: String,
+        /// All of it, for the clipboard.
+        whole: String,
+        /// Whether it is the one a line's button asked for.
+        asked: bool,
     }
 
     /// One place in the row of buttons or in a task's bar: `viewer_host::tools::Place`.
@@ -1133,6 +1180,8 @@ pub mod ffi {
         fn wheel_zoom(self: &mut Host, amount: f32, pixels: bool, x: f32, y: f32);
         /// A row of panel `tree` was activated. The number is a place in `viewer_host::Tab::ALL`.
         fn activate_row(self: &mut Host, tree: u8, index: usize);
+        /// What a person typed into the line that row `index` of panel `tree` became.
+        fn say_row(self: &mut Host, tree: u8, index: usize, words: &str);
         /// §8.11.4.3's switch on row `index` of panel `tree` was moved.
         fn toggle_row(self: &mut Host, tree: u8, index: usize, on: bool);
         /// §12.3.4: a person clicked a page's miniature, so that page is the one to show.
@@ -1296,6 +1345,8 @@ pub mod ffi {
         fn choose_found_command(self: &mut Host, entry: usize);
         /// What stands in that list's empty field.
         fn command_prompt() -> String;
+        /// `viewer_host::tools::NO_PAGE_FIELD`.
+        fn no_page_field() -> String;
         /// What that list says where nothing was found.
         fn command_not_found(typed: &str) -> String;
         /// What stands in the row of buttons, from left to right.
@@ -1508,9 +1559,7 @@ pub mod ffi {
         /// `viewer_host::NOTICE` and only Rust has it; asked once, when the flag says so.
         fn notices(self: &Host) -> String;
         /// Everything the program said, the newest first (ADR 11213).
-        fn said_so_far(self: &Host) -> Vec<QtNotice>;
-        /// The sentence whose words were asked for by a line's button, once; empty for the list alone.
-        fn said_about(self: &mut Host) -> String;
+        fn said_so_far(self: &mut Host) -> Vec<QtNotice>;
         /// Whether other lines stand above the page than when this was last asked.
         fn messages_moved(self: &mut Host) -> bool;
         /// The lines that stand above the page now, the first of them on the line.
@@ -1526,7 +1575,9 @@ pub mod ffi {
         fn message_act(self: &mut Host, number: u64, act: usize);
         /// The line was laid out this many device pixels tall.
         fn message_measured(self: &mut Host, height: u32);
-        /// How tall the row is that the line has of its own, in device pixels.
+        /// The bar of a task is this many logical pixels tall.
+        fn bar_measured(self: &mut Host, height: u32);
+        /// How tall the row is that the bar and the line have of their own, in device pixels.
         fn message_row(self: &Host) -> u32;
         /// Which of `viewer_host::Tab`'s panels to turn to, as a tab index, answered once for each
         /// time a document asks: §7.7.2 when it opens and §12.2's `/NonFullScreenPageMode` when
@@ -1653,6 +1704,27 @@ pub mod ffi {
         fn open_chosen(self: &mut Host, path: &str);
         /// Where that dialogue starts: the directory of the document in front.
         fn chooser_directory(self: &Host) -> String;
+        /// The title of the dialogue `QtUpdate::copy` asked for.
+        fn copy_title(self: &Host) -> String;
+        /// The file that dialogue starts on.
+        fn copy_start(self: &Host) -> String;
+        /// The place a person chose for the copy. Empty for a dialogue dismissed.
+        fn copy_chosen(self: &mut Host, path: &str);
+        /// The title of the dialogue `QtUpdate::list` asked for.
+        fn list_title(self: &Host) -> String;
+        /// The sentences over the list.
+        fn list_about(self: &Host) -> Vec<String>;
+        /// The rows' names.
+        fn list_rows(self: &Host) -> Vec<String>;
+        /// Each row's sentence, beside its name.
+        fn list_sentences(self: &Host) -> Vec<String>;
+        /// Whether the rows are ticks, none of them set at first.
+        fn list_is_ticks(self: &Host) -> bool;
+        /// What the button says that takes the answer.
+        fn list_go(self: &Host) -> String;
+        /// The row chosen, negative for a dialogue closed without an answer, and for each row 1 where
+        /// it is ticked.
+        fn list_answer(self: &mut Host, row: i32, ticked: &[u8]);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next
@@ -1662,10 +1734,12 @@ pub mod ffi {
         fn detach_names(self: &Host) -> Vec<String>;
         /// The name a person chose to remove. Empty for a dialogue dismissed.
         fn detach_chosen(self: &mut Host, name: &str);
-        /// What the free text annotation `QtUpdate::free_text` asked the editor for says now.
-        fn free_text(self: &Host) -> String;
-        /// The free text editor was accepted with `text`.
+        /// The text box being typed into: where it is on the page area, and what it says.
+        fn free_text(self: &Host) -> QtTextBox;
+        /// The box being typed into says `text` now.
         fn set_free_text(self: &mut Host, text: &str);
+        /// The typing into the box ended.
+        fn end_free_text(self: &mut Host);
         /// The annotation author the preferences dialogue starts on, empty for none.
         fn preference_author(self: &Host) -> String;
         /// The memo budget the preferences dialogue starts on, in whole mebibytes.

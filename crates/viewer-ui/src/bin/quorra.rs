@@ -107,6 +107,8 @@ mod files;
 mod filing;
 #[path = "quorra/find.rs"]
 mod find;
+#[path = "quorra/lists.rs"]
+mod lists;
 #[path = "quorra/media_window.rs"]
 mod media_window;
 #[path = "quorra/message_line.rs"]
@@ -127,10 +129,14 @@ mod surface;
 mod timing;
 #[path = "quorra/title.rs"]
 mod title;
+#[path = "quorra/tools.rs"]
+mod tools;
 #[path = "quorra/trace.rs"]
 mod trace;
 #[path = "quorra/typing.rs"]
 mod typing;
+#[path = "quorra/unsaved_changes.rs"]
+mod unsaved_changes;
 #[path = "quorra/window.rs"]
 mod window;
 
@@ -243,6 +249,11 @@ fn open_document(
             restrictions,
         ))),
     );
+    // This window has no control of a toolkit's to lay over a check box, so the page shows one
+    // where the file gives it no look (ADR 11363).
+    drop(viewer.handle(Command::Delegate(
+        pdf_model::view::WidgetAppearances::Operated,
+    )));
     // **§12.8.1's third question, §8.10.4's target documents and §8.11.4.4's two categories about
     // the reader, answered by whoever started this program and by nobody else.** Rule 2: the core
     // has no filesystem and no clock, so the party that turns `--trust-anchors` into RFC 5280

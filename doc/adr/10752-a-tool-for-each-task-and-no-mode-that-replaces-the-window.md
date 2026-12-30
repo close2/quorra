@@ -1,6 +1,6 @@
 # 10752 — A tool for each task, and no mode that replaces the window
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10750.
+Status: accepted, built by ADRs 11164, 11296 and 11297 (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10750.
 
 ## Context
 

@@ -269,6 +269,7 @@ impl Given {
             | Command::SetGroup { .. }
             | Command::Extract { .. }
             | Command::OpenSignedRevision { .. }
+            | Command::OpenEarlierState { .. }
             | Command::Select(_)
             | Command::Copy
             // Names no document of its own, unlike `Command::SupplyFor`.
@@ -374,6 +375,8 @@ impl Given {
             | Edit::SetFreeText { .. }
             | Edit::SetNoteText { .. }
             | Edit::Detach { .. }
+            | Edit::SetInformation { .. }
+            | Edit::TakeOutMetadata { .. }
             | Edit::Reply { .. }
             | Edit::State { .. }
             | Edit::Delete { .. } => Self::of_the_shown(viewer, None),

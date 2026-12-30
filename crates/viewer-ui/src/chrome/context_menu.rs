@@ -8,6 +8,7 @@ use std::borrow::Cow;
 
 use pdf_render::{DisplayList, Size};
 use viewer_accessibility::{Asked, Part};
+use viewer_host::menu::{Submenu, Task};
 use viewer_host::picture::PictureSize;
 use winit::keyboard::{Key, NamedKey};
 
@@ -39,6 +40,12 @@ pub enum ContextLineDoes {
     /// What this letter does with Control in the field being typed into. The two toolkits' fields have
     /// a menu of their own with these lines, and this window's field is drawn by it.
     InTheField(&'static str),
+    /// This task is chosen in the row of tools.
+    Task(Task),
+    /// The size at this place in `viewer_host::tools::SIZES`.
+    Size(usize),
+    /// Another list takes this one's place: the menu a bar has behind its *more*.
+    Open(&'static Submenu),
 }
 
 /// One line.
@@ -48,8 +55,17 @@ pub struct ContextLine {
     pub name: Cow<'static, str>,
     /// Its key.
     pub key: Option<String>,
+    /// Why it can do nothing now, which stands where its key would.
+    pub dimmed: Option<&'static str>,
     /// What it does.
     pub does: ContextLineDoes,
+}
+
+impl ContextLine {
+    /// What stands at the line's end: why it can do nothing, or its key.
+    fn beside(&self) -> Option<&str> {
+        self.dimmed.or(self.key.as_deref())
+    }
 }
 
 /// What a key or a press did to the menu.
@@ -94,6 +110,19 @@ impl ContextCard {
             at,
             chosen: by_key.then_some(0),
         }
+    }
+
+    /// The same menu with the keyboard on the line at `chosen`, as a list opens on what is chosen now.
+    #[must_use]
+    pub fn on(mut self, chosen: Option<usize>) -> Self {
+        self.chosen = chosen;
+        self
+    }
+
+    /// Where it was opened.
+    #[must_use]
+    pub const fn at(&self) -> (f32, f32) {
+        self.at
     }
 
     /// The lines in their order.
@@ -156,6 +185,7 @@ impl ContextCard {
     /// The line at `at` is done.
     fn choose(&self, at: Option<usize>) -> ContextPress {
         at.and_then(|at| self.lines().nth(at))
+            .filter(|line| line.dimmed.is_none())
             .map_or(ContextPress::Nothing, |line| ContextPress::Chose(line.does))
     }
 
@@ -194,7 +224,7 @@ impl ContextCard {
                 &line.name,
                 (left, top + (ROW * scale - square) / 2.0),
                 scale,
-                false,
+                line.dimmed.is_some(),
             );
             let baseline = top + ROW * scale / 2.0 + size * 0.35;
             chrome.text(
@@ -203,9 +233,13 @@ impl ContextCard {
                 (left + square + 2.0 * PADDING * scale, baseline),
                 size,
                 Style::default(),
-                CARD_INK,
+                if line.dimmed.is_some() {
+                    DIMMED
+                } else {
+                    CARD_INK
+                },
             );
-            if let Some(key) = &line.key {
+            if let Some(key) = line.beside() {
                 let wide_key = chrome.width(key, small, Style::default());
                 chrome.text(
                     &mut list,
@@ -229,7 +263,7 @@ impl ContextCard {
                 .lines()
                 .enumerate()
                 .map(|(nth, line)| Part::Row {
-                    words: match &line.key {
+                    words: match line.beside() {
                         Some(key) => format!("{}, {key}", line.name),
                         None => line.name.to_string(),
                     },
@@ -268,7 +302,7 @@ impl Layout {
         let widest = menu
             .lines()
             .map(|line| {
-                let key = line.key.as_deref().map_or(0.0, |key| {
+                let key = line.beside().map_or(0.0, |key| {
                     GAP * scale + chrome.width(key, small, Style::default())
                 });
                 chrome.width(&line.name, size, Style::default()) + key
@@ -328,6 +362,7 @@ mod tests {
         let line = |name: &'static str, does| ContextLine {
             name: name.into(),
             key: Some("Ctrl+X".to_owned()),
+            dimmed: None,
             does: ContextLineDoes::Command(does),
         };
         ContextCard::new(

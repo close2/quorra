@@ -113,6 +113,8 @@ const K: u32 = 0x4b;
 const L: u32 = 0x4c;
 /// `Qt::Key_M`.
 const M: u32 = 0x4d;
+/// `Qt::Key_N`.
+const N: u32 = 0x4e;
 /// `Qt::Key_O`.
 const O: u32 = 0x4f;
 /// `Qt::Key_P`.
@@ -160,6 +162,7 @@ pub(crate) fn stated(code: u32) -> Option<Stated> {
         K => Stated::K,
         L => Stated::L,
         M => Stated::M,
+        N => Stated::N,
         O => Stated::O,
         P => Stated::P,
         R => Stated::R,
@@ -257,6 +260,7 @@ pub(crate) const fn code(key: Stated) -> u32 {
         Stated::K => K,
         Stated::L => L,
         Stated::M => M,
+        Stated::N => N,
         Stated::O => O,
         Stated::P => P,
         Stated::R => R,
@@ -338,6 +342,7 @@ mod tests {
                 Stated::K => 0x4b,
                 Stated::L => 0x4c,
                 Stated::M => 0x4d,
+                Stated::N => 0x4e,
                 Stated::O => 0x4f,
                 Stated::P => 0x50,
                 Stated::R => 0x52,

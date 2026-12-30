@@ -83,11 +83,9 @@ pub fn declined_pages(pages: &std::collections::BTreeSet<usize>) -> Option<Strin
         .collect();
     match named.as_slice() {
         [] => None,
-        [page] => Some(format!(
-            "marks drawn at the library's sixteenths on page {page}"
-        )),
+        [page] => Some(format!("fine edges drawn a little coarser on page {page}")),
         _ => Some(format!(
-            "marks drawn at the library's sixteenths on pages {}",
+            "fine edges drawn a little coarser on pages {}",
             named.join(", ")
         )),
     }
@@ -195,39 +193,35 @@ pub fn no_pages(named: &str) -> String {
 /// from the processor's grid instead — the right picture, about four orders of magnitude slower
 /// (ADR 0376) — or `None` where it declined none.
 ///
-/// One line, as every title note is (ADR 1962): the count and the first ground's first line, the
-/// terminal having said every ground in full. Shared by `quorra` and `quorra-confined`, which said
+/// One line, as every title note is (ADR 1962), and the count alone: the terminal has said every ground in
+/// full, and the device's words for one tell a person nothing. Shared by `quorra` and `quorra-confined`, which said
 /// it only in their traces until review 2338's finding V04.
 #[must_use]
 pub fn function_shadings(grounds: &[String]) -> Option<String> {
-    let first = grounds.first()?;
-    let first = first.lines().next().unwrap_or(first);
-    Some(match grounds.len() {
-        1 => format!("a function shading drawn on the processor's grid: {first}"),
-        count => {
-            format!("{count} function shadings drawn on the processor's grid, the first: {first}")
-        }
-    })
+    match grounds.len() {
+        0 => None,
+        1 => Some("a run of colours drawn without the graphics card".to_owned()),
+        count => Some(format!(
+            "{count} runs of colours drawn without the graphics card"
+        )),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     /// **A declined function shading is in the title**, not only in a trace (review 2338 finding
-    /// V04, ADR 0376): one line whatever the device's ground, naming the processor's grid.
+    /// V04, ADR 0376): one line whatever the device's ground, and none of the device's words.
     #[test]
     fn a_declined_function_shading_is_titled_in_one_line() {
         assert_eq!(super::function_shadings(&[]), None);
         let one = super::function_shadings(&["past the device's budget\nand more".to_owned()]);
         assert_eq!(
             one.as_deref(),
-            Some("a function shading drawn on the processor's grid: past the device's budget")
+            Some("a run of colours drawn without the graphics card")
         );
         let two =
             super::function_shadings(&["first".to_owned(), "second".to_owned()]).expect("titled");
-        assert!(
-            two.starts_with("2 function shadings") && two.ends_with("the first: first"),
-            "{two}"
-        );
+        assert_eq!(two, "2 runs of colours drawn without the graphics card");
     }
 
     use viewer_core::PageReports;

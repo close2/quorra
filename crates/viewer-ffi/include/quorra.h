@@ -445,7 +445,8 @@ extern "C" {
 #define QUORRA_KEY_F7          46u
 #define QUORRA_KEY_F9          47u
 #define QUORRA_KEY_Q           48u
-#define QUORRA_KEY_COUNT 49u
+#define QUORRA_KEY_N           49u
+#define QUORRA_KEY_COUNT 50u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -497,7 +498,11 @@ extern "C" {
 #define QUORRA_ACT_FIND_COMMAND       38u
 #define QUORRA_ACT_SAVE_COPY          39u /* the caller's save dialogue, then quorra_window_save_copy */
 #define QUORRA_ACT_SAID               40u /* the caller's list of what was said, quorra_notices_read */
-#define QUORRA_ACT_COUNT 41u
+#define QUORRA_ACT_GO_TO_PAGE         41u /* the keyboard into the field with the page's number */
+#define QUORRA_ACT_SHOW_CHANGES       42u /* the panel in `by`, a QUORRA_TAB_*, the keyboard on its first quorra_panel_change row */
+#define QUORRA_ACT_CLEAN_COPY         43u /* the list of what to leave out put up: quorra_window_list_read */
+#define QUORRA_ACT_EARLIER_STATES     44u /* the list of a file's earlier states put up, by the same call */
+#define QUORRA_ACT_COUNT 45u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -519,6 +524,7 @@ extern "C" {
 #define QUORRA_MENU_WORDS  4u
 #define QUORRA_MENU_TOOL   8u
 #define QUORRA_MENU_HOLDS  16u
+#define QUORRA_MENU_STEPS   32u /* its name in a menu and its tip say what it would do: quorra_window_menu_text */
 /* The bits of its state: it can do nothing now, it wears its tick, a button for it is shown as on. */
 #define QUORRA_MENU_DIMMED 1u
 #define QUORRA_MENU_TICKED 2u
@@ -633,7 +639,15 @@ extern "C" {
 #define QUORRA_ROW_TOGGLE    1u
 #define QUORRA_ROW_EXTRACT   2u
 #define QUORRA_ROW_INERT     3u
-#define QUORRA_ROW_KIND_COUNT 4u
+/* The four of What I Changed, all for quorra_window_change (ADR 11322). */
+#define QUORRA_ROW_SHOW_CHANGE  4u /* to where the change was made */
+#define QUORRA_ROW_BACK_TO      5u /* everything after that line taken back, or up to it done again */
+#define QUORRA_ROW_TAKE_OUT     6u /* that line taken out by itself */
+#define QUORRA_ROW_COPY_CHANGES 7u /* the list written out: a QUORRA_OWED_CLIPBOARD record */
+#define QUORRA_ROW_TYPE         8u /* a field of About: a line to type in, beginning with quorra_panel_name's words */
+#define QUORRA_ROW_SAY          9u /* one thing to do about a field: an answer it offers, or its own words taken out */
+#define QUORRA_ROW_SAVE_KNOWN   10u /* what the file is known by written beside it */
+#define QUORRA_ROW_KIND_COUNT 11u
 
 /*
  * Which string a `which` argument asks for. One argument rather than a function per string,
@@ -2117,7 +2131,10 @@ int32_t quorra_panel_depth(const quorra_panel *panel, size_t row, uint32_t *dept
 /* QUORRA_ROW_* and everything the action carries. `on` and `locked` mean something for TOGGLE. */
 int32_t quorra_panel_action(const quorra_panel *panel, size_t row, uint32_t *kind, uint32_t *number,
                           uint16_t *generation, bool *on, bool *locked);
-/* The /EmbeddedFiles key quorra_extract takes, for a QUORRA_ROW_EXTRACT row. */
+/* Whether the row is the name of those after it, which a caller sets apart by its look. */
+int32_t quorra_panel_heading(const quorra_panel *panel, size_t row, bool *heading);
+/* The /EmbeddedFiles key quorra_extract takes, for a QUORRA_ROW_EXTRACT row; the words the line to type in
+ * begins with, for a QUORRA_ROW_TYPE row; and empty for any other. */
 int32_t quorra_panel_name(const quorra_panel *panel, size_t row, char *out, size_t cap,
                         size_t *needed);
 /* One run of the languages a row's label is in: the byte it starts at into `start` (may be
@@ -2208,6 +2225,10 @@ int32_t quorra_articles_read(const quorra_viewer *viewer, quorra_panel **panel);
  * thousand images — which is the launch-path defect the host that drew its own rows had. */
 int32_t quorra_page_label(const quorra_viewer *viewer, size_t page, char *out, size_t cap,
                         size_t *needed);
+
+/* The line of the first page set in the largest letters, to offer as a title. QUORRA_NO_ANSWER where
+ * the first page is not in sight or holds no letters. */
+int32_t quorra_title_on_the_page(const quorra_viewer *viewer, char *out, size_t cap, size_t *needed);
 
 /* ISO 32000-2 §12.9's measurement of a path a person traced. `points` is `count` pairs of device
  * pixels of the viewport, in the order they were put down. `part` chooses what comes back:
@@ -2587,9 +2608,10 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_PLACE      9u  /* Table 147's /FitWindow or /CenterWindow: quorra_window_place */
 #define QUORRA_OWED_CONTROLS  10u  /* controls over the page are rebuilt, not moved: those
                                     * quorra_owed_control_remade names, or all of them. It names
-                                    * none where a change that waited is made or given up
-                                    * (QUORRA_FIELD_CHANGE_WAITS): the fields are read again and
-                                    * their values shown */
+                                    * none where a field holds another value, an undo's or a
+                                    * script's among them, or where a change that waited is made
+                                    * or given up (QUORRA_FIELD_CHANGE_WAITS): the fields are read
+                                    * again and their values shown */
 #define QUORRA_OWED_POPUPS    11u  /* §12.5.6.14's open popup windows changed, or one moved */
 #define QUORRA_OWED_STRIP     12u  /* the strip of open documents: one added, closed, or brought
                                     * to the front */
@@ -2666,6 +2688,8 @@ typedef struct quorra_settings quorra_settings;
 typedef struct quorra_notice_list quorra_notice_list;
 /* The commands something typed may mean, freed with quorra_commands_free. */
 typedef struct quorra_commands quorra_commands;
+/* A dialogue that is a list, quorra_window_list_read's, released with quorra_list_free. */
+typedef struct quorra_list quorra_list;
 
 /* The acts a document asks of this machine, each at a QUORRA_LEVEL_*. */
 #define QUORRA_POLICY_LINKS              0u  /* §12.6.4.8: a URI handed to another program */
@@ -3040,6 +3064,33 @@ int32_t quorra_window_outline_read(const quorra_window *window, quorra_outline *
 int32_t quorra_window_layers_read(const quorra_window *window, quorra_panel **panel);
 int32_t quorra_window_attachments_read(const quorra_window *window, quorra_panel **panel);
 int32_t quorra_window_properties_read(const quorra_window *window, quorra_panel **panel);
+/* WHAT I CHANGED stands beneath the information quorra_window_properties_read hands over: a heading, the
+ * row that copies the list, a line for each change with what can be done about it one level in, and the
+ * document as it was opened. A caller has it by saying when that panel is on the screen and turned to, and
+ * when no longer; while it is not, nothing of the list is built. A list that moved is a QUORRA_OWED_PANELS
+ * record as any panel is (ADR 11322). */
+int32_t quorra_window_changes_in_sight(quorra_window *window, bool in_sight);
+/* Whether the document has what a line says; one that was taken back is shown pale, one that was taken
+ * out struck through. */
+#define QUORRA_STANDS_DONE       0u
+#define QUORRA_STANDS_TAKEN_BACK 1u
+#define QUORRA_STANDS_TAKEN_OUT  2u
+/* What a row of the list is about, `*edits` and `*acts` together, by which a line is found again in a list
+ * read anew; how it stands; and whether it is the point of a save. Each may be null. QUORRA_NO_ANSWER for
+ * a row that is about no change. */
+int32_t quorra_panel_change(const quorra_panel *panel, size_t row, uint32_t *edits, uint32_t *acts,
+                            uint32_t *stands, bool *saved);
+/* A row of the list was acted on: its QUORRA_ROW_*, and what it is about, which QUORRA_ROW_COPY_CHANGES
+ * reads nothing of. QUORRA_WRONG_KIND for a row of another list. */
+int32_t quorra_window_change(quorra_window *window, uint32_t kind, uint32_t edits, uint32_t acts);
+/* The row at `row` of `panel` was acted on, one of QUORRA_ROW_TYPE, SAY and SAVE_KNOWN, which only
+ * quorra_window_properties_read's panel has: ISO 32000-2 §14.3's title, author, subject and keywords. `typed`
+ * is what a person typed for the first, which leaves the document without that field where it is empty, and is
+ * NULL for the other two. Whether the document allows it is decided as for any change, and one that was made
+ * is taken back by Undo. The panel is the caller's as before, and is out of date once this has answered (ADR
+ * 11388). QUORRA_WRONG_KIND for a row of another kind. */
+int32_t quorra_window_panel_act(quorra_window *window, const quorra_panel *panel, size_t row,
+                                const char *typed);
 int32_t quorra_window_articles_read(const quorra_window *window, quorra_panel **panel);
 /* Why the list of a panel is empty, `tab` a QUORRA_TAB_*: what its tab is dimmed for and says to who
  * rests on it, and what stands in the list. QUORRA_NO_ANSWER where it is not empty, or is not known to
@@ -3331,6 +3382,10 @@ size_t  quorra_menu_count(void);
  * large one is in a square of 32. The lines are the name as it stands beneath a large picture, broken
  * by a newline where it has two. */
 int32_t quorra_menu_text(size_t index, uint32_t part, char *out, size_t cap, size_t *needed);
+/* The same as it is now: the label and the tip of Undo and Redo say what they would do, and may be another
+ * after every call that edits. `window` may be NULL, as for the states. */
+int32_t quorra_window_menu_text(const quorra_window *window, size_t index, uint32_t part, char *out,
+                                size_t cap, size_t *needed);
 /* The letter that opens the row's heading with Alt, a character of ASCII, and the row's shape. */
 int32_t quorra_menu_entry(size_t index, uint32_t *letter, uint32_t *flags);
 /* The state of every row, a byte for each, by the two-call idiom with no terminator. `window` may be
@@ -3351,6 +3406,31 @@ int32_t quorra_window_menu_choose(quorra_window *window, size_t index, uint32_t 
  * `window` NULL it takes only the chord of a row that can be used without a document. */
 int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift, bool command,
                                  bool alt, uint32_t *act, float *by, bool *taken);
+/* THE TWO DIALOGUES THAT ARE A LIST. For QUORRA_ACT_CLEAN_COPY and QUORRA_ACT_EARLIER_STATES a caller puts
+ * up a dialogue with these words and these rows and decides nothing itself (ADRs 11330, 11332 and 11389).
+ * quorra_window_list_read reads the list for the document in front: QUORRA_WRONG_KIND for another act,
+ * QUORRA_NO_ANSWER without a document. */
+#define QUORRA_LIST_TITLE        0u /* the dialogue's title */
+#define QUORRA_LIST_ABOUT        1u /* the sentences over the list, one on a line */
+#define QUORRA_LIST_GO           2u /* what the button says that takes the answer */
+#define QUORRA_LIST_ROW          3u /* a row's name */
+#define QUORRA_LIST_ROW_SENTENCE 4u /* the sentence under it */
+int32_t quorra_window_list_read(const quorra_window *window, uint32_t act, quorra_list **list);
+void quorra_list_free(quorra_list *list);
+size_t quorra_list_len(const quorra_list *list);
+/* Whether the row is a tick, and whether it starts ticked. The rows of one list are all ticks, or one of
+ * them is chosen. */
+int32_t quorra_list_tick(const quorra_list *list, size_t row, bool *is_tick, bool *ticked);
+/* `part` is a QUORRA_LIST_*, and `row` is read for the last two. Two-call idiom. */
+int32_t quorra_list_text(const quorra_list *list, uint32_t part, size_t row, char *out, size_t cap,
+                         size_t *needed);
+/* The answer: a byte for each row of ticks, 0 for no, or the row chosen. `*act` is what the caller does
+ * next: QUORRA_ACT_SAVE_COPY for the place of a clean copy, which quorra_window_copy_name and
+ * quorra_window_save_copy are then about, and else QUORRA_ACT_NOTHING. A state chosen opens in a tab of its
+ * own, to be read. Where another document took the front since the list was read nothing is done, which is
+ * said. QUORRA_OUT_OF_RANGE for an answer that is not one to this list. */
+int32_t quorra_window_list_answer(quorra_window *window, const quorra_list *list, const uint8_t *ticked,
+                                  size_t count, size_t row, uint32_t *act);
 /* QUORRA_ACT_SAVE_COPY's answer: the document with its edits written as another file at `path`, the
  * place the person chose. The file it was opened from stays as it is, and its own path is refused.
  * `shown` is quorra_window_document_shown's as the dialogue opened; where another document is in
@@ -3540,12 +3620,16 @@ int32_t quorra_window_find_needle(const quorra_window *window, char *out, size_t
  * quorra_window_resize, and again whenever a line was laid out. A window whose caller never says it has
  * none: its row stays 0, and everything is said in SAID records. */
 int32_t quorra_window_message_measured(quorra_window *window, uint32_t height);
+/* The caller's bar of a task stands over the same room, above the line, and is `height` device pixels
+ * tall, or will be. Said when the line's height is. The room is for both, and comes and goes as the line's
+ * does, so that taking up a task moves nothing; a caller whose bar has a row of its own never says it. */
+int32_t quorra_window_bar_measured(quorra_window *window, uint32_t height);
 /* Asked after every call. `*moved` is whether other lines stand than at the last asking, `*count` how
  * many there are, none in full screen, and `*row` how far down the page's area begins, in device pixels;
  * each may be null. An area that took its new size is told with quorra_window_resize, as any other. */
 int32_t quorra_window_messages(quorra_window *window, bool *moved, size_t *count, uint32_t *row);
 /* The line at `index`, the one to show first: the number it is known by, its QUORRA_MESSAGE_KIND_*, and
- * how many things there are to do about it, two at most. QUORRA_OUT_OF_RANGE past the lines. */
+ * how many things there are to do about it, three at most. QUORRA_OUT_OF_RANGE past the lines. */
 int32_t quorra_window_message(const quorra_window *window, size_t index, uint64_t *number,
                               uint32_t *kind, size_t *acts);
 /* Its words, `part` a QUORRA_MESSAGE_*; `act` is read for a thing to do. */

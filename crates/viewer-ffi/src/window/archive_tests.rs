@@ -75,7 +75,7 @@ fn shift_a_converts_in_the_worker_and_the_file_beside_the_document_reads_back() 
     assert!(
         sentences
             .iter()
-            .any(|line| line.contains(pdf_transform::confined::WORKER_PROGRAM)),
+            .any(|line| line.starts_with("converting to PDF/A-2b")),
         "the window said where it converts: {sentences:#?}"
     );
 

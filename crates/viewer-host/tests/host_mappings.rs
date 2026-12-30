@@ -1274,8 +1274,8 @@ fn a_navigator_is_selected_from_what_this_panel_draws_and_the_rest_is_said_out_l
     assert_eq!(
         sentence(&undrawable),
         Some(
-            "This collection asks to be presented as Carousel or Mosaic, which Table 160 does \
-             not define and this panel does not draw; its files are shown as a tree."
+            "This collection asks to be presented as Carousel or Mosaic, which this program does \
+             not know; its files are shown as a tree."
                 .to_owned()
         ),
         "the report names what it matched: {undrawable:?}"

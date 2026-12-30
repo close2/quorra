@@ -42,24 +42,6 @@ pub(crate) use magnification::raster_extent;
 /// opinion should follow the window, and one with an opinion should be obeyed.
 const INITIAL_ZOOM: Zoom = Zoom::FitPage;
 
-/// The arrangement the catalog states, or `None` where Table 29's default is what holds.
-///
-/// `pdf_model::viewer_preferences::Opening` answers `SinglePage` alike for a document that names it
-/// and for one that states nothing, so that one answer is asked again by name.
-fn stated_layout(document: &Document) -> Option<pdf_model::viewer_preferences::PageLayout> {
-    use pdf_model::viewer_preferences::{Opening, PageLayout};
-    let layout = Opening::read(document).layout;
-    let named = || {
-        document.catalog().is_ok_and(|catalog| {
-            document
-                .get_key(&catalog, "PageLayout")
-                .as_name()
-                .is_some_and(|name| name.as_bytes() == b"SinglePage")
-        })
-    };
-    (layout != PageLayout::SinglePage || named()).then_some(layout)
-}
-
 /// How far one [`Zoom::In`] or [`Zoom::Out`] step moves.
 ///
 /// A quarter larger each press, which is the step every viewer this project's owner uses has
@@ -106,6 +88,15 @@ pub(crate) enum Reached {
     ByName,
     /// Another document's action named a destination in it.
     AtAPlace,
+}
+
+/// Which earlier state of a file a document is shown as.
+#[derive(Debug)]
+pub(crate) struct EarlierView {
+    /// What it is, in words that go on after *the document*.
+    pub(crate) how: String,
+    /// Whose signature it is the state of, for a window, where it was opened as that.
+    pub(crate) signed: Option<crate::ShownAsSigned>,
 }
 
 /// One document, open.
@@ -415,12 +406,15 @@ pub(crate) struct Open {
     /// the credential takes them, and a reopen without one drops them with the document it
     /// replaces (`viewer::authorizing`).
     pub(crate) authorizing: Vec<Withheld>,
-    /// Which signature's signed revision this document is, where it was opened as one, in the
-    /// sentence [`crate::Query::Signatures`] names it with (`doc/questions/A1198`, ADR 3992).
+    /// Which earlier state of another document this one is, where it was opened as one: *as* a
+    /// signature *signed it* (`doc/questions/A1198`, ADR 3992), or *as it was after* a save (ADR
+    /// 11332).
     ///
     /// `Some` makes the document read-only: every edit and every save is refused, because what
-    /// it shows is the document as that signature signed it and nothing after.
-    pub(crate) signed_view: Option<String>,
+    /// it shows is the document as it stood then and nothing after.
+    pub(crate) signed_view: Option<EarlierView>,
+    /// Where the states of [`Self::opened`] end, once somebody asked.
+    pub(crate) ends: OnceLock<Vec<usize>>,
     /// The sheet of a print operation that has been granted, or nothing.
     ///
     /// **`Some` is §8.11.4.5's "duration of the print operation"**, and the two things that end
@@ -596,6 +590,10 @@ pub(crate) struct Open {
     /// So [`crate::Command::Report`] is what asks, and this is what makes asking twice cost once.
     /// ADR 1044.
     pub(crate) about: OnceLock<crate::notes::About>,
+    /// Whether a window is to keep room for a line about this document ([`crate::facts::foreseen`]),
+    /// once asked. The thread that draws page one early and the window that takes the document in
+    /// both ask, and both are to be told the same: the early drawing is made for the window's size.
+    pub(crate) foreseen: OnceLock<bool>,
     /// The signatures that earlier revisions of the file name, once looked for: a function of the
     /// file alone, so a report judged anew under another policy does not look again (ADR 10466).
     pub(crate) earlier: Arc<OnceLock<pdf_signature::signature::EarlierSignatures>>,
@@ -939,6 +937,18 @@ pub(crate) enum Done {
         /// The colour of the text, which Table 177's `/DA` carries.
         colour: [f32; 3],
     },
+    /// What a person said of the document itself (ADR 11314).
+    SetInformation {
+        /// The entry's key.
+        key: String,
+        /// Its value, or `None` where it goes.
+        value: Option<String>,
+    },
+    /// A property taken out of the document's metadata packet.
+    TakeOutMetadata {
+        /// Which.
+        name: pdf_model::xmp::Name,
+    },
     /// §12.5.6.6's `/Contents`, on an annotation an earlier entry of this log added **or on one
     /// the file itself states**.
     ///
@@ -1090,6 +1100,8 @@ impl Done {
             | Self::AbandonField { .. }
             | Self::Attach { .. }
             | Self::Detach { .. }
+            | Self::SetInformation { .. }
+            | Self::TakeOutMetadata { .. }
             | Self::Markup { .. }
             | Self::FreeText { .. }
             | Self::SetFreeText { .. }
@@ -1114,6 +1126,8 @@ impl Done {
             | Self::ChooseFile { .. }
             | Self::Attach { .. }
             | Self::Detach { .. }
+            | Self::SetInformation { .. }
+            | Self::TakeOutMetadata { .. }
             | Self::Markup { .. }
             | Self::FreeText { .. }
             | Self::SetFreeText { .. }
@@ -1699,7 +1713,7 @@ impl Open {
         // Table 29: the layout "shall be used when the document is opened". One name off the
         // catalog dictionary, which is already resolved — no page is read for it and no tree is
         // walked, so it costs nothing on the launch path.
-        let stated_layout = stated_layout(&document);
+        let stated_layout = pdf_model::viewer_preferences::Opening::stated_layout(&document);
         Self {
             opened: Arc::clone(&document),
             view: ViewState::of(&document),
@@ -1758,6 +1772,7 @@ impl Open {
             asking: None,
             authorizing: Vec::new(),
             signed_view: None,
+            ends: OnceLock::new(),
             printing: None,
             restrictions: crate::RestrictionOverride::NONE,
             log: Vec::new(),
@@ -1781,6 +1796,7 @@ impl Open {
             repairs_said: std::collections::BTreeSet::new(),
             cuts_said: std::collections::BTreeSet::new(),
             about: OnceLock::new(),
+            foreseen: OnceLock::new(),
             earlier: Arc::default(),
             judged: 0,
             reporting: Arc::new(()),

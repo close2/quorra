@@ -108,7 +108,7 @@ fn a_mark_the_page_cannot_draw_refuses_the_job_at_refuse_and_is_said_at_warn() {
         host.status()
     );
     assert!(
-        host.status().contains("--print-losses=refuse"),
+        host.status().contains("set to refuse such a job"),
         "{}",
         host.status()
     );

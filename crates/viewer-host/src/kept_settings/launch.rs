@@ -2,10 +2,14 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
+use std::path::Path;
 
-use super::{AS_DELIVERED, Keeper, LOOKS, Name, SETTINGS, TOOLS, Unread, Value, file, word_of};
+use super::{
+    AS_DELIVERED, Keeper, LOOKS, Name, RESTS, Rest, SETTINGS, TOOLS, Unread, Value, file, word_of,
+};
 use crate::policy::{RESTRICTIONS, SettingError, Taken, Words};
 use crate::restriction::Act;
+use crate::saving::SaveTo;
 use crate::tools::Form;
 use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::{RestrictionLevel, RestrictionPolicy};
@@ -30,6 +34,8 @@ impl Delivered {
             // A window without tools changes no form, and says so in the list ([`AtLaunch::list`]).
             Name::Tools => Value::Tools(self.tools.unwrap_or_default()),
             Name::PageLayout => Value::PageLayout(PageLayout::SinglePage),
+            Name::Save => Value::Save(SaveTo::Ask),
+            Name::EarlierText => Value::EarlierText(true),
             Name::Restriction(_) | Name::Act(_) => in_force(&Words::default(), name, self),
         }
     }
@@ -44,6 +50,8 @@ fn in_force(words: &Words, name: Name, delivered: Delivered) -> Value {
             .map(|(width, height)| Value::WindowSize(width, height)),
         Name::Tools => look.tools.map(Value::Tools),
         Name::PageLayout => look.layout.map(Value::PageLayout),
+        Name::Save => Some(Value::Save(look.save)),
+        Name::EarlierText => Some(Value::EarlierText(!look.earlier_text_known)),
         Name::Restriction(operation) => Some(Value::Restriction(
             operation,
             settings.restrictions.level(operation),
@@ -82,6 +90,16 @@ pub fn at_launch(typed: &[OsString], delivered: Delivered) -> AtLaunch {
     } else {
         AtLaunch::from(file::place(), delivered)
     };
+    if let Some(rest) = &mut start.keeper.rest {
+        rest.typed = RESTS
+            .into_iter()
+            .filter(|(constant, _)| {
+                let begins = |word: &OsString| word.to_string_lossy().starts_with(constant);
+                typed.iter().any(begins)
+            })
+            .map(|(_, name)| name)
+            .collect();
+    }
     // The file's line is another window's to obey; a word typed at this one is answered.
     if delivered.tools.is_none()
         && typed
@@ -108,6 +126,7 @@ impl AtLaunch {
     pub(super) fn from(place: Result<std::path::PathBuf, Unread>, delivered: Delivered) -> Self {
         let mut keeper = Keeper {
             delivered,
+            rest: Some(Rest::default()),
             ..Keeper::default()
         };
         let read = place.and_then(|path| {
@@ -120,9 +139,13 @@ impl AtLaunch {
         match read {
             Ok(None) => {}
             Ok(Some(bytes)) => {
-                let (said, troubles) = file::values(&bytes);
+                let (said, troubles) = file::values(&bytes, Name::read);
                 values = said;
-                keeper.owed.extend(told(&keeper, &troubles));
+                let said = keeper
+                    .path
+                    .as_deref()
+                    .and_then(|path| told(path, &troubles));
+                keeper.owed.extend(said);
             }
             Err(unread) => keeper.owed.push(format!(
                 "your settings were not read, and the window is as delivered: {unread}"
@@ -158,19 +181,29 @@ impl AtLaunch {
         if !typed.iter().any(|word| word == SETTINGS) {
             return Ok(None);
         }
-        let (words, stated) = self.stated(typed)?;
+        // Nothing waits for this list, so it has what page one does not need too.
+        let (rest, troubles) = self.keeper.rest_of_the_values();
+        let whole = Self {
+            values: self.values.iter().copied().chain(rest).collect(),
+            keeper: self.keeper(),
+        };
+        let (words, stated) = whole.stated(typed)?;
         let mut list = match &self.keeper.path {
-            Some(path) => format!("The file of settings is {}\n", path.display()),
+            Some(path) => format!(
+                "The file of settings is {}\nWhat is about saving is in {}\n",
+                path.display(),
+                super::later(path).display()
+            ),
             None => "No file of settings is read or written.\n".to_owned(),
         };
-        for owed in &self.keeper.owed {
+        for owed in self.keeper.owed.iter().chain(&troubles) {
             let _ = writeln!(list, "note: {owed}"); // Writing into a string does not fail.
         }
         list.push('\n');
         for name in Name::all() {
             let from = if stated.contains(&name) {
                 "the command line"
-            } else if self.values.iter().any(|value| value.name() == name) {
+            } else if whole.values.iter().any(|value| value.name() == name) {
                 "the file"
             } else {
                 "as delivered"
@@ -211,6 +244,7 @@ impl AtLaunch {
 fn names_of(constant: &'static str, typed: &OsStr) -> Result<Vec<Name>, SettingError> {
     let one = LOOKS
         .into_iter()
+        .chain(RESTS)
         .chain(Act::ALL.map(|act| (word_of(act), Name::Act(act))))
         .find(|(word, _)| *word == constant);
     if let Some((_, name)) = one {
@@ -236,8 +270,7 @@ fn names_of(constant: &'static str, typed: &OsStr) -> Result<Vec<Name>, SettingE
 }
 
 /// One sentence for everything that is wrong with the file's lines, or none.
-fn told(keeper: &Keeper, troubles: &[super::Trouble]) -> Option<String> {
-    let path = keeper.path.as_ref()?;
+pub(super) fn told(path: &Path, troubles: &[super::Trouble]) -> Option<String> {
     if troubles.is_empty() {
         return None;
     }
@@ -257,10 +290,10 @@ fn told(keeper: &Keeper, troubles: &[super::Trouble]) -> Option<String> {
     ))
 }
 
-/// Reads `word` where it is one of the three command-line words that are no level, with the constant
+/// Reads `word` where it is one of the command-line words that are no level, with the constant
 /// it begins with.
 pub(crate) fn look(word: &str) -> Option<(&'static str, Result<Value, SettingError>)> {
-    LOOKS.into_iter().find_map(|(constant, name)| {
+    LOOKS.into_iter().chain(RESTS).find_map(|(constant, name)| {
         let value = word.strip_prefix(constant)?;
         let read = name.value(value).ok_or_else(|| SettingError::NotALook {
             word: constant,

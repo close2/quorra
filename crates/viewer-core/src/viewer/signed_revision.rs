@@ -16,9 +16,10 @@
 //! does with an open document.
 
 use pdf_model::restriction::Operation;
+use pdf_syntax::{Document, ObjectId};
 
 use super::{Arriving, Route, Viewer};
-use crate::open::Open;
+use crate::open::{EarlierView, Open};
 use crate::{DocumentId, Event};
 
 /// The open document's signatures, in the order [`crate::Command::OpenSignedRevision`] counts
@@ -64,6 +65,37 @@ pub(super) fn named(open: &Open) -> Vec<String> {
         .collect()
 }
 
+/// The most fields between a widget and the one that states its value. A form nests two or three deep.
+const FIELDS_ABOVE: usize = 32;
+
+/// The place of the signature `widget` shows: the `/V` it states or inherits (§12.7.4.1, Table 226),
+/// where that is one of the document's [`signatures`].
+pub(super) fn shown_by(open: &Open, widget: ObjectId) -> Option<usize> {
+    let document = &open.opened;
+    let mut field = document.get(widget);
+    if document
+        .get_key(field.as_dict()?, "Subtype")
+        .as_name()?
+        .as_bytes()
+        != b"Widget"
+    {
+        return None;
+    }
+    for _ in 0..FIELDS_ABOVE {
+        let stated = field.as_dict()?;
+        let value = document.get_key(stated, "V");
+        if let Some(value) = value.as_dict() {
+            let shown = pdf_signature::signature::read(document, value)?;
+            return signatures(open)
+                .iter()
+                .position(|signature| signature.is_the_same_signature_as(&shown));
+        }
+        let above = document.get_key(stated, "Parent");
+        field = above;
+    }
+    None
+}
+
 impl Viewer {
     /// [`crate::Command::OpenSignedRevision`]: the prefix signature `signature` of `of` signed,
     /// opened as document `id` and marked read-only.
@@ -107,42 +139,97 @@ impl Viewer {
         // Named as that revision names it: a later one may have written the dictionary again.
         let named = sentence(signature, comparison.stated());
         let updates = comparison.updates_after();
+        // NOTE 1 has the state recreated "if the signature is valid". Where the signature does not fit
+        // the bytes it is for, nobody can say that they are what was signed.
+        let holds = crate::signed::against_the_signature(
+            chosen.integrity(open.opened.bytes()),
+            &pdf_signature::verdict::Binding::of_range(chosen, open.opened.bytes()),
+            &chosen.authenticity(open.opened.bytes()),
+        )
+        .is_empty();
+        let what = if holds {
+            format!("the document as {named} signed it")
+        } else {
+            format!(
+                "the part of the file {named} is for. That signature does not fit it, so this may \
+                 not be what was signed"
+            )
+        };
         let note = format!(
-            "this document is shown as {named} signed it — the revision ISO 32000-2 §12.8.1 NOTE 1 \
-             says can be recreated — and is read-only: no edit, save, form reset, import, \
-             submission's answer or script changes it; {updates} incremental update(s) after it \
-             (§7.5.6) are not shown"
+            "this is {what}. It can be read and not changed; {updates} later save(s) of the file are \
+             not shown (ISO 32000-2 §12.8.1 NOTE 1, §7.5.6)"
         );
-        // The document the comparison read, and not its bytes for a host to open again: it is open
-        // by the key the current one was opened by, so no password is asked and no other bytes can
-        // answer for it (ADR 10043). Any open ends a file held for its password, and a question about
-        // an earlier file under this name is about nothing now.
-        self.locked = None;
-        self.arriving.remove(&id);
-        let mut view = Open::around(comparison.into_signed_revision());
-        // Marked before anything is asked about it, so that a view held for §12.11.6's question is as
-        // read-only after the `yes` as one opened at once (ADR 10041).
-        view.signed_view = Some(named);
-        self.take_in(
+        let shown = crate::ShownAsSigned {
+            name: crate::signed::name(comparison.stated()),
+            at: crate::signed::date(comparison.stated()),
+            holds,
+        };
+        let how = format!("as {named} signed it");
+        let place = open.viewing();
+        self.show_as_it_was(
             id,
-            Arriving::of(view, None, Route::Host, Some(note)),
+            comparison.into_signed_revision(),
+            EarlierView {
+                how,
+                signed: Some(shown),
+            },
+            place,
+            note,
             events,
         );
     }
 
-    /// The refusal of an edit or a save on a signed revision, which is read-only, or `None` for
+    /// Opens `document`, a state that the file of an open document was in, as document `id`: to be read
+    /// and not changed, at the `place` the person is at in the other, as far as it has the page. `note`
+    /// says what it is.
+    ///
+    /// The one way such a state is opened, whether a signature's ([`Self::open_signed_revision`]) or a
+    /// save's ([`Self::open_earlier_state`]).
+    ///
+    /// It takes the document that was read, and not its bytes for a host to open again: it is open by
+    /// the key the other was opened by, so no password is asked and no other bytes can answer for it
+    /// (ADR 10043).
+    pub(super) fn show_as_it_was(
+        &mut self,
+        id: DocumentId,
+        document: Document,
+        what: EarlierView,
+        place: crate::Viewing,
+        note: String,
+        events: &mut Vec<Event>,
+    ) {
+        // Any open ends a file held for its password, and a question about an earlier file under this
+        // name is about nothing now.
+        self.locked = None;
+        self.arriving.remove(&id);
+        let mut view = Open::around(document);
+        // Marked before anything is asked about it, so that a view held for §12.11.6's question is as
+        // read-only after the `yes` as one opened at once (ADR 10041).
+        view.signed_view = Some(what);
+        // At the place one was looking at (ADR 10906).
+        let last = view.pages().len().saturating_sub(1);
+        let place = crate::Viewing {
+            page: place.page.min(last),
+            ..place
+        };
+        let mut arriving = Arriving::of(view, None, Route::Host, Some(note));
+        arriving.view = Some(place);
+        self.take_in(id, arriving, events);
+    }
+
+    /// The refusal of an edit or a save on an earlier state of a file, which is read-only, or `None` for
     /// any other document (ADR 3992).
     ///
     /// Asked before the reader's restriction levels, because it is not a restriction a document
     /// asserts and no level turns it off: the view is the file as somebody signed it, and an edit
     /// to it would be a document nobody signed shown under that signature's name.
     pub(super) fn read_only(&self, id: DocumentId, operation: Operation) -> Option<Event> {
-        let named = self.documents.get(&id)?.signed_view.as_deref()?;
+        let how = &self.documents.get(&id)?.signed_view.as_ref()?.how;
         Some(Event::Refused {
             document: id,
             operation,
             notes: vec![format!(
-                "this view shows the document as {named} signed it and is read-only; open the \
+                "this view shows the document {how} and is read-only; open the \
                  file itself for {}",
                 operation.as_str()
             )],

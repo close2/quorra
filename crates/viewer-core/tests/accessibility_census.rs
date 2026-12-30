@@ -1957,11 +1957,17 @@ fn whole_population_floors(census: &Census, specifications: &[String]) {
         // no other document's characters moved.
         // 348 214 → 343 504 with ADR 9764, the same characters: 3 335 of them are the turned table
         // headings of `ITU-T-H.264-202606.pdf`, which were a line a letter.
-        gate_ratchet::floor("lines, whole population", census.lines, 343_504);
+        // ADR 11418: a line stands on its baseline whatever its fonts reach below it, and a smaller
+        // mark raised or lowered beside a word is in the word's line, so words in another font and
+        // formulas with their indices are no longer cut. Half of what came together is the formulas
+        // of `IOGP-373-07-02-2026-07-v74.pdf`.
+        gate_ratchet::floor("lines, whole population", census.lines, 321_969);
         // ADR 2086: a code whose span is the span of the line's last character is that character,
         // so §14.9.4's replacement is spoken once rather than once per code it covers — 126 fewer
         // characters over the population, the same lines and elements. ADR 2976, above: 92 fewer.
-        gate_ratchet::floor("characters, whole population", census.characters, 9_193_396);
+        // ADR 11418: a replacement whose codes are no longer cut into lines is spoken once for them:
+        // eight in the contents of ISO/TS 32001 and 32002, and the four the tracked floor names.
+        gate_ratchet::floor("characters, whole population", census.characters, 9_193_384);
         // `issue21579.pdf` and `encrypted-attachment.pdf` open with the passwords
         // `corpus_passwords.rs` publishes (ADRs 1377 and 1534), so each one's untagged page is in
         // this population as it is in the tracked one.
@@ -2369,8 +2375,12 @@ fn ratchet(
     // 2502 → 2326 with ADR 9764: a line runs in any direction, so text turned on the page is a line
     // and no longer one line a character: 112 of the 176 are `issue14497.pdf`'s and 53
     // `pr20043.pdf`'s. The same characters and the same elements.
-    gate_ratchet::floor("lines", tracked_census.lines, 2326);
-    gate_ratchet::floor("characters", tracked_census.characters, 31_436);
+    // ADR 11418: a line stands on its baseline, with the smaller marks raised or lowered beside it:
+    // words in another font, footnote numbers and exponents are in their lines. The four characters
+    // are `bug1997343.pdf`'s logotypes, whose one §14.9.4 replacement was spoken once for each line
+    // the letters of the logotype were cut into.
+    gate_ratchet::floor("lines", tracked_census.lines, 2241);
+    gate_ratchet::floor("characters", tracked_census.characters, 31_432);
     // §7.6.6's `/AuthEvent` is read against Table 25, whose next sentence is "if authorization
     // fails, the event shall fail". `encrypted-attachment.pdf` states no `/AuthEvent`, so Table
     // 25's default `DocOpen` requires the key before the document opens (ADR 1040); the key is

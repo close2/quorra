@@ -2004,7 +2004,9 @@ pub unsafe extern "C" fn quorra_window_attachments_read(
     hand_over(window.reads().attachments(), panel)
 }
 
-/// §14.3's information of the document in front, as [`quorra_properties_read`](super::quorra_properties_read) hands it over.
+/// §14.3's information of the document in front, as [`quorra_properties_read`](super::quorra_properties_read) hands it over,
+/// and beneath it *What I Changed* where [`quorra_window_changes_in_sight`](super::quorra_window_changes_in_sight) says
+/// that somebody sees it.
 ///
 /// # Safety
 ///
@@ -2017,7 +2019,7 @@ pub unsafe extern "C" fn quorra_window_properties_read(
     let (Some(window), Some(panel)) = (window.as_ref(), panel.as_mut()) else {
         return Status::NullArgument.code();
     };
-    hand_over(window.reads().properties(), panel)
+    hand_over(window.document_panel(), panel)
 }
 
 /// §12.4.3's article threads of the document in front, as [`quorra_articles_read`](super::quorra_articles_read) hands them

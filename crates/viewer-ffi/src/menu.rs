@@ -10,8 +10,6 @@
 //! show them. The list grows with the library, so a caller keeps no number of a row beyond the
 //! library it read it from.
 
-use std::sync::LazyLock;
-
 use pdf_render::{Path, PathCommand};
 use viewer_host::command_search::chord_words;
 use viewer_host::menu::{self, Entry, Submenu};
@@ -39,6 +37,8 @@ impl MenuFlags {
     pub const TOOL: u32 = 8;
     /// Shape: a button for it can stand as on, [`Self::LIT`].
     pub const HOLDS: u32 = 16;
+    /// Shape: its name in a menu and its tip say what it would do now, `quorra_window_menu_text`.
+    pub const STEPS: u32 = 32;
     /// State: it can do nothing now, and `quorra_window_menu_reason` says why.
     pub const DIMMED: u8 = 1;
     /// State: what it switches is on, which a menu shows with a tick.
@@ -47,12 +47,9 @@ impl MenuFlags {
     pub const LIT: u8 = 4;
 }
 
-/// The rows, in the order the menus show them.
-static ROWS: LazyLock<Vec<&'static Entry>> = LazyLock::new(|| menu::with_a_copy().collect());
-
-/// The rows of the menus, heading by heading.
-pub(crate) fn rows() -> &'static [&'static Entry] {
-    &ROWS
+/// The rows of the menus, heading by heading, in the order the menus show them.
+pub(crate) const fn rows() -> &'static [Entry] {
+    menu::ENTRIES
 }
 
 /// What is read of a row: `QUORRA_MENU_*`.
@@ -140,7 +137,11 @@ pub(crate) fn shape(entry: &Entry) -> (u32, u32) {
         | flag(entry.is_switch(SYSTEM), MenuFlags::SWITCH)
         | flag(!tools::stands_without_words(entry), MenuFlags::WORDS)
         | flag(tools::is_a_tool(entry), MenuFlags::TOOL)
-        | flag(tools::can_stand_as_on(entry, SYSTEM), MenuFlags::HOLDS);
+        | flag(tools::can_stand_as_on(entry, SYSTEM), MenuFlags::HOLDS)
+        | flag(
+            matches!(entry.needs, menu::Needs::ToUndo | menu::Needs::ToRedo),
+            MenuFlags::STEPS,
+        );
     (u32::from(entry.heading.letter()), flags)
 }
 

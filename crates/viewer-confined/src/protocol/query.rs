@@ -96,6 +96,9 @@ mod query_kind {
     // to delete, move or resize, asked by the window that draws the handles.
     pub(in crate::protocol) const ANNOTATION_AT: u8 = 46;
     pub(in crate::protocol) const ANNOTATION_OBJECT: u8 = 47;
+    // Page one's largest line, which *About* offers as a title. It crosses because the worker holds the
+    // letters of the page (ADR 11314).
+    pub(in crate::protocol) const TITLE_ON_THE_PAGE: u8 = 48;
 }
 
 /// What a host that asks for a frame holds already, which the answer may name instead of sending: the
@@ -269,6 +272,9 @@ pub(crate) fn encode_query(query: Query<'_>) -> Result<Vec<u8>, Uncarried> {
         Query::Properties => {
             writer.u8(k::PROPERTIES);
         }
+        Query::TitleOnThePage => {
+            writer.u8(k::TITLE_ON_THE_PAGE);
+        }
         Query::Opening => {
             writer.u8(k::OPENING);
         }
@@ -370,6 +376,7 @@ pub(crate) enum PlainQuery {
     PrintPage(usize),
     PrintSize(usize),
     Properties,
+    TitleOnThePage,
     Opening,
     Preferences,
     Popups,
@@ -432,6 +439,7 @@ impl OwnedQuery {
                 PlainQuery::PrintPage(index) => Query::PrintPage(index),
                 PlainQuery::PrintSize(index) => Query::PrintSize(index),
                 PlainQuery::Properties => Query::Properties,
+                PlainQuery::TitleOnThePage => Query::TitleOnThePage,
                 PlainQuery::Opening => Query::Opening,
                 PlainQuery::Preferences => Query::Preferences,
                 PlainQuery::Popups => Query::Popups,
@@ -519,6 +527,7 @@ pub(crate) fn decode_query(bytes: &[u8]) -> Result<OwnedQuery, ProtocolError> {
         k::PRINT_PAGE => OwnedQuery::Plain(PlainQuery::PrintPage(reader.usize("a page index")?)),
         k::PRINT_SIZE => OwnedQuery::Plain(PlainQuery::PrintSize(reader.usize("a page index")?)),
         k::PROPERTIES => OwnedQuery::Plain(PlainQuery::Properties),
+        k::TITLE_ON_THE_PAGE => OwnedQuery::Plain(PlainQuery::TitleOnThePage),
         k::OPENING => OwnedQuery::Plain(PlainQuery::Opening),
         k::PREFERENCES => OwnedQuery::Plain(PlainQuery::Preferences),
         k::POPUPS => OwnedQuery::Plain(PlainQuery::Popups),

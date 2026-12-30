@@ -3,9 +3,12 @@
 # 11172, 11173, 11204, 11205). Keys are typed only where a key is what is asked about: the letters of Alt,
 # Alt+Q and Enter in the list. The menu under the pointer (ADR 11232) is asked for with the pointer, with
 # its keys and with a finger, on a small document this script writes. So are the line above the page (ADR
-# 11272), the turned view (11273) and the side panel (11274). Every window but those the settings are about is
-# started as delivered, so that none depends on what an earlier one kept; the settings file of this account is
-# put aside for those and put back (ADR 11275).
+# 11272), the turned view (11273) and the side panel (11274), and the bar of a task (11323). Saving, What I
+# Changed and what was not saved (ADRs 11320 to 11322) are asked about on a document of their own, one window of
+# which is ended by its number with a change in it. A file somebody signed has the clean copy, the earlier
+# states and the menu over a signature asked of it (ADRs 11330, 11332 and 11388). Every window but those the settings are about is
+# started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
+# its lists of unsaved changes are put aside for those and put back (ADR 11275).
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -113,6 +116,8 @@ function Get-Pattern($one, $pattern) {
 # Presses a button or a menu's row, as a screen reader does.
 function Press($one) { (Get-Pattern $one $invoke).Invoke() }
 
+# A caller that calls something of its own `$window` hides the program's place from this: PowerShell looks a name up
+# where the call stands, and does not tell `$window` from `$Window`.
 function Start-Window([string[]]$words, [switch]$Kept) {
   if (-not $Kept) { $words = @('--as-delivered') + $words }
   $given = @{ FilePath = (Resolve-Path $Window).Path; PassThru = $true }
@@ -309,6 +314,50 @@ function Push([int]$process, [double]$x, [double]$y, [switch]$Right) {
 function Type-Keys([string]$keys) {
   [System.Windows.Forms.SendKeys]::SendWait($keys)
   Start-Sleep -Milliseconds 600
+}
+
+# Words into the field for text of that page, and the keyboard back to the page, which ends the typing.
+function Fill([int]$process, [string]$words) {
+  $field = Wait-For $process { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60
+  $field.Element.SetFocus()
+  (Get-Pattern $field $value).SetValue($words)
+  Push $process 600 40
+}
+# The field's words; where the caller names the words an act should leave there, the field has twelve
+# seconds to come to them, since the window answers an act after the press has returned.
+function Read-Field([int]$process, [string]$wanted) {
+  $deadline = (Get-Date).AddSeconds(12)
+  do {
+    $has = (Get-Pattern (Wait-For $process { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60) $value).Current.Value
+    if (-not $wanted -or $has -eq $wanted) { break }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+  $has
+}
+# What these three look for is not called $like: Wait-For runs the block they give it, and there that name is
+# Wait-For's own, the block itself.
+function Get-Button([int]$process, [string]$called, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'Button' } $seconds
+}
+function Get-Text([int]$process, [string]$called, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'Text' } $seconds
+}
+# A command by its words, from the list of all of them.
+function Run-Command([int]$process, [string]$words) {
+  Type-Keys '%q'
+  (Get-Pattern (Wait-For $process { $_.Name -eq 'Find a Command' -and $_.Kind -eq 'Edit' }) $value).SetValue($words)
+  Start-Sleep -Milliseconds 500
+  Type-Keys '{ENTER}'
+  Start-Sleep -Milliseconds 500
+}
+# A row of the list What I Changed.
+function Get-Change([int]$process, [string]$called, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'ListItem' } $seconds
+}
+function Click-On($one) {
+  $at = $one.Element.Current.BoundingRectangle
+  [Quorra.Hand]::Click([int]($at.Left + $at.Width / 2), [int]($at.Top + 12), $false)
+  Start-Sleep -Milliseconds 900
 }
 
 # The menu that is open under a name: its lines, and where it is.
@@ -852,6 +901,36 @@ try {
     $inner = @(Read-Elements $id | Where-Object Name -match 'quorra_[a-z]|Exception' | ForEach-Object Name)
     Verdict ($inner.Count -eq 0) 'and the window shows nobody the name of an inner function' ($inner -join ', ')
   }
+
+  # The row and the bar of a task: the page stays where it is, whichever task is taken up.
+  Step 'the bar of a task' {
+    Push $id 600 40
+    Type-Keys '{F4}'
+    Press (Wait-For $id { $_.Name -eq 'Small in One Row' -and $_.Kind -eq 'Button' })
+    $null = Wait-For $id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' }
+    Start-Sleep -Seconds 1
+    $task = Wait-For $id { $_.Name -eq 'Task' -and $_.Kind -eq 'ComboBox' }
+    foreach ($name in 'Comment', 'Edit', 'Form', 'Sign', 'Document') {
+      $before = Get-Spot $id 60 110
+      $buttons = @(Read-Elements $id | Where-Object Kind -eq 'Button' | ForEach-Object Name)
+      (Get-Pattern $task $expand).Expand()
+      (Get-Pattern (Wait-For $id { $_.Name -eq $name -and $_.Kind -eq 'ListItem' }) $selection).Select()
+      (Get-Pattern $task $expand).Collapse()
+      Start-Sleep -Milliseconds 900
+      $after = Get-Spot $id 60 110
+      $new = @(Read-Elements $id | Where-Object Kind -eq 'Button' | ForEach-Object Name | Where-Object { $_ -and $_ -notin $buttons })
+      Verdict ($new.Count -gt 0) "the task $name has a bar" ($new -join ', ')
+      Verdict ($before.Y -eq $after.Y -and $before.X -eq $after.X) 'and the page stays where it is' `
+        "the field from $($before.X), $($before.Y) to $($after.X), $($after.Y)"
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'and the bar ends inside the window' $inside.Found
+      Shoot "task-$($name.ToLowerInvariant())"
+    }
+    Push $id 600 40
+    Type-Keys '+{F6}'
+    $at = Get-Focus
+    Verdict ($at -in ($new | ForEach-Object { "Button '$_'" })) 'Shift+F6 goes from the page to the bar above it' $at
+  }
 } finally {
   if (-not $told.HasExited) { Stop-Process -Id $id -Force }
   else { Verdict $false 'the window with the line is still there at the end' "it exited with $($told.ExitCode)" }
@@ -871,6 +950,17 @@ function Get-Size($window) {
 $settings = Join-Path $env:LOCALAPPDATA 'quorra\settings.txt'
 $aside = "$settings.aside-by-the-check"
 if (Test-Path $settings) { Move-Item $settings $aside }
+# Where a save goes is kept in a file of its own.
+$saving = Join-Path $env:LOCALAPPDATA 'quorra\settings-saving.txt'
+$savingAside = "$saving.aside-by-the-check"
+if (Test-Path $saving) { Move-Item $saving $savingAside }
+$unsaved = Join-Path $env:LOCALAPPDATA 'quorra\unsaved'
+$unsavedAside = "$unsaved.aside-by-the-check"
+if (Test-Path $unsaved) { Move-Item $unsaved $unsavedAside }
+$mine = Join-Path ([IO.Path]::GetTempPath()) 'quorra-to-be-saved.pdf'
+$besideMine = Join-Path ([IO.Path]::GetTempPath()) 'quorra-to-be-saved.edited*.pdf'
+Remove-Item $besideMine -ErrorAction SilentlyContinue
+New-Document $mine
 $open = @()
 try {
   Step 'the size kept' {
@@ -929,10 +1019,144 @@ try {
     $lines = @(Get-Content $list)
     Verdict ($asked.ExitCode -eq 0 -and $lines.Count -gt 3) '--settings lists the settings and opens no window' "it ended with $($asked.ExitCode): $($lines -join '; ')"
   }
+
+  # A person who has said nothing yet: the file of settings is a new one.
+  if (Test-Path $settings) { Remove-Item $settings }
+  if (Test-Path $saving) { Remove-Item $saving }
+  $one = Start-Window "`"$mine`"" -Kept
+  $open += $one
+  $id = $one.Id
+  Step 'the first save' {
+    $null = Wait-For $id { $_.Name -eq 'Read' -and $_.Kind -eq 'TabItem' } 120
+    Set-Size $id $wide 760
+    $before = [IO.File]::ReadAllBytes($mine)
+    Fill $id 'Ada'
+    Type-Keys '^s'
+    $into = Get-Button $id 'Into This File'
+    $next = Get-Button $id 'Beside It'
+    Verdict ($null -ne $into -and $null -ne $next) 'the first save asks where saves go' "'$($into.Name)' and '$($next.Name)'"
+    Shoot 'save-asks'
+    Verdict ([IO.File]::ReadAllBytes($mine).Length -eq $before.Length) 'and writes nothing before the answer' "$($before.Length) bytes"
+    Press $into
+    $said = Get-Text $id 'Saved*'
+    $after = [IO.File]::ReadAllBytes($mine)
+    $begins = $after.Length -gt $before.Length -and [Linq.Enumerable]::SequenceEqual([byte[]]$after[0..($before.Length - 1)], $before)
+    Verdict ($null -ne $said -and $begins -and [Text.Encoding]::Latin1.GetString($after).Contains('(Ada)')) `
+      'Into This File writes behind everything that was in the file' "'$($said.Name)', $($before.Length) bytes and then $($after.Length)"
+    Shoot 'saved'
+    $kept = if (Test-Path $saving) { (Get-Content $saving) -join '; ' } else { 'no file' }
+    Verdict ($kept -match 'into-the-file') 'and the answer is kept' $kept
+  }
+  Step 'a save of a file another program holds' {
+    $holds = [IO.File]::Open($mine, 'Open', 'Read', 'ReadWrite')
+    try {
+      $before = [IO.File]::ReadAllBytes($mine).Length
+      Fill $id 'Grace'
+      Type-Keys '^s'
+      $said = Get-Text $id 'The file itself was left as it is.*'
+      $asked = Get-Button $id 'Into This File' 1
+      $written = @(Get-ChildItem $besideMine)
+      Verdict ($null -ne $said -and $null -eq $asked -and $written.Count -eq 1 -and [IO.File]::ReadAllBytes($mine).Length -eq $before) `
+        'it goes beside the file, which stays as it is, and nothing is asked again' "'$($said.Name)'; $($written.Name -join ', ')"
+      Shoot 'saved-beside'
+      Press (Get-Button $id 'Why[?]')
+      $why = Get-Text $id '*another program has it open*'
+      Verdict ($null -ne $why) 'and says why' "'$($why.Name)'"
+      Type-Keys '{ESC}'
+    } finally { $holds.Dispose() }
+  }
+  Step 'What I Changed' {
+    Push $id 600 40
+    Fill $id 'Hedy'
+    Run-Command $id 'what i changed'
+    $line = Get-Change $id '*Hedy*'
+    $focus = Get-Focus
+    Verdict ($null -ne $line -and $focus -like 'ListItem*Hedy*') 'the command shows the list with the keyboard on the newest line' "'$($line.Name)', the keyboard at $focus"
+    if ($line) {
+      $row = $line.Element.Current.BoundingRectangle
+      $text = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+      $says = @($line.Element.FindAll('Descendants', $text) | Where-Object { $_.Current.Name -match 'Hedy|^Page' } | ForEach-Object { $_.Current.BoundingRectangle })
+      Verdict ($says.Count -eq 2 -and $says[0].Left -eq $says[1].Left -and $says[1].Bottom -le $row.Bottom - 2) `
+        'its second line begins beneath the first and ends inside the row' `
+        "$(($says | ForEach-Object { "from $($_.Left) down to $($_.Bottom)" }) -join ', ') in a row down to $($row.Bottom)"
+    }
+    Shoot 'what-i-changed'
+    $undo = Wait-For $id { $_.Name -eq 'Undo' -and $_.Kind -eq 'Button' }
+    Verdict ($undo.Help -like 'Takes back:*Hedy*') 'Undo says what it will take back' "'$($undo.Help)'"
+    Press (Get-Button $id 'Unfold *Hedy*')
+    $out = Get-Change $id 'Take This One Out'
+    Shoot 'what-i-changed-open'
+    Click-On $out
+    $line = Get-Change $id '*Hedy*taken out*'
+    $has = Read-Field $id 'Grace'
+    Verdict ($null -ne $line -and $has -eq 'Grace') 'a change taken out of the middle is gone from the page and struck through in the list' "'$($line.Name)'; the field has '$has'"
+    $undo = Wait-For $id { $_.Name -eq 'Undo' -and $_.Kind -eq 'Button' }
+    Press $undo
+    $has = Read-Field $id 'Hedy'
+    Verdict ($has -eq 'Hedy') 'and Undo brings it back' "the field has '$has'"
+    Type-Keys '^y'
+    $has = Read-Field $id 'Grace'
+    Verdict ($has -eq 'Grace') 'Ctrl+Y takes it out again, which the field shows' "the field has '$has'"
+    Type-Keys '^z'
+    $has = Read-Field $id 'Hedy'
+    Verdict ($has -eq 'Hedy') 'and Ctrl+Z brings it back' "the field has '$has'"
+    Set-Clipboard -Value 'nothing yet'
+    Click-On (Get-Change $id 'Copy the List')
+    $copied = (Get-Clipboard) -join '; '
+    Verdict ($copied -like '*Hedy*') 'the list is copied as text' $copied
+    Shoot 'what-i-changed-after'
+  }
+  Step 'a window that is ended with a change in it' {
+    # Written three seconds after the change, by a thread of its own; there may be one of an earlier change.
+    Start-Sleep -Seconds 5
+    $deadline = (Get-Date).AddSeconds(20)
+    do { Start-Sleep -Seconds 1; $lists = @(Get-ChildItem $unsaved -Filter '*.list' -ErrorAction SilentlyContinue) }
+    while ($lists.Count -eq 0 -and (Get-Date) -lt $deadline)
+    Verdict ($lists.Count -gt 0) 'what is not saved is written down' "$($lists.Count) file(s) in $unsaved"
+    $few = 'S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $may = @(foreach ($place in @($unsaved) + $lists.FullName) {
+        (Get-Acl $place).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }
+      }) | Sort-Object -Unique
+    Verdict (-not ($may | Where-Object { $_ -notin $few })) 'where nobody but the person, the system and its administrators may look' ($may -join ', ')
+    Stop-Process -Id $id -Force
+    $null = $one.WaitForExit(20000)
+
+    $script:again = Start-Window "`"$mine`"" -Kept
+    $script:open += $again
+    $script:id = $again.Id
+    $back = Get-Button $id 'Put * Back' 120
+    $look = Get-Button $id 'Look First'
+    $away = Get-Button $id 'Throw Away'
+    Verdict ($null -ne $back -and $null -ne $look -and $null -ne $away) 'the next window offers it, to be put back, looked at or thrown away' `
+      "'$($back.Name)', '$($look.Name)', '$($away.Name)'"
+    $has = Read-Field $id 'Ada'
+    Verdict ($has -eq 'Ada') 'over the file as it was saved' "the field has '$has'"
+    Shoot 'left-unsaved'
+    Press $back
+    $deadline = (Get-Date).AddSeconds(20)
+    do { Start-Sleep -Milliseconds 500; $has = Read-Field $id } while ($has -ne 'Hedy' -and (Get-Date) -lt $deadline)
+    Verdict ($has -eq 'Hedy') 'and puts it back' "the field has '$has'"
+    Push $id 600 40
+    Type-Keys '^s'
+    $null = Get-Text $id 'Saved*'
+    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($mine))
+    Start-Sleep -Seconds 1
+    $left = @(Get-ChildItem $unsaved -Filter '*.list' -ErrorAction SilentlyContinue)
+    Verdict ($text.Contains('(Hedy)') -and $left.Count -eq 0) 'and a save writes it into the file, after which nothing is kept' "$($left.Count) file(s) left"
+    Shoot 'put-back'
+    Close-Window $again
+    Wait-Until-Closed $again
+  }
 } finally {
   $open | Where-Object { -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force }
+  if (Test-Path $unsaved) { Remove-Item $unsaved -Recurse }
+  if (Test-Path $unsavedAside) { Move-Item $unsavedAside $unsaved }
+  Remove-Item $mine, $besideMine -ErrorAction SilentlyContinue
   if (Test-Path $settings) { Remove-Item $settings }
   if (Test-Path $aside) { Move-Item $aside $settings }
+  if (Test-Path $saving) { Remove-Item $saving }
+  if (Test-Path $savingAside) { Move-Item $savingAside $saving }
 }
 
 $empty = Start-Window @()
@@ -955,11 +1179,132 @@ try {
   if (-not $empty.HasExited) { Stop-Process -Id $id -Force }
 }
 
+# A letter somebody signed, and commented on since: two states of one file, a signature with a menu, and
+# something to leave out of a copy that is sent.
+$signed = Join-Path ([IO.Path]::GetTempPath()) 'quorra-signed-letter.pdf'
+Copy-Item (Join-Path $PSScriptRoot '../crates/pdf-signature/tests/fixtures/signed/16-valid-then-comment-added.pdf') $signed
+
+# The name in the window's own bar, waited for.
+function Get-Title([int]$process, [string]$wanted) {
+  $deadline = (Get-Date).AddSeconds(20)
+  do {
+    $name = try { (Get-Window $process).Name } catch { '' }
+    if ($name -like $wanted) { break }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+  $name
+}
+
+# What a document says of itself typed into its row, the page's field asked for, and what a signed file adds:
+# the ticks of a clean copy, its earlier states and the menu over its signature (ADRs 11312, 11330, 11332 and
+# 11388).
+function Show-Papers([string]$look) {
+  $papers = Start-Window "`"$things`""
+  $id = $papers.Id
+  try {
+    $null = Get-Spot $id 0 0
+    Set-Size $id $wide 760
+    Step "Go to Page in $look" {
+      Push $id 600 40
+      Run-Command $id 'go to page'
+      $focus = Get-Focus
+      Verdict ($focus -eq "Edit 'Page'") 'Go to Page puts the keyboard into the field with the number' "the keyboard at $focus"
+      Type-Keys '2{ENTER}'
+      $back = Wait-For $id { $_.Name -eq 'Back' -and $_.Kind -eq 'Button' -and $_.Status -ne 'Unavailable' }
+      Verdict ($null -ne $back) 'and after it Back can be pressed' "'$($back.Name)' $($back.Status)"
+      Press $back
+      $page = Read-Page $id
+      $ahead = Wait-For $id { $_.Name -eq 'Forward' -and $_.Kind -eq 'Button' -and $_.Status -ne 'Unavailable' }
+      Verdict ($page.Words -eq '1' -and $null -ne $ahead) 'which goes back, and then Forward can' "page '$($page.Words)', '$($ahead.Name)' $($ahead.Status)"
+    }
+    Step "About in $look" {
+      Push $id 600 40
+      Run-Command $id 'about'
+      $title = Get-Change $id 'Title:*'
+      Verdict ($null -ne $title) 'About has a row for the title' "'$($title.Name)'"
+      Click-On $title
+      $line = Wait-For $id { $_.Name -eq 'Title' -and $_.Kind -eq 'Edit' }
+      $focus = Get-Focus
+      Verdict ($null -ne $line -and $focus -eq "Edit 'Title'") 'a click on it puts up a line with the keyboard in it' "the keyboard at $focus"
+      Type-Keys 'Harbour Lights'
+      Shoot "$look-about-typed"
+      Type-Keys '{ENTER}'
+      $title = Get-Change $id 'Title:*Harbour Lights*'
+      $focus = Get-Focus
+      Verdict ($null -ne $title -and $focus -like "ListItem 'Title:*") 'Enter makes that the title and gives the row the keyboard again' "'$($title.Name)', the keyboard at $focus"
+      Shoot "$look-about"
+      Type-Keys '^z'
+      $title = Get-Change $id 'Title:*nothing yet*'
+      Verdict ($null -ne $title) 'and Ctrl+Z takes it back, which the row shows' "'$($title.Name)'"
+      Click-On $title
+      $null = Wait-For $id { $_.Name -eq 'Title' -and $_.Kind -eq 'Edit' }
+      Type-Keys 'Not This{ESC}'
+      $title = Get-Change $id 'Title:*'
+      Verdict ($title.Name -like '*nothing yet*') 'Escape leaves it as it was' "'$($title.Name)'"
+    }
+  } finally {
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
+  }
+
+  $papers = Start-Window "`"$signed`""
+  $id = $papers.Id
+  try {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 120
+    Set-Size $id $wide 760
+    Step "a clean copy in $look" {
+      Run-Command $id 'save a clean copy'
+      $kinds = { $_.Kind -eq 'CheckBox' }
+      $null = Wait-For $id $kinds
+      $ticks = @(Read-Elements $id | Where-Object $kinds)
+      Verdict ($ticks.Count -eq 3 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
+        'a clean copy asks with three ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
+      Shoot "$look-clean-copy"
+      Type-Keys '{ESC}'
+    }
+    Step "earlier states in $look" {
+      Run-Command $id 'earlier states'
+      $newest = Get-Change $id '*the file as it is on the disk*'
+      $states = @(Read-Elements $id | Where-Object { $_.Kind -eq 'ListItem' -and $_.Name -match '^\d+: ' })
+      Verdict ($null -ne $newest -and $states.Count -ge 2) 'the states of the file are listed, the newest first' (($states | ForEach-Object Name) -join ', ')
+      Shoot "$look-earlier-states"
+      (Get-Pattern $states[-1] $selection).Select()
+      Press (Wait-For $id { $_.Name -eq 'Open' -and $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' })
+      $title = Get-Title $id '*in state 1*'
+      Verdict ($title -like '*in state 1 (read-only)*') 'the one that is chosen opens under a name that says which it is' "'$title'"
+      Shoot "$look-earlier-state"
+      Run-Command $id 'close tab'
+      $title = Get-Title $id '*signed-letter.pdf ? page*'
+      Verdict ($title -like '*signed-letter.pdf ? page*') 'and closed again the file itself is in front' "'$title'"
+    }
+    Step "the menu over a signature in $look" {
+      $line = $null
+      for ($at = 0; $at -lt 4 -and $null -eq $line; $at++) {
+        Type-Keys '{TAB}'
+        [Quorra.Hand]::MenuKey()
+        Start-Sleep -Milliseconds 600
+        $line = Wait-For $id { $_.Name -eq 'Show the Signed Version' -and $_.Kind -eq 'MenuItem' } 2
+        if ($null -eq $line) { Type-Keys '{ESC}' }
+      }
+      Verdict ($null -ne $line) 'the menu key on a signature offers what was signed' "'$($line.Name)' after $at time(s) Tab"
+      Shoot "$look-menu-signature"
+      Press $line
+      $title = Get-Title $id '*signed it*'
+      Verdict ($title -like '*signed it (read-only)*') 'it opens under a name that says whose it is' "'$title'"
+      $said = Get-Text $id '*signed*'
+      Verdict ($null -ne $said) 'with a line above it that says what is shown' "'$($said.Name)'"
+      Shoot "$look-as-signed"
+    }
+  } finally {
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Papers 'light'
+
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
-  $window = Start-Window "`"$things`""
-  $id = $window.Id
+  $papers = Start-Window "`"$things`""
+  $id = $papers.Id
   try {
     Step "the ribbon in $look" {
       # The window may begin so narrow for its text that its tabs are one button.
@@ -1001,14 +1346,30 @@ function Show-Look([string]$look) {
       Shoot "$look-menu-words"
       Type-Keys '{ESC}'
     }
+    Step "a save and What I Changed in $look" {
+      Fill $id 'Ada'
+      Type-Keys '^s'
+      $null = Get-Button $id 'Into This File'
+      Shoot "$look-save-asks"
+      Run-Command $id 'what i changed'
+      $null = Get-Change $id '*Ada*'
+      Shoot "$look-what-i-changed"
+      Push $id 600 40
+      Type-Keys '{F4}'
+    }
     Step "the row in $look" {
       Press (Wait-For $id { $_.Name -eq 'Small in One Row' -and $_.Kind -eq 'Button' })
       $null = Wait-For $id { $_.Name -eq 'File' -and $_.Kind -eq 'MenuItem' }
+      $task = Wait-For $id { $_.Name -eq 'Task' -and $_.Kind -eq 'ComboBox' }
+      (Get-Pattern $task $expand).Expand()
+      (Get-Pattern (Wait-For $id { $_.Name -eq 'Comment' -and $_.Kind -eq 'ListItem' }) $selection).Select()
+      (Get-Pattern $task $expand).Collapse()
     }
     Shoot "$look-row"
   } finally {
-    if (-not $window.HasExited) { Stop-Process -Id $id -Force }
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
+  Show-Papers $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

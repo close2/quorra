@@ -61,7 +61,8 @@ pub(crate) fn locate(viewports: &Viewports, point: (f32, f32)) -> Option<Located
             "the object was drawn under a singular matrix, so its bounds are no region to locate \
              a point in"
         } else {
-            "the viewport's /BBox has no extent, so it states no unit square to locate a point in"
+            "the map on this page states no size, so nothing on it can be located (ISO 32000-2 \
+             §12.9's viewport, its /BBox)"
         };
         return Some(Located::Refused(why.to_owned()));
     };

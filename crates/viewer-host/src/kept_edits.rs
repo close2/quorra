@@ -45,7 +45,10 @@
 //! is named by the number its place in the list gives it. So where one entry cannot be kept, none is
 //! ([`Stopped`]), and that is said when it happens rather than when the worker dies.
 
+mod list;
 mod unwritten;
+
+pub use list::{Codec, List, Unlisted};
 
 use std::fmt::Write as _;
 
@@ -151,6 +154,16 @@ impl Stopped {
                  your changes would be lost if the confined viewer ended: save, and open the saved \
                  file to go on"
             }
+        }
+    }
+
+    /// The same as the reason nothing is written down of them any more ([`crate::left_unsaved`]).
+    #[must_use]
+    pub const fn unlisted(self) -> &'static str {
+        match self {
+            Self::TooMuch => "there are more of them than are written down",
+            Self::Imported => "form data was imported, and that is not written down",
+            Self::Selected => "words a search had found were marked, and that is not written down",
         }
     }
 
@@ -367,6 +380,12 @@ impl Kept {
                     .saturating_add(name.len())
                     .saturating_add(description.as_ref().map_or(0, String::len)),
                 Edit::Detach { name } => name.len(),
+                Edit::SetInformation { key, value } => key
+                    .len()
+                    .saturating_add(value.as_ref().map_or(0, String::len)),
+                Edit::TakeOutMetadata { name } => {
+                    name.namespace.len().saturating_add(name.local.len())
+                }
                 Edit::SetFreeText { text, .. }
                 | Edit::SetNoteText { text, .. }
                 | Edit::Note { text, .. }
@@ -405,6 +424,16 @@ impl Kept {
             Edit::SetNoteText { .. } => "the text of a note".to_owned(),
             Edit::Attach { name, .. } => format!("the attached file {name}"),
             Edit::Detach { name } => format!("the removal of the attached file {name}"),
+            Edit::SetInformation { key, .. } => {
+                format!(
+                    "what you said of the document's {}",
+                    crate::about::spoken(key).to_lowercase()
+                )
+            }
+            Edit::TakeOutMetadata { name } => format!(
+                "the removal of {} from what is known about the document",
+                crate::about::spoken(&name.local).to_lowercase()
+            ),
             Edit::Note { .. } => "a note".to_owned(),
             Edit::Reply { .. } => "a reply".to_owned(),
             Edit::State { .. } => "a review state".to_owned(),
@@ -752,6 +781,8 @@ pub struct KeptEdits {
     restored: bool,
     /// Whether the events now read answer what was done before.
     replayed: bool,
+    /// Whether what is made again was left unsaved by an earlier sitting ([`list`]).
+    of_an_earlier_sitting: bool,
     /// Why the list was given up as the last worker ended, until what waits in the window has been
     /// given up with it.
     given_up: Option<&'static str>,
@@ -775,6 +806,10 @@ pub struct KeptEdits {
     scripts: Option<bool>,
     /// What goes to the worker ahead of the list, an exchange each.
     first: Vec<Command>,
+    /// The fields that hide what is typed into them ([`Self::hides`]).
+    hidden: std::collections::BTreeSet<QualifiedName>,
+    /// [`Self::revision`].
+    revision: u64,
 }
 
 /// Whether `command` may take the keyboard from the field it is in, so that the exchange that
@@ -1170,9 +1205,14 @@ impl KeptEdits {
     fn finished(&mut self) -> String {
         self.phase = Phase::Together;
         self.restored = true;
+        let restored = if std::mem::take(&mut self.of_an_earlier_sitting) {
+            crate::left_unsaved::ARE_BACK
+        } else {
+            RESTORED
+        };
         match std::mem::take(&mut self.untold).list() {
-            Some(names) => format!("{RESTORED}. Not made again: {names}"),
-            None => RESTORED.to_owned(),
+            Some(names) => format!("{restored}. Not made again: {names}"),
+            None => restored.to_owned(),
         }
     }
 
@@ -1328,6 +1368,7 @@ impl KeptEdits {
 
     /// Counts what the worker carried out among the person's steps.
     fn count(&mut self, act: &Act) {
+        self.revision = self.revision.wrapping_add(1);
         match act {
             Act::Edit(Edit::SetField { field, .. }) => self.unwritten.typed(field),
             // A taking out is an entry of the log like any other: an undo puts back what went.
@@ -1370,6 +1411,7 @@ impl KeptEdits {
             return;
         }
         self.bytes = bytes;
+        self.revision = self.revision.wrapping_add(1);
         self.entries.push(kept);
     }
 
@@ -1379,6 +1421,7 @@ impl KeptEdits {
             return;
         }
         self.stopped = Some(why);
+        self.revision = self.revision.wrapping_add(1);
         for kept in std::mem::take(&mut self.entries) {
             self.dropped.add(&kept);
         }
@@ -1391,6 +1434,7 @@ impl KeptEdits {
     /// The bytes `save` answered with are on the disk. A number no save here has changes nothing.
     pub fn saved(&mut self, save: SaveNumber) {
         self.unwritten.saved(save);
+        self.revision = self.revision.wrapping_add(1);
         let Some(at) = self.saves.iter().position(|(known, _)| *known == save) else {
             return;
         };
@@ -1517,6 +1561,7 @@ impl KeptEdits {
             coming_back: self.coming_back,
             standing: self.standing,
             levels: self.levels,
+            revision: self.revision.wrapping_add(1),
             ..Self::default()
         };
         names
@@ -1660,6 +1705,7 @@ impl KeptEdits {
                     standing: self.standing.wrapping_add(1),
                     // What a document departs from the window's levels in goes with it.
                     levels: (self.levels.0, RestrictionOverride::NONE),
+                    revision: self.revision.wrapping_add(1),
                     ..Self::default()
                 };
                 true
@@ -1972,6 +2018,7 @@ fn is_about_the_document(command: &Command) -> bool {
                 | Command::Print(_)
                 | Command::Extract { .. }
                 | Command::OpenSignedRevision { .. }
+                | Command::OpenEarlierState { .. }
                 | Command::Written { .. }
                 | Command::OnDisk { .. }
                 | Command::Activate(_)
@@ -2343,11 +2390,21 @@ mod tests {
 
         let _ = exchange(&mut kept, filled("a", "12"), &[]);
         let _ = exchange(&mut kept, filled("a", "123"), &[]);
-        assert!(kept.a_change_is_unwritten());
+        let _ = exchange(&mut kept, Command::Undo, &[]);
+        assert!(
+            kept.a_change_is_unwritten(),
+            "what nothing has ended is undone a value at a time"
+        );
+        let _ = exchange(&mut kept, Command::Redo, &[]);
+        let commit = Command::CommitField {
+            field: QualifiedName::root("a"),
+            by: Committing::Unstated,
+        };
+        let _ = exchange(&mut kept, commit, &[]);
         let _ = exchange(&mut kept, Command::Undo, &[]);
         assert!(
             !kept.a_change_is_unwritten(),
-            "one field's typing is one step"
+            "one field's typing is one step once it is committed"
         );
         let _ = exchange(&mut kept, Command::Redo, &[]);
         assert!(kept.a_change_is_unwritten());

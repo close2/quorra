@@ -50,6 +50,7 @@ impl App {
             // platform, a struct with no adapter in it at all — so what came "up" there was a
             // tree with nowhere to publish it. The line now asks `shortfall`, which is the same
             // function the note came from, so the two cannot disagree again.
+            // exact words: for a trace, which no window shows.
             let said = match viewer_accessibility::Bridge::shortfall() {
                 None => "accessibility bridge up",
                 Some(_) => {
@@ -140,6 +141,7 @@ impl App {
                 None => self
                     .commands
                     .aloud(&self.command_lines())
+                    .or_else(|| self.tools_aloud())
                     .or_else(|| self.line_aloud())
                     .or_else(|| self.panel_aloud()),
             };
@@ -151,6 +153,7 @@ impl App {
                 .print_panel
                 .as_ref()
                 .map(viewer_ui::chrome::panel_aloud),
+            Card::List => self.list_card.aloud(),
             Card::Archive => None,
         }
     }
@@ -273,7 +276,7 @@ impl App {
     /// that here and nothing is claimed instead.
     ///
     /// **Called when the answer can have changed and not otherwise**: on `WindowEvent::Moved`, on
-    /// `WindowEvent::Resized`, and when an assistive technology arrives. The two winit calls below
+    /// `WindowEvent::Resized`, when the page's corner moved in the window ([`App::resize_page`]), and when an assistive technology arrives. The two winit calls below
     /// are two synchronous X11 round trips — 1.8 to 3.2 ms — so a page turn, which cannot move the
     /// window, does not ask (ADR 0228), and with nobody attending nothing does (ADR 10298): the
     /// first frame and every step of a drag of the window went without an answer anybody read.

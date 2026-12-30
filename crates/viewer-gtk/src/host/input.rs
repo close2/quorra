@@ -95,6 +95,14 @@ impl Host {
                 return true;
             }
         }
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
+        if matches!(stated, viewer_host::Key::Enter)
+            && held == viewer_host::Modifiers::default()
+            && !self.a_control_has_the_keyboard()
+            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
+        {
+            return self.after_the_gesture(pointed);
+        }
         // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
         // pauses it "when activated", and this is the control that resumes it (ADR 3351).
         if matches!(stated, viewer_host::Key::Space) {
@@ -302,7 +310,7 @@ impl Host {
     }
 
     /// Gives the keyboard to the page a person has just pressed on, unless the press went into the
-    /// find bar or a note's editor — a press into one of this host's controls never reaches here
+    /// find bar, a note's editor or a text box's — a press into one of this host's controls never reaches here
     /// (ADR 1752).
     ///
     /// The page area is not a GTK control, and a press on something GTK cannot focus hands its
@@ -321,7 +329,11 @@ impl Host {
             .note_editor
             .as_ref()
             .is_some_and(|editor| editor.has_the_keyboard(focused.as_ref()));
-        if in_the_note || self.ui.find_entry.has_focus() {
+        let in_the_box = self
+            .text_box_editor
+            .as_ref()
+            .is_some_and(|editor| editor.has_the_keyboard(focused.as_ref()));
+        if in_the_note || in_the_box || self.ui.find_entry.has_focus() {
             return;
         }
         self.ui.page_area.grab_focus();
@@ -381,6 +393,10 @@ impl Host {
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
     /// applied one layer out: a binding added to [`viewer_host::keys`] fails to compile in all
     /// three hosts, so "the hosts stay level" is checked rather than agreed to.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each thing a window does, which read as the table they are"
+    )]
     pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why
@@ -409,6 +425,9 @@ impl Host {
             viewer_host::WindowAct::OpenDocument => self.choose_a_document(),
             // A file command on its chord: the same dialogue its menu entry asks for (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
+            viewer_host::WindowAct::SaveCopy => self.choose_a_copy(),
+            viewer_host::WindowAct::CleanCopy => self.ask_a_list(self.clean_copy_of_the_front()),
+            viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
@@ -455,6 +474,7 @@ impl Host {
             }
             viewer_host::WindowAct::Notices => self.show_notices(),
             viewer_host::WindowAct::FindCommand => self.find_a_command(),
+            viewer_host::WindowAct::GoToPage => self.type_a_page(),
             // **From the idle queue**: `popup` runs the button's create-popup hook synchronously,
             // and that hook fills the menu through the host this call is holding — so asked from
             // here it found the host busy, the menu stayed empty and `r` opened nothing (ADR 1453).
@@ -474,13 +494,13 @@ impl Host {
             // every platform control fits the `/Rect` the document states for it.
             viewer_host::WindowAct::FitControls => match self.fit_magnification {
                 Some(wanted) => {
-                    self.say(&format!("fitting §12.7's controls at {wanted:.3}"));
+                    self.say(&viewer_host::form::enlarged(wanted));
                     self.dispatch(Command::Zoom {
                         zoom: Zoom::Scale(wanted),
                         at: None,
                     });
                 }
-                None => self.say("every control on this page already fits its /Rect"),
+                None => self.say("every field on this page has room as it is"),
             },
             // §12.5.6.6's annotation is authored by dragging a rectangle and then typing into it:
             // the drag is `viewer_host::Annotating`'s and the typing is a `GtkTextView` (ADR 4148).
@@ -1182,6 +1202,7 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::k | Gdk::K => Stated::K,
         Gdk::l | Gdk::L => Stated::L,
         Gdk::m | Gdk::M => Stated::M,
+        Gdk::n | Gdk::N => Stated::N,
         Gdk::o | Gdk::O => Stated::O,
         Gdk::p | Gdk::P => Stated::P,
         Gdk::r | Gdk::R => Stated::R,
@@ -1279,6 +1300,7 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::K => Gdk::k,
         Stated::L => Gdk::l,
         Stated::M => Gdk::m,
+        Stated::N => Gdk::n,
         Stated::O => Gdk::o,
         Stated::P => Gdk::p,
         Stated::R => Gdk::r,

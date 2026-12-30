@@ -1,6 +1,6 @@
-//! §7.11.4's three file commands in this window: a file attached to the document or to a page,
-//! and one removed, each on its chord (`viewer_host::WindowAct::Files`) and each answered on a
-//! typed line where the toolkit windows put a dialogue.
+//! §7.11.4's three file commands in this window — a file attached to the document or to a page, and
+//! one removed — and the place of *Save a Copy…*, each on its chord and each answered on a typed
+//! line where the toolkit windows put a dialogue.
 //!
 //! The two attach lines take a path, as Ctrl + O's does and for its reason (ADR 1275): a path
 //! typed is the control a chooser is a convenience over. The remove line takes the name a file is
@@ -20,17 +20,28 @@ use viewer_ui::chrome::FindBar;
 #[derive(Debug, Default)]
 pub(crate) struct Filing {
     /// The command the line was opened for, while it is open.
-    pub(crate) files: Option<Files>,
+    pub(crate) files: Option<Asks>,
     /// The line itself, drawn in the band the find bar and Ctrl + O's line share.
     pub(crate) line: FindBar,
 }
 
+/// What the line asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asks {
+    /// One of the three file commands' name.
+    Files(Files),
+    /// The place of *Save a Copy…*, or of a clean copy without what is ticked (ADR 11330).
+    Copy(Option<viewer_host::clean::Without>),
+}
+
 /// The word in front of the box for each command.
-const fn label(files: Files) -> &'static str {
-    match files {
-        Files::AttachToDocument => "Attach to the document:",
-        Files::AttachToPage => "Attach to a page:",
-        Files::Detach => "Remove the attached file:",
+const fn label(asks: Asks) -> &'static str {
+    match asks {
+        Asks::Files(Files::AttachToDocument) => "Attach to the document:",
+        Asks::Files(Files::AttachToPage) => "Attach to a page:",
+        Asks::Files(Files::Detach) => "Remove the attached file:",
+        Asks::Copy(None) => "Save a copy as:",
+        Asks::Copy(Some(_)) => "Save a clean copy as:",
     }
 }
 
@@ -55,13 +66,7 @@ impl App {
             },
             Files::AttachToDocument | Files::AttachToPage => Vec::new(),
         };
-        self.close_the_find_bar();
-        if self.opener.shown {
-            self.opener.toggle();
-        }
-        self.filing.line = FindBar::default();
-        self.filing.line.toggle();
-        self.filing.files = Some(files);
+        self.open_the_line(Asks::Files(files));
         match files {
             // Beside the document showing, as Ctrl + O's line begins.
             Files::AttachToDocument | Files::AttachToPage => {
@@ -81,6 +86,54 @@ impl App {
             }
         }
         self.redraw();
+    }
+
+    /// The line up, empty, for what it `asks`.
+    fn open_the_line(&mut self, asks: Asks) {
+        self.close_the_find_bar();
+        if self.opener.shown {
+            self.opener.toggle();
+        }
+        self.filing.line = FindBar::default();
+        self.filing.line.toggle();
+        self.filing.files = Some(asks);
+    }
+
+    /// *Save a Copy…*: the line for its place, which starts beside the document and not on the
+    /// document itself.
+    pub(crate) fn ask_for_a_copy(&mut self, clean: Option<viewer_host::clean::Without>) {
+        self.open_the_line(Asks::Copy(clean));
+        let (directory, name) = if clean.is_some() {
+            viewer_host::clean::begins(&self.path)
+        } else {
+            viewer_host::native_window::saves::copy_begins(&self.path)
+        };
+        let beside =
+            directory.map_or_else(|| name.clone().into(), |directory| directory.join(&name));
+        self.filing.line.typed(&beside.to_string_lossy());
+        self.redraw();
+    }
+
+    /// The document in front saved as another file at `place`. This window has no dialogue that asks
+    /// before a file is written over, so it writes over none.
+    pub(crate) fn save_a_copy(
+        &mut self,
+        place: std::path::PathBuf,
+        clean: Option<viewer_host::clean::Without>,
+    ) {
+        if place.symlink_metadata().is_ok() {
+            self.said_of_a_save(Err(format!(
+                "{} is there already; nothing was written",
+                place.display()
+            )));
+            return;
+        }
+        self.copy_to = Some(viewer_host::clean::CopyTo {
+            document: self.documents.focused(),
+            place,
+            clean,
+        });
+        self.dispatch(viewer_core::Command::Save);
     }
 
     /// Whether a line is up that takes what is typed: [`Self::typed_line_key`]'s.
@@ -112,7 +165,10 @@ impl App {
                 if let Some(files) = files
                     && !typed.is_empty()
                 {
-                    self.file(files, &typed);
+                    match files {
+                        Asks::Files(files) => self.file(files, &typed),
+                        Asks::Copy(clean) => self.save_a_copy(typed.into(), clean),
+                    }
                 }
             }
             Key::Named(NamedKey::Backspace) => {
@@ -140,6 +196,7 @@ impl App {
                     Err(refused) => viewer_host::tell!("note: {}", crate::said(&refused)),
                     Ok(chosen) if files == Files::AttachToPage => {
                         let said = self.arranging.carry(chosen);
+                        self.mind_the_tools();
                         viewer_host::tell!("note: {}", crate::said(&said));
                     }
                     Ok(chosen) => {
@@ -168,16 +225,19 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{Files, label};
+    use super::{Asks, Files, label};
 
     /// Each line says which of the three commands it answers, and no two say the same.
     #[test]
     fn each_line_names_its_command() {
         let labels = [
-            label(Files::AttachToDocument),
-            label(Files::AttachToPage),
-            label(Files::Detach),
+            label(Asks::Files(Files::AttachToDocument)),
+            label(Asks::Files(Files::AttachToPage)),
+            label(Asks::Files(Files::Detach)),
+            label(Asks::Copy(None)),
+            label(Asks::Copy(Some(viewer_host::clean::Without::default()))),
         ];
+        assert_ne!(labels[3], labels[4]);
         assert!(labels[0].contains("document") && labels[1].contains("page"));
         assert!(labels[2].starts_with("Remove"));
         assert_ne!(labels[0], labels[1]);

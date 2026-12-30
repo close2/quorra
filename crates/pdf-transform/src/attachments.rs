@@ -544,7 +544,7 @@ fn file_in_tree(
     language: Option<&str>,
 ) -> Result<&'static [Unshown], Refusal> {
     if let Some(language) = language {
-        crate::update::language_tag(language)?;
+        pdf_model::metadata::stating::language_tag(language)?;
     }
     if pdfua::Claim::of(document).is_none() {
         return Ok(&[]);

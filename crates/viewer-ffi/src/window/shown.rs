@@ -18,6 +18,7 @@
 //! §12.7.5.2's two toggling kinds — so this window and the toolkits cannot answer one click two
 //! ways.
 
+use pdf_model::form::Control;
 use pdf_model::view::Entered;
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, Command, FormField, Query};
@@ -42,6 +43,8 @@ pub(super) struct Shown {
     pub(super) offered_removal: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// What each control placed over the page was made from (ADR 9750).
     pub(super) controls: Vec<Built>,
+    /// What each of them was last told to show (ADR 11386).
+    holds: Vec<Holds>,
     /// §12.5.6.14's open windows as the viewer last answered them.
     popups: Vec<viewer_core::PopupWindow>,
     /// The pictures and the marks over them, as the last repaint told them (ADR 2168).
@@ -52,9 +55,41 @@ pub(super) struct Shown {
     /// The file the two above were told of: another file's are other controls, however alike its
     /// fields, and the caller is told so (ADR 9603).
     told_of: Option<viewer_host::native_window::Sitting>,
+    /// Whether the caller shows the panel *What I Changed* stands in ([`Window::changes_in_sight`]).
+    pub(super) changes: bool,
     /// The fields whose last change waited when the caller was last told of the controls: once one is
     /// made or given up the caller reads the values again (ADR 10263).
     waiting: Vec<pdf_model::view::QualifiedName>,
+}
+
+/// What a control over the page shows of its field: what an undo, a script or a calculation changes
+/// under it without anybody touching it.
+#[derive(Debug, PartialEq)]
+struct Holds {
+    value: Option<pdf_model::view::ShownValue>,
+    displayed: Option<String>,
+    /// Which of Table 234's `/Opt` are chosen.
+    chosen: Vec<usize>,
+    on: bool,
+}
+
+impl Holds {
+    /// What each control over `fields` shows, in the order [`Built`] counts them in.
+    fn of(fields: &[FormField]) -> Vec<Self> {
+        let placed = fields.iter().filter(|field| field.control.is_delegable());
+        placed
+            .flat_map(|field| field.widgets.iter().map(move |widget| (field, widget)))
+            .map(|(field, widget)| Self {
+                value: field.value.clone(),
+                displayed: field.displayed.clone(),
+                chosen: match &field.control {
+                    Control::Choice(choice) => choice.selected.clone(),
+                    _ => Vec::new(),
+                },
+                on: widget.on,
+            })
+            .collect()
+    }
 }
 
 impl Window {
@@ -78,7 +113,9 @@ impl Window {
             Tab::Pages => nothing(self.reads().page_count() == Ok(0)),
             Tab::Files => nothing(self.reads().attachments().map_or(0, |files| files.len()) == 0),
             Tab::Contents if self.state.preparing.is_some() => None,
-            Tab::Contents | Tab::Layers | Tab::Articles | Tab::Document => {
+            // The four a person says of a document stand there whether it says them or not.
+            Tab::Document => nothing(self.reads().properties().is_err()),
+            Tab::Contents | Tab::Layers | Tab::Articles => {
                 viewer_host::panel::rows(tab, &self.state.viewer)
                     .and_then(|rows| viewer_host::panel::why_empty(tab, &rows))
             }
@@ -367,10 +404,12 @@ impl Window {
     /// The panels the window owes, as the one record that names those to be built again: once
     /// the core has the window's document in front, since the caller asks as soon as it is told.
     pub(super) fn owe_the_panels(&mut self) {
+        self.owe_the_list_of_changes();
         let owed = self.state.take_the_panels_owed();
         if owed.is_empty() {
             return;
         }
+        self.told_of_the_changes(&owed);
         if owed.len() == viewer_host::Tab::ALL.len() {
             self.state.panels_built();
         }
@@ -402,7 +441,12 @@ impl Window {
             .iter()
             .any(|field| !waiting.contains(field));
         self.shown.waiting = waiting;
-        if remade == Remake::Nothing && done && !self.shown.controls.is_empty() {
+        let holds = Holds::of(&fields);
+        let others = holds != self.shown.holds;
+        self.shown.holds = holds;
+        // Nobody else tells the caller of a value that changed without a hand on its control: the page
+        // draws no field a control stands over, so its picture is the same one.
+        if remade == Remake::Nothing && (done || others) && !self.shown.controls.is_empty() {
             let count = self.shown.controls.len();
             self.owing.owe(Owed::Controls(vec![false; count]));
         }
@@ -460,13 +504,15 @@ impl Window {
     pub(super) fn fit_the_controls(&mut self) {
         match self.shown.fit {
             Some(wanted) => {
-                self.say(&format!("fitting §12.7's controls at {wanted:.3}"));
+                self.say(&format!(
+                    "enlarged so that the fields have room: {wanted:.3} times"
+                ));
                 self.dispatch(Command::Zoom {
                     zoom: viewer_core::Zoom::Scale(wanted),
                     at: None,
                 });
             }
-            None => self.say("every control on this page already fits its /Rect"),
+            None => self.say("every field on this page has room as it is"),
         }
     }
 

@@ -1,6 +1,6 @@
 # 10902 — A check has three results, and a reason in plain words
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1; ETSI EN 319 102-1
+Status: accepted, its names built by ADR 11337 (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1; ETSI EN 319 102-1
 clause 5.1.3; RFC 5280 section 6.
 
 ## Context

@@ -164,13 +164,43 @@ fn another_size_gives_back_the_row_of_a_line_that_is_gone() {
         rest();
         assert!(host.borrow().ui.page_area.margin_top() > 0, "nothing moved");
         grow();
-        let host = host.borrow();
-        assert_eq!(host.ui.page_area.margin_top(), 0);
-        let area = host.state.viewport.1;
-        let whole = super::window::device(host.ui.message.around.height(), host.scale);
-        assert_eq!(Some(area), whole, "the page has the whole room");
-        host.ui.window.close();
+        assert_eq!(host.borrow().ui.page_area.margin_top(), 0);
+        turn_until(&host, "gave the page the whole room", |host| {
+            let whole = super::window::device(host.ui.message.around.height(), host.scale);
+            Some(host.state.viewport.1) == whole
+        });
+        host.borrow().ui.window.close();
     }
+}
+
+/// The page has the room of a row that went, though nothing else asks the window to be laid out again: no
+/// picture of the page is taken in while the host is held here. The row goes while GTK gives the window's
+/// parts their new sizes, and what is asked of GTK then it forgets.
+#[gtk4::test]
+fn the_page_takes_the_room_of_a_row_that_went_by_itself() {
+    let host = presented(&document("by-itself", "", true));
+    turn_until(&host, "laid the line out", |host| {
+        host.ui.message.line().is_some_and(|line| line.height() > 0)
+    });
+    rest();
+    let front = {
+        let host = host.borrow();
+        let document = host.state.documents.focused();
+        let front = host.state.messages.front(document).expect("it stands");
+        front.message.number
+    };
+    host.borrow_mut().hide_the_line(front);
+    rest();
+    let window = host.borrow().ui.window.clone();
+    window.set_default_size(window.width().saturating_add(60), window.height());
+    turn_until(&host, "took the row back", |host| {
+        host.ui.page_area.margin_top() == 0
+    });
+    let held = host.borrow();
+    rest();
+    let (page, whole) = (held.ui.page_area.height(), held.ui.message.around.height());
+    assert_eq!(page, whole, "the page has the whole room");
+    window.close();
 }
 
 #[gtk4::test]
@@ -194,15 +224,54 @@ fn a_line_that_comes_later_takes_a_row_only_when_the_page_moves() {
         let around = host.ui.message.around.observe_children();
         around.n_items()
     };
-    assert_eq!(lines, 2, "the page's area and one line");
+    assert_eq!(lines, 3, "the page's area, the bar's place and one line");
+}
+
+/// The bar of a task comes and goes without the page moving, has its own row once the page moves
+/// anyway, and the line stands beneath it (ADR 11296).
+#[gtk4::test]
+fn a_tasks_bar_moves_no_page() {
+    let host = presented(&document("bar", "", false));
+    rest();
+    let mut host = host.borrow_mut();
+    let place = |host: &Host| match host.state.viewer.query(Query::PageGeometry(0)) {
+        Answer::Geometry(page) => (page.origin, page.scale, host.ui.page_area.margin_top()),
+        _ => panic!("the page is shown"),
+    };
+    let before = place(&host);
+    for task in [viewer_host::menu::Task::Edit, viewer_host::menu::Task::Read] {
+        host.state.tools.task = task;
+        host.show_the_tools();
+        assert_eq!(place(&host), before, "{task:?}");
+    }
+    host.state.tools.task = viewer_host::menu::Task::Edit;
+    host.show_the_tools();
+    let document = host.state.documents.focused();
+    host.raise(Some(document), about::written(Err("the disk is full")));
+    host.show_the_line();
+    let bar = host.ui.tools.bar_height();
+    assert_eq!(
+        host.ui.message.line().map(WidgetExt::margin_top),
+        Some(bar),
+        "the line is beneath the bar"
+    );
+    assert_eq!(place(&host), before);
+    host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+    assert!(host.ui.page_area.margin_top() > bar, "both have a row");
 }
 
 #[gtk4::test]
 fn the_rest_stand_behind_one_button_and_notices_keeps_them_all() {
     let host = presented(&document("three", "/AcroForm << /Fields [4 0 R] >>", true));
-    turn_until(&host, "said there is one more", |host| {
-        shown(host).iter().any(|label| label == "1 more")
-    });
+    turn_until(
+        &host,
+        "said there is one more and reported on the file",
+        |host| {
+            let kept = viewer_host::message_line::kept::so_far();
+            let told = kept.newest_first().any(|notice| !notice.details.is_empty());
+            told && shown(host).iter().any(|label| label == "1 more")
+        },
+    );
     host.borrow().show_what_was_said(None);
     let notices = gtk4::Window::list_toplevels()
         .into_iter()
@@ -222,6 +291,17 @@ fn the_rest_stand_behind_one_button_and_notices_keeps_them_all() {
             "{sentence} is not among {said:?}"
         );
     }
+    // What is known of the damage is folded beneath it, and is no part of the words in sight.
+    let folds = every::<gtk4::Expander>(notices.upcast_ref());
+    let first = folds.first().expect("the damage has a fold");
+    assert!(folds.iter().all(|fold| !fold.is_expanded()));
+    let facts = first.child().and_downcast::<gtk4::Label>();
+    assert!(facts.is_some_and(|facts| facts.text().ends_with('.')));
+    let copies = every::<gtk4::Button>(notices.upcast_ref())
+        .iter()
+        .filter(|button| button.label().as_deref() == Some("Copy"))
+        .count();
+    assert!(copies >= 2, "each notice is copied by itself: {copies}");
     notices.close();
 }
 

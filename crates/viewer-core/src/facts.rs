@@ -13,6 +13,7 @@ use pdf_model::restriction::{Operation, withheld};
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
 use crate::open::Open;
+use crate::signed::{SignedBy, SignedName};
 
 /// What a window may have to tell a person about a document.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -38,8 +39,26 @@ pub struct Facts {
     pub to_fill_in: bool,
     /// How many files are carried inside it.
     pub files_inside: usize,
-    /// Its signatures, or `None` while they are being checked.
+    /// Its signatures in the order they were made, or `None` while they are being checked.
     pub signatures: Option<Vec<SignedBy>>,
+    /// How many places for a signature nobody has signed at, once the signatures were checked
+    /// (ISO 32000-2 §12.7.5.5).
+    pub places_to_sign: usize,
+    /// Whose signature this document is shown as signed by, where it was opened as that
+    /// ([`crate::Command::OpenSignedRevision`]).
+    pub shown_as_signed: Option<ShownAsSigned>,
+}
+
+/// The document as one signature signed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownAsSigned {
+    /// The signer's name, where the signature or the file states one.
+    pub name: Option<SignedName>,
+    /// When, by the signer's own clock.
+    pub at: Option<pdf_syntax::Date>,
+    /// Whether these are the bytes that were signed: the sum fits, the signature is under its key and
+    /// the range leaves nothing out. Otherwise they are what the signature speaks for, and no more.
+    pub holds: bool,
 }
 
 /// How far a file is damaged.
@@ -52,40 +71,9 @@ pub enum Damage {
     Mended,
     /// Part of it could not be read, so something is missing from what is shown.
     PartsLost,
-}
-
-/// One signature: whose it is, and what may be made of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignedBy {
-    /// The name, where there is one.
-    pub name: Option<SignedName>,
-    /// How it stands.
-    pub stands: Stands,
-}
-
-/// A signer's name and where it is from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SignedName {
-    /// The signer's certificate states it.
-    Certificate(String),
-    /// Only the file does, in Table 255's `/Name`, which is whatever was typed there.
-    File(String),
-}
-
-/// What may be made of a signature (ISO 32000-2 §12.8.1), from the best to the worst.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Stands {
-    /// The signer is confirmed, and what is shown is what was signed.
-    Confirmed,
-    /// What was signed is unchanged and is what is shown; who signed is not confirmed.
-    SignerNotConfirmed,
-    /// Something was appended after it was signed, and the document may not be the one signed.
-    ChangedSince,
-    /// Whether what was signed is unchanged could not be decided.
-    Undecided,
-    /// What was signed was altered, or the signature is not the signer's, or it leaves part of the
-    /// file out.
-    Broken,
+    /// It ends in a save that was cut off or never finished, and is shown as the save before it (§7.5.6).
+    /// Known once the signatures were checked.
+    EndMissing,
 }
 
 /// The most fields looked at for one that can be filled in. The first is one in nearly every form.
@@ -95,7 +83,12 @@ const FIELDS_LOOKED_AT: usize = 256;
 pub(crate) fn facts(open: &Open) -> Facts {
     let document: &Document = &open.opened;
     Facts {
-        damage: damage(document),
+        damage: match damage(document) {
+            Damage::None if open.about.get().is_some_and(|about| about.end_missing) => {
+                Damage::EndMissing
+            }
+            damage => damage,
+        },
         pages_in_a_guessed_order: pdf_model::Pages::new(document)
             .found_by_scanning()
             .is_some(),
@@ -107,13 +100,23 @@ pub(crate) fn facts(open: &Open) -> Facts {
         to_fill_in: has_a_field_to_fill_in(document),
         files_inside: pdf_model::attachment::attachments(document).len(),
         signatures: open.about.get().map(|about| about.signed.clone()),
+        places_to_sign: open.about.get().map_or(0, |about| about.places_to_sign),
+        shown_as_signed: open
+            .signed_view
+            .as_ref()
+            .and_then(|view| view.signed.clone()),
     }
 }
 
 /// Whether [`facts`] will hold anything, from what opening the file read and its catalog: no page is
-/// walked and no signature checked.
+/// walked and no signature checked. Found once for a document, since a launch asks twice before page
+/// one (ADR 11305).
 pub(crate) fn foreseen(open: &Open) -> bool {
-    let document: &Document = &open.opened;
+    *open.foreseen.get_or_init(|| foresee(&open.opened))
+}
+
+/// [`foreseen`], read from the file.
+fn foresee(document: &Document) -> bool {
     let form = form(document);
     damage(document) != Damage::None
         || asks_for_a_newer_version(document)
