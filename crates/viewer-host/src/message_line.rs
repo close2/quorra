@@ -29,6 +29,7 @@ use crate::saving::SaveTo;
 pub mod about;
 pub mod kept;
 pub mod room;
+pub mod told;
 
 #[cfg(test)]
 mod tests;
@@ -236,6 +237,8 @@ pub struct Saying {
     pub sentence: String,
     /// The longer words, for *Notices*.
     pub longer: String,
+    /// What is known beside them, one sentence each, folded beneath them there.
+    pub details: Vec<String>,
     /// What it offers to do, the first of them the likelier.
     pub acts: [Option<Act>; 3],
 }
@@ -323,6 +326,9 @@ impl Messages {
         saying.longer = crate::plain::plain(&saying.longer).into_owned();
         let new = self.said.insert((document, saying.subject));
         if !new && !saying.subject.comes_again() {
+            if !saying.details.is_empty() {
+                kept::keep_a_line(name, &saying);
+            }
             return false;
         }
         kept::keep_a_line(name, &saying);

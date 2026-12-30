@@ -682,8 +682,8 @@ impl App {
             let Some((_, height, _)) = window else {
                 return;
             };
-            let words = self.notices.as_deref().unwrap_or(crate::NOTICE);
-            self.about.scroll(by, words, height, scale);
+            let lines = self.on_the_card().lines().count();
+            self.about.scroll(by, lines, height, scale);
             self.redraw();
             return;
         }

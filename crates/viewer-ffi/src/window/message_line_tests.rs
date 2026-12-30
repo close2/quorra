@@ -82,6 +82,7 @@ fn done() -> Saying {
         kind: Kind::Done,
         sentence: "Saved.".to_owned(),
         longer: String::new(),
+        details: Vec::new(),
         acts: [None, None, None],
     }
 }
@@ -199,6 +200,30 @@ fn the_longer_words_are_in_the_list_of_notices() {
     assert!(kept.at > 0);
     window.message_hide(number);
     assert_eq!(window.message_act(number, 0), (ActKind::Nothing, 0.0));
+}
+
+/// A caller that shows a sentence and words has the whole of a notice in them, and finds it by the line
+/// whose button asked for it.
+#[test]
+fn a_notice_is_whole_over_the_interface() {
+    let mut window = opened("whole", false, ROW);
+    let notes = ["a picture was left out".to_owned()];
+    window.raise(
+        None,
+        viewer_host::message_line::about::page_differs(6, &notes),
+    );
+    let notices = Notices::so_far();
+    let kept = (0..notices.len())
+        .filter_map(|index| notices.get(index))
+        .find(|said| {
+            said.text(NoticeTextKind::Sentence)
+                == "Something on page 7 may not look as it was meant."
+        })
+        .expect("it is found by its line");
+    assert_eq!(
+        kept.text(NoticeTextKind::Words),
+        "This is what was met while the page was drawn.\nA picture was left out."
+    );
 }
 
 /// The first save asks where it goes, in three buttons, and waits for the answer; *Beside It* writes there,

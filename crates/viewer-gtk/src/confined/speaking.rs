@@ -38,6 +38,8 @@ pub(super) struct Speaking {
     pending: Arc<AtomicBool>,
     /// What the last reading asked for was of, and where the page area sat in the window.
     pub(super) spoken: Option<(Showing, (f32, f32))>,
+    /// The window's title as the last reading gave it.
+    named: String,
     /// The reading's questions are wanted with the next exchange.
     pub(super) wanted: bool,
     /// The drain of a client's requests, and the interval it runs at.
@@ -120,7 +122,12 @@ impl ConfinedWindow {
             // element, and a page turn no assistive technology hears is not the place to pay for it
             // (ADR 8568). `spoken` stays as it was, so the first frame or drain after a client
             // arrives finds the page unspoken and speaks it.
-            if attended && self.speaking.spoken != Some((showing, origin)) {
+            // A title that has changed since the last reading, the mark for unsaved changes in it, is
+            // what the window is called now, and nobody has told the reader.
+            let renamed = !read
+                && self.speaking.spoken.is_some()
+                && self.window.title().as_deref() != Some(self.speaking.named.as_str());
+            if attended && (renamed || self.speaking.spoken != Some((showing, origin))) {
                 self.speaking.spoken = Some((showing, origin));
                 // The controls that stood before a client arrived.
                 crate::controls::named_aloud(&self.placed, &viewer_host::form::fields(&self.heard));
@@ -251,6 +258,7 @@ impl ConfinedWindow {
         if let Some(bridge) = self.speaking.bridge.as_mut() {
             bridge.speak(&reading);
         }
+        self.speaking.named = self.window.title().map_or_else(String::new, String::from);
         #[cfg(test)]
         {
             self.speaking.published = Some(reading);

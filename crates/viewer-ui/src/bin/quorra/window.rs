@@ -1048,6 +1048,9 @@ impl App {
                 self.about.toggle();
                 self.redraw();
             }
+            if matches!(key, Key::Character("c" | "C")) {
+                self.copy_the_first_notice();
+            }
             // A list longer than the window is read with the keyboard too.
             let by = match key {
                 Key::Named(NamedKey::ArrowDown) => 40.0,
@@ -1057,8 +1060,8 @@ impl App {
                 _ => return,
             };
             if let Some((_, height, scale)) = self.window() {
-                let words = self.notices.as_deref().unwrap_or(crate::NOTICE);
-                self.about.scroll(by, words, height, scale);
+                let lines = self.on_the_card().lines().count();
+                self.about.scroll(by, lines, height, scale);
                 self.redraw();
             }
             return;

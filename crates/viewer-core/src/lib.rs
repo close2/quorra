@@ -112,6 +112,7 @@ mod scripting;
 mod search;
 mod select;
 mod submitted;
+mod told;
 mod viewer;
 
 pub mod transition;
@@ -162,6 +163,7 @@ pub use recipient::RecipientSecret;
 pub use saves::SaveNumber;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};
 pub use scripting::{ScriptAsks, ScriptRunners, Scripting};
+pub use told::{Told, Topic, Word};
 // §7.6.4.1's password is `pdf-syntax`'s type, named here for the hosts that hand it on
 // (`doc/adr/5680`).
 pub use pdf_syntax::Secret;

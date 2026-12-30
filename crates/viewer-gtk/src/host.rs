@@ -777,7 +777,7 @@ impl NativeWindow for Host {
 
     fn note(&mut self, what: &str) {
         if !what.is_empty() {
-            viewer_host::tell!("note: {what}");
+            viewer_host::trace_line!("note: {what}");
         }
     }
 

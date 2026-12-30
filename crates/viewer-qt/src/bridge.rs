@@ -985,6 +985,12 @@ pub mod ffi {
         sentence: String,
         /// The longer words.
         words: String,
+        /// The facts folded beneath them, one a line, or empty.
+        details: String,
+        /// All of it, for the clipboard.
+        whole: String,
+        /// Whether it is the one a line's button asked for.
+        asked: bool,
     }
 
     /// One place in the row of buttons or in a task's bar: `viewer_host::tools::Place`.
@@ -1550,9 +1556,7 @@ pub mod ffi {
         /// `viewer_host::NOTICE` and only Rust has it; asked once, when the flag says so.
         fn notices(self: &Host) -> String;
         /// Everything the program said, the newest first (ADR 11213).
-        fn said_so_far(self: &Host) -> Vec<QtNotice>;
-        /// The sentence whose words were asked for by a line's button, once; empty for the list alone.
-        fn said_about(self: &mut Host) -> String;
+        fn said_so_far(self: &mut Host) -> Vec<QtNotice>;
         /// Whether other lines stand above the page than when this was last asked.
         fn messages_moved(self: &mut Host) -> bool;
         /// The lines that stand above the page now, the first of them on the line.

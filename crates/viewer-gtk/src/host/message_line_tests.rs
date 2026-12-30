@@ -263,9 +263,15 @@ fn a_tasks_bar_moves_no_page() {
 #[gtk4::test]
 fn the_rest_stand_behind_one_button_and_notices_keeps_them_all() {
     let host = presented(&document("three", "/AcroForm << /Fields [4 0 R] >>", true));
-    turn_until(&host, "said there is one more", |host| {
-        shown(host).iter().any(|label| label == "1 more")
-    });
+    turn_until(
+        &host,
+        "said there is one more and reported on the file",
+        |host| {
+            let kept = viewer_host::message_line::kept::so_far();
+            let told = kept.newest_first().any(|notice| !notice.details.is_empty());
+            told && shown(host).iter().any(|label| label == "1 more")
+        },
+    );
     host.borrow().show_what_was_said(None);
     let notices = gtk4::Window::list_toplevels()
         .into_iter()
@@ -285,6 +291,17 @@ fn the_rest_stand_behind_one_button_and_notices_keeps_them_all() {
             "{sentence} is not among {said:?}"
         );
     }
+    // What is known of the damage is folded beneath it, and is no part of the words in sight.
+    let folds = every::<gtk4::Expander>(notices.upcast_ref());
+    let first = folds.first().expect("the damage has a fold");
+    assert!(folds.iter().all(|fold| !fold.is_expanded()));
+    let facts = first.child().and_downcast::<gtk4::Label>();
+    assert!(facts.is_some_and(|facts| facts.text().ends_with('.')));
+    let copies = every::<gtk4::Button>(notices.upcast_ref())
+        .iter()
+        .filter(|button| button.label().as_deref() == Some("Copy"))
+        .count();
+    assert!(copies >= 2, "each notice is copied by itself: {copies}");
     notices.close();
 }
 

@@ -703,7 +703,7 @@ pub(crate) struct App {
     /// What this window keeps of the line between two frames.
     pub(crate) line: crate::message_line::LineState,
     /// The words of *Notices*, while they and not the licences are on the card of [`Self::about`].
-    pub(crate) notices: Option<String>,
+    pub(crate) notices: Option<crate::message_line::Said>,
     /// Whether text under a null `/Font` entry is drawn in the substitute, held for `guidelines`'
     /// reason.
     pub(crate) null_font_substitute: bool,

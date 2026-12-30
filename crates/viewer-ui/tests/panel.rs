@@ -1034,13 +1034,13 @@ fn the_about_card_shows_the_notice_and_scrolls_it() {
 
     // Scrolling moves the text and nothing else: the same band of the card shows different ink
     // afterwards. A card that ignored the scroll would give the identical count.
-    about.scroll(400.0, notice, HEIGHT, 1.0);
+    about.scroll(400.0, notice.lines().count(), HEIGHT, 1.0);
     let scrolled = about.draw(&chrome, notice, WIDTH, HEIGHT, 1.0);
     assert_ne!(ink(&scrolled, 30..120), top, "the notice did not move");
 
     // And it cannot be scrolled past its own end: this window is 300 pixels tall and the notice
     // is 123 lines, so the clamp is what stops the card going blank.
-    about.scroll(1_000_000.0, notice, HEIGHT, 1.0);
+    about.scroll(1_000_000.0, notice.lines().count(), HEIGHT, 1.0);
     let far = about.draw(&chrome, notice, WIDTH, HEIGHT, 1.0);
     assert!(
         ink(&far, 30..120) > 200,

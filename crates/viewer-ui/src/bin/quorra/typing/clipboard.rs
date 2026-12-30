@@ -61,10 +61,15 @@ impl App {
             copied.text.chars().count(),
             copied.order
         );
-        if let Err(error) = self.platform_clipboard.put(&copied.text) {
+        self.put_on_the_clipboard(copied.text);
+    }
+
+    /// `text` onto this session's clipboard, and kept here for a paste into a field.
+    pub(crate) fn put_on_the_clipboard(&mut self, text: String) {
+        if let Err(error) = self.platform_clipboard.put(&text) {
             viewer_host::tell!("note: {error}, so the copy stayed inside this program");
         }
-        self.clipboard = copied.text;
+        self.clipboard = text;
     }
 
     /// Ctrl + C, X and V inside a field's value: what the press does to the value, if anything.

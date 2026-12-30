@@ -139,11 +139,6 @@ impl Host {
         }
     }
 
-    /// The sentence whose words were asked for by a line's button, once.
-    pub(crate) fn said_about(&mut self) -> String {
-        std::mem::take(&mut self.line.about)
-    }
-
     /// The line was laid out `height` device pixels tall.
     pub(crate) fn message_measured(&mut self, height: u32) {
         self.line.measured = height;
@@ -171,23 +166,31 @@ impl Host {
         }
     }
 
-    /// Everything the program said, the newest first.
-    #[expect(
-        clippy::unused_self,
-        reason = "the bridge asks its questions of the host; the list is the process's"
-    )]
-    pub(crate) fn said_so_far(&self) -> Vec<QtNotice> {
+    /// Everything the program said, the newest first, with the one a line's button asked for marked, once.
+    pub(crate) fn said_so_far(&mut self) -> Vec<QtNotice> {
+        let about = std::mem::take(&mut self.line.about);
         let so_far = kept::so_far();
+        let asked = (!about.is_empty())
+            .then(|| {
+                so_far
+                    .newest_first()
+                    .position(|notice| notice.is_about(&about))
+            })
+            .flatten();
         let missing = so_far.missing().map(|words| QtNotice {
             at: -1,
             times: 1,
             document: String::new(),
             sentence: String::new(),
+            whole: words.clone(),
             words,
+            details: String::new(),
+            asked: false,
         });
         so_far
             .newest_first()
-            .map(|notice| QtNotice {
+            .enumerate()
+            .map(|(at, notice)| QtNotice {
                 at: notice
                     .at
                     .duration_since(UNIX_EPOCH)
@@ -204,6 +207,9 @@ impl Host {
                     .as_ref()
                     .map_or_else(String::new, |line| line.sentence.clone()),
                 words: notice.words.clone(),
+                details: notice.details.join("\n"),
+                whole: notice.whole(),
+                asked: asked == Some(at),
             })
             .chain(missing)
             .collect()

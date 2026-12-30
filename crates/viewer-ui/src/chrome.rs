@@ -2732,16 +2732,25 @@ impl About {
         self.scroll = line * NOTICE_SIZE * NOTICE_LEADING;
     }
 
-    /// Scrolls the notice by a number of **logical** pixels, clamped to its own ends.
-    pub fn scroll(&mut self, by: f32, notice: &str, height: u32, scale: f32) {
+    /// The line of the text that stands first on the card.
+    #[must_use]
+    pub fn first_line(&self) -> usize {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the scroll is never negative, and a text has thousands of lines at most"
+        )]
+        let line = (self.scroll / (NOTICE_SIZE * NOTICE_LEADING)).round() as usize;
+        line
+    }
+
+    /// Scrolls the notice, of `lines` lines, by a number of **logical** pixels, clamped to its own ends.
+    pub fn scroll(&mut self, by: f32, lines: usize, height: u32, scale: f32) {
         #[expect(
             clippy::cast_precision_loss,
             reason = "a line count and a window height, both thousands at most"
         )]
-        let (lines, tall) = (
-            notice.lines().count() as f32,
-            height as f32 / scale.max(0.01),
-        );
+        let (lines, tall) = (lines as f32, height as f32 / scale.max(0.01));
         let content = lines * NOTICE_SIZE * NOTICE_LEADING;
         let furthest = (content - (tall - NOTICE_MARGIN * 4.0)).max(0.0);
         self.scroll = (self.scroll + by).clamp(0.0, furthest);

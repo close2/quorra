@@ -59,6 +59,9 @@ pub enum Damage {
 pub struct SignedBy {
     /// The name, where there is one.
     pub name: Option<SignedName>,
+    /// When, by the signer's own clock: what the signature states, or else what the file does. Nobody
+    /// vouches for either (ISO 32000-2 Table 255's `/M`).
+    pub at: Option<pdf_syntax::Date>,
     /// How it stands.
     pub stands: Stands,
 }

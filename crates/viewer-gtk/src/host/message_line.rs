@@ -442,8 +442,7 @@ impl Host {
             let row = gtk4::ListBoxRow::new();
             row.set_child(Some(&notice_row(notice)));
             list.append(&row);
-            let line = notice.line.as_ref().map(|line| line.sentence.as_str());
-            if asked.is_none() && about.is_some() && line == about {
+            if asked.is_none() && about.is_some_and(|about| notice.is_about(about)) {
                 asked = Some(row);
             }
         }
@@ -506,13 +505,7 @@ fn notice_row(notice: &Notice) -> gtk4::Box {
     head.set_wrap(true);
     column.append(&head);
     let say = |said: &str, heading: bool| {
-        let label = gtk4::Label::new(Some(said));
-        label.set_xalign(0.0);
-        label.set_wrap(true);
-        label.set_wrap_mode(pango::WrapMode::WordChar);
-        label.set_selectable(true);
-        // The keyboard goes from notice to notice and not into the words of the first.
-        label.set_can_focus(false);
+        let label = said_by(said);
         if heading {
             label.add_css_class("heading");
         }
@@ -521,8 +514,40 @@ fn notice_row(notice: &Notice) -> gtk4::Box {
     if let Some(line) = &notice.line {
         say(&line.sentence, true);
     }
-    say(&notice.words, false);
+    if !notice.words.is_empty() {
+        say(&notice.words, false);
+    }
+    let copy = button("Copy");
+    copy.add_css_class("flat");
+    copy.set_tooltip_text(Some("Copy All of This Notice"));
+    copy.set_halign(gtk4::Align::End);
+    copy.set_valign(gtk4::Align::Start);
+    let whole = notice.whole();
+    copy.connect_clicked(move |copy| copy.clipboard().set_text(&whole));
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    if notice.details.is_empty() {
+        row.append(&gtk4::Box::builder().hexpand(true).build());
+    } else {
+        let fold = gtk4::Expander::new(Some("Details"));
+        fold.set_hexpand(true);
+        fold.set_child(Some(&said_by(&notice.details.join("\n"))));
+        row.append(&fold);
+    }
+    row.append(&copy);
+    column.append(&row);
     column
+}
+
+/// Words of a notice: broken to the width, and to be marked with the pointer.
+fn said_by(words: &str) -> gtk4::Label {
+    let label = gtk4::Label::new(Some(words));
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(pango::WrapMode::WordChar);
+    label.set_selectable(true);
+    // The keyboard goes from notice to notice and not into the words of the first.
+    label.set_can_focus(false);
+    label
 }
 
 /// `at` as this system writes a time of day.

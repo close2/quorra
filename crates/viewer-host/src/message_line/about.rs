@@ -48,17 +48,28 @@ fn saying(
         kind,
         sentence: sentence.into(),
         longer: longer.into(),
+        details: Vec::new(),
         acts: [first, second, None],
     }
+}
+
+/// The signature the line speaks of, where there is one.
+pub(super) fn worst(signed: &[SignedBy]) -> Option<&SignedBy> {
+    signed.iter().max_by_key(|by| by.stands)
+}
+
+/// The signer's name, cut and made harmless.
+pub(super) fn signer(by: &SignedBy) -> Option<String> {
+    by.name.as_ref().map(|name| match name {
+        SignedName::Certificate(name) | SignedName::File(name) => said(name, NAME_BYTES),
+    })
 }
 
 /// The worst of the signatures, by ADR 10900's table. A signature that is confirmed and one whose
 /// signer is not are different things to a person, and the word *valid* is about neither.
 fn signatures(signed: &[SignedBy]) -> Option<Saying> {
-    let worst = signed.iter().max_by_key(|by| by.stands)?;
-    let named = worst.name.as_ref().map(|name| match name {
-        SignedName::Certificate(name) | SignedName::File(name) => said(name, NAME_BYTES),
-    });
+    let worst = worst(signed)?;
+    let named = signer(worst);
     let who = named.clone().unwrap_or_else(|| "the signer".to_owned());
     let details = Some(Act::notices("Details"));
     let why = Some(Act::notices("Why?"));
@@ -265,52 +276,57 @@ pub fn no_pages() -> Saying {
     )
 }
 
+/// `notes` as sentences, each cut and made harmless.
+pub(super) fn facts_of(notes: &[String]) -> Vec<String> {
+    crate::plain::sentences(notes)
+        .iter()
+        .map(|sentence| said(sentence, crate::untrusted::SENTENCE_BYTES))
+        .collect()
+}
+
 /// `page`, zero-based, is not drawn in all as the file describes it; `notes` say what.
 #[must_use]
 pub fn page_differs(page: usize, notes: &[String]) -> Saying {
-    saying(
+    let mut saying = saying(
         Subject::PageDiffers,
         Kind::MayBeWrong,
         format!(
             "Something on page {} may not look as it was meant.",
             page.saturating_add(1)
         ),
-        said(
-            &crate::plain::joined(notes),
-            crate::untrusted::SENTENCE_BYTES,
-        ),
+        "This is what was met while the page was drawn.",
         [Some(Act::notices("What Is It?")), None],
-    )
+    );
+    saying.details = facts_of(notes);
+    saying
 }
 
 /// Something was refused, since the document forbids it and the reader's level is to obey.
 #[must_use]
 pub fn not_allowed(notes: &[String]) -> Saying {
-    saying(
+    let mut saying = saying(
         Subject::NotAllowed,
         Kind::MayBeWrong,
         "This was not done, because the file asks that it is not.",
-        said(
-            &crate::plain::joined(notes),
-            crate::untrusted::SENTENCE_BYTES,
-        ),
+        "What This Document May Do, in the menus, changes what this program does with such a wish.",
         [Act::command("Decide…", LEVELS), Some(Act::notices("Why?"))],
-    )
+    );
+    saying.details = facts_of(notes);
+    saying
 }
 
 /// Something was done at the level that warns.
 #[must_use]
 pub fn done_anyway(notes: &[String]) -> Saying {
-    saying(
+    let mut saying = saying(
         Subject::DoneAnyway,
         Kind::Done,
         "Done, though the file asks that it is not.",
-        said(
-            &crate::plain::joined(notes),
-            crate::untrusted::SENTENCE_BYTES,
-        ),
+        "This program was told to say so and not to stop you.",
         [Act::command("Decide…", LEVELS), None],
-    )
+    );
+    saying.details = facts_of(notes);
+    saying
 }
 
 /// What became of a save; both are the sentence the window says otherwise.
@@ -465,6 +481,7 @@ pub fn left_unsaved(sentence: String, longer: String, put_back: Option<&'static 
         kind: Kind::Decide,
         sentence,
         longer,
+        details: Vec::new(),
         acts: if let Some(label) = put_back {
             [Some(Act::reply(label, Reply::PutBack)), look, throw_away]
         } else {

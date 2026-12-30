@@ -71,5 +71,5 @@ fn the_report_is_made_beside_the_window_and_the_wait_is_said() {
 fn landed() -> bool {
     viewer_host::message_line::kept::so_far()
         .newest_first()
-        .any(|notice| notice.words.contains("verifies under"))
+        .any(|notice| notice.whole().contains("verifies under"))
 }
