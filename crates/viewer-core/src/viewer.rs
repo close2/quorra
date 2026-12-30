@@ -1282,6 +1282,14 @@ impl Viewer {
         self.documents.get(&document).map(crate::facts::facts)
     }
 
+    /// The report on `document` by what it is about: the sentences [`crate::Event::Reported`] has, in
+    /// their order. `None` until it was made.
+    #[must_use]
+    pub fn report(&self, document: DocumentId) -> Option<Vec<crate::Told>> {
+        let about = self.documents.get(&document)?.about.get()?;
+        Some(about.topics.cut(&about.notes))
+    }
+
     /// Everything done to `document`, the newest first: what an undo would take back, what a redo
     /// would do again, and where it was saved. Empty for a document not open and for one nothing was
     /// done to.

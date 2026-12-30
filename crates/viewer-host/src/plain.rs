@@ -99,17 +99,37 @@ pub fn plain(said: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{before}{}", kept.join("; ")))
 }
 
-/// [`plain`] of each of `notes`, none twice, joined as one text.
+/// [`plain`] of each of `notes` as a sentence of its own, none twice.
 #[must_use]
-pub fn joined(notes: &[String]) -> String {
-    let mut kept: Vec<Cow<'_, str>> = Vec::new();
+pub fn sentences(notes: &[String]) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
     for note in notes {
-        let words = plain(note);
+        let words = sentence(&plain(note));
         if !words.is_empty() && !kept.contains(&words) {
             kept.push(words);
         }
     }
-    kept.join("; ")
+    kept
+}
+
+/// `words` with a capital letter in front and a full stop behind. A name of a file or a site that
+/// begins them stays as it is written.
+fn sentence(words: &str) -> String {
+    let words = words.trim();
+    let first = words.split_whitespace().next().unwrap_or_default();
+    let is_a_word = first
+        .trim_end_matches([',', ':', ';'])
+        .chars()
+        .all(|character| character.is_lowercase() || character == '\'' || character == '\u{2019}');
+    let mut letters = words.chars();
+    let mut said = match letters.next() {
+        Some(letter) if is_a_word => letter.to_uppercase().chain(letters).collect(),
+        _ => words.to_owned(),
+    };
+    if !said.is_empty() && !said.ends_with(['.', '!', '?', '\u{2026}']) {
+        said.push('.');
+    }
+    said
 }
 
 /// `said` without one of [`ACTIONS`] where it begins, or where what became of a link does.
@@ -294,7 +314,7 @@ fn is_a_reference(rest: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{EXACT_WORDS_ELSEWHERE, joined, names_the_format, plain};
+    use super::{EXACT_WORDS_ELSEWHERE, names_the_format, plain, sentences};
 
     /// A source in brackets of its own is left out, brackets within it included, and nothing else is.
     #[test]
@@ -349,7 +369,30 @@ mod tests {
             format!("this is what stopped it: a reason; {EXACT_WORDS_ELSEWHERE}")
         );
         let notes = ["one (§7.1)".to_owned(), "one".to_owned(), "two".to_owned()];
-        assert_eq!(joined(&notes), "one; two");
+        assert_eq!(sentences(&notes), ["One.", "Two."]);
+    }
+
+    /// Each fact is a sentence of its own, and what a file calls itself is no word to begin with a
+    /// capital.
+    #[test]
+    fn a_fact_is_a_sentence() {
+        let notes = [
+            "that signature stops early (ISO 32000-2 §12.8.1)",
+            "letter.pdf is not here",
+            "3 bytes were added",
+            "is it whole?",
+            "(§7.1)",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            sentences(&notes),
+            [
+                "That signature stops early.",
+                "letter.pdf is not here.",
+                "3 bytes were added.",
+                "Is it whole?",
+            ]
+        );
     }
 
     /// What a document or a person calls something is never taken for this program's own word.

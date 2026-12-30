@@ -38,8 +38,9 @@ pub fn kept_line(line: Arguments<'_>) -> String {
     said(&text, SENTENCE_BYTES)
 }
 
-/// Prints one line on standard output for whoever asked to follow the program's work, and keeps it nowhere:
-/// a line of a trace is about the program and tells a person who reads nothing of it.
+/// Prints one line on standard output and keeps it nowhere: a line of a trace, which is about the program
+/// and tells a person who reads nothing of it, or a sentence *Notices* has in a shape of its own
+/// ([`message_line::told`](crate::message_line::told)).
 #[macro_export]
 macro_rules! trace_line {
     ($($line:tt)*) => {

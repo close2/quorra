@@ -43,7 +43,11 @@ fn every_saying() -> Vec<Saying> {
             None,
         ]
         .map(|name| Facts {
-            signatures: Some(vec![SignedBy { name, stands }]),
+            signatures: Some(vec![SignedBy {
+                name,
+                at: None,
+                stands,
+            }]),
             ..Facts::default()
         })
     };
@@ -344,6 +348,8 @@ fn the_list_is_bounded_and_says_so() {
         at: SystemTime::now(),
         line: None,
         words,
+        details: Vec::new(),
+        stood: None,
         times: 1,
     };
     kept.keep(notice("the same".to_owned()));
@@ -388,6 +394,7 @@ fn every_line_offers_what_there_is() {
         files_inside: 1,
         signatures: Some(vec![SignedBy {
             name: None,
+            at: None,
             stands: Stands::ChangedSince,
         }]),
         ..Facts::default()
@@ -449,6 +456,7 @@ fn a_signers_name_cannot_write_the_line() {
                 "\u{202e}Anna\nBerg{}",
                 "g".repeat(500)
             ))),
+            at: None,
             stands: Stands::Broken,
         }]),
         ..Facts::default()
@@ -468,6 +476,7 @@ fn a_signers_name_cannot_write_the_line() {
 fn the_worst_signature_is_the_one_said() {
     let by = |name: &str, stands| SignedBy {
         name: Some(SignedName::Certificate(name.to_owned())),
+        at: None,
         stands,
     };
     let facts = Facts {

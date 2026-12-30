@@ -1160,9 +1160,10 @@ pub trait NativeWindow {
         self.say(what);
     }
 
-    /// What a file departs in, in the words of the standard: for the terminal and *Notices*, where a
-    /// person is told of it by a line above the page (ADR 11213). A window without that line says it as
-    /// anything else.
+    /// What a file departs in, in the words of the standard: for the terminal, where a person is told of
+    /// it by a line above the page (ADR 11213). *Notices* has it in its own shape
+    /// ([`crate::message_line::told`]), so a window does not keep it here. A window without that line says
+    /// it as anything else.
     fn note(&mut self, what: &str) {
         self.tell(what);
     }
@@ -3046,22 +3047,16 @@ pub trait NativeWindow {
                 self.tell("The signatures were checked.");
             }
         }
-        match page {
-            Some(page) => {
-                let differs: Vec<String> = said
-                    .iter()
-                    .filter(|note| !viewer_core::is_a_repair(note))
-                    .cloned()
-                    .collect();
-                if !differs.is_empty() {
-                    let document = self.state().documents.focused();
-                    self.raise(
-                        Some(document),
-                        crate::message_line::about::page_differs(page, &differs),
-                    );
-                }
-            }
-            None => self.say_what_stands(),
+        let state = self.state();
+        let document = state.documents.focused();
+        let name = state.documents.label_of(document);
+        let Some(page) = page else {
+            crate::message_line::told::keep(&state.viewer, document, &name, said);
+            self.say_what_stands();
+            return;
+        };
+        if let Some(saying) = crate::message_line::told::of_a_page(&name, page, said) {
+            self.raise(Some(document), saying);
         }
     }
 

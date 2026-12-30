@@ -447,7 +447,7 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    statement its issuer made and an expiry window does not withdraw it (ADR 1067). Nothing here
    opens a socket.
 4. **The instant is proven, not read.** `viewer-core`'s `notes.rs::signatures` asks the path at a
-   `BestSignatureTime`: the reader's clock, unless something proved the signature existed earlier —
+   `BestSignatureTime`, which `notes.rs::time_it_is_judged_at` chooses: the reader's clock, unless something proved the signature existed earlier —
    a §12.8.5 document timestamp that vouches for it (`timestamp.rs::Link::vouches_for`: its range
    covers every byte up to the signature's end and its imprint is the digest of that range, ADR
    9039), or the signature's own RFC 3161 timestamp attribute — and
@@ -495,7 +495,7 @@ flowchart TD
 (`Time::usable`), `crates/pdf-signature/src/trusted_list.rs` (`listed_anchors`),
 `crates/pdf-signature/src/signature.rs` (`trust`, `trust_beside`, `StoredCertificates`,
 `with_stored`), `crates/viewer-core/src/notes.rs`
-(`signatures`, `verdicts`, `BestSignatureTime`'s use, `listed_or_local`, `candidates`, `trust_as_of`, `signature_timestamps_instant`),
+(`signatures`, `time_it_is_judged_at`, `verdicts`, `BestSignatureTime`'s use, `listed_or_local`, `candidates`, `trust_as_of`, `signature_timestamps_instant`),
 `crates/viewer-core/src/command.rs` (`Trust`, `RevocationMaterial`), `crates/viewer-host/src/policy.rs`,
 `crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
 `crates/viewer-host/src/revocation_fetch.rs`,
@@ -746,14 +746,16 @@ or when a broken constraint stops withholding the verdict of stage 5.
    `crates/viewer-core/src/open/deferred.rs::about` — a `OnceLock`, so a second asking is free,
    which `forget_about` drops when `Command::Trust` changes whom the reader believes or a fetched
    policy copy arrives, or revocation material that reads as its kind (ADR 8366); a report that was being made under what has been dropped is dropped with it and made
-   again. Every window prints each sentence as a `note:` line and keeps it in *Notices*
-   (`crates/viewer-ui/src/bin/quorra/dispatch.rs`, `crates/viewer-host/src/native_window.rs`): the terminal
-   gets the whole of it, and *Notices* leaves out the brackets that state a source
-   (`crates/viewer-host/src/plain.rs`, ADR 11304).
+   again. Every window prints each sentence as a `note:` line
+   (`crates/viewer-ui/src/bin/quorra/dispatch.rs`, `crates/viewer-host/src/native_window.rs`), and *Notices* has
+   them by what they are about: `Viewer::report` cuts the report into topics (`crates/viewer-core/src/told.rs`),
+   and `crates/viewer-host/src/message_line/told.rs` makes one entry of each signature, a short answer worded from
+   `Stands` first and the sentences beneath it as facts, without the brackets that state a source
+   (`crates/viewer-host/src/plain.rs`, ADRs 11304, 11307).
 5. **One line above the page says it to anybody.** The same walk over the signatures leaves a value beside
-   the sentences: for each signature of a person, who signed and how it stands, `Stands`
+   the sentences: for each signature of a person, who signed, the date it states and how it stands, `Stands`
    (`notes.rs::signed_by`, `crates/viewer-core/src/facts.rs`). A usage rights signature and a time stamp
-   are no person's word and leave none. `Stands::Confirmed` is made only of a `Valid`, so the line
+   are no person's word: the line does not speak of them, and *Notices* says whose word they are. `Stands::Confirmed` is made only of a `Valid`, so the line
    cannot say more than the verdict does. A window shows the worst of them in one plain sentence
    (`crates/viewer-host/src/message_line/about.rs`, ADR 11213).
 
@@ -777,7 +779,7 @@ flowchart TD
     WORDS["notes.rs::about_one and verdicts: changed, verifies, the verdict and its instant"]
     CLOSE["signatures: store, timestamps, anchors, the three questions"]
     EVENT["report_the_document: Event::Reported, page None"]
-    WINDOW["the window: every sentence in Notices, and one line for the worst signature<br/>ADR 11213"]
+    WINDOW["the window: an entry for each signature in Notices, and one line for the worst<br/>ADRs 11213, 11307"]
 
     I --> OF
     BINDING --> REACHED
@@ -809,7 +811,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213 and ADR 11304, `crates/viewer-host/src/plain.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213, ADR 11304 and ADR 11307, `crates/viewer-host/src/plain.rs`, `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

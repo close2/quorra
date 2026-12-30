@@ -104,6 +104,37 @@ fn a_save_that_failed_stands_in_the_line_and_among_the_notices() {
     assert!(words.contains("This was not saved.") && words.contains("the disk is full"));
 }
 
+/// A name with no place to break it at stays within the card, and C copies the notice that stands first,
+/// facts and all.
+#[test]
+fn a_long_name_is_held_to_the_card_and_a_notice_is_copied_whole() {
+    let name = format!("{}.pdf", "n".repeat(190));
+    let mut app = window(&name, "", false);
+    app.first_page_seen();
+    app.raise(about::page_differs(
+        0,
+        &["a picture was left out".to_owned()],
+    ));
+    let sentence = "Something on page 1 may not look as it was meant.";
+    app.show_what_was_said(Some(sentence));
+    let (width, _, scale) = app.window().unwrap_or((800, 600, 1.0));
+    let room = viewer_ui::chrome::notice_columns(width, scale);
+    let words = app.on_the_card();
+    assert!(words.contains("nnnnnnnn"));
+    let longest = words.lines().map(|line| line.chars().count()).max();
+    assert!(
+        longest.is_some_and(|longest| longest <= room),
+        "{longest:?} in {room}"
+    );
+    app.copy_the_first_notice();
+    assert!(app.clipboard.contains(sentence));
+    assert!(
+        app.clipboard.ends_with("A picture was left out."),
+        "{}",
+        app.clipboard
+    );
+}
+
 /// The first turn of the view says that the file stays as it is, in the line and not again.
 #[test]
 fn a_turned_view_is_said_once_in_the_line() {

@@ -23,6 +23,7 @@ use pdf_signature::verdict::{BestSignatureTime, Proof};
 use pdf_syntax::Document;
 
 use crate::facts::{SignedBy, SignedName, Stands};
+use crate::told::{Topic, Topics, Word};
 
 /// What [`about`] answers: the sentences, and the policy documents the signatures say a copy of
 /// can be fetched from.
@@ -48,6 +49,8 @@ pub(crate) struct About {
     /// How each signature somebody made stands, in signature order: what [`crate::Viewer::facts`]
     /// answers (ADR 11213).
     pub(crate) signed: Vec<SignedBy>,
+    /// Where each thing [`Self::notes`] speak of begins ([`crate::Viewer::report`]).
+    pub(crate) topics: Topics,
 }
 
 /// What a document's signatures name that only a host may fetch, gathered as its report is
@@ -64,10 +67,11 @@ struct Fetchable {
 
 impl Fetchable {
     /// The report: `notes`, and these lists beside them.
-    fn beside(self, notes: Vec<String>, signed: Vec<SignedBy>) -> About {
+    fn beside(self, notes: Vec<String>, signed: Vec<SignedBy>, topics: Topics) -> About {
         About {
             notes,
             signed,
+            topics,
             published: self.published,
             references: self.references,
             revocation: self.revocation,
@@ -278,9 +282,12 @@ pub(crate) fn about(
 ) -> About {
     let mut notes = Vec::new();
     let mut fetchable = Fetchable::default();
+    let mut topics = Topics::default();
 
+    topics.begin(notes.len(), Topic::Damage);
     notes.extend(recovered_note(document));
     notes.extend(cut_chain_note(document));
+    topics.begin(notes.len(), Topic::Permissions);
     notes.extend(unbound_permissions_note(document));
 
     // §7.7.3.1's page tree "defines the ordering of pages in the document", and where it yields
@@ -289,6 +296,7 @@ pub(crate) fn about(
     // reader's, and a scan shown as if it were a tree is a recovery said by nobody (trap 5).
     // `Pages::new` reads the tree once per document and is a lookup after that (ADR 4459), and
     // this function is off the open path, so the question costs the launch nothing (ADR 1533).
+    topics.begin(notes.len(), Topic::PageOrder);
     if let Some(found) = pdf_model::Pages::new(document).found_by_scanning() {
         notes.push(format!(
             "this file does not say where its pages are, so its {found} page(s) were looked for \
@@ -304,6 +312,7 @@ pub(crate) fn about(
     // the rest name object numbers this reader knows *nothing* about. That is worth saying
     // because everywhere else in this reader a number with no entry has been deleted (§7.5.6),
     // and these were not: what a page cannot find may be in the file and unreachable. ADR 0366.
+    topics.begin(notes.len(), Topic::Damage);
     let entries_lost = document.cross_reference_entries_lost();
     if entries_lost > 0 {
         notes.push(format!(
@@ -327,6 +336,7 @@ pub(crate) fn about(
     // their warning follows the loop that names them (ADR 2815). **No corpus document reaches
     // the version note**: the newest of the 974 states 2.0, which is what this program is
     // written against, so this note exists for the file that has not been written yet.
+    topics.begin(notes.len(), Topic::Asks);
     if let Some(version) = document.version()
         && version > pdf_syntax::Version::SUPPORTED
     {
@@ -391,6 +401,7 @@ pub(crate) fn about(
     // §7.11.4's embedded files, listed and not extracted: the bytes are inside the document, and
     // writing one out is a person's decision taken somewhere that can ask. Saying they exist is
     // the half a viewer with no attachment panel can still do honestly.
+    topics.begin(notes.len(), Topic::Files);
     for attachment in &pdf_model::attachment::attachments(document) {
         let size = attachment
             .size
@@ -409,18 +420,20 @@ pub(crate) fn about(
     }
 
     external_associated_files(document, &mut notes);
+    topics.begin(notes.len(), Topic::Form);
     xfa_form(document, &mut notes);
+    topics.begin(notes.len(), Topic::Structure);
     tagged_structure(document, &mut notes);
     let signed = signatures(
         document,
         earlier,
         trust,
-        copies,
-        fetched,
+        (copies, fetched),
+        &mut topics,
         &mut notes,
         &mut fetchable,
     );
-    fetchable.beside(notes, signed)
+    fetchable.beside(notes, signed, topics)
 }
 
 /// §14.13.2's *other* form, and the reason it is said here rather than listed with [`about`]'s
@@ -1040,8 +1053,8 @@ fn signatures(
     document: &Document,
     earlier: &OnceLock<EarlierSignatures>,
     trust: &crate::TrustPolicy,
-    copies: &[FetchedCopy],
-    fetched: &[FetchedRevocation],
+    (copies, fetched): (&[FetchedCopy], &[FetchedRevocation]),
+    topics: &mut Topics,
     notes: &mut Vec<String>,
     fetchable: &mut Fetchable,
 ) -> Vec<SignedBy> {
@@ -1059,6 +1072,7 @@ fn signatures(
     let mut fields = ShownValues::of(document, Work::default());
     // Those of an earlier revision alone stand last.
     let named = signatures.len().saturating_sub(earlier.signatures.len());
+    topics.all_signatures(notes.len(), false);
     notes.extend(earlier.cut.then(|| EARLIER_REVISIONS_NOT_WALKED.to_owned()));
     if signatures.is_empty() {
         return Vec::new();
@@ -1088,28 +1102,17 @@ fn signatures(
     let length = document.bytes().len() as u64;
     let timestamps = standing(&chain);
     for (index, signature) in signatures.iter().enumerate() {
-        // §12.8.3.4.5 (b) names three ways a signature may be verified against a time other than
-        // the current one — the security store, a document timestamp, and "a signature timestamp
-        // … present in the signature as an unsigned attribute" — and states no order among them.
-        // Which of two established instants to take is not a question of order at all: ETSI
-        // EN 319 102-1 clause 5.5.4 step 3) b) takes the *earliest*, because what is wanted is the
-        // earliest moment the signature is proven to have existed. Both are instants only once an
-        // authority is established, which is a host's anchor away (ADR 1039), and the reader's
-        // clock is the ceiling neither may exceed.
-        let mut when = BestSignatureTime::now(trust.anchors.at());
-        if let Some(at) = established_over(&chain, index) {
-            when = when.proven_at(at, Proof::ADocumentTimestamp);
-        }
-        let stamped = signature_timestamps_instant(
+        let (when, stamped) = time_it_is_judged_at(
             signature,
+            established_over(&chain, index),
             &reading.anchors,
             lists,
             &material,
             trust.anchors.at(),
         );
-        if let Some(at) = stamped {
-            when = when.proven_at(at, Proof::ThisSignaturesTimestampAttribute);
-        }
+        // Compared once and lent twice: the verdict needs what the comparison came to before it
+        // says the word, and `modifications` words the comparison itself.
+        let compared = Compared::of(signature, document, &permissions, &usage_rights);
         let asked = Asked {
             anchors: &reading.anchors,
             material: &material,
@@ -1130,22 +1133,17 @@ fn signatures(
             index,
             now: trust.anchors.at(),
             signatures: &signatures,
-            later: None,
-            since: Since::NotCompared,
-        };
-        // Compared once and lent twice: the verdict needs what the comparison came to before it
-        // says the word, and `modifications` words the comparison itself.
-        let compared = Compared::of(signature, document, &permissions, &usage_rights);
-        let asked = Asked {
             later: compared.later(),
             since: compared.since(),
-            ..asked
         };
         // What the signer wrote lies in the bytes signed; an update may write the dictionary
         // again with another name, reason or time, and that copy nobody signed (ADR 9701).
         let stated = compared.stated.as_ref().unwrap_or(signature);
+        let begins = notes.len();
         let stands = about_one(stated, document, length, &asked, notes, fetchable);
-        signed.extend(signed_by(signature, stated, &usage_rights, stands));
+        let (by, word) = signed_by(signature, stated, &usage_rights, stands);
+        signed.extend((word == Word::Signer).then(|| by.clone()));
+        topics.begin(begins, Topic::Signature { by, word });
         done_to_the_signature(stated != signature, index >= named, notes);
         modifications(&compared, &mut fields, notes);
         merge_wanted(
@@ -1153,6 +1151,8 @@ fn signatures(
             signature.revocation_wanted(&stored, &reading.anchors, &material, trust.anchors.at()),
         );
     }
+    let nobody_named = reading.anchors.is_empty() && lists.is_empty();
+    topics.all_signatures(notes.len(), !nobody_named);
     if pdf_signature::signature::signature_walk_was_cut(document) {
         notes.push(
             "this document's form holds more fields, or fields nested deeper, than this program \
@@ -1167,33 +1167,72 @@ fn signatures(
     document_timestamps(&chain, notes);
     anchors_note(trust, &reading, notes);
     lists_note(trust, &list_reading, notes);
-    notes.push(questions_answered(
-        reading.anchors.is_empty() && lists.is_empty(),
-    ));
+    notes.push(questions_answered(nobody_named));
     except_fetched(fetched, notes);
     signed
 }
 
-/// Who signed with `signature`, which stands as `stands` says, or `None` where it is no person's:
-/// §12.8.2.3's usage rights signature is the word of whoever sold the right, and a time stamp an
+/// The time a signature is judged at, and what this program established of its own timestamp
+/// attribute. `over` is what a document timestamp established over it.
+fn time_it_is_judged_at(
+    signature: &pdf_signature::signature::Signature,
+    over: Option<pdf_signature::x509::Instant>,
+    anchors: &pdf_signature::trust::TrustAnchors<'_>,
+    lists: &[pdf_signature::trusted_list::TrustedList],
+    material: &pdf_signature::revocation::Material<'_>,
+    now: pdf_signature::x509::Instant,
+) -> (BestSignatureTime, Option<pdf_signature::x509::Instant>) {
+    // §12.8.3.4.5 (b) names three ways a signature may be verified against a time other than
+    // the current one — the security store, a document timestamp, and "a signature timestamp
+    // … present in the signature as an unsigned attribute" — and states no order among them.
+    // Which of two established instants to take is not a question of order at all: ETSI
+    // EN 319 102-1 clause 5.5.4 step 3) b) takes the *earliest*, because what is wanted is the
+    // earliest moment the signature is proven to have existed. Both are instants only once an
+    // authority is established, which is a host's anchor away (ADR 1039), and the reader's
+    // clock is the ceiling neither may exceed.
+    let mut when = BestSignatureTime::now(now);
+    if let Some(at) = over {
+        when = when.proven_at(at, Proof::ADocumentTimestamp);
+    }
+    let stamped = signature_timestamps_instant(signature, anchors, lists, material, now);
+    if let Some(at) = stamped {
+        when = when.proven_at(at, Proof::ThisSignaturesTimestampAttribute);
+    }
+    (when, stamped)
+}
+
+/// Who signed with `signature`, which stands as `stands` says, and whose word it is: a person's, or
+/// §12.8.2.3's usage rights signature, the word of whoever sold the right, or a time stamp, an
 /// authority's word about a moment. `stated` is the copy of the dictionary its signer wrote.
 fn signed_by(
     signature: &pdf_signature::signature::Signature,
     stated: &pdf_signature::signature::Signature,
     usage_rights: &[pdf_signature::signature::Signature],
     stands: Stands,
-) -> Option<SignedBy> {
+) -> (SignedBy, Word) {
     use pdf_signature::signature::SignerName;
     let grants_rights = usage_rights
         .iter()
         .any(|rights| rights.is_the_same_signature_as(signature));
-    (!grants_rights && !stated.is_a_time_stamp()).then(|| SignedBy {
+    let word = if stated.is_a_time_stamp() {
+        Word::TimeStamp
+    } else if grants_rights {
+        Word::Rights
+    } else {
+        Word::Signer
+    };
+    let by = SignedBy {
         name: stated.signer_name().map(|name| match name {
             SignerName::Certificate(name) => SignedName::Certificate(name),
             SignerName::Dictionary(name) => SignedName::File(name),
         }),
+        at: match stated.signing_time() {
+            Some(at) => pdf_signature::policy_rules::duration::date(at),
+            None => stated.signed_at_date(),
+        },
         stands,
-    })
+    };
+    (by, word)
 }
 
 /// The three questions, named, in the order §12.8.1 states them. This paragraph is what stops

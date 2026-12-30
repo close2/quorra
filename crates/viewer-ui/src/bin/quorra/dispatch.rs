@@ -1382,7 +1382,7 @@ answers in two places"
             }
             Event::Reported { page, notes, .. } => {
                 for note in &notes {
-                    viewer_host::tell!("note: {}", crate::said(note));
+                    viewer_host::trace_line!("note: {}", crate::said(note));
                 }
                 self.say_what_was_reported(page, &notes);
                 self.retitle();

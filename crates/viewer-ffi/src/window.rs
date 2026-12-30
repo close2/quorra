@@ -1570,13 +1570,16 @@ impl NativeWindow for Window {
         self.owing.owe(Owed::Said(what));
     }
 
-    /// Kept for the list of notices where the caller shows a line above the page, which says the same
-    /// in a person's words; said as anything else where it shows none.
+    /// Said to a caller that shows no line above the page. One that does has it from that line, and every
+    /// caller has it in the list of notices, whose shape is `viewer_host::message_line::told`'s.
     fn note(&mut self, what: &str) {
-        if self.message_row() == 0 {
-            self.tell(what);
-        } else {
-            keep_for_the_notices(what);
+        if self.message_row() == 0 && !what.is_empty() {
+            if self.state.presenting.heard() {
+                self.apply_the_chrome();
+            }
+            let what = viewer_host::plain::plain(what).into_owned();
+            what.clone_into(&mut self.status);
+            self.owing.owe(Owed::Said(what));
         }
     }
 

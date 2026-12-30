@@ -29,6 +29,11 @@ pub struct Notice {
     pub line: Option<Line>,
     /// The longer words, or what the terminal says, as a window words it ([`crate::plain`]).
     pub words: String,
+    /// The rest of what is known of it, one fact each: folded away where a window can.
+    pub details: Vec<String>,
+    /// The line above the page this is the longer word of, where that line says something else than
+    /// [`Self::line`]: the one about several signatures speaks of one of them.
+    pub stood: Option<String>,
     /// How many times in a row it was said.
     pub times: u32,
 }
@@ -64,7 +69,55 @@ impl Notice {
         let line = self.line.as_ref().map_or(0, |line| {
             line.sentence.len().saturating_add(line.document.len())
         });
-        line.saturating_add(self.words.len())
+        let details = self.details.iter().map(String::len);
+        details.fold(line.saturating_add(self.words.len()), usize::saturating_add)
+    }
+
+    /// Whether it is where a button of the line that says `sentence` leads.
+    #[must_use]
+    pub fn is_about(&self, sentence: &str) -> bool {
+        self.stood.as_deref() == Some(sentence)
+            || self
+                .line
+                .as_ref()
+                .is_some_and(|line| line.sentence == sentence)
+    }
+
+    /// All of it as one text, one thing a line: what *Copy* gives.
+    #[must_use]
+    pub fn whole(&self) -> String {
+        let sentence = self.line.as_ref().map(|line| line.sentence.as_str());
+        sentence
+            .into_iter()
+            .chain([self.words.as_str()])
+            .chain(self.details.iter().map(String::as_str))
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<&str>>()
+            .join("\n")
+    }
+
+    /// The sentence a list that has nothing but sentences and words shows it under, and all the rest as one
+    /// text. The sentence is the one its line above the page had, by which such a list finds it.
+    #[must_use]
+    pub fn under_its_line(&self) -> (String, String) {
+        let whole = self.whole();
+        let line = self.line.as_ref().map(|line| line.sentence.as_str());
+        match (&self.stood, line) {
+            (Some(stood), _) => (stood.clone(), whole),
+            (None, Some(line)) => (
+                line.to_owned(),
+                whole
+                    .strip_prefix(line)
+                    .map_or("", |rest| rest.trim_start_matches('\n'))
+                    .to_owned(),
+            ),
+            (None, None) => (String::new(), whole),
+        }
+    }
+
+    /// Whether `other` says the same, whenever it was said.
+    fn says_the_same_as(&self, other: &Self) -> bool {
+        self.line == other.line && self.words == other.words && self.details == other.details
     }
 }
 
@@ -81,8 +134,7 @@ impl Kept {
     /// Keeps `notice`, counting one that repeats the last.
     pub fn keep(&mut self, notice: Notice) {
         if let Some(last) = self.notices.back_mut()
-            && last.line == notice.line
-            && last.words == notice.words
+            && last.says_the_same_as(&notice)
         {
             last.at = notice.at;
             last.times = last.times.saturating_add(1);
@@ -97,6 +149,45 @@ impl Kept {
             self.bytes = self.bytes.saturating_sub(oldest.bytes());
             self.gone = self.gone.saturating_add(1);
         }
+    }
+
+    /// Keeps `notice`, which is all there is to say of one thing: it takes the place of an earlier one
+    /// that says the same, and of the bare line it is the longer word of. `counted` says whether saying it
+    /// again is something that happened again, and not the same report made anew.
+    pub fn keep_whole(&mut self, mut notice: Notice, counted: bool) {
+        let document = |notice: &Notice| notice.line.as_ref().map(|line| line.document.clone());
+        let of = document(&notice);
+        let mut freed = 0_usize;
+        self.notices.retain(|earlier| {
+            let same = earlier.says_the_same_as(&notice);
+            let bare = earlier.details.is_empty()
+                && document(earlier) == of
+                && earlier
+                    .line
+                    .as_ref()
+                    .is_some_and(|line| notice.is_about(&line.sentence));
+            if same && counted {
+                notice.times = notice.times.saturating_add(earlier.times);
+            }
+            if same || bare {
+                freed = freed.saturating_add(earlier.bytes());
+            }
+            !(same || bare)
+        });
+        self.bytes = self.bytes.saturating_sub(freed);
+        self.keep(notice);
+    }
+
+    /// Whether the line that says `sentence` of `document` has its longer word already.
+    fn explains(&self, document: &str, sentence: &str) -> bool {
+        self.notices.iter().any(|notice| {
+            !notice.details.is_empty()
+                && notice.is_about(sentence)
+                && notice
+                    .line
+                    .as_ref()
+                    .is_some_and(|line| line.document == document)
+        })
     }
 
     /// What is kept, the newest first, which is what a person who opens the list is looking for.
@@ -128,25 +219,44 @@ pub fn printed(line: &str) {
                 at: SystemTime::now(),
                 line: None,
                 words,
+                details: Vec::new(),
+                stood: None,
                 times: 1,
             });
         });
     }
 }
 
-/// Keeps what stands above the page.
+/// Keeps what stands above the page, or would where another line of its kind had not stood already.
 pub(super) fn keep_a_line(document: &str, saying: &Saying) {
+    let notice = Notice {
+        at: SystemTime::now(),
+        line: Some(Line {
+            kind: saying.kind,
+            sentence: saying.sentence.clone(),
+            document: document.to_owned(),
+        }),
+        words: saying.longer.clone(),
+        details: saying.details.clone(),
+        stood: None,
+        times: 1,
+    };
     with(|kept| {
-        kept.keep(Notice {
-            at: SystemTime::now(),
-            line: Some(Line {
-                kind: saying.kind,
-                sentence: saying.sentence.clone(),
-                document: document.to_owned(),
-            }),
-            words: saying.longer.clone(),
-            times: 1,
-        });
+        if !notice.details.is_empty() {
+            kept.keep_whole(notice, true);
+        } else if !kept.explains(document, &saying.sentence) {
+            kept.keep(notice);
+        }
+    });
+}
+
+/// Keeps `entries` of one report, so that the first of them stands first in a list that shows the newest
+/// first.
+pub(super) fn keep_a_report(entries: Vec<Notice>) {
+    with(|kept| {
+        for entry in entries.into_iter().rev() {
+            kept.keep_whole(entry, false);
+        }
     });
 }
 

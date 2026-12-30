@@ -310,6 +310,7 @@ impl Notices {
             .newest_first()
             .map(|notice| {
                 let line = notice.line.as_ref();
+                let (sentence, words) = notice.under_its_line();
                 Said {
                     at: notice
                         .at
@@ -319,8 +320,8 @@ impl Notices {
                         .unwrap_or(-1),
                     times: notice.times,
                     document: line.map_or_else(String::new, |line| line.document.clone()),
-                    sentence: line.map_or_else(String::new, |line| line.sentence.clone()),
-                    words: notice.words.clone(),
+                    sentence,
+                    words,
                 }
             })
             .chain(missing)

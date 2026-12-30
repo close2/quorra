@@ -285,5 +285,23 @@ pub fn utc(at: Instant) -> String {
     }
 }
 
+/// An instant as the date and time of day it is in Coordinated Universal Time; `None` past the years a
+/// date is written with.
+#[must_use]
+pub fn date(at: Instant) -> Option<pdf_syntax::Date> {
+    let seconds = at.unix_seconds();
+    let (year, month, day) = civil_from_days(seconds.div_euclid(86_400))?;
+    let of_day = seconds.rem_euclid(86_400);
+    Some(pdf_syntax::Date {
+        year: i32::try_from(year).ok()?,
+        month: u8::try_from(month).ok()?,
+        day: u8::try_from(day).ok()?,
+        hour: u8::try_from(of_day / 3_600).ok()?,
+        minute: u8::try_from(of_day % 3_600 / 60).ok()?,
+        second: u8::try_from(of_day % 60).ok()?,
+        offset: Some(0),
+    })
+}
+
 #[cfg(test)]
 mod tests;
