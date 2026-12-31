@@ -106,8 +106,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Crop |  |  | missing beneath |  | ADR 10824 |
 | Black Out… |  |  | there elsewhere: in *Find a Command…*, and in the menu of a right click |  | ADR 10954, 11410 |
 | Black Out Every Place… |  |  | there elsewhere: in *Find a Command…* |  | ADR 10955, 11412 |
-| Take Out What Is Marked… |  |  | there elsewhere: in *Find a Command…*, dimmed until this window has the dialogue |  | ADR 10954, 11411, 11451 |
-| Discard the Marks |  |  | there elsewhere: in *Find a Command…* |  | ADR 11411 |
+| Take Out What Is Marked… |  |  | there elsewhere: in *Find a Command…*, and as *Take Them Out…* on the line above the page while marks stand |  | ADR 10954, 11411, 11451, 11495 |
+| Discard the Marks |  |  | there elsewhere: in *Find a Command…*, and on the line above the page while marks stand |  | ADR 11411 |
 | Black Out With ▸ | Black; White; Grey |  | there elsewhere: in *Find a Command…* |  | ADR 11410 |
 | Check Spelling… |  | F7 | missing beneath |  | ADR 10807 |
 

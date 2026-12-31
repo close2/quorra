@@ -10,7 +10,8 @@
 # 11346 and 11419) are asked about in every look, and once in two windows together. Every window but those the settings are about is
 # started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
 # its lists of unsaved changes are put aside for those and put back (ADR 11275). The last files (ADRs 11442 to
-# 11444) are asked about in every look, in windows whose place for settings and lists is a folder of the check's own.
+# 11444) are asked about in every look, in windows whose place for settings and lists is a folder of the check's own. So
+# is taking a word out of a document (ADR 11495), and the new file is opened and searched for it.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -167,6 +168,12 @@ function Set-Size([int]$process, [int]$wide, [int]$high) {
   $pattern.Move(0, 0)
   $pattern.Resize($wide, $high)
   Start-Sleep -Seconds 1
+}
+
+# The window before every other, as one that a person has just opened: a photograph is of the whole desktop.
+function Come-Forward([int]$process) {
+  (Get-Window $process).Element.SetFocus()
+  Start-Sleep -Milliseconds 300
 }
 
 # Whether every button, tab and field ends inside the window.
@@ -477,6 +484,31 @@ function Click-On($one) {
   if (-not ($at.Width -gt 0 -and $at.Width -lt 100000)) { throw "$($one.Kind) '$($one.Name)' has no place on the screen" }
   [Quorra.Hand]::Click([int]($at.Left + $at.Width / 2), [int]($at.Top + 12), $false)
   Start-Sleep -Milliseconds 900
+}
+
+# The system's own dialogue for a file, which is a window of another program: waited for, photographed, and
+# given a whole path. What stood in its line for the name before comes back, and what stood there then.
+function Give-Place([string]$path, [string]$shot) {
+  # It has the keyboard in that line, whichever program it belongs to.
+  $line = $null
+  for ($try = 0; $try -lt 40 -and $null -eq $line; $try++) {
+    Start-Sleep -Milliseconds 500
+    try {
+      $one = [System.Windows.Automation.AutomationElement]::FocusedElement
+      if ($one.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' -and $one.Current.ClassName -eq 'Edit') { $line = $one }
+    } catch { }
+  }
+  Shoot $shot
+  if ($null -eq $line) { return @{ There = $false; Focus = Get-Focus; Proposed = ''; Typed = '' } }
+  $proposed = $line.GetCurrentPattern($value::Pattern).Current.Value
+  # Pasted as a person would: words the line is given by a program are not what the dialogue goes on with.
+  Set-Clipboard -Value $path
+  Type-Keys '^a'
+  Type-Keys '^v'
+  $typed = $line.GetCurrentPattern($value::Pattern).Current.Value
+  $focus = Get-Focus
+  Type-Keys '{ENTER}'
+  @{ There = $true; Focus = $focus; Proposed = $proposed; Typed = $typed }
 }
 
 # The dialogue with this title: whether it is up, waited for, and whether it has gone.
@@ -1920,24 +1952,9 @@ try {
     Type-Keys 'nineteen herons{TAB}'
     Type-Keys 'nineteen herons'
     Press (Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' })
-    # The dialogue has the keyboard in the line for the name, whichever program it belongs to.
-    $line = $null
-    for ($try = 0; $try -lt 40 -and $null -eq $line; $try++) {
-      Start-Sleep -Milliseconds 500
-      try {
-        $one = [System.Windows.Automation.AutomationElement]::FocusedElement
-        if ($one.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' -and $one.Current.ClassName -eq 'Edit') { $line = $one }
-      } catch { }
-    }
-    Shoot 'locked-copy-place'
-    Verdict ($null -ne $line) 'the system asks where the copy goes' "the keyboard at $(Get-Focus)"
-    # Pasted as a person would: words the line is given by a program are not what the dialogue goes on with.
-    Set-Clipboard -Value $copy
-    Type-Keys '^a'
-    Type-Keys '^v'
-    $typed = $line.GetCurrentPattern($value::Pattern).Current.Value
-    Verdict ($typed -eq $copy) 'the line for the name takes a whole path' "'$typed'"
-    Type-Keys '{ENTER}'
+    $asked = Give-Place $copy 'locked-copy-place'
+    Verdict $asked.There 'the system asks where the copy goes' "the keyboard at $($asked.Focus)"
+    Verdict ($asked.Typed -eq $copy) 'the line for the name takes a whole path' "'$($asked.Typed)'"
     for ($try = 0; $try -lt 40 -and -not ((Test-Path $copy) -and (Get-Item $copy).Length); $try++) { Start-Sleep -Milliseconds 500 }
     $bytes = if (Test-Path $copy) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($copy)) } else { '' }
     $says = (Read-Elements $id | Where-Object { $_.Kind -eq 'Text' -and $_.Name -like '*copy*password*' } | ForEach-Object Name) -join ' | '
@@ -2153,7 +2170,9 @@ function Show-Signatures([string]$look) {
   $id = $about.Id
   try {
     Step "the strip of signatures in $look" {
+      Wait-Paper $id
       Set-Size $id $wide 760
+      Come-Forward $id
       $strip = Get-Over $id 'SignatureStrip' 60
       Start-Sleep -Seconds 1
       $plates = Get-Plates $id
@@ -2212,7 +2231,9 @@ function Show-Signatures([string]$look) {
       $said = Get-Text $id 'The signature layer is off.*'
       Verdict ($gone -and $null -ne $said) 'Signature Layer takes the strip away, and says so' "gone: $gone, '$($said.Name)'"
       Run-Command $id 'signature layer'
-      Verdict ($null -ne (Get-Over $id 'SignatureStrip')) 'and brings it again' "$((Get-Plates $id).Count) plates"
+      $strip = Get-Over $id 'SignatureStrip'
+      $said = Get-Text $id 'The signature layer is on.*'
+      Verdict ($null -ne $strip -and $null -ne $said) 'and brings it again, and says that too' "$((Get-Plates $id).Count) plates, '$($said.Name)'"
     }
     Step "the narrow strip in $look" {
       Set-Size $id 800 760
@@ -2236,7 +2257,9 @@ function Show-Changed([string]$look) {
   $isFlag = { $_.Name -like 'Not as signed. Page 1 is not what Anna Berg signed: the text is different here.*' }
   try {
     Step "the flag of a change in $look" {
+      Wait-Paper $id
       Set-Size $id $wide 760
+      Come-Forward $id
       $flag = Wait-For $id $isFlag 90
       Start-Sleep -Seconds 1
       $plates = Get-Plates $id
@@ -2276,6 +2299,136 @@ function Show-Changed([string]$look) {
 }
 Show-Signatures 'light'
 Show-Changed 'light'
+
+# Places marked to be blacked out, what is said of them, and the removal into a new file, which is then opened
+# and looked through for the word that went (ADRs 11410 to 11412, 11449 to 11452 and 11495).
+function Test-No-Text([int]$process, [string]$called) {
+  for ($look = 0; $look -lt 20; $look++) {
+    if ($null -eq (Get-Text $process $called 0)) { return $true }
+    Start-Sleep -Milliseconds 300
+  }
+  $false
+}
+function Show-BlackOut([string]$look) {
+  $letter = Join-Path ([IO.Path]::GetTempPath()) 'quorra-letter.pdf'
+  $away = Join-Path ([IO.Path]::GetTempPath()) 'quorra-to-give-away.pdf'
+  New-Document $letter
+  Remove-Item $away -ErrorAction SilentlyContinue
+  $was = [IO.File]::ReadAllBytes($letter)
+  $marks = '1 place is marked. Nothing is removed yet.'
+  $from = Start-Window "`"$letter`""
+  $id = $from.Id
+  try {
+    Step "a place marked from the bar in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      Push $id 600 40
+      Type-Keys '^a'
+      Press (Get-Line (Read-Under $id 'For the marked words') "Black Out$dots")
+      $says = Get-Text $id $marks
+      $takes = Get-Button $id "Take Them Out$dots"
+      Verdict ($null -ne $says -and $null -ne $takes) 'Black Out at marked words marks them, and a line says that nothing is removed yet' "'$($says.Name)' and '$($takes.Name)'"
+      Shoot "$look-black-out-marked"
+      Come-Forward $id
+      Type-Keys '^z'
+      Verdict (Test-No-Text $id $marks) 'Ctrl+Z takes the mark back and the line with it' "the keyboard at $(Get-Focus)"
+    }
+    Step "a place marked with the mouse in $look" {
+      Push $id 600 40
+      Run-Command $id "black out$dots"
+      $says = Get-Text $id 'Drag over words*'
+      $start = Get-Spot $id 62 248
+      $end = Get-Spot $id 200 248
+      [Quorra.Hand]::Drag($start.X, $start.Y, $end.X, $end.Y)
+      $marked = Get-Text $id $marks
+      Verdict ($null -ne $says -and $null -ne $marked) 'with the tool in the hand words that are dragged over are marked' "'$($says.Name)', then '$($marked.Name)'"
+      Shoot "$look-black-out-mouse"
+      Type-Keys '{ESC}{ESC}'
+      Run-Command $id 'discard the marks'
+      Verdict (Test-No-Text $id $marks) 'and Discard the Marks takes them back' "the keyboard at $(Get-Focus)"
+    }
+    Step "every place of a word in $look" {
+      Push $id 600 40
+      Type-Keys '^f'
+      Type-Keys 'harbour'
+      Run-Command $id 'black out every place'
+      $says = Get-Text $id '"harbour" stands in 1 place on 1 page.'
+      $mark = Get-Button $id 'Mark It'
+      Verdict ($null -ne $says -and $null -ne $mark) 'every place of a word is counted before one is marked' "'$($says.Name)' and '$($mark.Name)'"
+      Shoot "$look-black-out-everywhere"
+      Press $mark
+      $marked = Get-Text $id $marks
+      Verdict ($null -ne $marked) 'and marked after a yes' "'$($marked.Name)'"
+      (Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }).Element.SetFocus()
+      Type-Keys '{ESC}'
+    }
+    Step "closing with a mark in $look" {
+      Close-Window $from
+      $asks = Get-Text $id '*places are marked to be blacked out and nothing is removed yet*'
+      Shoot "$look-black-out-closing"
+      $stays = Close-Dialogue $id
+      Verdict ($null -ne $asks -and $stays -and -not $from.HasExited) 'closing a window with a mark in it asks first, and Do Not leaves it open' "'$($asks.Name)'"
+    }
+    Step "what is said before the removal in $look" {
+      Come-Forward $id
+      Press (Get-Button $id "Take Them Out$dots")
+      $says = Get-Text $id '1 place is marked: 1 on page 1.*'
+      $go = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' }
+      $focus = Get-Focus
+      Verdict ($says.Name -like '*What is under them is removed and not only covered*' -and $go.Element.Current.IsEnabled) `
+        'the button says how many places on which pages, what goes and what stays' "'$($says.Name)' and '$($go.Name)'"
+      Verdict ($focus -like "Pane '1 place is marked: 1 on page 1.*") 'the keyboard is on the words, which a screen reader reads' "the keyboard at $($focus.Substring(0, [Math]::Min(60, $focus.Length)))"
+      Shoot "$look-black-out-asks"
+      Type-Keys '{ENTER}'
+      $asked = Give-Place $away "$look-black-out-place"
+      Verdict ($asked.Proposed -like 'quorra-letter.blacked-out*' -and $asked.Typed -eq $away) 'Enter goes on to the place, under a name of its own' "'$($asked.Proposed)', then '$($asked.Typed)'"
+    }
+    Step "what is said after the removal in $look" {
+      $says = Get-Text $id '1 place on 1 page taken out*' 40
+      Verdict ($says.Name -eq '1 place on 1 page taken out, and its words are nowhere else in the new file.') 'a line says what went and that it is nowhere else' "'$($says.Name)'"
+      $still = [Convert]::ToBase64String([IO.File]::ReadAllBytes($letter)) -eq [Convert]::ToBase64String($was)
+      Verdict $still 'the file it was made from is as it was' "$($was.Length) bytes"
+      $bytes = if (Test-Path $away) { [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($away)) } else { '' }
+      Verdict ($bytes.StartsWith('%PDF-') -and -not $bytes.Contains('harbour')) 'and the new one has no such word in its bytes' "$($bytes.Length) bytes"
+      Shoot "$look-black-out-done"
+      Press (Get-Button $id 'What Was Taken Out')
+      $went = Get-Text $id '*Page 1, 1 place: 7 letters.*'
+      Verdict ($null -ne $went) 'What Was Taken Out has it page by page' "'$($went.Name)'"
+      Shoot "$look-black-out-details"
+      Type-Keys '{ESC}'
+    }
+    Step "the new file in $look" {
+      Come-Forward $id
+      $came = $false
+      for ($press = 0; $press -lt 8 -and -not $came; $press++) {
+        Type-Keys '{F6}'
+        $came = (Get-Focus) -eq "Button 'Open the New File'"
+      }
+      Verdict $came 'F6 comes to the line and its first button' "the keyboard at $(Get-Focus)"
+      if ($came) { Type-Keys '{ENTER}' } else { Press (Get-Button $id 'Open the New File') }
+      $title = Get-Title $id '*quorra-to-give-away.pdf*page*'
+      Verdict ($title -like '*quorra-to-give-away.pdf*page*') 'which opens the new file beside the first' "'$title'"
+      Push $id 600 40
+      Shoot "$look-black-out-new-file"
+      Set-Clipboard -Value 'nothing of the page'
+      Type-Keys '^a'
+      Type-Keys '^c'
+      $words = ((Get-Clipboard) -join ' ').Trim()
+      Verdict ($words -like '*lights over the water' -and $words -notlike '*harbour*') 'its words are those that were not marked' "'$words'"
+      Type-Keys '^f'
+      $field = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
+      (Get-Pattern $field $value).SetValue('harbour')
+      Press (Wait-For $id { $_.Name -eq 'Next' -and $_.Kind -eq 'Button' })
+      $nowhere = Wait-For $id { $_.Name -eq 'Not in this document' }
+      Verdict ($null -ne $nowhere) 'and a search in it for the word that went finds nothing' "'$($nowhere.Name)'"
+    }
+  } finally {
+    if (-not $from.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $letter, $away -ErrorAction SilentlyContinue
+  }
+}
+Show-BlackOut 'light'
 
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
@@ -2354,6 +2507,7 @@ function Show-Look([string]$look) {
   Show-LastFiles $look
   Show-Signatures $look
   Show-Changed $look
+  Show-BlackOut $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

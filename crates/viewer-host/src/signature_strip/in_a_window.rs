@@ -2,7 +2,7 @@
 
 use viewer_core::{Command, PageTarget};
 
-use super::{NOTHING_TO_SHOW, Of, Room, Strip, TURNED_OFF, card};
+use super::{NOTHING_TO_SHOW, Of, Room, Strip, TURNED_OFF, TURNED_ON, card};
 use crate::keys::WindowAct;
 use crate::native_window::{NativeWindow, WindowState};
 use crate::noting::Noting;
@@ -112,9 +112,7 @@ pub fn named<W: NativeWindow + ?Sized>(window: &mut W, act: WindowAct) -> bool {
             let said = turned(&mut state.strip);
             follow(state);
             let nothing = state.strip.shown().is_none() && state.strip.is_on();
-            if let Some(said) = said.or(nothing.then_some(NOTHING_TO_SHOW)) {
-                window.say(said);
-            }
+            window.say(if nothing { NOTHING_TO_SHOW } else { said });
         }
         WindowAct::IsThisSigned => {
             let state = window.state_mut();
@@ -132,10 +130,10 @@ pub fn named<W: NativeWindow + ?Sized>(window: &mut W, act: WindowAct) -> bool {
     true
 }
 
-/// The layer turned, and what is said where it went off.
-pub fn turned(strip: &mut Strip) -> Option<&'static str> {
+/// The layer turned, and what is said of it.
+pub fn turned(strip: &mut Strip) -> &'static str {
     strip.turn();
-    (!strip.is_on()).then_some(TURNED_OFF)
+    if strip.is_on() { TURNED_ON } else { TURNED_OFF }
 }
 
 /// The answer to *Is This Signed?*.

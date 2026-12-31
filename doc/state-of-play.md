@@ -1422,8 +1422,8 @@ part 4 only where 2b refuses and says which part it wrote (ADRs 2498, 2499).
 at, in black, white or grey, with a red frame that turns to its fill under the pointer. While marks stand a
 line says that nothing is removed yet, and a save and a close ask. *Take Them Out…* on that line writes a new
 file without what is marked, in the locked worker, after a dialogue that says what goes and what stays; the
-new file is opened and searched for the words that went before the line says so. The Windows window marks and
-does not take out yet (ADRs 11410 to 11413, 11449 to 11452).
+new file is opened and searched for the words that went before the line says so. Every window has it, the
+Windows window through the C interface's lists (ADRs 11410 to 11413, 11449 to 11452, 11495).
 
 **And it applies a redaction.** §12.5.6.23's `/Redact` annotation names a region — `/QuadPoints`
 else `/Rect`, and *within* is bounding-box intersection, a documented choice — and `redact` writes a

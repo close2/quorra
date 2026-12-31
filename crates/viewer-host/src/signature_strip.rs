@@ -46,6 +46,9 @@ pub const NOT_IN_THIS_WINDOW: &str =
 pub const TURNED_OFF: &str =
     "The signature layer is off. The line above the page still tells what matters.";
 
+/// Said when the layer is turned on: a window shows the last thing that was said, which was that it is off.
+pub const TURNED_ON: &str = "The signature layer is on.";
+
 /// Said when the layer is turned on and the document has nothing for it.
 pub const NOTHING_TO_SHOW: &str =
     "The signature layer is on. Nothing in this document is signed or looks signed.";

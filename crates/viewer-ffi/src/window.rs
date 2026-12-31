@@ -51,6 +51,8 @@ mod arranging;
 mod arranging_tests;
 #[cfg(test)]
 mod asker_tests;
+#[cfg(test)]
+mod blackout_tests;
 mod changes;
 #[cfg(test)]
 mod changes_tests;
@@ -1436,12 +1438,13 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
-            WindowAct::BlackOut(act) => {
-                // The dialogue before the removal is one the header has no act for.
-                if viewer_host::blackout::in_a_window::act(self, act).is_some() {
-                    self.say_why_not(viewer_host::blackout::NO_REMOVER);
-                }
+            // The list alone, or what is said before the removal, is the caller's to put up; it asks
+            // for it with [`Self::list_of`].
+            WindowAct::Remembered(viewer_host::remembered::Wants::List)
+            | WindowAct::BlackOut(viewer_host::blackout::Act::TakeOut) => {
+                return ActKind::of(act);
             }
+            WindowAct::BlackOut(act) => self.black_out(act),
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
             WindowAct::SignatureLayer | WindowAct::IsThisSigned => self.about_the_signatures(act),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
@@ -1458,10 +1461,6 @@ impl Window {
                     self.say(viewer_host::tools::NO_PAGE_FIELD);
                     return (ActKind::Nothing, 0.0);
                 }
-                return ActKind::of(act);
-            }
-            // The list alone is the caller's to put up; it asks for it with [`Self::list_of`].
-            WindowAct::Remembered(viewer_host::remembered::Wants::List) => {
                 return ActKind::of(act);
             }
             WindowAct::Remembered(wants) => {

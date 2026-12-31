@@ -294,7 +294,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_LOCKED_COPY = 45;
     internal const uint QUORRA_ACT_UNLOCKED_COPY = 46;
     internal const uint QUORRA_ACT_OPEN_RECENT = 47;
-    internal const uint QUORRA_ACT_COUNT = 48;
+    internal const uint QUORRA_ACT_TAKE_OUT = 48;
+    internal const uint QUORRA_ACT_COUNT = 49;
 
     internal const uint QUORRA_MENU_HEADING = 0;
     internal const uint QUORRA_MENU_LABEL = 1;
