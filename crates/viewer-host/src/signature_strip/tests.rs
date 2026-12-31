@@ -74,6 +74,48 @@ fn plates(strip: &Strip) -> [&Plate; 2] {
 
 const DESK: Room = room(1000, 800);
 
+/// A document that is shown as somebody signed it has a frame round its page, inside the page's edge, also
+/// with the layer turned off; the document as it is has none.
+#[test]
+fn an_earlier_version_has_a_frame_round_its_page() {
+    let (mut viewer, mut strip) = beside(file!("signed-then-changed.pdf"), true, DESK);
+    let frame = |strip: &Strip| {
+        let over = strip.over(None);
+        let stroke = over
+            .strokes
+            .iter()
+            .find(|stroke| stroke.colour == super::VERSION_COLOUR)?;
+        Some((stroke.points.clone(), stroke.width))
+    };
+    assert_eq!(frame(&strip), None);
+    let earlier = Command::OpenSignedRevision {
+        id: viewer_core::DocumentId(9),
+        of: DOCUMENT,
+        signature: 0,
+    };
+    viewer.handle(earlier).for_each(drop);
+    strip.turn();
+    strip.follow(&mut viewer, DESK, None);
+    let page = viewer.shown_at(viewer_core::PlaceInTheFile::Page(0));
+    let [left, top, right, _, _, bottom, _, _] = page.expect("on the screen");
+    let corners = [
+        (left + 2.0, top + 2.0),
+        (right - 2.0, top + 2.0),
+        (right - 2.0, bottom - 2.0),
+        (left + 2.0, bottom - 2.0),
+    ];
+    assert_eq!(frame(&strip), Some((corners.to_vec(), 4.0)));
+    strip.follow(
+        &mut viewer,
+        Room {
+            presents: true,
+            ..DESK
+        },
+        None,
+    );
+    assert_eq!(frame(&strip), None, "nothing lies over what is presented");
+}
+
 #[test]
 fn a_document_with_nothing_signed_has_no_strip() {
     for bytes in [file!("speaks-of-signing.pdf"), file!("an-empty-field.pdf")] {

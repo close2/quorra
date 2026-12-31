@@ -16,7 +16,7 @@
 //! It is not printed, copied or exported: only a window draws it.
 
 use crate::signed_changes::Compared;
-use viewer_core::{LooksSigned, Marked, SignatureMark, SignedBy, Viewer, Word};
+use viewer_core::{LooksSigned, Marked, PlaceInTheFile, SignatureMark, SignedBy, Viewer, Word};
 
 use crate::message_line::{signed, told};
 
@@ -57,6 +57,11 @@ pub const NOTHING_TO_SHOW: &str =
 const OUTSIDE: f32 = 3.0;
 /// How thick a frame and its leader are at every zoom, in logical pixels.
 const THICK: f32 = 2.0;
+/// How thick the frame round the page of an earlier version is, in logical pixels.
+const VERSION_THICK: f32 = 4.0;
+/// Its colour: no [`Tone`]'s, for it says which version one looks at and nothing of how it stands. It
+/// stands out from paper by more than six to one.
+const VERSION_COLOUR: [u8; 3] = [0x7a, 0x3f, 0xb0];
 /// How dark the page is but for the signature whose card is open, of 255.
 const SHADE: u8 = 120;
 
@@ -253,6 +258,8 @@ pub struct Strip {
     here: flags::Here,
     /// The frames of the changes nobody is warned of.
     quiet_frames: Vec<Frame>,
+    /// The pages in sight of a document that is shown as it once was.
+    earlier_pages: Vec<[f32; 8]>,
     /// Which changes each gathered flag stands for, by the first.
     gathered: std::collections::BTreeMap<usize, Vec<usize>>,
     /// How many places that only look signed a screen reader was told of.
@@ -332,7 +339,20 @@ impl Strip {
         self.hear_of(news, shown.is_some());
         self.scale = room.scale;
         self.viewport = room.viewport;
-        let changed = shown != self.shown;
+        let is_earlier = self
+            .document
+            .as_ref()
+            .is_some_and(|front| viewer.as_it_was(front.document()).is_some());
+        let earlier_pages = if is_earlier && !room.presents {
+            let pages = viewer.pages_in_sight().into_iter();
+            pages
+                .filter_map(|page| viewer.shown_at(PlaceInTheFile::Page(page)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let changed = shown != self.shown || earlier_pages != self.earlier_pages;
+        self.earlier_pages = earlier_pages;
         self.shown = shown;
         changed
     }
@@ -367,6 +387,17 @@ impl Strip {
     pub fn over(&self, open: Option<Of>) -> Over {
         let mut over = Over::default();
         let scale = self.scale;
+        // Just inside the page's edge, so that it is seen where the page fills the window, too.
+        let inside = -VERSION_THICK / 2.0 * scale;
+        over.strokes
+            .extend(self.earlier_pages.iter().map(|page| Stroke {
+                points: corners(layout::outside(*page, inside)),
+                closed: true,
+                dashed: false,
+                dash: 5.0 * scale,
+                colour: VERSION_COLOUR,
+                width: VERSION_THICK * scale,
+            }));
         #[expect(clippy::cast_precision_loss, reason = "a window's width in pixels")]
         let edge = self.viewport.0 as f32;
         let height = |plate: &Plate| (plate.top + plate.height / 2.0) * scale;
