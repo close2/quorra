@@ -574,10 +574,13 @@ const fn restriction(operation: Operation) -> (&'static str, &'static str) {
     }
 }
 
+/// The name of the row for whether anything is sent to a server.
+pub(crate) const SENDING_AND_FETCHING: &str = "Sending and fetching";
+
 /// The name of the row for what a document asks of the machine.
 const fn asked_of_the_machine(act: Act) -> &'static str {
     match act {
-        Act::Submitting => "Sending and fetching",
+        Act::Submitting => SENDING_AND_FETCHING,
         Act::OpeningEmbedded => "Opening a file it carries",
         Act::RunningScripts => "Running its scripts",
         Act::LaunchedDocuments => "Opening a file in another program",

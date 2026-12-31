@@ -1,7 +1,7 @@
 # 10912 — Whether a certificate was withdrawn is asked only with leave, and the lack of an answer is said
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: RFC 5280 section 6.3, RFC 6960; ISO 32000-2
-§12.8.4.
+§12.8.4. Points 2, 5 and 7 are built by ADR 11487, point 3 in part.
 
 ## Context
 

@@ -36,6 +36,16 @@ pub fn document(facts: &Facts) -> Vec<Saying> {
     .collect()
 }
 
+/// How the signatures stand, alone of what [`document()`] says.
+#[must_use]
+pub fn signatures(facts: &Facts) -> Option<Saying> {
+    super::signed::line(facts)
+}
+
+pub use super::issuers::{
+    asking as issuers_asked, not_asked as issuers_not_asked, reached as issuers_reached,
+};
+
 /// What the first change to a signed document does to its signatures (ADR 10926): raised where a document
 /// has unsaved changes and its signatures were checked, and said once.
 #[must_use]

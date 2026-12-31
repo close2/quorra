@@ -27,6 +27,7 @@ use crate::menu::ENTRIES;
 use crate::saving::SaveTo;
 
 pub mod about;
+mod issuers;
 pub mod kept;
 pub mod room;
 pub(crate) mod signed;
@@ -97,6 +98,8 @@ pub enum Subject {
     NotOpened,
     /// What a change does to the document's signatures.
     SignedAndChanged,
+    /// What came of asking the issuers whether a certificate was withdrawn.
+    Issuers,
     /// How the document's signatures stand.
     Signatures,
     /// The file is damaged.
@@ -163,6 +166,7 @@ impl Subject {
                 | Self::HelperMissing
                 | Self::Saved
                 | Self::CleanCopy
+                | Self::Issuers
                 | Self::DoneAnyway
                 | Self::RememberFiles
         )
@@ -365,6 +369,22 @@ impl Messages {
             goes: None,
         });
         true
+    }
+
+    /// Says `saying` of `document` again where it has become another: a check the person asked for knows
+    /// more than the one before. It takes the place of the line that stands, and where the person hid that
+    /// one it comes back, since it answers what they did.
+    pub fn raise_anew(&mut self, document: DocumentId, name: &str, saying: Saying) {
+        let subject = saying.subject;
+        let as_before = self.standing.iter().any(|message| {
+            message.document == Some(document)
+                && message.saying.subject == subject
+                && message.saying.sentence == crate::plain::plain(&saying.sentence)
+        });
+        if !as_before {
+            self.said.remove(&(Some(document), subject));
+            self.raise(Some(document), name, saying);
+        }
     }
 
     /// `document`'s page one is on the screen, so what is to be said of it may stand.

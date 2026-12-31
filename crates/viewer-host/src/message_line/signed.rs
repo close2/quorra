@@ -546,10 +546,13 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
     } else {
         "Details"
     }));
-    let acts = if baseline.is_some() {
-        [baseline, details]
-    } else {
-        [details, None]
+    let ask = worst
+        .gravest()
+        .filter(|finding| super::issuers::settles(*finding))
+        .and_then(|_| super::issuers::ask_now());
+    let acts = match baseline.or(ask) {
+        Some(first) => [Some(first), details],
+        None => [details, None],
     };
     let kind = if outcome == Outcome::Confirmed {
         Kind::CanBeDone

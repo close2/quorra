@@ -761,6 +761,8 @@ pub(crate) struct App {
     pub(crate) reader: viewer_host::ReaderWords,
     /// Whether another window changed a setting since this one looked, once it listens (ADR 11347).
     pub(crate) settings_news: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// What is asked of the issuers of certificates (ADR 11487).
+    pub(crate) issuers: viewer_host::issuers::Issuers,
     /// The trusted lists' refresh, on a thread of its own that wakes this loop when it is done —
     /// collected where a server's answer is (ADR 2886).
     pub(crate) refresher: viewer_host::trusted_list_fetch::Refresher,
@@ -1315,6 +1317,7 @@ impl App {
             reader,
             settings_news: None,
             typing_language,
+            issuers: viewer_host::issuers::Issuers::default(),
             refresher: viewer_host::trusted_list_fetch::Refresher::new(),
             asked: None,
             held: viewer_host::question_queue::QuestionQueue::default(),

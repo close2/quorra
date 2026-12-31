@@ -194,6 +194,7 @@ pub mod geometry;
 pub mod gesture;
 mod in_hand;
 pub mod in_order;
+pub mod issuers;
 pub mod keeping;
 pub mod kept_edits;
 pub mod kept_settings;

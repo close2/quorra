@@ -520,6 +520,8 @@ pub struct WindowState {
     /// The reader's words for whom this reader believes, which the trusted lists' fetch writes
     /// into and reads again (ADR 2886).
     pub trusting: crate::Trusting,
+    /// What is asked of the issuers of certificates (ADR 11487).
+    pub issuers: crate::issuers::Issuers,
     /// The trusted lists' refresh, on a `fetch-trusted-lists` thread of its own while one is out,
     /// looked for on the timer that looks for a server's answers (ADR 2886).
     pub refresher: crate::trusted_list_fetch::Refresher,
@@ -835,6 +837,7 @@ impl WindowState {
             kept: crate::password::Kept::new(),
             converter: crate::archiving::Converter::new(),
             trusting: crate::Trusting::default(),
+            issuers: crate::issuers::Issuers::default(),
             refresher: crate::trusted_list_fetch::Refresher::new(),
             hears_settings: false,
             portal_calls: crate::policy::PortalCalls::new(),
@@ -4379,6 +4382,7 @@ pub trait NativeWindow {
             // saying what was fetched (ADR 2624), and a submission that brought no form data ends
             // with the `postSubmit` events after the sentence saying how (ADR 2764).
             let follow_up = returned.follow_up();
+            let reached = self.state_mut().issuers.heard(&returned);
             match returned.reply() {
                 crate::submit::Reply::Import {
                     answers,
@@ -4414,6 +4418,12 @@ pub trait NativeWindow {
             }
             if let Some(command) = follow_up {
                 self.dispatch(command);
+            }
+            if let Some(reached) = reached {
+                let state = self.state_mut();
+                let name = state.documents.label_of(document);
+                crate::issuers::say(&mut state.messages, &state.viewer, document, &name, reached);
+                self.repaint();
             }
         }
         // The trusted lists' refresh: what became of them said, then the policy read again

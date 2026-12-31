@@ -118,6 +118,25 @@ fn made(left: &[&str]) -> crate::clean::Made {
     }
 }
 
+/// What is said of asking the issuers of certificates.
+fn everything_of_the_issuers() -> Vec<Saying> {
+    let mut all = vec![
+        about::issuers_asked(),
+        about::issuers_not_asked(true),
+        about::issuers_not_asked(false),
+    ];
+    for findings in all_findings() {
+        for (answered, silent) in [(1, 0), (0, 1), (1, 1)] {
+            let reached = crate::issuers::Reached { answered, silent };
+            all.extend(about::issuers_reached(
+                &[by(None, findings.clone())],
+                reached,
+            ));
+        }
+    }
+    all
+}
+
 /// Every saying there is, each once or in its several wordings.
 fn every_saying() -> Vec<Saying> {
     let mut facts: Vec<Facts> = Vec::new();
@@ -166,6 +185,7 @@ fn every_saying() -> Vec<Saying> {
     let notes = ["§9.6.5.4: a long word about it".to_owned()];
     let mut all: Vec<Saying> = facts.iter().flat_map(about::document).collect();
     all.extend(every_word_at_the_first_change());
+    all.extend(everything_of_the_issuers());
     all.extend([
         about::not_opened("letter.pdf", "no header"),
         about::no_pages(),

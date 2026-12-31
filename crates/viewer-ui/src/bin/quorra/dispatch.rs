@@ -845,6 +845,10 @@ impl App {
             viewer_host::tell!("note: {left_out}");
         }
         let locations = locations.urls;
+        if matches!(sending, viewer_host::Sending::Refuse(_)) {
+            let nowhere = locations.is_empty();
+            self.raise(viewer_host::message_line::about::issuers_not_asked(nowhere));
+        }
         match sending {
             viewer_host::Sending::Send => self.start_revocation_fetch(document, locations, None),
             viewer_host::Sending::Warn(note) => {
@@ -880,6 +884,7 @@ impl App {
             locations.len(),
             locations.join(", ")
         );
+        let mut started = 0_usize;
         for (index, url) in locations.into_iter().enumerate() {
             let wake = self.waker.clone().map(|waker| -> Box<dyn Fn() + Send> {
                 Box::new(move || {
@@ -888,9 +893,15 @@ impl App {
                 })
             });
             let warned = if index == 0 { warned.cloned() } else { None };
-            if let Err(sentence) = self.submitter.fetch_revocation(document, url, warned, wake) {
-                viewer_host::tell!("note: {sentence}");
+            match self.submitter.fetch_revocation(document, url, warned, wake) {
+                Ok(()) => started = started.saturating_add(1),
+                Err(sentence) => viewer_host::tell!("note: {sentence}"),
             }
+        }
+        if started > 0 {
+            self.issuers.begun(document, started);
+            let asking = viewer_host::message_line::about::issuers_asked();
+            self.raise_about(document, asking);
         }
     }
 
@@ -1043,6 +1054,7 @@ impl App {
             // saying what was fetched (ADR 2624), and a submission that brought no form data ends
             // with the `postSubmit` events after the sentence saying how (ADR 2764).
             let follow_up = returned.follow_up();
+            let reached = self.issuers.heard(&returned);
             match returned.reply() {
                 viewer_host::submit::Reply::Import {
                     answers,
@@ -1071,6 +1083,17 @@ impl App {
             }
             if let Some(command) = follow_up {
                 self.dispatch(command);
+            }
+            if let Some(reached) = reached {
+                let name = self.documents.label_of(document);
+                viewer_host::issuers::say(
+                    &mut self.messages,
+                    &self.viewer,
+                    document,
+                    &name,
+                    reached,
+                );
+                self.redraw();
             }
         }
         // The trusted lists' refresh: what became of them said, then the policy read again handed

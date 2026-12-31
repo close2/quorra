@@ -675,6 +675,12 @@ pub(super) fn revocation<W: NativeWindow + ?Sized>(window: &mut W) {
         window.say(&left_out);
     }
     let locations = locations.urls;
+    if matches!(sending, crate::Sending::Refuse(_)) {
+        window.raise(
+            Some(document),
+            crate::message_line::about::issuers_not_asked(locations.is_empty()),
+        );
+    }
     match sending {
         crate::Sending::Send => start_revocation_fetch(window, document, locations, None),
         crate::Sending::Warn(note) => {
@@ -732,7 +738,7 @@ fn start_revocation_fetch<W: NativeWindow + ?Sized>(
         locations.join(", ")
     ));
     let first = !window.state().looking();
-    let mut started = false;
+    let mut started = 0_usize;
     for (index, url) in locations.into_iter().enumerate() {
         let warned = if index == 0 { warned.cloned() } else { None };
         match window
@@ -740,11 +746,15 @@ fn start_revocation_fetch<W: NativeWindow + ?Sized>(
             .submitter
             .fetch_revocation(document, url, warned, None)
         {
-            Ok(()) => started = true,
+            Ok(()) => started = started.saturating_add(1),
             Err(sentence) => window.say(&sentence),
         }
     }
-    if first && started {
+    if started > 0 {
+        window.state_mut().issuers.begun(document, started);
+        window.raise(Some(document), crate::message_line::about::issuers_asked());
+    }
+    if first && started > 0 {
         window.look_for_answers();
     }
 }
