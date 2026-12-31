@@ -1630,10 +1630,12 @@ low_on_the_page() {
     xdotool getwindowgeometry --shell "$(main_window)" 2>/dev/null \
         | awk -F= '/^WIDTH=/{w=$2} /^HEIGHT=/{h=$2} END {printf "%d %d", w * 3 / 4, h * 17 / 20}'
 }
-# differ ONE OTHER: how many pixels differ between two of this window's pictures.
+# differ ONE OTHER: how many pixels differ between two of this window's pictures, and the area of the smallest
+# rectangle round them, since what covers white paper may be nearly white itself.
 differ() {
     magick "$OUT/shots/$WINDOW/$1.png" "$OUT/shots/$WINDOW/$2.png" -alpha off -compose difference -composite \
-        -colorspace gray -threshold 6% -format "%[fx:round(mean*w*h)]" info: 2>/dev/null
+        -colorspace gray -threshold 6% -format "%[fx:round(mean*w*h)] " -write info: \
+        -trim -format "%[fx:maxima>0?w*h:0]" info: 2>/dev/null
 }
 # reopened PID WINDOW: the form's fields as AT-SPI reads them — each text field's text through
 # `Text`, the check box's `checked` state and the combo box's choice — on one line, A C B D E. The
@@ -2022,7 +2024,8 @@ drive() {
     click $ICON; shot 10-popup-open
     click $ICON; shot 11-popup-closed
     local open closed
-    open=$(differ 09-no-popup 10-popup-open); closed=$(differ 09-no-popup 11-popup-closed)
+    open=$(differ 09-no-popup 10-popup-open); open=${open#* }
+    closed=$(differ 09-no-popup 11-popup-closed); closed=${closed% *}
     if [ "${open:-0}" -ge 10000 ] && [ "${closed:-10000}" -lt 1000 ]; then
         verdict 10-popup works "the box covers $open pixels, and $closed are another colour once it is closed"
     else
