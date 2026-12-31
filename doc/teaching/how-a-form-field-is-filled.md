@@ -358,19 +358,22 @@ and where is it kept?
    — the view is the file as it was then (ADR 3992). The same view declines a form reset or
    an import out loud, refuses a submission's answer and runs no script, so no path changes a value
    there (`crates/viewer-core/src/interact.rs::unchanging`, ADR 8183). Then the reader's policy, which is
-   asked of two restrictions. A document can restrict filling in a form — Table 22's bit 9,
+   asked of three restrictions. A document can restrict filling in a form — Table 22's bit 9,
    "[f]ill in existing interactive form fields (including signature fields), even if bit 6 is
    clear" — and it can mark the field itself read-only, Table 227's bit 1. `CLAUDE.md` makes how
-   much of either is obeyed the *reader's* choice, at four levels, so both are questions asked in a
+   much of each is obeyed the *reader's* choice, at four levels, so all are questions asked in a
    place a host can reach: `editing.rs::standing` asks the edit's own operation,
    `Operation::FillInForm`, through `crates/pdf-model/src/restriction.rs::decide`, and
    `editing.rs::read_only_standing` asks `Operation::ChangeReadOnly` at its own level wherever
-   `restriction::read_only` finds the field or the annotation marked read-only. The stricter of the
-   two verdicts is the one carried out (`editing.rs::stricter`, ADR 4007): proceed, refuse with a
+   `restriction::read_only` finds the field or the annotation marked read-only. The third is a certifying
+   signature's: where Table 257's `/P`, or Table 236's of a signature field's lock, does not allow the edit,
+   `editing.rs::certified_standing` asks `Operation::BreakCertification` at a level of its own, *ask* as delivered, until
+   the person has gone on once in the document (ADR 11520). The strictest of the
+   verdicts is the one carried out (`editing.rs::stricter`, ADR 4007): proceed, refuse with a
    sentence, warn, or ask (ADR 0212). An ask holds the edit for `Command::Answer` through
    `editing.rs::ask`, one question a document at a time: a second while one waits is refused out
    loud, so the reader's answer always releases what it was asked about (ADR 8416), and a `yes` that
-finds nothing left to release says so rather than doing nothing (ADR 9199). Neither is a
+finds nothing left to release says so rather than doing nothing (ADR 9199). None is a
    refusal hard-coded at the field. An import's values
    are asked `Operation::FillInForm` the same way, once for the whole file and before any of it is
    applied, the file held for a `Command::Answer` under *ask*
@@ -452,7 +455,8 @@ sequenceDiagram
     R-->>E: refused there, whatever the level
     E->>P: FillInForm (Table 22 bit 9) at the reader's level
     E->>P: ChangeReadOnly (Table 227 bit 1) at its own level
-    P-->>E: the stricter verdict: proceed, warn, ask or refuse
+    E->>P: BreakCertification (Table 257) at its own level, ADR 11520
+    P-->>E: the strictest verdict: proceed, warn, ask or refuse
     E->>O: Done::SetField
     O->>V: apply: type takes it, read-only unless lifted, keystroke script, fits
     V-->>O: widgets that took it
@@ -470,7 +474,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257 and ADR 11284, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257, ADR 11284 and ADR 11520, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 
@@ -783,7 +787,8 @@ would leave out something the person did is refused whole and nothing is written
    reader's work marked unsaved (ADR 8415). Either way the line above the page says which it was
    (`crates/viewer-host/src/message_line/about.rs::landed` and `written`, ADR 11213), and after a value was replaced it says that
    the earlier one is still in the file (ADR 11290), with *Save a Clean Copy…* as its answer: the same bytes go to a confined worker instead,
-   which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). *Save a Copy with a Password…* and *Save a Copy without a Password…* go the same way (ADR 11375). The word goes to the file the bytes were made of, and not to
+   which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). *Save a Copy with a Password…* and *Save a Copy without a Password…* go the same way (ADR 11375). In every such copy
+   a signed field is left out whole with its box, since the copy is not what was signed, and one that waits for a signature stays (ADR 11519). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes
@@ -842,7 +847,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11519, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 
