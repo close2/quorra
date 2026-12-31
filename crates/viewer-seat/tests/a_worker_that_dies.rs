@@ -125,13 +125,13 @@ fn comes_back_everywhere(of: &str, bytes: &[u8], killed: Killed) {
             || {
                 recorded()
                     .into_iter()
-                    .nth(step - fields)
+                    .nth(step.saturating_sub(fields))
                     .expect("one of them")
             },
             |command| command(),
         )
     };
-    let steps = fields + recorded().len();
+    let steps = fields.saturating_add(recorded().len());
     for step in 0..steps {
         let after = format!(
             "of {of} after step {step}, {:?}, killed {killed:?}",

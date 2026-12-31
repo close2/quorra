@@ -368,6 +368,22 @@ fn answer_every_frame(
                             }
                             Err(error) => refuse(&error.to_string()),
                         },
+                        protocol::FRAME_ALLOWED => match protocol::decode_allowed_of(&payload) {
+                            Ok(operation) => (
+                                protocol::FRAME_ALLOWED,
+                                protocol::encode_allowed(&viewer.allowed(operation)),
+                            ),
+                            Err(error) => refuse(&error.to_string()),
+                        },
+                        protocol::FRAME_MARKED_PAGES => {
+                            match protocol::decode_marked_pages_of(&payload) {
+                                Ok(document) => (
+                                    protocol::FRAME_MARKED_PAGES,
+                                    protocol::encode_marked_pages(&viewer.marked_pages(document)),
+                                ),
+                                Err(error) => refuse(&error.to_string()),
+                            }
+                        }
                         protocol::FRAME_CANCEL_READ_AHEAD => {
                             viewer.cancel_read_ahead();
                             events_frame(&[])

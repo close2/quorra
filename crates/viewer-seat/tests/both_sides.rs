@@ -43,11 +43,13 @@
 #![cfg(target_os = "linux")]
 #![expect(
     clippy::expect_used,
+    clippy::panic,
     reason = "test code: a fixture that cannot exercise the rule must fail loudly"
 )]
 
 use std::path::Path;
 
+use pdf_model::restriction::Operation;
 use viewer_core::{Command, Event, Holding, Printing, Query, Sheet};
 
 mod support;
@@ -209,6 +211,15 @@ impl Pair {
             );
             self.held.1 = self.held.1.saturating_add(1);
         }
+        self.across.hear_until(|window| {
+            let _asked = window.seat.undo_and_redo(support::DOCUMENT);
+            !window.seat.waits()
+        });
+        assert_eq!(
+            self.here.seat.undo_and_redo(support::DOCUMENT),
+            self.across.seat.undo_and_redo(support::DOCUMENT),
+            "{of}: what is taken back after {after}"
+        );
         assert_eq!(
             self.here.seat.pages_in_sight(),
             self.across.seat.pages_in_sight(),
@@ -222,6 +233,24 @@ impl Pair {
         );
         self.held.0 = self.held.0.saturating_add(1);
     }
+}
+
+/// What is asked before something is begun: whether the document lets it be done, and which pages have
+/// something marked for removal.
+fn permits_the_same(pair: &mut Pair) {
+    for operation in Operation::ALL {
+        pair.across
+            .hear_until(|window| window.seat.allowed(operation).is_ok());
+        assert_eq!(
+            pair.here.seat.allowed(operation),
+            pair.across.seat.allowed(operation),
+            "{}: {operation:?}",
+            pair.of
+        );
+    }
+    let marked = |window: &Window| window.seat.marked_pages(support::DOCUMENT);
+    pair.across.hear_until(|window| marked(window).is_ok());
+    assert_eq!(marked(&pair.here), marked(&pair.across), "{}", pair.of);
 }
 
 /// Prints the first two pages on both sides: what each would leave out, and everything a sheet is drawn
@@ -348,6 +377,7 @@ fn both_sides_agree(of: &str, bytes: &[u8]) {
         pair.did(|| recorded().into_iter().nth(step).expect("one of them"));
     }
     pair.holds("the last command", &once());
+    permits_the_same(&mut pair);
     if opened {
         prints_the_same(&mut pair);
     }

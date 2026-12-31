@@ -37,12 +37,14 @@
 //! | `command`, `event`, `query`, `answer` | one message family each: discriminants, encode, decode |
 //! | `view_fields`, `edit` | the fields a command shares |
 //! | `marks`, `payload` | what a page crosses as, and the lists a host holds |
+//! | `by_method` | whether an operation is allowed, and which pages have marks for removal |
 //! | `steps` | what *Undo* and *Redo* would do |
 //! | `measurement` | §12.9's measurement and a located point |
 //! | `panels`, `display_list`, `windowed`, `script_dialogues`, `published_policy` | the larger payloads |
 //! | `script_calls` | a call on the window's script runner, and its answer |
 
 mod answer;
+mod by_method;
 pub(crate) mod changes;
 mod command;
 pub(crate) mod display_list;
@@ -70,6 +72,10 @@ mod wire;
 #[cfg(test)]
 pub(crate) use answer::encode_answer;
 pub(crate) use answer::{decode_answer, decode_answer_reusing, encode_answer_after};
+pub(crate) use by_method::{
+    decode_allowed, decode_allowed_of, decode_marked_pages, decode_marked_pages_of, encode_allowed,
+    encode_allowed_of, encode_marked_pages, encode_marked_pages_of,
+};
 pub(crate) use command::{
     command_descriptor, decode_command, decode_command_holding, encode_command,
 };
@@ -215,6 +221,12 @@ pub(crate) const FRAME_EVENTS_READING: u8 = 16;
 /// A frame of its own rather than a question for the reason [`FRAME_READ_AHEAD`] is one:
 /// `viewer-core` answers it by a method, and to its host.
 pub(crate) const FRAME_STEPS: u8 = 17;
+/// Frame kind: whether an operation is allowed on the document in front, from the host with the
+/// operation, and from the worker with what is made of it (`by_method`, ADR 11597).
+pub(crate) const FRAME_ALLOWED: u8 = 18;
+/// Frame kind: which pages of one document have marks for removal on them, from the host with the
+/// document's number, and from the worker with the pages (`by_method`, ADR 11597).
+pub(crate) const FRAME_MARKED_PAGES: u8 = 19;
 
 /// Writes a [`FRAME_READ_ON`]'s payload: whether the answer waits for the page's end.
 pub(crate) fn encode_read_on(to_its_end: bool) -> Vec<u8> {

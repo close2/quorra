@@ -119,9 +119,9 @@ impl Seat {
         }
     }
 
-    /// Ends the worker of the document in front at whatever it is doing, and the document with it: a page that never ends has no
-    /// gentler end that the document could not refuse (ADR 0241). Nothing of a viewer in this process,
-    /// whose pages are read by the window and stopped there.
+    /// Ends the worker of the document in front at whatever it is doing, and the document with it: a page
+    /// that never ends has no gentler end that the document could not refuse (ADR 0241). Nothing of a
+    /// viewer in this process, whose pages are read by the window and stopped there.
     pub fn stop(&self) {
         match self {
             Self::Here(_) => {}

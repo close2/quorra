@@ -22,12 +22,16 @@ use std::time::{Duration, Instant};
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
 use viewer_confined::wire::Question;
-use viewer_confined::{Canceller, Confined, ConfinedError, Reply, Traffic};
+use viewer_confined::{
+    Answered as ByMethod, Canceller, Confined, ConfinedError, Method, Reply, Traffic,
+};
 use viewer_core::{Command, Event, Query};
 
+use super::by_method::Made;
 use super::held::{is_always_asked, is_of_the_page};
 use super::keeper::{Exchanged, Heard, Keeper};
 use super::numbered::Questions;
+use super::suspects::Suspects;
 use crate::kept_edits::{Goes, together};
 
 /// How often at most the worker is asked for a page it is still reading: [`Confined::read_on`]'s own
@@ -40,9 +44,6 @@ const PACE: Duration = Duration::from_millis(12);
 /// to fit the socket's buffer. Each is some tens of bytes.
 const MOST_TOGETHER: usize = 32;
 
-/// How many questions are given up for one document ([`Courier::suspects`]).
-const MOST_GIVEN_UP: usize = 64;
-
 /// What the window asks of this thread.
 #[derive(Debug)]
 pub(super) enum Ask {
@@ -54,9 +55,15 @@ pub(super) enum Ask {
         number: u64,
         /// What the window will ask next, as far as that is foreseen.
         questions: Vec<Question>,
+        /// The same of what a viewer answers by a method.
+        methods: Vec<Method>,
     },
     /// Answer this too.
     Answer(Question),
+    /// Answer this too, by a method.
+    ByMethod(Method),
+    /// The same in an exchange of its own.
+    ByMethodAlone(Method),
     /// Answer this in an exchange of its own: a worker ended while it was among what was asked.
     AnswerAlone(Question),
     /// Read the page the document just opened stands at ([`Confined::anticipate`]).
@@ -87,6 +94,8 @@ pub(super) struct Said {
     pub(super) events: Vec<Event>,
     /// The answers, each the last one given to its question.
     pub(super) answers: Vec<Answered>,
+    /// The answers a viewer gives by a method, likewise.
+    pub(super) by_method: Vec<Made>,
     /// The number of the last command that was performed before these answers were given.
     pub(super) through: u64,
     /// Whether a page of the screen is still being read, by the worker's word.
@@ -149,6 +158,10 @@ impl Inbox {
         for answer in said.answers {
             before.answers.retain(|old| old.question != answer.question);
             before.answers.push(answer);
+        }
+        for made in said.by_method {
+            before.by_method.retain(|old| old.method != made.method);
+            before.by_method.push(made);
         }
         before.through = said.through;
         before.reading = said.reading;
@@ -306,6 +319,10 @@ trait Worker {
         commands: &[Command],
         questions: &[Query<'_>],
     ) -> Result<Vec<Event>, ConfinedError>;
+    /// Has `methods` go down with the next questions.
+    fn asks_methods(&mut self, methods: &[Method]);
+    /// The answer to one of them, which may be here already.
+    fn by_method(&mut self, method: Method) -> Result<ByMethod, ConfinedError>;
     /// Reads the page further, with `questions` behind.
     fn read_on(&mut self, questions: &[Query<'_>]) -> Result<Vec<Event>, ConfinedError>;
     /// [`Confined::anticipate`].
@@ -336,6 +353,14 @@ impl Worker for Confined {
         }
         self.ask_behind(questions)?;
         self.handle_all_beside(commands)
+    }
+
+    fn asks_methods(&mut self, methods: &[Method]) {
+        self.ask_methods_behind(methods);
+    }
+
+    fn by_method(&mut self, method: Method) -> Result<ByMethod, ConfinedError> {
+        Self::by_method(self, method)
     }
 
     fn read_on(&mut self, questions: &[Query<'_>]) -> Result<Vec<Event>, ConfinedError> {
@@ -370,6 +395,8 @@ impl Worker for Confined {
 struct Standing {
     /// The questions whose answers the window holds, which are asked again when a page has been read.
     questions: Vec<Question>,
+    /// The same of what is answered by a method.
+    methods: Vec<Method>,
     /// The number of the last command performed.
     through: u64,
     /// The last thing the worker refused: a question refused is asked again behind every command, and is
@@ -383,6 +410,15 @@ impl Standing {
         for question in questions {
             if !self.questions.contains(&question) {
                 self.questions.push(question);
+            }
+        }
+    }
+
+    /// The same of `methods`.
+    fn also_by_method(&mut self, methods: impl IntoIterator<Item = Method>) {
+        for method in methods {
+            if !self.methods.contains(&method) {
+                self.methods.push(method);
             }
         }
     }
@@ -408,6 +444,8 @@ struct Batch {
     /// The questions asked by themselves. Where nothing else goes down, only these do: what the window
     /// holds beside them is still true.
     asked: Vec<Question>,
+    /// The same of what is answered by a method.
+    methods: Vec<Method>,
 }
 
 impl Batch {
@@ -418,7 +456,7 @@ impl Batch {
 
     /// Whether there is nothing in it for the window to hear of.
     fn is_silent(&self) -> bool {
-        self.only_asks() && self.asked.is_empty()
+        self.only_asks() && self.asked.is_empty() && self.methods.is_empty()
     }
 
     /// Adds `command` to those already here, or gives it back where it may not go down with them: in one
@@ -455,6 +493,15 @@ fn gather(
                 batch.asked.push(question);
                 return (batch, None);
             }
+            Ask::ByMethodAlone(method) if batch.is_silent() && !alone => {
+                standing.also_by_method([method]);
+                batch.methods.push(method);
+                return (batch, None);
+            }
+            Ask::ByMethod(method) => {
+                standing.also_by_method([method]);
+                batch.methods.push(method);
+            }
             Ask::Answer(question) => {
                 standing.also([question.clone()]);
                 batch.asked.push(question);
@@ -466,15 +513,18 @@ fn gather(
                 command: None,
                 number,
                 questions,
+                methods,
             } if !alone => {
                 batch.passes_over = true;
                 standing.also(questions);
+                standing.also_by_method(methods);
                 standing.through = number;
             }
             Ask::Perform {
                 command: Some(command),
                 number,
                 questions,
+                methods,
             } if !alone => {
                 alone = !goes_with_others(&command);
                 if let Some(command) = batch.take(*command) {
@@ -482,13 +532,16 @@ fn gather(
                         command: Some(Box::new(command)),
                         number,
                         questions,
+                        methods,
                     };
                     return (batch, Some(ask));
                 }
                 if batch.commands.len() == 1 {
                     standing.questions.clear();
+                    standing.methods.clear();
                 }
                 standing.also(questions);
+                standing.also_by_method(methods);
                 standing.through = number;
             }
             Ask::Rests if batch.commands.is_empty() => batch.rests = true,
@@ -544,18 +597,21 @@ struct Brought {
     events: Vec<Event>,
     /// The answers to the questions behind them.
     answers: Vec<Answered>,
+    /// Those that are given by a method.
+    by_method: Vec<Made>,
     /// What the worker would not do or answer.
     refusals: Vec<String>,
     /// Whether it would not take the commands.
     was_refused: bool,
 }
 
-/// Performs `batch` and answers `asked` after it.
+/// Performs `batch` and answers `asked` and `methods` after it.
 fn exchange(
     worker: &mut impl Worker,
     standing: &mut Standing,
     batch: &Batch,
     asked: Vec<Question>,
+    methods: &[Method],
 ) -> Result<Brought, ConfinedError> {
     let questions: Vec<Query<'_>> = asked.iter().map(Question::as_query).collect();
     let mut refusals = Vec::new();
@@ -563,17 +619,21 @@ fn exchange(
     if batch.anticipate {
         events = unless_refused(worker.anticipate(), &mut refusals)?.unwrap_or_default();
     }
+    worker.asks_methods(methods);
     let performed = unless_refused(worker.perform(&batch.commands, &questions), &mut refusals)?;
     let was_refused = performed.is_none() && !batch.commands.is_empty();
     events.extend(performed.unwrap_or_default());
     if worker.is_reading() && !batch.only_asks() {
         // An ordinary page is read within this, and arrives with the command that asked for it.
+        worker.asks_methods(methods);
         events.extend(worker.read_on(&questions)?);
     }
     let answers = answers(worker, standing, asked, &mut refusals)?;
+    let by_method = answers_by_method(worker, standing, methods)?;
     Ok(Brought {
         events,
         answers,
+        by_method,
         refusals,
         was_refused,
     })
@@ -606,6 +666,24 @@ fn answers(
     Ok(given)
 }
 
+/// The same of `methods`. What the worker refuses of these the window goes on not knowing.
+fn answers_by_method(
+    worker: &mut impl Worker,
+    standing: &Standing,
+    methods: &[Method],
+) -> Result<Vec<Made>, ConfinedError> {
+    methods
+        .iter()
+        .map(|method| {
+            Ok(Made {
+                method: *method,
+                answer: unless_refused(worker.by_method(*method), &mut Vec::new())?,
+                through: standing.through,
+            })
+        })
+        .collect()
+}
+
 /// What `result` brought, or `None` where the worker refused, which leaves it and its document as they
 /// were: the sentence goes to `refusals`. Every other error ends the worker.
 fn unless_refused<T>(
@@ -619,6 +697,14 @@ fn unless_refused<T>(
             Ok(None)
         }
         Err(problem) => Err(problem),
+    }
+}
+
+/// No command, a page read as far as it goes, and everything the window holds the answer of.
+fn everything() -> Batch {
+    Batch {
+        passes_over: true,
+        ..Batch::default()
     }
 }
 
@@ -638,12 +724,10 @@ struct Courier<'a> {
     standing: Standing,
     /// What crossed to the workers before this one.
     crossed: Traffic,
-    /// What is being asked, until it is answered.
-    asking: Vec<Question>,
-    /// What a worker ended over once, and none has answered since.
-    suspected: Vec<Question>,
-    /// What one ended over twice, which is not asked again.
-    given_up: Vec<Question>,
+    /// The questions a worker may have ended over.
+    asked: Suspects<Question>,
+    /// The same of what is answered by a method.
+    asked_by_method: Suspects<Method>,
     /// Whether the worker is being brought to where the last one was.
     reopening: bool,
     /// What the new worker caused on the way there, which the window hears of when it is there.
@@ -669,9 +753,8 @@ impl<'a> Courier<'a> {
             lends_faces: beginning.lends_faces,
             standing: Standing::default(),
             crossed: Traffic::default(),
-            asking: Vec::new(),
-            suspected: Vec::new(),
-            given_up: Vec::new(),
+            asked: Suspects::default(),
+            asked_by_method: Suspects::default(),
             reopening: false,
             on_the_way: Vec::new(),
         }
@@ -706,35 +789,32 @@ impl<'a> Courier<'a> {
             commands
         });
         if commands.is_some() {
-            for question in again {
-                self.waiting.held.push_front(Ask::AnswerAlone(question));
+            for ask in again {
+                self.waiting.held.push_front(ask);
             }
         }
         self.tell(Said::default());
         commands
     }
 
-    /// The questions the dead worker had not answered may be what it died of, those that go down with
-    /// every exchange aside. Each is asked once more, by itself and when the document is back, and one a
-    /// second worker ends over has no answer from then on: a page's small picture or a page of a print
-    /// must not cost the document (ADR 11572).
-    fn suspects(&mut self) -> Vec<Question> {
-        let mut again = Vec::new();
-        for question in std::mem::take(&mut self.asking) {
-            if is_always_asked(question.as_query()) {
-                continue;
-            }
-            self.standing.questions.retain(|asked| *asked != question);
-            if self.suspected.contains(&question) {
-                if self.given_up.len() < MOST_GIVEN_UP {
-                    self.given_up.push(question.clone());
-                }
-            } else {
-                self.suspected.push(question.clone());
-            }
-            again.push(question);
-        }
-        again
+    /// What the dead worker was asked and had not answered may be what it died of ([`Suspects`]). None of
+    /// it is asked with the rest again, and each is asked by itself when the document is back.
+    fn suspects(&mut self) -> Vec<Ask> {
+        let questions = self
+            .asked
+            .died(|question| is_always_asked(question.as_query()));
+        let methods = self.asked_by_method.died(|_| false);
+        self.standing
+            .questions
+            .retain(|question| !questions.contains(question));
+        self.standing
+            .methods
+            .retain(|method| !methods.contains(method));
+        questions
+            .into_iter()
+            .map(Ask::AnswerAlone)
+            .chain(methods.into_iter().map(Ask::ByMethodAlone))
+            .collect()
     }
 
     /// Has `worker` answer the window until one of the two is gone, after `again` has brought it to where
@@ -781,11 +861,7 @@ impl<'a> Courier<'a> {
         keep_the_last_of_each(&mut self.on_the_way);
         self.reopening = false;
         self.standing.refused = None;
-        let all = Batch {
-            passes_over: true,
-            ..Batch::default()
-        };
-        let mut said = self.exchange(worker, &all)?;
+        let mut said = self.exchange(worker, &everything())?;
         said.replaced = true;
         said.file = said.file.or(file);
         self.tell(said);
@@ -806,7 +882,13 @@ impl<'a> Courier<'a> {
                 commands: self.as_the_worker_says(commands),
                 ..Batch::default()
             };
-            let brought = exchange(worker, &mut self.standing, &batch, asked_by_the_keeper())?;
+            let brought = exchange(
+                worker,
+                &mut self.standing,
+                &batch,
+                asked_by_the_keeper(),
+                &[],
+            )?;
             let heard = self.heard(brought.events, &brought.answers, true, brought.was_refused);
             if let Some(reason) = heard.did_not_open {
                 return Err(Over::DidNotOpen(reason));
@@ -865,12 +947,7 @@ impl<'a> Courier<'a> {
     /// Performs `batch` of the window's and answers what it holds the answers of, or, where `batch` only
     /// asks, what it asks: what the window holds beside that is still true.
     fn exchange(&mut self, worker: &mut impl Worker, batch: &Batch) -> Result<Said, Over> {
-        let asked = if batch.only_asks() {
-            batch.asked.clone()
-        } else {
-            self.standing.questions.clone()
-        };
-        let brought = self.asked_of(worker, batch, asked)?;
+        let brought = self.asked_of(worker, batch)?;
         self.taken_in(worker, brought, !batch.commands.is_empty())
     }
 
@@ -879,26 +956,35 @@ impl<'a> Courier<'a> {
         &mut self,
         worker: &mut impl Worker,
         batch: &Batch,
-        asked: Vec<Question>,
     ) -> Result<Brought, ConfinedError> {
-        let (given_up, asked): (Vec<_>, Vec<_>) = asked
-            .into_iter()
-            .partition(|question| self.given_up.contains(question));
-        self.asking.clone_from(&asked);
-        let mut brought = exchange(worker, &mut self.standing, batch, asked)?;
-        self.asking.clear();
-        self.suspected.retain(|question| {
-            !brought
-                .answers
-                .iter()
-                .any(|answer| answer.question == *question)
-        });
-        let none = given_up.into_iter().map(|question| Answered {
-            question,
-            reply: Reply::None,
-            through: Some(self.standing.through),
-        });
-        brought.answers.extend(none);
+        let (questions, methods) = if batch.only_asks() {
+            (batch.asked.clone(), batch.methods.clone())
+        } else {
+            (
+                self.standing.questions.clone(),
+                self.standing.methods.clone(),
+            )
+        };
+        let (questions, none) = self.asked.asks(questions);
+        let (methods, unanswered) = self.asked_by_method.asks(methods);
+        let mut brought = exchange(worker, &mut self.standing, batch, questions, &methods)?;
+        self.asked.answered();
+        self.asked_by_method.answered();
+        let through = self.standing.through;
+        brought
+            .answers
+            .extend(none.into_iter().map(|question| Answered {
+                question,
+                reply: Reply::None,
+                through: Some(through),
+            }));
+        brought
+            .by_method
+            .extend(unanswered.into_iter().map(|method| Made {
+                method,
+                answer: None,
+                through,
+            }));
         Ok(brought)
     }
 
@@ -920,9 +1006,12 @@ impl<'a> Courier<'a> {
             // Those that are here are of the state before.
             let asked = self.standing.questions.clone();
             brought.answers = answers(worker, &mut self.standing, asked, &mut brought.refusals)?;
+            let methods = self.standing.methods.clone();
+            brought.by_method = answers_by_method(worker, &self.standing, &methods)?;
         }
         Ok(Said {
             answers: brought.answers,
+            by_method: brought.by_method,
             refusals: brought.refusals,
             file,
             reading: worker.is_reading(),
@@ -991,8 +1080,12 @@ impl<'a> Courier<'a> {
         if events.is_empty() && worker.is_reading() {
             return Ok(());
         }
-        let asked = self.standing.questions.clone();
-        let mut brought = self.asked_of(worker, &Batch::default(), asked)?;
+        let asked = Batch {
+            asked: self.standing.questions.clone(),
+            methods: self.standing.methods.clone(),
+            ..Batch::default()
+        };
+        let mut brought = self.asked_of(worker, &asked)?;
         brought.events.splice(0..0, events);
         let said = self.taken_in(worker, brought, false)?;
         self.tell(said);

@@ -232,6 +232,10 @@ fn no_question_waits_for_a_worker_that_stands_still() {
     {
         window.hear_of(query);
     }
+    window.hear_until(|window| {
+        window.seat.allowed(Operation::Extract).is_ok()
+            && window.seat.marked_pages(DOCUMENT).is_ok()
+    });
     for query in every_question().into_iter().filter(|query| is_owed(*query)) {
         assert!(!window.seat.knows(query), "{query:?} is never answered");
     }
@@ -482,6 +486,14 @@ fn a_gesture_is_one_round_trip() {
     window.hear_of(caret(4));
     let trips = window.seat.traffic().since(&before).round_trips;
     assert_eq!(trips, 1, "a key and where the caret is after it");
+    let undone = |window: &Window| window.seat.undo_and_redo(DOCUMENT).0;
+    window.hear_until(|window| undone(window).is_some());
+    let before = window.seat.traffic();
+    window.did(Command::Undo);
+    window.did(typed("abcde"));
+    assert!(undone(&window).is_some());
+    let trips = window.seat.traffic().since(&before).round_trips;
+    assert_eq!(trips, 2, "each with what Undo would do after it");
 }
 
 /// What a window asks after a command, all of which has to be there.

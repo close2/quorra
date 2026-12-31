@@ -12,23 +12,26 @@
 //! other processes, and nothing here waits for one of them in the name of another. A worker that dies is
 //! replaced, and the new one brought to where the dead one was ([`keeper`], ADR 11572).
 
+mod by_method;
 mod courier;
 mod held;
 mod keeper;
 mod numbered;
 mod one;
 mod pages;
+mod suspects;
 mod window_wide;
 
 use std::collections::{BTreeMap, VecDeque};
 
+use pdf_model::restriction::Operation;
 use pdf_model::view::{QualifiedName, ShownValue};
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
-use viewer_confined::{ConfinedError, Reply, Traffic};
+use viewer_confined::{Answered, ConfinedError, Method, Reply, Traffic};
 use viewer_core::{
-    Answer, Command, DocumentId, Event, InFront, Matching, Query, QuestionNumber, RenderToken,
-    Rendered, RestrictionOverride, Viewer,
+    Allowed, Answer, Command, DocumentId, Event, InFront, MarkedPage, Matching, Query,
+    QuestionNumber, RenderToken, Rendered, RestrictionOverride, Step, Viewer,
 };
 
 use crate::NotYet;
@@ -375,6 +378,40 @@ impl Across {
     pub(crate) fn print_losses(&self, page: usize) -> Result<Vec<String>, NotYet> {
         self.aimed()
             .map_or(Ok(Vec::new()), |one| one.print_losses(page))
+    }
+
+    /// [`Seat::allowed`](crate::Seat::allowed).
+    pub(crate) fn allowed(&self, operation: Operation) -> Result<Allowed, NotYet> {
+        let Some(one) = self.aimed() else {
+            return Ok(self.nobody.allowed(operation));
+        };
+        match one.ask_by_method(Method::Allowed(operation))? {
+            Answered::Allowed(allowed) => Ok(allowed.clone()),
+            _ => Err(NotYet),
+        }
+    }
+
+    /// [`Seat::marked_pages`](crate::Seat::marked_pages).
+    pub(crate) fn marked_pages(&self, document: DocumentId) -> Result<Vec<MarkedPage>, NotYet> {
+        let Some(one) = self.documents.get(&document) else {
+            return Ok(Vec::new());
+        };
+        match one.ask_by_method(Method::MarkedPages(document))? {
+            Answered::MarkedPages(pages) => Ok(pages.clone()),
+            _ => Err(NotYet),
+        }
+    }
+
+    /// [`Seat::undo_and_redo`](crate::Seat::undo_and_redo): of the state the window shows.
+    pub(crate) fn undo_and_redo(&self, document: DocumentId) -> (Option<Step>, Option<Step>) {
+        let answer = self
+            .documents
+            .get(&document)
+            .and_then(|one| one.by_method(Method::UndoAndRedo(document)));
+        match answer {
+            Some(Answered::UndoAndRedo(steps)) => (steps.undo.clone(), steps.redo.clone()),
+            _ => (None, None),
+        }
     }
 
     /// Whether the window waits: for the document in front, or for one to open or to close.

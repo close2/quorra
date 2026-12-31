@@ -3,7 +3,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use viewer_confined::wire::Question;
-use viewer_confined::{ConfinedError, Reply, Traffic};
+use viewer_confined::{Answered as ByMethod, ConfinedError, Method, Reply, Traffic};
 use viewer_core::{Command, DocumentId, Event, PageTarget, PointerAction, Query};
 
 use super::{
@@ -50,6 +50,12 @@ impl Worker for Talking {
         Ok(Vec::new())
     }
 
+    fn asks_methods(&mut self, _: &[Method]) {}
+
+    fn by_method(&mut self, _: Method) -> Result<ByMethod, ConfinedError> {
+        Ok(ByMethod::Allowed(viewer_core::Allowed::Freely))
+    }
+
     fn read_ahead(&mut self) -> Result<(), ConfinedError> {
         Ok(())
     }
@@ -85,6 +91,7 @@ fn perform(command: Command, number: u64) -> Ask {
         command: Some(Box::new(command)),
         number,
         questions: vec![Question::of(Query::Dirty)],
+        methods: Vec::new(),
     }
 }
 

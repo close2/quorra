@@ -38,7 +38,7 @@ impl Seat {
                 }
                 Ok(viewer.allowed(operation))
             }
-            Self::Confined(_) => Err(NotYet),
+            Self::Confined(across) => across.allowed(operation),
         }
     }
 
@@ -129,12 +129,13 @@ impl Seat {
     }
 
     /// What an undo would take back in `document` now, and what a redo would do again
-    /// ([`Viewer::undo_and_redo`]).
+    /// ([`Viewer::undo_and_redo`]): of a viewer in a worker as it was last heard, which is the state the
+    /// window shows, and nothing until it was.
     #[must_use]
     pub fn undo_and_redo(&self, document: DocumentId) -> (Option<Step>, Option<Step>) {
         match self {
             Self::Here(viewer) => viewer.undo_and_redo(document),
-            Self::Confined(_) => (None, None),
+            Self::Confined(across) => across.undo_and_redo(document),
         }
     }
 
@@ -188,7 +189,7 @@ impl Seat {
                 }
                 Ok(viewer.marked_pages(document))
             }
-            Self::Confined(_) => Err(NotYet),
+            Self::Confined(across) => across.marked_pages(document),
         }
     }
 

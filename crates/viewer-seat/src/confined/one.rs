@@ -13,12 +13,13 @@ use pdf_model::view::{QualifiedName, ShownValue};
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
 use viewer_confined::wire::Question;
-use viewer_confined::{Canceller, ConfinedError, Reply, Traffic};
+use viewer_confined::{Answered as Made, Canceller, ConfinedError, Method, Reply, Traffic};
 use viewer_core::{
     Answer, Command, DocumentId, Event, FileElsewhere, Matching, PointerAction, PrintPage, Query,
     RenderToken, Rendered, RestrictionOverride, RestrictionScope, Secret, Viewing,
 };
 
+use super::by_method::ByMethod;
 use super::courier::{self, Answered, Ask, Beginning, Inbox, Said};
 use super::held::{self, Held, Lately};
 use super::keeper::{Earlier, Keeper};
@@ -112,6 +113,8 @@ pub(super) struct One {
     pub(super) replaced: bool,
     /// The answers.
     answers: Held,
+    /// Those a viewer gives by a method.
+    by_method: ByMethod,
     /// What is asked ahead.
     lately: RefCell<Lately>,
     /// What was asked since the last command, answered or not.
@@ -185,6 +188,7 @@ impl One {
             reopening: false,
             replaced: false,
             answers: Held::default(),
+            by_method: ByMethod::default(),
             lately: RefCell::default(),
             coming: RefCell::default(),
             paper_since: 0,
@@ -242,10 +246,12 @@ impl One {
         };
         let questions = self.lately.get_mut().behind(&command, held);
         self.coming.get_mut().clone_from(&questions);
+        let methods = self.by_method.behind();
         self.ask_the_courier(Ask::Perform {
             command: Some(Box::new(command)),
             number: self.sent,
             questions,
+            methods,
         });
     }
 
@@ -300,6 +306,7 @@ impl One {
         let Said {
             mut events,
             mut answers,
+            by_method,
             through,
             reading,
             reopening,
@@ -321,7 +328,8 @@ impl One {
             open.bytes = Some(file);
         }
         // Whatever ended the worker, or began it, says nothing of the document.
-        if !answers.is_empty() || !events.is_empty() || through > self.through {
+        let is_told = !answers.is_empty() || !by_method.is_empty() || !events.is_empty();
+        if is_told || through > self.through {
             self.through = self.through.max(through);
             self.heard = self.heard.saturating_add(1);
             let a_page_came = self.reading && !reading;
@@ -337,6 +345,7 @@ impl One {
                 .get_mut()
                 .retain(|question| !dropped.contains(question));
             self.lately.get_mut().heard(self.heard);
+            self.by_method.take(by_method, self.heard);
         }
         if !refusals.is_empty() {
             events.push(Event::Reported {
@@ -560,6 +569,28 @@ impl One {
             let question = Question::of(query);
             coming.push(question.clone());
             self.ask_the_courier(Ask::Answer(question));
+        }
+    }
+
+    /// What the viewer answers to `method`, which is asked for where it has not been.
+    pub(super) fn ask_by_method(&self, method: Method) -> Result<&Made, NotYet> {
+        self.wants_by_method(method);
+        if self.ended.is_some() || self.reopening {
+            return Err(NotYet);
+        }
+        self.by_method.current(method, self.sent).ok_or(NotYet)
+    }
+
+    /// What it answered last, likewise.
+    pub(super) fn by_method(&self, method: Method) -> Option<&Made> {
+        self.wants_by_method(method);
+        self.by_method.last(method)
+    }
+
+    /// Has `method` asked where no exchange under way brings it.
+    fn wants_by_method(&self, method: Method) {
+        if self.ended.is_none() && self.by_method.is_wanted(method, self.heard) {
+            self.ask_the_courier(Ask::ByMethod(method));
         }
     }
 

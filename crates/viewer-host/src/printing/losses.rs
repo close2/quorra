@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_model::printed::{PRINTS_ANOTHER_VALUE, PRINTS_NO_VALUE};
 use print_job::job::{Decision, Loss, Mode};
-use viewer_core::{Answer, Query};
+use viewer_core::Query;
 
 use crate::answering::{Answering, NotYet};
 use crate::restriction::{DO_NOT, GO_AHEAD, Question, SOME_OF_THEM};
