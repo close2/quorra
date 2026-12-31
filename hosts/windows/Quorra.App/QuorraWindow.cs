@@ -320,6 +320,9 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     /// <summary>The window was hidden or shown again: a presentation parks while nobody can see it (ADR 2300).</summary>
     internal void Shown(bool shown) => Library.Check("quorra_window_shown", Native.quorra_window_shown(handle, shown));
 
+    /// <summary>A key was let go, or the page lost the keyboard: what a key does while it is held ends.</summary>
+    internal void LetGo() => Library.Check("quorra_window_let_go", Native.quorra_window_let_go(handle));
+
     /// <summary>A key, with Shift and the platform's command modifier; the QUORRA_ACT_* left for this window and the number it carries.</summary>
     internal uint Press(uint key, bool shift, bool command, out float by)
     {

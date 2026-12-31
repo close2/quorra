@@ -310,6 +310,8 @@ fn every_carried_command_round_trips() {
             annotation: ObjectId::new(7, 0),
             page: 4999,
         },
+        Command::AsSigned(Some(2)),
+        Command::AsSigned(None),
         Command::DrawPale(vec![ObjectId::new(7, 0), ObjectId::new(8, 1)]),
         Command::Edit(Edit::Comments {
             annotations: vec![ObjectId::new(7, 0)],

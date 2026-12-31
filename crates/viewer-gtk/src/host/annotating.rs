@@ -53,17 +53,18 @@ impl Host {
     pub(super) fn choose_a_copy(&self) {
         let me = self.me.clone();
         let sitting = self.state.showing.sitting();
-        choose_a_copy(
-            self.ui.window.upcast_ref(),
+        let asks = saves::copy_asks(
+            &self.state.viewer,
+            self.state.documents.focused(),
             &self.state.showing.path,
-            move |chosen| {
-                with(&me, |host| match chosen {
-                    Ok(path) if host.state.showing.sitting() == sitting => host.save_a_copy(path),
-                    Ok(_) => host.say(saves::COPY_OF_ANOTHER),
-                    Err(said) => host.say(&said),
-                });
-            },
         );
+        choose_a_copy(self.ui.window.upcast_ref(), asks, move |chosen| {
+            with(&me, |host| match chosen {
+                Ok(path) if host.state.showing.sitting() == sitting => host.save_a_copy(path),
+                Ok(_) => host.say(saves::COPY_OF_ANOTHER),
+                Err(said) => host.say(&said),
+            });
+        });
     }
 
     /// `gtk4::FileDialog`, whose file [`Self::attach_chosen`] reads, for the document in front now
@@ -205,10 +206,10 @@ pub(super) fn take_drops(window: &gtk4::ApplicationWindow, me: &Weak<RefCell<Hos
 /// nothing is where they dismissed it.
 pub(crate) fn choose_a_copy(
     parent: &gtk4::Window,
-    path: &Path,
+    (title, begins): (&str, (Option<PathBuf>, String)),
     chosen: impl FnOnce(Result<PathBuf, String>) + 'static,
 ) {
-    choose_a_place(parent, saves::COPY_TITLE, saves::copy_begins(path), chosen);
+    choose_a_place(parent, title, begins, chosen);
 }
 
 /// `gtk4::FileDialog` called `title` for the place of a file to write, starting in the directory and

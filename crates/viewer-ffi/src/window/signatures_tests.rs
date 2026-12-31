@@ -235,4 +235,16 @@ fn a_change_after_a_signature_comes_as_a_flag() {
     window.press_a_plate(&read, at).expect("the flag");
     let card = words(&window);
     assert!(card.contains("Signed was: “100”\nNow: “900”"), "{card}");
+
+    // The key held: the version that was signed, framed, in a strip that stays; let go, today's again.
+    window.note_box_leave();
+    let held = viewer_host::Modifiers::NONE;
+    let (act, _) = window.press(viewer_host::Key::V, held);
+    assert_eq!(act, crate::keyboard::ActKind::Nothing);
+    assert_eq!(window.signatures(false).counts(), (3, 1), "one frame");
+    window.let_go();
+    assert_eq!(window.signatures(false).counts(), (3, 6));
+    let (act, _) = window.press(viewer_host::Key::D, held);
+    assert_eq!(act, crate::keyboard::ActKind::Nothing);
+    assert_eq!(words(&window), card, "the next change is the one there is");
 }

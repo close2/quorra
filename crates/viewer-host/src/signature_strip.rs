@@ -16,7 +16,7 @@
 //! It is not printed, copied or exported: only a window draws it.
 
 use crate::signed_changes::Compared;
-use viewer_core::{LooksSigned, Marked, SignatureMark, SignedBy, Viewer, Word};
+use viewer_core::{LooksSigned, Marked, PlaceInTheFile, SignatureMark, SignedBy, Viewer, Word};
 
 use crate::message_line::{signed, told};
 
@@ -30,7 +30,9 @@ pub mod shapes;
 #[cfg(test)]
 mod tests;
 
-pub use in_a_window::{asked, card_follows, clicked, named, pressed, turned};
+pub use in_a_window::{
+    AS_IT_IS, Look, asked, card_follows, clicked, named, pressed, turned, what_is_seen,
+};
 pub(crate) use in_a_window::{follow, traced};
 pub use layout::{NARROW, ROOM_FOR_WORDS, WIDE};
 pub use shapes::Shape;
@@ -57,6 +59,11 @@ pub const NOTHING_TO_SHOW: &str =
 const OUTSIDE: f32 = 3.0;
 /// How thick a frame and its leader are at every zoom, in logical pixels.
 const THICK: f32 = 2.0;
+/// How thick the frame round the page of an earlier version is, in logical pixels.
+const VERSION_THICK: f32 = 4.0;
+/// Its colour: no [`Tone`]'s, for it says which version one looks at and nothing of how it stands. It
+/// stands out from paper by more than six to one.
+const VERSION_COLOUR: [u8; 3] = [0x7a, 0x3f, 0xb0];
 /// How dark the page is but for the signature whose card is open, of 255.
 const SHADE: u8 = 120;
 
@@ -253,6 +260,8 @@ pub struct Strip {
     here: flags::Here,
     /// The frames of the changes nobody is warned of.
     quiet_frames: Vec<Frame>,
+    /// The pages in sight of a document that is shown as it once was.
+    earlier_pages: Vec<[f32; 8]>,
     /// Which changes each gathered flag stands for, by the first.
     gathered: std::collections::BTreeMap<usize, Vec<usize>>,
     /// How many places that only look signed a screen reader was told of.
@@ -262,6 +271,12 @@ pub struct Strip {
     shown: Option<Shown>,
     /// How many of the foot's plates were passed over with *more*.
     passed: usize,
+    /// The changed place last gone to by [`Self::next_change`].
+    gone_to: Option<Of>,
+    /// Whether the key that shows what was signed is held.
+    held: bool,
+    /// Whether the document is shown as it was signed, in its own place.
+    looks: bool,
     scale: f32,
     viewport: (u32, u32),
 }
@@ -304,10 +319,21 @@ impl Strip {
         room: Room,
         compared: Option<Compared<'_>>,
     ) -> bool {
+        self.looks = viewer.looks_as_signed();
+        self.scale = room.scale;
+        self.viewport = room.viewport;
+        if self.looks {
+            // The strip stands as it is, so that the page stays where it is; its lines lead to nowhere now.
+            let pages = pages_on_the_screen(viewer);
+            let changed = pages != self.earlier_pages;
+            self.earlier_pages = pages;
+            return changed;
+        }
         let document = viewer.in_front();
         if self.document != document {
             self.document = document;
             self.passed = 0;
+            self.gone_to = None;
             self.flags.forget();
             self.gathered.clear();
             self.drawn_told = 0;
@@ -330,9 +356,17 @@ impl Strip {
             }
         }
         self.hear_of(news, shown.is_some());
-        self.scale = room.scale;
-        self.viewport = room.viewport;
-        let changed = shown != self.shown;
+        let is_earlier = self
+            .document
+            .as_ref()
+            .is_some_and(|front| viewer.as_it_was(front.document()).is_some());
+        let earlier_pages = if is_earlier && !room.presents {
+            pages_on_the_screen(viewer)
+        } else {
+            Vec::new()
+        };
+        let changed = shown != self.shown || earlier_pages != self.earlier_pages;
+        self.earlier_pages = earlier_pages;
         self.shown = shown;
         changed
     }
@@ -367,6 +401,20 @@ impl Strip {
     pub fn over(&self, open: Option<Of>) -> Over {
         let mut over = Over::default();
         let scale = self.scale;
+        // Just inside the page's edge, so that it is seen where the page fills the window, too.
+        let inside = -VERSION_THICK / 2.0 * scale;
+        over.strokes
+            .extend(self.earlier_pages.iter().map(|page| Stroke {
+                points: corners(layout::outside(*page, inside)),
+                closed: true,
+                dashed: false,
+                dash: 5.0 * scale,
+                colour: VERSION_COLOUR,
+                width: VERSION_THICK * scale,
+            }));
+        if self.looks {
+            return over;
+        }
         #[expect(clippy::cast_precision_loss, reason = "a window's width in pixels")]
         let edge = self.viewport.0 as f32;
         let height = |plate: &Plate| (plate.top + plate.height / 2.0) * scale;
@@ -443,7 +491,7 @@ impl Strip {
     /// overlap, and a signature before a change.
     #[must_use]
     pub fn at(&self, at: (f32, f32)) -> Option<Of> {
-        if self.off {
+        if self.off || self.looks {
             return None;
         }
         self.said
@@ -532,6 +580,56 @@ impl Strip {
         }
     }
 
+    /// Whose version shows what was there: of the change whose card is `open`, or that was last gone to,
+    /// or else of any ([`card::shows`]). `None` where nothing is known to be changed.
+    fn version(&self, signed: &[SignedBy], open: Option<Of>) -> Option<usize> {
+        open.into_iter()
+            .chain(self.gone_to)
+            .find_map(|of| self.card(of, signed, None)?.shows)
+            .or_else(|| card::shows(self.flags.all(), signed))
+    }
+
+    /// The changed place to go to next, or before where it is `backward`: from the one whose card is
+    /// `open`; else from the one last gone to, while its page is in sight; else from the pages in sight.
+    /// After the last comes the first again. `None` where no change is known.
+    pub fn next_change(&mut self, viewer: &Viewer, open: Option<Of>, backward: bool) -> Option<Of> {
+        let order = self.flags.in_order();
+        let in_sight = viewer.pages_in_sight();
+        let from = open.or(self.gone_to.filter(|gone| {
+            self.place(*gone)
+                .is_some_and(|(page, _)| page.is_none_or(|page| in_sight.contains(&page)))
+        }));
+        let from = match from {
+            Some(Of::Gathered(first)) => Some(Of::Change(first)),
+            from => from,
+        };
+        let at = from.and_then(|from| order.iter().position(|(of, _)| *of == from));
+        let next = match (at, backward) {
+            (Some(at), false) => at.checked_add(1).filter(|next| *next < order.len()),
+            (Some(at), true) => at.checked_sub(1),
+            (None, false) => {
+                let first = in_sight.iter().min();
+                order
+                    .iter()
+                    .position(|(_, page)| page.is_none() || page.as_ref() >= first)
+            }
+            (None, true) => {
+                let last = in_sight.iter().max();
+                order
+                    .iter()
+                    .rposition(|(_, page)| page.is_some() && page.as_ref() <= last)
+            }
+        };
+        let round = if backward {
+            order.last()
+        } else {
+            order.first()
+        };
+        let to = next.and_then(|next| order.get(next)).or(round)?.0;
+        self.gone_to = Some(to);
+        Some(to)
+    }
+
     /// How far the view has to go down, in device pixels, for `of` to come to the middle of the window;
     /// `None` where it is in sight, or on no page that is on the screen.
     #[must_use]
@@ -549,6 +647,14 @@ impl Strip {
             .filter(|mark| matches!(mark.of, Of::LooksSigned(_)))
             .map(|mark| mark.sentence.as_str())
     }
+}
+
+/// The pages in sight, each by its corners.
+fn pages_on_the_screen(viewer: &Viewer) -> Vec<[f32; 8]> {
+    let pages = viewer.pages_in_sight().into_iter();
+    pages
+        .filter_map(|page| viewer.shown_at(PlaceInTheFile::Page(page)))
+        .collect()
 }
 
 /// A frame's corners as points.

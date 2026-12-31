@@ -851,6 +851,16 @@ pub enum Command {
         /// Which of its signatures, from zero.
         signature: usize,
     },
+    /// Show the document in front as this one of its signatures signed it, in its place and at the place
+    /// the person is at; `None` shows it as it is again (ADR 11509).
+    ///
+    /// It lasts until `None`, or until any command that acts on the document or moves the view, which
+    /// puts the present state back first and acts on that. No event names another document meanwhile,
+    /// and none says that a page was turned. Where it cannot be shown, or the page was not there then,
+    /// [`crate::Event::Reported`] says so and nothing changes. `signature` counts as
+    /// [`crate::Query::Signatures`] lists them, and [`crate::Viewer::looks_as_signed`] says whether it is so
+    /// now.
+    AsSigned(Option<usize>),
     /// Open document `of` as it stood at one of its earlier ends, as its own read-only document `id`
     /// (ADR 11332).
     ///

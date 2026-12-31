@@ -149,6 +149,17 @@ use crate::answering::{Answering, NotYet};
 use crate::attaching::Files;
 use viewer_core::{Command, Edit, FocusMove, PageTarget, Retrace, RotateView, Selection, Zoom};
 
+/// What a person does with [`WindowAct::AsSigned`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// The key went down, or repeats itself while it is held.
+    Begun,
+    /// The key was let go, or the window lost the keyboard: a window says so whether it was held or not.
+    LetGo,
+    /// The command was chosen, which stays until it is chosen again.
+    Turned,
+}
+
 /// A key this program has a meaning for.
 ///
 /// A closed set rather than a character and a name, and that is what makes the table checkable: a
@@ -168,8 +179,8 @@ pub enum Key {
     B,
     /// The letter `c` — §14.8.2.5's copy.
     C,
-    /// The letter `d` — with Control, what is known about the document
-    /// ([`WindowAct::ShowPanel`], ADR 10756).
+    /// The letter `d` — the next place changed after a signature; with Control, what is known about
+    /// the document ([`WindowAct::ShowPanel`], ADR 10756).
     D,
     /// The letter `e` — take hold of an annotation on the page, to delete, move or resize it
     /// ([`crate::annotating`], ADR 8389).
@@ -205,6 +216,9 @@ pub enum Key {
     T,
     /// The letter `u` — §12.5.6.10's underline.
     U,
+    /// The letter `v` — the document as it was signed, for as long as the key is held
+    /// ([`WindowAct::AsSigned`], ADR 11509).
+    V,
     /// The letter `w` — the magnification every §12.7 control fits at.
     W,
     /// The letter `y` — redo.
@@ -323,6 +337,7 @@ impl Key {
         Self::S,
         Self::T,
         Self::U,
+        Self::V,
         Self::W,
         Self::Y,
         Self::Z,
@@ -591,6 +606,15 @@ pub enum WindowAct {
     /// The card that says whether the document is signed ([`crate::signature_strip::named`]), which a menu
     /// names.
     IsThisSigned,
+    /// The document in front as it was signed, in its place, or as it is again
+    /// ([`crate::signature_strip::named`], ADR 11509).
+    AsSigned(Hold),
+    /// The next place that was changed after a signature, or the one before
+    /// ([`crate::signature_strip::named`], ADR 11508).
+    ChangedPlace {
+        /// Whether the one before is wanted.
+        backward: bool,
+    },
     /// This button of the open note's box pressed ([`crate::noting::named`]), which a menu names.
     InTheBox(crate::noting::Button),
     /// §12.5.6.3's state set on the comment whose box is open ([`crate::noting::named`]), which a menu
@@ -852,9 +876,9 @@ pub fn meaning(
         // Enter presses a push-button §12.5.1's focus is on, which a host asks
         // `crate::pressed` about before this table; with none focused there is nothing on the
         // page for the key to press, and turning a page on it would be a second Space.
-        // `d`, `g`, the comma and three of the digits are bound with Control alone, and `q` with
+        // `g`, the comma and three of the digits are bound with Control alone, and `q` with
         // Alt.
-        Key::Enter | Key::D | Key::G | Key::Q | Key::One | Key::Two | Key::Nine | Key::Comma => {
+        Key::Enter | Key::G | Key::Q | Key::One | Key::Two | Key::Nine | Key::Comma => {
             return None;
         }
         Key::Left | Key::PageUp => Meaning::Send(Command::GoTo(PageTarget::Previous)),
@@ -935,9 +959,18 @@ pub fn meaning(
         Key::M => Meaning::Window(WindowAct::Measure),
         // Table 29's `FullScreen` shows "no menu bar, window controls, or any other window
         // visible", so the three keys that ask for chrome ask for nothing while one is running.
-        Key::F | Key::Slash | Key::O | Key::Question | Key::R | Key::F3 if presenting => {
+        // The flags beside the page are chrome as well.
+        Key::D | Key::V | Key::F | Key::Slash | Key::O | Key::Question | Key::R | Key::F3
+            if presenting =>
+        {
             return None;
         }
+        // The places changed after a signature, on the first letter of "different" and on Shift for
+        // the one before: no clause names a key (ADR 11508).
+        Key::D => Meaning::Window(WindowAct::ChangedPlace { backward: shift }),
+        // What was signed, on the first letter of "version" and for as long as it is held: `s` for
+        // "signed" saves (ADR 11509).
+        Key::V => Meaning::Window(WindowAct::AsSigned(Hold::Begun)),
         Key::F | Key::Slash => Meaning::Window(WindowAct::Find),
         Key::O if shift => Meaning::Window(WindowAct::SignedRevision),
         Key::O => Meaning::Window(WindowAct::Panel),
@@ -1424,6 +1457,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             39 => Key::S,
             28 => Key::T,
             30 => Key::U,
+            55 => Key::V,
             25 => Key::W,
             29 => Key::Y,
             52 => Key::Z,
@@ -1451,6 +1485,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x53 => Key::S,
             0x54 => Key::T,
             0x55 => Key::U,
+            0x56 => Key::V,
             0x57 => Key::W,
             0x59 => Key::Y,
             0x5a => Key::Z,
@@ -1520,8 +1555,8 @@ mod tests {
             latin_letter(Position::WindowsVirtualKey(0x4f)),
             Some(Key::O)
         );
-        // The `v` key, which the table binds nothing to.
-        assert_eq!(latin_letter(Position::Xkb(55)), None);
+        // The `x` key, which the table binds nothing to.
+        assert_eq!(latin_letter(Position::Xkb(53)), None);
         let held = Modifiers::NONE;
         let panel = meaning(Key::O, held, Mode::Reading, Waiting::Nothing);
         assert!(matches!(panel, Some(Meaning::Window(WindowAct::Panel))));
@@ -1576,6 +1611,7 @@ mod tests {
                 | Key::S
                 | Key::T
                 | Key::U
+                | Key::V
                 | Key::W
                 | Key::Y
                 | Key::Z
@@ -1616,7 +1652,7 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            51,
+            52,
             "the list is the enumeration, and no shorter"
         );
     }
@@ -2229,6 +2265,7 @@ mod tests {
                     | Key::P
                     | Key::S
                     | Key::A
+                    | Key::D
                     | Key::T
                     | Key::O
                     | Key::R

@@ -759,7 +759,7 @@ fn as_signed(shown: &ShownAsSigned) -> Saying {
     if shown.holds {
         let on = shown.at.and_then(on_the_day);
         let on = on.map_or_else(String::new, |on| format!(", dated {on}"));
-        return saying(
+        let mut shown = saying(
             Subject::Signatures,
             Kind::CanBeDone,
             format!("This is what {who} signed{on}. It can be read and not changed."),
@@ -767,9 +767,11 @@ fn as_signed(shown: &ShownAsSigned) -> Saying {
              tab it was opened in. The name and the date are what the signature says.",
             [
                 Act::command("Print…", "Print…"),
-                Some(Act::notices("Details")),
+                Act::command("Save This Version…", "Save a Copy…"),
             ],
         );
+        shown.acts[2] = Some(Act::notices("Details"));
+        return shown;
     }
     saying(
         Subject::Signatures,

@@ -354,6 +354,22 @@ pub fn label(path: &std::path::Path) -> String {
 /// What the name of a document as it was once ends with ([`Named::signed_revision`]).
 const READ_ONLY: &str = "(read-only)";
 
+/// The name of a file that holds what the document at `path` is shown as, once it was opened as it once
+/// was: `contract as Anna Berg signed it.pdf`, of `contract.pdf`.
+#[must_use]
+pub fn as_it_was_once(path: &std::path::Path) -> String {
+    let name = label(path);
+    let name = name.strip_suffix(READ_ONLY).unwrap_or(&name).trim_end();
+    let stem = name.rfind(".pdf").map_or_else(
+        || name.to_owned(),
+        |at| {
+            let (before, after) = name.split_at(at);
+            format!("{before}{}", after.trim_start_matches(".pdf"))
+        },
+    );
+    pdf_transform::pattern::fitted(&stem, ".pdf")
+}
+
 /// What a tab says: ISO 32000-2 §14.3.3's `/Title`, where the document states one, and otherwise
 /// the file's name.
 ///
@@ -1353,6 +1369,16 @@ mod tests {
             !caption.chars().any(crate::untrusted::escaped),
             "{caption:?}"
         );
+    }
+
+    /// A file of what was signed is called after the document and who signed it, and is a PDF file by its
+    /// name.
+    #[test]
+    fn a_version_saved_is_named_after_who_signed_it() {
+        let path = std::path::Path::new("/letters/the contract.pdf");
+        let shown = super::Named::signed_revision(path, "Anna Berg", true).path;
+        let name = super::as_it_was_once(&shown);
+        assert_eq!(name, "the contract as Anna Berg signed it.pdf");
     }
 
     /// A signed revision's tab name is one file name in the document's directory whatever the

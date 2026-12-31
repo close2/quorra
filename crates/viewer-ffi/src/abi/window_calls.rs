@@ -510,6 +510,20 @@ pub unsafe extern "C" fn quorra_window_interval(window: *const Window) -> i32 {
         .map_or(-1, |millis| i32::try_from(millis).unwrap_or(i32::MAX))
 }
 
+/// A key was let go, or the window lost the keyboard: what a key does while it is held ends.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_let_go(window: *mut Window) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    window.let_go();
+    Status::Ok.code()
+}
+
 /// A key, as a `QUORRA_KEY_*`, with Shift and the platform's command modifier: acted on as every
 /// window acts on it, and `*act` the `QUORRA_ACT_*` that only the caller's window can do —
 /// `QUORRA_ACT_NOTHING` where the window did all of it. `*by` is a scroll's distance, where it is

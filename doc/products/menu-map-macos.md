@@ -218,6 +218,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | | |
 | Is This Signed? |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | ⇧O | there elsewhere: by its key only | not in this window | Shift+O, in Document | ADR 10906 |
+| Show the Signed Page | | held: V | there | dimmed with its reason | | ADR 11509 |
+| Next Change After Signing | | D | there | dimmed with its reason | | ADR 11508 |
+| Previous Change After Signing | | ⇧D | there | dimmed with its reason | | ADR 11508 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | not in this window | Shift+T; Shift+R; ⇧⌘R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly | missing |  | ADR 10916 |
 

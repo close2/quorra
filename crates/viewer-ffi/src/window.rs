@@ -1451,7 +1451,10 @@ impl Window {
             }
             WindowAct::BlackOut(act) => self.black_out(act),
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
-            WindowAct::SignatureLayer | WindowAct::IsThisSigned => self.about_the_signatures(act),
+            WindowAct::SignatureLayer
+            | WindowAct::IsThisSigned
+            | WindowAct::AsSigned(_)
+            | WindowAct::ChangedPlace { .. } => self.about_the_signatures(act),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {

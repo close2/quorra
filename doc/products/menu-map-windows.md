@@ -224,6 +224,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Is This Signed? |  |  | there elsewhere: notes and the panel *About*; the entry is dimmed with its reason |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there, and in the menu over a signature | Shift+O, in Document | ADR 10906 |
+| Show the Signed Page | | held: V | there | | ADR 11509 |
+| Next Change After Signing | | D | there | | ADR 11508 |
+| Previous Change After Signing | | Shift+D | there | | ADR 11508 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly |  | ADR 10916 |
 

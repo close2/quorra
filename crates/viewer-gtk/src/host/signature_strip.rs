@@ -168,6 +168,33 @@ fn trace(cr: &gtk4::cairo::Context, points: &[(f32, f32)], closed: bool, times: 
     }
 }
 
+/// `whole` without `places`, in rectangles that do not lie over one another; each is
+/// `(left, top, width, height)`.
+///
+/// Rectangles and no clip by the odd-even rule: with the renderer GTK takes where there is no graphics
+/// device, cairo comes to grief over such a clip when a frame is drawn again from what was recorded of it.
+pub(super) fn all_but(whole: [f64; 4], places: &[[f64; 4]]) -> Vec<[f64; 4]> {
+    places.iter().fold(vec![whole], |left_over, place| {
+        let [from_x, from_y, across, down] = *place;
+        let (to_x, to_y) = (from_x + across, from_y + down);
+        left_over
+            .into_iter()
+            .flat_map(|[left, top, wide, tall]| {
+                let (right, bottom) = (left + wide, top + tall);
+                let [x0, x1] = [from_x, to_x].map(|x| x.clamp(left, right));
+                let [y0, y1] = [from_y, to_y].map(|y| y.clamp(top, bottom));
+                [
+                    [left, top, wide, y0 - top],
+                    [left, y0, x0 - left, y1 - y0],
+                    [x1, y0, right - x1, y1 - y0],
+                    [left, y1, wide, bottom - y1],
+                ]
+            })
+            .filter(|[_, _, wide, tall]| *wide > 0.0 && *tall > 0.0)
+            .collect()
+    })
+}
+
 /// What lies over the page: dark but for one signature and for the card `(left, top, width, height)`, and
 /// the frames and leaders. `scale` is device pixels in a logical one; the card is in logical ones.
 pub(super) fn draw_over(
@@ -177,34 +204,26 @@ pub(super) fn draw_over(
     card: Option<[f64; 4]>,
     scale: f64,
 ) -> Result<(), gtk4::cairo::Error> {
+    let whole = [0.0, 0.0, f64::from(area.width()), f64::from(area.height())];
     if let Some((dark, light)) = over.shade {
-        cr.save()?;
-        let (wide, tall) = (f64::from(area.width()), f64::from(area.height()));
-        // Everything but each light place in turn, so that two of them that meet are both light.
-        let places = [
-            light.map(|quad| {
-                let (left, top, wide, tall) = viewer_host::geometry::bounds(quad);
-                [left, top, wide, tall].map(|length| f64::from(length) / scale)
-            }),
-            card,
-        ];
-        cr.set_fill_rule(gtk4::cairo::FillRule::EvenOdd);
-        for [left, top, across, down] in places.into_iter().flatten() {
-            cr.rectangle(0.0, 0.0, wide, tall);
+        let light = light.map(|quad| {
+            let (left, top, wide, tall) = viewer_host::geometry::bounds(quad);
+            [left, top, wide, tall].map(|length| f64::from(length) / scale)
+        });
+        let places: Vec<[f64; 4]> = light.into_iter().chain(card).collect();
+        for [left, top, across, down] in all_but(whole, &places) {
             cr.rectangle(left, top, across, down);
-            cr.clip();
         }
         cr.set_source_rgba(0.0, 0.0, 0.0, f64::from(dark) / 255.0);
-        cr.paint()?;
-        cr.restore()?;
+        cr.fill()?;
     }
     for stroke in &over.strokes {
         cr.save()?;
         // The card lies over the lines.
-        if let Some([left, top, across, down]) = card {
-            cr.set_fill_rule(gtk4::cairo::FillRule::EvenOdd);
-            cr.rectangle(0.0, 0.0, f64::from(area.width()), f64::from(area.height()));
-            cr.rectangle(left, top, across, down);
+        if let Some(card) = card {
+            for [left, top, across, down] in all_but(whole, &[card]) {
+                cr.rectangle(left, top, across, down);
+            }
             cr.clip();
         }
         coloured(cr, stroke.colour);
@@ -354,7 +373,14 @@ impl Host {
         self.refresh_chrome();
     }
 
-    /// *Signature Layer* or *Is This Signed?* was chosen.
+    /// A key was let go, or the window lost the keyboard: what was signed is seen no longer.
+    pub(super) fn let_go_of_what_was_signed(&mut self) {
+        if self.state.strip.is_held() {
+            self.about_the_signatures(viewer_host::WindowAct::AsSigned(viewer_host::Hold::LetGo));
+        }
+    }
+
+    /// One of the commands about the signatures was chosen, or its key pressed.
     pub(super) fn about_the_signatures(&mut self, act: viewer_host::WindowAct) {
         signature_strip::named(self, act);
         self.mind_the_popups();

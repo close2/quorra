@@ -355,12 +355,32 @@ impl Flags {
             .collect()
     }
 
+    /// Every change.
+    pub(super) fn all(&self) -> impl Iterator<Item = &Change> {
+        self.each.iter().map(|flag| &flag.change)
+    }
+
     /// The changes with these numbers.
     pub(super) fn changes<'a>(&'a self, numbers: &'a [usize]) -> impl Iterator<Item = &'a Change> {
         self.each
             .iter()
             .filter(|flag| numbers.contains(&flag.number))
             .map(|flag| &flag.change)
+    }
+
+    /// What a person goes through from one to the next, each with its page: the flags page by page from the
+    /// top, then those on no page, and last all the changes nobody is warned of as one.
+    pub(super) fn in_order(&self) -> Vec<(Of, Option<usize>)> {
+        if let Some(hidden) = &self.hidden {
+            return vec![(hidden.of, None)];
+        }
+        let loud = self
+            .each
+            .iter()
+            .filter(|flag| flag.change.grade != Grade::Quiet)
+            .map(|flag| (Of::Change(flag.number), flag.change.page()));
+        loud.chain(self.quiet.iter().map(|said| (said.of, None)))
+            .collect()
     }
 
     /// The numbers of the quiet ones.
