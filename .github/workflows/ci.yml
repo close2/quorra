@@ -672,15 +672,16 @@ jobs:
           $bytes = ($files | Measure-Object -Property Length -Sum).Sum
           "published: $($files.Count) files, $bytes bytes"
 
-      # A copy without its past or with a password is made in a process of its own (ADRs 11330, 11375), which
-      # the window looks for beside itself. The snapshot takes the Windows leg's; the window read below has this
-      # one, built here because no artifact of that leg is there on a pull request.
-      - name: Put the worker that makes copies beside the window
+      # A copy without its past or with a password is made in a process of its own (ADRs 11330, 11375), and
+      # a signed file is compared with what was signed in another (ADRs 11435, 11472). The window looks for both
+      # beside itself. The snapshot takes the Windows leg's; the window read below has these, built here because
+      # no artifact of that leg is there on a pull request.
+      - name: Put the workers for copies and for a signed file beside the window
         shell: pwsh
         run: |
-          cargo build --release -p quorra-transform --bin quorra-transform-worker
+          cargo build --release -p quorra-transform --bin quorra-transform-worker -p pdf-difference-worker --bin pdf-difference-worker
           if ($LASTEXITCODE -ne 0) { throw "cargo exited $LASTEXITCODE" }
-          Copy-Item target/release/quorra-transform-worker.exe window-publish
+          Copy-Item target/release/quorra-transform-worker.exe, target/release/pdf-difference-worker.exe window-publish
 
       # The published executable started on a document, and its title read until it names that
       # document (ADR 2374). It shows that the runtimes the folder carries start, that the library
@@ -1839,7 +1840,7 @@ jobs:
             fi
             cp "$found" "$stage"/
           }
-          for name in quorra-transform-worker.exe pdf-script-worker.exe pdf-media-worker.exe quorra-sound.exe; do
+          for name in quorra-transform-worker.exe pdf-difference-worker.exe pdf-script-worker.exe pdf-media-worker.exe quorra-sound.exe; do
             from_the_archive "$name"
           done
           for name in pdf-sandbox-worker.exe LICENSE LICENSE-EPSG LICENSE-ESRI NOTICE THIRD-PARTY-NOTICES; do
@@ -1860,6 +1861,7 @@ jobs:
 
               pdf-sandbox-worker.exe       decodes JPEG, JPEG 2000, JBIG2 and CCITT fax images
               quorra-transform-worker.exe  makes clean copies, copies with a password and PDF/A
+              pdf-difference-worker.exe    compares a signed file with what was signed
               pdf-script-worker.exe        runs a document's scripts, if you allow them
               pdf-media-worker.exe         decodes sound and video, if you play them
               quorra-sound.exe             plays the sound
@@ -1871,6 +1873,7 @@ jobs:
 
               icacls pdf-sandbox-worker.exe /grant "*S-1-15-2-1:(RX)"
               icacls quorra-transform-worker.exe /grant "*S-1-15-2-1:(RX)"
+              icacls pdf-difference-worker.exe /grant "*S-1-15-2-1:(RX)"
               icacls pdf-script-worker.exe /grant "*S-1-15-2-1:(RX)"
               icacls pdf-media-worker.exe /grant "*S-1-15-2-1:(RX)"
 
