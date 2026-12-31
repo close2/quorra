@@ -12,6 +12,6 @@
 
 Seen while at it, and left: a document that itself opens with a certificate's key alone cannot be copied by the worker, which is not handed the key.
 
-Teaching walks. Read again whole: the form field walk's stage 2, the signature walk's stage 5, the text walk's stages 3 and 5; one sentence changed, on what is kept of a signer. Of the other stages that were stamped (the form field walk's 3, 5 and 6, the signature walk's 1 to 4, the PDF/A walk's 1, 2 and 5, the last stage of the page walk, and five whole-walk diagrams) only the lines that name a changed file were read, against what changed in it: a line or a switch added in each.
+Teaching walks. Read again whole: the form field walk's stages 2, 3, 5 and 6, the signature walk's five, the PDF/A walk's stages 1, 2 and 5, the page walk's stage 7, the text walk's stages 3 and 5, and the whole-walk section of each walk whose stamp was owed. Three sentences changed: what is kept of a signer, a copy for certain people beside a copy with a password, and an issuer's answer that is kept.
 
-**Gates.** GATES
+**Gates.** On the joined tree: `cargo clippy --workspace --all-targets -D warnings`, the Windows lint and `tools/dotnet-check.sh` without a finding; `cargo nextest run` of `viewer-host`, `viewer-ui`, `viewer-gtk`, `viewer-qt`, `viewer-ffi`, `viewer-core`, `pdf-transform` and `quorra-transform`: 4865 passed, 20 skipped; the workspace's documentation without a warning; `launch_path`'s counted rows all in their bands, its clocks not run; the conformance suite whole green. On Windows the check of the join had six findings, mended here and compiled, and not yet seen there. No walk was run.
