@@ -1927,7 +1927,9 @@ impl App {
             }
             // The conversion is this window's own act, so the answer decides whether it runs here
             // at all (ADR 4443).
-            crate::app::Pending::Close { closing, document } => {
+            crate::app::Pending::Close {
+                closing, document, ..
+            } => {
                 self.close_answered(closing, document, proceed);
             }
             crate::app::Pending::Unconfined => {
@@ -2630,9 +2632,9 @@ impl App {
         about: crate::app::Pending,
         words: &viewer_host::Question,
     ) {
+        self.question.ask_with(words, about.answers());
         self.asked = Some(about);
         self.cards.put_up();
-        self.question.ask(words);
         self.redraw();
     }
 

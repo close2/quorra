@@ -115,7 +115,8 @@ impl WordsReader {
 
     /// Where `needle` stands on page `page`, as shapes a mark for removal is made of: the places
     /// [`PageWords::find`] answers, found by it, so that what is listed is what is marked (ADR 11511).
-    /// Nothing where there is no such page or the reading was stopped.
+    /// Nothing where there is no such page or the reading was stopped. A word drawn twice on one spot is one
+    /// place: the mark over either is the same.
     ///
     /// A page without an object of its own has no places: no save could write a mark on it.
     #[must_use]
@@ -124,15 +125,21 @@ impl WordsReader {
         if read.object.id.is_none() {
             return Some(Vec::new());
         }
-        Some(
-            read.words
-                .find(needle, matching)
-                .into_iter()
-                .filter_map(|range| over_the_words(&read.object, &read.placed, range))
-                .filter(|quads| !quads.is_empty())
-                .map(|quads| Place { page, quads })
-                .collect(),
-        )
+        let mut places: Vec<Place> = Vec::new();
+        for place in read
+            .words
+            .find(needle, matching)
+            .into_iter()
+            .filter_map(|range| over_the_words(&read.object, &read.words.text, &read.placed, range))
+            .filter(|quads| !quads.is_empty())
+            .map(|quads| Place { page, quads })
+        {
+            // One page has few enough of them to look through.
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        Some(places)
     }
 
     /// Page `page` interpreted, with what each of the two readings above needs of it.

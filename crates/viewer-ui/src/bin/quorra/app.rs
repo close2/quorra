@@ -136,6 +136,8 @@ pub(crate) enum Pending {
         closing: viewer_host::unsaved::Closing,
         /// The document that was in front.
         document: viewer_core::DocumentId,
+        /// What it would leave behind, which names the answers.
+        subject: viewer_host::Subject,
     },
     /// Clause 13's media file, answered by handing it to this machine's player (ADR 3201), or by
     /// playing a sound in this window (ADR 3301).
@@ -229,6 +231,14 @@ impl Pending {
             | Self::Scripts { document: asks, .. }
             | Self::Script { document: asks, .. } => *asks == document,
             Self::TrustedLists { .. } | Self::Unconfined | Self::Close { .. } => false,
+        }
+    }
+
+    /// What the two keys of its card do.
+    pub(crate) const fn answers(&self) -> viewer_host::restriction::Answers {
+        match self {
+            Self::Close { subject, .. } => subject.answers(),
+            _ => viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
         }
     }
 }
@@ -2013,7 +2023,7 @@ impl App {
             .map(|(_, label)| label)
             .collect();
         let marked = self.marked_in(closing);
-        let Some(words) = question(closing, &unsaved, &marked) else {
+        let Some((subject, words)) = question(closing, &unsaved, &marked) else {
             self.let_the_changes_go(closing);
             return true;
         };
@@ -2028,6 +2038,7 @@ impl App {
             Pending::Close {
                 closing,
                 document: front,
+                subject,
             },
             &words,
         );

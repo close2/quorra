@@ -991,7 +991,7 @@ fn what_the_window_owed(said: &str) {
         "window control committed: typed is \"typed in C\" (ok)",
         // What was typed is in no file, so the window may not close until the question is answered,
         // and its no closes nothing (ADR 10054).
-        "window closing over typed text: may 0, \"changes made here are in no file, and \", then 1 \
+        "window closing over typed text: may 0, \"Changes made here are in no file, and \", then 1 \
          document(s) open",
         // The measured fit: a control half the height it needs fits at a magnification `w` then
         // sends, and once every control fits `w` says so; `viewer_host::ControlFit` is the

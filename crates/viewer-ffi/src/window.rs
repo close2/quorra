@@ -1091,14 +1091,19 @@ impl Window {
         self.answer_question(number, proceed)
     }
 
-    /// Owes `text` as the next question, in a dialogue called `title`, answering the number it is
-    /// owed under.
-    fn owe_a_question(&mut self, title: &'static str, text: String) -> u64 {
+    /// Owes `text` as the next question, in a dialogue called `title` whose buttons are `answers`,
+    /// answering the number it is owed under.
+    fn owe_a_question(
+        &mut self,
+        (title, answers): (&'static str, viewer_host::restriction::Answers),
+        text: String,
+    ) -> u64 {
         self.questions_owed = self.questions_owed.saturating_add(1);
         let number = self.questions_owed;
         self.owing.owe(Owed::Question {
             number,
             title,
+            answers,
             text,
         });
         number
@@ -1660,7 +1665,10 @@ impl Window {
                 declined,
             } => {
                 let number = self.owe_a_question(
-                    viewer_host::printing::PRINT_LOSSES_TITLE,
+                    (
+                        viewer_host::printing::PRINT_LOSSES_TITLE,
+                        viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
+                    ),
                     format!("{}\n\n{}", question.reasons, question.choice),
                 );
                 self.print_question = Some(HeldPrint {
@@ -2067,7 +2075,8 @@ impl NativeWindow for Window {
     /// joins them for its one label; answered with `quorra_window_answer_question`.
     fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
         let text = format!("{}\n\n{}", words.reasons, words.choice);
-        let number = self.owe_a_question(about.subject().title(), text);
+        let number =
+            self.owe_a_question((about.subject().title(), about.subject().answers()), text);
         self.question = Some((number, about));
     }
 

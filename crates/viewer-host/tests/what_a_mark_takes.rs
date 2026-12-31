@@ -92,12 +92,20 @@ fn letters(bytes: Vec<u8>) -> String {
 /// What is left of the page once every place of `word` was marked, saved and taken out.
 /// Where nothing was written, why.
 fn left_without(word: &str, content: &str, more: &str) -> String {
+    left_without_the_first(word, usize::MAX, content, more)
+}
+
+/// The same with the first `many` places of `word` marked, and no other.
+fn left_without_the_first(word: &str, many: usize, content: &str, more: &str) -> String {
     let mut viewer = opened(file(content, more));
     let places: Vec<Place> = viewer
         .words()
         .expect("a document")
         .places(0, word, Matching::default())
-        .expect("a page");
+        .expect("a page")
+        .into_iter()
+        .take(many)
+        .collect();
     assert!(!places.is_empty(), "{word} is not on the page");
     does(
         &mut viewer,
@@ -211,12 +219,61 @@ fn a_neighbour_s_letters_stay_and_the_word_s_go() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// On lines that slant, the removal's upright box of one letter meets its neighbours, and those go too.
-/// What was marked goes all the same.
+/// ISO 32000-2 §12.5.6.23: whoever carries out a mark "shall remove all traces of the specified content".
+/// A word drawn a second time a little further on, for a bold look or a shadow, is a trace of it, so the
+/// copy goes with the one that was marked, and the words beside both stay (ADR 11496).
 #[test]
-fn a_slanted_word_goes_whole() {
-    let content = "BT /F1 12 Tf 0.94 0.34 -0.34 0.94 60 100 Tm (Mr Miller came) Tj ET";
-    let left = left_without("Miller", content, "");
-    assert!(!left.contains(['i', 'l']), "{left}");
-    assert!(left.starts_with('M') && left.ends_with("me"), "{left}");
+fn the_copy_of_a_word_goes_with_it() {
+    let twice = |right: f32, up: f32| {
+        format!(
+            "BT /F1 12 Tf 1 0 0 1 20 200 Tm (so all came) Tj 1 0 0 1 {} {} Tm (so all came) Tj ET",
+            20.0 + right,
+            200.0 + up
+        )
+    };
+    let wrong: Vec<String> = [(0.0, 0.0), (0.3, 0.0), (1.5, -1.5), (2.5, 0.0), (4.0, 4.0)]
+        .into_iter()
+        .filter_map(|(right, up)| {
+            let left = left_without_the_first("all", 1, &twice(right, up), "");
+            (left != "socamesocame").then(|| format!("{right} {up}: {left}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A word that is there again is no copy: the next one in the line and the same one in the next line stay.
+#[test]
+fn the_same_word_beside_it_stays() {
+    let content = "BT /F1 12 Tf 9 TL 20 200 Td (lall) Tj T* (all haha) Tj 60 0 Td (oh [ll]) Tj ET";
+    assert_eq!(
+        left_without_the_first("all", 1, content, ""),
+        "lallhahaoh[ll]"
+    );
+    assert_eq!(
+        left_without_the_first("ha", 1, content, ""),
+        "lallallhaoh[ll]"
+    );
+    assert_eq!(
+        left_without_the_first("l]", 1, content, ""),
+        "lallallhahaoh[l"
+    );
+}
+
+/// On lines that slant, the upright boxes the removal asks reach over each other. The words beside the
+/// marked one stay all the same, "the specified content" of §12.5.6.23 being that word alone (ADR 11496).
+#[test]
+fn a_slanted_word_goes_and_the_words_beside_it_stay() {
+    let wrong: Vec<String> = (0..360_u16)
+        .step_by(15)
+        .filter_map(|degrees| {
+            let (sine, cosine) = f32::from(degrees).to_radians().sin_cos();
+            let content = format!(
+                "BT /F1 12 Tf {cosine} {sine} {} {cosine} 200 200 Tm (Mr Miller came) Tj ET",
+                -sine
+            );
+            let left = left_without("Miller", &content, "");
+            (left != "Mrcame").then(|| format!("{degrees}: {left}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

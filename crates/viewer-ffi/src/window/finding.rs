@@ -281,11 +281,9 @@ impl Window {
     /// in the place of the list.
     pub(super) fn why_no_finds(&self) -> Option<String> {
         let list = &self.state.showing.finds;
-        (list.is_empty() == Some(true)).then(|| {
-            match list.last_line(&self.state.viewer).as_str() {
-                "" => list.status(),
-                unsearched => format!("{}. {unsearched}", list.status()),
-            }
+        (list.is_empty() == Some(true)).then(|| match list.last_line(&self.state.viewer).as_str() {
+            "" => list.status(),
+            unsearched => format!("{}. {unsearched}", list.status()),
         })
     }
 }

@@ -2313,9 +2313,11 @@ function Show-BlackOut([string]$look) {
     Step "closing with a mark in $look" {
       Close-Window $from
       $asks = Get-Text $id '*places are marked to be blacked out and nothing is removed yet*'
+      $named = @(Get-Button $id 'Close Without Saving'; Get-Button $id 'Keep Open')
+      Verdict ($named.Count -eq 2 -and $asks.Name -clike 'Places are marked*') 'and names what each button does' (($named | ForEach-Object Name) -join ' and ')
       Shoot "$look-black-out-closing"
       $stays = Close-Dialogue $id
-      Verdict ($null -ne $asks -and $stays -and -not $from.HasExited) 'closing a window with a mark in it asks first, and Do Not leaves it open' "'$($asks.Name)'"
+      Verdict ($null -ne $asks -and $stays -and -not $from.HasExited) 'closing a window with a mark in it asks first, and Keep Open leaves it open' "'$($asks.Name)'"
     }
     Step "what is said before the removal in $look" {
       Come-Forward $id
@@ -2323,9 +2325,9 @@ function Show-BlackOut([string]$look) {
       $says = Get-Text $id '1 place is marked: 1 on page 1.*'
       $go = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' }
       $focus = Get-Focus
-      Verdict ($says.Name -like '*What is under them is removed and not only covered*' -and $go.Element.Current.IsEnabled) `
+      Verdict ($says.Name -like '*What stands there is removed and not only covered*' -and $go.Element.Current.IsEnabled) `
         'the button says how many places on which pages, what goes and what stays' "'$($says.Name)' and '$($go.Name)'"
-      Verdict ($focus -like "Pane '1 place is marked: 1 on page 1.*") 'the keyboard is on the words, which a screen reader reads' "the keyboard at $($focus.Substring(0, [Math]::Min(60, $focus.Length)))"
+      Verdict ($focus -eq "Button '$($go.Name)'") 'the keyboard is on the button that goes on' "the keyboard at $($focus.Substring(0, [Math]::Min(60, $focus.Length)))"
       Shoot "$look-black-out-asks"
       Type-Keys '{ENTER}'
       $asked = Give-Place $away "$look-black-out-place"

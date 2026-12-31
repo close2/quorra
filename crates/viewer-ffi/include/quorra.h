@@ -3051,12 +3051,12 @@ int32_t quorra_owed_document(const quorra_owed *owed, size_t index, uint64_t *do
  * QUORRA_WRONG_KIND for others. */
 int32_t quorra_owed_question(const quorra_owed *owed, size_t index, uint64_t *question);
 /* What a QUESTION record's dialogue is called and what its two buttons say: a
- * QUORRA_QUESTION_LABEL_*. The record's text explains each button by these words, so a dialogue
+ * QUORRA_QUESTION_LABEL_*. The record's text goes with these words, so a dialogue
  * shows them and none of its own (ADR 9793). QUORRA_WRONG_KIND for another record or a part that
  * is none of the three. */
 #define QUORRA_QUESTION_LABEL_TITLE    0u  /* what is asked: "Open this link?" */
-#define QUORRA_QUESTION_LABEL_GO_AHEAD 1u  /* the button quorra_window_answer_question's true is */
-#define QUORRA_QUESTION_LABEL_DO_NOT   2u  /* the button its false is, and a dialogue closed */
+#define QUORRA_QUESTION_LABEL_GO_AHEAD 1u  /* the button of true: "Go ahead", or what it does */
+#define QUORRA_QUESTION_LABEL_DO_NOT   2u  /* the button of false, and a dialogue closed */
 int32_t quorra_owed_question_label(const quorra_owed *owed, size_t index, uint32_t part, char *out,
                                    size_t cap, size_t *needed);
 /* An ARCHIVE record's starting target and profile, as indices into quorra_archive_target's and
