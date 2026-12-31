@@ -408,6 +408,19 @@ function Push([int]$process, [double]$x, [double]$y, [switch]$Right) {
   Start-Sleep -Milliseconds 600
 }
 
+# A window on a document without a form, once its tools and its page are there; and a press on an empty place of
+# that page, a page of 700 by 300 points being nearly as wide as the room it has.
+function Wait-Paper([int]$process) {
+  $tools = Wait-For $process { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 60
+  $title = Get-Title $process '* page *'
+  if ($null -eq $tools -or $title -notlike '* page *') { throw "the window shows no page: '$title'" }
+}
+function Push-Paper([int]$process) {
+  $own = (Get-Window $process).Element.Current.BoundingRectangle
+  [Quorra.Hand]::Click([int]($own.Left + $own.Width * 0.85), [int]($own.Top + $own.Height * 0.7), $false)
+  Start-Sleep -Milliseconds 600
+}
+
 # Keys to whatever has the keyboard in the window in front, which a press on the page has just decided.
 function Type-Keys([string]$keys) {
   [System.Windows.Forms.SendKeys]::SendWait($keys)
@@ -1918,7 +1931,12 @@ try {
     }
     Shoot 'locked-copy-place'
     Verdict ($null -ne $line) 'the system asks where the copy goes' "the keyboard at $(Get-Focus)"
-    $line.GetCurrentPattern($value::Pattern).SetValue($copy)
+    # Pasted as a person would: words the line is given by a program are not what the dialogue goes on with.
+    Set-Clipboard -Value $copy
+    Type-Keys '^a'
+    Type-Keys '^v'
+    $typed = $line.GetCurrentPattern($value::Pattern).Current.Value
+    Verdict ($typed -eq $copy) 'the line for the name takes a whole path' "'$typed'"
     Type-Keys '{ENTER}'
     for ($try = 0; $try -lt 40 -and -not ((Test-Path $copy) -and (Get-Item $copy).Length); $try++) { Start-Sleep -Milliseconds 500 }
     $bytes = if (Test-Path $copy) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($copy)) } else { '' }
@@ -1987,7 +2005,7 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
     Step "the question about the last files in $look" {
       $one = Start-Window "`"$first`"" -At $at
       $script:began += $one
-      $null = Get-Spot $one.Id 0 0
+      Wait-Paper $one.Id
       Set-Size $one.Id $wide 760
       $asks = Get-Text $one.Id 'Remember the files you open*'
       Verdict ($null -ne $asks -and -not (Test-Path $list)) 'a new person is asked, and nothing is written before they answer' "'$($asks.Name)'; a list: $(Test-Path $list)"
@@ -1995,7 +2013,7 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Press (Get-Button $one.Id 'Remember')
       $has = Read-List '*harbour.pdf*'
       Verdict ($has -like '*harbour.pdf*') 'after a yes the file is written down' $has
-      Push $one.Id 600 40
+      Push-Paper $one.Id
       Run-Command $one.Id 'open recent'
       $row = Wait-For $one.Id { $_.Kind -eq 'ListItem' -and $_.Name -eq 'harbour.pdf' }
       $forget = Get-Button $one.Id 'Forget This File'
@@ -2004,7 +2022,7 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Shoot "$look-files-recent"
       Press (Wait-For $one.Id $away)
       Start-Sleep -Milliseconds 700
-      Push $one.Id 600 40
+      Push-Paper $one.Id
       Run-Command $one.Id 'next page'
       Close-Window $one
       Wait-Until-Closed $one
@@ -2035,6 +2053,8 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       $forget = Get-Button $one.Id 'Forget This File: harbour.pdf'
       Verdict ($null -ne $row -and $row.Help -like 'Less than an hour ago, in *' -and $null -ne $again -and $null -ne $forget) `
         'it lists the last files, each with when, where and a button that forgets it' "'$($row.Name)': $($row.Help)"
+      (Get-Window $one.Id).Element.SetFocus()
+      Start-Sleep -Milliseconds 500
       $focus = Get-Focus
       Verdict ($focus -eq "Button 'Open$dots'") "the keyboard is on Open$dots" $focus
       Shoot "$look-files-start"
@@ -2059,9 +2079,9 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Step "a closed tab in $look" {
         $one = Start-Window "`"$first`"", "`"$second`"" -At $at
         $script:began += $one
-        $null = Get-Spot $one.Id 0 0
+        Wait-Paper $one.Id
         $null = Read-List '*lighthouse.pdf*'
-        Push $one.Id 600 40
+        Push-Paper $one.Id
         Run-Command $one.Id 'next document'
         $shown = Get-Title $one.Id '*lighthouse.pdf*'
         Type-Keys '^w'
@@ -2104,7 +2124,7 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
         Wait-Until-Closed $one
         $one = Start-Window '--private', "`"$first`"" -At $at
         $script:began += $one
-        $null = Get-Spot $one.Id 0 0
+        Wait-Paper $one.Id
         $title = Get-Title $one.Id '*private window*'
         Start-Sleep -Seconds 2
         Verdict ($title -like '*private window*' -and -not (Test-Path $list)) 'with one its title says so, and nothing is written down' "'$title'; a list: $(Test-Path $list)"
