@@ -140,6 +140,7 @@ mod accessibility;
 mod actions;
 mod actual_text;
 mod as_drawn;
+mod as_pictures;
 mod ascii_data;
 mod attach;
 mod base;
@@ -256,6 +257,7 @@ use pdf_transform::{
 pub use actions::RemovedAction;
 pub use actual_text::RemovedActualText;
 pub use as_drawn::WrittenRun;
+pub use as_pictures::{Carried, DocumentAsPictures};
 pub use ascii_data::AsciiDataRestated;
 pub use base::ReadFrom;
 pub use base_standard::DamagedDataRestated;
@@ -689,8 +691,11 @@ fn convert_the_document(
         decisions: Decisions::over(&spent),
         pictures: &pictures,
         redrawn: None,
+        pictured: None,
     };
-    let mut conversion = run_every_step(run, sinks, &mut report, Pass::Source)?;
+    let before = report.clone();
+    let first = run_every_step(run, sinks, &mut report, Pass::Source);
+    let mut conversion = as_pictures::instead(run, first, &before, sinks, &mut report)?;
     conversion.decisions = spent.decisions();
     conversion.drawings = pictures.drawings();
     warn_of_the_losses_taken(plan, &conversion, &mut report);
@@ -748,6 +753,9 @@ struct Run<'a> {
     /// The source with fonts written from the outlines the window drew, converted in its place
     /// ([`redrawn::instead`], ADR 9901).
     redrawn: Option<&'a redrawn::Redrawn>,
+    /// The source written as a new file of pictures, converted in its place
+    /// ([`as_pictures::instead`], ADR 11577).
+    pictured: Option<&'a as_pictures::Pictured>,
 }
 
 /// Which conversion of [`run_pass`]'s this is, which says what becomes of an output that does not
@@ -849,6 +857,7 @@ fn run_pass(
         decisions,
         pictures,
         redrawn,
+        pictured,
     } = run;
     let document = documents.get(at).ok_or(Refusal::NoSuchSource {
         at: plan.source,
@@ -858,7 +867,12 @@ fn run_pass(
     // loss, and the conversion goes on over the rebuilt file (`doc/adr/2502`).
     let source = document;
     refuse_a_document_holding_none_of_its_pages(document)?;
-    let recovered = match rebuild_a_declined_structure(plan, document)? {
+    let rebuilt = if pictured.is_some() {
+        None
+    } else {
+        rebuild_a_declined_structure(plan, document)?
+    };
+    let recovered = match rebuilt {
         Some(recovered::Rebuilt::Recovered(recovered)) => Some(*recovered),
         None => None,
         // The rebuild reached a stream the source's decryption refused: the source is refused by
@@ -879,17 +893,19 @@ fn run_pass(
             ));
         }
     };
-    if recovered.is_none() {
+    if recovered.is_none() && pictured.is_none() {
         refuse_a_document_of_no_page(document)?;
     }
     let recovered_note = recovered.as_ref().map(|recovered| recovered.note.clone());
     // What the converted document is beside the source, each a sentence of the same history entry:
-    // the structure rebuilt and the fonts redrawn.
+    // the structure rebuilt, the fonts redrawn, and the document written as pictures.
     let mut written_first: Vec<String> = recovered_note
         .iter()
         .map(RecoveredStructure::sentence)
         .chain(redrawn.map(redrawn::Redrawn::sentence))
+        .chain(pictured.map(|pictured| pictured.said.history()))
         .collect();
+    let document = pictured.map_or(document, |pictured| &pictured.document);
     let document = redrawn.map_or_else(
         || {
             recovered
@@ -936,6 +952,7 @@ fn run_pass(
     let stands = input.verdict() == Verdict::Conforms
         && recovered_note.is_none()
         && redrawn.is_none()
+        && pictured.is_none()
         && unnested.is_none()
         && copied_whole(document)
         && accessibility::unshown(document, &BTreeSet::new(), false, plan.target).is_empty();
@@ -1022,6 +1039,9 @@ fn run_pass(
             unmapped: unmapped
                 .as_deref()
                 .map_or(&[], lowering::Lowering::unmapped),
+            pictured: pictured
+                .filter(|_| plan.authorised.document_as_images_stated)
+                .map(|pictured| &pictured.said),
             redrawn: redrawn
                 .filter(|_| plan.authorised.program_redrawn_stated || fonts_are_stated(plan))
                 .map_or(&[], |redrawn| &redrawn.fonts),
@@ -1150,6 +1170,7 @@ fn run_pass(
         let losses: Vec<&str> = [
             provenance.stated.structure.map(|_| "recovered-structure"),
             provenance.stated.not_held.map(|_| "page-not-held"),
+            provenance.stated.pictured.map(|_| "document-as-images"),
             (!provenance.stated.unmapped.is_empty()).then_some("unmapped-structure-type"),
             (!provenance.stated.redrawn.is_empty()).then_some("program-redrawn"),
             signatures_stated.then_some("signature-assertion"),
@@ -1184,6 +1205,7 @@ fn run_pass(
         )));
     }
     conversion.recovered_structure = recovered_note;
+    conversion.document_as_pictures = pictured.map(|pictured| pictured.said.note.clone());
     conversion
         .within_the_limits
         .extend(unnested.as_ref().map(nesting::Unnested::sentence));
@@ -4104,6 +4126,12 @@ fn apply_the_decisions(
     ))
 }
 
+/// Whether what was converted is a file this program built from the source and not the source as it
+/// stands: its structure rebuilt (`doc/adr/2502`), or its pages drawn (ADR 11577).
+const fn restated_whole(conversion: &Conversion) -> bool {
+    conversion.recovered_structure.is_some() || conversion.document_as_pictures.is_some()
+}
+
 /// Every rewrite the decisions call for: one per proceeding requirement, and the signature
 /// rewrite where the conversion itself asked for it.
 ///
@@ -4201,13 +4229,14 @@ fn rewrites_wanted(
         || !conversion.preserved.is_empty()
         || conversion.statement.is_some();
     // And what the source itself was is recorded the same way, each entry the prepared packet's
-    // own: the structure this program rebuilt (`doc/adr/2502`), what the removed encryption asserted
+    // own: the structure this program rebuilt (`doc/adr/2502`), the document written as pictures (ADR
+    // 11577), what the removed encryption asserted
     // (`doc/adr/1187`), the data an operator's tool fetched (`doc/adr/1209`), the file kept as an
     // attachment (`doc/adr/1270`), the embedded files the site's own row answered and the
     // signatures a profile's `record` asked named there (ADR 9134). None of them
     // is a rewrite that writes the packet, so a source already claiming its target would otherwise
     // cross with its packet unchanged and the report's entry nowhere in the file (ADR 8701).
-    let told = conversion.recovered_structure.is_some()
+    let told = restated_whole(conversion)
         || !conversion.redrawn.fonts.is_empty()
         || conversion.protection.is_some()
         || conversion

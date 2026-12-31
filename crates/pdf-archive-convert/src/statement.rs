@@ -504,6 +504,45 @@ pub(super) fn not_held_entry(
     Ok(())
 }
 
+/// The one line the `document-as-images` loss is described by on the page.
+const PICTURED_LOSS: &str = "the document could not be written again as it was, so each page is one \
+     picture of itself as this program drew it, with its text invisible under the picture; tags, \
+     layers, links, form fields, the outline, page labels, attached files and scripts are not in \
+     this document";
+
+/// Appends the entry for the loss [`super::Loss::DocumentAsImages`] to a statement's `text`, numbered
+/// `index` from zero, or the bound it would pass (ADR 11577).
+///
+/// It names no requirement, as the rebuild's entries do not: what stopped the other answers is its
+/// `Because` line, this program's own words for its refusal.
+pub(super) fn pictured_entry(
+    out: &mut String,
+    index: usize,
+    note: &super::DocumentAsPictures,
+) -> Result<(), &'static str> {
+    // Writing into a `String` cannot fail, so the `write!` result is discarded deliberately.
+    let _ = write!(
+        out,
+        "\n{}. Loss: document-as-images, {PICTURED_LOSS}\n   Pages drawn: {}\n   Carried: {}\n   \
+         Because: {}\n",
+        index.saturating_add(1),
+        note.pages,
+        note.carried.words(),
+        escaped(&note.because),
+    );
+    if let Some(held) = note.not_held {
+        let _ = writeln!(
+            out,
+            "   Loss: page-not-held, {} states {} pages and this document holds {}",
+            held.stated_by, held.stated, held.carried
+        );
+    }
+    if out.len() > MOST_STATEMENT_BYTES {
+        return Err(STATEMENT_TOO_LONG);
+    }
+    Ok(())
+}
+
 /// The one line the `signature-assertion` loss is described by on the page.
 const SIGNATURE_LOSS: &str = "this conversion rewrote the bytes the signature covered, so its \
      value is not in this document, and what it stated over the source is written here";

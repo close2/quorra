@@ -124,14 +124,16 @@ pub struct StatedCount {
 /// types a PDF 1.7 reader reads as none under `unmapped-structure-type = "append-statement"` (ADR
 /// 4942), and the signatures the conversion removes where the signatures' `preserve` names `page`
 /// in `record` (ADR 9134) — a loss asked at every target whichever requirement binds, so no failed
-/// row's entry carries it. The structure and the pages are one entry each, in that order, each
-/// type one entry after them, and each signature one entry after those.
+/// row's entry carries it. The structure and the pages are one entry each, in that order, a document written as
+/// pictures (ADR 11577) one after them, each type one entry after that, and each signature one entry after those.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Stated<'a> {
     /// The structure, where it is to be stated.
     pub(super) structure: Option<&'a RecoveredStructure>,
     /// The pages not held, where they are to be stated.
     pub(super) not_held: Option<NotHeld>,
+    /// The document written as pictures, where that is to be stated (ADR 11577).
+    pub(super) pictured: Option<&'a super::as_pictures::Said>,
     /// Each structure type the header's lowering keeps unmapped, with how many elements are of it,
     /// where they are to be stated; empty otherwise.
     pub(super) unmapped: &'a [(String, usize)],
@@ -151,6 +153,7 @@ impl Stated<'_> {
     pub(super) fn entries(&self) -> usize {
         usize::from(self.structure.is_some())
             .saturating_add(usize::from(self.not_held.is_some()))
+            .saturating_add(usize::from(self.pictured.is_some()))
             .saturating_add(self.unmapped.len())
             .saturating_add(self.redrawn.len())
     }
@@ -338,7 +341,7 @@ fn build(
     let descent = Descent::of(document, &tree);
     let (pages, read_in_part) = pages_to_carry(document, &tree)?;
     let children = pdf_transform::page_tree::children_not_held(document);
-    let (not_held, stated) = refuse_a_count_the_reader_fell_short_of(
+    let (not_held, stated) = count_the_reader_fell_short_of(
         document,
         pages.len(),
         children.naming_nothing,
@@ -488,7 +491,7 @@ enum Carried {
 /// land on the next subtree's first page again, so one object answers two indices, or answer an
 /// index with no page at all; either is the reader's reach past what the file holds and no page of
 /// the producer's, so it is not carried, and the stated count is then answered by
-/// [`refuse_a_count_the_reader_fell_short_of`] against the pages carried.
+/// [`count_the_reader_fell_short_of`] against the pages carried.
 fn pages_to_carry(
     document: &Document,
     tree: &Pages<'_>,
@@ -553,7 +556,7 @@ fn with_resolved_entries(document: &Document, page: pdf_model::Page) -> Carried 
 /// ([`pdf_transform::page_tree::ChildrenNotHeld::naming_nothing`]). Each is no leaf, and Table 30 makes
 /// the `/Kids` arrays what "definitively determines the number of descendant pages", so a count
 /// that exceeds the pages drawn by no more than those entries states no page the file lacks.
-fn refuse_a_count_the_reader_fell_short_of(
+pub(super) fn count_the_reader_fell_short_of(
     document: &Document,
     drawn: usize,
     naming_nothing: usize,

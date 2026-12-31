@@ -89,6 +89,9 @@ default = "stop"
 # No page is kept as its picture here, so none is kept as an incomplete one (the loss
 # `picture-incomplete`, ADR 9980). The picture would keep how the page looks and its text, and lose its
 # shapes and whatever this viewer could not draw of it, so the document stops.
+# Nor is a whole document written as a new file of one picture a page (the loss `document-as-images`, ADR
+# 11577), which keeps the look and the text and loses tags, links, fields, outline and attached files: a
+# document no answer here brings to its target stops.
 
 # A font the file does not embed, and that the window drew from a face of this machine's, is embedded
 # from that face: the output shows what the window showed. A face goes in only where its licence

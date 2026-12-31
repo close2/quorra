@@ -1764,6 +1764,10 @@ pub struct Configuration {
     /// picture of what it draws, the loss [`Loss::PictureIncomplete`] (ADR 9980). No site's key,
     /// because one picture answers whichever row asked for it.
     picture_incomplete: StructureLoss,
+    /// `[profile] document-as-images` — whether a document nothing else brings to its target may be
+    /// written as a new file of one picture a page, the loss [`Loss::DocumentAsImages`] (ADR 11577).
+    /// No site's key, because it is asked where every site's answers together made no file.
+    document_as_images: StructureLoss,
     /// `[profile] associated-file-relationship` — whether a PDF 2.0 source written at PDF/A-2 may
     /// keep its associated files' `/AF`, `/AFRelationship` and `/Thumb` under the loss
     /// [`Loss::AssociatedFileRelationship`] (Q2332, ADR 7029). No site's key, for
@@ -2189,6 +2193,7 @@ impl Configuration {
             unmapped_structure_type: losses.unmapped_structure_type,
             program_redrawn: losses.program_redrawn,
             picture_incomplete: losses.picture_incomplete,
+            document_as_images: losses.document_as_images,
             associated_file_relationship: losses.associated_file_relationship,
             inherited,
         };
@@ -2336,6 +2341,11 @@ impl Configuration {
         if self.picture_incomplete != StructureLoss::Refused {
             authorised.authorise(Loss::PictureIncomplete);
             authorised.picture_incomplete_stated = self.picture_incomplete == StructureLoss::Stated;
+        }
+        // The last step of them all (ADR 11577).
+        if self.document_as_images != StructureLoss::Refused {
+            authorised.authorise(Loss::DocumentAsImages);
+            authorised.document_as_images_stated = self.document_as_images == StructureLoss::Stated;
         }
         if self.program_redrawn != StructureLoss::Refused {
             authorised.authorise(Loss::ProgramRedrawn);
@@ -3412,6 +3422,8 @@ struct ProfileLosses {
     program_redrawn: StructureLoss,
     /// `picture-incomplete`.
     picture_incomplete: StructureLoss,
+    /// `document-as-images`.
+    document_as_images: StructureLoss,
     /// `associated-file-relationship`, read by [`associated_file_key`] since it has no statement.
     associated_file_relationship: bool,
 }
@@ -3426,6 +3438,7 @@ impl ProfileLosses {
             unmapped_structure_type: structure_loss_key(tbl, UNMAPPED_STRUCTURE_KEY),
             program_redrawn: structure_loss_key(tbl, "program-redrawn"),
             picture_incomplete: structure_loss_key(tbl, "picture-incomplete"),
+            document_as_images: structure_loss_key(tbl, "document-as-images"),
             associated_file_relationship: false,
         }
     }

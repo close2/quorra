@@ -57,8 +57,8 @@ mod value_saves;
 
 pub use annotations_and_attachments::WrittenAppearance;
 pub(super) use annotations_and_attachments::{
-    Appearances, ExtraAppearanceStates, FieldAppearances, FlaglessAnnotations, HiddenAnnotations,
-    nothing_drawn,
+    Appearances, BlankGranted, ExtraAppearanceStates, FieldAppearances, FlaglessAnnotations,
+    HiddenAnnotations, nothing_drawn,
 };
 use annotations_and_attachments::{
     appends_derived_pages, attachment_outcomes, constructed_ahead, flagless_annotations,
@@ -689,10 +689,14 @@ pub(super) struct Prepared {
 }
 
 /// Whether an appearance row admits a toggle written with no mark of its state
-/// (`Loss::FieldAppearances`), so that one is prepared: the decision asks the row that failed.
-fn blank_toggles_admitted(plan: &ArchivePlan) -> bool {
-    plan.authorised_at_any(&super::decision::APPEARANCE_ROWS)
-        .grants(Loss::FieldAppearances)
+/// (`Loss::FieldAppearances`), and an annotation written with none (`Loss::UndrawnAnnotation`), so
+/// that one is prepared: the decision asks the row that failed.
+fn blank_appearances_admitted(plan: &ArchivePlan) -> BlankGranted {
+    let granted = plan.authorised_at_any(&super::decision::APPEARANCE_ROWS);
+    BlankGranted {
+        toggles: granted.grants(Loss::FieldAppearances),
+        undrawn: granted.grants(Loss::UndrawnAnnotation),
+    }
 }
 
 /// What this conversion has to write into the document's own provenance.
@@ -2765,7 +2769,7 @@ impl Prepared {
                 wanted(Rewrite::AppearanceDictionary).then(|| {
                     (
                         forbidden_annotations.as_ref().ok(),
-                        blank_toggles_admitted(plan),
+                        blank_appearances_admitted(plan),
                     )
                 }),
                 wanted(Rewrite::NeedAppearancesCleared) && plan.forms.construct_appearances,
@@ -3700,7 +3704,7 @@ impl Prepared {
                 document,
                 plan.target,
                 forbidden_annotations.as_ref().ok(),
-                blank_toggles_admitted(plan),
+                blank_appearances_admitted(plan),
                 (&mut spare, &mut subset_names),
             )
         });

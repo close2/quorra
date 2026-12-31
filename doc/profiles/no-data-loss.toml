@@ -116,6 +116,10 @@ program-redrawn = "append-statement"
 # `picture-incomplete`, ADR 9980). A picture keeps the page's text under it and turns its shapes into
 # pixels, and one that lacks a part this viewer could not draw loses what that part held, which is
 # data: the document stops.
+# Nor is a whole document written as a new file of one picture a page (the loss `document-as-images`, ADR
+# 11577), which keeps the look and the text and loses tags, links, fields, outline and attached files: a
+# document no answer here brings to its target stops.
+
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
 placement = "append"
@@ -295,11 +299,17 @@ try = ["append-statement", "discard"]
 # that its producer never wrote one (ADR 3340). The appended page states it under the
 # need-appearances row below. `stand-in-face`, the site's other loss, is named by no step here, so it
 # stops.
+# An annotation that states no appearance and whose kind the standard describes no artwork for (a
+# redaction not applied, a stamp, a caret), or whose own entries do not say what to draw, is drawn as
+# nothing by this viewer. What can be done, by what each costs: refuse; or keep it with an appearance that
+# draws nothing, the loss `undrawn-annotation` (doc/adr/11579), so that its text and its entries stay and
+# only another reader's own mark for it goes. Taking the annotation off its page would lose its text too,
+# and is not built. This profile takes the second: no data goes.
 [site."annotations/appearance-dictionary-present"]
-try = ["discard:field-appearances"]
+try = ["discard:field-appearances", "discard:undrawn-annotation"]
 
 [site."annotations/appearance-dictionary-present-from-base-standard"]
-try = ["discard:field-appearances"]
+try = ["discard:field-appearances", "discard:undrawn-annotation"]
 
 [site."forms/need-appearances-absent-or-false"]
 try = ["append-statement", "discard"]

@@ -81,8 +81,12 @@ rows of an annotation PDF/A does not admit it holds the annotation's marks, wher
 At PDF/A-2a, which asks for structure, the step is passed over; at PDF/A-2u it is where a character of the page has no Unicode
 value, and the report names the level that converts.
 
-**Owed**: the picture of a whole document whose problem sits on no page. Until then such a problem is a `stop` where no
-other mitigation is built.
+A problem that sits on no page, or a document whose own structure defeats every rebuilding, is answered by the document as
+pictures: a new file of one picture a page, each drawn with its annotations, with the text under it (ADR 11577). A profile takes
+it once, in its `[profile]` table, with `document-as-images = "discard"` or `= "append-statement"`; left out, the document stops.
+It costs every tag, layer, link, form field, outline entry, page label, attached file and script, so of the shipped profiles
+`at-least-a-scan` alone takes it. It comes after everything else, never where a problem says `stop` or a kept signature would
+go, and at neither PDF/A-2a, which asks for structure, nor PDF/A-4f, which asks for an attached file.
 
 A `stop` with no mitigation behind it needs its own reason, and there are few: a password nobody has, a file with no page,
 bytes that are not a PDF.

@@ -155,6 +155,7 @@ pub(super) fn converted_again(
         decisions,
         pictures,
         redrawn: None,
+        pictured: None,
     };
     let conversion =
         run_pass(run, &sinks as &dyn Sinks, &mut report, (pass, &[])).map_err(|_| None)?;
@@ -228,6 +229,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         statement,
         signatures,
         recovered_structure,
+        document_as_pictures,
         redrawn,
         press_assumed,
         rejected_destination,
@@ -312,6 +314,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     or_the_second(&mut conversion.profile, profile);
     or_the_second(&mut conversion.signatures, signatures);
     or_the_second(&mut conversion.recovered_structure, recovered_structure);
+    or_the_second(&mut conversion.document_as_pictures, document_as_pictures);
     conversion.redrawn.fonts.extend(redrawn.fonts);
     conversion.redrawn.not_redrawn.extend(redrawn.not_redrawn);
     conversion.redrawn.withheld |= redrawn.withheld;

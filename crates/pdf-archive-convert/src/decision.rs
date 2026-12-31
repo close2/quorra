@@ -833,11 +833,26 @@ pub enum Loss {
     /// The window does not show it either. What is lost is what another reader may have drawn
     /// there: it goes with the page's content.
     PictureIncomplete,
+    /// The whole document is written as a new file of one picture a page, because nothing that keeps
+    /// more made a file (ADR 11577): the structure of the source cannot be written again, the output
+    /// did not stand, or a requirement has no other answer.
+    ///
+    /// The pages look as the window shows them and their text lies invisible under the pictures. What
+    /// is lost is everything else a document holds: tags, layers, links, form fields, the outline,
+    /// page labels, attached files and scripts.
+    DocumentAsImages,
+    /// ISO 32000-2 §12.5.2's Table 166 requires an appearance of an annotation whose subtype's own
+    /// clause states no artwork for it, and the file gives none, so the window draws nothing: it is
+    /// kept with an appearance that draws nothing (ADR 11579).
+    ///
+    /// The page looks as it did and the annotation keeps its text and its entries. What is lost is
+    /// that another reader, which may draw a mark of its own for it, draws none any more.
+    UndrawnAnnotation,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 69] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -905,6 +920,8 @@ impl Loss {
         Self::ProgramRedrawn,
         Self::PictureIncomplete,
         Self::StandInOutlines,
+        Self::DocumentAsImages,
+        Self::UndrawnAnnotation,
     ];
 
     /// The word a caller authorises it by.
@@ -977,6 +994,8 @@ impl Loss {
             Self::DestinationProfileReplaced => "destination-profile-replaced",
             Self::ProgramRedrawn => "program-redrawn",
             Self::PictureIncomplete => "picture-incomplete",
+            Self::DocumentAsImages => "document-as-images",
+            Self::UndrawnAnnotation => "undrawn-annotation",
             Self::StandInOutlines => "stand-in-outlines",
         }
     }
@@ -1489,6 +1508,20 @@ impl Loss {
                  picture leaves it out as the window does; what is missing is gone from the page, \
                  and the report and the file's history name it"
             }
+            Self::DocumentAsImages => {
+                "the document cannot be brought to the target in any way that keeps more, so it is \
+                 written as a new file of one picture a page, drawn with its annotations as this \
+                 viewer draws them; its text lies invisible under the pictures, to be searched and \
+                 copied, and its tags, layers, links, form fields, outline, page labels, attached \
+                 files and scripts are gone"
+            }
+            Self::UndrawnAnnotation => {
+                "an annotation that states no appearance, and whose kind the standard describes no \
+                 artwork for - a redaction not applied, a stamp, a caret - is kept with an \
+                 appearance that draws nothing, as this viewer drew it; its text and its other \
+                 entries stay, and another reader that would have drawn a mark of its own for it \
+                 draws none any more"
+            }
             Self::StandInOutlines => {
                 "a font whose own program is absent or cannot be read is written from the outlines \
                  of the face this viewer drew in its place, so every page looks and reads as it \
@@ -1746,6 +1779,13 @@ pub struct Authorisations {
     /// Whether [`Loss::PictureIncomplete`], where it is taken, is also stated on the appended page
     /// (`[profile] picture-incomplete = "append-statement"`, ADR 9980).
     pub picture_incomplete_stated: bool,
+    /// Whether [`Loss::DocumentAsImages`] was authorised.
+    pub document_as_images: bool,
+    /// Whether [`Loss::DocumentAsImages`], where it is taken, is also stated on the appended page
+    /// (`[profile] document-as-images = "append-statement"`, ADR 11577).
+    pub document_as_images_stated: bool,
+    /// Whether [`Loss::UndrawnAnnotation`] was authorised.
+    pub undrawn_annotation: bool,
     /// Whether [`Loss::ProgramRedrawn`] was authorised.
     pub program_redrawn: bool,
     /// Whether [`Loss::ProgramRedrawn`], where it is taken, is also stated on the appended page
@@ -1827,6 +1867,8 @@ impl Authorisations {
             Loss::DestinationProfileReplaced => self.destination_profile_replaced,
             Loss::ProgramRedrawn => self.program_redrawn,
             Loss::PictureIncomplete => self.picture_incomplete,
+            Loss::DocumentAsImages => self.document_as_images,
+            Loss::UndrawnAnnotation => self.undrawn_annotation,
             Loss::StandInOutlines => self.stand_in_outlines,
         }
     }
@@ -1923,6 +1965,8 @@ impl Authorisations {
             Loss::DestinationProfileReplaced => self.destination_profile_replaced = true,
             Loss::ProgramRedrawn => self.program_redrawn = true,
             Loss::PictureIncomplete => self.picture_incomplete = true,
+            Loss::DocumentAsImages => self.document_as_images = true,
+            Loss::UndrawnAnnotation => self.undrawn_annotation = true,
             Loss::StandInOutlines => self.stand_in_outlines = true,
         }
     }
@@ -3369,35 +3413,36 @@ fn appearance_answer(
             authorised,
             prepared,
         ),
-        // A toggle written with no mark of its state is a field whose appearance its producer never
-        // wrote left without one in the archive, which is `field-appearances`' own sentence (ADR 3340).
-        Ok(appearances) if !appearances.blank_toggles.is_empty() => {
-            let stood_in = appearances
-                .constructed
-                .iter()
-                .any(|written| written.stood_in.is_some());
-            let losses = Losses::one(Loss::FieldAppearances);
-            let losses = if stood_in {
-                losses.with(Loss::StandInFace)
-            } else {
-                losses
-            };
-            losing(losses, Rewrite::AppearanceDictionary, authorised)
-        }
-        // An appearance set in ADR 0112's stand-in is the window's drawing and not one
-        // the clauses state, so the construction is the loss `stand-in-face` wherever one
-        // was written, as `CONDITIONAL` says (`doc/adr/2858`).
+        // Three appearances are not ones the clauses state, and each is its own loss, as
+        // `CONDITIONAL` says: a toggle written with no mark of its state, whose producer never wrote
+        // one (ADR 3340); a text set in ADR 0112's stand-in, which is the window's drawing
+        // (`doc/adr/2858`); and an annotation nothing says a mark for, written drawing none (ADR
+        // 11579).
         Ok(appearances)
-            if appearances
-                .constructed
-                .iter()
-                .any(|written| written.stood_in.is_some()) =>
+            if !appearances.blank_toggles.is_empty()
+                || appearances
+                    .constructed
+                    .iter()
+                    .any(|written| written.stood_in.is_some() || written.undrawn.is_some()) =>
         {
-            answer_of(
-                Answer::Loses(Loss::StandInFace, Rewrite::AppearanceDictionary),
-                authorised,
-                prepared,
-            )
+            let taken = |loss: Loss, is: bool| is.then_some(loss);
+            let any =
+                |of: fn(&super::WrittenAppearance) -> bool| appearances.constructed.iter().any(of);
+            let losses = [
+                taken(
+                    Loss::FieldAppearances,
+                    !appearances.blank_toggles.is_empty(),
+                ),
+                taken(Loss::StandInFace, any(|written| written.stood_in.is_some())),
+                taken(
+                    Loss::UndrawnAnnotation,
+                    any(|written| written.undrawn.is_some()),
+                ),
+            ]
+            .into_iter()
+            .flatten()
+            .fold(Losses::default(), Losses::with);
+            losing(losses, Rewrite::AppearanceDictionary, authorised)
         }
         _ => prepared.obstacle(Rewrite::AppearanceDictionary).map_or(
             Decision::Stated {

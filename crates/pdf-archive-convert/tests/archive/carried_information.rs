@@ -563,11 +563,14 @@ fn an_info_entry_that_is_not_a_dictionary_is_refused_for_what_it_is() {
     for (name, profile) in [("as-shown", AS_SHOWN), ("at-least-a-scan", AS_IF_PRINTED)] {
         let (report, output) = convert_with_plan(&source, &planned(profile));
         let text = conversion(&report).render();
-        assert!(output.is_none(), "{name}: {text}");
-        let Decision::Refused(because) = decision(&report, NEEDS_PIECE_INFO) else {
-            panic!("{name}: {text}");
+        // The document as it is makes no file; `at-least-a-scan` then takes its pages as pictures.
+        let pictured = conversion(&report).document_as_pictures.is_some();
+        assert_eq!(pictured, name == "at-least-a-scan", "{name}: {text}");
+        assert_eq!(output.is_some(), pictured, "{name}: {text}");
+        let because = match &conversion(&report).document_as_pictures {
+            Some(note) => note.because.clone(),
+            None => format!("{:?}", decision(&report, NEEDS_PIECE_INFO)),
         };
-        let because = format!("{because:?}");
         assert!(
             because.contains("the trailer's Info entry is neither a dictionary nor a reference"),
             "{name}: {because}"

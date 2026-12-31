@@ -97,11 +97,12 @@ fn a_stand_in_beside_another_shortfall_is_refused_as_partial() {
     let target = Target::Two(Level::B);
     let source = a_note_in_an_undefined_font(&"a".repeat(17_000), target);
     let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
-    assert!(output.is_none(), "a partial rendering is not frozen in");
-    let Decision::Refused(Because::TheFence(because)) = decision(&report, APPEARANCE_PART_TWO)
-    else {
-        panic!("{:?}", decision(&report, APPEARANCE_PART_TWO));
-    };
+    assert!(
+        output.is_some() && conversion(&report).document_as_pictures.is_some(),
+        "a partial rendering is not frozen in: the document is written as pictures instead"
+    );
+    let note = conversion(&report).document_as_pictures.as_ref();
+    let because = &note.expect("the note").because;
     assert!(because.contains("construct only in part"), "{because}");
 }
 

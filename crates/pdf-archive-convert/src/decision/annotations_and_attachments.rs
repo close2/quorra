@@ -361,14 +361,23 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     // A construction is a statement where the clauses state the appearance, the loss
     // `stand-in-face` where its text is set in ADR 0112's stand-in for a `/DA` font `/DR` does not
     // define (`doc/adr/2858`), and the loss `field-appearances` where a toggle the window draws
-    // nothing for is written drawing nothing (ADR 3340): each a fact about the file.
+    // nothing for is written drawing nothing (ADR 3340), or `undrawn-annotation` where nothing says a
+    // mark for an annotation (ADR 11579): each a fact about the file.
     (
         "annotations/appearance-dictionary-present",
-        Conditional::PerDocument(Losses::one(Loss::StandInFace).with(Loss::FieldAppearances)),
+        Conditional::PerDocument(
+            Losses::one(Loss::StandInFace)
+                .with(Loss::FieldAppearances)
+                .with(Loss::UndrawnAnnotation),
+        ),
     ),
     (
         "annotations/appearance-dictionary-present-from-base-standard",
-        Conditional::PerDocument(Losses::one(Loss::StandInFace).with(Loss::FieldAppearances)),
+        Conditional::PerDocument(
+            Losses::one(Loss::StandInFace)
+                .with(Loss::FieldAppearances)
+                .with(Loss::UndrawnAnnotation),
+        ),
     ),
     // The collapse is a statement where a state's stream is selected, the loss
     // `field-appearances` where a button's states name no stream and are written drawing nothing

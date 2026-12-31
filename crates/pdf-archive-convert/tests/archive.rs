@@ -2516,6 +2516,9 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -9562,79 +9565,8 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
     ]);
     let target = Target::Four(Flavour::Plain);
     let authorised = Authorisations {
-        image_smoothing: false,
-        metadata_property: false,
-        annotation_printing: false,
         jpeg2000_colour_fallback: true,
-        signature_assertion: false,
-        forbidden_annotation: false,
-        interactive_behaviour: false,
-        encryption: false,
-        page_boundary: false,
-        hidden_annotation: false,
-        appearance_states: false,
-        automatic_states: false,
-        metadata_packet: false,
-        field_appearances: false,
-        xfa_form: false,
-        embedded_file: false,
-        transfer_function: false,
-        halftone_name: false,
-        halftone: false,
-        overprint_mode: false,
-        language_identifier: false,
-        machine_face: false,
-        substitute_stretch: false,
-        glyphs_from_to_unicode: false,
-        unknown_character: false,
-        counted_character: false,
-        name_renamed: false,
-        name_cut: false,
-        string_moved: false,
-        string_cut: false,
-        number_clamped: false,
-        ink_renamed: false,
-        press_assumed: false,
-        recovered_structure: false,
-        text_as_image: false,
-        page_as_image: false,
-        tagging_of_photographed_pages: false,
-        optional_content_of_photographed_pages: false,
-        page_not_held: false,
-        page_not_held_stated: false,
-        recovered_structure_stated: false,
-        layout_from_this_viewer: false,
-        content_as_drawn: false,
-        undecodable_stream: false,
-        unreadable_program: false,
-        stand_in_face: false,
-        actual_text_private_use: false,
-        type3_width_as_drawn: false,
-        ascii_data_as_decoded: false,
-        tagging_of_preserved_marks: false,
-        tagging_of_preserved_marks_stated: false,
-        damaged_data_as_decoded: false,
-        font_maps_as_read: false,
-        cmyk_by_formula: false,
-        grey_as_the_press_black: false,
-        printed_rendition: false,
-        postscript_for_print: false,
-        unmapped_structure_type: false,
-        unmapped_structure_type_stated: false,
-        associated_file_relationship: false,
-        unselected_appearance: false,
-        cid_to_gid_map_as_read: false,
-        unshown_codes_re_split: false,
-        refused_map_as_drawn: false,
-        counter_control_hint: false,
-        unheld_cmap_entries: false,
-        unshown_damaged_program: false,
-        destination_profile_replaced: false,
-        picture_incomplete: false,
-        picture_incomplete_stated: false,
-        program_redrawn: false,
-        program_redrawn_stated: false,
-        stand_in_outlines: false,
+        ..Authorisations::default()
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -9738,6 +9670,9 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -9833,6 +9768,9 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -13670,6 +13608,9 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -14108,6 +14049,9 @@ fn every_loss() -> Authorisations {
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -22729,6 +22673,8 @@ fn the_report_names_the_writings_its_licence_did_not_judge() {
         conversion(&report).render()
     );
 }
+#[path = "archive/a_document_as_pictures.rs"]
+mod a_document_as_pictures;
 #[path = "archive/amendment_claims.rs"]
 mod amendment_claims;
 #[path = "archive/associated_files.rs"]
@@ -22771,5 +22717,7 @@ mod the_report_names;
 mod toggle_streams;
 #[path = "archive/triggers_that_never_fire.rs"]
 mod triggers_that_never_fire;
+#[path = "archive/undrawn_annotations.rs"]
+mod undrawn_annotations;
 #[path = "archive/what_a_profile_answers.rs"]
 mod what_a_profile_answers;

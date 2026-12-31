@@ -61,6 +61,17 @@ program-redrawn = "discard"
 # `picture-incomplete` (ADR 9980). This profile takes the picture: a scan of the page would
 # show no more. It is no site's key, because one page is drawn once whichever row failed.
 picture-incomplete = "discard"
+# A document no answer of this file brings to its target: its structure defeats the rebuilding above, it
+# holds more objects or larger ones than can be written, the file written does not stand, or a requirement
+# has no answer left. What can be done, by what each costs: refuse, which archives nothing; or write a new
+# file of one picture a page, the loss `document-as-images` (doc/adr/11577). Each page is drawn as this
+# viewer shows it, its annotations with it, at the bounds of `picture:page`, and its text lies invisible
+# under the picture. The document information, the metadata packet and the language are carried where a file
+# with them stands. The tags, layers, links, form fields, outline, page labels, attached files and scripts are
+# gone. The report and xmpMM:History say what stopped every other answer. This profile takes it, last of
+# all: a scan of the pages would keep no more. It is tried at every target but 2a, whose tags a picture
+# has not, and 4f, whose embedded file these pages do not hold, and never where a row answered `stop` failed or a document would lose a signature this file keeps.
+document-as-images = "discard"
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
@@ -256,6 +267,12 @@ remedy = "preserve"
 # stand-in ADR 0112 makes for the name. The converter writes that drawing as its
 # appearance, the loss `stand-in-face`, named in the report beside the face embedded for it
 # (ADR 2858).
+# An annotation that states no appearance and whose kind the standard describes no artwork for (a
+# redaction not applied, a stamp, a caret), or whose own entries do not say what to draw, is drawn as
+# nothing by this viewer. What can be done, by what each costs: refuse; or keep it with an appearance that
+# draws nothing, the loss `undrawn-annotation` (doc/adr/11579), so that its text and its entries stay and
+# only another reader's own mark for it goes. Taking the annotation off its page would lose its text too,
+# and is not built. This profile takes the second: the page looks as it did.
 [site."annotations/appearance-dictionary-present"]
 remedy = "discard"
 

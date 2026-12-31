@@ -118,6 +118,12 @@ program-redrawn = "append-statement"
 # appended page what each lacks. It is no site's key, because one page is drawn once whichever row
 # failed.
 picture-incomplete = "append-statement"
+# A document no answer of this file brings to its target may be written as a new file of one picture a page,
+# the loss `document-as-images` (doc/adr/11577), which costs its tags, layers, links, form fields, outline,
+# page labels, attached files and scripts. This profile refuses the document instead: an information site
+# keeps or stops here, and a file that stopped over one value would lose every link and field to it.
+# A profile of a person's own that wants both writes `document-as-images = "append-statement"`, and the
+# appended page then lists the loss, what stopped every other answer, and each page.
 
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
@@ -192,6 +198,12 @@ remedy = "preserve"
 # An appearance set in this viewer's stand-in for a /DA font the form's /DR does not define, the
 # loss `stand-in-face` (ADR 2858), stated on the appended page where this document's decision took it
 # (ADR 6973); the report names each annotation, its page and the font.
+# An annotation that states no appearance and whose kind the standard describes no artwork for (a
+# redaction not applied, a stamp, a caret), or whose own entries do not say what to draw, is drawn as
+# nothing by this viewer. What can be done, by what each costs: refuse; or keep it with an appearance that
+# draws nothing, the loss `undrawn-annotation` (doc/adr/11579), so that its text and its entries stay and
+# only another reader's own mark for it goes. Taking the annotation off its page would lose its text too,
+# and is not built. This profile takes the second, and lists it.
 [site."annotations/appearance-dictionary-present"]
 try = ["append-statement", "discard"]
 

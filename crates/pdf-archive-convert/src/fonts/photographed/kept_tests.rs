@@ -263,6 +263,7 @@ fn a_pass_over_the_document_draws_into_the_store_of_the_whole_conversion() {
             decisions: Decisions::over(&spent).for_a_trial(),
             pictures: &store,
             redrawn: None,
+            pictured: None,
         };
         let sinks = pdf_transform::MemorySinks::new();
         let mut report = crate::Report::default();
@@ -325,6 +326,7 @@ fn a_picture_the_count_of_decisions_leaves_unasked_is_said_to_be_unasked() {
             decisions,
             pictures: &store,
             redrawn: None,
+            pictured: None,
         };
         let sinks = pdf_transform::MemorySinks::new();
         let mut report = crate::Report::default();

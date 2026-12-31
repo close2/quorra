@@ -206,6 +206,7 @@ fn convert_now(
         decisions,
         pictures: &pictures,
         redrawn: None,
+        pictured: None,
     };
     let conversion = run_every_step(run, &sinks as &dyn Sinks, &mut report, super::Pass::Once)
         .map_err(|refusal| format!("{what} does not convert to {target}: {refusal}"))?;

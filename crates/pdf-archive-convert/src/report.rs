@@ -1722,6 +1722,10 @@ pub struct Conversion {
     /// sentence that declined the source. `None` for a source whose structure was written as it
     /// stood, which is nearly every document (`doc/adr/2502`).
     pub recovered_structure: Option<crate::RecoveredStructure>,
+    /// The document written as a new file of one picture a page, because nothing that keeps more made a
+    /// file: the loss [`Loss::DocumentAsImages`](super::Loss::DocumentAsImages) in the report's own
+    /// terms, with each page in [`Self::photographed`] (ADR 11577). `None` for nearly every document.
+    pub document_as_pictures: Option<crate::DocumentAsPictures>,
     /// The fonts the archive holds with programs built from the outlines this viewer drew, the
     /// loss [`Loss::ProgramRedrawn`](super::Loss::ProgramRedrawn) in the report's own terms, and
     /// those that needed it and could not be. Empty for nearly every document (ADR 9901).
@@ -1826,6 +1830,7 @@ impl Conversion {
             drawings: 0,
             protection: None,
             recovered_structure: None,
+            document_as_pictures: None,
             redrawn: crate::Redrawing::default(),
             press_assumed: None,
             rejected_destination: None,
@@ -1885,6 +1890,12 @@ impl Conversion {
         if let Some(recovered) = &self.recovered_structure {
             losses = losses.with(Loss::RecoveredStructure);
             if recovered.not_held.is_some() {
+                losses = losses.with(Loss::PageNotHeld);
+            }
+        }
+        if let Some(pictured) = &self.document_as_pictures {
+            losses = losses.with(Loss::DocumentAsImages);
+            if pictured.not_held.is_some() {
                 losses = losses.with(Loss::PageNotHeld);
             }
         }
@@ -2386,6 +2397,12 @@ impl Conversion {
                 recovered_structure_json(self.recovered_structure.as_ref()),
             ),
             (
+                "document_as_pictures".to_owned(),
+                self.document_as_pictures
+                    .as_ref()
+                    .map_or(Value::Null, |pictured| Value::text(pictured.sentence())),
+            ),
+            (
                 "pictures_not_weighed".to_owned(),
                 Value::Array(
                     self.pictures_not_weighed
@@ -2524,6 +2541,9 @@ impl Conversion {
         }
         if let Some(recovered) = &self.recovered_structure {
             let _ = writeln!(out, "  {}", recovered.sentence());
+        }
+        if let Some(pictured) = &self.document_as_pictures {
+            let _ = writeln!(out, "  {}", pictured.sentence());
         }
         if !self.redrawn.fonts.is_empty() {
             let _ = writeln!(out, "  {}", crate::redrawn::sentence(&self.redrawn.fonts));
@@ -3147,6 +3167,14 @@ impl Conversion {
                         super::Loss::StandInFace.word()
                     ))
                 );
+                if let Some(why) = &appearance.undrawn {
+                    let _ = writeln!(
+                        out,
+                        "        this viewer draws nothing for it, and so does the appearance written \
+                         ({why}; loss {})",
+                        super::Loss::UndrawnAnnotation.word()
+                    );
+                }
                 // A toggle written with no mark of its state names its states and the loss (ADR 3340).
                 if !appearance.blank_states.is_empty() {
                     let _ = writeln!(
@@ -3443,6 +3471,9 @@ impl Conversion {
             for page in &self.photographed {
                 let mut why = page.fonts.clone();
                 why.extend(page.requirements.iter().cloned());
+                if self.document_as_pictures.is_some() {
+                    why.push("the document as a whole".to_owned());
+                }
                 let _ = writeln!(
                     out,
                     "      page {} at {}, {} by {} pixels{}, for {}; it loses {}{}",

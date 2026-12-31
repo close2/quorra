@@ -430,7 +430,7 @@ pub(super) fn the_preserved_pages(
             );
     }
     let graphics = stated_graphics(plan, document, input, failed);
-    let fonts = stated_fonts(plan, substitutes);
+    let fonts = stated_fonts(plan, substitutes, recovery.pictured);
     let protection = super::super::SourceProtection::of(document);
     // A row this document meets at no cost took no loss for the page to state (ADR 9553).
     let costing: BTreeSet<&'static str> = failed.difference(met_at_no_cost).copied().collect();
@@ -673,6 +673,7 @@ pub(super) fn the_preserved_pages(
         .or_else(|| requirements.first().map(|entry| entry.site))
         .or_else(|| recovery.structure.map(|_| RECOVERED_SITE))
         .or_else(|| recovery.not_held.map(|_| NOT_HELD_SITE))
+        .or_else(|| recovery.pictured.map(|_| PICTURED_SITE))
         .or_else(|| (!recovery.unmapped.is_empty()).then_some(UNMAPPED_SITE))
         .or_else(|| (!recovery.redrawn.is_empty()).then_some(super::super::config::STATED_FONTS))
         .or_else(|| {
@@ -838,6 +839,9 @@ pub(super) fn the_preserved_pages(
         }
         if recovery.not_held.is_some() {
             sites.push(NOT_HELD_SITE);
+        }
+        if recovery.pictured.is_some() {
+            sites.push(PICTURED_SITE);
         }
         if !recovery.unmapped.is_empty() {
             sites.push(UNMAPPED_SITE);
@@ -1136,6 +1140,11 @@ fn statement_of(
         statement::not_held_entry(&mut text, before, not_held).map_err(Because::NotBuiltYet)?;
         before = before.saturating_add(1);
     }
+    if let Some(pictured) = recovery.pictured {
+        statement::pictured_entry(&mut text, before, &pictured.note)
+            .map_err(Because::NotBuiltYet)?;
+        before = before.saturating_add(1);
+    }
     if !recovery.unmapped.is_empty() {
         statement::unmapped_entries(&mut text, target, before, recovery.unmapped)
             .map_err(Because::NotBuiltYet)?;
@@ -1303,16 +1312,21 @@ fn asked_of_the_fonts(plan: &ArchivePlan) -> Option<&super::super::config::State
 /// Every record is the report's own — `Substitutes::photographed` and `Substitutes::done` become
 /// the report's `photographed` and `substituted` unchanged — so the page lists exactly what the
 /// report names. A page another site keeps as a picture is listed too: this list is the one the page
-/// has of the pages kept so.
+/// has of the pages kept so. A document written as pictures (ADR 11577) has its pages listed the same
+/// way: the file they stand in holds no other font and no other picture.
 fn stated_fonts<'a>(
     plan: &'a ArchivePlan,
     substitutes: Option<&'a Substitutes>,
+    pictured: Option<&'a super::super::as_pictures::Said>,
 ) -> Option<statement::FontsStated<'a>> {
     let asked = asked_of_the_fonts(plan)?;
-    let substitutes = substitutes?;
     let stated = statement::FontsStated {
-        pages: &substitutes.photographed,
-        faces: &substitutes.done,
+        pages: match (pictured, substitutes) {
+            (Some(pictured), _) => &pictured.pages,
+            (None, Some(substitutes)) => &substitutes.photographed,
+            (None, None) => &[],
+        },
+        faces: substitutes.map_or(&[], |substitutes| &substitutes.done),
         asked,
     };
     (stated.listed() > 0).then_some(stated)
@@ -1325,6 +1339,10 @@ const NOT_HELD_SITE: &str = "page-not-held";
 /// What the statement page's record names an `unmapped-structure-type` entry under: the loss word,
 /// as the profile's key is, because the loss is the header rewrite's and no row's step (ADR 4942).
 const UNMAPPED_SITE: &str = "unmapped-structure-type";
+
+/// What the statement page's record names a `document-as-images` entry under, for the same reason
+/// (ADR 11577).
+const PICTURED_SITE: &str = "document-as-images";
 
 /// What the statement page's record names a `recovered-structure` entry under, for the same reason
 /// (`doc/adr/2669`).

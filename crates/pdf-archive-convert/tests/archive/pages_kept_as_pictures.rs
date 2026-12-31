@@ -139,6 +139,18 @@ fn a_row_the_picture_of_the_marks_leaves_is_given_the_reason() {
     let source = inverted_beside(target, (1, true), &private, b"");
     let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
     let text = conversion(&report).render();
+    // The picture of the marks does not answer the row, and the document as pictures does.
+    assert!(output.is_some(), "{text}");
+    let note = conversion(&report)
+        .document_as_pictures
+        .as_ref()
+        .expect("the document as pictures");
+    assert!(note.because.contains(COLOURANTS), "{text}");
+    // Without that last step the row is refused, with the steps it was tried by.
+    let mut plan = shipped("at-least-a-scan", target);
+    plan.authorised.document_as_images = false;
+    let (report, output) = convert_with_plan(&source, &plan);
+    let text = conversion(&report).render();
     assert!(output.is_none(), "{text}");
     let said: Vec<_> = conversion(&report)
         .tried

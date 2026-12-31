@@ -105,11 +105,12 @@ pub(super) use names::{
     ROW as UTF8_NAMES_ROW, bound_name_objects, reached_by_the_output, restate as restate_font_names,
 };
 pub(super) use notdef_format::notdef_not_given;
+pub(super) use photographed::recorded as recorded_pages;
 pub use photographed::{
     DOTS_PER_INCH, FixedGroup, FixedGroups, MAX_GROUP_NAME_CHARS, MAX_GROUPS_NAMED,
     MAX_MISSING_NAMED, MAX_TEXT_CHARS, PhotographedPage,
 };
-pub(super) use photographed::{Gate, Pictures, elided, leaves_named, taken_away};
+pub(super) use photographed::{Gate, Pictures, elided, every_page, leaves_named, taken_away};
 pub(super) use truetype_cmap::ANSWERED as TRUETYPE_CMAP_ROWS;
 pub(super) use truetype_cmap::NOTDEF_ROWS as TRUETYPE_NOTDEF_ROWS;
 pub(super) use truetype_cmap::STANDARD_ROUTE_ROWS as TRUETYPE_ENCODING_ROWS;

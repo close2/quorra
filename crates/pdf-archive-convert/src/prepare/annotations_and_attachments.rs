@@ -133,9 +133,25 @@ pub struct WrittenAppearance {
     /// `field-appearances` (ADR 3340): each draws the widget's border and background, or nothing
     /// where it states neither. Empty for every other appearance.
     pub blank_states: Vec<String>,
+    /// Why the window drew nothing for the annotation, where its appearance is written drawing
+    /// nothing under the loss `undrawn-annotation` (ADR 11579): the construction's own sentence.
+    pub undrawn: Option<String>,
 }
 
 impl WrittenAppearance {
+    /// `missing`'s appearance as its construction drew it, with nothing left out.
+    fn of(missing: pdf_archive::MissingAppearance) -> Self {
+        Self {
+            page: missing.page,
+            subtype: missing
+                .subtype
+                .unwrap_or_else(|| "an annotation stating no subtype".to_owned()),
+            stood_in: None,
+            blank_states: Vec::new(),
+            undrawn: None,
+        }
+    }
+
     /// One constructed appearance as JSON.
     pub(crate) fn to_json(&self) -> Value {
         Value::Object(vec![
@@ -149,8 +165,21 @@ impl WrittenAppearance {
                 "blank_states".to_owned(),
                 Value::Array(self.blank_states.iter().cloned().map(Value::text).collect()),
             ),
+            (
+                "undrawn".to_owned(),
+                self.undrawn.clone().map_or(Value::Null, Value::text),
+            ),
         ])
     }
+}
+
+/// Which appearances that draw no mark an appearance row's answer accepts.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct BlankGranted {
+    /// A toggle's states written with no mark of the state ([`crate::Loss::FieldAppearances`]).
+    pub(crate) toggles: bool,
+    /// An annotation nothing says a mark for ([`crate::Loss::UndrawnAnnotation`]).
+    pub(crate) undrawn: bool,
 }
 
 /// Constructs the appearance stream every annotation the requirement named would be given.
@@ -173,7 +202,7 @@ pub(super) fn prepare_appearances(
     document: &Document,
     target: Target,
     forbidden: Option<&ForbiddenAnnotations>,
-    blank_toggles_granted: bool,
+    granted: BlankGranted,
     (spare, names): (&mut Spare, &mut SubsetNames),
 ) -> Result<Appearances, Because> {
     let mut at = BTreeMap::new();
@@ -203,7 +232,7 @@ pub(super) fn prepare_appearances(
             // Only where the loss it is was granted: otherwise the widget is the flag's to keep,
             // named among the fields no appearance was built for (`doc/adr/1257`).
             let states = blank_states(document, &dict)
-                .filter(|_| blank_toggles_granted)
+                .filter(|_| granted.toggles)
                 .ok_or(Because::NotBuiltYet(BUTTON_APPEARANCE_STATES))?;
             let stream = spare
                 .take(document)
@@ -219,15 +248,11 @@ pub(super) fn prepare_appearances(
             };
             written.push((stream, form));
             constructed.push(WrittenAppearance {
-                page: missing.page,
-                subtype: missing
-                    .subtype
-                    .unwrap_or_else(|| "an annotation stating no subtype".to_owned()),
-                stood_in: None,
                 blank_states: states
                     .iter()
                     .map(|state| Name::new(state.clone()).escaped())
                     .collect(),
+                ..WrittenAppearance::of(missing)
             });
             blank_toggles.insert(annotation, states);
             continue;
@@ -242,6 +267,25 @@ pub(super) fn prepare_appearances(
         // all the same: the stream is the one this viewer draws, and the decision makes it the
         // loss `stand-in-face`, which the caller authorises or is asked (`doc/adr/2858`).
         let stood_in = built.stood_in.as_ref().map(Name::escaped);
+        // What the window draws nothing for is kept drawing nothing, where that is accepted: the
+        // annotation's own entries say why no mark can be made for it (ADR 11579). A field's value
+        // is not among them, because a value nobody sees is one the archive would not show either.
+        if granted.undrawn
+            && !built.drawn
+            && let Some(owed) = &built.owed
+            && missing.subtype.as_deref() != Some("Widget")
+        {
+            let stream = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+            at.insert(annotation, stream);
+            written.push((stream, nothing_drawn(document, &dict)));
+            constructed.push(WrittenAppearance {
+                undrawn: Some(owed.clone()),
+                ..WrittenAppearance::of(missing)
+            });
+            continue;
+        }
         if built.owed.is_some() && stood_in.is_none() {
             return Err(Because::TheFence(if built.drawn {
                 APPEARANCE_INCOMPLETE
@@ -261,12 +305,8 @@ pub(super) fn prepare_appearances(
         let form = streams_numbered(document, spare, &mut written, built.stream)?;
         written.push((stream, form));
         constructed.push(WrittenAppearance {
-            page: missing.page,
-            subtype: missing
-                .subtype
-                .unwrap_or_else(|| "an annotation stating no subtype".to_owned()),
             stood_in,
-            blank_states: Vec::new(),
+            ..WrittenAppearance::of(missing)
         });
     }
     Ok(Appearances {
@@ -372,6 +412,7 @@ pub(super) fn prepare_field_appearances(
             // A field's widget is written only where nothing is owed, so no stand-in reaches it.
             stood_in: None,
             blank_states: Vec::new(),
+            undrawn: None,
         });
     }
     found.unconstructed.sort_unstable();
@@ -423,6 +464,7 @@ fn lay_out_stored_values(
             subtype: "Widget".to_owned(),
             stood_in: None,
             blank_states: Vec::new(),
+            undrawn: None,
         });
     }
     Ok(())
@@ -492,7 +534,7 @@ pub(super) fn in_reserve(pack: Option<&LgcPack>) -> Option<Arc<dyn ReserveFaces>
 pub(super) fn constructed_ahead(
     document: &Document,
     target: Target,
-    annotations: Option<(Option<&ForbiddenAnnotations>, bool)>,
+    annotations: Option<(Option<&ForbiddenAnnotations>, BlankGranted)>,
     fields: bool,
     (spare, pack): (&Spare, Option<&LgcPack>),
 ) -> BTreeMap<ObjectId, Object> {
@@ -500,12 +542,12 @@ pub(super) fn constructed_ahead(
     let mut names = SubsetNames::default()
         .reserving(in_reserve(pack))
         .setting_whole();
-    let appearances = annotations.and_then(|(forbidden, blank_toggles_granted)| {
+    let appearances = annotations.and_then(|(forbidden, granted)| {
         prepare_appearances(
             document,
             target,
             forbidden,
-            blank_toggles_granted,
+            granted,
             (&mut spare, &mut names),
         )
         .ok()

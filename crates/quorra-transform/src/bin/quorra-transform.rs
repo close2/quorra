@@ -2183,6 +2183,7 @@ fn read_config(
     authorised.unmapped_structure_type_stated |= config.authorised.unmapped_structure_type_stated;
     authorised.program_redrawn_stated |= config.authorised.program_redrawn_stated;
     authorised.picture_incomplete_stated |= config.authorised.picture_incomplete_stated;
+    authorised.document_as_images_stated |= config.authorised.document_as_images_stated;
     for unbuilt in config.unbuilt.iter().filter(|_| announce) {
         errln!(
             io,

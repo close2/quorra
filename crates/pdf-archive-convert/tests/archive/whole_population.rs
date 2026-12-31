@@ -173,10 +173,12 @@ fn copies_of_a_direct_dictionary_stop_at_the_budget_and_say_so() {
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let over = pages_inheriting_beside(170, false, 4_000, &unnumbered);
     let (report, output) = convert(&over, target, authorised_by("at-least-a-scan", target));
-    assert!(output.is_none(), "past the budget nothing is written");
-    let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, EXPLICIT) else {
-        panic!("{:?}", decision(&report, EXPLICIT));
-    };
+    // Past the budget the document as it is makes no file, and its pages are written as pictures.
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let note = super::conversion(&report).document_as_pictures.as_ref();
+    assert_eq!(note.map(|note| note.pages), Some(170));
+    let because = &note.expect("the note").because;
     assert!(because.contains("32 MiB"), "{because}");
 }
 

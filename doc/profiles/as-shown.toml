@@ -69,6 +69,10 @@ program-redrawn = "discard"
 # missing from it is what the window did not show either. It is no site's key, because one page is
 # drawn once whichever row failed.
 picture-incomplete = "discard"
+# A document no answer of this file brings to its target may be written as a new file of one picture a page,
+# the loss `document-as-images` (doc/adr/11577), which costs its tags, layers, links, form fields, outline,
+# page labels, attached files and scripts. This profile refuses the document instead: a link followed, a
+# field filled and an outline opened are things its reader had on the screen. at-least-a-scan takes it.
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
@@ -203,15 +207,21 @@ remedy = "preserve"
 # and embedding a face for it is `machine-face`, at which the fonts row below stops. Taking the appearance would leave an output that fails the fonts rows; the
 # appearance row asks for the loss instead.
 
+# An annotation that states no appearance and whose kind the standard describes no artwork for (a
+# redaction not applied, a stamp, a caret), or whose own entries do not say what to draw, is drawn as
+# nothing by this viewer. What can be done, by what each costs: refuse; or keep it with an appearance that
+# draws nothing, the loss `undrawn-annotation` (doc/adr/11579), so that its text and its entries stay and
+# only another reader's own mark for it goes. Taking the annotation off its page would lose its text too,
+# and is not built. This profile takes the second: the page looks as it did.
 [site."annotations/appearance-dictionary-present"]
-try = ["discard:field-appearances"]
+try = ["discard:field-appearances", "discard:undrawn-annotation"]
 # What this site does take: a check box or a radio button whose file states no mark for the state it
 # is in, which the window drew as nothing, is written with an appearance that draws nothing. What goes
 # is that its producer never wrote one (ADR 3340). An appearance the standard says how to construct
 # asks nothing, and `stand-in-face` is named by no step here, so it stops.
 
 [site."annotations/appearance-dictionary-present-from-base-standard"]
-try = ["discard:field-appearances"]
+try = ["discard:field-appearances", "discard:undrawn-annotation"]
 # The same answer at the part 4 row.
 
 [site."annotations/appearance-dictionary-holds-only-normal"]

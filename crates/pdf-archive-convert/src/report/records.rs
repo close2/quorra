@@ -155,6 +155,7 @@ impl Conversion {
             signatures: _,
             protection: _,
             recovered_structure: _,
+            document_as_pictures: _,
             redrawn: _,
             press_assumed: _,
             rejected_destination: _,

@@ -700,6 +700,29 @@ pages than the rebuilt file holds · **built** (ADR 2596, A727)
 - **Still refused, by name** — every profile not taking the loss, with "authorise page-not-held".
 - **Departure** — not needed.
 
+### A document nothing else brings to its target: the loss `document-as-images`
+Not a requirement of ISO 19005: the last answer to every one of them · **built** (ADR 11577)
+
+- **When** — the conversion made no file: the structure could not be rebuilt, the output did not open or
+  did not conform, a budget or the count of objects ran out, or a requirement had no answer left.
+- **What was built.** A new file with one page for each page the window shows, upright and as large as it
+  shows there, holding the picture of the page with its annotations and the text under it in rendering
+  mode 3 (ISO 32000-2 §9.3.6). The document information, the metadata packet and the language are
+  carried; where a file with them does not stand it is written with the information alone, and then with
+  none. The new file is converted as any source is, so the target is met by the same rows and checked again.
+- **Lost** — tags, layers, links, form fields, the outline, page labels, attached files and scripts. The
+  report, the JSON (`document_as_pictures`) and `xmpMM:History` say so, with what stopped every other answer.
+- **By target** — 2b, 2u, 4 and 4e. Not 2a, whose tags a picture has not, and not 4f: ISO 19005-4 Annex A.2
+  asks an embedded file, and this file has none.
+- **From a configuration** — `[profile] document-as-images = "discard"`, which `at-least-a-scan` carries, or
+  `= "append-statement"`, which lists it on the appended page. No other shipped profile takes it.
+- **Still refused, by name** — a row a profile answers `stop`; a conversion that would lose a signature the
+  profile keeps; a file whose tools' answers are awaited; a document no page of which can be drawn; a form that states
+  `/NeedsRendering true`, whose pages in the file are not the ones it shows.
+- **Not built** — the outline, the page labels, the links' areas and the attached files carried into the new
+  file (ADR 11577 says what each needs).
+- **Departure** — not needed.
+
 ---
 
 ## 3. Implementation limits — ten requirements with one argument and one exception
@@ -2774,6 +2797,13 @@ toggle's single stream stating no state, stay `not-built-yet`
   alike in every state, is given an `/N` subdictionary of the states its `/AS` and §12.7.5.2.3 name,
   each drawing the border and background `/MK` states, or nothing where it states neither, where
   `field-appearances` is granted (ADR 3340, ADR 9849), and is not otherwise.
+- **An annotation nothing says a mark for** — one that states no appearance, whose kind the standard
+  describes no artwork for (a `Redact` not applied, a `Stamp`, a `Caret`) or whose own entries do not say
+  what to draw. The window draws nothing, and nothing is what is written: an `/N` of an empty form, at the
+  loss `undrawn-annotation`, with the annotation's text and entries as they were (ADR 11579). `as-shown`,
+  `at-least-a-scan`, `no-data-loss` and `state-every-loss` take it, the last on its statement page. A form
+  field's widget is not this case: its value would be shown nowhere, so it is refused, and
+  `document-as-images` is what is left.
 - **An appearance dictionary that selects no stream** — a subdictionary with no `/AS`, an `/AS`
   naming a state the subdictionary does not hold, or other entries and no `N` where the viewer
   constructs no mark for the subtype — is drawn by this reader as nothing (§12.5.5's "reasonable
