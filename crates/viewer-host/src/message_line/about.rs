@@ -36,6 +36,12 @@ pub fn document(facts: &Facts) -> Vec<Saying> {
     .collect()
 }
 
+/// The line on the signatures once the document was compared with what was signed (ADR 11464).
+#[must_use]
+pub fn compared(facts: &Facts, report: &pdf_difference::Report) -> Option<Saying> {
+    super::signed::line_compared(facts, report)
+}
+
 /// What the first change to a signed document does to its signatures (ADR 10926): raised where a document
 /// has unsaved changes and its signatures were checked, and said once.
 #[must_use]

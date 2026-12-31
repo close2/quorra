@@ -809,6 +809,10 @@ impl NativeWindow for Host {
         }
     }
 
+    fn shows_the_strip(&self) -> bool {
+        true
+    }
+
     fn message_row(&self) -> u32 {
         self.row_of_the_line()
     }

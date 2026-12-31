@@ -121,6 +121,7 @@ impl App {
         }
         if facts.signatures.is_some() {
             self.messages.expect(document, false);
+            self.ask_what_was_changed(document);
         }
     }
 

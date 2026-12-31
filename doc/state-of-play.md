@@ -1619,8 +1619,8 @@ Where on the pages it changed is found by `pdf-difference`, against every versio
 words and the drawn page; a scan stored again with loss is no place and is told as such (ADRs 11394,
 11395, 11397 to 11400, 11438, 11439, 11441). `pdf-difference-worker` does it in a locked process, started only for a file
 that goes on behind a signature, pages in view first; `viewer_host::signed_changes` holds what came, each
-change with its kind and how loud it is, and has every sentence for it; no window asks it yet (ADRs 11435
-to 11437, 11440).
+change with its kind and how loud it is, and has every sentence for it (ADRs 11435 to 11437, 11440). The GTK, the Qt and
+the own window ask it once the signatures are checked, and again of what they save.
 Shift with `o`, the line above the page and the menu of a signature on the page open that prefix in a
 read-only tab titled with the signature, at the page one was at, drawn by the ordinary page path, every
 edit and save on it refused (§12.8.1 NOTE 1, ADRs 3992, 11339).
@@ -1631,7 +1631,9 @@ last save says so (ADRs 11339, 11340).
 **And it says it at the place.** A strip beside the page holds a plate for each signature, with the name its certificate
 gives, tied to the box on the page; what only looks like a signature has a dashed one. A box or a plate pressed opens a
 card and darkens the rest of the page, and *Is This Signed?* always answers. In the GTK, the Qt and the own window
-(ADRs 11427, 11428); the places changed after signing are not marked yet.
+(ADRs 11427, 11428). Beside each place changed after a signature stands a flag that says what was signed there and how
+much it matters, the line above the page says it in one sentence, and the card has the words then and now; quiet changes share
+one flag (ADRs 11463, 11464). The card also says where the name typed into the file is not the certificate's (ADR 11466).
 **All three of §12.8.2's transform methods are read, scoped by their own parameters, and ranked on
 that comparison** — `/DocMDP` against Table 257's `/P`, `FieldMDP` against Table 259's `/Action` and
 `/Fields`, and `UR` against Table 258's rights, which are a *grant* rather than a restriction, so a

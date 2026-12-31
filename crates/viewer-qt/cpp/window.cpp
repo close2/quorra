@@ -5498,6 +5498,7 @@ void MainWindow::showTheStrip()
     }
     room_->setStripWidth(qRound(shown.width));
     strip_->show(shown);
+    strip_->tell(text(host_->strip_news()));
 }
 
 void MainWindow::placeNoteBox()

@@ -7,10 +7,12 @@
 //! **No card says that anybody forged anything.** A drawn frame is most often the picture of a signature
 //! made in another file, so the card says what the frame is and how to get the file.
 
+use pdf_difference::Change;
 use viewer_core::{Facts, LooksSigned, SignedBy, Word};
 
 use super::{Of, on_page};
 use crate::message_line::{signed, told};
+use crate::signed_changes::{Compared, words};
 
 /// What a card holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,10 +65,18 @@ pub(super) fn of_a_signature(by: &SignedBy, page: Option<usize>, quad: Option<[f
         crate::message_line::about::named,
     );
     let first = told::heading(by, Word::Signer);
+    // The certificate's name is the one this card has; the other is the file's word against it.
+    let typed = by.typed.as_deref().map_or_else(String::new, |typed| {
+        format!(
+            "{} the signer is “{}”. That name was typed by whoever signed; the certificate has another.\n\n",
+            words::THE_DOCUMENT_SAYS,
+            crate::untrusted::said(typed, 100)
+        )
+    });
     Card {
         of: Some(Of::Signature(by.place)),
         who: head,
-        words: format!("{first}\n\n{words}\n\n{place}"),
+        words: format!("{first}\n\n{words}\n\n{typed}{place}"),
         shows: Some(by.place),
         quad,
     }
@@ -99,6 +109,100 @@ pub(super) fn of_a_drawn_one(
     }
 }
 
+/// Why the changes have no place now, and what brings them back.
+pub(super) const HIDDEN: &str = "Pages were put in or taken out since this file was last saved, so the places \
+                                 that were changed after signing cannot be shown now. Save, and they are \
+                                 there again.";
+
+/// The most changes a card tells one by one.
+const TOLD_ONE_BY_ONE: usize = 12;
+
+/// What a card says of one change: what, between whose signatures, and what was there and is there now.
+fn told_of(change: &Change, signed: &[SignedBy]) -> Vec<String> {
+    let mut said = vec![words::entry(change, signed), words::when(change, signed)];
+    if change.is_hidden() {
+        said.push(words::NOTHING_TO_SEE.to_owned());
+    }
+    said.extend(words::before_and_after(change));
+    said
+}
+
+/// The signature whose version shows what was there: the last of those that are of another version, where
+/// it fits.
+fn shows<'a>(changes: impl Iterator<Item = &'a Change>, signed: &[SignedBy]) -> Option<usize> {
+    let mut places: Vec<usize> = changes
+        .flat_map(|change| change.differs_from.clone())
+        .collect();
+    places.sort_unstable();
+    places
+        .into_iter()
+        .rev()
+        .find(|place| signed.iter().any(|by| by.place == *place && by.fits()))
+}
+
+/// The card of `change`, whose place is at `quad`.
+pub(super) fn of_a_change(
+    of: Of,
+    change: &Change,
+    signed: &[SignedBy],
+    quad: Option<[f32; 8]>,
+) -> Card {
+    Card {
+        of: Some(of),
+        who: words::grade(change.grade).to_owned(),
+        words: told_of(change, signed).join("\n\n"),
+        shows: shows(std::iter::once(change), signed),
+        quad,
+    }
+}
+
+/// The card of several changes, whose places are within `quad`.
+pub(super) fn of_changes<'a>(
+    of: Of,
+    changes: impl Iterator<Item = &'a Change>,
+    signed: &[SignedBy],
+    quad: Option<[f32; 8]>,
+) -> Card {
+    let all: Vec<&Change> = changes.collect();
+    let grade = all.iter().map(|change| change.grade).max();
+    let mut said: Vec<String> = all
+        .iter()
+        .take(TOLD_ONE_BY_ONE)
+        .map(|change| {
+            [
+                Some(words::entry(change, signed)),
+                words::before_and_after(change),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n")
+        })
+        .collect();
+    let left = all.len().saturating_sub(said.len());
+    if left > 0 {
+        said.push(format!("And {left} more."));
+    }
+    Card {
+        of: Some(of),
+        who: grade.map_or("", words::grade).to_owned(),
+        words: said.join("\n\n"),
+        shows: shows(all.iter().copied(), signed),
+        quad,
+    }
+}
+
+/// The card that says why no change has a place now.
+pub(super) fn of_the_hidden() -> Card {
+    Card {
+        of: Some(Of::Hidden),
+        who: "Changes are hidden until you save".to_owned(),
+        words: HIDDEN.to_owned(),
+        shows: None,
+        quad: None,
+    }
+}
+
 /// One drawn frame in a sentence, for the strip's list and for *Is This Signed?*.
 pub(super) fn what_looks_signed(looks: &LooksSigned, page: Option<usize>) -> String {
     let on = page.map_or_else(String::new, |page| format!(" on {}", on_page(page)));
@@ -117,7 +221,15 @@ pub(super) fn what_looks_signed(looks: &LooksSigned, page: Option<usize>) -> Str
 
 /// The answer to *Is This Signed?*, from the document's facts and what on its pages only looks signed.
 /// There is always one.
-pub(super) fn is_this_signed<'a>(facts: &Facts, drawn: impl Iterator<Item = &'a str>) -> Card {
+pub(super) fn is_this_signed<'a>(
+    facts: &Facts,
+    compared: Option<Compared<'_>>,
+    drawn: impl Iterator<Item = &'a str>,
+) -> Card {
+    let line = || match compared {
+        Some(compared) => signed::line_compared(facts, compared.report),
+        None => signed::line(facts),
+    };
     let mut words: Vec<String> = Vec::new();
     match (&facts.shown_as_signed, facts.signatures.as_deref()) {
         (None, None) => {
@@ -127,9 +239,9 @@ pub(super) fn is_this_signed<'a>(facts: &Facts, drawn: impl Iterator<Item = &'a 
             words.push("No. This file holds no digital signature.".to_owned());
             words.extend(signed::places(facts.places_to_sign));
         }
-        (Some(_), _) => words.extend(signed::line(facts).map(|line| line.sentence)),
+        (Some(_), _) => words.extend(line().map(|line| line.sentence)),
         (None, Some(people)) => {
-            words.extend(signed::line(facts).map(|line| line.sentence));
+            words.extend(line().map(|line| line.sentence));
             if people.len() > 1 {
                 words.push(
                     people

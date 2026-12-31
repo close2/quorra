@@ -213,7 +213,7 @@ There are two shapes of window, and the difference is who draws the field.
   the print panel (ADR 8998) — then, where no card was up, to the box of a note and the bar beside marked words while the
   keyboard is in them (`crates/viewer-ui/src/bin/quorra/noting.rs`, ADRs 11354, 11355), then to the menu of a right click while it is open or
   where the key opens it (`crates/viewer-ui/src/bin/quorra/context_menu.rs`, ADR 11212), then to *Find a Command*'s list while it is up or where
-  the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the strip that names the signatures beside the
+  the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the strip that names the signatures, and what was changed after them, beside the
   page while the keyboard is in it (`crates/viewer-ui/src/bin/quorra/signatures.rs`, ADR 11427), then to the row of tools and the task's bar
   while the keyboard is in them, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/tools.rs`, ADR 11297), then to the line above the page
   while the keyboard is in it, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/message_line.rs`, ADR 11213),
@@ -785,6 +785,8 @@ would leave out something the person did is refused whole and nothing is written
    which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). *Save a Copy with a Password…* and *Save a Copy without a Password…* go the same way (ADR 11375). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
+   Of a document somebody signed, the bytes written are compared with what was signed, as they were when it was opened, so what the person
+   typed has its place beside the page too (`crates/viewer-host/src/native_window/changes_since.rs`, ADR 11463).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes
    an identifier it does not state would open for nobody after an update, and one whose page tree
    leads to no page has no place for a page an import added (ADR 10364). `write.rs` refuses the first two and `crates/pdf-model/src/view/writing.rs` the third, `crates/pdf-model/src/view.rs::offers_fresh_copy`

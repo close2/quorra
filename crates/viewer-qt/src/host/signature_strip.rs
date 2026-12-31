@@ -50,12 +50,18 @@ impl Host {
                     height: plate.height,
                     picture: picture(plate.shape, plate.tone, dark),
                     dashed: plate.dashed,
+                    flag: plate.of.is_a_flag(),
                     heading: plate.heading.clone(),
                     under: plate.under.clone(),
                     sentence: plate.sentence.clone(),
                 })
                 .collect(),
         }
+    }
+
+    /// What of the strip a screen reader is to say now; nothing for most calls.
+    pub(crate) fn strip_news(&mut self) -> String {
+        self.state.strip.take_news().unwrap_or_default()
     }
 
     /// What lies over the page: the frames and leaders, and the shade while a card is open.

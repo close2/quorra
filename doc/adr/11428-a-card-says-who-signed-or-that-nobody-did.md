@@ -24,11 +24,10 @@ A person presses a box that says *digitally signed by*. What do they read when i
 
 ## Not done: the line above the page
 
-ADR 11107, point 8, asks for the rate of wrong notices over the corpus before the line above the page speaks unasked. That measurement was not made here: it is a walk over the corpus, and another one was running. So the
-line says nothing of drawings. What a person meets is the dashed plate, and the answer when they ask. The plate stands unasked too, but it takes no line of the window, warns of nothing, and lies beside the words it
+The line above the page says nothing of drawings: by the bound of ADR 11107, point 8, it stays out (ADR 11465). What a person meets is the dashed plate, and the answer when they ask. The plate stands unasked too, but it takes no line of the window, warns of nothing, and lies beside the words it
 speaks of, where a wrong one is seen to be wrong.
 
-The card does not say yet where `/Name` differs from the certificate (ADR 10908).
+Where `/Name` differs from the certificate, the card says so (ADR 11466).
 
 ## Not chosen
 

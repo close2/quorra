@@ -6367,6 +6367,27 @@ errands() {
     sleep 3
     begin; by_chord alt+q; by_typing "is this signed"; done_in who-signed-key 2 'a card is up: Is This Signed?'
 
+    # What was changed after the signature (ADR 11463): a click on the changed words opens its card, and by
+    # key the strip is reached, whose first flag is that change. The words stand where the window has them.
+    cp "$ROOT/crates/viewer-core/tests/fixtures/signature_marks/signed-then-changed.pdf" \
+        "$FIXTURES/drive-changed-since.pdf"
+    local words
+    case "$WINDOW" in
+        quorra)     words="600 172" ;;
+        quorra-gtk) words="600 182" ;;
+        quorra-qt)  words="600 195" ;;
+    esac
+    begin_at drive-changed-since.pdf
+    sleep 6
+    # shellcheck disable=SC2086 # a place is two words
+    { begin; by_click $words; done_in changed-since-mouse 1 'a card is up: Not as signed'; }
+    begin_at drive-changed-since.pdf
+    sleep 6
+    # `quorra`'s round has its row of tools first.
+    begin; [ "$WINDOW" = quorra ] && by_chord F6
+    by_chord F6; by_chord F6; by_chord Return
+    done_in changed-since-key 4 'a card is up: Not as signed'
+
     # The table's other half: what this program has no command for in a window.
     local gap
     for gap in "page-upright:a page the right way up, for good" "take-out-pages:three pages taken out" \

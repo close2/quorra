@@ -364,6 +364,7 @@ impl App {
         );
         if let Some(bridge) = self.accessibility.as_mut() {
             bridge.stands(self.line.said_aloud.as_deref());
+            bridge.hears(self.signatures.news.as_deref());
             bridge.speak(&reading);
         }
     }

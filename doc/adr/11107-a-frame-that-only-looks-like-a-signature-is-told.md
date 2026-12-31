@@ -4,7 +4,7 @@ Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Cla
 
 Corrects ADR 10925, point 6, and ADR 10900, point 1.
 
-**Built** (ADR 11428): points 2 to 7. Points 1 and 8 are not: the rate has not been measured, so the line above the page says nothing of a drawing.
+**Built** (ADR 11428): points 2 to 7. Point 8 was measured, and by its bound point 1 stays out (ADR 11465).
 
 ## Context
 

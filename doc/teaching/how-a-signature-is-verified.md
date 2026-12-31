@@ -775,6 +775,13 @@ or when a broken constraint stops withholding the verdict of stage 5.
    to its box (`crates/viewer-core/src/signature_marks.rs`, `crates/viewer-host/src/signature_strip.rs`, ADR 11427). It stands outside
    the page, because a page can draw any box and §12.7.5.5 keeps a validation status out of the field's appearance. What only looks
    signed has a dashed plate, and *Is This Signed?* always answers (`crates/viewer-host/src/signature_strip/card.rs`, ADR 11428).
+   Where the name typed into `/Name` is not the certificate's, the card says both (ADR 11466).
+7. **Then the window asks where the pages were changed.** Item 2 ranks objects; a person wants to know which sum. Once the report is
+   made, a window with a strip has every version that was signed compared with the file, in a process of its own and the pages in view
+   first (`crates/viewer-host/src/native_window/changes_since.rs`, `crates/viewer-host/src/signed_changes.rs`, ADRs 11435, 11436).
+   Each place that is another gets a flag in the strip, with what was signed there, and the line of item 5 says the whole in one
+   sentence, with *at least* until every page was looked at (`crates/viewer-host/src/signature_strip/flags.rs`, ADRs 11463, 11464).
+   None of it changes the verdict.
 
 The example's four lines are all `about_one`'s and `signatures`' wording: the signer, the
 verification (which settles the digest, so `changed` is not said), the signature's own timestamp,
@@ -796,7 +803,7 @@ flowchart TD
     WORDS["notes.rs::about_one and verdicts: changed, verifies, the verdict and its instant"]
     CLOSE["signatures: store, timestamps, anchors, the three questions"]
     EVENT["report_the_document: Event::Reported, page None"]
-    WINDOW["the window: an entry for each signature in Notices, and one line for the worst<br/>and a plate for each beside the page<br/>ADRs 11213, 11307, 11427"]
+    WINDOW["the window: an entry for each signature in Notices, and one line for the worst<br/>a plate for each beside the page, and a flag for each changed place<br/>ADRs 11213, 11307, 11427, 11463"]
 
     I --> OF
     BINDING --> REACHED
@@ -828,7 +835,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213, ADR 11304, ADR 11307, ADR 11337, ADR 11338, ADR 11339, ADR 11390, ADR 11427 and ADR 11428, `crates/viewer-core/src/signature_marks.rs`, `crates/viewer-host/src/signature_strip.rs`, `crates/viewer-host/src/signature_strip/card.rs`, `crates/viewer-host/src/plain.rs`, `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-core/src/signed.rs`, `crates/viewer-host/src/message_line/signed.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213, ADR 11304, ADR 11307, ADR 11337, ADR 11338, ADR 11339, ADR 11390, ADR 11427, ADR 11428, ADR 11463, ADR 11464 and ADR 11466, `crates/viewer-host/src/signature_strip/flags.rs`, `crates/viewer-host/src/signed_changes.rs`, `crates/viewer-host/src/native_window/changes_since.rs`, `crates/viewer-core/src/signature_marks.rs`, `crates/viewer-host/src/signature_strip.rs`, `crates/viewer-host/src/signature_strip/card.rs`, `crates/viewer-host/src/plain.rs`, `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-core/src/signed.rs`, `crates/viewer-host/src/message_line/signed.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

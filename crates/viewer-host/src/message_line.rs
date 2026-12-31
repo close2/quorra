@@ -331,6 +331,8 @@ pub struct Messages {
     seen: BTreeSet<DocumentId>,
     /// The documents something is still to be said of, by what opening them read.
     expected: BTreeSet<DocumentId>,
+    /// The documents of whose signatures a warning was hidden.
+    warned: BTreeSet<DocumentId>,
     /// Whether the pointer or the keyboard is on the line, which keeps it.
     held: bool,
 }
@@ -365,6 +367,38 @@ impl Messages {
             goes: None,
         });
         true
+    }
+
+    /// Says `saying` of `document` in place of what was said before of the same subject: the comparison
+    /// with what was signed knows more than the first look did. A line the person hid comes back only
+    /// where it is a warning and the one they hid was none. Whether anything is another.
+    pub fn say_better(&mut self, document: DocumentId, name: &str, mut saying: Saying) -> bool {
+        saying.sentence = crate::plain::plain(&saying.sentence).into_owned();
+        saying.longer = crate::plain::plain(&saying.longer).into_owned();
+        let subject = saying.subject;
+        let standing = self.standing.iter_mut().find(|message| {
+            message.document == Some(document) && message.saying.subject == subject
+        });
+        if let Some(message) = standing {
+            if message.saying == saying {
+                return false;
+            }
+            kept::keep_a_line(name, &saying);
+            // Another number, so that a screen reader is told of it.
+            self.numbered = self.numbered.saturating_add(1);
+            self.changes = self.changes.saturating_add(1);
+            message.number = self.numbered;
+            message.saying = saying;
+            return true;
+        }
+        let warned = self.warned.contains(&document);
+        if self.said.contains(&(Some(document), subject))
+            && (saying.kind != Kind::MayBeWrong || warned)
+        {
+            return false;
+        }
+        self.said.remove(&(Some(document), subject));
+        self.raise(Some(document), name, saying)
     }
 
     /// `document`'s page one is on the screen, so what is to be said of it may stand.
@@ -424,6 +458,17 @@ impl Messages {
 
     /// *Hide It*, for the line of this number.
     pub fn hide(&mut self, number: u64) {
+        let hidden = self
+            .standing
+            .iter()
+            .find(|message| message.number == number);
+        if let Some(message) = hidden
+            && message.saying.subject == Subject::Signatures
+            && message.saying.kind == Kind::MayBeWrong
+            && let Some(document) = message.document
+        {
+            self.warned.insert(document);
+        }
         self.take_away(|message| message.number == number);
     }
 
@@ -438,6 +483,7 @@ impl Messages {
         self.said.retain(|(of, _)| *of != Some(document));
         self.seen.remove(&document);
         self.expected.remove(&document);
+        self.warned.remove(&document);
     }
 
     /// The pointer or the keyboard came to the line, or left it. A line that goes by itself has its

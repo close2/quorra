@@ -322,6 +322,81 @@ fn not_on_a_page(elsewhere: &Elsewhere, who: &str) -> String {
     }
 }
 
+/// The word that tells how loud a change is, at the head of its flag. No meaning is told by a colour or
+/// a shape alone.
+#[must_use]
+pub const fn grade(grade: Grade) -> &'static str {
+    match grade {
+        Grade::Loud => "Not as signed",
+        Grade::Told => "For information",
+        Grade::Quiet => "Nothing unusual",
+    }
+}
+
+/// The few words under [`grade`] on a change's flag: what was signed there where that is words, or else
+/// what happened.
+#[must_use]
+pub fn in_short(change: &Change) -> String {
+    let field = |value: &Value| format!("Field “{}”", quoted(&value.name));
+    match &change.what {
+        What::Place { .. } if change.is_hidden() => "Something that cannot be seen".to_owned(),
+        What::Place { .. } if change.covers() => "Covers part of the page".to_owned(),
+        What::Place { kind, .. } => match kind {
+            Kind::Text => match its_own_words(change) {
+                (Some(was), _) => format!("{SIGNED_WAS} “{was}”"),
+                (None, _) => "Text was added".to_owned(),
+            },
+            Kind::Picture => "A picture is different".to_owned(),
+            Kind::Drawing => "Lines or colours are different".to_owned(),
+            Kind::Comment => "A comment or mark".to_owned(),
+            Kind::Field(Some(value)) => field(value),
+            Kind::Field(None) => "A field".to_owned(),
+            Kind::Signature => "A signature".to_owned(),
+            Kind::Unknown => "Something is different".to_owned(),
+        },
+        What::FieldUnlikeItsBox { value, .. } => format!("{} says something else", field(value)),
+        What::PageAdded(_) => "This page was added".to_owned(),
+        What::PageTakenOut(_) => "A page is missing".to_owned(),
+        What::PagesReordered => "The pages stood in another order".to_owned(),
+        What::PageReshaped(_) => "Turned, cut or made another size".to_owned(),
+        What::PageWrittenAnew(_) => "Written anew, looks the same".to_owned(),
+        What::PictureStoredAgain { .. } => "A picture was stored again".to_owned(),
+        What::Elsewhere(elsewhere) => match elsewhere {
+            Elsewhere::Script(_) => "A script".to_owned(),
+            Elsewhere::Action(_) => "What the file does by itself".to_owned(),
+            Elsewhere::Attachment { .. } => "An attached file".to_owned(),
+            Elsewhere::Property { .. } => "The description of the file".to_owned(),
+            Elsewhere::FieldValue { name, .. } => format!("Field “{}”", quoted(name)),
+            Elsewhere::SignatureTakenOut { .. } => "A signature was taken out".to_owned(),
+            Elsewhere::Annotation { .. } => "A comment that is not to be seen".to_owned(),
+            Elsewhere::Layers => "Which layers are shown".to_owned(),
+            _ => "Something we do not know".to_owned(),
+        },
+    }
+}
+
+/// What stands at a change before and after, in the document's own words and marked as those: a part of a
+/// card. `None` where the document says nothing in words there.
+#[must_use]
+pub fn before_and_after(change: &Change) -> Option<String> {
+    let (was, is) = its_own_words(change);
+    if was.is_none() && is.is_none() {
+        return None;
+    }
+    let or_nothing = |words: Option<String>| {
+        words.map_or_else(|| "nothing".to_owned(), |words| format!("“{words}”"))
+    };
+    Some(if change.covers() {
+        format!("{THE_DOCUMENT_SAYS}\n{UNDER_IT} {}", or_nothing(was))
+    } else {
+        format!(
+            "{THE_DOCUMENT_SAYS}\n{SIGNED_WAS} {}\n{NOW} {}",
+            or_nothing(was),
+            or_nothing(is)
+        )
+    })
+}
+
 /// When it was changed, for its card: between which signatures, and whose covers what is there now.
 #[must_use]
 pub fn when(change: &Change, signed: &[SignedBy]) -> String {

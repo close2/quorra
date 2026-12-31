@@ -42,6 +42,7 @@ use crate::list_dialogue::ListOf;
 use crate::opened_for::OpenedOver;
 use crate::trace::{Topic, Trace};
 
+mod changes_since;
 mod clean_copies;
 mod closing;
 mod launch;
@@ -454,6 +455,9 @@ pub struct WindowState {
     pub strip: crate::signature_strip::Strip,
     /// Device pixels in a logical one, as the window was last sized.
     pub(crate) strip_scale: f32,
+    /// What was changed after the signatures of each open document, as far as it is found (ADR 11463).
+    /// Nothing is ever asked of it in a window that shows no strip.
+    pub signed_changes: crate::signed_changes::SignedChanges,
     /// The viewport in device pixels, which is the rectangle a transition's frames are drawn in.
     pub viewport: (u32, u32),
     /// The window as the core was last told it, which a page turn's drawing ahead draws into
@@ -813,6 +817,7 @@ impl WindowState {
             shown_page: 0,
             strip: crate::signature_strip::Strip::default(),
             strip_scale: 1.0,
+            signed_changes: crate::signed_changes::SignedChanges::default(),
             viewport: (1, 1),
             extent: None,
             ahead: Some(ahead),
@@ -1139,6 +1144,7 @@ impl WindowState {
             .or(self.sounds.interval());
         answers
             .into_iter()
+            .chain(self.signed_changes.interval())
             .chain(unsaved_changes::interval(self))
             .min()
     }
@@ -1376,7 +1382,14 @@ pub trait NativeWindow {
         }
         if known {
             self.state_mut().messages.expect(document, false);
+            changes_since::ask(self, document);
         }
+    }
+
+    /// Whether this window shows the strip beside the page: only then is a signed document compared with
+    /// what was signed.
+    fn shows_the_strip(&self) -> bool {
+        false
     }
 
     /// A file opened as `document`: nothing was said of it yet, and whether something will be is known
@@ -1879,7 +1892,11 @@ pub trait NativeWindow {
             // repaints from `Query::Frame`, and the repaint at the end of every pump has already
             // been scheduled by the time this arrives; and an undo that passed no edit is for a
             // window that keeps its edits beside its viewer, which this one does not (ADR 10167).
-            Event::Closed(document) => self.state_mut().messages.forget(document),
+            Event::Closed(document) => {
+                let state = self.state_mut();
+                state.messages.forget(document);
+                state.signed_changes.stop(document);
+            }
             Event::Damage(_) | Event::PassedNoEdit { .. } => {}
             Event::HeldInPlace { document, by } => {
                 let said = crate::past::held(by, &self.state().viewer.past(document));
@@ -3265,6 +3282,7 @@ pub trait NativeWindow {
     /// Beside `document`'s own file, which need not be the one in front, and the core is told once
     /// the bytes are on disk — the one thing that takes the unsaved mark off (ADR 8415).
     fn write_saved(&mut self, (document, save): (DocumentId, SaveNumber), bytes: &[u8]) {
+        let mut is_the_document = false;
         let said = self
             .path_of(document)
             .ok_or_else(|| {
@@ -3276,8 +3294,14 @@ pub trait NativeWindow {
                     Ok(None)
                 }
                 Some(copy) => crate::saving::copied(&copy.place, bytes).map(Some),
-                None => crate::saving::saved(&path, bytes).map(Some),
+                None => {
+                    is_the_document = true;
+                    crate::saving::saved(&path, bytes).map(Some)
+                }
             });
+        if is_the_document && said.is_ok() {
+            changes_since::ask_of_the_saved(self, document, || Ok(bytes.into()));
+        }
         if let Some(said) = said.transpose() {
             self.written((document, save), said);
         }
@@ -4430,6 +4454,7 @@ pub trait NativeWindow {
         self.take_the_sounds();
         self.take_the_conversions();
         clean_copies::look(self);
+        changes_since::look(self);
         unsaved_changes::look(self);
     }
 

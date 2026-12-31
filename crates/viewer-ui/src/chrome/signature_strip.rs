@@ -178,6 +178,14 @@ impl SignatureStrip<'_> {
             },
             if chosen { CARD_INK } else { DIMMED },
         );
+        // A flag has a pole at its left, which no plate has.
+        if plate.of.is_a_flag() {
+            rectangle(
+                list,
+                (x, y, 3.0 * scale, tall),
+                colour(plate.tone.colour(false)),
+            );
+        }
         let side = SHAPE * scale;
         let left = if self.shown.wide {
             x + 6.0 * scale

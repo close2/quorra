@@ -20,6 +20,9 @@ pub struct SignedBy {
     pub place: usize,
     /// The name, where there is one.
     pub name: Option<SignedName>,
+    /// The name typed into the file, Table 255's `/Name`, where the certificate states another: whoever
+    /// signed chose it, and nobody vouches for it.
+    pub typed: Option<String>,
     /// When, by the signer's own clock: what the signature states, or else what the file does. Nobody
     /// vouches for either (ISO 32000-2 Table 255's `/M`).
     pub at: Option<pdf_syntax::Date>,
@@ -328,6 +331,22 @@ pub(crate) fn name(stated: &Signature) -> Option<SignedName> {
         SignerName::Certificate(name) => SignedName::Certificate(name),
         SignerName::Dictionary(name) => SignedName::File(name),
     })
+}
+
+/// Table 255's `/Name` of `stated`, where its certificate states another name (ADR 11466). A name with
+/// other spaces or other capitals is the same one.
+pub(crate) fn typed(stated: &Signature) -> Option<String> {
+    let Some(SignedName::Certificate(certificate)) = name(stated) else {
+        return None;
+    };
+    let plain = |name: &str| {
+        name.split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let typed = stated.name.as_deref()?;
+    let is_another = !plain(typed).is_empty() && plain(typed) != plain(&certificate);
+    is_another.then(|| typed.to_owned())
 }
 
 /// When `stated` says it was made.

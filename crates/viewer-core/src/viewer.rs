@@ -1345,6 +1345,28 @@ impl Viewer {
         signed_revision::to_compare(self.documents.get(&document)?)
     }
 
+    /// How many pages were put into `document` since it opened: while that is another number than when a
+    /// file was compared, the places found in it are of other pages than the window has.
+    #[must_use]
+    pub fn pages_put_in(&self, document: DocumentId) -> usize {
+        self.documents
+            .get(&document)
+            .map_or(0, |open| open.view.appended_pages().len())
+    }
+
+    /// Whether somebody signed `document` in a way that a later version can be compared with: once its
+    /// report was made, and not for a document that is shown as it once was.
+    #[must_use]
+    pub fn was_signed(&self, document: DocumentId) -> bool {
+        self.documents.get(&document).is_some_and(|open| {
+            open.signed_view.is_none()
+                && open
+                    .about
+                    .get()
+                    .is_some_and(|about| !about.signed.is_empty())
+        })
+    }
+
     /// What a window may have to tell a person about `document`, in values and not in sentences
     /// (ADR 11213). Its signatures are among them once [`Command::Report`] was answered.
     ///

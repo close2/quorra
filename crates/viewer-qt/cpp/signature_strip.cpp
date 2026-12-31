@@ -8,6 +8,7 @@
 #include "window.h"
 
 #include <QAbstractButton>
+#include <QAccessible>
 #include <QApplication>
 #include <QEventLoop>
 #include <QKeyEvent>
@@ -128,7 +129,15 @@ protected:
         }
         painter.setPen(pen);
         painter.setBrush(underMouse() ? colours.color(QPalette::AlternateBase) : colours.color(QPalette::Base));
-        painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 5, 5);
+        const QRectF edges = QRectF(rect()).adjusted(1, 1, -1, -1);
+        const qreal round = plate_.flag ? 0.0 : 5.0;
+        painter.drawRoundedRect(edges, round, round);
+        if (plate_.flag && !plate_.picture.empty()) {
+            // A flag has a pole at its left, which no plate has.
+            const QtStroke& stroke = plate_.picture.front();
+            painter.fillRect(QRectF(edges.left(), edges.top(), 3.0, edges.height()),
+                             QColor(stroke.red, stroke.green, stroke.blue));
+        }
 
         const qreal left = wide_ ? 6.0 : (width() - kShape) / 2.0;
         painter.save();
@@ -204,6 +213,20 @@ void StripView::show(const QtStrip& strip)
         plate->show();
     }
     QWidget::show();
+}
+
+void StripView::tell(const QString& news)
+{
+    if (news.isEmpty() || !QAccessible::isActive()) {
+        return;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QAccessibleAnnouncementEvent event(this, news);
+#else
+    setAccessibleDescription(news);
+    QAccessibleEvent event(this, QAccessible::DescriptionChanged);
+#endif
+    QAccessible::updateAccessibility(&event);
 }
 
 void StripView::resizeEvent(QResizeEvent* event)
