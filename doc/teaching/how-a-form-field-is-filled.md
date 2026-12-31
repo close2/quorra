@@ -222,7 +222,8 @@ There are two shapes of window, and the difference is who draws the field.
   list of comments (ADR 11379) — to
   `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
   check box or radio set moved, a choice walked or its list opened (ADR 10053), a comment's box opened by
-  Enter (ADR 11354) — and then the key table
+  Enter (ADR 11354), the frame of *Black Out…* put on the page, moved, sized and kept while that tool is in the hand
+  (`crates/viewer-ui/src/bin/quorra/blackout.rs`, ADR 11410) — and then the key table
   for all four hosts (ADR 2092), in which a few keys are each system's own and Alt has rows of its own
   (ADR 11148). Which `winit` key is which of the table's is
   `crates/viewer-ui/src/winit_input.rs::stated`, one translation for both `winit` windows. The
@@ -335,7 +336,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379 and ADR 11427, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-host/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410 and ADR 11427, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-host/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -797,6 +798,11 @@ would leave out something the person did is refused whole and nothing is written
    every page shown and every edit, or none is written (`SaveError::Lacking`, ADR 10327), and where the
    tree leads to no page it states one over the pages found by searching and the window says so
    (`crates/pdf-model/src/view/writing/found_pages.rs`, ADR 10326).
+6. **Where places are marked to be blacked out, the window asks first.** A mark is an annotation in the same
+   update and takes nothing out of the file, so the save is held until the person says that the words may stay in it
+   (`crates/viewer-host/src/blackout.rs`, ADR 11411). *Take Them Out…* is the other way: the same bytes,
+   the field's value among them, go to the confined worker of item 4, which writes a new file without what is
+   marked, and the unsaved mark stays (`crates/viewer-host/src/blackout/taking_out.rs`, ADR 11451).
 
 **And the loop closes when the file is opened again.** §7.5.6 binds the reader too: "it shall build
 its cross-reference information in such a way that the most recent copy of each object shall be the
@@ -838,7 +844,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

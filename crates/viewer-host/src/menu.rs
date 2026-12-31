@@ -317,6 +317,8 @@ pub enum Does {
     Panel(Tab),
     /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
     WhatIChanged,
+    /// Something about the places to be blacked out, which no key states (ADR 11410).
+    BlackOut(crate::blackout::Act),
     /// The dialogue of *Save a Clean Copy…*, which no key states (ADR 11330).
     CleanCopy,
     /// The dialogue of *Save a Copy with a Password…*, which no key states (ADR 11375).
@@ -380,6 +382,12 @@ pub enum Needs {
     ToRedo,
     /// A list of what was changed, with what was taken back in it.
     Changes,
+    /// A word marked on the page, or one that was looked for.
+    AWord,
+    /// Places this person marked to be blacked out.
+    Marks,
+    /// Places marked to be blacked out, by this person or by whoever made the file.
+    AnyMark,
     /// A file that was saved more than once, and still holds what it was before.
     EarlierStates,
     /// A document that opened with a password.
@@ -408,6 +416,9 @@ impl Needs {
             Self::ToUndo => Some("There is no change to take back."),
             Self::ToRedo => Some("There is nothing taken back that could be done again."),
             Self::Changes => Some("You have changed nothing in this document."),
+            Self::AWord => Some(crate::blackout::NO_WORD),
+            Self::Marks => Some(crate::blackout::NO_MARKS),
+            Self::AnyMark => Some(crate::blackout::NOTHING_MARKED),
             Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
             Self::Password => Some(crate::locked::NO_PASSWORD),
             Self::ClosedTab => Some(crate::remembered::NO_CLOSED_TAB),
@@ -415,14 +426,22 @@ impl Needs {
         }
     }
 
+    /// Whether words are marked in the document `viewer` shows.
+    pub(crate) fn words_are_marked(viewer: &dyn crate::answering::Answering) -> bool {
+        matches!(
+            viewer.query(Query::Selection),
+            Answer::Selected(selected) if !selected.quads.is_empty()
+        )
+    }
+
     /// Whether it is there in `window` now.
     fn met(self, window: &WindowState) -> bool {
         match self {
             Self::Nothing => true,
-            Self::MarkedWords => matches!(
-                window.viewer.query(Query::Selection),
-                Answer::Selected(selected) if !selected.quads.is_empty()
-            ),
+            Self::MarkedWords => Self::words_are_marked(&window.viewer),
+            Self::AWord => crate::blackout::the_word(&window.viewer, &window.needle).is_some(),
+            Self::Marks => window.showing.black_out.marks().mine > 0,
+            Self::AnyMark => window.showing.black_out.marks().any(),
             Self::OpenBox => window.showing.noting.is_on_a_comment(),
             Self::HeldThing => window.showing.annotating.held().is_some(),
             Self::AnotherDocument => window.documents.len() > 1,
@@ -521,10 +540,12 @@ impl Entry {
             | Does::Tools(_)
             | Does::SavesTo(_)
             | Does::FoldTools
+            | Does::BlackOut(crate::blackout::Act::Fill(_))
             | Does::SignatureLayer
             | Does::Remembered(Wants::Remember)
             | Does::NullFontSubstitute => true,
             Does::Files(_)
+            | Does::BlackOut(_)
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
@@ -562,7 +583,11 @@ impl Entry {
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::SignatureLayer => Some(window.strip.is_on()),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
+            Does::BlackOut(crate::blackout::Act::Fill(fill)) => {
+                Some(window.showing.annotating.fill() == fill)
+            }
             Does::Files(_)
+            | Does::BlackOut(_)
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
@@ -677,6 +702,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::RotateView(_)
         | Does::Panel(_)
         | Does::WhatIChanged
+        | Does::BlackOut(_)
         | Does::CleanCopy
         | Does::LockedCopy
         | Does::UnlockedCopy
@@ -772,6 +798,7 @@ pub fn decided(
         Does::RotateView(asked) => Decided::Send(Command::RotateView(asked)),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
+        Does::BlackOut(act) => Decided::Window(WindowAct::BlackOut(act)),
         Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
         Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
         Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),

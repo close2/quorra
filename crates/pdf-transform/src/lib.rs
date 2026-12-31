@@ -707,6 +707,9 @@ pub enum Plan {
     Weigh(weigh::WeighPlan),
     /// One document's `/Redact` annotations applied — ISO 32000-2 §12.5.6.23, `doc/questions/A64`.
     Redact(redact::RedactPlan),
+    /// The same for the person who marked the places at a window: each place gets the colour it was
+    /// marked with, and the new file is read again for what went (ADRs 11450 and 11452).
+    BlackOut(redact::BlackOutPlan),
     /// One damaged document saved whole, and what was lost of it said (ADR 11220).
     Repair(repair::RepairPlan),
     /// One document written whole without what it still says of its past (ADR 11329).
@@ -741,6 +744,7 @@ impl Plan {
             Self::Smaller(plan) => plan.rewrite.source,
             Self::Weigh(plan) => plan.source,
             Self::Redact(plan) => plan.source,
+            Self::BlackOut(plan) => plan.redaction.source,
             Self::Repair(plan) => plan.source,
             Self::Clean(plan) => plan.source,
             Self::Protect(plan) => plan.source,
@@ -846,7 +850,7 @@ impl Plan {
             // §7.6.4.1 gives "the ability to change the document's passwords and access permissions"
             // to whoever opened it with the owner password, and no bit of Table 22 to anybody else.
             // Bit 4 is the nearest there is (ADR 11373).
-            Self::Redact(_) | Self::Protect(_) => Some(Operation::Modify),
+            Self::Redact(_) | Self::BlackOut(_) | Self::Protect(_) => Some(Operation::Modify),
             // The same reading, applied in place: Table 22 bit 11 is "[a]ssemble the document
             // (insert, rotate, or delete pages …)", and two of this verb's three edits are the
             // first and the third of those words. The third edit writes §14.3.3's entries, which
@@ -1471,6 +1475,8 @@ pub struct Report {
     /// did not hold (A65's provenance fence; the producer's `/RO` form is drawn, ADR 2868). It survives into RFC 0002 section 4.5's JSON so a caller reads
     /// exactly which of the clause's semantics the file does and does not carry.
     pub departures: Vec<Departure>,
+    /// What a person at a window is told of a removal, where [`Plan::BlackOut`] was asked for.
+    pub redaction: Option<redact::Account>,
     /// External programs this plan needs run, which [`apply`] will not run itself.
     ///
     /// **`doc/questions/A54`'s whole shape.** A configured remedy whose answer is an external
@@ -2267,6 +2273,7 @@ pub fn apply_protected(
                 | Plan::Optimize(_)
                 | Plan::Smaller(_)
                 | Plan::Redact(_)
+                | Plan::BlackOut(_)
                 | Plan::Repair(_)
                 | Plan::Protect(_)
         )
@@ -2343,8 +2350,16 @@ fn run_plan(
             smaller::at_most::run(plan, &opened, sinks, protect, budget, &mut report)?;
         }
         Plan::Weigh(plan) => weigh::run(*plan, first, budget, &mut report),
+        Plan::BlackOut(plan) => redact::run(
+            (&plan.redaction, budget.form_entries, true),
+            0,
+            &opened,
+            sinks,
+            protect,
+            &mut report,
+        )?,
         Plan::Redact(plan) => redact::run(
-            (plan, budget.form_entries),
+            (plan, budget.form_entries, false),
             0,
             &opened,
             sinks,

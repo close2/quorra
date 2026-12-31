@@ -323,6 +323,33 @@ fn every_carried_command_round_trips() {
             annotations: Vec::new(),
             deed: viewer_core::CommentDeed::Delete,
         }),
+        Command::Edit(Edit::Redact {
+            at: viewer_core::Marking::Selected,
+            fill: pdf_model::view::MarkFill::Black,
+        }),
+        Command::Edit(Edit::Redact {
+            at: viewer_core::Marking::Area {
+                from: (1.0, 2.0),
+                to: (30.5, 40.0),
+            },
+            fill: pdf_model::view::MarkFill::White,
+        }),
+        Command::Edit(Edit::Redact {
+            at: viewer_core::Marking::Places {
+                words: "Miller".to_owned(),
+                places: [viewer_core::Place {
+                    page: 12,
+                    quads: vec![[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]],
+                }]
+                .into(),
+            },
+            fill: pdf_model::view::MarkFill::Grey,
+        }),
+        Command::Edit(Edit::DiscardRedactions),
+        Command::Select(Selection::Between {
+            from: (1.5, 2.0),
+            to: (30.0, 4.0),
+        }),
         Command::Redo,
         Command::Extract {
             name: "attachment.txt".to_owned(),

@@ -66,6 +66,10 @@ impl Interpreter<'_> {
                 else {
                     continue;
                 };
+                let dict = self
+                    .view
+                    .framed(self.document, std::borrow::Cow::Owned(dict))
+                    .into_owned();
                 self.draw_annotation(&dict, entry.as_reference(), page, base);
             }
         }

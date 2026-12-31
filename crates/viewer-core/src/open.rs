@@ -375,6 +375,8 @@ pub(crate) struct Open {
     /// **And it moves by keyboard as well**: `Command::Focused` is that key's message and
     /// `pdf_model::tab_order` is Table 31's `/Tabs`, all five values.
     pub(crate) focus: Option<ObjectId>,
+    /// The marks for removal the file states on each page shown so far, by the page's object.
+    pub(crate) marks_in_file: BTreeMap<ObjectId, Vec<ObjectId>>,
     /// The files this document asked its host for and has not been given, each with the action that
     /// waits for it.
     pub(crate) awaited: crate::awaited::Awaited,
@@ -909,6 +911,18 @@ pub(crate) enum Done {
         /// [`Done::SetField`]'s, for the pathname the fill writes (ADR 4007).
         past_read_only: bool,
     },
+    /// §12.5.6.23's marks, each a page and quadrilaterals in **default user space**, resolved for
+    /// [`Self::Markup`]'s reason: a replay marks what was marked, whatever is selected by then.
+    Redact {
+        /// One entry for each mark, in page order.
+        places: Vec<(ObjectId, Vec<[f32; 8]>)>,
+        /// What will be painted there.
+        fill: pdf_model::view::MarkFill,
+        /// The words there, or nothing for an area.
+        words: String,
+    },
+    /// Every mark of this session taken back.
+    DiscardRedactions,
     /// §12.5.6.10's markup, over quadrilaterals in **default user space**.
     Markup {
         /// The pages it was added to, in page order, each with the quadrilaterals of its own
@@ -1114,6 +1128,8 @@ impl Done {
             | Self::SetInformation { .. }
             | Self::TakeOutMetadata { .. }
             | Self::Markup { .. }
+            | Self::Redact { .. }
+            | Self::DiscardRedactions
             | Self::FreeText { .. }
             | Self::SetFreeText { .. }
             | Self::SetNoteText { .. }
@@ -1141,6 +1157,8 @@ impl Done {
             | Self::SetInformation { .. }
             | Self::TakeOutMetadata { .. }
             | Self::Markup { .. }
+            | Self::Redact { .. }
+            | Self::DiscardRedactions
             | Self::FreeText { .. }
             | Self::SetFreeText { .. }
             | Self::SetNoteText { .. }
@@ -1156,6 +1174,14 @@ impl Done {
             | Self::TakeOut { .. } => None,
         }
     }
+}
+
+/// The view a document opens in: what the file states, and its marks for removal shown as marks
+/// (ADR 11410).
+fn view_of(document: &Document) -> ViewState {
+    let mut view = ViewState::of(document);
+    view.frame_the_marks(true);
+    view
 }
 
 /// The two sides of the unsaved mark a host and this crate tell each other (ADR 9527); whether the
@@ -1730,6 +1756,10 @@ impl Open {
     }
 
     /// [`Self::around`], for a document already shared — a parent §12.6.4.4's walk returned to.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each field, which read as the table they are"
+    )]
     pub(crate) fn around_shared(document: Arc<Document>) -> Self {
         let allowance = crate::viewer::allowance::Allowance::of(&document);
         let pages = Pages::new(&document);
@@ -1746,7 +1776,7 @@ impl Open {
         let stated_layout = pdf_model::viewer_preferences::Opening::stated_layout(&document);
         Self {
             opened: Arc::clone(&document),
-            view: ViewState::of(&document),
+            view: view_of(&document),
             document,
             stood: None,
             labels: OnceLock::new(),
@@ -1794,6 +1824,7 @@ impl Open {
             inside: None,
             hovered: None,
             focus: None,
+            marks_in_file: BTreeMap::new(),
             awaited: crate::awaited::Awaited::default(),
             submitted: crate::submitted::Submitted::default(),
             fragment_import: None,

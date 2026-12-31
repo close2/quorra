@@ -275,6 +275,15 @@ impl App {
             Reply::PutBack => self.want_the_changes_back(),
             Reply::ThrowAway => self.throw_the_changes_away(),
             Reply::KeepAnyway => self.keep_the_changes_anyway(),
+            Reply::SaveMarked(yes) => self.save_marked(yes),
+            Reply::MarkFound(yes) => self.mark_the_found(yes),
+            Reply::OpenTheNewFile => {
+                let front = self.documents.focused();
+                self.messages.withdraw(Some(front), Subject::CleanCopy);
+                if let Some(path) = self.cleaner.new_file_of(front) {
+                    self.open_one(path);
+                }
+            }
             Reply::RememberFiles(on) => self.remember_files(on),
             Reply::GoToPage(page) => self.go_where_the_person_stopped(page),
         }

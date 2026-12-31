@@ -436,10 +436,21 @@ impl CommentList {
             .iter()
             .filter(|row| matches!(row, RowId::Comment(..)))
             .count();
-        let many = |many: usize| match many {
-            1 => "1 comment".to_owned(),
-            many => format!("{many} comments"),
-        };
+        let marks = self
+            .pages
+            .values()
+            .flat_map(|held| &held.entries)
+            .filter(|entry| entry.to_black_out)
+            .count();
+        let all = [
+            (self.held.saturating_sub(marks), "comment", "comments"),
+            (marks, "black-out mark", "black-out marks"),
+        ]
+        .into_iter()
+        .filter(|(many, what, _)| *many > 0 || (marks == 0 && *what == "comment"))
+        .map(|(many, one, more)| crate::message_line::about::counted(many, one, more))
+        .collect::<Vec<_>>()
+        .join(" and ");
         let pages = self.reader.as_ref().map_or(0, |reader| reader.page_count());
         let read = self.pages.len();
         let left_out = self
@@ -451,9 +462,9 @@ impl CommentList {
             return crate::panel::NO_COMMENTS.to_owned();
         }
         let mut said = vec![if self.sought.is_empty() {
-            many(self.held)
+            all
         } else {
-            format!("{shown} of {}", many(self.held))
+            format!("{shown} of {all}")
         }];
         if self.walk.is_some() && read < pages {
             said.push(format!("{read} of {pages} pages read"));

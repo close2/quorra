@@ -995,6 +995,8 @@ void MainWindow::buildFindBar()
         // bar at all, which is why full screen is asked about first.
         if (!host_->chrome().full_screen && find_->isVisible()) {
             find_->hide();
+            // Back to the page, and not to whatever follows the hidden field in the window's order.
+            page_->setFocus();
             needle_->clear();
             Busy guard(busy_);
             host_->find_stop();

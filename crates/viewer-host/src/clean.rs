@@ -18,7 +18,7 @@ use viewer_core::DocumentId;
 
 use crate::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 use crate::locked::NewLock;
-use crate::message_line::{Saying, about};
+use crate::message_line::{Messages, Reply, Saying, Subject, about};
 
 pub use runner::{Cleaner, Finished, Made};
 
@@ -43,6 +43,8 @@ pub enum Copying {
     Locked(NewLock),
     /// One that needs none, of a document that does.
     Unlocked,
+    /// One without what is under the marks ([`crate::blackout`]).
+    BlackedOut,
 }
 
 impl Copying {
@@ -53,6 +55,7 @@ impl Copying {
             Self::Clean(_) => PLACE_TITLE,
             Self::Locked(_) => "Save this document with a password",
             Self::Unlocked => "Save this document without a password",
+            Self::BlackedOut => "Save a new file without what is marked",
         }
     }
 
@@ -68,6 +71,7 @@ impl Copying {
             Self::Clean(_) => ".clean.pdf",
             Self::Locked(_) => ".with-password.pdf",
             Self::Unlocked => ".without-password.pdf",
+            Self::BlackedOut => ".blacked-out.pdf",
         };
         let name = crate::saving::named_after(path, ending).unwrap_or_default();
         (directory, name)
@@ -214,11 +218,24 @@ pub fn is_signed(viewer: &viewer_core::Viewer) -> bool {
     )
 }
 
+/// Takes away the lines that `saying`, [`landed`]'s, answers: that the copy is being made, and, where a new
+/// file is there without what was marked, that nothing is removed yet. That one comes back with the next
+/// change to the marks, which the document still has.
+pub fn withdraw_the_answered(messages: &mut Messages, document: DocumentId, saying: &Saying) {
+    messages.withdraw(Some(document), saying.subject);
+    if saying.offers(Reply::OpenTheNewFile) {
+        messages.withdraw(Some(document), Subject::Marks);
+    }
+}
+
 /// Writes a finished copy at the place the person chose, and answers what is said of it.
 #[must_use]
 pub fn landed(finished: &Finished) -> Saying {
     let copying = &finished.copying;
     let made = match &finished.made {
+        Err(_) if !finished.account.kept.is_empty() => {
+            return crate::message_line::taken_out::not_done(&finished.account);
+        }
         Err(why) => return about::no_copy(copying, why),
         Ok(None) => return about::copy_stopped(copying),
         Ok(Some(made)) => made,
@@ -228,7 +245,7 @@ pub fn landed(finished: &Finished) -> Saying {
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     match crate::saving::copied(&finished.place, &made.bytes) {
-        Ok(_) => about::copy_made(copying, &name, made),
+        Ok(_) => about::copy_made(copying, &name, made, &finished.account),
         Err(why) => about::no_copy(copying, &why),
     }
 }

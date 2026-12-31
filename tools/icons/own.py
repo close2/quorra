@@ -206,7 +206,7 @@ DRAWINGS = {
     "Sign Several…": sign_several,
     "Wavy Underline": wavy_underline,
     "Stamp": stamp,
-    "Redact…": redact,
+    "Black Out…": redact,
     "Mark Every Page…": mark_every_page,
     "Remove an Attached File…": remove_attached_file,
 }

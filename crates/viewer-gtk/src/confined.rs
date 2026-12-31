@@ -832,8 +832,10 @@ impl ConfinedWindow {
             }
         });
         let me = Rc::downgrade(this);
-        entry.connect_activate(move |_| {
+        entry.connect_activate(move |entry| {
             if let Some(this) = me.upgrade() {
+                // The change is told a moment after the last key, and Enter may come before it.
+                this.borrow_mut().retype(entry.text().to_string());
                 this.borrow_mut().find_next(false);
             }
         });
@@ -1391,7 +1393,8 @@ impl ConfinedWindow {
             | WindowAct::SignedRevision
             | WindowAct::Note
             | WindowAct::InTheBox(_)
-            | WindowAct::Decide(_) => self.say(NOT_IN_THIS_WINDOW),
+            | WindowAct::Decide(_)
+            | WindowAct::BlackOut(_) => self.say(NOT_IN_THIS_WINDOW),
             // What its worker answers holds no word of how a signature stands (ADR 11427).
             WindowAct::SignatureLayer | WindowAct::IsThisSigned => {
                 self.say(viewer_host::signature_strip::NOT_IN_THIS_WINDOW);

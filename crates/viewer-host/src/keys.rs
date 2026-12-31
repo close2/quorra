@@ -514,6 +514,9 @@ pub enum WindowAct {
     /// Show the panel at *What I Changed* ([`crate::past::rows`]), which stands under
     /// [`crate::Tab::Document`]. No key states it; the *Edit* menu does (ADR 11280).
     ShowChanges,
+    /// Black something out: mark it, look for every place of a word, or take the marks back
+    /// ([`crate::blackout::in_a_window::act`]). No key states it; the *Edit* menu does (ADR 11410).
+    BlackOut(crate::blackout::Act),
     /// The list of the states the file was saved in ([`crate::earlier_states`]), whose answer opens one
     /// to be read. No key states it; the *Document* menu does (ADR 11332).
     EarlierStates,

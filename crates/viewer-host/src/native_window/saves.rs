@@ -130,7 +130,7 @@ pub(super) fn say_what_is_still_there(
 }
 
 /// What the window holds of `document`, in front or parked.
-pub(super) fn showing(
+pub(crate) fn showing(
     state: &mut super::WindowState,
     document: DocumentId,
 ) -> Option<&mut super::Showing> {

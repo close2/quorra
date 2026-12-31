@@ -618,11 +618,9 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
-        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
-        if matches!(key, viewer_host::Key::Enter)
-            && held == viewer_host::Modifiers::default()
-            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
-        {
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313), and
+        // the frame of *Black Out…* moves by the arrows (ADR 11410).
+        if let Some(pointed) = viewer_host::annotating::tool_key(self, key, held) {
             self.after_the_gesture(pointed);
             self.settle();
             return (ActKind::Nothing, 0.0);
@@ -1438,6 +1436,12 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
+            WindowAct::BlackOut(act) => {
+                // The dialogue before the removal is one the header has no act for.
+                if viewer_host::blackout::in_a_window::act(self, act).is_some() {
+                    self.say_why_not(viewer_host::blackout::NO_REMOVER);
+                }
+            }
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
             WindowAct::SignatureLayer | WindowAct::IsThisSigned => self.about_the_signatures(act),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put

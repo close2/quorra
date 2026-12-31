@@ -23,6 +23,9 @@ const MOST_OF_AN_ANSWER: usize = 300;
 /// The most characters of one comment a search looks through.
 const MOST_SOUGHT: usize = 20_000;
 
+/// Said of a mark the file brought.
+const ALREADY: &str = "in this file already";
+
 /// A comment and its answers, as a row says them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -50,6 +53,9 @@ pub struct Entry {
     pub more: usize,
     /// Whether nobody has done with it: no state that stands is done, rejected or cancelled.
     pub open: bool,
+    /// Whether it is no comment but a place to be blacked out (ISO 32000-2 §12.5.6.23), which nobody
+    /// answers or settles (ADR 11413).
+    pub to_black_out: bool,
     /// Whether it can be given another colour (ADR 11380).
     pub coloured: bool,
     /// The whole of it for a screen reader.
@@ -122,9 +128,17 @@ impl Entry {
         for answer in &mut answers {
             answer.words = cut(&answer.words, MOST_OF_AN_ANSWER);
         }
+        let to_black_out = comment.kind == Thing::Redaction;
         // The kind stands in the head only where nobody signed: a highlight shows what it is by its
-        // colour and its marked words.
-        let head = [if who.is_empty() { kind } else { &who }, when.as_str()]
+        // colour and its marked words. A place to be blacked out always says that it is one, and whether
+        // the file brought it.
+        let named = match (to_black_out, comment.marked_in_file) {
+            (true, true) => format!("{}, {ALREADY}", capitalised(kind)),
+            (true, false) => capitalised(kind),
+            (false, _) if who.is_empty() => kind.to_owned(),
+            (false, _) => who.clone(),
+        };
+        let head = [named.as_str(), when.as_str()]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -135,6 +149,7 @@ impl Entry {
             note: comment.note,
             colour: comment
                 .colour
+                .filter(|_| !to_black_out)
                 .map(|colour| colour.map(crate::panel::eight_bits)),
             head,
             words: cut(&words, MOST_IN_A_ROW),
@@ -156,6 +171,7 @@ impl Entry {
                 CommentState::Rejected,
                 CommentState::Cancelled,
             ]),
+            to_black_out,
             coloured: matches!(comment.kind, Thing::Note | Thing::Marked(_)),
             spoken: String::new(),
             who,
@@ -169,7 +185,7 @@ impl Entry {
             sought: folded(&sought.chars().take(MOST_SOUGHT).collect::<String>()),
         };
         entry.spoken = entry.said();
-        if entry.marked.is_empty() && (entry.words.is_empty() || !entry.coloured) {
+        if !to_black_out && entry.marked.is_empty() && (entry.words.is_empty() || !entry.coloured) {
             // A shape has no words under it, and its colour does not say what it is.
             entry.marked = capitalised(kind);
         }
@@ -184,7 +200,7 @@ impl Entry {
     /// The row in one breath: what it is, whose, when, what it says, over which words, what was said
     /// of it and how many answers there are.
     fn said(&self) -> String {
-        let mut said = vec![if self.who.is_empty() {
+        let mut said = vec![if self.who.is_empty() || self.to_black_out {
             self.head.clone()
         } else {
             format!("{} by {}", self.kind, self.head)

@@ -75,6 +75,13 @@ pub(super) static TABLE: [Picture; 140] = [
         ribbon: None,
     },
     Picture {
+        command: "Black Out…",
+        mirrored: false,
+        menu: &OWN_REDACT_20,
+        row: &OWN_REDACT_20,
+        ribbon: Some(&OWN_REDACT_24),
+    },
+    Picture {
         command: "Build a Form",
         mirrored: false,
         menu: &FORM_MULTIPLE_20,
@@ -647,13 +654,6 @@ pub(super) static TABLE: [Picture; 140] = [
         menu: &SCAN_TEXT_16,
         row: &SCAN_TEXT_20,
         ribbon: Some(&SCAN_TEXT_32),
-    },
-    Picture {
-        command: "Redact…",
-        mirrored: false,
-        menu: &OWN_REDACT_20,
-        row: &OWN_REDACT_20,
-        ribbon: Some(&OWN_REDACT_24),
     },
     Picture {
         command: "Redo",

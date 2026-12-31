@@ -30,6 +30,7 @@ pub mod about;
 pub mod kept;
 pub mod room;
 pub(crate) mod signed;
+pub(crate) mod taken_out;
 pub mod told;
 
 #[cfg(test)]
@@ -95,6 +96,15 @@ pub enum Subject {
     LeftUnsaved,
     /// A file that did not open.
     NotOpened,
+    /// Whether a save is made although the text under the marks is in what it writes (ADR 11411).
+    SaveWithMarks,
+    /// Where a word stands in the whole document, to be blacked out there (ADR 11412).
+    EveryPlace,
+    /// A copy is being made in the worker, was made, or could not be: the answer to what a person asked,
+    /// before what stood already.
+    CleanCopy,
+    /// Places are marked to be blacked out, and nothing is removed yet (ADR 11411).
+    Marks,
     /// What a change does to the document's signatures.
     SignedAndChanged,
     /// How the document's signatures stand.
@@ -113,8 +123,6 @@ pub enum Subject {
     PageDiffers,
     /// Something was not written.
     NotSaved,
-    /// A clean copy is being made, or was.
-    CleanCopy,
     /// Something was saved, and not into the file itself.
     SavedBeside,
     /// Something was not done, since the document forbids it.
@@ -135,6 +143,8 @@ pub enum Subject {
     FilesInside,
     /// Something was written.
     Saved,
+    /// Why a button of a line can do nothing yet.
+    NotYet,
     /// Something was done though the document asks that it is not.
     DoneAnyway,
     /// The view was turned, and not the file.
@@ -158,10 +168,14 @@ impl Subject {
                 | Self::NotKept
                 | Self::SavedBeside
                 | Self::NotOpened
+                | Self::SaveWithMarks
+                | Self::EveryPlace
+                | Self::Marks
                 | Self::NotSaved
                 | Self::NotAllowed
                 | Self::HelperMissing
                 | Self::Saved
+                | Self::NotYet
                 | Self::CleanCopy
                 | Self::DoneAnyway
                 | Self::RememberFiles
@@ -208,6 +222,12 @@ pub enum Reply {
     /// What is changed in this document is kept against a crash although it has a password (ADR
     /// 11292).
     KeepAnyway,
+    /// Whether the save that waited is made with the marked text in it (ADR 11411).
+    SaveMarked(bool),
+    /// The file without what was marked is opened, beside the document it was made of (ADR 11452).
+    OpenTheNewFile,
+    /// Whether every place that was found is marked, or none (ADR 11412).
+    MarkFound(bool),
     /// Whether the files the person opens are remembered (ADR 11402).
     RememberFiles(bool),
     /// The page they stopped at, from zero, is shown (ADR 11404).
@@ -275,6 +295,24 @@ pub struct Message {
     document: Option<DocumentId>,
     /// When it goes, once it was looked at in front.
     goes: Option<Instant>,
+}
+
+impl Saying {
+    /// Whether one of its buttons gives `reply`.
+    #[must_use]
+    pub fn offers(&self, reply: Reply) -> bool {
+        self.acts
+            .iter()
+            .flatten()
+            .any(|act| act.does == ActDoes::Reply(reply))
+    }
+
+    /// Whether the line goes once it was there long enough to be read. What says that marked words are
+    /// gone stays until it is put away: it is what the person waited for, and has the new file's button.
+    fn goes_by_itself(&self) -> bool {
+        self.subject == Subject::NotYet
+            || (self.kind == Kind::Done && !self.offers(Reply::OpenTheNewFile))
+    }
 }
 
 impl Message {
@@ -401,6 +439,20 @@ impl Messages {
         self.raise(Some(document), name, saying)
     }
 
+    /// [`Self::raise`] for a line that counts something and stands as long as there is any: where one of
+    /// its subject stands it says this now, which is no other line and is not listed once more.
+    pub fn restate(&mut self, document: Option<DocumentId>, name: &str, saying: Saying) {
+        let standing = self.standing.iter_mut().find(|message| {
+            message.document == document && message.saying.subject == saying.subject
+        });
+        if let Some(message) = standing {
+            message.saying = saying;
+            self.changes = self.changes.saturating_add(1);
+        } else {
+            self.raise(document, name, saying);
+        }
+    }
+
     /// `document`'s page one is on the screen, so what is to be said of it may stand.
     pub fn page_seen(&mut self, document: DocumentId) {
         if self.seen.insert(document) {
@@ -441,7 +493,17 @@ impl Messages {
                 Some(of) => of == document && self.seen.contains(&of),
             })
             .collect();
-        shown.sort_by_key(|message| (message.saying.kind, message.saying.subject, message.number));
+        shown.sort_by_key(|message| {
+            // Why a button does nothing answers the press on it: behind another line it would be no
+            // answer, and it goes by itself.
+            let answers = message.saying.subject == Subject::NotYet;
+            (
+                !answers,
+                message.saying.kind,
+                message.saying.subject,
+                message.number,
+            )
+        });
         shown
     }
 
@@ -502,9 +564,9 @@ impl Messages {
         loop {
             let front = self.front(document).map(|front| {
                 let message = front.message;
-                (message.number, message.saying.kind)
+                (message.number, message.saying.goes_by_itself())
             });
-            let Some((number, Kind::Done)) = front.filter(|_| !self.held) else {
+            let Some((number, true)) = front.filter(|_| !self.held) else {
                 return Look {
                     changed,
                     again: None,

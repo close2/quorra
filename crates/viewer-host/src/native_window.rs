@@ -175,6 +175,8 @@ pub struct Showing {
     /// §12.5.6.6's rectangle or §12.5.6.15's file being put on the page: whether a press is the
     /// gesture's rather than the selection's ([`crate::Annotating`], ADR 4148).
     pub annotating: crate::Annotating,
+    /// The places marked to be blacked out, as the window's line has them.
+    pub black_out: crate::blackout::BlackOut,
     /// The box a note of this document is written, read and answered in (ADR 11354).
     pub noting: crate::noting::Noting,
     /// The list of every comment of this document (ADR 11378).
@@ -304,6 +306,7 @@ impl Showing {
             titled: None,
             measuring: crate::Measuring::default(),
             annotating: crate::Annotating::default(),
+            black_out: crate::blackout::BlackOut::default(),
             noting: crate::noting::Noting::default(),
             comments: crate::comment_list::CommentList::default(),
             marked_bar: crate::marked_bar::MarkedBar::default(),
@@ -337,6 +340,8 @@ impl Showing {
 pub struct WindowState {
     /// The state machine every host on this boundary drives.
     pub viewer: Viewer,
+    /// Whether Ctrl is down, as the core was last told, which a tool in the hand reads.
+    pub(crate) ctrl: bool,
     /// Everything this window holds about the document in front.
     pub showing: Showing,
     /// The documents this window has open, in the order the strip shows them.
@@ -797,6 +802,7 @@ impl WindowState {
             shelf: None,
             files: crate::remembered::Files::default(),
             save_held_for: None,
+            ctrl: false,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
             drawing: crate::Drawing::new(),
@@ -1146,7 +1152,16 @@ impl WindowState {
             .into_iter()
             .chain(self.signed_changes.interval())
             .chain(unsaved_changes::interval(self))
+            .chain(self.looks_for_places())
             .min()
+    }
+
+    /// When a search for every place of a word is looked at again, where one runs in any tab.
+    fn looks_for_places(&self) -> Option<std::time::Duration> {
+        std::iter::once(&self.showing)
+            .chain(self.documents.every_parked())
+            .any(|showing| showing.black_out.is_looking())
+            .then_some(crate::blackout::every_place::LOOK)
     }
 
     /// When the window should look at its pages again: the drawing thread's interval or the
@@ -1261,6 +1276,7 @@ pub trait NativeWindow {
             ListOf::CleanCopy(choosing) => choosing.asked(),
             ListOf::LockedCopy(told) => told.asked(),
             ListOf::UnlockedCopy(told) => told.asked_without(),
+            ListOf::TakeOut(taking) => taking.asked(),
             ListOf::Recent(listed) => crate::remembered::asked(listed),
             ListOf::EarlierStates => {
                 let state = self.state();
@@ -1330,6 +1346,7 @@ pub trait NativeWindow {
         let document = self.state().documents.focused();
         self.state_mut().messages.page_seen(document);
         self.say_what_stands();
+        crate::blackout::in_a_window::attend(self.state_mut());
         unsaved_changes::first_page_is_up(self);
         // The viewer is answered for a page before the window has put it up, and the list of the last
         // files is not so much as looked for until then (ADR 11402).
@@ -3688,6 +3705,9 @@ pub trait NativeWindow {
         if matches!(command, Command::Zoom { .. }) {
             self.hold_the_pictures();
         }
+        if let Command::Keys(keys) = &command {
+            self.state_mut().ctrl = keys.modifier;
+        }
         if crate::loading::may_turn(&command) {
             self.follow_the_face();
         }
@@ -3705,6 +3725,7 @@ pub trait NativeWindow {
             self.state_mut().viewer.handle(command).collect()
         };
         unsaved_changes::came(self, recorded.as_ref(), &mut events);
+        crate::blackout::in_a_window::attend(self.state_mut());
         self.prepare_what_waits();
         if let Some(note) = note {
             if self.message_row() > 0 {
@@ -4456,6 +4477,7 @@ pub trait NativeWindow {
         clean_copies::look(self);
         changes_since::look(self);
         unsaved_changes::look(self);
+        crate::blackout::in_a_window::look(self.state_mut());
     }
 
     /// The archive key: the conversion chosen already, or the choice put in front of the person
@@ -4552,7 +4574,9 @@ pub trait NativeWindow {
     /// told that it is already up. Every window's loop runs it before each command (ADR 5125).
     fn typing_ahead(&mut self, command: &Command) -> crate::typing::Ahead {
         use crate::typing::{Ahead, Step};
-        if saves::asks_where(self, command) {
+        if crate::blackout::in_a_window::holds_a_save(self, command)
+            || saves::asks_where(self, command)
+        {
             return Ahead::Held;
         }
         let state = self.state_mut();
@@ -4597,6 +4621,13 @@ pub trait NativeWindow {
         }
     }
 
+    /// `why` a button of the line can do nothing, said in the line itself, where the person looks.
+    fn say_why_not(&mut self, why: &str) {
+        let document = self.state().documents.focused();
+        self.raise(Some(document), crate::message_line::about::why_not(why));
+        self.say(why);
+    }
+
     /// The person answered a line that asks something.
     fn replied(&mut self, reply: crate::message_line::Reply) {
         use crate::message_line::{Reply, Subject};
@@ -4616,6 +4647,16 @@ pub trait NativeWindow {
             Reply::PutBack => unsaved_changes::wanted_back(self),
             Reply::ThrowAway => unsaved_changes::thrown_away(self),
             Reply::KeepAnyway => unsaved_changes::kept_anyway(self),
+            Reply::SaveMarked(yes) => crate::blackout::in_a_window::save_answered(self, yes),
+            Reply::MarkFound(yes) => crate::blackout::in_a_window::found_answered(self, yes),
+            Reply::OpenTheNewFile => {
+                self.state_mut()
+                    .messages
+                    .withdraw(Some(document), Subject::CleanCopy);
+                if let Some(path) = self.state().cleaner.new_file_of(document) {
+                    remembering::open_one(self, path);
+                }
+            }
             Reply::RememberFiles(on) => remembering::remember(self, on),
             Reply::GoToPage(page) => remembering::go_there(self, page),
         }

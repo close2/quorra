@@ -108,6 +108,8 @@ pub enum Tool {
     Note,
     /// The next press puts the chosen file's pin on the page.
     AttachedFile,
+    /// A drag marks words, or a place, to be blacked out.
+    BlackOut,
     /// A press takes hold of what is there.
     HeldThing,
     /// A press is a point of what is measured.
@@ -122,6 +124,7 @@ impl Tool {
             Self::TextBox => "Text Box",
             Self::Note => "Note",
             Self::AttachedFile => "Attach a File to a Page…",
+            Self::BlackOut => "Black Out…",
             Self::HeldThing => "Move or Resize",
             Self::Measure => "Measure",
         }
@@ -136,6 +139,7 @@ pub fn is_a_tool(entry: &Entry) -> bool {
         Tool::TextBox,
         Tool::Note,
         Tool::AttachedFile,
+        Tool::BlackOut,
         Tool::HeldThing,
         Tool::Measure,
     ]
@@ -645,7 +649,9 @@ pub fn look_of(
         aim: match hand {
             None => Aim::Nothing,
             Some(Tool::HeldThing) => Aim::Thing,
-            Some(Tool::TextBox | Tool::Note | Tool::AttachedFile | Tool::Measure) => Aim::Point,
+            Some(
+                Tool::TextBox | Tool::Note | Tool::AttachedFile | Tool::BlackOut | Tool::Measure,
+            ) => Aim::Point,
         },
         hidden: tools.hidden,
         steps: around.steps.clone(),
@@ -742,6 +748,8 @@ fn on_the_page(window: &WindowState) -> Option<Tool> {
         Some(Tool::Note)
     } else if annotating.is_carrying() {
         Some(Tool::AttachedFile)
+    } else if annotating.blacks_out() {
+        Some(Tool::BlackOut)
     } else {
         annotating.is_armed().then_some(Tool::TextBox)
     }
@@ -797,15 +805,7 @@ pub fn step_back(window: &mut WindowState) -> Option<&'static str> {
         &mut window.tools,
         &mut window.showing.measuring,
         &mut || on_the_page.then(|| annotating.step_back()),
-        &|| something_is_marked(viewer),
-    )
-}
-
-/// Whether words are marked in the document in front.
-fn something_is_marked(viewer: &dyn Answering) -> bool {
-    matches!(
-        viewer.query(Query::Selection),
-        Answer::Selected(selected) if !selected.quads.is_empty()
+        &|| crate::menu::Needs::words_are_marked(viewer),
     )
 }
 

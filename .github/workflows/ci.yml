@@ -35,6 +35,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Only a run of `main` saves a build cache (`save-if` beside each `rust-cache`). GitHub keeps ten
+# gigabytes for the whole repository and lets a branch read `main`'s caches but never another
+# branch's; one run's caches are about that size, so a branch that saves its own pushes out the ones
+# every branch could read. `print-windows` then built from nothing, 38 minutes instead of 22, and ran
+# into its limit. `snapshot` saves none at all: it runs on `main` only, no branch would read it, and
+# its three builds from nothing took 34 to 36 minutes of the 70 they have.
+
 # The token reads the repository and nothing else: nothing in this file publishes, and every
 # third-party action below is pinned to a commit, with its release in a comment (ADR 7736).
 permissions:
@@ -64,6 +71,8 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The two native hosts bind two platforms, and a platform's development files are a
       # package manager's job rather than a Rust target's. `cargo clippy --workspace` builds
@@ -109,6 +118,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # A display for the tests that build a device. The software Vulkan driver is
       # installed further down and is what those tests draw with; this is for the moment
@@ -283,6 +294,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install lavapipe (software Vulkan), Xvfb and xwd
         run: |
           sudo apt-get update
@@ -345,6 +358,7 @@ jobs:
       # and would otherwise restore and save one cache between them.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: miri-${{ matrix.crate }}
 
       # Miri interprets rather than executes, so it cannot run the GPU backend or
@@ -391,6 +405,7 @@ jobs:
       # compiled the fuzz workspace's graph from nothing (ADR 2374).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: fuzz -> target
 
       # Building the fuzz targets every push is what stops them rotting: a target that no
@@ -468,6 +483,8 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The specifications, for the confined tests below, as `test` checks them out (ADR 5429).
       - name: The specifications' pinned commit
@@ -628,6 +645,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build the library the window loads
         run: cargo build --release -p viewer-ffi
@@ -906,7 +925,7 @@ jobs:
   print-windows:
     runs-on: windows-latest
     name: print-windows (silent print to PDF)
-    timeout-minutes: 45
+    timeout-minutes: 60  # a build from nothing takes 45; see `check` above
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -914,6 +933,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # `pdf-sandbox-worker` beside the examples: the check reads a printed page's JPEG strips
       # (`--raster --route gdi`) through the confined decoder (A1129), which it finds one
@@ -1523,6 +1544,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
 
       # The two native hosts bind two platforms' development files, exactly as the `check` and
       # `test` jobs above say. Only the Linux target builds them, so only it installs them.
@@ -1925,6 +1948,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: fontTools, fetched by digest
         run: |
@@ -2005,6 +2030,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: fontTools, fetched by digest
         run: |

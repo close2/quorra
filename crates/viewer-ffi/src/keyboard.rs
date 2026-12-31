@@ -516,11 +516,12 @@ impl ActKind {
             // The window carries these out itself and owes the box (ADR 11421); so does it with
             // the strip beside the page and its cards (ADR 11471).
             WindowAct::Note
+            | WindowAct::Remembered(_)
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_)
-            | WindowAct::Remembered(_)
             | WindowAct::SignatureLayer
-            | WindowAct::IsThisSigned => Self::Nothing,
+            | WindowAct::IsThisSigned
+            | WindowAct::BlackOut(_) => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
             }

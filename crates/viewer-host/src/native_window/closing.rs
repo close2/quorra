@@ -19,7 +19,11 @@ use crate::unsaved::{self, Closing};
 /// [`NativeWindow::may_close`].
 pub(super) fn may_close<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> bool {
     let document = window.state().documents.focused();
-    let Some(words) = unsaved::question(closing, &unsaved_in(window, closing)) else {
+    let Some(words) = unsaved::question(
+        closing,
+        &unsaved_in(window, closing),
+        &marked_in(window, closing),
+    ) else {
         super::unsaved_changes::closes(window.state_mut(), closing);
         return true;
     };
@@ -62,6 +66,26 @@ pub(super) fn answered<W: NativeWindow + ?Sized>(
     }
     super::unsaved_changes::closes(window.state_mut(), closing);
     window.close_unasked(closing);
+}
+
+/// The names of the documents `closing` closes in which the person marked places to be blacked out, in the
+/// strip's order: whether they were saved or not, what is under the marks is still there.
+fn marked_in<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> Vec<String> {
+    let state = window.state_mut();
+    let front = state.documents.focused();
+    let open: Vec<_> = state
+        .documents
+        .iter()
+        .map(|(id, label)| (id, label.to_owned()))
+        .collect();
+    open.into_iter()
+        .filter(|(id, _)| {
+            (*id == front || closing == Closing::Window)
+                && super::saves::showing(state, *id)
+                    .is_some_and(|showing| showing.black_out.marks().mine > 0)
+        })
+        .map(|(_, label)| label)
+        .collect()
 }
 
 /// The names of the documents `closing` would take unsaved work from, in the strip's order.

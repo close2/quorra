@@ -666,6 +666,25 @@ impl Viewer {
             .collect()
     }
 
+    /// What a drag between two points of the viewport marks: `None` where one of them is on no page, or
+    /// on a page without text.
+    pub(super) fn words_between(
+        &self,
+        open: &Open,
+        from: (f32, f32),
+        to: (f32, f32),
+    ) -> Option<crate::open::Chosen> {
+        let spot = |at| {
+            let (page, point) = self.page_point(open, at)?;
+            let offset = open.position_at(page, point)?;
+            Some(crate::open::Spot { page, offset })
+        };
+        Some(crate::open::Chosen {
+            from: spot(from)?,
+            to: spot(to)?,
+        })
+    }
+
     /// Maps a viewport point to the display list's own coordinates.
     ///
     /// The half of [`Self::user_space`] that stops before the page's own transform: the display

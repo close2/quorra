@@ -161,7 +161,7 @@ fn marked_words_go_into_the_find_bar() {
                 "Strike Out",
                 "Note"
             ],
-            vec!["Find…"]
+            vec!["Find…", "Black Out…"]
         ]
     );
     assert_eq!(pictured, 2);
