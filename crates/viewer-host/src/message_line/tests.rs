@@ -116,6 +116,7 @@ fn made(left: &[&str]) -> crate::clean::Made {
         bytes: vec![0; 1200],
         before: 5_200_000,
         left: left.iter().map(|&left| left.to_owned()).collect(),
+        stay: Vec::new(),
         files: left.len(),
         signatures: left.len(),
     }
@@ -200,6 +201,15 @@ fn of_the_copies() -> Vec<Saying> {
         about::copy_stopped(&clean()),
         about::copy_made(&clean(), "letter.clean.pdf", &made(&[]), &plain),
         about::copy_made(&clean(), "letter.clean.pdf", &made(&["2 note(s)"]), &plain),
+        about::copy_made(
+            &clean(),
+            "letter.clean.pdf",
+            &crate::clean::Made {
+                stay: vec!["3 that the file holds no picture of".to_owned()],
+                ..made(&[])
+            },
+            &plain,
+        ),
         about::copy_made(&Copying::Unlocked, "letter.pdf", &made(&[]), &plain),
         about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &plain),
         about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &still),

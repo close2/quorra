@@ -105,10 +105,15 @@ pub struct Tick {
 
 /// The ticks, in the order they stand in: one for each part of [`Without`]. What this program cannot
 /// leave out yet has none (ADR 11330).
-pub const TICKS: [Tick; 4] = [
+pub const TICKS: [Tick; 5] = [
     Tick {
         label: "Without notes",
         sentence: "Comments, marks, drawings, stamps and text boxes on the pages are left out.",
+    },
+    Tick {
+        label: "Notes and fields become part of the page",
+        sentence: "The pages look the same, and nobody can change, fill or answer anything on them. What a \
+                   note says when it is opened is left out.",
     },
     Tick {
         label: "Without who and when",
@@ -210,9 +215,16 @@ impl Choosing {
     /// What the copy leaves out, as ticked.
     #[must_use]
     pub const fn chosen(&self) -> Without {
-        let [notes, who_and_when, hidden_layers, picture_dots] = self.ticked;
+        let [
+            notes,
+            notes_and_fields,
+            who_and_when,
+            hidden_layers,
+            picture_dots,
+        ] = self.ticked;
         Without {
             notes,
+            notes_and_fields,
             who_and_when,
             hidden_layers,
             picture_dots,
@@ -285,20 +297,37 @@ mod tests {
         };
         let nothing = Without::default();
         let notes = TICKS.iter().position(|tick| tick.label.contains("notes"));
+        let fields = TICKS.iter().position(|tick| tick.label.contains("fields"));
         let who = TICKS.iter().position(|tick| tick.label.contains("who"));
         let layers = TICKS.iter().position(|tick| tick.label.contains("layers"));
         let pictures = TICKS
             .iter()
             .position(|tick| tick.label.contains("pictures"));
-        let [Some(notes), Some(who), Some(layers), Some(pictures)] = [notes, who, layers, pictures]
+        let [
+            Some(notes),
+            Some(fields),
+            Some(who),
+            Some(layers),
+            Some(pictures),
+        ] = [notes, fields, who, layers, pictures]
         else {
-            unreachable!("four ticks")
+            unreachable!("five ticks")
         };
         assert_eq!(
-            [ticked(notes), ticked(who), ticked(layers), ticked(pictures)],
+            [
+                ticked(notes),
+                ticked(fields),
+                ticked(who),
+                ticked(layers),
+                ticked(pictures)
+            ],
             [
                 Without {
                     notes: true,
+                    ..nothing
+                },
+                Without {
+                    notes_and_fields: true,
                     ..nothing
                 },
                 Without {

@@ -78,6 +78,7 @@ pub mod named_page;
 mod narrowing;
 pub use pdf_colour::print_conversion;
 pub mod navigation;
+pub mod on_the_page;
 pub mod optional_content;
 pub mod outline;
 pub mod output_intent;

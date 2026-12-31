@@ -12,6 +12,8 @@
 //!   anew (§12.8.1);
 //! - ***without notes***: §12.5.6.2's markup annotations, with their replies and windows
 //!   ([`notes`]);
+//! - ***notes and fields become part of the page***: the page's content draws what they show, and
+//!   they are gone ([`joined`]);
 //! - ***without who and when***: the author, the programs and the dates ([`traces`]);
 //! - ***without hidden layers***: what the document's own configuration hides, with its names
 //!   (`layers`);
@@ -31,6 +33,7 @@
 //! ([`CopyEncryption::Carried`]), so both of its passwords open it. No other verb of this crate does
 //! that: a piece or a merge is another document, and this is the same one.
 
+pub mod joined;
 pub(crate) mod layers;
 pub mod notes;
 pub mod read_again;
@@ -69,6 +72,8 @@ pub struct CleanPlan {
 pub struct Without {
     /// Notes, marks, drawings, stamps and text boxes put on the pages.
     pub notes: bool,
+    /// Notes and fields as such: the page itself shows what they showed.
+    pub notes_and_fields: bool,
     /// The author, the programs and the dates.
     pub who_and_when: bool,
     /// The layers that are hidden, with everything on them.
@@ -90,6 +95,8 @@ pub struct Cleaned {
     pub after: u64,
     /// How many notes were left out.
     pub notes: usize,
+    /// How many notes and fields are part of their page, and why others are not.
+    pub joined: joined::Joined,
     /// How many hidden layers were left out.
     pub layers: usize,
     /// How many signatures the copy no longer has.
@@ -109,6 +116,8 @@ pub enum Left {
     Loose(usize),
     /// So many notes.
     Notes(usize),
+    /// So many notes and fields that the page could show itself.
+    NotesAndFields(usize),
     /// So many layers that nobody is shown.
     HiddenLayers(usize),
     /// So many places still say who or when, or keep a program's private data.
@@ -125,6 +134,9 @@ impl Left {
                 format!("{many} piece(s) of the file that nothing shows any more")
             }
             Self::Notes(many) => format!("{many} note(s)"),
+            Self::NotesAndFields(many) => {
+                format!("{many} note(s) or field(s) that could be part of the page")
+            }
             Self::HiddenLayers(many) => format!("{many} hidden layer(s)"),
             Self::Traces(many) => {
                 format!("{many} place(s) that say who made something, with what, or when")
@@ -135,6 +147,9 @@ impl Left {
 
 /// The word a line begins with that names something still in the copy ([`Cleaned::lines`]).
 pub const LEFT: &str = "still there: ";
+/// The word a line begins with that says of some notes and fields why they are not part of the page
+/// ([`Cleaned::lines`]).
+pub const NOT_JOINED: &str = "still notes or fields: ";
 /// The word the line of the files inside begins with ([`Cleaned::lines`]).
 pub const FILES: &str = "files inside: ";
 
@@ -150,6 +165,17 @@ impl Cleaned {
         if self.notes > 0 {
             lines.push(format!("notes left out: {}", self.notes));
         }
+        if self.joined.joined > 0 {
+            lines.push(format!(
+                "notes and fields made part of the page: {}",
+                self.joined.joined
+            ));
+        }
+        lines.extend(
+            self.joined
+                .sentences()
+                .map(|sentence| format!("{NOT_JOINED}{sentence}")),
+        );
         if self.layers > 0 {
             lines.push(format!("hidden layers left out: {}", self.layers));
         }
@@ -171,6 +197,14 @@ impl Cleaned {
             ("bytes_before".to_owned(), Value::bytes(self.before)),
             ("bytes_after".to_owned(), Value::bytes(self.after)),
             ("notes_left_out".to_owned(), Value::count(self.notes)),
+            (
+                "notes_and_fields_made_part_of_the_page".to_owned(),
+                Value::count(self.joined.joined),
+            ),
+            (
+                "still_notes_or_fields".to_owned(),
+                Value::Array(self.joined.sentences().map(Value::text).collect()),
+            ),
             (
                 "hidden_layers_left_out".to_owned(),
                 Value::count(self.layers),
@@ -230,6 +264,10 @@ pub(crate) fn run(
     let mut notes = 0;
     if plan.without.notes {
         (standing, notes) = notes::without(&standing)?;
+    }
+    let mut joined = joined::Joined::default();
+    if plan.without.notes_and_fields {
+        (standing, joined) = joined::joined(standing, root)?;
     }
     let mut layers = 0;
     if plan.without.hidden_layers {
@@ -292,6 +330,7 @@ pub(crate) fn run(
         before: u64::try_from(document.bytes().len()).unwrap_or(u64::MAX),
         after: u64::try_from(again.bytes().len()).unwrap_or(u64::MAX),
         notes,
+        joined,
         layers,
         signatures: unsigning.signed().len(),
         files: found.files,

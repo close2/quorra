@@ -28,6 +28,7 @@ const NEW: &str = "Grace Hopper";
 /// Every tick.
 const EVERYTHING: Without = Without {
     notes: true,
+    notes_and_fields: true,
     who_and_when: true,
     hidden_layers: true,
     picture_dots: true,

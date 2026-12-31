@@ -87,6 +87,7 @@ fn a_stopped_copy_is_none() {
 fn the_ticks_are_flags() {
     let every = Without {
         notes: true,
+        notes_and_fields: true,
         who_and_when: true,
         hidden_layers: true,
         picture_dots: true,
@@ -96,6 +97,7 @@ fn the_ticks_are_flags() {
         [
             "clean",
             "--without-notes",
+            "--notes-into-pages",
             "--without-who-and-when",
             "--without-hidden-layers",
             "--smaller-pictures",

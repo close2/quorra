@@ -161,7 +161,7 @@ pub(super) fn without(document: Document, root: ObjectId) -> Result<(Document, u
     }
     if boxes {
         // Read from the document as it came, whose groups are the ones the configuration names.
-        standing = crate::unsigned::without_those(standing, root, &|annotation| {
+        standing = crate::unsigned::without_those(standing, root, &|_, annotation| {
             hidden.annotation(&document, annotation)
         });
     }

@@ -1818,9 +1818,17 @@ function Show-Papers([string]$look) {
       $kinds = { $_.Kind -eq 'CheckBox' }
       $null = Wait-For $id $kinds
       $ticks = @(Read-Elements $id | Where-Object $kinds)
-      Verdict ($ticks.Count -eq 4 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
-        'a clean copy asks with four ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
+      Verdict ($ticks.Count -eq 5 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
+        'a clean copy asks with five ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
       Shoot "$look-clean-copy"
+      Type-Keys '{TAB} '
+      $toggle = [System.Windows.Automation.TogglePattern]
+      $part = Wait-For $id { $_.Name -eq 'Notes and fields become part of the page' -and $_.Kind -eq 'CheckBox' }
+      $state = (Get-Pattern $part $toggle).Current.ToggleState
+      Verdict ($state -eq 'On' -and (Get-Focus) -eq "CheckBox '$($part.Name)'") 'Tab goes to the second, and a space ticks it' "$state, the keyboard at $(Get-Focus)"
+      $cut = @(Get-CutButtons $id $look)
+      Verdict ($cut.Count -eq 0) 'and every word of its buttons can be read' ($cut -join '; ')
+      Shoot "$look-clean-copy-ticked"
       Type-Keys '{ESC}'
     }
     Step "a password for a copy in $look" {
