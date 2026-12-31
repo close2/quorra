@@ -90,6 +90,23 @@ impl StepPlace {
 }
 
 impl StepPlaceReader {
+    /// The first page of `open`, as its file has it: nothing a person typed or put there is on it. Nothing
+    /// for a document that is encrypted, which leaves no picture of itself anywhere.
+    pub(crate) fn of_the_first_page(open: &Open) -> Option<Self> {
+        let document = Arc::clone(&open.document);
+        if document.is_encrypted() {
+            return None;
+        }
+        Some(Self {
+            view: pdf_model::view::ViewState::of(&document),
+            fonts: Arc::clone(&open.fonts),
+            page: open.page(0)?,
+            place: None,
+            stop: Speculation::new(),
+            document,
+        })
+    }
+
     /// What stops a reading that nobody waits for any more.
     #[must_use]
     pub fn stop(&self) -> Speculation {

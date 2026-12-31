@@ -4065,6 +4065,11 @@ void quorra_start_free(quorra_start *start);
 size_t quorra_start_len(const quorra_start *start);
 /* Whether the file in `row` is gone: it can only be forgotten. */
 int32_t quorra_start_gone(const quorra_start *start, size_t row, bool *gone);
+/* The small picture of a file's first page, read and freed as a page's quorra_thumbnail is: one small file of
+ * this program's own read from the disk, so a window asks once it stands without them, a row at a time (ADR
+ * 11536). Shown at half its pixels, no wider than 54 logical ones and no higher than 72. QUORRA_NO_ANSWER
+ * where there is none, as for an encrypted file and one that is gone. */
+int32_t quorra_start_picture(const quorra_start *start, size_t row, quorra_thumbnail **picture);
 /* `part` is a QUORRA_START_*, and `row` is read for those that are a row's. Two-call idiom. */
 int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, char *out, size_t cap,
                           size_t *needed);

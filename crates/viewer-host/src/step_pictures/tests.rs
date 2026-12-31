@@ -95,13 +95,13 @@ fn inked(picture: &Small) -> usize {
     let wide = usize::try_from(picture.width).expect("small");
     let high = usize::try_from(picture.height).expect("small");
     let pixels = picture.rgba.as_chunks::<4>().0;
-    assert_eq!(pixels.len(), wide * high);
+    assert_eq!(pixels.len(), wide.saturating_mul(high));
     assert!(pixels.iter().all(|pixel| pixel[3] == 0xFF), "all opaque");
     pixels
         .chunks(wide)
-        .take(high - 1)
+        .take(high.saturating_sub(1))
         .skip(1)
-        .flat_map(|row| &row[1..wide - 1])
+        .flat_map(|row| &row[1..wide.saturating_sub(1)])
         .filter(|pixel| pixel[..3] != [0xFF; 3])
         .count()
 }

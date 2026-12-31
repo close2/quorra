@@ -49,6 +49,7 @@ impl App {
         for tab in tabs {
             self.remember_one_behind(tab);
         }
+        self.picture_the_files();
         self.say_what_went_wrong_with_the_files();
     }
 
@@ -62,7 +63,15 @@ impl App {
             let sum = self.sum_of(document);
             self.remembered
                 .arrived(document, &path, self.look.remember, sum);
+            self.picture_the_files();
         }
+    }
+
+    /// Has the small pictures drawn that the window without a document shows.
+    fn picture_the_files(&mut self) {
+        let tabs = self.documents.iter().map(|(tab, _)| tab);
+        self.remembered
+            .picture(&self.viewer, tabs, self.look.remember);
     }
 
     /// `document` shows `page`, from zero.
@@ -105,6 +114,9 @@ impl App {
         if remember == Remember::On {
             // The desktop's own list is for windows that have one.
             let _open = self.remembered.begins();
+            self.picture_the_files();
+        } else {
+            self.remembered.ends();
         }
         self.say_what_went_wrong_with_the_files();
     }

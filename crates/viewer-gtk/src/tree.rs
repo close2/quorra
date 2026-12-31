@@ -217,13 +217,18 @@ fn logical(side: u32) -> i32 {
 
 /// `small` as something that is as large as its room, whatever the pixels of the screen are.
 fn in_its_room(small: &Small) -> Option<gdk::Paintable> {
+    #[expect(clippy::cast_precision_loss, reason = "less than a hundred")]
+    let room = (step_pictures::WIDE as f32, step_pictures::HIGH as f32);
+    as_large_as(small, room)
+}
+
+/// `small`, `wide` and `high` in the units a window is laid out in.
+pub(crate) fn as_large_as(small: &Small, (wide, high): (f32, f32)) -> Option<gdk::Paintable> {
     let texture = crate::page::thumbnail(&small.image())
         .inspect_err(|error| {
-            viewer_host::say!("note: a picture of what was changed cannot be shown: {error}");
+            viewer_host::say!("note: a small picture cannot be shown: {error}");
         })
         .ok()?;
-    #[expect(clippy::cast_precision_loss, reason = "less than a hundred")]
-    let (wide, high) = (step_pictures::WIDE as f32, step_pictures::HIGH as f32);
     let shot = gtk4::Snapshot::new();
     shot.append_texture(&texture, &gtk4::graphene::Rect::new(0.0, 0.0, wide, high));
     shot.to_paintable(Some(&gtk4::graphene::Size::new(wide, high)))
@@ -721,6 +726,33 @@ fn second_line(detail: &str, note: bool) -> gtk4::Label {
     second
 }
 
+/// The cells of a row, each beneath its heading.
+///
+/// Table 153's `/View D` asks for "all information in the Schema dictionary presented in a
+/// multi- column format", and `/View T` for a subset of the same fields. A `GtkGrid` of
+/// heading-and-value pairs is this toolkit's multi-column format; every other panel carries no
+/// cells at all and falls to the one detail line (ADR 1215).
+fn columns_of(row: &PanelRow) -> gtk4::Grid {
+    let columns = gtk4::Grid::new();
+    columns.set_column_spacing(12);
+    for (at, cell) in row.cells.iter().enumerate() {
+        let at = i32::try_from(at).unwrap_or(i32::MAX);
+        // Table 155's `/N` is "[t]he textual field name that shall be presented to the user",
+        // so the heading is the document's own word above the document's own value.
+        let heading = gtk4::Label::new(Some(&c_text::shown(&cell.heading)));
+        heading.set_xalign(0.0);
+        heading.set_ellipsize(pango::EllipsizeMode::End);
+        heading.add_css_class("dim-label");
+        heading.add_css_class("caption");
+        let value = gtk4::Label::new(Some(&c_text::shown(&cell.value)));
+        value.set_xalign(0.0);
+        value.set_ellipsize(pango::EllipsizeMode::End);
+        columns.attach(&heading, at, 0, 1, 1);
+        columns.attach(&value, at, 1, 1, 1);
+    }
+    columns
+}
+
 /// Builds the widgets for one row, which stands on `ground`, and wires what acting on it does.
 fn bind(
     item: &glib::Object,
@@ -798,33 +830,12 @@ fn bind(
         text.set_valign(gtk4::Align::Center);
     }
     text.append(&label);
-    // Table 153's `/View D` asks for "all information in the Schema dictionary presented in a
-    // multi- column format", and `/View T` for a subset of the same fields. A `GtkGrid` of
-    // heading-and-value pairs is this toolkit's multi-column format; every other panel carries no
-    // cells at all and falls to the one detail line (ADR 1215).
     if row.cells.is_empty() {
         if let Some(detail) = row.detail.as_deref() {
             text.append(&second_line(detail, row.note));
         }
     } else {
-        let columns = gtk4::Grid::new();
-        columns.set_column_spacing(12);
-        for (at, cell) in row.cells.iter().enumerate() {
-            let at = i32::try_from(at).unwrap_or(i32::MAX);
-            // Table 155's `/N` is "[t]he textual field name that shall be presented to the user",
-            // so the heading is the document's own word above the document's own value.
-            let heading = gtk4::Label::new(Some(&c_text::shown(&cell.heading)));
-            heading.set_xalign(0.0);
-            heading.set_ellipsize(pango::EllipsizeMode::End);
-            heading.add_css_class("dim-label");
-            heading.add_css_class("caption");
-            let value = gtk4::Label::new(Some(&c_text::shown(&cell.value)));
-            value.set_xalign(0.0);
-            value.set_ellipsize(pango::EllipsizeMode::End);
-            columns.attach(&heading, at, 0, 1, 1);
-            columns.attach(&value, at, 1, 1, 1);
-        }
-        text.append(&columns);
+        text.append(&columns_of(&row));
     }
     line.append(&text);
 

@@ -1475,6 +1475,13 @@ impl Viewer {
             })
     }
 
+    /// The first page of `document` as its file has it, to be read for a small picture that is kept: without
+    /// anything a person typed. Nothing for an encrypted document, and for one that is not open.
+    #[must_use]
+    pub fn first_page_of(&self, document: DocumentId) -> Option<crate::StepPlaceReader> {
+        crate::StepPlaceReader::of_the_first_page(self.documents.get(&document)?)
+    }
+
     /// A number that is another one whenever [`Self::past`] may answer another list, and 0 while
     /// nothing was done: what a window compares before it asks for the list again.
     #[must_use]

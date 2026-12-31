@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, pango};
+use viewer_host::remembered::pictures;
 use viewer_host::start::{
     DROP_HERE, FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, OPEN, Start, TITLE, lines,
 };
@@ -35,6 +36,8 @@ struct Window {
     remembered: gtk4::Box,
     /// What came of a press that opened nothing.
     says: gtk4::Label,
+    /// The rooms of the small pictures that were not looked for yet, the last document's first.
+    rooms: RefCell<Vec<(usize, gtk4::Overlay)>>,
 }
 
 fn show(app: &gtk4::Application, start: &Rc<RefCell<Start>>) {
@@ -85,6 +88,7 @@ fn show(app: &gtk4::Application, start: &Rc<RefCell<Start>>) {
         start: Rc::clone(start),
         remembered,
         says,
+        rooms: RefCell::default(),
     });
     me.list();
     let clicked = Rc::clone(&me);
@@ -150,9 +154,11 @@ impl Window {
         list.add_css_class("rich-list");
         list.set_size_request(280, -1);
         list.update_property(&[gtk4::accessible::Property::Label(LAST_FILES)]);
+        self.rooms.borrow_mut().clear();
         for (index, (gone, [name, when])) in rows.into_iter().enumerate() {
             list.append(&self.row(index, gone, &name, &when));
         }
+        self.rooms.borrow_mut().reverse();
         let me = Rc::clone(self);
         list.connect_row_activated(move |_, row| {
             if let Ok(row) = usize::try_from(row.index()) {
@@ -184,6 +190,23 @@ impl Window {
         });
         buttons.append(&button);
         self.remembered.append(&buttons);
+        self.picture_the_rows();
+    }
+
+    /// Puts the small pictures into their rooms, one a frame and from the second on: the window stands
+    /// before the first is read.
+    fn picture_the_rows(self: &Rc<Self>) {
+        let stood = std::cell::Cell::new(false);
+        let me = Rc::downgrade(self);
+        self.remembered.add_tick_callback(move |_, _| {
+            let Some(me) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if stood.replace(true) && !me.picture_one() {
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     fn row(self: &Rc<Self>, index: usize, gone: bool, name: &str, when: &str) -> gtk4::ListBoxRow {
@@ -199,6 +222,19 @@ impl Window {
         if gone {
             both.add_css_class("dim-label");
         }
+        let room = gtk4::Overlay::new();
+        room.set_size_request(side(pictures::WIDE), side(pictures::HIGH));
+        let page = gtk4::Image::builder()
+            .icon_name("x-office-document-symbolic")
+            .pixel_size(32)
+            .hexpand(true)
+            .accessible_role(gtk4::AccessibleRole::Presentation)
+            .css_classes(["dim-label"])
+            .build();
+        room.set_child(Some(&page));
+        across.append(&room);
+        self.rooms.borrow_mut().push((index, room));
+        both.set_valign(gtk4::Align::Center);
         across.append(&both);
         let forget = gtk4::Button::from_icon_name("window-close-symbolic");
         forget.add_css_class("flat");
@@ -226,6 +262,36 @@ impl Window {
             "{name}. {when}"
         ))]);
         row
+    }
+
+    /// Puts the next small picture there is into its room. Whether a row was left to look at.
+    fn picture_one(&self) -> bool {
+        let Some((row, room)) = self.rooms.borrow_mut().pop() else {
+            return false;
+        };
+        let Some(small) = self.start.borrow().picture(row) else {
+            return true;
+        };
+        #[expect(clippy::cast_precision_loss, reason = "a hundred and a half")]
+        let (wide, high) = (small.width as f32, small.height as f32);
+        #[expect(clippy::cast_precision_loss, reason = "less than a hundred")]
+        let zoom = (pictures::WIDE as f32 / wide).min(pictures::HIGH as f32 / high);
+        let Some(shown) = crate::tree::as_large_as(&small, (wide * zoom, high * zoom)) else {
+            return true;
+        };
+        // What the name beside it says already, for a person who does not see it.
+        let picture = gtk4::Picture::builder()
+            .accessible_role(gtk4::AccessibleRole::Presentation)
+            .paintable(&shown)
+            .can_shrink(false)
+            .halign(gtk4::Align::Center)
+            .valign(gtk4::Align::Center)
+            .build();
+        // Over the room and not in it: a picture asks for the width its shape has at the room's whole
+        // height, and the name beside a lying page would begin further right than the others.
+        room.set_child(gtk4::Widget::NONE);
+        room.add_overlay(&picture);
+        true
     }
 
     /// [`Self::list`], once the button that asked for it has had its press.
@@ -265,6 +331,11 @@ impl Window {
         self.says.set_text(what);
         self.says.set_visible(!what.is_empty());
     }
+}
+
+/// A side of a small picture's room as GTK states one.
+fn side(length: u32) -> i32 {
+    i32::try_from(length).unwrap_or(i32::MAX)
 }
 
 /// Words on lines of their own, as wide as the column.

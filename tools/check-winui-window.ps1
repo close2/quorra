@@ -2004,6 +2004,22 @@ try {
   Remove-Item $open, $copy -ErrorAction SilentlyContinue
 }
 
+# Whether a picture is drawn in it. It says nothing to a screen reader, which is told the words beside it.
+function Test-Picture($one) {
+  $walks = [System.Windows.Automation.TreeWalker]::RawViewWalker
+  $left = [System.Collections.Generic.Stack[object]]::new()
+  $left.Push($one.Element)
+  while ($left.Count -gt 0) {
+    $child = $walks.GetFirstChild($left.Pop())
+    while ($null -ne $child) {
+      if ($child.Current.ClassName -eq 'Image') { return $true }
+      $left.Push($child)
+      $child = $walks.GetNextSibling($child)
+    }
+  }
+  $false
+}
+
 # The last files: the question once, the list, the place one stopped at, and a window without a document, which
 # lists them and shows the settings (ADRs 11402 to 11405 and 11442 to 11444). What is kept lies in a folder of this
 # function's own. `$Whole` asks for forgetting, a private window and the taskbar's list too, once.
@@ -2016,6 +2032,8 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
   New-Document $first -Plain
   New-Document $second -Plain
   $list = Join-Path $at 'quorra\files.txt'
+  $pictures = Join-Path $at 'quorra\files.pictures'
+  function Measure-Pictures { @(Get-ChildItem $pictures -File -ErrorAction SilentlyContinue).Count }
   $script:began = @()
   # The list as the disk has it, once it says what is wanted, or after twelve seconds.
   function Read-List([string]$wanted) {
@@ -2055,6 +2073,9 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Press (Get-Button $one.Id 'Remember')
       $has = Read-List '*harbour.pdf*'
       Verdict ($has -like '*harbour.pdf*') 'after a yes the file is written down' $has
+      $deadline = (Get-Date).AddSeconds(20)
+      while ((Measure-Pictures) -lt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+      Verdict ((Measure-Pictures) -eq 1) 'and a small picture of its first page is kept beside it' "$(Measure-Pictures) in $pictures"
       Push-Paper $one.Id
       Run-Command $one.Id 'open recent'
       $row = Wait-For $one.Id { $_.Kind -eq 'ListItem' -and $_.Name -eq 'harbour.pdf' }
@@ -2099,6 +2120,9 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Start-Sleep -Milliseconds 500
       $focus = Get-Focus
       Verdict ($focus -eq "Button 'Open$dots'") "the keyboard is on Open$dots" $focus
+      $deadline = (Get-Date).AddSeconds(12)
+      while (-not ($drawn = Test-Picture $row) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+      Verdict $drawn 'the file has the small picture of its first page' "a picture in its row: $drawn"
       Shoot "$look-files-start"
       Send-Keys $one.Id '^,'
       $up = Wait-Dialogue $one.Id 'Settings'
@@ -2148,8 +2172,10 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
         $said = Get-Text $one.Id 'lighthouse.pdf is forgotten.'
         $rows = @(Read-Elements $one.Id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -like 'Forget This File: *' } | ForEach-Object Name)
         Verdict ($null -ne $said -and $rows.Count -eq 1) 'one that is forgotten leaves the list, which is said' "'$($said.Name)'; left: $($rows -join ', ')"
+        Verdict ((Measure-Pictures) -le 1) 'and its picture went with it' "$(Measure-Pictures) left"
         Press (Get-Button $one.Id 'Forget All Files')
         $said = Get-Text $one.Id 'All files are forgotten.'
+        Verdict (-not (Test-Path $pictures)) 'no picture is left after Forget All Files' "there: $(Test-Path $pictures)"
         Verdict ($null -ne $said -and -not (Test-Path $list)) 'Forget All Files takes the list away, file and all' "'$($said.Name)'; a list: $(Test-Path $list)"
         $taskbar = Test-Taskbar $false
         Verdict (-not $taskbar) 'and the taskbar names them no more' "named: $taskbar"

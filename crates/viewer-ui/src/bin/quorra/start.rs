@@ -8,11 +8,11 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pdf_render::{Raster, RasterFormat};
+use pdf_render::{Image, Raster, RasterFormat};
 use viewer_host::kept_settings::Keeper;
 use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 use viewer_host::start::{FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, Start, TITLE, lines};
-use viewer_ui::chrome::{Chrome, ListCard, ListPress};
+use viewer_ui::chrome::{Chrome, ListCard, ListPress, Room};
 use viewer_ui::software::SoftwareSurface;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -48,6 +48,8 @@ pub(crate) fn without_a_document(keeper: Keeper, typed: &[OsString]) -> Result<(
         says: start.says().to_owned(),
         start,
         window: None,
+        pictures: Vec::new(),
+        stands: false,
         cursor: (0.0, 0.0),
         held: ModifiersState::empty(),
         refused: None,
@@ -81,6 +83,11 @@ struct Starting {
     /// What came of the last press.
     says: String,
     window: Option<(Arc<Window>, SoftwareSurface)>,
+    /// The small picture of each document of [`Start::listed`], once the window stood without them; nothing
+    /// before they were read.
+    pictures: Vec<Option<Image>>,
+    /// Whether the card was on the screen.
+    stands: bool,
     cursor: (f32, f32),
     held: ModifiersState,
     /// Why there is no window.
@@ -145,6 +152,29 @@ impl Starting {
             other: (!shown.is_empty()).then(|| FORGET_ONE.to_owned()),
             rows: shown,
         });
+        self.picture();
+        self.draw();
+    }
+
+    /// Puts the small pictures, or their rooms, before the documents' names.
+    fn picture(&mut self) {
+        let rooms = self.rows.iter().map(|row| match row {
+            Row::File(row) => Room::of(self.pictures.get(*row).cloned().flatten()),
+            Row::LastTime | Row::ForgetAll => Room::None,
+        });
+        self.card.picture(rooms.collect());
+    }
+
+    /// Reads the small pictures, once the card has been on the screen without them.
+    fn read_the_pictures(&mut self) {
+        let files = self.start.listed().len();
+        if !self.stands || self.pictures.len() == files {
+            return;
+        }
+        self.pictures = (0..files)
+            .map(|row| self.start.picture(row).map(|small| small.image()))
+            .collect();
+        self.picture();
         self.draw();
     }
 
@@ -180,6 +210,7 @@ impl Starting {
         if let Err(error) = surface.present(&behind, &[&card]) {
             viewer_host::tell!("note: {error}");
         }
+        self.stands = true;
     }
 
     /// The file typed, where one was. Whether the window is done.
@@ -204,7 +235,10 @@ impl Starting {
     /// The card was answered. Whether the window is done.
     fn answered(&mut self, answer: &ListAnswer) -> bool {
         match (self.rows.get(answer.row).copied(), answer.other) {
-            (Some(Row::File(row)), true) => self.says = self.start.forget(row),
+            (Some(Row::File(row)), true) => {
+                self.says = self.start.forget(row);
+                self.pictures.clear();
+            }
             (Some(Row::File(row)), false) => return self.start.choose(row),
             (Some(Row::LastTime), false) => {
                 self.start.open_last_time();
@@ -298,6 +332,10 @@ impl ApplicationHandler for Starting {
                 event_loop.exit();
             }
         }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        self.read_the_pictures();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {

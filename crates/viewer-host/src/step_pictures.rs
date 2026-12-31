@@ -256,7 +256,7 @@ impl StepPictures {
     fn next(&self) -> Option<(Moment, u64)> {
         self.in_sight
             .iter()
-            .take(MOST_BYTES / bytes_of(self.scale))
+            .take(MOST_BYTES.checked_div(bytes_of(self.scale)).unwrap_or(0))
             .filter_map(|at| Some((*at, *self.lines.get(at)?)))
             .find(|(at, _)| self.held.get(at).is_none_or(|held| held.stale))
     }
@@ -320,7 +320,7 @@ impl StepPictures {
         let begun = std::thread::Builder::new()
             .name("step picture".to_owned())
             .spawn(move || {
-                let picture = drawn(&reader, scale, raised);
+                let picture = drawn(&reader, raised, |place| target_of(place, scale));
                 // A window that has gone meanwhile hears nothing, and there is nobody to tell.
                 let _ = sends.send(picture);
             });
@@ -381,10 +381,15 @@ fn extent(scale: f32) -> (u32, u32) {
     (pixels(WIDE), pixels(HIGH))
 }
 
-/// The place `reader` reads, drawn, or nothing where it was stopped or cannot be drawn.
-fn drawn(reader: &StepPlaceReader, scale: f32, interrupt: Interrupt) -> Option<Small> {
+/// The page `reader` reads, as much of it as `part` says, drawn with a line round it, or nothing where it was
+/// stopped or cannot be drawn.
+pub(crate) fn drawn(
+    reader: &StepPlaceReader,
+    interrupt: Interrupt,
+    part: impl FnOnce(&ReadPlace) -> Option<TargetSpec>,
+) -> Option<Small> {
     let place = reader.read()?;
-    let target = target_of(&place, scale)?;
+    let target = part(&place)?;
     // not a repair: what cannot be drawn this small is said by the page itself, and here there is no
     //   picture.
     let mut raster = render_cpu::CpuRasterizer::new()

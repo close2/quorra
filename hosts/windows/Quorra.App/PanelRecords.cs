@@ -227,7 +227,7 @@ internal sealed unsafe partial class QuorraWindow
     }
 
     // A small picture copied out of its handle, which is given back.
-    private static Thumbnail Taken(nint taken)
+    internal static Thumbnail Taken(nint taken)
     {
         try
         {

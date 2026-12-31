@@ -84,7 +84,7 @@ use crate::bridge::ffi::{QtQuad, QtUpdate};
 pub(crate) use input::wheel_in_pixels;
 pub(crate) use input::{command_not_found, command_prompt, no_page_field};
 pub(crate) use notes::{leader_cycles, reached_stop, rule_pieces, rule_thickness};
-pub(crate) use panels::outline_ink;
+pub(crate) use panels::{outline_ink, qt_page};
 pub(crate) use ribbon::in_two_lines;
 
 use forms::Placement;

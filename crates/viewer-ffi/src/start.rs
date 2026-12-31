@@ -8,6 +8,7 @@
 
 use viewer_host::start::{self, Start};
 
+use crate::answers::Miniature;
 use crate::settings::Stated;
 use crate::status::Status;
 use crate::window::Window;
@@ -100,6 +101,17 @@ impl Starting {
 
     fn at(&self, row: usize) -> Result<&viewer_host::remembered::Listed, Status> {
         self.start.listed().get(row).ok_or(Status::OutOfRange)
+    }
+
+    /// The small picture of the first page of the file in `row`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the rows, and [`Status::NoAnswer`] where there is none.
+    pub fn picture(&self, row: usize) -> Result<Miniature, Status> {
+        self.at(row)?;
+        let picture = self.start.picture(row).ok_or(Status::NoAnswer)?;
+        Ok(Miniature::of(picture.image()))
     }
 
     /// The words of `part`; `row` is read for those that are a row's.
@@ -255,6 +267,10 @@ mod tests {
         );
         let window = start.open_file(&settings, 1 - row).expect("it opens");
         assert_eq!(window.document_count(), 1);
+
+        for (row, answer) in [(1 - row, Status::NoAnswer), (2, Status::OutOfRange)] {
+            assert_eq!(start.picture(row).err(), Some(answer), "none was drawn");
+        }
 
         assert_eq!(start.forget(row), Ok(()));
         let said = start.text(StartTextKind::Said, 0).expect("a sentence");

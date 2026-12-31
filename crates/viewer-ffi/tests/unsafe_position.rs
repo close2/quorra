@@ -201,11 +201,11 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // four for the second button of a list and for the settings without a document, and ADR 11443 nine for
     // what a window without one shows. ADR 11471 adds eight for the strip that says who signed,
     // ADR 11509 one for a held key let go, and ADR 11535 three for the small pictures beside what was
-    // changed.
-    assert_eq!(no_mangle, 644, "one `#[unsafe(no_mangle)]` per entry point");
+    // changed. ADR 11536 adds one for those of the last files.
+    assert_eq!(no_mangle, 645, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 629,
-        "621 `unsafe` entry points and eight helpers"
+        signatures, 630,
+        "622 `unsafe` entry points and eight helpers"
     );
 }
 

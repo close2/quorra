@@ -548,7 +548,7 @@ pub(super) fn pages_panel_index() -> u8 {
 /// short buffer would be read past its end in unconfined C++ (`Image::is_consistent` names that
 /// boundary). This is the first of two checks; `window.cpp`'s `rgbaFits` is the second, on the side
 /// that does the reading. The refusal is said on the terminal there (ADR 7737).
-fn qt_page(label: String, image: Option<&pdf_render::Image>) -> QtPage {
+pub(crate) fn qt_page(label: String, image: Option<&pdf_render::Image>) -> QtPage {
     match image.filter(|image| image.is_consistent()) {
         Some(image) => QtPage {
             label,

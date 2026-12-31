@@ -192,7 +192,7 @@ impl Sidebar {
         let shown = self.units_shown(height as f32, scale);
         self.rows(content, shown)
             .into_iter()
-            .filter(|listed| listed.row.step.is_some())
+            .filter(|listed| listed.row.step != super::Room::None)
             .filter_map(|listed| listed.row.line)
             .collect()
     }

@@ -9,9 +9,10 @@
 use std::ops::Range;
 
 use pdf_font::shaping::Label;
-use pdf_render::DisplayList;
+use pdf_render::{Command, DisplayList, Image, Transform};
 use viewer_accessibility::{Asked, Part};
 use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListRow, Role, Typed};
+use viewer_host::remembered::pictures;
 use winit::keyboard::{Key, NamedKey};
 
 use super::{
@@ -52,6 +53,26 @@ pub struct ListCard {
     up: Option<Up>,
 }
 
+/// What stands before a row's words for a small picture.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Room {
+    /// Nothing: the words begin at the row's left.
+    #[default]
+    None,
+    /// The room for one that is not there, or not yet.
+    Empty,
+    /// It.
+    Picture(Image),
+}
+
+impl Room {
+    /// The room of a row that has one, with `picture` where it is there.
+    #[must_use]
+    pub fn of(picture: Option<Image>) -> Self {
+        picture.map_or(Self::Empty, Self::Picture)
+    }
+}
+
 /// A card that is over the page.
 #[derive(Debug, Clone)]
 struct Up {
@@ -64,6 +85,8 @@ struct Up {
     shows: bool,
     /// Whether the rows that are [`ListRow::further`] are in sight.
     more: bool,
+    /// What stands before each row's words, for as many rows as were told of.
+    pictures: Vec<Room>,
 }
 
 impl Up {
@@ -118,7 +141,10 @@ impl Up {
             Some(Role::Shows) => Mark::Tick(self.shows),
             Some(Role::More) => Mark::More(self.more),
             Some(Role::Password) => Mark::Line,
-            Some(Role::Choice | Role::Gone) | None => Mark::Nothing,
+            Some(Role::Choice | Role::Gone) | None => match self.pictures.get(row) {
+                None | Some(Room::None) => Mark::Nothing,
+                Some(Room::Empty | Room::Picture(_)) => Mark::Picture,
+            },
         }
     }
 
@@ -147,6 +173,8 @@ enum Mark {
     More(bool),
     /// A line to type in.
     Line,
+    /// A small picture, or its room.
+    Picture,
 }
 
 impl ListCard {
@@ -166,7 +194,16 @@ impl ListCard {
             typed,
             shows: false,
             more: false,
+            pictures: Vec::new(),
         });
+    }
+
+    /// Puts a small picture before the words of each row of the card that is up, and an empty page where it
+    /// is not there.
+    pub fn picture(&mut self, pictures: Vec<Room>) {
+        if let Some(up) = &mut self.up {
+            up.pictures = pictures;
+        }
     }
 
     /// Takes the card down, unanswered.
@@ -343,7 +380,7 @@ impl ListCard {
                     ", empty"
                 }
                 Mark::Line => ", typed",
-                Mark::Nothing => "",
+                Mark::Nothing | Mark::Picture => "",
             };
             Part::Row {
                 words: format!("{}{stands}. {}", row.title, row.sentence)
@@ -391,16 +428,12 @@ impl ListCard {
                 continue;
             };
             let mut baseline = place.1 + layout.size * 1.2;
-            match mark {
-                Mark::Tick(ticked) => {
-                    draw_tick(&mut list, (left, baseline), layout.size, *ticked);
-                }
-                Mark::More(open) => {
-                    let arrow = if *open { "▾" } else { "▸" };
-                    let at = (left, baseline);
-                    chrome.text(&mut list, arrow, at, layout.size, plain, CARD_INK);
-                }
-                Mark::Line | Mark::Nothing => {}
+            draw_mark(chrome, &mut list, &layout, up, (row, baseline));
+            if *mark == Mark::Picture {
+                #[expect(clippy::cast_precision_loss, reason = "the lines of one card")]
+                let words = lines.len() as f32 * layout.line;
+                // Beside the middle of the picture, where that is the taller of the two.
+                baseline += (place.3 - layout.line * 0.5 - words).max(0.0) / 2.0;
             }
             let gone = up.rows().get(row).map(|row| row.role) == Some(Role::Gone);
             let title = if gone { DIMMED } else { CARD_INK };
@@ -421,7 +454,7 @@ impl ListCard {
                 } else {
                     (plain, DIMMED)
                 };
-                let at = (left + layout.indent, baseline);
+                let at = (left + layout.indent + layout.beside(*mark), baseline);
                 chrome.label(&mut list, label, at, layout.size, style, ink);
                 baseline += layout.line;
             }
@@ -465,6 +498,62 @@ impl ListCard {
     }
 }
 
+/// What stands before the words of row `row`, whose first line is on `baseline`.
+fn draw_mark(
+    chrome: &Chrome,
+    list: &mut DisplayList,
+    layout: &Layout,
+    up: &Up,
+    (row, baseline): (usize, f32),
+) {
+    let at = (layout.card.0 + layout.pad, baseline);
+    match up.mark(row) {
+        Mark::Tick(ticked) => draw_tick(list, at, layout.size, ticked),
+        Mark::More(open) => {
+            let arrow = if open { "▾" } else { "▸" };
+            chrome.text(list, arrow, at, layout.size, Style::default(), CARD_INK);
+        }
+        Mark::Picture => {
+            let top = layout.row(row).1 + layout.line * 0.25;
+            draw_picture(list, up.pictures.get(row), (at.0, top), layout.picture);
+        }
+        Mark::Line | Mark::Nothing => {}
+    }
+}
+
+/// A small picture in the middle of its room at `left` and `top`, or an empty page there.
+fn draw_picture(
+    list: &mut DisplayList,
+    picture: Option<&Room>,
+    (left, top): (f32, f32),
+    (wide, high): (f32, f32),
+) {
+    let Some(Room::Picture(image)) = picture else {
+        let across = high * std::f32::consts::FRAC_1_SQRT_2;
+        let place = (left + (wide - across) / 2.0, top, across, high);
+        return framed(list, place, 1.0);
+    };
+    #[expect(clippy::cast_precision_loss, reason = "a small picture's pixels")]
+    let (across, down) = (image.width as f32, image.height as f32);
+    let zoom = (wide / across).min(high / down);
+    let (across, down) = ((across * zoom).round(), (down * zoom).round());
+    list.push(Command::Image {
+        image: image.clone().into(),
+        transform: Transform {
+            a: across,
+            b: 0.0,
+            c: 0.0,
+            d: -down,
+            e: (left + (wide - across) / 2.0).round(),
+            f: (top + (high - down) / 2.0).round() + down,
+        },
+        alpha: 1.0,
+        clip: None,
+        mask: None,
+        blend: pdf_render::BlendMode::Normal,
+    });
+}
+
 /// A box with a tick in it, or without: its middle on the letters' middle.
 fn draw_tick(list: &mut DisplayList, (left, baseline): (f32, f32), size: f32, ticked: bool) {
     let place = (left, baseline - size * 0.8, size * 0.9, size * 0.9);
@@ -501,6 +590,8 @@ struct Layout {
     line: f32,
     /// How far the rows' words stand in, past the box of a tick.
     indent: f32,
+    /// The room of a small picture.
+    picture: (f32, f32),
     above: Vec<(Label, Style, pdf_render::Color)>,
     /// Each row's lines, and what stands before them or under them.
     rows: Vec<(Vec<Label>, Mark)>,
@@ -546,7 +637,8 @@ impl Layout {
                     .map(|label| (label, Style::default(), CARD_INK)),
             );
         }
-        let (rows, titles) = Self::measured(chrome, up, size, inner, indent);
+        let picture = (pictures::WIDE as f32 * scale, pictures::HIGH as f32 * scale);
+        let (rows, titles) = Self::measured(chrome, up, (size, inner, indent, picture.0));
         let says = if asked.has_passwords() {
             wrap(chrome, &up.says(), size, inner)
         } else {
@@ -565,7 +657,7 @@ impl Layout {
             + gap * 2.0
             + button
             + line * 0.4;
-        let tall_of = |row: &(Vec<Label>, Mark)| line * row.0.len() as f32 + gap;
+        let tall_of = |row: &(Vec<Label>, Mark)| tall_of(row, line, picture.1);
         let room = (window_tall - fixed).max(0.0);
         let (shown, taken) = Self::in_view(&rows, at, room, tall_of);
         let tall = fixed + taken;
@@ -601,6 +693,7 @@ impl Layout {
             pad,
             line,
             indent,
+            picture,
             above,
             rows,
             titles,
@@ -618,15 +711,19 @@ impl Layout {
     fn measured(
         chrome: &Chrome,
         up: &Up,
-        size: f32,
-        inner: f32,
-        indent: f32,
+        (size, inner, indent, picture): (f32, f32, f32, f32),
     ) -> (Vec<(Vec<Label>, Mark)>, Vec<usize>) {
         let of = |(index, row): (usize, &ListRow)| {
+            let mark = up.mark(index);
+            let indent = indent
+                + if mark == Mark::Picture {
+                    picture + size
+                } else {
+                    0.0
+                };
             // Bold is wider than what `wrap` measures by, so a title has less room.
             let mut lines = wrap(chrome, &row.title, size, (inner - indent) * 0.9);
             let titles = lines.len();
-            let mark = up.mark(index);
             if mark == Mark::Line {
                 let room = inner - indent - size;
                 lines.push(last_of(chrome, &up.shown(index), size, room));
@@ -668,18 +765,37 @@ impl Layout {
         self.titles.get(row).copied().unwrap_or(0)
     }
 
+    /// How far a row's words stand from its left for what is beside them.
+    fn beside(&self, mark: Mark) -> f32 {
+        if mark == Mark::Picture {
+            self.picture.0 + self.size
+        } else {
+            0.0
+        }
+    }
+
     /// The place of a row that is shown.
-    #[expect(clippy::cast_precision_loss, reason = "the lines of one card")]
     fn row(&self, row: usize) -> (f32, f32, f32, f32) {
-        let gap = self.line * 0.5;
         let tall = |row: usize| {
             self.rows
                 .get(row)
-                .map_or(0.0, |(lines, _)| self.line * lines.len() as f32 + gap)
+                .map_or(0.0, |row| tall_of(row, self.line, self.picture.1))
         };
         let above: f32 = (self.shown.start..row).map(tall).sum();
         (self.card.0, self.top + above, self.card.2, tall(row))
     }
+}
+
+/// How tall a row is whose lines are `line` apart, with a small picture's `high` where it has one.
+#[expect(clippy::cast_precision_loss, reason = "the lines of one card")]
+fn tall_of((lines, mark): &(Vec<Label>, Mark), line: f32, high: f32) -> f32 {
+    let words = line * lines.len() as f32;
+    let whole = if *mark == Mark::Picture {
+        words.max(high)
+    } else {
+        words
+    };
+    whole + line * 0.5
 }
 
 /// The end of `words`, as much of it as `wide` holds: where one types is in sight.

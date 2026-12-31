@@ -1391,6 +1391,10 @@ pub mod ffi {
         fn rows(self: &Starting) -> Vec<String>;
         /// Whether the document in `row` is not where it was.
         fn gone(self: &Starting, row: usize) -> bool;
+        /// The small picture of a document's first page, without pixels where there is none.
+        fn picture(self: &Starting, row: usize) -> QtPage;
+        /// The room such a picture has, wide and high.
+        fn picture_extent(self: &Starting) -> [u32; 2];
         /// Whether the window before this one had documents that can be opened again.
         fn has_a_last_time(self: &Starting) -> bool;
         /// The document in `row` was chosen; whether it is there to be opened.

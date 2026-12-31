@@ -3,6 +3,7 @@
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
 use super::shared::{copy_out, hand_over};
+use crate::answers::Miniature;
 use crate::settings::Stated;
 use crate::start::{StartTextKind, Starting};
 use crate::status::Status;
@@ -70,6 +71,25 @@ pub unsafe extern "C" fn quorra_start_gone(
         }
         Err(status) => status.code(),
     }
+}
+
+/// The small picture of the first page of the file in `row`, as
+/// [`quorra_thumbnail_read`](super::quorra_thumbnail_read) hands one over and released with
+/// [`quorra_thumbnail_free`](super::quorra_thumbnail_free). `QUORRA_NO_ANSWER` where there is none.
+///
+/// # Safety
+///
+/// See the module documentation. `picture` receives an owning handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_start_picture(
+    start: *const Starting,
+    row: usize,
+    picture: *mut *mut Miniature,
+) -> c_int {
+    let (Some(start), Some(picture)) = (start.as_ref(), picture.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    hand_over(start.picture(row), picture)
 }
 
 /// The words of `part`, a `QUORRA_START_*`; `row` is read for those that are a row's.

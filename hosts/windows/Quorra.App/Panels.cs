@@ -155,7 +155,7 @@ internal sealed class WindowPanels
 
     private static void Fill(Image room, Thumbnail? picture) => room.Source = picture is null ? null : Bitmap(picture);
 
-    private static WriteableBitmap Bitmap(Thumbnail picture)
+    internal static WriteableBitmap Bitmap(Thumbnail picture)
     {
         PageArea.ToPremultipliedBgra(picture.Pixels);
         var bitmap = new WriteableBitmap(checked((int)picture.Width), checked((int)picture.Height));
