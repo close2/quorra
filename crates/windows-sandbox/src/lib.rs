@@ -1,5 +1,5 @@
 //! The Windows calls that crates which forbid `unsafe` need and cannot make themselves, each
-//! behind a safe function (ADR 5285): a confined worker's, and those of a document's replacement.
+//! behind a safe function (ADR 5285): a confined worker's, those of a document's replacement, and the machine's policies.
 //!
 //! **Why a crate of its own.** `pdf-sandbox` decodes untrusted images and is
 //! `#![forbid(unsafe_code)]`, which `CLAUDE.md`'s third principle makes a compiler fact for every
@@ -33,6 +33,8 @@
 //!   `carry_guards` and `carry_streams`, which give it to the file that replaces a document, for
 //!   `pdf-vfs` and for a save into the open file (ADRs 10486, 11320).
 //! - `QuietConsole`: a console that shows nothing while a password is typed (ADR 11374).
+//! - `machine_policy`: the values of one key among the machine's policies, for an organisation's settings
+//!   (ADR 11537).
 //! - `file_identity`: which file a handle leads to and how many names it has.
 //! - [`spawn_apart`]: an ordinary program started while no worker's pipe ends are inheritable (ADR
 //!   9740).
@@ -60,11 +62,12 @@ pub use replacing::{NotCarried, carry_guards, carry_streams, create_like};
 
 #[cfg(windows)]
 pub use windows::{
-    Ceilings, FileIdentity, Guard, Guarded, Job, Layers, NotStarted, QuietConsole, SharedSection,
-    SharedView, Started, allow_processor_time, container_may_run, enables_privilege, exit, exited,
-    file_identity, in_app_container, job_admits_no_other_process, job_memory_ceiling,
-    job_processor_time, module_path, opens_device_context, own_processor_time, peak, process_id,
-    processor_time, start, stream_names, token_is_elevated, token_is_restricted, win32k_refused,
+    Ceilings, FileIdentity, Guard, Guarded, Job, Layers, NotStarted, Policy, PolicyValue,
+    QuietConsole, SharedSection, SharedView, Started, allow_processor_time, container_may_run,
+    enables_privilege, exit, exited, file_identity, in_app_container, job_admits_no_other_process,
+    job_memory_ceiling, job_processor_time, machine_policy, module_path, opens_device_context,
+    own_processor_time, peak, process_id, processor_time, start, stream_names, token_is_elevated,
+    token_is_restricted, win32k_refused,
 };
 
 /// Starts `command`'s program, at a moment when it can inherit nothing of a worker's.

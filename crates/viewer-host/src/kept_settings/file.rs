@@ -71,23 +71,24 @@ pub enum Unread {
     },
 }
 
-/// What is wrong with one line. The line is left as it stands and the others count.
+/// What is wrong with one line, as what is said of it: which line it is stands before that
+/// ([`super::launch::listed`]). The line is left as it stands and the others count.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Trouble {
     /// The line is not UTF-8.
-    #[error("line {line} is not text")]
+    #[error("is not text")]
     NotText {
         /// Its number, from one.
         line: usize,
     },
     /// The line has no `=`.
-    #[error("line {line} has no \"=\"")]
+    #[error("has no \"=\"")]
     NoValue {
         /// Its number, from one.
         line: usize,
     },
     /// The name is none of this program's.
-    #[error("line {line} names {name}, which is no setting of this program")]
+    #[error("names {name}, which is no setting of this program")]
     NoSuchName {
         /// Its number, from one.
         line: usize,
@@ -95,7 +96,7 @@ pub enum Trouble {
         name: String,
     },
     /// The value is none the setting takes.
-    #[error("line {line} gives {name} the value {value}; it takes {}", .name.takes())]
+    #[error("gives {name} the value {value}; it takes {}", .name.takes())]
     NoSuchValue {
         /// Its number, from one.
         line: usize,
@@ -105,7 +106,7 @@ pub enum Trouble {
         value: String,
     },
     /// An organisation fixes a setting at what is no value of it, so it is fixed at its strictest.
-    #[error("line {line} fixes {name} at what is no value of it, so it is fixed at {strictest}; it takes {}", .name.takes())]
+    #[error("fixes {name} at what is no value of it, so it is fixed at {strictest}; it takes {}", .name.takes())]
     FixedAtStrictest {
         /// Its number, from one.
         line: usize,
@@ -115,7 +116,7 @@ pub enum Trouble {
         strictest: String,
     },
     /// An organisation fixes what is the person's to choose.
-    #[error("line {line} fixes {name}, which is the person's to choose; its value is a default")]
+    #[error("fixes {name}, which is the person's to choose; its value is a default")]
     NotToBeFixed {
         /// Its number, from one.
         line: usize,
@@ -123,13 +124,13 @@ pub enum Trouble {
         name: Name,
     },
     /// A reason that is no text, or one for a setting no line fixes.
-    #[error("line {line} gives a reason for a setting that no line fixes")]
+    #[error("gives a reason for a setting that is not fixed")]
     NoReason {
         /// Its number, from one.
         line: usize,
     },
     /// The setting has been given on an earlier line, and the later one counts.
-    #[error("line {line} gives {name} a second time, and the later line counts")]
+    #[error("gives {name} a second time, and the later line counts")]
     Again {
         /// Its number, from one.
         line: usize,
@@ -139,7 +140,7 @@ pub enum Trouble {
 }
 
 impl Trouble {
-    /// The number of the line it is about.
+    /// The number of the line it is about; of the value, in an organisation's policy ([`super::company`]).
     pub(super) const fn line(&self) -> usize {
         match self {
             Self::NotText { line }
@@ -257,20 +258,23 @@ fn remark(line: &str) -> (&str, Option<&str>) {
 /// blanks at its ends.
 fn halves(said: &str) -> Option<(Cow<'_, str>, &str)> {
     let (name, value) = said.split_once('=')?;
-    let name = name.trim_end();
+    Some((as_named(name.trim_end()), value.trim_start()))
+}
+
+/// `name` as this program writes names. It has no blanks at its ends.
+pub(super) fn as_named(name: &str) -> Cow<'_, str> {
     let plain = |word: &str| {
         word.bytes()
             .all(|byte| byte.is_ascii_graphic() && !byte.is_ascii_uppercase())
     };
     // Nearly every name is one word as it is to be, so that is asked first; an organisation's is two.
     let as_written = plain(name) || name.split(' ').all(|word| !word.is_empty() && plain(word));
-    let name = if as_written {
+    if as_written {
         name.into()
     } else {
         let words = name.split_whitespace().collect::<Vec<_>>().join(" ");
         words.to_ascii_lowercase().into()
-    };
-    Some((name, value.trim_start()))
+    }
 }
 
 /// What stands between the quotation marks `value` begins and ends with, or `value` as it is where it
@@ -292,9 +296,13 @@ pub(super) fn unquoted(value: &str) -> Option<Cow<'_, str>> {
 
 /// `written` as a value of `name`: its words in any letters, its texts as they stand.
 pub(super) fn value_of(name: Name, written: &str) -> Option<Value> {
-    let written = unquoted(written)?;
+    worth(name, &unquoted(written)?)
+}
+
+/// [`value_of`], of a text that stands without quotation marks.
+pub(super) fn worth(name: Name, written: &str) -> Option<Value> {
     if name.is_a_text() || !written.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        name.value(&written)
+        name.value(written)
     } else {
         name.value(&written.to_ascii_lowercase())
     }

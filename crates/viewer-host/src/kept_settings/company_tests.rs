@@ -314,3 +314,92 @@ fn the_list_says_which_file_each_value_is_from() {
     ends("submissions", "as delivered");
     assert!(list.contains("Your organisation's file is"), "{list}");
 }
+
+/// The values of an organisation's key as Windows hands them over.
+fn policy(values: &[(&str, Option<&str>)]) -> (Company, Option<String>) {
+    let owned = |(name, says): &(&str, Option<&str>)| ((*name).to_owned(), says.map(str::to_owned));
+    Company::of_a_policy(Ok(Some(values.iter().map(owned).collect())))
+}
+
+/// The key of the registry says what the file says, in the same names and with the same sentence beneath
+/// the row, and the person's own file stands over its defaults as it does over the file's.
+#[test]
+fn a_policy_of_windows_says_what_the_file_says() {
+    let machine = Machine::new("policy");
+    let read = policy(&[
+        ("reason links", Some("Ask the \"desk\" # 2.")),
+        ("Fixed  Links", Some("Refuse")),
+        ("page-layout", Some("continuous")),
+        ("annotation-author", Some("The office")),
+    ]);
+    assert_eq!(read.1, None);
+    std::fs::write(machine.person(), "links = open\n").expect("written");
+    let start = AtLaunch::from(Some(Ok(machine.person())), read, DELIVERED);
+    assert_eq!(
+        start.words().reader().look.layout,
+        Some(PageLayout::OneColumn)
+    );
+    let mut keeper = start.keeper();
+    assert_eq!(keeper.value(LINKS), links(Links::Refuse));
+    assert_eq!(
+        keeper.fixed(LINKS).expect("fixed").sentence(),
+        "Set by your organisation: Ask the \"desk\" # 2."
+    );
+    assert!(matches!(
+        keeper.keep(links(Links::Open)),
+        Err(NotKept::Fixed(_))
+    ));
+    let list = start.list(&["--settings".into()]).expect("good words");
+    let list = list.expect("asked for");
+    let place = r"Your organisation's settings are in HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Quorra";
+    assert!(list.contains(place), "{list}");
+}
+
+/// A value that says nothing is named and passed over, one that fixes at nothing holds at the strictest,
+/// and neither the reader's switch over a document's restrictions nor the locked process can be fixed.
+#[test]
+fn a_wrong_value_of_a_policy_is_said_and_costs_no_other() {
+    let printing = Name::Restriction(Operation::Print);
+    let (said, told) = policy(&[
+        ("confined", Some("off")),
+        ("fixed links", None),
+        ("fixed restrictions.print", Some("on")),
+        ("fixed submissions", Some("ask")),
+        ("page-layout", None),
+        ("save", Some("sideways")),
+    ]);
+    let strictest = LINKS.strictest();
+    assert_eq!(said.fixed(LINKS).map(|it| it.value.clone()), strictest);
+    assert!(said.fixed(Name::Act(Act::Submitting)).is_some());
+    assert!(said.fixed(printing).is_none());
+    assert_eq!(
+        said.defaults,
+        [Value::Restriction(Operation::Print, RestrictionLevel::On)]
+    );
+    let told = told.expect("five are wrong");
+    for name in ["confined", "fixed links", "fixed restrictions.print"] {
+        assert!(told.contains(name), "{told}");
+    }
+    assert!(
+        !told.contains("line ") && !told.contains("submissions"),
+        "{told}"
+    );
+}
+
+/// No key is no organisation; one that cannot be read, or holds too much, is the strictest.
+#[test]
+fn a_policy_that_cannot_be_read_is_the_strictest() {
+    assert_eq!(Company::of_a_policy(Ok(None)), (Company::default(), None));
+    let path = PathBuf::from("the key");
+    let source = std::io::Error::other("refused");
+    for unread in [
+        Unread::TooLarge { path: path.clone() },
+        Unread::Unreadable { path, source },
+    ] {
+        let (company, said) = Company::of_a_policy(Err(unread));
+        let start = AtLaunch::from(None, (company, said), DELIVERED);
+        let mut keeper = start.keeper();
+        assert!(at_its_strictest(&keeper));
+        assert!(keeper.owed().join(" ").contains("strictest"));
+    }
+}

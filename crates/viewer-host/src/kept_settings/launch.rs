@@ -105,12 +105,8 @@ pub struct AtLaunch {
 /// window as delivered, with a sentence that says so ([`Keeper::owed`]).
 #[must_use]
 pub fn at_launch(typed: &[OsString], delivered: Delivered) -> AtLaunch {
-    let company = company::place();
-    let mut start = if typed.iter().any(|word| word == AS_DELIVERED) {
-        AtLaunch::from(None, company.as_ref(), delivered)
-    } else {
-        AtLaunch::from(Some(file::place()), company.as_ref(), delivered)
-    };
+    let place = (!typed.iter().any(|word| word == AS_DELIVERED)).then(file::place);
+    let mut start = AtLaunch::from(place, Company::of_this_machine(), delivered);
     start.hears(typed);
     // The file's line is another window's to obey; a word typed at this one is answered.
     if delivered.tools.is_none()
@@ -131,7 +127,7 @@ impl AtLaunch {
     /// organisation: for a host whose place for it is its own, and for what measures or tests a start.
     #[must_use]
     pub fn of(path: std::path::PathBuf, delivered: Delivered) -> Self {
-        Self::from(Some(Ok(path)), None, delivered)
+        Self::from(Some(Ok(path)), (Company::default(), None), delivered)
     }
 
     /// [`Self::of`] on a machine whose organisation keeps its settings at `company`.
@@ -141,17 +137,16 @@ impl AtLaunch {
         company: &company::Place,
         delivered: Delivered,
     ) -> Self {
-        Self::from(Some(Ok(path)), Some(company), delivered)
+        Self::from(Some(Ok(path)), Company::read(Some(company)), delivered)
     }
 
-    /// [`at_launch`] of the person's file at `place`, where one is read, and the organisation's at
-    /// `company`.
+    /// [`at_launch`] of the person's file at `place`, where one is read, and what the organisation says
+    /// with what is told of that.
     pub(super) fn from(
         place: Option<Result<std::path::PathBuf, Unread>>,
-        company: Option<&company::Place>,
+        (company, said): (Company, Option<String>),
         delivered: Delivered,
     ) -> Self {
-        let (company, said) = Company::read(company);
         let mut keeper = Keeper {
             delivered,
             company,
@@ -280,7 +275,12 @@ impl AtLaunch {
             None => "No file of settings of yours is read or written.\n".to_owned(),
         };
         if let Some(path) = &keeper.company.path {
-            let _ = writeln!(list, "Your organisation's file is {}", path.display());
+            let what = if keeper.company.is_policy {
+                "Your organisation's settings are in"
+            } else {
+                "Your organisation's file is"
+            };
+            let _ = writeln!(list, "{what} {}", path.display());
         }
         for owed in keeper.owed.iter().chain(&troubles) {
             let _ = writeln!(list, "note: {owed}"); // Writing into a string does not fail.
@@ -371,7 +371,7 @@ fn names_of(constant: &'static str, typed: &OsStr) -> Result<Vec<Name>, SettingE
 
 /// One sentence for everything that is wrong with the file's lines, or none.
 pub(super) fn told(path: &Path, troubles: &[super::Trouble]) -> Option<String> {
-    let said = listed(troubles)?;
+    let said = listed(troubles, |line| format!("line {line}"))?;
     Some(format!(
         "in your settings, {}, {said}. What is not understood is left as it stands, and the rest \
          counts",
@@ -379,15 +379,19 @@ pub(super) fn told(path: &Path, troubles: &[super::Trouble]) -> Option<String> {
     ))
 }
 
-/// What is wrong with a file's lines, one after another, or none.
-pub(super) fn listed(troubles: &[super::Trouble]) -> Option<String> {
+/// What is wrong with a file's lines, one after another, or none. `named` is what the line of a number is
+/// called.
+pub(super) fn listed(
+    troubles: &[super::Trouble],
+    named: impl Fn(usize) -> String,
+) -> Option<String> {
     if troubles.is_empty() {
         return None;
     }
     let mut said = troubles
         .iter()
         .take(TOLD)
-        .map(ToString::to_string)
+        .map(|trouble| format!("{} {trouble}", named(trouble.line())))
         .collect::<Vec<_>>()
         .join("; ");
     if let Some(more) = troubles.len().checked_sub(TOLD).filter(|more| *more > 0) {

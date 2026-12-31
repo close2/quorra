@@ -11,7 +11,8 @@
 # started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
 # its lists of unsaved changes are put aside for those and put back (ADR 11275). The last files (ADRs 11442 to
 # 11444) are asked about in every look, in windows whose place for settings and lists is a folder of the check's own. So
-# is taking a word out of a document (ADR 11495), and the new file is opened and searched for it.
+# is taking a word out of a document (ADR 11495), and the new file is opened and searched for it. What an
+# organisation fixes (ADR 11537) is asked about with values of its own in the registry, which needs an administrator.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -2720,6 +2721,55 @@ function Show-Finds([string]$look) {
 }
 Show-Finds 'light'
 
+# What an organisation fixes on this machine (ADR 11537): its values stand in the registry only while this looks, and
+# a machine that has some of its own is left alone.
+$policy = 'HKLM:\SOFTWARE\Policies\Quorra'
+function Show-Rules([string]$look) {
+  if (Test-Path $policy) { Verdict $false "an organisation's rules in $look" 'this machine has some, so none were tried'; return }
+  # The window as the last line has to find it, whatever stopped the lines that started it.
+  $script:ruled = $null
+  try {
+    Step "an organisation's rules in $look" {
+      $null = New-Item $policy -Force
+      foreach ($line in @(
+          @('fixed links', 'refuse'), @('reason links', 'Ask the desk.'), @('page-layout', 'sideways'),
+          @('fixed restrictions.print', 'on'))) {
+        $null = New-ItemProperty $policy -Name $line[0] -Value $line[1] -PropertyType String
+      }
+      $one = Start-Window "`"$things`""
+      $script:ruled = $one
+      Wait-Paper $one.Id
+      Set-Size $one.Id $wide 760
+      Come-Forward $one.Id
+      $says = Wait-For $one.Id { $_.Name -like "*in your organisation's settings*page-layout*" }
+      Verdict ($null -ne $says) 'a value that says nothing is named, and the window opens all the same' "'$($says.Name)'"
+      Shoot "$look-rules-said"
+      Push-Paper $one.Id
+      Type-Keys '^,'
+      $null = Wait-Dialogue $one.Id 'Settings'
+      Open-Page $one.Id 'What a Document May Do'
+      $links = Get-Setting $one.Id 'Following links to the web'
+      $field = Get-Pattern $links $value
+      $why = Get-Text $one.Id 'Set by your organisation: Ask the desk.'
+      Verdict ($links.Kind -eq 'Edit' -and $field.Current.IsReadOnly -and $field.Current.Value -eq 'Refuse') `
+        'what the organisation fixed is shown and cannot be changed' "$($links.Kind) '$($field.Current.Value)', to be read only: $($field.Current.IsReadOnly)"
+      Verdict ($null -ne $why -and $links.Help -like 'Set by your organisation: Ask the desk.*') `
+        'who fixed it and why stands beneath the row, and is heard with it' "'$($why.Name)'; the row says '$($links.Help)'"
+      $printing = Get-Setting $one.Id 'Printing'
+      Verdict ($printing.Kind -eq 'ComboBox') "a document's own restriction stays the reader's to set" "$($printing.Kind) '$($printing.Name)'"
+      $links.Element.SetFocus()
+      Shoot "$look-rules"
+      $null = Close-Dialogue $one.Id
+      Close-Window $one
+      Wait-Until-Closed $one
+    }
+  } finally {
+    Remove-Item $policy -Recurse -ErrorAction SilentlyContinue
+    if ($script:ruled -and -not $script:ruled.HasExited) { Stop-Process -Id $script:ruled.Id -Force }
+  }
+}
+Show-Rules 'light'
+
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
@@ -2801,6 +2851,7 @@ function Show-Look([string]$look) {
   Show-Asking $look
   Show-BlackOut $look
   Show-Finds $look
+  Show-Rules $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

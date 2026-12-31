@@ -322,7 +322,7 @@ in a form field** — where the host keeps the *point* it
 clicked and never the text, so §12.7.5.3's truncation is read back rather than predicted (ADR
 0201), with a caret that says where the next character goes so that correcting the middle of a
 value is not deleting back to it (ADR 0211) — undo it and redo it, the menus saying
-what in a sentence (ADR 11256), and look at the list of all they did, *What I Changed* under *About*: a
+what in a sentence (ADR 11256), and look at the list of all they did, *What I Changed* under *About*, each line with a small picture of its place (ADR 11535): a
 click goes to the place, and each line can be gone back to or taken out by itself (ADR 11280); **a field's one-call script runs** — RFC 0008's Tier 0: a keystroke, format, validate or calculate script that is textually one
 call of Adobe's `AF*` form library with literal arguments runs as `pdf_model::aform`'s Rust
 re-implementation of all twenty-one functions, every rule of which ADR 1578 names as a choice, a
@@ -532,7 +532,7 @@ gone from its folder and after a year otherwise (ADR 11364).
 **The last files, and the page one stopped at, are remembered after a yes** (ADRs 11402 to 11406), asked once on the line above the page and
 switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What Was Open Last Time*, *Forget This File* and *Forget All Files*; the
 page is offered and never gone to; `--private` remembers nothing and says so in the title. Nothing of it is looked for before the first frame.
-Started without a document, every window shows *Open…*, a place to drop a file and the last files; Qt, GTK and the own-drawn one start again with
+Started without a document, every window shows *Open…*, a place to drop a file and the last files, each with a small picture of its first page unless it is encrypted (ADR 11536); Qt, GTK and the own-drawn one start again with
 what was chosen, the Windows one opens it in place (ADRs 11442 to 11444), and there the menu of the taskbar button holds the last files too. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows.
 
 ### What a person chose, kept for the next window
@@ -547,7 +547,7 @@ window over the C interface is handed no file unless its host asks. ADRs 11240, 
 what is fixed, and Qt, GTK and the drawn windows draw it. A change holds at once, in every open window: each hears the file change
 once its page one is up. *As Delivered* on each page is the way back.
 
-**An organisation's file** (ADR 11348), `/etc/quorra/settings.txt`, gives defaults and fixes what a document may ask of the machine
+**An organisation's file** (ADR 11348), `/etc/quorra/settings.txt`, on Windows the key `HKLM\SOFTWARE\Policies\Quorra` (ADR 11537), gives defaults and fixes what a document may ask of the machine
 and whom to believe; a fixed row says *Set by your organisation*. A document's own restrictions are never fixed. A file others may
 write, or one that cannot be read, is said, and holds everything that can be fixed at its strictest.
 
