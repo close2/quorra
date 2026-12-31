@@ -1,6 +1,7 @@
 // A list as the library asks it (ADR 11389), and the dialogues with one answer: the ticks of Save a Clean
 // Copy…, the states of Earlier States…, the lines of Save a Copy with a Password… and what one without it
-// means (ADRs 11330, 11332, 11375 and 11420), and the last files of Open Recent… (ADR 11442). The two whose rows hold as they are changed
+// means (ADRs 11330, 11332, 11375 and 11420), the last files of Open Recent… (ADR 11442), and what goes and
+// what stays before Take Out What Is Marked… does it (ADR 11495). The two whose rows hold as they are changed
 // are Settings.cs'. Their words, and what an answer means, are the library's.
 using System;
 using System.Collections.Generic;
@@ -202,19 +203,29 @@ internal static class ListDialogue
         var body = new Grid { RowSpacing = 12 };
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        body.Children.Add(new ScrollViewer
+        var seen = new ScrollViewer
         {
             Content = column,
             // The scroll bar's room, so that it stands over no line.
             Padding = new Thickness(0, 0, 16, 0),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        });
+        };
+        if (form.First is null)
+        {
+            // There is only something to read: the keyboard begins there, so that a screen reader reads it
+            // before the button and the arrows scroll it. Enter is the button's all the same.
+            seen.IsTabStop = true;
+            seen.UseSystemFocusVisuals = true;
+            AutomationProperties.SetAutomationId(seen, "ListWords");
+            AutomationProperties.SetName(seen, asked.About);
+        }
+        body.Children.Add(seen);
         Grid.SetRow(form.Says, 1);
         body.Children.Add(form.Says);
         card.Content = body;
         form.Judged += good => card.IsPrimaryButtonEnabled = good;
         form.Judge();
-        card.Opened += (_, _) => form.First?.Focus(FocusState.Programmatic);
+        card.Opened += (_, _) => (form.First ?? seen).Focus(FocusState.Programmatic);
         try
         {
             ContentDialogResult result = await card.ShowAsync();

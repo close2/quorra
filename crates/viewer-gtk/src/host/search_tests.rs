@@ -245,3 +245,16 @@ fn the_switches_the_number_and_the_list_are_of_the_same_finds() {
     says("");
     assert_eq!(host.borrow().state.showing.finds.rows(), []);
 }
+
+/// Enter right after the last letter looks for the whole word, although the bar has not said yet that the
+/// letter was typed.
+#[gtk4::test]
+fn enter_looks_for_what_stands_in_the_bar() {
+    let host = searching("typed");
+    let entry = host.borrow().ui.find_entry.clone();
+    entry.set_text("words");
+    assert_eq!(host.borrow().state.needle, "word", "not told yet");
+    entry.emit_activate();
+    settle();
+    assert_eq!(host.borrow().state.needle, "words");
+}

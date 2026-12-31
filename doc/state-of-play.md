@@ -1422,6 +1422,13 @@ part 4 only where 2b refuses and says which part it wrote (ADRs 2498, 2499).
 
 ### Redaction
 
+**A window marks what is to be taken out**: words, a frame drawn round a place, or every place a word stands
+at, in black, white or grey, with a red frame that turns to its fill under the pointer. While marks stand a
+line says that nothing is removed yet, and a save and a close ask. *Take Them Out…* on that line writes a new
+file without what is marked, in the locked worker, after a dialogue that says what goes and what stays; the
+new file is opened and searched for the words that went before the line says so. Every window has it, the
+Windows window through the C interface's lists (ADRs 11410 to 11413, 11449 to 11452, 11495).
+
 **And it applies a redaction.** §12.5.6.23's `/Redact` annotation names a region — `/QuadPoints`
 else `/Rect`, and *within* is bounding-box intersection, a documented choice — and `redact` writes a
 **new** file, never §7.5.6's update, in which the bytes are gone rather than covered: text cut by
@@ -1635,7 +1642,7 @@ last save says so (ADRs 11339, 11340).
 **And it says it at the place.** A strip beside the page holds a plate for each signature, with the name its certificate
 gives, tied to the box on the page; what only looks like a signature has a dashed one. A box or a plate pressed opens a
 card and darkens the rest of the page, and *Is This Signed?* always answers. In the GTK, the Qt and the own window
-(ADRs 11427, 11428); the places changed after signing are not marked yet.
+(ADRs 11427, 11428), and in the Windows window over the C interface, which hands a caller the lines to draw (ADR 11471); the places changed after signing are not marked yet.
 **All three of §12.8.2's transform methods are read, scoped by their own parameters, and ranked on
 that comparison** — `/DocMDP` against Table 257's `/P`, `FieldMDP` against Table 259's `/Action` and
 `/Fields`, and `UR` against Table 258's rights, which are a *grant* rather than a restriction, so a

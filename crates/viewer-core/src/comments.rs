@@ -47,6 +47,9 @@ pub struct CommentOnPage {
     pub annotation: ObjectId,
     /// What it is to a person.
     pub kind: Thing,
+    /// Whether it is a place to be blacked out (§12.5.6.23) that came with the file, and not one this
+    /// session marked.
+    pub marked_in_file: bool,
     /// The note whose words are its own to change ([`crate::Edit::SetNoteText`]), where it is one.
     pub note: Option<ObjectId>,
     /// Who: Table 172's `/T`.
@@ -129,6 +132,8 @@ impl CommentsReader {
         if self.stop.is_cancelled() {
             return None;
         }
+        let mine: std::collections::BTreeSet<ObjectId> =
+            self.view.redactions().map(|(mark, _)| mark).collect();
         let comments = listed
             .into_iter()
             .map(|comment| CommentOnPage {
@@ -136,6 +141,7 @@ impl CommentsReader {
                     comment.marked(&self.document, &self.view, &object, content)
                 }),
                 annotation: comment.annotation,
+                marked_in_file: comment.subtype == b"Redact" && !mine.contains(&comment.annotation),
                 kind: crate::open::thing_of(&comment.subtype),
                 note: comment.note,
                 title: comment.title,

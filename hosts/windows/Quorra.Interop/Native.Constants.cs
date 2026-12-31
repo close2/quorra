@@ -294,7 +294,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_LOCKED_COPY = 45;
     internal const uint QUORRA_ACT_UNLOCKED_COPY = 46;
     internal const uint QUORRA_ACT_OPEN_RECENT = 47;
-    internal const uint QUORRA_ACT_COUNT = 48;
+    internal const uint QUORRA_ACT_TAKE_OUT = 48;
+    internal const uint QUORRA_ACT_COUNT = 49;
 
     internal const uint QUORRA_MENU_HEADING = 0;
     internal const uint QUORRA_MENU_LABEL = 1;
@@ -652,7 +653,8 @@ internal static partial class Native
     internal const uint QUORRA_OWED_COMMENTS = 28;
     internal const uint QUORRA_OWED_FILE_OPENED = 29;
     internal const uint QUORRA_OWED_FILE_FORGOTTEN = 30;
-    internal const uint QUORRA_OWED_KIND_COUNT = 31;
+    internal const uint QUORRA_OWED_SIGNATURE_STRIP = 31;
+    internal const uint QUORRA_OWED_KIND_COUNT = 32;
 
     internal const uint QUORRA_BOX_NAME = 0;
     internal const uint QUORRA_BOX_WHO = 1;
@@ -677,6 +679,13 @@ internal static partial class Native
     internal const uint QUORRA_BOX_BUTTON_KEEP = 3;
     internal const uint QUORRA_BOX_BUTTON_CLOSE = 4;
     internal const uint QUORRA_BOX_BUTTON_SHOW_SIGNED = 5;
+    internal const uint QUORRA_SIGNATURE_STRIP_NAME = 0;
+    internal const uint QUORRA_SIGNATURE_STRIP_HEADING = 1;
+    internal const uint QUORRA_SIGNATURE_STRIP_UNDER = 2;
+    internal const uint QUORRA_SIGNATURE_STRIP_SENTENCE = 3;
+    internal const uint QUORRA_SIGNATURE_STRIP_LINES_EDGE = 0;
+    internal const uint QUORRA_SIGNATURE_STRIP_LINES_SYMBOL = 1;
+    internal const uint QUORRA_SIGNATURE_STRIP_LINES_OVER = 2;
     internal const uint QUORRA_MARKED_BAR_GOES = 0;
     internal const uint QUORRA_MARKED_BAR_COMES = 1;
     internal const uint QUORRA_MARKED_BAR_ENTERED = 2;

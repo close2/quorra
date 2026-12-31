@@ -19,12 +19,13 @@ use crate::tools::named;
 /// The commands of the bar, by their names in [`ENTRIES`], in the order they stand.
 ///
 /// *Link* is not among them: no command makes a link of marked words.
-const BAR: [&str; 6] = [
+const BAR: [&str; 7] = [
     "Highlight",
     "Underline",
     "Wavy Underline",
     "Strike Out",
     "Note",
+    "Black Out…",
     "Copy",
 ];
 

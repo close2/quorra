@@ -224,9 +224,13 @@ pub(super) fn chosen(
     if answer.other {
         forget(window, path);
     } else {
-        // Its page is offered once it is up, as for a file opened in any other way.
-        open(window, vec![Place { path, page: 0 }]);
+        open_one(window, path);
     }
+}
+
+/// Opens the file at `path`. Its page is offered once it is up, as for a file opened in any other way.
+pub(super) fn open_one(window: &mut (impl NativeWindow + ?Sized), path: PathBuf) {
+    open(window, vec![Place { path, page: 0 }]);
 }
 
 /// Opens `places` as tabs, the first of them in front.

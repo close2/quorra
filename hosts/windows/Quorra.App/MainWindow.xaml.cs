@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
     private readonly PageNotes notes;
     private readonly NoteBox noteBox;
     private readonly MarkedBar markedBar;
+    private readonly SignatureStrip strip;
     private readonly WindowDialogs dialogs;
     private readonly WindowPanels panels;
     private readonly ChromeState chrome = new();
@@ -145,9 +146,10 @@ public sealed partial class MainWindow : Window
             // The line above the page has another height.
             Resize();
         }));
-        PageRoom.SizeChanged += (_, room) => Guard("the bar's room",
+        // The line and the bar lie over the page and not over the strip beside it, where a plate would be hidden.
+        Area.SizeChanged += (_, room) => Guard("the bar's room",
             () => tools.SetBarRoom(room.NewSize.Width - TaskOver.Padding.Left - TaskOver.Padding.Right));
-        messages = new MessageLine(MessageOver, TaskOver, PageRoom, Area, Look, () => window, Commit, FromTheLine,
+        messages = new MessageLine(MessageOver, TaskOver, Area, Area, Look, () => window, Commit, FromTheLine,
             () => system.TextScaleFactor);
         pointerMenu = new PointerMenu(Area, () => window, () => commands, Guard, FromThePointersMenu);
         find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
@@ -181,6 +183,15 @@ public sealed partial class MainWindow : Window
                 Say(said);
             });
         markedBar = new MarkedBar(Area, FreeOfRows, Look, () => commands, Commit, FromAMenu, ToThePage);
+        strip = new SignatureStrip(StripRoom, Area, Look, () => system.TextScaleFactor, Commit);
+        // Its lines have colours of their own, for a light window, a dark one and high contrast.
+        system.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Guard("other colours", () =>
+        {
+            if (window is QuorraWindow open)
+            {
+                strip.Show(open, scale);
+            }
+        }));
         timer = DispatcherQueue.CreateTimer();
         timer.IsRepeating = false;
         timer.Tick += (_, _) => Guard("the timer", () =>
@@ -572,6 +583,9 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_OWED_NOTE_BOX:
                 noteBox.Show(open, scale);
                 break;
+            case Native.QUORRA_OWED_SIGNATURE_STRIP:
+                strip.Show(open, scale);
+                break;
             case Native.QUORRA_OWED_MARKED_BAR:
                 markedBar.Become(open, owed.Changed, scale);
                 break;
@@ -629,7 +643,7 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_OWED_OPEN_URI:
                 Launch(owed.Kind, owed.Text);
                 break;
-            // The strip and the system sound are later steps
+            // The strip of tabs and the system sound are later steps
             // (RFC 0010 step N3a). Each is named in the log the first time it is owed rather
             // than dropped.
             default:
@@ -1131,8 +1145,8 @@ public sealed partial class MainWindow : Window
         return taken;
     }
 
-    // F6: the keyboard goes from the tools to the bar of the task, to the panel, to the page, to the line
-    // above it and round again, and backwards with Shift.
+    // F6: the keyboard goes from the tools to the bar of the task, to the panel, to the page, to the strip
+    // beside it, to the line above it and round again, and backwards with Shift.
     private void GoRound(bool backwards)
     {
         bool Tool() => RibbonBar.Visibility == Visibility.Visible
@@ -1144,7 +1158,7 @@ public sealed partial class MainWindow : Window
                 ?.Focus(FocusState.Keyboard) == true;
         bool Panel() => Navigation.IsPaneOpen && PanelChoice.Focus(FocusState.Keyboard);
         bool Page() => startPage.Stands ? startPage.TakeKeyboard(FocusState.Keyboard) : Area.Focus(FocusState.Keyboard);
-        var stops = new Func<bool>[] { Tool, Bar, Panel, Page, messages.TakeKeyboard };
+        var stops = new Func<bool>[] { Tool, Bar, Panel, Page, strip.TakeKeyboard, messages.TakeKeyboard };
         var at = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
         int from = 3;
         for (; at is not null; at = VisualTreeHelper.GetParent(at))
@@ -1164,9 +1178,14 @@ public sealed partial class MainWindow : Window
                 from = 2;
                 break;
             }
-            if (at == messages.Element)
+            if (at == strip.Element)
             {
                 from = 4;
+                break;
+            }
+            if (at == messages.Element)
+            {
+                from = 5;
                 break;
             }
         }
@@ -1407,6 +1426,7 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_LOCKED_COPY:
             case Native.QUORRA_ACT_UNLOCKED_COPY:
             case Native.QUORRA_ACT_OPEN_RECENT:
+            case Native.QUORRA_ACT_TAKE_OUT:
                 Begin("a list to answer", () => AskAList(open, act));
                 return;
             case Native.QUORRA_ACT_GO_TO_PAGE:

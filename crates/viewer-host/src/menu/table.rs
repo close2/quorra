@@ -7,13 +7,14 @@
 //! A command that arrives adds its row here, under the heading and in the group it belongs to, and
 //! `menu/tests.rs` says what else it owes.
 
-use pdf_model::view::CommentState;
+use pdf_model::view::{CommentState, MarkFill};
 use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::RotateView;
 
 use super::{Chord, Chords, Does, Entry, Heading, Needs, Picture, Submenu, Task, Weight};
 use crate::Tab;
 use crate::attaching::Files;
+use crate::blackout::{Act, DISCARD, TAKE_OUT};
 use crate::keys::{Key, Modifiers, Waiting};
 use crate::noting::Button;
 use crate::remembered::Wants;
@@ -100,6 +101,14 @@ const TOOLS: Submenu = Submenu {
     tip: "Chooses whether the tools have large pictures with words or stand small in one row.",
     picture: Picture::Words,
     also: &["ribbon", "toolbar", "icons"],
+};
+
+/// What is painted over the places marked from now on (ADR 11410).
+const BLACK_OUT_WITH: Submenu = Submenu {
+    label: "Black Out With",
+    tip: "Chooses the colour that will stand where something was taken out.",
+    picture: Picture::Words,
+    also: &["redaction colour", "fill colour", "redact", "bar colour"],
 };
 
 /// What a person who sends a document to a printing works looks at.
@@ -657,6 +666,123 @@ pub const ENTRIES: &[Entry] = &[
             "edit annotation",
             "arrow",
         ],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::Edit,
+        within: None,
+        line: true,
+        label: "Black Out…",
+        tip: "Marks the words you selected, or what you draw a frame round, to be taken out of the page.",
+        does: Does::BlackOut(Act::Mark),
+        chords: nowhere(),
+        task: Task::Edit,
+        group: "Take out",
+        weight: Weight::Large,
+        row: None,
+        picture: Picture::Own("Redact"),
+        also: &["redact", "redaction", "censor", "blacken", "hide text"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::Edit,
+        within: None,
+        line: false,
+        label: "Black Out Every Place…",
+        tip: "Looks for the word you selected on every page and tells you how many places there are to mark.",
+        does: Does::BlackOut(Act::EveryPlace),
+        chords: nowhere(),
+        task: Task::Edit,
+        group: "Take out",
+        weight: Weight::Small,
+        row: None,
+        picture: Picture::Words,
+        also: &[
+            "redact all",
+            "find and redact",
+            "search and redact",
+            "redaction",
+        ],
+        needs: Needs::AWord,
+    },
+    Entry {
+        heading: Heading::Edit,
+        within: None,
+        line: false,
+        label: TAKE_OUT,
+        tip: "Writes a new file without what is under the marks.",
+        does: Does::BlackOut(Act::TakeOut),
+        chords: nowhere(),
+        task: Task::Edit,
+        group: "Take out",
+        weight: Weight::Small,
+        row: None,
+        picture: Picture::Words,
+        also: &["apply redactions", "redact", "remove", "sanitise"],
+        needs: Needs::AnyMark,
+    },
+    Entry {
+        heading: Heading::Edit,
+        within: None,
+        line: false,
+        label: DISCARD,
+        tip: "Takes the marks you set back, and leaves the page as it was.",
+        does: Does::BlackOut(Act::Discard),
+        chords: nowhere(),
+        task: Task::Edit,
+        group: "Take out",
+        weight: Weight::Small,
+        row: None,
+        picture: Picture::Words,
+        also: &["remove redaction marks", "clear marks", "redaction"],
+        needs: Needs::Marks,
+    },
+    Entry {
+        heading: Heading::Edit,
+        within: Some(&BLACK_OUT_WITH),
+        line: false,
+        label: "Black",
+        tip: "Paints the places you mark from now on black.",
+        does: Does::BlackOut(Act::Fill(MarkFill::Black)),
+        chords: nowhere(),
+        task: Task::Edit,
+        group: "Take out",
+        weight: Weight::Behind,
+        row: None,
+        picture: Picture::Words,
+        also: &["redaction colour", "mask"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::Edit,
+        within: Some(&BLACK_OUT_WITH),
+        line: false,
+        label: "White",
+        tip: "Paints the places you mark from now on white.",
+        does: Does::BlackOut(Act::Fill(MarkFill::White)),
+        chords: nowhere(),
+        task: Task::Edit,
+        group: "Take out",
+        weight: Weight::Behind,
+        row: None,
+        picture: Picture::Words,
+        also: &["redaction colour", "mask"],
+        needs: Needs::Nothing,
+    },
+    Entry {
+        heading: Heading::Edit,
+        within: Some(&BLACK_OUT_WITH),
+        line: false,
+        label: "Grey",
+        tip: "Paints the places you mark from now on grey.",
+        does: Does::BlackOut(Act::Fill(MarkFill::Grey)),
+        chords: nowhere(),
+        task: Task::Edit,
+        group: "Take out",
+        weight: Weight::Behind,
+        row: None,
+        picture: Picture::Words,
+        also: &["gray", "redaction colour", "mask"],
         needs: Needs::Nothing,
     },
     Entry {

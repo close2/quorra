@@ -66,6 +66,8 @@ impl Host {
 
     /// The bar was closed, which forgets the plan and the highlights.
     pub(super) fn find_bar_closed(&mut self) {
+        // Back to the page, and not to whatever follows the hidden entry in the window's order.
+        self.ui.page_area.grab_focus();
         self.state.forget_the_searches();
         self.dispatch(Command::Find(Find::Stop));
         self.show_the_finds();

@@ -506,7 +506,8 @@ extern "C" {
 #define QUORRA_ACT_LOCKED_COPY        45u /* the lines for a copy's password put up, by the same call */
 #define QUORRA_ACT_UNLOCKED_COPY      46u /* what a copy without one means put up, by the same call */
 #define QUORRA_ACT_OPEN_RECENT        47u /* the list of the last files put up, by the same call */
-#define QUORRA_ACT_COUNT 48u
+#define QUORRA_ACT_TAKE_OUT           48u /* what goes with the marks and what stays put up, by the same call */
+#define QUORRA_ACT_COUNT 49u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -2673,7 +2674,9 @@ typedef struct quorra_owed quorra_owed;
                                     * the person wants remembered, for the list of files the caller's
                                     * system keeps. Owed only after their yes (ADR 11444) */
 #define QUORRA_OWED_FILE_FORGOTTEN 30u /* quorra_owed_text: the path of a file to be gone from that list */
-#define QUORRA_OWED_KIND_COUNT 31u
+#define QUORRA_OWED_SIGNATURE_STRIP 31u /* the strip that says who signed, or what is drawn over the page for it,
+                                   * is another: quorra_window_signature_strip_read */
+#define QUORRA_OWED_KIND_COUNT 32u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2707,6 +2710,8 @@ typedef struct quorra_notice_list quorra_notice_list;
 typedef struct quorra_commands quorra_commands;
 /* The box of a note, quorra_window_note_box_read's, freed with quorra_note_box_free. */
 typedef struct quorra_note_box quorra_note_box;
+/* The strip that says who signed, quorra_window_signature_strip_read's, freed with quorra_signature_strip_free. */
+typedef struct quorra_signature_strip quorra_signature_strip;
 /* The list of every comment, quorra_window_comments_read's, freed with quorra_comments_free, and one row
  * of it, quorra_window_comment_read's, freed with quorra_comment_free. */
 typedef struct quorra_comments quorra_comments;
@@ -3436,13 +3441,16 @@ int32_t quorra_window_menu_choose(quorra_window *window, size_t index, uint32_t 
 int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift, bool command,
                                  bool alt, uint32_t *act, float *by, bool *taken);
 /* THE DIALOGUES THAT ARE A LIST. For QUORRA_ACT_CLEAN_COPY, QUORRA_ACT_EARLIER_STATES,
- * QUORRA_ACT_LOCKED_COPY, QUORRA_ACT_UNLOCKED_COPY and QUORRA_ACT_OPEN_RECENT, for QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
+ * QUORRA_ACT_LOCKED_COPY, QUORRA_ACT_UNLOCKED_COPY, QUORRA_ACT_OPEN_RECENT and QUORRA_ACT_TAKE_OUT, for
+ * QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
  * up a dialogue with these words and these rows and decides nothing itself (ADRs 11330, 11332, 11346, 11389
- * 11419, 11420 and 11442). The first five have one answer, quorra_window_list_answer. The rows of the other two, the
+ * 11419, 11420, 11442 and 11495). The first six have one answer, quorra_window_list_answer; one of them may
+ * have words and no row, and the caller gives the keyboard to the words. The rows of the other two, the
  * settings and what the document in front may do until it closes, hold as they are changed, one at a time,
  * by quorra_window_list_give. quorra_window_list_read reads the list: QUORRA_WRONG_KIND for another act,
- * QUORRA_NO_ANSWER without a document for a list that is about one, where no file is remembered, and for the two about a password where
- * the document is not to be changed and its reader obeys that, which is said. */
+ * QUORRA_NO_ANSWER without a document for a list that is about one, where no file is remembered, where
+ * nothing is marked to be taken out, and for that one and the two about a password where the document is not
+ * to be changed and its reader obeys that. Each of these is said. */
 #define QUORRA_LIST_TITLE            0u /* the dialogue's title */
 #define QUORRA_LIST_ABOUT            1u /* the sentences over the list, one on a line */
 #define QUORRA_LIST_GO               2u /* what the button says that takes the one answer; else empty */
@@ -3719,6 +3727,55 @@ int32_t quorra_window_note_box_press(quorra_window *window, uint32_t which);
 int32_t quorra_window_note_box_leave(quorra_window *window);
 /* The window of a comment was pressed, named by its popup: the box comes in its place. */
 int32_t quorra_window_open_note(quorra_window *window, uint32_t number, uint16_t generation);
+
+/* ------------------------------------------------------------------------------------------------
+ * The strip beside the page that says who signed, and what is drawn over the page for it (ADRs 11427,
+ * 11471): read anew at each QUORRA_OWED_SIGNATURE_STRIP. It stands between the page's area and the window's
+ * edge, as tall as that area, and takes its width from it, so that the caller tells the window another
+ * size (quorra_window_resize). A caller draws the lines it is given: what a plate is of is no part of
+ * this interface, and a new kind of plate, or one with another edge, comes through the same calls.
+ * The card a plate or a place on the page brings up is a quorra_note_box.
+ */
+#define QUORRA_SIGNATURE_STRIP_NAME     0u /* what a screen reader calls the strip */
+#define QUORRA_SIGNATURE_STRIP_HEADING  1u /* the upper line of the plate at `index`, where there is room for words */
+#define QUORRA_SIGNATURE_STRIP_UNDER    2u /* the lower one, two lines tall at most */
+#define QUORRA_SIGNATURE_STRIP_SENTENCE 3u /* the whole of it: its tip, and what a screen reader says */
+#define QUORRA_SIGNATURE_STRIP_LINES_EDGE   0u /* a plate's edge, in logical pixels from the strip's left side and
+                                           * the plate's top */
+#define QUORRA_SIGNATURE_STRIP_LINES_SYMBOL 1u /* the shape on a plate, in a square of one by one */
+#define QUORRA_SIGNATURE_STRIP_LINES_OVER   2u /* over the page: the frames and what ties them to the strip, in
+                                           * device pixels of the viewport */
+/* How a line is drawn, all lengths in the unit of its points. */
+typedef struct quorra_signature_strip_line {
+    size_t   points; /* pairs of floats, x and y */
+    float    width;
+    float    dash;   /* how long a dash and a gap are; 0 for a line that is whole */
+    uint32_t colour; /* 0xRRGGBB */
+    uint32_t closed; /* 1 where the last point is joined to the first */
+} quorra_signature_strip_line;
+/* The whole as it is now, in the colours for a window that is dark or light; freed with
+ * quorra_signature_strip_free. What lies over the page has one colour for both, since paper is light. */
+int32_t quorra_window_signature_strip_read(const quorra_window *window, bool dark, quorra_signature_strip **read);
+void quorra_signature_strip_free(quorra_signature_strip *read);
+/* The strip's width in logical pixels, 0 where there is none; whether it has room for words; its plates,
+ * from the top, in the order they are read out; and the lines over the page. Each may be NULL. */
+int32_t quorra_signature_strip_shape(const quorra_signature_strip *read, float *width, bool *words, size_t *plates,
+                                size_t *over);
+/* While a card is up, how dark the page is but for the card, of 255, and the place left light: eight
+ * floats, four corners in device pixels, written where has_place is true. QUORRA_NO_ANSWER while none is. */
+int32_t quorra_signature_strip_shade(const quorra_signature_strip *read, uint32_t *dark, bool *has_place, float *quad);
+/* Where the plate at `index` stands, in logical pixels from the strip's top, and how many lines its shape has. */
+int32_t quorra_signature_strip_plate(const quorra_signature_strip *read, size_t index, float *top, float *height,
+                                size_t *lines);
+/* `part` is one of the four texts above. Two-call idiom. */
+int32_t quorra_signature_strip_text(const quorra_signature_strip *read, uint32_t part, size_t index, char *out,
+                               size_t cap, size_t *needed);
+/* A line, `of` a QUORRA_SIGNATURE_STRIP_LINES_*: `index` is the plate, or the line over the page, and `line` the
+ * line of a shape, 0 for the others. `points` may be NULL, to ask how many there are; `cap` is in floats. */
+int32_t quorra_signature_strip_line_read(const quorra_signature_strip *read, uint32_t of, size_t index, size_t line,
+                                    quorra_signature_strip_line *drawn, float *points, size_t cap);
+/* The plate at `index` of what was read was pressed: its card comes, and its place into sight. */
+int32_t quorra_window_signature_strip_press(quorra_window *window, const quorra_signature_strip *read, size_t index);
 
 /* The small bar that comes beside words once they are marked, with commands of the menus. It takes no
  * keyboard and is no more than a second way: any key, a scroll or the pointer gone away ends it. */

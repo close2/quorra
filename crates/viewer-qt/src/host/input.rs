@@ -88,11 +88,10 @@ impl Host {
                 return;
             }
         }
-        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
-        if matches!(stated, viewer_host::Key::Enter)
-            && !(shift || ctrl || alt)
-            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
-        {
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313), and
+        // the frame of *Black Out…* moves by the arrows (ADR 11410).
+        let held = viewer_host::Modifiers { shift, ctrl, alt };
+        if let Some(pointed) = viewer_host::annotating::tool_key(self, stated, held) {
             self.after_the_gesture(pointed);
             return;
         }
@@ -296,6 +295,22 @@ impl Host {
         }
     }
 
+    /// The tools put in sight, and the keyboard in their field for a page.
+    fn ask_for_a_page(&mut self) {
+        self.state.tools.hidden = false;
+        self.update.chrome = true;
+        self.update.type_a_page = true;
+    }
+
+    /// What *Black Out…* and its like do, and the dialogue one of them asks for.
+    fn black_out(&mut self, act: viewer_host::blackout::Act) {
+        self.put_the_bar_away();
+        if let Some(of) = viewer_host::blackout::in_a_window::act(self, act) {
+            self.ask_a_list(of);
+        }
+        self.update.chrome = true;
+    }
+
     /// The half of the key table that is a widget's rather than a message.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule applied
@@ -353,6 +368,7 @@ impl Host {
             // The tab is turned to as a document's own `/PageMode` turns to one.
             viewer_host::WindowAct::ShowPanel(tab) => self.show_panel(tab),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
+            viewer_host::WindowAct::BlackOut(act) => self.black_out(act),
             // §12.9's measuring. No pixel of the page is different: what the mode changes is
             // that a press is a point rather than the start of the text selection.
             viewer_host::WindowAct::Measure => {
@@ -377,11 +393,7 @@ impl Host {
             }
             viewer_host::WindowAct::Notices => self.update.notices = true,
             viewer_host::WindowAct::FindCommand => self.update.find_command = true,
-            viewer_host::WindowAct::GoToPage => {
-                self.state.tools.hidden = false;
-                self.update.chrome = true;
-                self.update.type_a_page = true;
-            }
+            viewer_host::WindowAct::GoToPage => self.ask_for_a_page(),
             viewer_host::WindowAct::Restrictions => self.update.menu = true,
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();

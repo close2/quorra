@@ -7,7 +7,8 @@
 //!
 //! **A page read is kept by whoever read it and is searched as often as the person types**:
 //! [`PageWords::find`] is the search [`crate::Query::Find`] and [`crate::Command::Find`] make, over the
-//! same readback, so a place it answers is one both of them answer.
+//! same readback, so a place it answers is one both of them answer, and [`WordsReader::places`] gives the
+//! same places as the shapes a mark for removal is made of.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use pdf_model::progress::Speculation;
 use pdf_model::view::{Drawn, Listed};
 use pdf_render::Command as Drawing;
 
+use crate::redaction::{Place, over_the_words};
 use crate::select::{Matching, Order};
 
 /// Reads the words of a document's pages: [`crate::Viewer::words`]'s answer.
@@ -41,6 +43,13 @@ pub struct PageWords {
     unsearched: Option<Unsearched>,
     /// What the page listed as it was read, by which [`WordsReader::has_moved`] knows it again.
     listed: Listed,
+}
+
+/// A page as it was just read: what of it is kept, and what only a place needs.
+struct Read {
+    words: PageWords,
+    placed: Vec<Placed>,
+    object: pdf_model::Page,
 }
 
 /// Why a page, or some of it, cannot be searched.
@@ -101,6 +110,33 @@ impl WordsReader {
     /// The words of page `page`, or nothing where there is no such page or the reading was stopped.
     #[must_use]
     pub fn read(&self, page: usize) -> Option<PageWords> {
+        self.page(page).map(|read| read.words)
+    }
+
+    /// Where `needle` stands on page `page`, as shapes a mark for removal is made of: the places
+    /// [`PageWords::find`] answers, found by it, so that what is listed is what is marked (ADR 11511).
+    /// Nothing where there is no such page or the reading was stopped.
+    ///
+    /// A page without an object of its own has no places: no save could write a mark on it.
+    #[must_use]
+    pub fn places(&self, page: usize, needle: &str, matching: Matching) -> Option<Vec<Place>> {
+        let read = self.page(page)?;
+        if read.object.id.is_none() {
+            return Some(Vec::new());
+        }
+        Some(
+            read.words
+                .find(needle, matching)
+                .into_iter()
+                .filter_map(|range| over_the_words(&read.object, &read.placed, range))
+                .filter(|quads| !quads.is_empty())
+                .map(|quads| Place { page, quads })
+                .collect(),
+        )
+    }
+
+    /// Page `page` interpreted, with what each of the two readings above needs of it.
+    fn page(&self, page: usize) -> Option<Read> {
         if self.stop.is_cancelled() {
             return None;
         }
@@ -128,11 +164,15 @@ impl WordsReader {
         } else {
             None
         };
-        Some(PageWords {
-            order: Arc::new(Order::of(&read.text, &read.text_layer, self.tagged)),
-            text: Arc::from(read.text),
-            unsearched,
-            listed: Listed::on(&self.document, &object),
+        Some(Read {
+            words: PageWords {
+                order: Arc::new(Order::of(&read.text, &read.text_layer, self.tagged)),
+                text: Arc::from(read.text),
+                unsearched,
+                listed: Listed::on(&self.document, &object),
+            },
+            placed: read.text_layer,
+            object,
         })
     }
 

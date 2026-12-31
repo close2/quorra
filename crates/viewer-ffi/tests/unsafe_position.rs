@@ -199,11 +199,11 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // settings and for hearing of them from another window. ADR 11421 adds eighteen for the box of a
     // note and the bar at marked words, and ADR 11422 twenty-one for the list of comments. ADR 11442 adds
     // four for the second button of a list and for the settings without a document, and ADR 11443 nine for
-    // what a window without one shows.
-    assert_eq!(no_mangle, 632, "one `#[unsafe(no_mangle)]` per entry point");
+    // what a window without one shows. ADR 11471 adds eight for the strip that says who signed.
+    assert_eq!(no_mangle, 640, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 617,
-        "609 `unsafe` entry points and eight helpers"
+        signatures, 625,
+        "617 `unsafe` entry points and eight helpers"
     );
 }
 

@@ -27,8 +27,8 @@ use std::time::{Duration, Instant};
 
 use pdf_syntax::ObjectId;
 use viewer_core::{
-    Answer, Command, DocumentId, Edit, InFront, PageGeometry, PointerAction, Printing, Query,
-    RestrictionScope, Viewer,
+    Answer, Command, DocumentId, Edit, InFront, Marking, PageGeometry, PointerAction, Printing,
+    Query, RestrictionScope, Viewer,
 };
 
 use crate::answering::{Answering, NotYet};
@@ -366,14 +366,18 @@ impl Given {
             Edit::FreeText { from: at, .. }
             | Edit::Note { at, .. }
             | Edit::Move { from: at, .. }
-            | Edit::Resize { from: at, .. } => {
-                Self::of_the_shown(viewer, Some(On::place(viewer, *at)))
-            }
+            | Edit::Resize { from: at, .. }
+            | Edit::Redact {
+                at: Marking::Area { from: at, .. },
+                ..
+            } => Self::of_the_shown(viewer, Some(On::place(viewer, *at))),
             // The file was chosen for the tab in front, and nothing of the page goes into it.
             Edit::Attach { .. } => Self::of_the_tab(viewer, chosen),
             Edit::SetField { .. }
             | Edit::ChooseFile { .. }
             | Edit::Markup { .. }
+            | Edit::Redact { .. }
+            | Edit::DiscardRedactions
             | Edit::SetFreeText { .. }
             | Edit::SetNoteText { .. }
             | Edit::Detach { .. }
@@ -794,7 +798,14 @@ fn drop_the_rest_of_the_gesture(due: &mut VecDeque<Behind>) -> bool {
                 selects = false;
                 true
             }
-            Command::Copy | Command::Edit(Edit::Markup { .. }) => !selects,
+            Command::Copy
+            | Command::Edit(
+                Edit::Markup { .. }
+                | Edit::Redact {
+                    at: Marking::Selected,
+                    ..
+                },
+            ) => !selects,
             _ => true,
         },
     );

@@ -12,6 +12,7 @@ use std::time::Duration;
 use confined_transport::Canceller;
 use pdf_transform::clean::{FILES, LEFT, Without};
 use pdf_transform::confined::Fences;
+use pdf_transform::redact::Account;
 use viewer_core::{DocumentId, Secret};
 
 use super::{CopyTo, Copying};
@@ -54,6 +55,8 @@ pub struct Finished {
     pub copying: Copying,
     /// The copy, not written yet; `None` where the person stopped it; or why there is none.
     pub made: Result<Option<Made>, String>,
+    /// What became of the marks, where they were to be carried out; empty for every other copy.
+    pub account: Account,
 }
 
 /// A window's copies that a worker makes: at most one being made.
@@ -62,6 +65,8 @@ pub struct Cleaner {
     sender: Sender<Finished>,
     receiver: Receiver<Finished>,
     running: Option<Canceller>,
+    /// The last file written without what was marked, for each document there is one of.
+    blacked_out: std::collections::HashMap<DocumentId, PathBuf>,
 }
 
 impl Default for Cleaner {
@@ -71,6 +76,7 @@ impl Default for Cleaner {
             sender,
             receiver,
             running: None,
+            blacked_out: std::collections::HashMap::new(),
         }
     }
 }
@@ -110,13 +116,14 @@ impl Cleaner {
                     copying,
                 } = to;
                 let copying = copying.unwrap_or_else(|| Copying::Clean(Without::default()));
-                let made = made(program, &copying, bytes, password, canceller);
+                let (made, account) = made(program, &copying, bytes, password, canceller);
                 // A window that has closed has no receiver, and nobody is owed its copy.
                 let _ = sender.send(Finished {
                     document,
                     place,
                     copying,
                     made,
+                    account,
                 });
                 if let Some(wake) = wake {
                     wake();
@@ -150,7 +157,17 @@ impl Cleaner {
         if self.running.take().is_some_and(|stop| stop.is_cancelled()) {
             finished.made = Ok(None);
         }
+        if finished.copying == Copying::BlackedOut && matches!(finished.made, Ok(Some(_))) {
+            self.blacked_out
+                .insert(finished.document, finished.place.clone());
+        }
         Some(finished)
+    }
+
+    /// Where the file without what was marked in `document` was written: what *Open the New File* opens.
+    #[must_use]
+    pub fn new_file_of(&self, document: DocumentId) -> Option<PathBuf> {
+        self.blacked_out.get(&document).cloned()
     }
 
     /// How long to wait before looking again, or `None` where nothing is being made.
@@ -172,6 +189,7 @@ fn command_line(copying: &Copying, password: bool) -> Vec<String> {
         Copying::Clean(without) => cleaning(*without),
         Copying::Locked(lock) => locking(lock),
         Copying::Unlocked => vec!["protect".to_owned(), "--none".to_owned()],
+        Copying::BlackedOut => blacking_out(password),
     };
     if password {
         arguments.push("--password-fd".to_owned());
@@ -202,6 +220,16 @@ fn locking(lock: &NewLock) -> Vec<String> {
     arguments
 }
 
+/// The verb and the flags of a file without what is marked, which opens with the password the document
+/// opened with, where there is one.
+fn blacking_out(password: bool) -> Vec<String> {
+    let mut arguments = vec!["redact".to_owned(), "--black-out".to_owned()];
+    if password {
+        arguments.extend(["--encrypt-user-fd".to_owned(), FIRST_DESCRIPTOR.to_string()]);
+    }
+    arguments
+}
+
 /// The verb and the flags of a clean copy.
 fn cleaning(without: Without) -> Vec<String> {
     let mut arguments = vec!["clean".to_owned()];
@@ -224,7 +252,7 @@ fn made(
     bytes: pdf_syntax::FileBytes,
     password: Option<Secret>,
     canceller: Canceller,
-) -> Result<Option<Made>, String> {
+) -> (Result<Option<Made>, String>, Account) {
     let before = bytes.len();
     let arguments = command_line(copying, password.is_some());
     let chosen = match copying {
@@ -235,6 +263,11 @@ fn made(
         .into_iter()
         .flatten()
         .collect(),
+        Copying::BlackedOut => password
+            .as_ref()
+            .map(|password| (FIRST_DESCRIPTOR, crate::password::copy(password)))
+            .into_iter()
+            .collect(),
         Copying::Clean(_) | Copying::Unlocked => Vec::new(),
     };
     let fences = Fences {
@@ -270,16 +303,20 @@ fn made(
         held: false,
     });
     if served.stopped {
-        return Ok(None);
+        return (Ok(None), Account::default());
     }
     let copy = served.output(OUTPUT);
     let lines = &served.said.lines;
+    let account = match copying {
+        Copying::BlackedOut => Account::read(lines.iter().map(String::as_str)),
+        Copying::Clean(_) | Copying::Locked(_) | Copying::Unlocked => Account::default(),
+    };
     let Some(bytes) = copy else {
         let why = match &served.ended {
             Err(why) => why.clone(),
             Ok(()) => lines.join("; "),
         };
-        return Err(why);
+        return (Err(why), account);
     };
     let said = |word: &str| -> Vec<String> {
         lines
@@ -288,7 +325,7 @@ fn made(
             .map(str::to_owned)
             .collect()
     };
-    Ok(Some(Made {
+    let made = Made {
         bytes,
         before,
         left: said(LEFT),
@@ -296,7 +333,8 @@ fn made(
             .first()
             .and_then(|many| many.trim().parse().ok())
             .unwrap_or(0),
-    }))
+    };
+    (Ok(Some(made)), account)
 }
 
 #[cfg(test)]

@@ -116,6 +116,7 @@ pub(crate) const fn thing(what: Thing) -> &'static str {
         Thing::Stamp => "Stamp",
         Thing::File => "Attached file",
         Thing::Link => "Link",
+        Thing::Redaction => "Black-out mark",
         Thing::Other => "Comment",
     }
 }
@@ -204,6 +205,9 @@ pub fn leaves_earlier_text(past: &[PastEntry]) -> bool {
             | Deed::FileChosen { .. }
             | Deed::GivenUp { .. }
             | Deed::Marked { .. }
+            // A mark takes nothing out: that the words are in the file is what the line says of it.
+            | Deed::MarkedOut { .. }
+            | Deed::MarksDiscarded { .. }
             | Deed::TextBox { .. }
             | Deed::Note { .. }
             | Deed::Reply { .. }
@@ -258,6 +262,19 @@ fn within(step: &Step, most: usize) -> String {
         Deed::Marked { markup, words } => {
             format!("{} {}{on}", quoted(words, most), marked(*markup))
         }
+        Deed::MarkedOut { words, count } => {
+            let what = if words.is_empty() {
+                "A place".to_owned()
+            } else {
+                quoted(words, most)
+            };
+            match count {
+                0 | 1 => format!("{what} marked to be blacked out{on}"),
+                many => format!("{what} marked to be blacked out in {many} places{on}"),
+            }
+        }
+        Deed::MarksDiscarded { count: 1 } => format!("Black-out mark{on} discarded"),
+        Deed::MarksDiscarded { count } => format!("{count} black-out marks{on} discarded"),
         Deed::TextBox { text } => format!("Text box{}{on}", with(text, most)),
         Deed::TextBoxText { text } if text.is_empty() => format!("Text box emptied{on}"),
         Deed::TextBoxText { text } => format!("Text box changed to{}{on}", with(text, most)),

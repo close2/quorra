@@ -191,5 +191,6 @@ pub use window::{
     AskedKind, AskedList, BarKind, BoxButtonKind, BoxTextKind, Comment, CommentAct, CommentActKind,
     CommentTextKind, Comments, CommentsTextKind, ListTextKind, Listed, ListedKind, MessageKind,
     MessageTextKind, NoteBox, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, Repainted,
-    Run, Said, WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement,
+    Run, Said, Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, WheelKind,
+    Window, WindowChrome, WindowExtents, WindowPlacement,
 };

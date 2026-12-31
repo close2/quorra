@@ -78,6 +78,10 @@ fn the_switches_the_number_and_the_list_are_of_the_same_finds() {
         panic!("a document is in front");
     };
     assert_eq!(view.page, 2, "the page went with the keyboard");
+    assert_eq!(
+        host.message, "found \"needle\" on page 3",
+        "the line at the foot is about the find gone to"
+    );
     assert_eq!(counted(&mut host), "2 of 2");
 
     host.find_stop();

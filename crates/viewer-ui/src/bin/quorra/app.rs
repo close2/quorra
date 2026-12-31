@@ -302,6 +302,8 @@ pub(crate) struct Showing {
     pub(crate) noting: viewer_host::noting::Noting,
     /// The list of all its comments (ADR 11378).
     pub(crate) comments: viewer_host::comment_list::CommentList,
+    /// The places marked to be blacked out, as the line has them.
+    pub(crate) black_out: viewer_host::blackout::BlackOut,
     /// Where that list is scrolled and what is typed in.
     pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
     /// The finds of the words in the bar, and where their list is scrolled.
@@ -349,6 +351,7 @@ impl Showing {
             arranging: viewer_host::Annotating::default(),
             noting: viewer_host::noting::Noting::default(),
             comments: viewer_host::comment_list::CommentList::default(),
+            black_out: viewer_host::blackout::BlackOut::default(),
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
             finds: viewer_host::find_list::FindList::default(),
             finds_pane: viewer_ui::chrome::FindsPane::default(),
@@ -944,6 +947,8 @@ pub(crate) struct App {
     pub(crate) noting: viewer_host::noting::Noting,
     /// The list of all its comments (ADR 11378).
     pub(crate) comments: viewer_host::comment_list::CommentList,
+    /// The places marked to be blacked out, as the line has them.
+    pub(crate) black_out: viewer_host::blackout::BlackOut,
     /// Where that list is scrolled and what is typed in.
     pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
     /// The finds of the words in the bar (ADR 11481), when they are looked at again, and where their list
@@ -1360,6 +1365,7 @@ impl App {
             arranging: viewer_host::Annotating::default(),
             noting: viewer_host::noting::Noting::default(),
             comments: viewer_host::comment_list::CommentList::default(),
+            black_out: viewer_host::blackout::BlackOut::default(),
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
             marked_bar: viewer_host::marked_bar::MarkedBar::default(),
             comments_due: None,
@@ -1602,6 +1608,7 @@ impl App {
             arranging: std::mem::take(&mut self.arranging),
             noting: std::mem::take(&mut self.noting),
             comments: std::mem::take(&mut self.comments),
+            black_out: std::mem::take(&mut self.black_out),
             comments_pane: std::mem::take(&mut self.comments_pane),
             finds: std::mem::take(&mut self.finds),
             finds_pane: std::mem::take(&mut self.finds_pane),
@@ -1640,6 +1647,7 @@ impl App {
             arranging,
             noting,
             comments,
+            black_out,
             comments_pane,
             finds,
             finds_pane,
@@ -1673,6 +1681,7 @@ impl App {
         self.arranging = arranging;
         self.noting = noting;
         self.comments = comments;
+        self.black_out = black_out;
         self.comments_pane = comments_pane;
         self.finds = finds;
         self.finds_pane = finds_pane;
@@ -1722,6 +1731,7 @@ impl App {
         self.arranging = viewer_host::Annotating::default();
         self.noting = viewer_host::noting::Noting::default();
         self.no_note_in_sight();
+        self.black_out = viewer_host::blackout::BlackOut::default();
         self.drawing = None;
         self.list_asked = None;
         self.signed_shown = 0;
@@ -2002,7 +2012,8 @@ impl App {
             })
             .map(|(_, label)| label)
             .collect();
-        let Some(words) = question(closing, &unsaved) else {
+        let marked = self.marked_in(closing);
+        let Some(words) = question(closing, &unsaved, &marked) else {
             self.let_the_changes_go(closing);
             return true;
         };

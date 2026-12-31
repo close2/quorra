@@ -270,9 +270,7 @@ impl App {
             let said = signature_strip::turned(&mut self.signatures.strip);
             self.mind_the_signatures();
             let nothing = self.signatures.strip.is_on() && self.signatures.strip.shown().is_none();
-            if let Some(said) = said.or(nothing.then_some(NOTHING_TO_SHOW)) {
-                tell!("note: {said}");
-            }
+            tell!("note: {}", if nothing { NOTHING_TO_SHOW } else { said });
         } else if !self.waits_for_its_document()
             && let Some(facts) = self.viewer.facts(self.documents.focused())
         {

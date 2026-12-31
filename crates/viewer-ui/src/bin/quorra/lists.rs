@@ -148,14 +148,13 @@ impl App {
             return;
         };
         let saying = clean::landed(&finished);
-        self.messages
-            .withdraw(Some(finished.document), saying.subject);
+        clean::withdraw_the_answered(&mut self.messages, finished.document, &saying);
         viewer_host::tell!(
             "note: {} {}",
             crate::said(&saying.sentence),
             crate::said(&saying.longer)
         );
-        self.raise(saying);
+        self.raise_about(finished.document, saying);
     }
 
     /// Whether `notes` say that there was nothing to save, while the save is the first step of a copy

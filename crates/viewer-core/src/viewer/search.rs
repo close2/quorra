@@ -238,7 +238,8 @@ impl Viewer {
     }
 
     /// [`Find::Show`]: a place a [`crate::WordsReader`] found. A search in progress ends, as it does
-    /// where it finds something.
+    /// where it finds something, and the same event says so: a host that heard nothing would go on asking
+    /// for the next page and would still name the place it found before.
     fn show_a_find(
         &mut self,
         id: DocumentId,
@@ -254,6 +255,12 @@ impl Viewer {
         }
         open.searching = None;
         self.go_to_the_words(id, page, range, events);
+        events.push(Event::Searched {
+            document: id,
+            found: Some(Found { page, range }),
+            remaining: 0,
+            wrapped: false,
+        });
         events.push(damage(self.viewport));
     }
 

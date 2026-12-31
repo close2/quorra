@@ -48,6 +48,7 @@ mod popup_page_appearance_audit;
 mod print_intent;
 mod printed_annotations;
 mod rearranging;
+mod redaction_marks;
 mod replacement;
 mod shown_annotations;
 mod square_circle_spec_audit;

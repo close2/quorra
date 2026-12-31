@@ -123,6 +123,7 @@ impl App {
 
     fn choose_a_find(&mut self, at: usize) {
         if let Some(command) = self.finds.choose(at) {
+            self.search = viewer_host::finding::Search::of(&self.find.needle);
             self.found_under_the_bar = true;
             self.dispatch(command);
         }

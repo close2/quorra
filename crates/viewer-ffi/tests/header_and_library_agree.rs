@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        632,
+        640,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -910,6 +910,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("LOCKED_COPY", ActKind::LockedCopy),
         ("UNLOCKED_COPY", ActKind::UnlockedCopy),
         ("OPEN_RECENT", ActKind::OpenRecent),
+        ("TAKE_OUT", ActKind::TakeOut),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -1057,10 +1058,10 @@ fn the_settings(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
-/// The texts, fields and buttons of a note's box, and what becomes of the bar at the marked words
-/// (ADR 11421). The fields are what `NoteBox::field` answers.
+/// The texts, fields and buttons of a note's box, what becomes of the bar at the marked words
+/// (ADR 11421), and the texts and lines of the strip of signatures (ADR 11471). The fields are what `NoteBox::field` answers.
 fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
-    use viewer_ffi::{BarKind, BoxButtonKind, BoxTextKind};
+    use viewer_ffi::{BarKind, BoxButtonKind, BoxTextKind, SignaturesLineKind, SignaturesTextKind};
     for (name, value) in [
         ("BOX_NAME", BoxTextKind::Name as i64),
         ("BOX_WHO", BoxTextKind::Who as i64),
@@ -1088,6 +1089,28 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
         ("MARKED_BAR_GOES", BarKind::Goes as i64),
         ("MARKED_BAR_COMES", BarKind::Comes as i64),
         ("MARKED_BAR_ENTERED", BarKind::Entered as i64),
+        ("SIGNATURE_STRIP_NAME", SignaturesTextKind::Name as i64),
+        (
+            "SIGNATURE_STRIP_HEADING",
+            SignaturesTextKind::Heading as i64,
+        ),
+        ("SIGNATURE_STRIP_UNDER", SignaturesTextKind::Under as i64),
+        (
+            "SIGNATURE_STRIP_SENTENCE",
+            SignaturesTextKind::Sentence as i64,
+        ),
+        (
+            "SIGNATURE_STRIP_LINES_EDGE",
+            SignaturesLineKind::Edge as i64,
+        ),
+        (
+            "SIGNATURE_STRIP_LINES_SYMBOL",
+            SignaturesLineKind::Symbol as i64,
+        ),
+        (
+            "SIGNATURE_STRIP_LINES_OVER",
+            SignaturesLineKind::Over as i64,
+        ),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }
@@ -1224,6 +1247,7 @@ fn the_window(expected: &mut BTreeMap<String, i64>) {
         ("CLOSE", OwedKind::Close),
         ("SETTINGS", OwedKind::Settings),
         ("NOTE_BOX", OwedKind::NoteBox),
+        ("SIGNATURE_STRIP", OwedKind::Signatures),
         ("MARKED_BAR", OwedKind::MarkedBar),
         ("COMMENTS", OwedKind::Comments),
         ("FILE_OPENED", OwedKind::FileOpened),

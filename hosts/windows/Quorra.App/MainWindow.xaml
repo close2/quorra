@@ -43,6 +43,20 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
             </Style>
+            <!-- The strip that says who signed and a plate in it (SignatureStrip.cs), which draws its own edge. -->
+            <Style x:Key="SignatureGround" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1,0,0,0" />
+            </Style>
+            <Style x:Key="SignaturePlate" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="CornerRadius" Value="5" />
+            </Style>
             <!-- What has a colour of its own beside a comment, with an edge so that a pale one is seen on any
                  ground (CommentsPanel.cs). -->
             <Style x:Key="OfAColour" TargetType="Border">
@@ -137,6 +151,10 @@
         <!-- The page, and above it the bar of the task and the line: over the strip at its top, or in the room
              the page leaves them. The bar is written first, so that Tab goes from it to the page. -->
         <Grid x:Name="PageRoom" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
         <Border x:Name="TaskOver" Canvas.ZIndex="1" VerticalAlignment="Top" Visibility="Collapsed"
             Padding="8,4" BorderThickness="0,0,0,1" AutomationProperties.Name="Task"
             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
@@ -173,8 +191,24 @@
                 </ResourceDictionary>
             </local:PageArea.Resources>
         </local:PageArea>
+        <!-- Who signed, beside the page: no page can draw here. A plate that is pointed at in high contrast
+             keeps the colours its shape is drawn in. -->
+        <Border x:Name="StripRoom" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource SignatureGround}">
+            <Border.Resources>
+                <ResourceDictionary>
+                    <ResourceDictionary.ThemeDictionaries>
+                        <ResourceDictionary x:Key="HighContrast">
+                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="{ThemeResource SystemColorButtonTextColor}" />
+                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="{ThemeResource SystemColorButtonTextColor}" />
+                        </ResourceDictionary>
+                    </ResourceDictionary.ThemeDictionaries>
+                </ResourceDictionary>
+            </Border.Resources>
+        </Border>
         <!-- What stands there until there is a document (StartPage.cs). -->
-        <Grid x:Name="StartRoom" Visibility="Collapsed"
+        <Grid x:Name="StartRoom" Grid.ColumnSpan="2" Visibility="Collapsed"
             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
         <Border x:Name="MessageOver" VerticalAlignment="Top" Visibility="Collapsed"
             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />

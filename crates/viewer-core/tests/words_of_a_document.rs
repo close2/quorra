@@ -156,12 +156,20 @@ fn a_find_of_the_list_is_shown_and_selected() {
     let mut viewer = opened(&["", &lines(&["one word", "another word"])]);
     let page = reader(&viewer).read(1).expect("page two");
     let place = page.find("word", Matching::default())[1];
-    does(
+    let events = does(
         &mut viewer,
         Command::Find(Find::Show {
             page: 1,
             range: place,
         }),
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::Searched { found: Some(found), remaining: 0, .. }
+                if (found.page, found.range) == (1, place)
+        )),
+        "a search that ran is over, and what is found is this: {events:?}"
     );
     assert_eq!(viewer.selected_words(ID), Some((1, place)));
     let Answer::Selected(selected) = viewer.query(Query::Selection) else {

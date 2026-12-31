@@ -187,6 +187,8 @@ impl Viewer {
         };
         let wanted = wanted
             .filter(|(annotation, pointer)| interact::has_appearance(open, *annotation, *pointer));
+        // The pointer on the page is what is looked at, whatever a list went to before.
+        open.aim();
         if open.pointer != wanted {
             open.pointer = wanted;
             open.view.set_pointer(wanted);
@@ -269,6 +271,7 @@ impl Viewer {
                 if refocused {
                     raised.extend(wants_focus.map(|got| (got, Trigger::Focus)));
                     open.focus = wants_focus;
+                    open.aim();
                 }
                 if let Some((page, at)) = point {
                     interact::say_unreachable(open, page, at);

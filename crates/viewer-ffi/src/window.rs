@@ -51,6 +51,8 @@ mod arranging;
 mod arranging_tests;
 #[cfg(test)]
 mod asker_tests;
+#[cfg(test)]
+mod blackout_tests;
 mod changes;
 #[cfg(test)]
 mod changes_tests;
@@ -117,6 +119,9 @@ mod search_tests;
 mod shown;
 #[cfg(test)]
 mod signature_report_tests;
+mod signatures;
+#[cfg(test)]
+mod signatures_tests;
 #[cfg(test)]
 mod trusted_list_tests;
 #[cfg(test)]
@@ -159,6 +164,7 @@ pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
 pub use placement::{WindowExtents, WindowPlacement};
 pub use repainted::Repainted;
+pub use signatures::{Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind};
 pub use wheel::WheelKind;
 
 use crate::keyboard::ActKind;
@@ -614,11 +620,9 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
-        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
-        if matches!(key, viewer_host::Key::Enter)
-            && held == viewer_host::Modifiers::default()
-            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
-        {
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313), and
+        // the frame of *Black Out…* moves by the arrows (ADR 11410).
+        if let Some(pointed) = viewer_host::annotating::tool_key(self, key, held) {
             self.after_the_gesture(pointed);
             self.settle();
             return (ActKind::Nothing, 0.0);
@@ -1434,10 +1438,15 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
-            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
-            WindowAct::SignatureLayer | WindowAct::IsThisSigned => {
-                self.say(crate::menu::NO_STRIP);
+            // The list alone, or what is said before the removal, is the caller's to put up; it asks
+            // for it with [`Self::list_of`].
+            WindowAct::Remembered(viewer_host::remembered::Wants::List)
+            | WindowAct::BlackOut(viewer_host::blackout::Act::TakeOut) => {
+                return ActKind::of(act);
             }
+            WindowAct::BlackOut(act) => self.black_out(act),
+            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
+            WindowAct::SignatureLayer | WindowAct::IsThisSigned => self.about_the_signatures(act),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {
@@ -1452,10 +1461,6 @@ impl Window {
                     self.say(viewer_host::tools::NO_PAGE_FIELD);
                     return (ActKind::Nothing, 0.0);
                 }
-                return ActKind::of(act);
-            }
-            // The list alone is the caller's to put up; it asks for it with [`Self::list_of`].
-            WindowAct::Remembered(viewer_host::remembered::Wants::List) => {
                 return ActKind::of(act);
             }
             WindowAct::Remembered(wants) => {

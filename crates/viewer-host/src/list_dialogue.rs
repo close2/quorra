@@ -1,6 +1,6 @@
 //! What a dialogue that is a list shows: the ticks of *Save a Clean Copy…* ([`crate::clean`]), the
 //! states of *Earlier States…* ([`crate::earlier_states`]), the lines of *Save a Copy with a
-//! Password…* ([`crate::locked`]) and the documents of *Open Recent…* ([`crate::remembered`]). One shape, so that a window has one dialogue for all of them and no
+//! Password…* ([`crate::locked`]), the places of *Take Out What Is Marked…* ([`crate::blackout`]) and the documents of *Open Recent…* ([`crate::remembered`]). One shape, so that a window has one dialogue for all of them and no
 //! words of its own.
 
 use viewer_core::Secret;
@@ -154,6 +154,8 @@ pub enum ListOf {
     LockedCopy(crate::locked::Told),
     /// That a copy is to have none.
     UnlockedCopy(crate::locked::Told),
+    /// That what is marked is taken out into a new file ([`crate::blackout::TakingOut`]).
+    TakeOut(crate::blackout::TakingOut),
     /// Which state is to be opened ([`crate::earlier_states::answered`]).
     EarlierStates,
     /// Which of the last documents is to be opened, or forgotten ([`crate::remembered::asked`]).
@@ -169,6 +171,7 @@ impl ListOf {
             Self::CleanCopy(choosing) => Some(Copying::Clean(choosing.answered(answer))),
             Self::LockedCopy(_) => crate::locked::chosen(answer).map(Copying::Locked),
             Self::UnlockedCopy(_) => Some(Copying::Unlocked),
+            Self::TakeOut(_) => Some(Copying::BlackedOut),
             Self::EarlierStates | Self::Recent(_) => None,
         }
     }

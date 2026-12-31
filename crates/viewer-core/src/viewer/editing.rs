@@ -402,6 +402,10 @@ impl Viewer {
     /// edit and says why, for [`Command::Answer`] to settle. A new edit after an undo discards
     /// what was undone: the log is one sequence with a cursor, which is what makes a replay of
     /// its prefix the whole of the state.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the questions an edit is asked, in the order they are asked in"
+    )]
     pub(super) fn edit(&mut self, edit: crate::command::Edit, events: &mut Vec<Event>) {
         let Some(id) = self.focused else { return };
         let turned = match &edit {
@@ -482,7 +486,15 @@ impl Viewer {
         // What was *done*, rather than what was asked for: `Edit::Markup` names its target as
         // "what is selected", and a replay after the selection moved would mark up something
         // else. See `open::Done`.
+        let marks = matches!(edit, crate::command::Edit::Redact { .. });
         let Some(mut done) = open.resolve(edit, drag, dropped) else {
+            if marks {
+                events.push(Event::Reported {
+                    document: id,
+                    page: None,
+                    notes: vec![NOTHING_TO_MARK.to_owned()],
+                });
+            }
             return;
         };
         // A refusal returned above, so a read-only restriction asserted here is one the reader's
@@ -548,6 +560,10 @@ impl Viewer {
             crate::command::Edit::FreeText { from, to, .. } => (*from, *to, BOX_ON_TWO_PAGES),
             crate::command::Edit::Move { from, to, .. } => (*from, *to, MOVE_ACROSS_PAGES),
             crate::command::Edit::Resize { from, to, .. } => (*from, *to, SIZE_ACROSS_PAGES),
+            crate::command::Edit::Redact {
+                at: crate::Marking::Area { from, to },
+                ..
+            } => (*from, *to, AREA_ON_TWO_PAGES),
             crate::command::Edit::Attach {
                 home: crate::command::AttachHome::Page { at },
                 ..
@@ -1148,6 +1164,7 @@ impl Viewer {
                 .map(|got| (got, Trigger::Focus)),
         );
         open.focus = wants;
+        open.aim();
         let viewport = self.viewport;
         self.raise(id, raised, None, by, events);
         // A focus ring is chrome the host draws, so what changed is the viewport rather than the
@@ -1547,6 +1564,14 @@ enum Unplaced {
     OnTwoPages(&'static str),
 }
 
+/// What is said of an area marked across two pages.
+const AREA_ON_TWO_PAGES: &str =
+    "the box reaches over two pages, and a mark is on one — nothing was marked";
+
+/// What is said where marking came to nothing.
+const NOTHING_TO_MARK: &str =
+    "nothing new was marked: these places are marked already, or there is nothing there";
+
 /// What is said of a free text box drawn over two pages.
 const BOX_ON_TWO_PAGES: &str = "the two corners of the text box are on two pages, and an \
      annotation belongs to one page (ISO 32000-2 §12.5.2) — nothing was added";
@@ -1585,6 +1610,8 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
         // Table 257 level 3's "annotation creation" (ADR 8069). Deleting, moving and resizing one
         // are its "deletion, and modification", and bit 6's "modify" (ADRs 8125, 8126, 8166).
         crate::command::Edit::Markup { .. }
+        | crate::command::Edit::Redact { .. }
+        | crate::command::Edit::DiscardRedactions
         | crate::command::Edit::Comments { .. }
         | crate::command::Edit::Delete { .. }
         | crate::command::Edit::Move { .. }
@@ -1659,6 +1686,19 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
         // Table 172's reply needs a markup annotation on a page, and §12.5.6.3's state a user to
         // set it for (ADR 8069).
         crate::command::Edit::Comments { annotations, deed } => none_of(open, annotations, *deed)?,
+        crate::command::Edit::DiscardRedactions if open.view.redactions().next().is_none() => {
+            "no place was marked here, so there is nothing to discard".to_owned()
+        }
+        crate::command::Edit::Redact {
+            at: crate::Marking::Places { places, .. },
+            ..
+        } if places.len() > crate::MOST_PLACES_AT_ONCE => {
+            format!(
+                "{} places are more than the {} that are marked at once — nothing was marked",
+                places.len(),
+                crate::MOST_PLACES_AT_ONCE
+            )
+        }
         crate::command::Edit::Reply { to, .. } | crate::command::Edit::State { to, .. } => {
             let refused = open.view.reply_refused(
                 &open.document,
@@ -1774,6 +1814,8 @@ fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedNa
         | crate::command::Edit::Turn { field, .. }
         | crate::command::Edit::ChooseFile { field, .. } => Some(field),
         crate::command::Edit::Markup { .. }
+        | crate::command::Edit::Redact { .. }
+        | crate::command::Edit::DiscardRedactions
         | crate::command::Edit::FreeText { .. }
         | crate::command::Edit::SetFreeText { .. }
         | crate::command::Edit::SetNoteText { .. }
@@ -1872,6 +1914,8 @@ fn annotation_of(edit: &crate::command::Edit) -> Option<ObjectId> {
         | crate::command::Edit::Resize { .. }
         | crate::command::Edit::ChooseFile { .. }
         | crate::command::Edit::Markup { .. }
+        | crate::command::Edit::Redact { .. }
+        | crate::command::Edit::DiscardRedactions
         | crate::command::Edit::FreeText { .. }
         | crate::command::Edit::Note { .. }
         | crate::command::Edit::Reply { .. }

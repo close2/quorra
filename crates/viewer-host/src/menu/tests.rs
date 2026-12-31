@@ -34,6 +34,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::Remembered(wants) => Meaning::Window(WindowAct::Remembered(wants)),
         Does::InTheBox(button) => Meaning::Window(WindowAct::InTheBox(button)),
         Does::State(state) => Meaning::Window(WindowAct::Decide(state)),
+        Does::BlackOut(act) => Meaning::Window(WindowAct::BlackOut(act)),
         Does::FollowLink
         | Does::Notices
         | Does::ToolBar
@@ -222,6 +223,13 @@ const EXPECTED: &[(&str, &str)] = &[
     ("Find Next", "Window(FindAgain { backward: false })"),
     ("Find Previous", "Window(FindAgain { backward: true })"),
     ("Move or Resize", "Window(Arrange)"),
+    ("Black Out…", "Window(BlackOut(Mark))"),
+    ("Black Out Every Place…", "Window(BlackOut(EveryPlace))"),
+    ("Take Out What Is Marked…", "Window(BlackOut(TakeOut))"),
+    ("Discard the Marks", "Window(BlackOut(Discard))"),
+    ("Black", "Window(BlackOut(Fill(Black)))"),
+    ("White", "Window(BlackOut(Fill(White)))"),
+    ("Grey", "Window(BlackOut(Fill(Grey)))"),
     ("Zoom In", "zoom: In"),
     ("Zoom Out", "zoom: Out"),
     ("Actual Size", "zoom: Scale(1.3333334)"),

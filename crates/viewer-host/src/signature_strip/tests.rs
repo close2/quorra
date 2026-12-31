@@ -346,10 +346,10 @@ fn turned_off_nothing_of_it_is_there() {
     let frame = plates(&strip)[0].frame.expect("shown");
     let inside = (frame[0] + 5.0, frame[1] + 5.0);
     assert_eq!(strip.at(inside), Some(Of::Signature(0)));
-    assert_eq!(in_a_window::turned(&mut strip), Some(super::TURNED_OFF));
+    assert_eq!(in_a_window::turned(&mut strip), super::TURNED_OFF);
     strip.follow(&mut viewer, DESK);
     assert_eq!((strip.shown(), strip.at(inside)), (None, None));
-    assert_eq!(in_a_window::turned(&mut strip), None);
+    assert_eq!(in_a_window::turned(&mut strip), super::TURNED_ON);
     strip.follow(&mut viewer, DESK);
     assert!(strip.shown().is_some());
     strip.follow(

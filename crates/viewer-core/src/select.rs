@@ -21,7 +21,7 @@ use pdf_model::content::{Placed, Presence};
 /// a redaction must reach it (ADR 5557), and what a window offers a pointer is this module's choice:
 /// what the screen does not show, a drag does not select (ADR 7125). Rendering mode 3's invisible
 /// text is shown content and stays reachable.
-fn reachable(entry: &Placed) -> bool {
+pub(crate) fn reachable(entry: &Placed) -> bool {
     entry.presence == Presence::Shown
 }
 
@@ -115,17 +115,7 @@ pub(crate) fn quads_for(placed: &[Placed], range: (usize, usize)) -> Vec<[f32; 8
 fn merged<'p>(entries: impl Iterator<Item = &'p Placed>, range: (usize, usize)) -> Vec<[f32; 8]> {
     let (from, to) = (range.0.min(range.1), range.0.max(range.1));
     let mut runs: Vec<[f32; 8]> = Vec::new();
-    for entry in entries.filter(|entry| reachable(entry)) {
-        // A code whose readback is entirely outside the selection contributes nothing. A code
-        // that reads back as *nothing* — a glyph no `/ToUnicode`, glyph name or `cmap` could
-        // name — has an empty span, and it is included when the selection runs across its
-        // position: it is ink a person dragged over, and leaving a hole in the highlight where
-        // it sits would be saying something false about what is selected.
-        let overlaps = entry.span.start < to && entry.span.end > from;
-        let unnameable = entry.span.is_empty() && entry.span.start > from && entry.span.start < to;
-        if !(overlaps || unnameable) {
-            continue;
-        }
+    for entry in entries.filter(|entry| reachable(entry) && is_asked_for(entry, (from, to))) {
         match runs.last_mut() {
             Some(last) if joins(*last, entry.quad) => {
                 last[2] = entry.quad[2];
@@ -137,6 +127,19 @@ fn merged<'p>(entries: impl Iterator<Item = &'p Placed>, range: (usize, usize)) 
         }
     }
     runs
+}
+
+/// Whether a code is one of those a range of the readback covers.
+///
+/// A code whose readback is entirely outside it is not. A code that reads back as *nothing* — a glyph no
+/// `/ToUnicode`, glyph name or `cmap` could name — has an empty span, and it is one when the range runs
+/// across its position: it is ink a person dragged over, and leaving a hole in the highlight where it
+/// sits would be saying something false about what is selected.
+pub(crate) fn is_asked_for(entry: &Placed, range: (usize, usize)) -> bool {
+    let (from, to) = (range.0.min(range.1), range.0.max(range.1));
+    let overlaps = entry.span.start < to && entry.span.end > from;
+    let unnameable = entry.span.is_empty() && entry.span.start > from && entry.span.start < to;
+    overlaps || unnameable
 }
 
 /// A page's character codes, found by the text each reads back as.
@@ -1670,6 +1673,7 @@ mod tests {
                     presence: Presence::Shown,
                     vertical: false,
                     baseline: 0.0,
+                    unpainted: false,
                 }
             })
             .collect()
@@ -1872,6 +1876,7 @@ mod tests {
                     presence: Presence::Shown,
                     vertical: false,
                     baseline: 0.0,
+                    unpainted: false,
                 }
             })
             .collect()
@@ -2074,6 +2079,7 @@ mod tests {
                     presence: Presence::Shown,
                     vertical: false,
                     baseline: 0.0,
+                    unpainted: false,
                 }
             })
             .collect();
@@ -2110,6 +2116,7 @@ mod tests {
                 presence: Presence::Shown,
                 vertical: false,
                 baseline: 0.0,
+                unpainted: false,
             },
             Placed {
                 span: 2..4,
@@ -2117,6 +2124,7 @@ mod tests {
                 presence: Presence::Shown,
                 vertical: false,
                 baseline: 0.0,
+                unpainted: false,
             },
             Placed {
                 span: 5..7,
@@ -2124,6 +2132,7 @@ mod tests {
                 presence: Presence::Shown,
                 vertical: false,
                 baseline: 0.0,
+                unpainted: false,
             },
             Placed {
                 span: 7..9,
@@ -2131,6 +2140,7 @@ mod tests {
                 presence: Presence::Shown,
                 vertical: false,
                 baseline: 0.0,
+                unpainted: false,
             },
         ];
         let order = Order::of(text, &placed, false);
@@ -2165,6 +2175,7 @@ mod tests {
                     },
                     vertical: false,
                     baseline: 0.0,
+                    unpainted: false,
                 }
             })
             .collect();
@@ -2249,6 +2260,7 @@ mod tests {
                 presence: Presence::Shown,
                 vertical: false,
                 baseline: 0.0,
+                unpainted: false,
             })
             .collect()
     }
@@ -2415,6 +2427,7 @@ mod tests {
                 presence: Presence::Shown,
                 vertical: false,
                 baseline: 0.0,
+                unpainted: false,
             },
             Placed {
                 span: 4..6,
@@ -2422,6 +2435,7 @@ mod tests {
                 presence: Presence::Shown,
                 vertical: false,
                 baseline: 0.0,
+                unpainted: false,
             },
         ];
         let order = Order::of(text, &placed, false);

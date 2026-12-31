@@ -23,7 +23,10 @@ pub fn attend<W: NativeWindow + ?Sized>(window: &mut W) -> bool {
 
 /// A person went to row `at`: the page goes there, and marks it.
 pub fn choose<W: NativeWindow + ?Sized>(window: &mut W, at: usize) {
-    if let Some(command) = window.state_mut().showing.finds.choose(at) {
+    let state = window.state_mut();
+    if let Some(command) = state.showing.finds.choose(at) {
+        // What is said of the place names the words looked for now.
+        state.showing.search = crate::finding::Search::of(&state.needle);
         window.dispatch_to_the_shown(command);
     }
 }

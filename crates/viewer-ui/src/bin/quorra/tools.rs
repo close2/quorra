@@ -227,7 +227,9 @@ impl App {
         match self.tool_state.hand {
             None => Aim::Nothing,
             Some(Tool::HeldThing) => Aim::Thing,
-            Some(Tool::TextBox | Tool::Note | Tool::AttachedFile | Tool::Measure) => Aim::Point,
+            Some(
+                Tool::TextBox | Tool::Note | Tool::AttachedFile | Tool::BlackOut | Tool::Measure,
+            ) => Aim::Point,
         }
     }
 
@@ -242,6 +244,7 @@ impl App {
             (self.arranging.is_arranging(), Tool::HeldThing),
             (self.arranging.is_carrying(), Tool::AttachedFile),
             (self.arranging.places_a_note(), Tool::Note),
+            (self.arranging.blacks_out(), Tool::BlackOut),
             (self.drawing.is_some(), Tool::TextBox),
             (self.measuring.is_on(), Tool::Measure),
         ]
@@ -258,7 +261,7 @@ impl App {
             }
             if !matches!(
                 hand,
-                Some(Tool::HeldThing | Tool::AttachedFile | Tool::Note)
+                Some(Tool::HeldThing | Tool::AttachedFile | Tool::Note | Tool::BlackOut)
             ) {
                 self.arranging.put_down();
             }
@@ -311,7 +314,8 @@ impl App {
                 }
                 None if arranging.is_arranging()
                     || arranging.is_carrying()
-                    || arranging.places_a_note() =>
+                    || arranging.places_a_note()
+                    || arranging.blacks_out() =>
                 {
                     Some(arranging.step_back())
                 }

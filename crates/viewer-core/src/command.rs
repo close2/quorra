@@ -1713,6 +1713,18 @@ pub enum Edit {
         /// What is done to each.
         deed: CommentDeed,
     },
+    /// Marks places for removal, ISO 32000-2 §12.5.6.23's first step: a redaction annotation for each,
+    /// and nothing taken out of the page (ADR 11410). One step to undo, however many there are, and at
+    /// most [`crate::MOST_PLACES_AT_ONCE`]. A place marked so already is not marked again.
+    Redact {
+        /// Where.
+        at: crate::Marking,
+        /// What will be painted there.
+        fill: pdf_model::view::MarkFill,
+    },
+    /// Takes back every mark [`Self::Redact`] set in this session, as one step to undo. A mark the file
+    /// brought stays: it is somebody else's, and [`Edit::Delete`] takes it away by itself.
+    DiscardRedactions,
 }
 
 /// The most comments one [`Edit::Comments`] changes: each is looked for on the document's pages, once
@@ -2178,10 +2190,21 @@ pub enum PresentationMode {
 /// Not in ISO 32000-2, which says nothing about selecting text. Every entry here is a choice
 /// about a user interface, and the choices are in `viewer-core`'s `select` module rather than in
 /// a host so that two hosts cannot make them differently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Selection {
     /// Everything the page reads back as.
     All,
+    /// The words between two points, as a drag from the first to the second marks them, and what lies
+    /// under the points is not pressed: a tool in the hand marks words that are a link's too.
+    ///
+    /// In device pixels from the viewport's top-left corner. A point on no page leaves the selection as
+    /// it is.
+    Between {
+        /// Where the drag began.
+        from: (f32, f32),
+        /// Where it is.
+        to: (f32, f32),
+    },
     /// Nothing.
     None,
 }
@@ -2213,7 +2236,8 @@ pub enum Find {
     /// too often.
     Continue,
     /// Go to a place that a [`crate::WordsReader`] found, and select it, as a search does with the place
-    /// it finds. What pressing a row of a list of finds sends (ADR 11481).
+    /// it finds. What pressing a row of a list of finds sends (ADR 11481). The answer is a
+    /// [`crate::Event::Searched`] with the place and nothing remaining.
     Show {
         /// The page, zero-based.
         page: usize,

@@ -166,9 +166,14 @@ impl App {
             let said = self.remembered.forget(&path);
             self.raise(about::of_the_files(&said));
         } else {
-            // Its page is offered once it is up, as for a file opened in any other way.
-            self.open_the_places(vec![Place { path, page: 0 }]);
+            self.open_one(path);
         }
+    }
+
+    /// Opens the file at `path`. Its page is offered once it is up, as for a file opened in any other
+    /// way.
+    pub(crate) fn open_one(&mut self, path: PathBuf) {
+        self.open_the_places(vec![Place { path, page: 0 }]);
     }
 
     /// Opens `places` as tabs, the first of them in front.

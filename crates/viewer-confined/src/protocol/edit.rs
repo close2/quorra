@@ -3,9 +3,9 @@
 //! The bytes are unchanged by the split that made this module (ADR 2256).
 
 use pdf_model::restriction::Operation;
-use pdf_model::view::{CommentState, Entered, Markup};
+use pdf_model::view::{CommentState, Entered, MarkFill, Markup};
 use pdf_syntax::ObjectId;
-use viewer_core::{AttachHome, CommentDeed, Edit};
+use viewer_core::{AttachHome, CommentDeed, Edit, MOST_PLACES_AT_ONCE, Marking, Place};
 
 use super::error::ProtocolError;
 use super::wire::{Reader, Writer};
@@ -15,6 +15,12 @@ const TURN: u8 = 14;
 
 /// [`Edit::Comments`]'s tag.
 const COMMENTS: u8 = 17;
+
+/// [`Edit::Redact`]'s tag.
+const REDACT: u8 = 18;
+
+/// [`Edit::DiscardRedactions`]'s tag.
+const DISCARD_REDACTIONS: u8 = 19;
 
 /// A field's value: cleared, a string, several chosen indices, or a button's widget.
 fn encode_entered(writer: &mut Writer, value: &Entered) {
@@ -191,6 +197,18 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
                 }
             }
         }
+        // Places marked for removal (ADR 11410).
+        Edit::Redact { at, fill } => {
+            writer.u8(REDACT).u8(match fill {
+                MarkFill::Black => 0,
+                MarkFill::White => 1,
+                MarkFill::Grey => 2,
+            });
+            encode_marking(writer, at);
+        }
+        Edit::DiscardRedactions => {
+            writer.u8(DISCARD_REDACTIONS);
+        }
         // An annotation resized (ADR 8166).
         Edit::Resize {
             annotation,
@@ -200,6 +218,62 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
             writer.u8(13).object(*annotation).point(*from).point(*to);
         }
     }
+}
+
+/// Where a page is marked for removal.
+fn encode_marking(writer: &mut Writer, at: &Marking) {
+    match at {
+        Marking::Selected => {
+            writer.u8(0);
+        }
+        Marking::Area { from, to } => {
+            writer.u8(1).point(*from).point(*to);
+        }
+        Marking::Places { words, places } => {
+            writer.u8(2).str(words).usize(places.len());
+            for Place { page, quads } in places.iter() {
+                writer.usize(*page).usize(quads.len());
+                for edge in quads.iter().flatten() {
+                    writer.f32(*edge);
+                }
+            }
+        }
+    }
+}
+
+/// [`encode_marking`] read back.
+fn decode_marking(reader: &mut Reader<'_>) -> Result<Marking, ProtocolError> {
+    let what = "a place marked for removal";
+    Ok(match reader.u8(what)? {
+        0 => Marking::Selected,
+        1 => Marking::Area {
+            from: reader.point(what)?,
+            to: reader.point(what)?,
+        },
+        2 => Marking::Places {
+            words: reader.string("the words looked for")?,
+            places: reader
+                .list_of_at_most(what, MOST_PLACES_AT_ONCE, |reader| {
+                    Ok(Place {
+                        page: reader.usize("a page index")?,
+                        quads: reader.list(what, |reader| {
+                            let mut quad = [0.0; 8];
+                            for edge in &mut quad {
+                                *edge = reader.f32(what)?;
+                            }
+                            Ok(quad)
+                        })?,
+                    })
+                })?
+                .into(),
+        },
+        value => {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: u32::from(value),
+            });
+        }
+    })
 }
 
 /// One of §7.11.4.1's two homes, by one byte and the page's point where it is one.
@@ -410,6 +484,25 @@ pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError
                 }
             },
         },
+        REDACT => {
+            let what = "what is painted over a place marked for removal";
+            let fill = match reader.u8(what)? {
+                0 => MarkFill::Black,
+                1 => MarkFill::White,
+                2 => MarkFill::Grey,
+                value => {
+                    return Err(ProtocolError::Unrecognised {
+                        what,
+                        value: u32::from(value),
+                    });
+                }
+            };
+            Edit::Redact {
+                at: decode_marking(reader)?,
+                fill,
+            }
+        }
+        DISCARD_REDACTIONS => Edit::DiscardRedactions,
         code @ 8..=13 => decode_comment(code, reader)?,
         value => {
             return Err(ProtocolError::Unrecognised {

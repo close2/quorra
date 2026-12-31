@@ -33,6 +33,8 @@ pub(super) struct Before {
     number: u32,
     /// The step it goes on with or changes: a typing's own, or the thing about to go.
     step: Option<Step>,
+    /// The page of each mark for removal, where it takes them all back.
+    marks: Vec<ObjectId>,
 }
 
 /// The document handed to the disk at one moment.
@@ -135,6 +137,7 @@ pub(crate) fn thing_of(subtype: &[u8]) -> Thing {
         b"Stamp" => Thing::Stamp,
         b"FileAttachment" => Thing::File,
         b"Link" => Thing::Link,
+        b"Redact" => Thing::Redaction,
         _ => Thing::Other,
     }
 }
@@ -173,6 +176,8 @@ impl Done {
             Self::Detach { name } => Target::File(name),
             Self::SetInformation { key, .. } => Target::Information(key),
             Self::Markup { .. }
+            | Self::Redact { .. }
+            | Self::DiscardRedactions
             | Self::FreeText { .. }
             | Self::Note { .. }
             | Self::TakeOutMetadata { .. }
@@ -206,6 +211,10 @@ impl Open {
         Before {
             number: self.view.number_to_come(&self.document),
             step,
+            marks: match done {
+                Done::DiscardRedactions => self.view.redactions().map(|(_, page)| page).collect(),
+                _ => Vec::new(),
+            },
         }
     }
 
@@ -353,7 +362,11 @@ impl Open {
         reason = "one arm for each kind of entry, which read as the table they are"
     )]
     pub(super) fn noted(&self, done: &Done, before: Before) -> Noted {
-        let Before { number, step } = before;
+        let Before {
+            number,
+            step,
+            marks: before_marks,
+        } = before;
         let (was, pages) = step.map_or((None, Vec::new()), |step| (Some(step.deed), step.pages));
         let what = match &was {
             Some(Deed::Deleted(what)) => *what,
@@ -384,6 +397,20 @@ impl Open {
                 let marked: Vec<ObjectId> = marked.iter().map(|(page, _)| *page).collect();
                 (self.marked(*kind), self.names_of(&marked))
             }
+            Done::Redact { places, words, .. } => {
+                let pages: Vec<ObjectId> = places.iter().map(|(page, _)| *page).collect();
+                let deed = Deed::MarkedOut {
+                    words: carried(words),
+                    count: places.len(),
+                };
+                (deed, self.names_of(&pages))
+            }
+            Done::DiscardRedactions => (
+                Deed::MarksDiscarded {
+                    count: before_marks.len(),
+                },
+                self.names_of(&before_marks),
+            ),
             Done::FreeText { page, .. } => (
                 Deed::TextBox {
                     text: String::new(),

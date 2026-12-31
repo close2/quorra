@@ -388,6 +388,11 @@ struct TextState {
 }
 
 impl TextState {
+    /// Whether ISO 32000-2 §9.3.6's rendering mode puts no ink on the page: 3, and 7, which only clips.
+    const fn paints_nothing(&self) -> bool {
+        matches!(self.render_mode, 3 | 7)
+    }
+
     /// Whether text shown under the two is the same text: the font and Table 102's parameters.
     #[expect(
         clippy::float_cmp,
