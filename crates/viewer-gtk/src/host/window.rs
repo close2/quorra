@@ -514,7 +514,7 @@ pub(super) fn build_window(
     });
     let listener = me.clone();
     find_entry.connect_activate(move |_| {
-        with(&listener, |host| host.find(false));
+        with(&listener, |host| host.find_what_stands(false));
     });
     // Shift with Enter is the previous occurrence, as it is in the other two windows' find bars
     // (ADR 1453). Taken in the capture phase because `GtkSearchEntry` activates on either.
@@ -526,17 +526,17 @@ pub(super) fn build_window(
         if !enter || !held.contains(gtk4::gdk::ModifierType::SHIFT_MASK) {
             return glib::Propagation::Proceed;
         }
-        with(&listener, |host| host.find(true));
+        with(&listener, |host| host.find_what_stands(true));
         glib::Propagation::Stop
     });
     find_entry.add_controller(shifted);
     let listener = me.clone();
     find_entry.connect_next_match(move |_| {
-        with(&listener, |host| host.find(false));
+        with(&listener, |host| host.find_what_stands(false));
     });
     let listener = me.clone();
     find_entry.connect_previous_match(move |_| {
-        with(&listener, |host| host.find(true));
+        with(&listener, |host| host.find_what_stands(true));
     });
     let listener = me.clone();
     find.connect_search_mode_enabled_notify(move |bar| {
@@ -546,11 +546,11 @@ pub(super) fn build_window(
         // action was dropped", which is what the first run under `Xvfb` printed. Deferring lets
         // the key handler unwind first, and is the same move `viewer-qt` makes with
         // `QTimer::singleShot` for `QDialog::exec`.
-        let shown = bar.is_search_mode();
+        if bar.is_search_mode() {
+            return;
+        }
         let listener = listener.clone();
-        glib::idle_add_local_once(move || {
-            with(&listener, |host| host.find_bar_shown(shown));
-        });
+        glib::idle_add_local_once(move || with(&listener, Host::find_bar_closed));
     });
 
     // A person's click on a tab, told apart from this host's own `set_current_page` by the flag

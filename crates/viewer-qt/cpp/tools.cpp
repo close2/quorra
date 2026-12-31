@@ -1205,20 +1205,28 @@ void MainWindow::listCommands(QListWidget* list, QLabel* none, const QString& ty
 
 void MainWindow::typeAPage()
 {
+    const std::unique_ptr<EarlyKeys> early = std::move(earlyKeys_);
     if (pageEntry_ == nullptr || !pageEntry_->isVisible()) {
         sayWhenFree(text(no_page_field()));
         return;
     }
     pageEntry_->setFocus(Qt::ShortcutFocusReason);
+    if (early != nullptr) {
+        early->giveTo(pageEntry_);
+    }
 }
 
 void MainWindow::findACommand()
 {
+    const std::unique_ptr<EarlyKeys> early = std::move(earlyKeys_);
     if (busy_) {
         return;
     }
     if (ribbon_ != nullptr && ribbon_->search->isVisible()) {
         ribbon_->search->setFocus(Qt::ShortcutFocusReason);
+        if (early != nullptr) {
+            early->giveTo(ribbon_->search);
+        }
         return;
     }
     QDialog dialog(this);
@@ -1251,6 +1259,10 @@ void MainWindow::findACommand()
     connect(list, &QListWidget::itemClicked, &dialog, choose);
     field->installEventFilter(new MovesTheChoice(list, field));
     field->setFocus();
+    if (early != nullptr) {
+        // Once `exec` runs, since an Enter among them closes the dialogue.
+        QTimer::singleShot(0, &dialog, [&early, field] { early->giveTo(field); });
+    }
     if (dialog.exec() != QDialog::Accepted || !chosen.has_value()) {
         return;
     }

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk4::glib;
+use gtk4::prelude::*;
 use viewer_host::native_window::NativeWindow as _;
 
 use super::Host;
@@ -90,4 +91,87 @@ fn a_tab_closed_with_its_step_posted_ends_the_search() {
     assert!(!host.borrow().state.showing.search.runs());
     settle();
     assert!(!host.borrow().search_posted.get(), "nothing is posted");
+}
+
+/// One key of a person's typing where the keyboard is in `entry`: a character takes the place of what is
+/// marked.
+fn typed_into(entry: &impl IsA<gtk4::Editable>, text: &str) {
+    let inside = entry.delegate().expect("an entry holds a text");
+    assert!(
+        inside.is_focus() && inside.is_mapped(),
+        "the keyboard is in the entry for {text:?}"
+    );
+    inside.delete_selection();
+    inside.emit_by_name::<()>("insert-at-cursor", &[&text]);
+}
+
+/// A chord of the window's.
+fn chord(host: &Rc<RefCell<Host>>, key: gtk4::gdk::Key) {
+    let held = viewer_host::Modifiers {
+        ctrl: true,
+        ..viewer_host::Modifiers::NONE
+    };
+    host.borrow_mut().key(key, held);
+}
+
+/// Every key of a word typed at once after Ctrl and F is in the find bar, also where the window turns
+/// between two of them, and Enter looks for the whole word; Ctrl and F again comes back to the bar from
+/// the page and the next word takes the place of the last (ADR 11457).
+#[gtk4::test]
+fn a_word_typed_at_once_after_the_key_is_looked_for_whole() {
+    let document = a_document("at-once", 2);
+    let host = a_window_on(&document);
+    let (entry, page) = {
+        let host = host.borrow();
+        (host.ui.find_entry.clone(), host.ui.page_area.clone())
+    };
+    for word in ["quince", "medlar"] {
+        chord(&host, gtk4::gdk::Key::f);
+        typed_into(&entry, &word[..1]);
+        settle();
+        typed_into(&entry, &word[1..]);
+        entry.emit_by_name::<()>("activate", &[]);
+        assert_eq!(entry.text(), word);
+        assert_eq!(host.borrow().state.needle, word, "Enter reads the bar");
+        assert!(page.grab_focus(), "the person goes back to the page");
+        settle();
+    }
+}
+
+/// A find bar that is closed takes no row of the window, before it was open and after.
+#[gtk4::test]
+fn a_closed_find_bar_takes_no_room() {
+    let (bar, _) = super::find::find_bar();
+    let window = gtk4::Window::builder().child(&bar).build();
+    window.present();
+    let tall = || bar.measure(gtk4::Orientation::Vertical, -1).1;
+    settle();
+    assert_eq!(tall(), 0, "closed from the start");
+    bar.set_search_mode(true);
+    settle();
+    assert!(tall() > 0, "open");
+    bar.set_search_mode(false);
+    settle();
+    assert_eq!(tall(), 0, "closed again");
+    window.destroy();
+}
+
+/// Both digits of a page typed at once are in the page's field (ADR 11457).
+#[gtk4::test]
+fn a_page_typed_at_once_after_the_key_is_whole() {
+    let document = a_document("digits", 2);
+    let host = a_window_on(&document);
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    settle();
+    let entry = host
+        .borrow()
+        .ui
+        .tools
+        .page_entry()
+        .expect("the page's entry");
+    chord(&host, gtk4::gdk::Key::l);
+    typed_into(&entry, "1");
+    settle();
+    typed_into(&entry, "2");
+    assert_eq!(entry.text(), "12");
 }

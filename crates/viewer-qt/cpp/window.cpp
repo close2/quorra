@@ -3836,9 +3836,11 @@ void MainWindow::applyUpdates()
     }
     if (update.type_a_page) {
         // Once the tools are shown again, where they were hidden.
+        earlyKeys_ = std::make_unique<EarlyKeys>(this);
         QTimer::singleShot(0, this, [this] { typeAPage(); });
     }
     if (update.find_command) {
+        earlyKeys_ = std::make_unique<EarlyKeys>(this);
         QTimer::singleShot(0, this, [this] { findACommand(); });
     }
     if (update.fresh_copy) {
@@ -7059,6 +7061,40 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
         fail(QStringLiteral("a field typed into on a turned page is %1 by %2, or unseen")
                  .arg(field->width())
                  .arg(field->height()));
+    }
+    // ADR 11457: a number typed at once behind the key for the page's field is whole in it, and a word
+    // typed at once behind Alt and Q in the list of commands. The keys come to the window's own
+    // `QWindow`, as the platform tells them, and none waits for the event loop.
+    const auto types = [&window](int key, Qt::KeyboardModifiers held, const QString& text) {
+        QKeyEvent press(QEvent::KeyPress, key, held, text);
+        QCoreApplication::sendEvent(window.windowHandle(), &press);
+        QKeyEvent let(QEvent::KeyRelease, key, held, text);
+        QCoreApplication::sendEvent(window.windowHandle(), &let);
+    };
+    window.page_->setFocus();
+    turn(20);
+    types(Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier, {});
+    types(Qt::Key_4, Qt::NoModifier, QStringLiteral("4"));
+    types(Qt::Key_0, Qt::NoModifier, QStringLiteral("0"));
+    turn(200);
+    if (window.pageEntry_->text() != QStringLiteral("40")) {
+        fail(QStringLiteral("40 typed at once left the page's field holding \"%1\"").arg(window.pageEntry_->text()));
+    }
+    window.page_->setFocus();
+    turn(20);
+    QString asked;
+    QTimer::singleShot(300, &window, [&asked] {
+        if (auto* dialogue = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            asked = dialogue->findChild<QLineEdit*>()->text();
+            dialogue->reject();
+        }
+    });
+    types(Qt::Key_Q, Qt::AltModifier, QStringLiteral("q"));
+    types(Qt::Key_Z, Qt::NoModifier, QStringLiteral("z"));
+    types(Qt::Key_O, Qt::NoModifier, QStringLiteral("o"));
+    turn(500);
+    if (asked != QStringLiteral("zo")) {
+        fail(QStringLiteral("\"zo\" typed at once left the list of commands holding \"%1\"").arg(asked));
     }
     // Alt and Q in a field opens the list of commands and types nothing.
     auto* typed = qobject_cast<QLineEdit*>(window.controls_[7]);

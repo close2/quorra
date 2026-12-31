@@ -34,6 +34,7 @@
 #include <QVector>
 #include <QWidget>
 
+#include "early_keys.h"
 #include "message_line.h"
 #include "ribbon.h"
 #include "settings.h"
@@ -1021,6 +1022,8 @@ private:
     std::vector<QMenu*> commands_;
     /// The string in it.
     QLineEdit* needle_;
+    /// What is typed while a field asked for by a key is on its way, and none is otherwise.
+    std::unique_ptr<EarlyKeys> earlyKeys_;
     std::vector<QWidget*> controls_;
     /// ISO 32000-2 §12.5.6.14's open windows, in the order the host answered them.
     std::vector<QWidget*> popups_;

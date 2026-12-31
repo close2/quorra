@@ -18,6 +18,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../test-support/scratch_dir.rs"]
+mod scratch_dir;
+use scratch_dir::ScratchDir;
+
 /// The workspace root, canonical, since the temporary tree links to its `crates`.
 fn root() -> std::io::Result<PathBuf> {
     fs::canonicalize(conformance::workspace_root())
@@ -95,6 +99,53 @@ fn figure_before(summary: &str, label: &str) -> Option<usize> {
     before.split_whitespace().last()?.parse().ok()
 }
 
+/// A tree with nothing in it but `fuzz/`'s recipes and the crates they read, and where its `fuzz/` is.
+fn a_copy_of_the_recipes(root: &Path) -> std::io::Result<(ScratchDir, PathBuf)> {
+    let tree = ScratchDir::new("fuzz-seeds");
+    let fuzz = tree.join("fuzz");
+    fs::create_dir_all(&fuzz)?;
+    for entry in fs::read_dir(root.join("fuzz"))? {
+        let entry = entry?;
+        let path = entry.path();
+        let copied = path.extension().is_some_and(|extension| extension == "py")
+            || path
+                .file_name()
+                .is_some_and(|name| name == "seeds.sh" || name == "Cargo.toml");
+        if copied {
+            fs::copy(&path, fuzz.join(entry.file_name()))?;
+        }
+    }
+    std::os::unix::fs::symlink(root.join("crates"), tree.join("crates"))?;
+    Ok((tree, fuzz))
+}
+
+/// A target named alone is seeded where the script says it seeds, and is no root of that name with
+/// every target in it (ADR 11458).
+#[test]
+fn a_target_named_alone_is_seeded_into_the_default_root() {
+    let root = root().expect("the workspace root resolves");
+    let (tree, fuzz) = a_copy_of_the_recipes(&root).expect("the recipes copy");
+    let output = Command::new("bash")
+        .arg(fuzz.join("seeds.sh"))
+        .arg("x509")
+        .current_dir(&tree)
+        .output()
+        .expect("bash runs the copied fuzz/seeds.sh");
+    assert!(output.status.success(), "{output:?}");
+    let names = |directory: &Path| -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .expect("the directory is readable")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&fuzz.join("corpus")), ["x509"]);
+    assert_ne!(names(&fuzz.join("corpus/x509")), Vec::<String>::new());
+    assert_eq!(names(&tree), ["crates", "fuzz"], "nothing where it was run");
+}
+
 /// A seed run with no documents reaches every fixture certificate, and only by the fixture route.
 #[test]
 fn the_x509_arm_seeds_every_fixture_certificate() {
@@ -106,24 +157,8 @@ fn the_x509_arm_seeds_every_fixture_certificate() {
         "no `…CERTIFICATE…: &str` constant under crates/, so this test counts nothing"
     );
 
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let tree = std::env::temp_dir().join(format!("fuzz-seeds-{}-{nanos}", std::process::id()));
-    let fuzz = tree.join("fuzz");
-    fs::create_dir_all(&fuzz).expect("the temporary tree");
-    for entry in fs::read_dir(root.join("fuzz"))
-        .expect("fuzz/ is readable")
-        .flatten()
-    {
-        let path = entry.path();
-        let copied = path.extension().is_some_and(|extension| extension == "py")
-            || path.file_name().is_some_and(|name| name == "seeds.sh");
-        if copied {
-            fs::copy(&path, fuzz.join(entry.file_name())).expect("a fuzz/ file copies");
-        }
-    }
-    std::os::unix::fs::symlink(root.join("crates"), tree.join("crates")).expect("crates links");
+    let (_scratch, fuzz) = a_copy_of_the_recipes(&root).expect("the recipes copy");
+    let tree = fuzz.parent().expect("fuzz/ stands in a tree");
 
     let output = Command::new("bash")
         .arg(fuzz.join("seeds.sh"))
@@ -132,8 +167,6 @@ fn the_x509_arm_seeds_every_fixture_certificate() {
         .output()
         .expect("bash runs the copied fuzz/seeds.sh");
     let seeds = fs::read_dir(tree.join("out").join("x509")).map_or(0, Iterator::count);
-    // A directory left under the temporary directory is litter, not a failure of the test.
-    let _ = fs::remove_dir_all(&tree);
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let report = format!("{stdout}{}", String::from_utf8_lossy(&output.stderr));

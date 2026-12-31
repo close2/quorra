@@ -834,7 +834,9 @@ impl ConfinedWindow {
         let me = Rc::downgrade(this);
         entry.connect_activate(move |_| {
             if let Some(this) = me.upgrade() {
-                this.borrow_mut().find_next(false);
+                let mut this = this.borrow_mut();
+                this.read_the_find_bar();
+                this.find_next(false);
             }
         });
         let me = Rc::downgrade(this);
@@ -1339,16 +1341,16 @@ impl ConfinedWindow {
                 self.dispatch(viewer_host::scroll_by(by, scale));
             }
             WindowAct::Copy => self.copy(),
-            WindowAct::Find => {
-                self.find.0.set_search_mode(true);
-                self.find.1.grab_focus();
+            WindowAct::Find => self.show_the_find_bar(),
+            WindowAct::FindAgain { backward } => {
+                self.read_the_find_bar();
+                // With nothing typed there is nothing to look for again, so the bar asks what.
+                if self.needle.is_empty() {
+                    self.show_the_find_bar();
+                } else {
+                    self.find_next(backward);
+                }
             }
-            // With nothing typed there is nothing to look for again, so the bar asks what.
-            WindowAct::FindAgain { .. } if self.needle.is_empty() => {
-                self.find.0.set_search_mode(true);
-                self.find.1.grab_focus();
-            }
-            WindowAct::FindAgain { backward } => self.find_next(backward),
             WindowAct::Panel => self.toggle_panels(),
             WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
             WindowAct::Print => self.ask_to_print(),
@@ -1605,7 +1607,8 @@ impl ConfinedWindow {
     /// plays in (§13.2.5), and the worker, killed and reaped as its courier's thread ends.
     fn closes(&mut self, closing: viewer_host::unsaved::Closing) {
         self.print_closed();
-        let waits = self.kept.a_change_is_out()
+        // By this window's own count of what the person did, beside the worker's word (ADR 11196).
+        let waits = self.kept.a_change_is_unwritten()
             || self.held.iter().any(viewer_host::kept_edits::is_a_change);
         if self.left.closes(&self.kept, &self.file) {
             self.say(viewer_host::left_unsaved::WRITTEN_DOWN);
@@ -1620,6 +1623,22 @@ impl ConfinedWindow {
         crate::host::media_window::keep_the_media_window(self);
         self.withdraw_every_dialogue();
         self.worker = None;
+    }
+
+    /// Brings the find bar up, or back to the person, with the keyboard in it and its words marked.
+    fn show_the_find_bar(&self) {
+        self.find.0.set_search_mode(true);
+        self.find.1.grab_focus();
+        self.find.1.select_region(0, -1);
+    }
+
+    /// Takes the words that stand in the bar, where it is up: the entry tells of a change only after a
+    /// pause, and Enter does not wait for it (ADR 11457).
+    fn read_the_find_bar(&mut self) {
+        if self.find.0.is_search_mode() {
+            let typed = self.find.1.text();
+            self.retype(typed.to_string());
+        }
     }
 
     /// The next occurrence anywhere in the document, or the previous one.

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gtk4::glib;
 use gtk4::prelude::*;
 use viewer_core::{Command, Find};
+use viewer_host::native_window::NativeWindow as _;
 
 use super::{Host, with};
 
@@ -20,12 +21,47 @@ impl Host {
         self.refresh();
     }
 
-    /// The bar was revealed or closed. Closing it forgets the plan and the highlights.
-    pub(super) fn find_bar_shown(&mut self, shown: bool) {
-        if shown {
-            self.ui.find_entry.grab_focus();
-            return;
+    /// Brings the bar up, or back to the person where it stands, with the keyboard in it and its words
+    /// marked.
+    ///
+    /// The keyboard moves here and not when the bar says it was revealed: the keys of a word typed at
+    /// once are already waiting, and each goes where the keyboard is when it is its turn (ADR 11457).
+    pub(super) fn show_the_find_bar(&self) {
+        self.ui.find.set_search_mode(true);
+        self.ui.find_entry.grab_focus();
+        self.ui.find_entry.select_region(0, -1);
+    }
+
+    /// Looks for the words that stand in the bar.
+    ///
+    /// `GtkSearchEntry` tells of a change once a person has paused, and Enter does not wait for that
+    /// pause: the words are read again here (ADR 11457).
+    pub(super) fn find_what_stands(&mut self, backward: bool) {
+        self.read_the_find_bar();
+        self.find(backward);
+    }
+
+    /// The key that searches again; with nothing typed there is nothing to look for, so the bar asks
+    /// what.
+    pub(super) fn find_again(&mut self, backward: bool) {
+        self.read_the_find_bar();
+        if self.state.needle.is_empty() {
+            self.show_the_find_bar();
+        } else {
+            self.find(backward);
         }
+    }
+
+    /// Takes the words in the bar where it is up and they are not those already taken.
+    fn read_the_find_bar(&mut self) {
+        let typed = self.ui.find_entry.text();
+        if self.ui.find.is_search_mode() && typed != self.state.needle {
+            self.retype(typed.to_string());
+        }
+    }
+
+    /// The bar was closed, which forgets the plan and the highlights.
+    pub(super) fn find_bar_closed(&mut self) {
         self.state.forget_the_searches();
         self.dispatch(Command::Find(Find::Stop));
     }
@@ -75,5 +111,11 @@ pub(crate) fn find_bar() -> (gtk4::SearchBar, gtk4::SearchEntry) {
     bar.set_child(Some(&entry));
     bar.connect_entry(&entry);
     bar.set_show_close_button(true);
+    // An entry sliding in is not on the screen before the next frame, and GTK throws away a key for one
+    // that is not: the bar is there at once (ADR 11457). It still slides, in no time, since a bar that
+    // appears in another way keeps its row while it is closed.
+    if let Some(slides) = bar.first_child().and_downcast::<gtk4::Revealer>() {
+        slides.set_transition_duration(0);
+    }
     (bar, entry)
 }

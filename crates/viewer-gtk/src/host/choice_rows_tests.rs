@@ -47,12 +47,12 @@ fn a_form() -> Vec<u8> {
 }
 
 /// A window on [`a_form`] with its controls placed.
-fn a_window(test: &str) -> (Rc<RefCell<Host>>, std::path::PathBuf) {
-    let path = std::env::temp_dir().join(format!(
-        "quorra-gtk-choice-{test}-{}.pdf",
-        std::process::id()
-    ));
-    std::fs::write(&path, a_form()).expect("the fixture is written");
+fn a_window(test: &str) -> (Rc<RefCell<Host>>, crate::scratch_dir::ScratchFile) {
+    let path = crate::scratch_dir::ScratchFile::holding(
+        &format!("quorra-gtk-choice-{test}"),
+        "it.pdf",
+        a_form(),
+    );
     let host = a_window_on(&path);
     turn_until(&host, "placed the four controls", |host| {
         host.placed.len() == 4
@@ -140,7 +140,7 @@ fn take(host: &Rc<RefCell<Host>>, number: u32, row: u32, arrow: bool) {
 /// is written back from the field at every answer, and the row before must not be what is sent.
 #[gtk4::test]
 fn the_row_taken_is_the_option_the_field_holds() {
-    let (host, path) = a_window("rows");
+    let (host, _path) = a_window("rows");
     for number in 4..8 {
         for (row, arrow) in [(2, false), (3, true), (4, true), (1, true), (0, false)] {
             take(&host, number, row, arrow);
@@ -153,14 +153,13 @@ fn the_row_taken_is_the_option_the_field_holds() {
             assert_eq!(held(&host.borrow(), number), [expected], "{what}");
         }
     }
-    let _ = std::fs::remove_file(&path);
 }
 
 /// §12.5.1's Tab onto a list box puts the keyboard on its row and not on the scroller round it,
 /// from where the arrows would scroll the page.
 #[gtk4::test]
 fn a_list_reached_by_tab_has_the_keyboard_on_its_selected_row() {
-    let (host, path) = a_window("tab");
+    let (host, _path) = a_window("tab");
     take(&host, 4, 3, false);
     turn_until(&host, "held the fourth option", |host| held(host, 4) == [3]);
     host.borrow_mut()
@@ -177,5 +176,4 @@ fn a_list_reached_by_tab_has_the_keyboard_on_its_selected_row() {
         row.and_then(|row| descendant::<gtk4::Label>(&row, &|_| true))
             .is_some_and(|label| label.text() == OPTIONS[3])
     });
-    let _ = std::fs::remove_file(&path);
 }

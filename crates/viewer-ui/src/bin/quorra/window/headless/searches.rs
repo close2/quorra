@@ -165,6 +165,19 @@ fn next_goes_past_a_word_on_a_pages_first_line_in_a_continuous_view() {
     assert_eq!(found, expected.map(|(note, page)| (note.to_owned(), page)));
 }
 
+/// Ctrl and F in an open bar asks for another word, which is not the end of the last one (ADR 11457).
+#[test]
+fn the_key_for_the_bar_asks_an_open_bar_for_another_word() {
+    let mut app = searched_and_left("another-word");
+    app.find.shown = true;
+    app.find.needle = "page".to_owned();
+    app.control = true;
+    assert!(app.find_key(&Key::Character("f")));
+    app.control = false;
+    assert!(app.find_key(&Key::Character("quince")));
+    assert_eq!(app.find.needle, "quince");
+}
+
 #[test]
 fn escape_ends_the_search_of_every_tab() {
     let mut app = searched_and_left("search-ended");

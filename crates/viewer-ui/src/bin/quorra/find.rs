@@ -257,6 +257,11 @@ impl App {
             Key::Character(text) if self.control && !self.alt => {
                 if text.eq_ignore_ascii_case("g") {
                     self.find_again(self.shift);
+                } else if text.eq_ignore_ascii_case("f") {
+                    // The key that opens the bar asks for another word where it is open: what is
+                    // typed next is that word and no end of the last one (ADR 11457).
+                    self.find.needle.clear();
+                    self.find.note.clear();
                 }
             }
             Key::Named(NamedKey::Backspace) => {

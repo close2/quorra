@@ -48,8 +48,7 @@ fn pictures_are_where_the_page_is(host: &mut Host) {
 #[gtk4::test]
 fn a_zoom_before_the_first_frame_moves_what_is_shown_of_the_page() {
     let path =
-        std::env::temp_dir().join(format!("quorra-gtk-early-zoom-{}.pdf", std::process::id()));
-    std::fs::write(&path, a_heavy_page()).expect("the fixture is written");
+        crate::scratch_dir::ScratchFile::holding("quorra-gtk-early-zoom", "it.pdf", a_heavy_page());
     let host = a_window_on(&path);
     let mut host = host.borrow_mut();
     assert!(!host.state.presented, "the page is too light for this test");
@@ -101,5 +100,4 @@ fn a_zoom_before_the_first_frame_moves_what_is_shown_of_the_page() {
     host.refresh();
     assert!(!host.state.presented, "no frame has been up");
     pictures_are_where_the_page_is(&mut host);
-    let _ = std::fs::remove_file(&path);
 }

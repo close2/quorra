@@ -47,8 +47,7 @@ fn upload_field() -> FormField {
 #[gtk4::test]
 fn a_typed_path_is_read_once_when_the_field_is_committed() {
     let written =
-        std::env::temp_dir().join(format!("quorra-gtk-file-select-{}.txt", std::process::id()));
-    std::fs::write(&written, b"typed").expect("the test writes its own file");
+        crate::scratch_dir::ScratchFile::holding("quorra-gtk-file-select", "it.txt", b"typed");
     let path = written.to_string_lossy().into_owned();
 
     let seen = Rc::new(RefCell::new(Vec::new()));
@@ -99,7 +98,6 @@ fn a_typed_path_is_read_once_when_the_field_is_committed() {
             _ => {}
         }
     }
-    let _ = std::fs::remove_file(&written);
     assert_eq!(
         viewer_host::chosen_reads(),
         before.saturating_add(1),

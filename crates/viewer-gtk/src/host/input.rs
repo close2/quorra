@@ -486,15 +486,8 @@ impl Host {
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
-            viewer_host::WindowAct::Find => self.ui.find.set_search_mode(true),
-            // With nothing typed there is nothing to look for again, so the bar asks what.
-            viewer_host::WindowAct::FindAgain { backward } => {
-                if self.state.needle.is_empty() {
-                    self.ui.find.set_search_mode(true);
-                } else {
-                    self.find(backward);
-                }
-            }
+            viewer_host::WindowAct::Find => self.show_the_find_bar(),
+            viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             // Table 29's "any other window visible" is a *permission*, and this is the reader's
             // wish beside it: the panel is on the screen when the clause allows one and the
             // person asked for one. `apply_chrome` composes the two.

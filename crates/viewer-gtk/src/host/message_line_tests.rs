@@ -368,10 +368,9 @@ fn a_turned_view_is_said_in_a_row_and_the_page_fits_beneath_it() {
 /// a slow page's is by its length, so no speed of a machine decides it.
 #[gtk4::test]
 fn the_early_drawing_of_a_forms_first_page_is_used() {
-    let path =
-        std::env::temp_dir().join(format!("quorra-gtk-early-form-{}.pdf", std::process::id()));
-    std::fs::write(
-        &path,
+    let path = ScratchFile::holding(
+        "quorra-gtk-early-form",
+        "it.pdf",
         written(&[
             "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -379,11 +378,9 @@ fn the_early_drawing_of_a_forms_first_page_is_used() {
             "<< /Length 16 >>\nstream\n40 40 90 90 re f\nendstream",
             "<< /FT /Tx /T (name) >>",
         ]),
-    )
-    .expect("the fixture is written");
+    );
     let host = a_window_opening_beside(viewer_host::Ahead::page_sized().holding_the_read(), &path);
     taken_in(&host);
-    std::fs::remove_file(&path).expect("the fixture is removed");
     assert!(host.borrow().row_of_the_line() > 0);
     assert_eq!(host.borrow().state.drawing.finished_ahead(), 1);
 }

@@ -824,11 +824,20 @@ impl Host {
         typed.entry.add_controller(keys);
         let focus = gtk4::EventControllerFocus::new();
         let entry = typed.entry.clone();
+        let changed = Rc::new(Cell::new(false));
+        let telling = Rc::clone(&changed);
+        entry.connect_changed(move |_| telling.set(true));
         focus.connect_enter(move |_| {
             // After the press that brought the keyboard here, which would put the cursor in the
-            // middle of the old number: whoever comes here comes to type another.
-            let entry = entry.clone();
-            glib::idle_add_local_once(move || entry.select_region(0, -1));
+            // middle of the old number: whoever comes here comes to type another. A digit typed
+            // before this runs stands, or the next one would take its place (ADR 11457).
+            let (entry, changed) = (entry.clone(), Rc::clone(&changed));
+            changed.set(false);
+            glib::idle_add_local_once(move || {
+                if !changed.get() {
+                    entry.select_region(0, -1);
+                }
+            });
         });
         let left = typed.clone();
         focus.connect_leave(move |_| {

@@ -128,6 +128,7 @@ fn main() {
         // A header, so `cxx-qt-build` runs `moc` over it and compiles what moc writes.
         .cpp_file("cpp/window.h")
         .cpp_file("cpp/context_menu.cpp")
+        .cpp_file("cpp/early_keys.cpp")
         .cpp_file("cpp/message_line.cpp")
         .cpp_file("cpp/comments.cpp")
         .cpp_file("cpp/noting.cpp")
@@ -137,6 +138,8 @@ fn main() {
         .cpp_file("cpp/window.cpp")
         .build();
     println!("cargo::rerun-if-changed=cpp/context_menu.cpp");
+    println!("cargo::rerun-if-changed=cpp/early_keys.cpp");
+    println!("cargo::rerun-if-changed=cpp/early_keys.h");
     println!("cargo::rerun-if-changed=cpp/message_line.cpp");
     println!("cargo::rerun-if-changed=cpp/message_line.h");
     println!("cargo::rerun-if-changed=cpp/comments.cpp");
