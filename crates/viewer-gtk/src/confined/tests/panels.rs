@@ -118,7 +118,7 @@ fn the_panels_through_the_worker_are_the_in_process_panels() {
                 .expect("a list has a name");
             let empty = matches!(
                 tab,
-                Tab::Comments | Tab::Layers | Tab::Files | Tab::Articles
+                Tab::Comments | Tab::Finds | Tab::Layers | Tab::Files | Tab::Articles
             );
             assert_eq!(name.has_css_class("dim-label"), empty, "{}", tab.label());
             assert_eq!(name.tooltip_text().is_some(), empty, "{}", tab.label());

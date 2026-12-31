@@ -206,6 +206,9 @@ pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static 
     if matches!(entry.does, Does::Panel(Tab::Comments)) {
         return Some(crate::tabs::NO_LIST);
     }
+    if matches!(entry.does, Does::Panel(Tab::Finds)) {
+        return Some(crate::tabs::NO_FINDS);
+    }
     match window {
         Some(window) => entry.dimmed(&window.state),
         None => entry.without_a_document(SYSTEM).err(),

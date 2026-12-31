@@ -28,7 +28,12 @@ impl Viewer {
                 }
                 return;
             }
+            Find::Show { page, range } => {
+                self.show_a_find(id, page, range, events);
+                return;
+            }
             Find::Start { needle, direction } => {
+                let matching = self.matching;
                 let Some(open) = self.focused_mut() else {
                     return;
                 };
@@ -73,7 +78,8 @@ impl Viewer {
                     (open.page_index, from),
                     pages,
                     true,
-                );
+                )
+                .map(|searching| searching.matched_as(matching));
                 if open.searching.is_none() {
                     // An empty string, or a document with no pages: there is no answer to give,
                     // and a host waiting for one has to be told so rather than left pumping.
@@ -201,20 +207,54 @@ impl Viewer {
             return;
         };
         open.searching = None;
-        // "[S]electing the first matching word in the document" — the annex's own verb, and this
-        // crate has exactly one thing that means: the range a host draws its selection over. It
-        // waits for the page because the turn below ends the selection that was on the old one.
-        open.pending_selection = Some(Chosen::in_page(page, range));
-        open.selects_all_of = None;
-        let viewport = self.viewport;
-        self.act(Command::GoTo(PageTarget::Index(page)), events);
+        self.go_to_the_words(id, page, range, events);
         events.push(Event::Searched {
             document: id,
             found: Some(Found { page, range }),
             remaining: 0,
             wrapped,
         });
-        events.push(damage(viewport));
+        events.push(damage(self.viewport));
+    }
+
+    /// `page` in front, with `range` of its readback selected and in sight.
+    ///
+    /// "[S]electing the first matching word in the document" — the annex's own verb, and this crate has
+    /// exactly one thing that means: the range a host draws its selection over. It waits for the page
+    /// because the turn ends the selection that was on the old one.
+    fn go_to_the_words(
+        &mut self,
+        id: DocumentId,
+        page: usize,
+        range: (usize, usize),
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        open.pending_selection = Some(Chosen::in_page(page, range));
+        open.selects_all_of = None;
+        self.act(Command::GoTo(PageTarget::Index(page)), events);
+    }
+
+    /// [`Find::Show`]: a place a [`crate::WordsReader`] found. A search in progress ends, as it does
+    /// where it finds something.
+    fn show_a_find(
+        &mut self,
+        id: DocumentId,
+        page: usize,
+        range: (usize, usize),
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        if page >= open.page_count {
+            return;
+        }
+        open.searching = None;
+        self.go_to_the_words(id, page, range, events);
+        events.push(damage(self.viewport));
     }
 
     /// Every occurrence of `needle` on the page being shown, as shapes in device pixels.
@@ -223,7 +263,7 @@ impl Viewer {
             return Vec::new();
         };
         let order = open.order_of(&readback.text, &readback.placed);
-        crate::select::find(&readback.text, needle, &order)
+        crate::select::find(&readback.text, needle, self.matching, &order)
             .into_iter()
             .map(|range| self.device_quads(open, open.page_index, range))
             .collect()

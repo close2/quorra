@@ -264,7 +264,7 @@ fn a_command_found_by_its_word_is_done_and_remembered() {
 #[test]
 fn what_was_changed_is_listed_while_it_is_looked_at() {
     let mut host = opened(&super::committed());
-    let about = u8::try_from(viewer_host::Tab::Document.index()).expect("seven panels");
+    let about = u8::try_from(viewer_host::Tab::Document.index()).expect("eight panels");
     let listed = |host: &Host| -> Vec<(String, u32, String)> {
         host.rows(about)
             .into_iter()

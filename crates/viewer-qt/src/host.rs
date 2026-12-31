@@ -31,7 +31,7 @@
 //! [`opening`] the launch, [`react`] the loop, [`drawing`] the drawing thread, [`stand_in`] what
 //! the page area paints, [`presentation`] §12.4.4's clock and transitions, [`window`] the title,
 //! the status line and the window's placement, [`input`] the keys and the pointer, [`tabs`] the
-//! strip of open documents, [`faces`] the machine's faces, [`panels`] the seven panels, [`find`] the
+//! strip of open documents, [`faces`] the machine's faces, [`panels`] the eight panels, [`find`] the
 //! find bar, [`forms`] §12.7's placed controls, [`notes`] §12.5.6.14's popups, [`questions`] the
 //! dialogues a person answers, [`settings`] the dialogue of settings, and [`printing`] RFC 0004's print
 //! path. What a document asks of this machine is carried out by `viewer_host::native_window` for

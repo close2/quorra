@@ -590,22 +590,26 @@ pub(crate) fn ligatures_spelled(text: &str) -> std::borrow::Cow<'_, str> {
 /// it. One or more whitespace characters therefore satisfy one or more spaces in the needle. A single word is unaffected, which is why the case-folding test
 /// below still reads the same.
 ///
-/// **Whole-word matching is deliberately not done**, and the reason is the same sentence from the
-/// other side: `tests/text_extraction.rs` compares words with all whitespace *removed* because
-/// "\[w]ord boundaries are deliberately not compared, because a content stream does not record
-/// them". A reader that required a boundary would be requiring one this tree reconstructs by
-/// heuristic, so "the" finds the one inside "theme" — which is also what every find bar does.
+/// **A word inside another is found unless [`Matching::whole_words`] asks otherwise**: "the" finds the
+/// one inside "theme". A content stream records no words, so where two are apart is this tree's own
+/// inference wherever the page wrote no space, and a person who asks for whole words gets that
+/// inference ([`alone`], ADR 11479).
 ///
 /// The ranges index [`pdf_model::Interpretation::text`], so [`quads_for`] turns each into the
 /// shapes to draw over it — which is why search cost nothing beyond this function.
-pub(crate) fn find(text: &str, needle: &str, order: &Order) -> Vec<(usize, usize)> {
+pub(crate) fn find(
+    text: &str,
+    needle: &str,
+    matching: Matching,
+    order: &Order,
+) -> Vec<(usize, usize)> {
     // Folded once, and the *byte offsets* of the folded text are not the original's: one
     // character may lower or decompose to several, and a naive search over a folded string would
     // report ranges that do not exist in the readback. So the scan walks the original's character
     // boundaries and compares from each.
     let mut out = Vec::new();
     let mut scratch = Scratch::default();
-    for spelling in spellings(needle) {
+    for spelling in spellings(needle, matching) {
         let mut from = 0;
         while from < text.len() {
             let Some(rest) = text.get(from..) else {
@@ -619,9 +623,11 @@ pub(crate) fn find(text: &str, needle: &str, order: &Order) -> Vec<(usize, usize
                 from = from.saturating_add(rest.chars().next().map_or(1, char::len_utf8));
                 continue;
             }
-            let found = matches_at(rest, from, &spelling.characters, order, &mut scratch).filter(
-                |length| spelling.admitted(text, from..from.saturating_add(*length), order),
-            );
+            let found = matches_at(rest, from, &spelling, order, &mut scratch).filter(|length| {
+                let range = from..from.saturating_add(*length);
+                spelling.admitted(text, range.clone(), order)
+                    && (!matching.whole_words || alone(text, range, order))
+            });
             match found {
                 Some(length) => {
                     out.push((from, from.saturating_add(length)));
@@ -644,6 +650,122 @@ pub(crate) fn find(text: &str, needle: &str, order: &Order) -> Vec<(usize, usize
     kept
 }
 
+/// How strictly a search reads its words ([`crate::Viewer::match_as`], ADR 11479). Both are off until a
+/// person asks: a search then finds the words in any capitals and inside longer words too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Matching {
+    /// Only where the words are not part of longer ones.
+    pub whole_words: bool,
+    /// Only in the capitals and small letters that were typed.
+    pub same_capitals: bool,
+}
+
+/// Whether what stands at `range` is no part of a longer word: neither the character before it and its
+/// own first, nor its own last and the one after it, belong to one word.
+///
+/// ISO 32000-2 says nothing of what a word on a page is, so this is a choice (ADR 11479). Letters,
+/// digits, marks and the low line make a word, and everything else ends one: an apostrophe and a hyphen
+/// too, so that "Miller" is found in "Miller's" and "eau" in "l'eau". What §8.11 hid is not there, and a
+/// word divided at a line's end is one word, as it is for [`find`]. The scripts written without spaces
+/// between words ([`is_written_unspaced`]) say nowhere where a word ends, so in them every find counts.
+fn alone(text: &str, range: Range<usize>, order: &Order) -> bool {
+    let shown = |from: usize, to: usize| {
+        text.get(from..to)
+            .unwrap_or_default()
+            .char_indices()
+            .filter(move |(at, _)| !order.hidden.hides(from.saturating_add(*at)))
+            .map(|(_, character)| character)
+    };
+    let own = || shown(range.start, range.end);
+    let (Some(mut first), Some(last)) = (own().next(), own().next_back()) else {
+        return true;
+    };
+    // The second half of a divided word is found together with its division.
+    if first == SOFT_HYPHEN
+        && let Some(letter) = own().find(|own| *own != SOFT_HYPHEN && !own.is_whitespace())
+    {
+        first = letter;
+    }
+    !one_word(
+        before(shown(0, range.start), first, order.tagged),
+        Some(first),
+    ) && !one_word(
+        Some(last),
+        after(shown(range.end, text.len()), last, order.tagged),
+    )
+}
+
+/// The last of `characters`, or the one before the division of a word that ends there and goes on with
+/// `first`: a soft hyphen (§14.8.2.3), or a hard one on a page that is not tagged, with a line's end.
+fn before(
+    mut characters: impl DoubleEndedIterator<Item = char>,
+    first: char,
+    tagged: bool,
+) -> Option<char> {
+    let mut last = characters.next_back()?;
+    let mut line_break = false;
+    let was = last;
+    while last.is_whitespace() {
+        line_break |= last == '\n';
+        let Some(earlier) = characters.next_back() else {
+            return Some(was);
+        };
+        last = earlier;
+    }
+    match last {
+        SOFT_HYPHEN => characters.next_back(),
+        HARD_HYPHEN if !tagged && line_break && first.is_lowercase() => characters.next_back(),
+        _ => Some(was),
+    }
+}
+
+/// The first of `characters`, or the one a word divided there goes on with: [`before`] the other way.
+fn after(mut characters: impl Iterator<Item = char>, last: char, tagged: bool) -> Option<char> {
+    let first = characters.next()?;
+    if first != SOFT_HYPHEN && (first != HARD_HYPHEN || tagged || !last.is_alphabetic()) {
+        return Some(first);
+    }
+    let mut line_break = false;
+    let next = characters.find(|character| {
+        line_break |= *character == '\n';
+        !character.is_whitespace()
+    });
+    if first == SOFT_HYPHEN || (line_break && next.is_some_and(char::is_lowercase)) {
+        next
+    } else {
+        Some(first)
+    }
+}
+
+/// Whether two characters side by side are of one word.
+fn one_word(left: Option<char>, right: Option<char>) -> bool {
+    let of_a_word = |character: Option<char>| {
+        character.is_some_and(|character| {
+            (character.is_alphanumeric()
+                || character == '_'
+                || shaping::mark_class(character).is_some())
+                && !is_written_unspaced(character)
+        })
+    };
+    of_a_word(left) && of_a_word(right)
+}
+
+/// Whether a character is of a script that sets no space between its words: Han, Hiragana, Katakana,
+/// Thai, Lao, Myanmar and Khmer, by the blocks of the Unicode Standard.
+const fn is_written_unspaced(character: char) -> bool {
+    matches!(character,
+        '\u{0e00}'..='\u{0eff}'
+        | '\u{1000}'..='\u{109f}'
+        | '\u{1780}'..='\u{17ff}'
+        | '\u{3040}'..='\u{30ff}'
+        | '\u{31f0}'..='\u{31ff}'
+        | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{ff66}'..='\u{ff9f}'
+        | '\u{20000}'..='\u{3ffff}')
+}
+
 /// `find` over a readback with no glyph positions: every right-to-left run admits either stored
 /// order, as a run the positions could not decide does.
 ///
@@ -651,15 +773,17 @@ pub(crate) fn find(text: &str, needle: &str, order: &Order) -> Vec<(usize, usize
 /// document's to state, so the folding, decomposition and mark ordering `find` compares by run
 /// over whatever a producer's `/ToUnicode` maps to; the ranges this answers index that text.
 #[must_use]
-pub fn find_in_text(text: &str, needle: &str) -> Vec<(usize, usize)> {
-    find(text, needle, &Order::of(text, &[], false))
+pub fn find_in_text(text: &str, needle: &str, matching: Matching) -> Vec<(usize, usize)> {
+    find(text, needle, matching, &Order::of(text, &[], false))
 }
 
 /// One order of a needle's characters, and which stored orders it may be matched against.
 #[derive(Debug, PartialEq, Eq)]
 struct Spelling {
-    /// The needle, folded and lowered, in this order.
+    /// The needle, folded, and lowered where its capitals are not asked for, in this order.
     characters: Vec<char>,
+    /// Whether the page's capitals must be the needle's.
+    capitals: bool,
     /// Whether a right-to-left run the page stored in reading order may hold it.
     reading: bool,
     /// Whether a run the page stored in display order, left to right, may hold it.
@@ -700,12 +824,13 @@ impl Spelling {
 ///
 /// Folded first — a presentation form typed into the bar is its letters, as on the page, and a
 /// precomposed letter its canonical decomposition — and lowered, which is [`find`]'s first
-/// judgement.
-fn spellings(needle: &str) -> Vec<Spelling> {
+/// judgement, unless its capitals are asked for.
+fn spellings(needle: &str, matching: Matching) -> Vec<Spelling> {
+    let capitals = matching.same_capitals;
     let mut letters = Vec::new();
     let mut spare = Vec::new();
     for character in needle.chars() {
-        compared_as(character, false, &mut spare, &mut letters);
+        compared_as(character, false, capitals, &mut spare, &mut letters);
     }
     let folded: String = letters.into_iter().collect();
     if folded.is_empty() {
@@ -715,6 +840,7 @@ fn spellings(needle: &str) -> Vec<Spelling> {
     let right_to_left = typed.iter().copied().any(shaping::right_to_left);
     let mut out = vec![Spelling {
         characters: typed.clone(),
+        capitals,
         reading: true,
         display: !right_to_left,
     }];
@@ -741,6 +867,7 @@ fn spellings(needle: &str) -> Vec<Spelling> {
             Some(same) => same.display = true,
             None => out.push(Spelling {
                 characters,
+                capitals,
                 reading: false,
                 display: true,
             }),
@@ -902,6 +1029,14 @@ impl Order {
         let after = self.runs.partition_point(|(span, _)| span.start <= at);
         let (span, stored) = self.runs.get(after.checked_sub(1)?)?;
         span.contains(&at).then_some(*stored)
+    }
+
+    /// The run holding byte `at`, where the page stored it the way it is displayed.
+    pub(crate) fn displayed(&self, at: usize) -> Option<Range<usize>> {
+        self.runs
+            .iter()
+            .find(|(span, stored)| span.contains(&at) && *stored == Stored::Display)
+            .map(|(span, _)| span.clone())
     }
 
     /// The bytes this holds beyond its own size, for a cache that counts what it keeps.
@@ -1168,12 +1303,12 @@ const HARD_HYPHEN: char = '-';
 fn matches_at(
     text: &str,
     offset: usize,
-    needle: &[char],
+    spelling: &Spelling,
     order: &Order,
     scratch: &mut Scratch,
 ) -> Option<usize> {
-    let mut wanted = needle.iter().copied().peekable();
-    let mut page = Cursor::new(text, offset, order, scratch);
+    let mut wanted = spelling.characters.iter().copied().peekable();
+    let mut page = Cursor::new(text, offset, spelling.capitals, order, scratch);
     let mut started = false;
     let mut after_letter = false;
     loop {
@@ -1272,6 +1407,8 @@ struct Cursor<'t, 'o, 's> {
     characters: std::str::CharIndices<'t>,
     /// Where `characters` starts in the readback, which is what [`Order`] is indexed by.
     offset: usize,
+    /// Whether capitals are compared as they are.
+    capitals: bool,
     order: &'o Order,
     scratch: &'s mut Scratch,
     /// How many of `scratch.units` have been taken.
@@ -1283,11 +1420,18 @@ struct Cursor<'t, 'o, 's> {
 }
 
 impl<'t, 'o, 's> Cursor<'t, 'o, 's> {
-    fn new(text: &'t str, offset: usize, order: &'o Order, scratch: &'s mut Scratch) -> Self {
+    fn new(
+        text: &'t str,
+        offset: usize,
+        capitals: bool,
+        order: &'o Order,
+        scratch: &'s mut Scratch,
+    ) -> Self {
         scratch.units.clear();
         Self {
             characters: text.char_indices(),
             offset,
+            capitals,
             order,
             scratch,
             taken: 0,
@@ -1315,6 +1459,7 @@ impl<'t, 'o, 's> Cursor<'t, 'o, 's> {
             compared_as(
                 character,
                 displayed,
+                self.capitals,
                 &mut self.scratch.spare,
                 &mut self.scratch.units,
             );
@@ -1385,24 +1530,34 @@ impl<'t, 'o, 's> Cursor<'t, 'o, 's> {
 /// Pushes onto `into` the units one character is compared as: a presentation form's letters
 /// (§9.10.2 hands the forms through and nobody types them) in the order its run was stored — in a
 /// run stored in display order a lam-alef's alef is on the left, so it comes first — and each
-/// letter's canonical decomposition, lowered ([`find`]'s first judgement).
-fn compared_as(character: char, displayed: bool, spare: &mut Vec<char>, into: &mut Vec<char>) {
+/// letter's canonical decomposition, lowered ([`find`]'s first judgement) where `capitals` are not
+/// compared.
+fn compared_as(
+    character: char,
+    displayed: bool,
+    capitals: bool,
+    spare: &mut Vec<char>,
+    into: &mut Vec<char>,
+) {
     if character.is_ascii() {
-        into.push(character.to_ascii_lowercase());
+        into.push(if capitals {
+            character
+        } else {
+            character.to_ascii_lowercase()
+        });
         return;
     }
+    let compared = |letter: char| {
+        if capitals {
+            shaping::decompose(letter, into);
+        } else {
+            lowered(letter, spare, into);
+        }
+    };
     match shaping::fold(character) {
-        Some(letters) if displayed => {
-            for letter in letters.iter().rev() {
-                lowered(*letter, spare, into);
-            }
-        }
-        Some(letters) => {
-            for letter in letters {
-                lowered(*letter, spare, into);
-            }
-        }
-        None => lowered(character, spare, into),
+        Some(letters) if displayed => letters.iter().rev().copied().for_each(compared),
+        Some(letters) => letters.iter().copied().for_each(compared),
+        None => std::iter::once(character).for_each(compared),
     }
 }
 
@@ -1420,15 +1575,74 @@ fn lowered(letter: char, spare: &mut Vec<char>, into: &mut Vec<char>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Glyphs, Hidden, Order, find as find_ordered, logical_copy, over_text, position_at,
-        quads_for, rejoined,
+        Glyphs, Hidden, Matching, Order, logical_copy, over_text, position_at, quads_for, rejoined,
     };
     use pdf_model::content::{Placed, Presence};
     use std::ops::Range;
 
+    /// [`super::find`] as it is until a person asks for more.
+    fn find_ordered(text: &str, needle: &str, order: &Order) -> Vec<(usize, usize)> {
+        super::find(text, needle, Matching::default(), order)
+    }
+
     /// [`super::find`] over a page whose glyph positions decided nothing.
     fn find(text: &str, needle: &str) -> Vec<(usize, usize)> {
         find_ordered(text, needle, &Order::default())
+    }
+
+    /// How many places of `text` are found.
+    fn found_as(text: &str, needle: &str, whole_words: bool, same_capitals: bool) -> usize {
+        let matching = Matching {
+            whole_words,
+            same_capitals,
+        };
+        super::find(text, needle, matching, &Order::default()).len()
+    }
+
+    /// A word divided at a line's end is one word whichever half is looked for, and an apostrophe ends
+    /// one (ADR 11479). No clause says what a word is.
+    #[test]
+    fn a_whole_word_is_no_part_of_a_longer_one() {
+        let whole = |text, needle| found_as(text, needle, true, false);
+        assert_eq!(whole("The theme, the end", "the"), 2);
+        assert_eq!(whole("the", "the"), 1);
+        assert_eq!(whole("Miller's l'eau", "miller"), 1);
+        assert_eq!(whole("Miller's l'eau", "eau"), 1);
+        assert_eq!(whole("page_1 page 12", "page"), 1);
+        assert_eq!(whole("(a) b", "(a)"), 1);
+        assert_eq!(
+            whole("cafe\u{301} cafes", "cafe"),
+            1,
+            "the accent is its letter's"
+        );
+        for divided in [
+            "trans-\nparency",
+            "trans\u{ad}\nparency",
+            "trans\u{ad}parency",
+        ] {
+            assert_eq!(whole(divided, "trans"), 0, "{divided:?}");
+            assert_eq!(whole(divided, "parency"), 0, "{divided:?}");
+            assert_eq!(whole(divided, "transparency"), 1, "{divided:?}");
+        }
+        assert_eq!(whole("well-known", "known"), 1);
+        assert_eq!(whole("known -\nnot", "known"), 1);
+        assert_eq!(whole("a transparency\n", "transparency"), 1);
+        assert_eq!(
+            whole("\u{65e5}\u{672c}\u{8a9e}", "\u{65e5}\u{672c}"),
+            1,
+            "no spaces, no ends"
+        );
+    }
+
+    /// The capitals typed and no others, and a ligature's letters are small ones.
+    #[test]
+    fn capitals_are_compared_where_they_are_asked_for() {
+        let same = |text, needle| found_as(text, needle, false, true);
+        assert_eq!(same("May may MAY", "May"), 1);
+        assert_eq!(same("May may MAY", "may"), 1);
+        assert_eq!(same("\u{c9}t\u{e9} \u{e9}t\u{e9}", "\u{c9}t"), 1);
+        assert_eq!(same("\u{fb01}nd Find", "find"), 1);
+        assert_eq!(found_as("May maybe Maybe", "May", true, true), 1);
     }
 
     /// One line of an OCR layer: six glyph boxes, each `width` wide and `height` tall, abutting.

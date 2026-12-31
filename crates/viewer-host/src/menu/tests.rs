@@ -233,6 +233,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ("Contents", "Window(ShowPanel(Contents))"),
     ("Pages", "Window(ShowPanel(Pages))"),
     ("Comments", "Window(ShowPanel(Comments))"),
+    ("Finds", "Window(ShowPanel(Finds))"),
     ("Layers", "Window(ShowPanel(Layers))"),
     ("Files", "Window(ShowPanel(Files))"),
     ("Read", "Window(ShowPanel(Articles))"),

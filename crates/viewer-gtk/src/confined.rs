@@ -688,7 +688,9 @@ impl ConfinedWindow {
         let popups = popups_layer();
         let overlay = stacked(&area, &fixed, &popups, &chrome_layer);
         let positions = filling::placed_in(&overlay);
-        let find = crate::host::find_bar();
+        let (find_bar, find_entry, beside) = crate::host::find_bar();
+        beside.cannot();
+        let find = (find_bar, find_entry);
         let mut side = panels::Side::new();
         let column = one_under_the_other(&find.0, &side.beside(&overlay));
         let this = Rc::new_cyclic(|me| {

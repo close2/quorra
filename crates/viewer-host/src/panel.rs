@@ -526,9 +526,10 @@ pub fn rows(tab: Tab, answering: &dyn Answering) -> Option<Vec<PanelRow>> {
         },
         Tab::Document => crate::about::rows_of(answering)
             .unwrap_or_else(|| property_rows(&Information::default(), None)),
-        // Only a window whose viewer runs confined asks this for the comments: the others have
-        // `crate::comment_list` over the viewer itself (ADR 11378).
+        // Only a window whose viewer runs confined asks this for these two: the others have
+        // `crate::comment_list` and `crate::find_list` over the viewer itself (ADRs 11378, 11481).
         Tab::Comments => vec![PanelRow::saying(crate::comment_list::CONFINED)],
+        Tab::Finds => vec![PanelRow::saying(crate::find_list::CONFINED)],
         Tab::Pages | Tab::Files => return None,
     })
 }
@@ -565,8 +566,10 @@ pub const READING_THE_OUTLINE: &str = "Reading the outline.";
 /// Asked of rows a window has built, and never a reason to build them.
 #[must_use]
 pub fn why_empty(tab: Tab, rows: &[PanelRow]) -> Option<&'static str> {
-    if matches!(rows, [only] if only.label == crate::comment_list::CONFINED) {
-        return Some(crate::comment_list::CONFINED);
+    for confined in [crate::comment_list::CONFINED, crate::find_list::CONFINED] {
+        if matches!(rows, [only] if only.label == confined) {
+            return Some(confined);
+        }
     }
     let why = tab.nothing()?;
     matches!(rows, [only] if only.note && only.label == why).then_some(why)
@@ -2317,6 +2320,8 @@ pub enum Tab {
     Pages,
     /// §12.5.6.2's comments, by page ([`crate::comment_list`]).
     Comments,
+    /// The places of the words in the find bar, by page ([`crate::find_list`]).
+    Finds,
     /// §8.11.4.3's `/Order`.
     Layers,
     /// §7.11.4's embedded files, or §12.3.5's collection where the document states one.
@@ -2391,6 +2396,7 @@ impl Tab {
         Self::Contents,
         Self::Pages,
         Self::Comments,
+        Self::Finds,
         Self::Layers,
         Self::Files,
         Self::Articles,
@@ -2407,6 +2413,7 @@ impl Tab {
             Self::Contents => "Contents",
             Self::Pages => "Pages",
             Self::Comments => "Comments",
+            Self::Finds => "Finds",
             Self::Layers => "Layers",
             Self::Files => "Files",
             // Short enough for a sixth tab in a narrow panel, and the clause's own noun: §12.4.3
@@ -2424,6 +2431,7 @@ impl Tab {
             Self::Contents => Some(NO_CONTENTS),
             Self::Pages => Some(NO_PAGES),
             Self::Comments => Some(NO_COMMENTS),
+            Self::Finds => Some(crate::find_list::NOTHING_ASKED),
             Self::Layers => Some(NO_LAYERS),
             Self::Files => Some(NO_FILES),
             Self::Articles => Some(NO_ARTICLES),
@@ -2438,10 +2446,11 @@ impl Tab {
             Self::Contents => 0,
             Self::Pages => 1,
             Self::Comments => 2,
-            Self::Layers => 3,
-            Self::Files => 4,
-            Self::Articles => 5,
-            Self::Document => 6,
+            Self::Finds => 3,
+            Self::Layers => 4,
+            Self::Files => 5,
+            Self::Articles => 6,
+            Self::Document => 7,
         }
     }
 
@@ -2667,6 +2676,7 @@ mod tests {
                 Tab::Contents
                 | Tab::Pages
                 | Tab::Comments
+                | Tab::Finds
                 | Tab::Layers
                 | Tab::Files
                 | Tab::Articles
@@ -2678,7 +2688,7 @@ mod tests {
             assert!(!seen.contains(tab), "{tab:?} is in the list twice");
             seen.push(*tab);
         }
-        assert_eq!(seen.len(), 7, "the list is the enumeration, and no shorter");
+        assert_eq!(seen.len(), 8, "the list is the enumeration, and no shorter");
     }
 
     /// A tab's place in the list and its own index are one number, whichever way it is asked.

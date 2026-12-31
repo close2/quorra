@@ -2326,7 +2326,7 @@ fn scatter_surface(count: usize, scale: f32) -> f32 {
     rows * (SCATTER_SIDE + TEXT_SIZE * ROW_HEIGHT) * scale
 }
 
-/// How large a tab's letters are against the panel's: seven names stand side by side.
+/// How large a tab's letters are against the panel's: eight names stand side by side.
 const TAB_TEXT: f32 = 0.9;
 
 /// Where each tab is in a strip `width` wide, from the left: its left edge and how wide it is, by how

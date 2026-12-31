@@ -38,6 +38,7 @@ pub(super) const SHOWN: &[Tab] = &[
     Tab::Contents,
     Tab::Pages,
     Tab::Comments,
+    Tab::Finds,
     Tab::Layers,
     Tab::Files,
     Tab::Articles,

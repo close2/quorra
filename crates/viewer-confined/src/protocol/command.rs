@@ -755,6 +755,14 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
                 Find::Continue => {
                     writer.u8(1);
                 }
+                Find::Show { .. } => {
+                    return Err(Uncarried {
+                        message: "Find::Show",
+                        reason: "the list of finds is made beside the viewer, and a confined \
+                                 window has none",
+                        cause: None,
+                    });
+                }
                 Find::Stop => {
                     writer.u8(2);
                 }

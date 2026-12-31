@@ -141,7 +141,7 @@ fn a_word_typed_at_once_after_the_key_is_looked_for_whole() {
 /// A find bar that is closed takes no row of the window, before it was open and after.
 #[gtk4::test]
 fn a_closed_find_bar_takes_no_room() {
-    let (bar, _) = super::find::find_bar();
+    let (bar, ..) = super::find::find_bar();
     let window = gtk4::Window::builder().child(&bar).build();
     window.present();
     let tall = || bar.measure(gtk4::Orientation::Vertical, -1).1;

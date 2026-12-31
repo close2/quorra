@@ -502,6 +502,9 @@ impl Host {
                 if tab == viewer_host::Tab::Comments {
                     self.give_the_comments_the_keyboard();
                 }
+                if tab == viewer_host::Tab::Finds {
+                    self.give_the_finds_the_keyboard();
+                }
             }
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             // §12.9's measuring. Nothing is drawn differently: what the mode changes is that a

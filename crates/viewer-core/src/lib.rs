@@ -116,6 +116,7 @@ mod signed;
 mod submitted;
 mod told;
 mod viewer;
+mod words;
 
 pub mod transition;
 
@@ -175,9 +176,10 @@ pub use told::{Told, Topic, Word};
 pub use pdf_syntax::Secret;
 /// §7.5.6's update as the bytes it appends, and what they are appended to: [`Event::Appended`]'s.
 pub use pdf_syntax::write::{Appended, Prefix};
-pub use select::find_in_text;
+pub use select::{Matching, find_in_text};
 pub use viewer::{
     AheadRead, Allowed, Anticipated, Anticipating, Arrived, Did, DocumentId, EarlierState,
     Foreseen, InFront, Listed, MAX_PIXELS, NOTHING_TO_SAVE, ReadAhead, ReadOut, Reader,
     RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };
+pub use words::{Around, PageWords, Unsearched, WordsReader};

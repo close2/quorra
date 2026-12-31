@@ -1,8 +1,8 @@
 //! The panels the header names, which are fewer than [`Tab::ALL`]'s (ADR 11378).
 //!
-//! The list of every comment has no `QUORRA_TAB_*`, no rows and no search in the header, so a window
-//! of this library neither offers its tab nor is told of it, and its row in the menu is dimmed for
-//! [`NO_LIST`]. The numbers here are the header's own and do not move with the toolkit windows' order.
+//! The lists of every comment and of every find have no `QUORRA_TAB_*` and no rows in the header, so a
+//! window of this library neither offers their tabs nor is told of them, and their rows in the menu are
+//! dimmed for [`NO_LIST`] and [`NO_FINDS`]. The numbers here are the header's own and do not move with the toolkit windows' order.
 
 use viewer_host::Tab;
 
@@ -23,13 +23,17 @@ pub(crate) const DOCUMENT: usize = 5;
 pub(crate) const NO_LIST: &str = "This window does not list the comments. Each note opens in its \
      own window on the page.";
 
+/// Why the list of finds is not in a window of this library either.
+pub(crate) const NO_FINDS: &str = "This window does not list the places it finds. Find Next goes \
+     from one to the next.";
+
 /// The `QUORRA_TAB_*` of a panel, or nothing for one the header does not name.
 #[must_use]
 pub const fn number(tab: Tab) -> Option<usize> {
     match tab {
         Tab::Contents => Some(0),
         Tab::Pages => Some(1),
-        Tab::Comments => None,
+        Tab::Comments | Tab::Finds => None,
         Tab::Layers => Some(2),
         Tab::Files => Some(3),
         Tab::Articles => Some(4),
@@ -42,12 +46,13 @@ mod tests {
     use super::{TABS, number};
     use viewer_host::Tab;
 
-    /// Every panel but the list of the comments has the number its place in the list is.
+    /// Every panel but the lists of the comments and of the finds has the number its place in the list is.
     #[test]
     fn the_numbers_are_the_places() {
         for tab in Tab::ALL {
             assert_eq!(number(*tab), TABS.iter().position(|named| named == tab));
         }
         assert_eq!(number(Tab::Comments), None);
+        assert_eq!(number(Tab::Finds), None);
     }
 }

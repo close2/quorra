@@ -36,6 +36,7 @@
 //! where it came from, which is why the cache cost this module no lines at all.
 
 use crate::command::FindDirection;
+use crate::select::Matching;
 
 /// A document-wide search, and how far through the document it has got.
 ///
@@ -47,6 +48,9 @@ use crate::command::FindDirection;
 pub(crate) struct Searching {
     /// What is being looked for. Empty is refused by [`Searching::new`].
     pub(crate) needles: Vec<String>,
+    /// How strictly they are read; Annex O's words are read as a find bar's are until a person asks
+    /// for more.
+    matching: Matching,
     /// Which way through the document the pages are read.
     pub(crate) direction: FindDirection,
     /// The page the search began on, and how far into that page's readback.
@@ -105,6 +109,7 @@ impl Searching {
         };
         Some(Self {
             needles,
+            matching: Matching::default(),
             direction,
             origin: (start, from.1),
             next: start,
@@ -114,6 +119,12 @@ impl Searching {
             passed_origin: false,
             pages,
         })
+    }
+
+    /// This search with its words read as `matching` says.
+    pub(crate) const fn matched_as(mut self, matching: Matching) -> Self {
+        self.matching = matching;
+        self
     }
 
     /// The page the next call to [`Searching::step`] reads.
@@ -179,7 +190,7 @@ impl Searching {
         let second_visit = page == self.origin.0 && self.passed_origin;
         let mut best: Option<(usize, usize)> = None;
         for needle in &self.needles {
-            for (from, to) in crate::select::find(text, needle, order) {
+            for (from, to) in crate::select::find(text, needle, self.matching, order) {
                 let allowed = match (first_visit, second_visit, self.direction) {
                     (true, _, FindDirection::Forward) => from >= self.origin.1,
                     (true, _, FindDirection::Backward) => to <= self.origin.1,

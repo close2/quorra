@@ -2030,7 +2030,7 @@ MainWindow::MainWindow(rust::Box<Host> host)
     // three hosts naming one panel three ways is three claims about one clause — and the loop ends
     // where the list does, so a panel added on the Rust side appears here with no line changing.
     // §12.3.4's is the one that is not a tree: a `QListView` of miniatures fetched a row at a time.
-    // **Down the side rather than across the top**, and the screen is what decided it: seven tab
+    // **Down the side rather than across the top**, and the screen is what decided it: eight tab
     // labels do not fit across a sidebar, and a `QTabWidget` that cannot fit its tabs puts the rest
     // behind scroll arrows — so most of `viewer_host::Tab`'s panels were reachable only by
     // pressing an arrow nobody would look for. `viewer-gtk` moved its `GtkNotebook` for the same

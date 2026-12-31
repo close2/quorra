@@ -661,7 +661,7 @@ fn a_document_with_no_layers_and_no_files_says_so_rather_than_showing_nothing() 
 
 /// A panel's place in the shared list, as the C++ side spells one.
 fn index(tab: Tab) -> u8 {
-    u8::try_from(tab.index()).expect("seven panels fit in a byte")
+    u8::try_from(tab.index()).expect("eight panels fit in a byte")
 }
 
 /// §12.7's form becomes controls, and the count is the one both native hosts place.

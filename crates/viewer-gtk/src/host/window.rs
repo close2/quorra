@@ -400,7 +400,7 @@ fn surround(widget: &impl IsA<gtk4::Widget>) {
 /// Everything the window is made of, and the callbacks that reach the host from it.
 #[expect(
     clippy::too_many_lines,
-    reason = "one window, built once: the widgets, the strip of open documents, the seven panels \
+    reason = "one window, built once: the widgets, the strip of open documents, the eight panels \
               and the signals that reach the host. Splitting it would put half a window's \
               construction in another function and lose the one property it has — that a reader \
               can see the whole widget tree in one place"
@@ -436,6 +436,7 @@ pub(super) fn build_window(
     let (tabs, slots) = panel_notebook(Tab::ALL);
     super::panels::fill_the_changes_once_seen(&slots, me);
     super::comments::read_while_seen(&slots, me);
+    super::finds::fill_once_seen(&slots, me);
     tabs.set_size_request(PANEL_WIDTH - 20, -1);
 
     let split = gtk4::Paned::new(gtk4::Orientation::Horizontal);
@@ -448,7 +449,7 @@ pub(super) fn build_window(
     let status = super::tools::sentence();
     let tools = ToolWidgets::new();
 
-    let (find, find_entry) = find_bar();
+    let (find, find_entry, beside) = find_bar();
 
     let foot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     foot.append(&tools.foot_start);
@@ -538,6 +539,7 @@ pub(super) fn build_window(
     find_entry.connect_previous_match(move |_| {
         with(&listener, |host| host.find_what_stands(true));
     });
+    beside.listen(&find, me);
     let listener = me.clone();
     find.connect_search_mode_enabled_notify(move |bar| {
         // **On the idle queue, not here.** This signal fires *synchronously* from
@@ -598,6 +600,7 @@ pub(super) fn build_window(
         loading,
         find,
         find_entry,
+        beside,
     }
 }
 
