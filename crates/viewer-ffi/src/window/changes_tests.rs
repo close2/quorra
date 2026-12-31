@@ -129,6 +129,49 @@ fn the_list_is_there_once_it_is_in_sight_and_its_rows_act() {
     let _ = std::fs::remove_dir_all(directory);
 }
 
+/// A line that is in sight has a small picture of its place, one that is not has none, and the list turned
+/// away from keeps nobody waiting.
+#[test]
+fn a_line_in_sight_has_a_small_picture() {
+    let (directory, document) = left_unsaved::a_form("ffi-steps");
+    let mut window = opened(&document, &Stated::default());
+    note(&mut window, "one");
+    note(&mut window, "two");
+    window.changes_in_sight(true);
+    let panel = window.document_panel().expect("the panel");
+    let pictured: Vec<Moment> = (0..panel.len())
+        .filter(|&row| panel.pictured(row) == Ok(true))
+        .map(|row| panel.change(row).expect("a line").at)
+        .collect();
+    let [newest, older] = pictured[..] else {
+        panic!("two notes have a place: {pictured:?}");
+    };
+    let mut came = false;
+    for _ in 0..6_000 {
+        let (changed, again) = window.steps_in_sight(vec![newest], 2.0);
+        came |= changed;
+        if again.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(came, "the caller is told of it");
+    let (width, height, bytes, ..) = window.step_picture(newest).expect("drawn").info();
+    assert_eq!((width, height, bytes), (144, 96, 144 * 96 * 4));
+    assert_eq!(
+        window.step_picture(older),
+        Err(Status::NoAnswer),
+        "not seen"
+    );
+
+    let (_, again) = window.steps_in_sight(vec![older], 2.0);
+    assert!(again.is_some(), "it is to be drawn");
+    window.changes_in_sight(false);
+    let (_, again) = window.steps_in_sight(vec![older], 2.0);
+    assert!(again.is_none(), "nobody looks any more");
+    let _ = std::fs::remove_dir_all(directory);
+}
+
 /// *Undo* and *Redo* say what they would do, every other row its own words, and *Find a Command* says it
 /// beneath the two.
 #[test]

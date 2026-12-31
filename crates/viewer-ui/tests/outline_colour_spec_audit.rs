@@ -114,6 +114,7 @@ fn explicit_outline_rgb_is_visible_in_the_panel_and_default_remains_black() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let chrome = Chrome::compiled_in_only().expect("the UI uses compiled-in standard faces");
     let mut sidebar = Sidebar::default();

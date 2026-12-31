@@ -412,6 +412,12 @@ pub(crate) struct App {
     pub(crate) lists_due: bool,
     /// The rows of *What I Changed*, as the panel has them.
     pub(crate) changes: crate::sidebar::Changes,
+    /// The small pictures beside them (ADR 11535).
+    pub(crate) steps: viewer_host::step_pictures::StepPictures,
+    /// When they are looked at again, and whether one came since they were drawn.
+    pub(crate) steps_due: Option<std::time::Instant>,
+    /// Likewise.
+    pub(crate) steps_moved: bool,
     /// What the running pumps hold of the commands that waited (`viewer_host::in_order::Order`).
     pub(crate) order: viewer_host::in_order::Order,
     /// Whether the first frame has reached the window, which is when the command line's later
@@ -1233,6 +1239,9 @@ impl App {
             list_asks: None,
             lists_due: false,
             changes: crate::sidebar::Changes::default(),
+            steps: viewer_host::step_pictures::StepPictures::default(),
+            steps_due: None,
+            steps_moved: false,
             order: viewer_host::in_order::Order::default(),
             launched: false,
             strip: viewer_ui::chrome::DocumentStrip::default(),

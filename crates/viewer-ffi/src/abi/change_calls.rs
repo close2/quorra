@@ -3,7 +3,8 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{copy_out, owned_text};
+use super::shared::{caller_array, copy_out, hand_over, owned_text};
+use crate::answers::Miniature;
 use crate::kinds::RowKind;
 use crate::menu::MenuTextKind;
 use crate::panels::{Panel, StandsKind};
@@ -70,6 +71,94 @@ pub unsafe extern "C" fn quorra_panel_change(
         *saved = change.saved;
     }
     Status::Ok.code()
+}
+
+/// Whether the row is a line with room for a small picture of its place beside it, which
+/// [`quorra_window_step_picture`] has once it is drawn.
+///
+/// # Safety
+///
+/// See the module documentation. `pictured` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_panel_pictured(
+    panel: *const Panel,
+    row: usize,
+    pictured: *mut bool,
+) -> c_int {
+    let (Some(panel), Some(pictured)) = (panel.as_ref(), pictured.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match panel.pictured(row) {
+        Ok(is) => {
+            *pictured = is;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
+/// Which lines of the list a person sees now, from the top: `count` of them, each what
+/// [`quorra_panel_change`] says it is about, on a screen with `scale` pixels to a logical one. `changed`
+/// says whether another picture is there than was, and `again` after how many milliseconds to call this
+/// again though nothing was scrolled, 0 for not at all.
+///
+/// # Safety
+///
+/// See the module documentation. `edits` and `acts` are readable for `count` elements each; `changed` and
+/// `again` are writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_steps_in_sight(
+    window: *mut Window,
+    edits: *const u32,
+    acts: *const u32,
+    count: usize,
+    scale: f32,
+    changed: *mut bool,
+    again: *mut u32,
+) -> c_int {
+    let (Some(window), Some(changed), Some(again)) =
+        (window.as_mut(), changed.as_mut(), again.as_mut())
+    else {
+        return Status::NullArgument.code();
+    };
+    let (edits, acts) = match (caller_array(edits, count), caller_array(acts, count)) {
+        (Ok(edits), Ok(acts)) => (edits, acts),
+        (Err(status), _) | (_, Err(status)) => return status.code(),
+    };
+    let in_sight = edits
+        .iter()
+        .zip(acts)
+        .map(|(&edits, &acts)| viewer_core::Moment { edits, acts })
+        .collect();
+    let (is_changed, wait) = window.steps_in_sight(in_sight, scale);
+    *changed = is_changed;
+    *again = wait.map_or(0, |wait| {
+        u32::try_from(wait.as_millis()).unwrap_or(u32::MAX)
+    });
+    Status::Ok.code()
+}
+
+/// The small picture beside the line that is about `edits` and `acts`, as
+/// [`quorra_thumbnail_read`](super::quorra_thumbnail_read) hands one over and released with
+/// [`quorra_thumbnail_free`](super::quorra_thumbnail_free). `QUORRA_NO_ANSWER` while there is none.
+///
+/// # Safety
+///
+/// See the module documentation. `picture` receives an owning handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_step_picture(
+    window: *const Window,
+    edits: u32,
+    acts: u32,
+    picture: *mut *mut Miniature,
+) -> c_int {
+    let (Some(window), Some(picture)) = (window.as_ref(), picture.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    hand_over(
+        window.step_picture(viewer_core::Moment { edits, acts }),
+        picture,
+    )
 }
 
 /// The panel of the document's information, which *What I Changed* stands in, is on the screen and turned

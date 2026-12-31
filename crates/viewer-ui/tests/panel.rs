@@ -64,6 +64,7 @@ fn only(outline: &Outline) -> Content<'_> {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     }
 }
 
@@ -414,6 +415,7 @@ fn a_layer_switch_throws_unless_the_document_locked_it() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -471,6 +473,7 @@ fn the_file_tab_names_what_is_embedded_and_says_when_nothing_is() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -505,6 +508,7 @@ fn the_file_tab_names_what_is_embedded_and_says_when_nothing_is() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     assert!(ink(&panel.draw(&chrome, listed, HEIGHT, 1.0), 26..46) > 40);
     // The row's click is §7.11.4 from a person's side: the bytes are inside the document, and
@@ -544,6 +548,7 @@ fn a_file_outside_the_document_is_drawn_in_the_file_tab_and_takes_nothing_out() 
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -728,6 +733,7 @@ fn no_embedded_file_is_lost_because_its_key_names_a_folder_that_is_not_there() {
             page_count: 0,
             pages: None,
             changes: &[],
+            steps: None,
         };
         let mut panel = Sidebar::default();
         panel.toggle();
@@ -802,6 +808,7 @@ fn a_collections_initial_document_is_the_row_set_in_bold() {
             page_count: 0,
             pages: None,
             changes: &[],
+            steps: None,
         };
         let mut panel = Sidebar::default();
         panel.toggle();
@@ -864,6 +871,7 @@ fn a_collections_initial_document_is_the_row_set_in_bold() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -921,6 +929,7 @@ fn the_read_tab_lists_a_thread_and_a_click_follows_it() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -960,6 +969,7 @@ fn the_read_tab_lists_a_thread_and_a_click_follows_it() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     assert!(
         ink(&panel.draw(&chrome, listed, HEIGHT, 1.0), 26..46) > 40,
@@ -1073,6 +1083,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -1106,6 +1117,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
         ..stated
     };
     assert!(
@@ -1122,6 +1134,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
         ..stated
     };
     assert!(
@@ -1136,6 +1149,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
         ..stated
     };
     assert!(ink(&panel.draw(&chrome, silent, HEIGHT, 1.0), 26..46) > 40);
@@ -1193,6 +1207,7 @@ fn the_pages_tab_draws_a_thumbnail_and_a_click_goes_to_its_page() {
         page_count: 2,
         pages: Some(&pages),
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.toggle();
@@ -1983,6 +1998,7 @@ fn a_free_form_thumbnail_is_where_the_click_finds_it() {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.toggle();

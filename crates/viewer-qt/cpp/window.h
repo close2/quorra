@@ -156,6 +156,12 @@ public:
     /// The flattened row of the line of that list called `key`, or -1.
     int flatRowOfKey(const QString& key) const;
 
+    /// Whether a small picture of its place stands beside a flattened row.
+    bool isPictured(int flat) const;
+
+    /// Other pictures than before stand beside those rows: asks the host for them again.
+    void stepsMoved();
+
     /// The name of the line of that list `index` is or is beneath, or empty.
     QString lineOf(const QModelIndex& index) const;
 
@@ -193,7 +199,10 @@ private:
     /// states it, and the icon theme's for the kind otherwise.
     QPixmap pictureFor(const QtRow& row) const;
 
-    /// Where the previews come from; null for every panel but §12.3.5's.
+    /// The picture beside a line of *What I Changed*, or the empty room for it.
+    QPixmap stepFor(int flat) const;
+
+    /// Where the previews come from, and the pictures of what was changed; null for the other panels.
     const Host* host_ = nullptr;
 
     /// The previews already decoded, by `/EmbeddedFiles` key.
@@ -203,6 +212,9 @@ private:
     /// rather than written down a second time. A file that states no picture is held as one, so
     /// the same embedded document is not opened again on the next paint.
     mutable QHash<QString, QPixmap> previews_;
+
+    /// The pictures of what was changed, by row, as `data` asked for them since they last moved.
+    mutable QHash<int, QPixmap> steps_;
 
     std::vector<Node> nodes_;
     std::vector<QtRow> rows_;
@@ -624,6 +636,12 @@ private:
     /// *What I Changed* in sight, with the keyboard on its newest line.
     void enterTheChanges();
 
+    /// Has the pictures beside its lines looked at in a moment, where it is seen.
+    void stepsSoon();
+
+    /// Tells the host which of its lines are in sight, and shows the pictures that came.
+    void lookAtTheSteps();
+
     /// Whether this press in a field, or in a note's editor, is one of the window's Alt chords, which
     /// the editor would type.
     bool altChordInAField(const QObject* watched, const QKeyEvent* event) const;
@@ -941,6 +959,8 @@ private:
     void reportActivation();
 
     rust::Box<Host> host_;
+    /// Runs while a picture beside a line of *What I Changed* is waited for.
+    QTimer* stepsTimer_ = nullptr;
     QTabWidget* tabs_;
     /// The strip of open documents, one tab apiece.
     ///

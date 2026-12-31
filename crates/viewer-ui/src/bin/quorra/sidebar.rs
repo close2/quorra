@@ -143,6 +143,7 @@ impl App {
             page_count: self.page_count,
             pages: Some(&self.pages),
             changes: &self.changes.rows,
+            steps: Some(&self.steps),
         }
     }
 
@@ -227,6 +228,48 @@ impl App {
         let mut panel = std::mem::take(&mut self.panel);
         panel.follow_the_line(line, self.content(&layers), height, scale);
         self.panel = panel;
+    }
+
+    /// The small pictures beside the lines of *What I Changed* that are in sight, brought up to the list
+    /// before a frame is drawn.
+    pub(crate) fn mind_the_steps(&mut self) {
+        if let Some((height, scale)) = self.panel_extent() {
+            self.mind_the_steps_in(height, scale);
+        }
+    }
+
+    /// The same for a panel `height` pixels high, on a screen of `scale` pixels to a logical one.
+    pub(crate) fn mind_the_steps_in(&mut self, height: u32, scale: f32) {
+        if !self.panel.shows_the_changes() || self.changes.rows.is_empty() || self.lists_due {
+            self.steps.leave();
+            return;
+        }
+        let in_sight = self.panel.steps_in_sight(self.content(&[]), height, scale);
+        let busy = self.turning.is_some() || self.viewer.awaits_a_read();
+        let document = self.documents.focused();
+        self.steps_moved |= self
+            .steps
+            .attend(&mut self.viewer, document, in_sight, scale, busy);
+    }
+
+    /// Whether a picture is waited for, and when it is looked for again.
+    pub(crate) fn look_at_the_steps(&mut self) -> Option<std::time::Instant> {
+        if !self.steps.wants_a_look() {
+            return None;
+        }
+        let now = std::time::Instant::now();
+        if self.steps_due.is_none_or(|due| due <= now) {
+            self.mind_the_steps();
+            if std::mem::take(&mut self.steps_moved) {
+                self.redraw();
+            }
+            self.steps_due = self
+                .steps
+                .wants_a_look()
+                .then(|| now.checked_add(viewer_host::step_pictures::LOOK))
+                .flatten();
+        }
+        self.steps_due
     }
 
     /// What the document says of itself, read again after an edit of it or once another document is in
@@ -322,6 +365,8 @@ impl App {
     pub(crate) fn show_the_changes(&mut self) {
         self.panel.show(viewer_host::Tab::Document);
         self.fill_the_changes();
+        // Its row stands above the list, whose newest line the keyboard is put on by its place.
+        self.offer_the_title();
         let (height, scale) = self.panel_extent().unwrap_or((0, 1.0));
         let layers = self.layers();
         let mut panel = std::mem::take(&mut self.panel);
@@ -450,6 +495,7 @@ impl App {
                 page_count: self.page_count,
                 pages: Some(&self.pages),
                 changes: &self.changes.rows,
+                steps: Some(&self.steps),
             },
             scale,
         );
@@ -548,6 +594,7 @@ impl App {
                 page_count: self.page_count,
                 pages: Some(&self.pages),
                 changes: &self.changes.rows,
+                steps: Some(&self.steps),
             },
             scale,
         );
@@ -756,6 +803,7 @@ impl App {
                     page_count: self.page_count,
                     pages: Some(&self.pages),
                     changes: &self.changes.rows,
+                    steps: Some(&self.steps),
                 },
                 height,
                 scale,

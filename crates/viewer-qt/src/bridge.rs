@@ -140,6 +140,8 @@ pub mod ffi {
         /// Whether [`Self::detail`] is a second line beneath the label and not a column beside it: a
         /// line of *What I Changed*, whose [`Self::key`] is its name in that list, and what is under it.
         beneath: bool,
+        /// Whether a small picture of its place stands beside it (`steps_look`, `step_picture`).
+        pictured: bool,
         /// Whether such a line is in the document: 0 it is, 1 it is taken back and drawn pale, 2 it was
         /// taken out by itself and is struck through as well.
         stands: u8,
@@ -1937,6 +1939,19 @@ pub mod ffi {
         /// opened and its first page's §12.3.4 `/Thumb` decoded. A file that states none comes
         /// back with a zero width, which is most files and is not a defect (ADR 1251).
         fn attachment_preview(self: &Host, name: &str) -> QtPage;
+        /// Which panel holds *What I Changed*.
+        fn changes_panel(self: &Host) -> u8;
+        /// The rows of that panel in sight that are to have a picture, from the top, on a screen of
+        /// `scale` pixels to a logical one. Whether another picture is there than before.
+        fn steps_look(self: &mut Host, rows: &[u32], scale: f32) -> bool;
+        /// Whether to look again in a tenth of a second.
+        fn steps_want_a_look(self: &Host) -> bool;
+        /// The panel is no longer seen.
+        fn steps_leave(self: &mut Host);
+        /// The picture beside row `index` of that panel, or one without a width while there is none.
+        fn step_picture(self: &Host, index: usize) -> QtPage;
+        /// How wide and how high it is drawn, in logical pixels.
+        fn step_extent(self: &Host) -> [u32; 2];
         /// Where §12.3.6's `FreeForm` puts this file's thumbnail.
         fn scatter_place(self: &Host, name: &str) -> QtScatter;
         /// Whether the files panel is drawing §12.3.6's `FreeForm` scatter rather than a list.

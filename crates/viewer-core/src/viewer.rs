@@ -1464,6 +1464,17 @@ impl Viewer {
         self.documents.get(&document).map_or_default(Open::past)
     }
 
+    /// The place of the line of [`Self::past`] named `at`, to be read for a small picture of it as it was
+    /// right after: asked for a line a person sees, and never for the whole list, since each costs a
+    /// replay of what was done. Nothing about the document moves.
+    pub fn step_place(&mut self, document: DocumentId, at: crate::Moment) -> crate::StepPlace {
+        self.documents
+            .get_mut(&document)
+            .map_or(crate::StepPlace::Nowhere, |open| {
+                crate::StepPlace::of(open, at)
+            })
+    }
+
     /// A number that is another one whenever [`Self::past`] may answer another list, and 0 while
     /// nothing was done: what a window compares before it asks for the list again.
     #[must_use]

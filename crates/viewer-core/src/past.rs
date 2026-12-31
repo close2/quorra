@@ -240,8 +240,14 @@ pub enum HeldBy {
 pub struct PastEntry {
     /// The document as it was right after it, which is also this entry's name.
     pub at: Moment,
+    /// The act that made it. With [`Self::at`] it names this entry and never another, though an undo and
+    /// something new done after it give the moment away again.
+    pub made: u64,
     /// What was done, and where.
     pub step: Step,
+    /// Whether its page is not in the document any more: one that came with form data, which was taken
+    /// back.
+    pub page_gone: bool,
     /// Whether it is undone, and waits to be done again.
     pub taken_back: bool,
     /// Whether it was taken out by itself.

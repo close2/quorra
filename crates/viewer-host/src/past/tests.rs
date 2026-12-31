@@ -266,6 +266,8 @@ fn the_list_of_commands_says_it_beneath_the_name() {
 fn the_list_says_where_the_document_stands_and_what_holds_a_line() {
     let at = |edits| Moment { edits, acts: 0 };
     let entry = |edits, deed, taken_back, held_by| PastEntry {
+        made: 0,
+        page_gone: false,
         at: at(edits),
         step: step(deed),
         taken_back,
@@ -310,6 +312,8 @@ fn the_list_says_where_the_document_stands_and_what_holds_a_line() {
 fn the_rows_say_the_place_and_offer_what_can_be_done() {
     let at = |edits| Moment { edits, acts: 0 };
     let entry = |edits, deed, taken_back, taken_out, held_by| PastEntry {
+        made: 0,
+        page_gone: false,
         at: at(edits),
         step: step(deed),
         taken_back,

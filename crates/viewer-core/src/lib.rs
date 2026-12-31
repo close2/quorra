@@ -116,6 +116,7 @@ mod search;
 mod select;
 mod signature_marks;
 mod signed;
+mod step_place;
 mod submitted;
 mod told;
 mod viewer;
@@ -175,6 +176,7 @@ pub use signature_marks::{LooksSigned, Marked, SignatureMark};
 pub use signed::{
     About as FindingAbout, Allows, Day, Finding, Outcome, SignedBy, SignedName, Since,
 };
+pub use step_place::{ReadPlace, StepPlace, StepPlaceReader};
 pub use told::{Told, Topic, Word};
 // §7.6.4.1's password is `pdf-syntax`'s type, named here for the hosts that hand it on
 // (`doc/adr/5680`).

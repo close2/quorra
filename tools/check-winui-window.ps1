@@ -473,6 +473,28 @@ function Run-Command([int]$process, [string]$words) {
 function Get-Change([int]$process, [string]$called, [int]$seconds = 12) {
   Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'ListItem' } $seconds
 }
+# How much of the grey line round the small picture of a row is on the screen, left of the row's words, waited
+# for: a picture is drawn once its row has been in sight for a moment.
+function Measure-StepPicture($row, [int]$seconds = 20) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  do {
+    Start-Sleep -Milliseconds 500
+    $at = $row.Element.Current.BoundingRectangle
+    $picture = [System.Drawing.Bitmap]::new([int]$at.Width, [int]$at.Height)
+    $drawing = [System.Drawing.Graphics]::FromImage($picture)
+    $drawing.CopyFromScreen([int]$at.Left, [int]$at.Top, 0, 0, $picture.Size)
+    $edge = 0
+    for ($x = 0; $x -lt $picture.Width; $x++) {
+      for ($y = 0; $y -lt $picture.Height; $y++) {
+        $one = $picture.GetPixel($x, $y)
+        if ($one.R -eq 0x80 -and $one.G -eq 0x80 -and $one.B -eq 0x80) { $edge++ }
+      }
+    }
+    $drawing.Dispose()
+    $picture.Dispose()
+  } while ($edge -lt 150 -and (Get-Date) -lt $deadline)
+  $edge
+}
 # A row that is out of sight has no place, so it is brought into sight first.
 function Click-On($one) {
   if ($null -eq $one) { throw 'there is no row to click on' }
@@ -1613,6 +1635,8 @@ try {
         'its second line begins beneath the first and ends inside the row' `
         "$(($says | ForEach-Object { "from $($_.Left) down to $($_.Bottom)" }) -join ', ') in a row down to $($row.Bottom)"
     }
+    $edge = Measure-StepPicture $line
+    Verdict ($edge -ge 150) 'a small picture of the place stands beside the line' "$edge pixels of the line round it"
     Shoot 'what-i-changed'
     $undo = Wait-For $id { $_.Name -eq 'Undo' -and $_.Kind -eq 'Button' }
     Verdict ($undo.Help -like 'Takes back:*Hedy*') 'Undo says what it will take back' "'$($undo.Help)'"
@@ -2504,7 +2528,8 @@ function Show-Look([string]$look) {
       $null = Get-Button $id 'Into This File'
       Shoot "$look-save-asks"
       Run-Command $id 'what i changed'
-      $null = Get-Change $id '*Ada*'
+      $edge = Measure-StepPicture (Get-Change $id '*Ada*')
+      Verdict ($edge -ge 150) "a small picture stands beside a line in $look" "$edge pixels of the line round it"
       Shoot "$look-what-i-changed"
       Push $id 600 40
       Type-Keys '{F4}'

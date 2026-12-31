@@ -181,6 +181,8 @@ pub struct Showing {
     pub noting: crate::noting::Noting,
     /// The list of every comment of this document (ADR 11378).
     pub comments: crate::comment_list::CommentList,
+    /// The small pictures beside the lines of *What I Changed* (ADR 11535).
+    pub steps: crate::step_pictures::StepPictures,
     /// The bar at the marked words (ADR 11355).
     pub marked_bar: crate::marked_bar::MarkedBar,
     /// Table 29's arrangement, as this window last asked for it.
@@ -309,6 +311,7 @@ impl Showing {
             black_out: crate::blackout::BlackOut::default(),
             noting: crate::noting::Noting::default(),
             comments: crate::comment_list::CommentList::default(),
+            steps: crate::step_pictures::StepPictures::default(),
             marked_bar: crate::marked_bar::MarkedBar::default(),
             layout: pdf_model::viewer_preferences::PageLayout::SinglePage,
             departures: viewer_core::RestrictionOverride::NONE,

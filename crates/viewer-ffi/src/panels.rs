@@ -317,6 +317,16 @@ impl Panel {
         row.change.ok_or(Status::NoAnswer)
     }
 
+    /// Whether the row has room for a small picture of its place beside it.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such row.
+    pub fn pictured(&self, row: usize) -> Result<bool, Status> {
+        let row = self.rows.get(row).ok_or(Status::OutOfRange)?;
+        Ok(row.change.is_some_and(|change| change.pictured))
+    }
+
     /// How many rows there are, counting every level.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -455,6 +465,7 @@ fn push_panel(rows: &[PanelRow], depth: u32, into: &mut Vec<PanelEntry>) {
             at,
             saved: false,
             stands: Stands::Done,
+            pictured: false,
         };
         let change = row.change.or(match row.action {
             RowAction::BackTo(at) | RowAction::TakeOut(at) => Some(does(at)),

@@ -66,6 +66,7 @@ fn gestures(chrome: &Chrome, tab: Tab, length: usize) -> ([usize; 5], Option<Hit
         page_count: length,
         pages: None,
         changes: &[],
+        steps: None,
     };
     let mut panel = Sidebar::default();
     panel.show(tab);

@@ -6,6 +6,7 @@ use viewer_core::{Answer, Command, PageTarget, Query};
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::panel::{Icon, PanelRow, RowAction, Tab};
 use viewer_host::past::Stands;
+use viewer_host::step_pictures;
 use viewer_host::trace::Topic;
 
 use crate::bridge::ffi::{QtPage, QtRow, QtScatter};
@@ -223,6 +224,54 @@ impl Host {
             waiting: preview.is_err(),
             ..qt_page(String::new(), preview.unwrap_or(None).as_ref())
         }
+    }
+
+    /// Which panel holds *What I Changed*.
+    #[expect(clippy::unused_self, reason = "the bridge asks the host")]
+    pub(crate) fn changes_panel(&self) -> u8 {
+        u8::try_from(Tab::Document.index()).unwrap_or(u8::MAX)
+    }
+
+    /// The line of *What I Changed* a row of the panel is, where it has a place.
+    fn step_of(&self, index: usize) -> Option<viewer_core::Moment> {
+        match self.flat(self.changes_panel(), index)?.action {
+            RowAction::ShowChange(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// The pictures beside `rows` brought up to the list; whether another one is there (ADR 11535).
+    pub(crate) fn steps_look(&mut self, rows: &[u32], scale: f32) -> bool {
+        let in_sight = rows
+            .iter()
+            .filter_map(|row| self.step_of(usize::try_from(*row).ok()?))
+            .collect();
+        step_pictures::attend_in(self, in_sight, scale)
+    }
+
+    /// Whether they are to be looked at again after a while.
+    pub(crate) fn steps_want_a_look(&self) -> bool {
+        self.state.showing.steps.wants_a_look()
+    }
+
+    /// The panel is no longer seen.
+    pub(crate) fn steps_leave(&mut self) {
+        self.state.showing.steps.leave();
+    }
+
+    /// The picture beside the row `index` of the panel, where there is one by now.
+    pub(crate) fn step_picture(&self, index: usize) -> QtPage {
+        let picture = self
+            .step_of(index)
+            .and_then(|at| self.state.showing.steps.picture(at))
+            .map(step_pictures::Small::image);
+        qt_page(String::new(), picture.as_ref())
+    }
+
+    /// How large it is drawn.
+    #[expect(clippy::unused_self, reason = "the bridge asks the host")]
+    pub(crate) const fn step_extent(&self) -> [u32; 2] {
+        [step_pictures::WIDE, step_pictures::HIGH]
     }
 
     /// Where §12.3.6's `FreeForm` puts one file's thumbnail, from the one place all three windows
@@ -586,6 +635,7 @@ fn push_rows(rows: &[PanelRow], depth: u32, within: bool, into: &mut Vec<Flat>) 
                     _ => String::new(),
                 },
                 beneath,
+                pictured: row.change.is_some_and(|change| change.pictured),
                 stands: match row.change.map(|change| change.stands) {
                     None | Some(Stands::Done) => 0,
                     Some(Stands::TakenBack) => 1,
