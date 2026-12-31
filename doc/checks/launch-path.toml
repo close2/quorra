@@ -19,6 +19,9 @@
 # figure contains. Every paragraph below is worth reading before a band is moved; ADR 0884 is the
 # argument in full, and ADRs 0910 and 0911 are why the memory figures are the ones they are.
 #
+# **A counted figure that became cheaper lowers its band in the same round, with the reason beside it, and
+# nobody is asked** (`doc/questions/A2949`). A band that would go up is asked about first.
+#
 # **Five of each row's figures cannot be moved by the machine, and those are judged on any
 # machine.** How many bytes an open reads (`read_kib`), how many read calls it makes
 # (`read_calls`), how many instructions it executes (`open_kinstructions`), how much this program
@@ -539,7 +542,9 @@ open_kinstructions = 1854 .. 1892
 # round 2713 on 2026-12-10, 9841.5 before the shared names, 9812.8 on 2026-12-09; this file's rule. The text
 # list's checks inside a show and a CFF's names shared per string are principle 3's, and a
 # shared name's table is indexed by its identifier rather than searched (ADR 5909).
-frame_kinstructions = 9764 .. 9962
+# Lowered (`doc/questions/A2949`): 9461.3 thousand, a font's data read once and not for every letter
+# (ADR 11157).
+frame_kinstructions = 9356 .. 9546
 script_first_run_kinstructions = none
 why = "the five-page end of principle 2's own claim that a 500-page document must open no slower than a five-page one"
 
@@ -816,7 +821,8 @@ open_kinstructions = 168 .. 173
 # shared name's table is indexed by its identifier rather than searched (ADR 5909).
 # Moved for the joined tree of 2026-12-28 (`doc/questions/A2947`): 3163 thousand, a font loaded once a
 # page among it; this file's rule.
-frame_kinstructions = 3131 .. 3195
+# Lowered (`doc/questions/A2949`): 3080.6 thousand, a font's data read once (ADR 11157).
+frame_kinstructions = 3042 .. 3104
 script_first_run_kinstructions = none
 why = "the population's missing case: large **and** signed. Three megabytes, one page, and a §12.8 signature — so opening it used to read 1304 KiB in 118 calls and execute 47.6 M instructions, against the 99 KiB, 26 calls and 1.80 M that page one actually needs. None of the other four rows is signed, so none of them could see it (round 1027, ADR 1044)"
 
