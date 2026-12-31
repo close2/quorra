@@ -14,7 +14,7 @@ use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 use crate::budget::Budget;
 use crate::dots::{Compared, Grid, alone};
 use crate::marks::{self, Side, StoredAgain};
-use crate::place::{Finding, FoundBy, On, Place, overlap, places};
+use crate::place::{Finding, FoundBy, MOST_WORDS, On, Place, overlap, places};
 use crate::words::{self, Word, words as words_of};
 
 /// How far outside its annotation's box a mark may reach and still be that annotation's: what a
@@ -305,8 +305,18 @@ fn over_the_page(
         let on = On::AnAnnotation {
             object: owner.as_ref().map(|one| one.object),
             signature: owner.as_ref().is_some_and(|one| one.signature),
+            // A box that is gone is told as a signature taken out of the file.
+            was_signed: owner.as_ref().is_some_and(|one| {
+                let is = |version: &Version, signed: bool| {
+                    version
+                        .annotations
+                        .iter()
+                        .any(|then| then.object == one.object && (then.is_signed || !signed))
+                };
+                is(before, true) && is(after, false)
+            }),
             field: owner.as_ref().is_some_and(|one| one.field),
-            covers_words: false,
+            covers_words: Vec::new(),
             covers_drawing: false,
         };
         for mut place in places(marks, words, &before.words_over, &after.words_over, &on) {
@@ -314,7 +324,10 @@ fn over_the_page(
                 *covers_words = before
                     .own_words
                     .iter()
-                    .any(|word| overlap(word.area, place.area));
+                    .filter(|word| overlap(word.area, place.area))
+                    .take(MOST_WORDS)
+                    .map(|word| word.text.clone())
+                    .collect();
             }
             found.push(place);
         }
@@ -331,6 +344,7 @@ struct Annotation {
     object: ObjectId,
     area: Rect,
     signature: bool,
+    is_signed: bool,
     field: bool,
 }
 
@@ -388,6 +402,7 @@ impl Version {
                         to_the_sheet.apply(Point::new(x1, y1)),
                     ),
                     signature,
+                    is_signed: signature && holds_a_value(document, object),
                     field: !signature && is_a_fields_box(document, object),
                 }
             })
@@ -468,6 +483,23 @@ fn is_a_fields_box(document: &Document, id: ObjectId) -> bool {
             .as_name()
             .is_some_and(|name| name.as_bytes() == b"Widget")
     })
+}
+
+/// Whether the field of the box `id` has a value, which a signature field has once somebody signed
+/// (ISO 32000-2 §12.7.5.5); a value stands at the field or above it (Table 226).
+fn holds_a_value(document: &Document, id: ObjectId) -> bool {
+    let mut node = document.get(id);
+    for _ in 0..u8::BITS {
+        let Some(dict) = node.as_dict() else {
+            return false;
+        };
+        if !document.get_key(dict, "V").is_null() {
+            return true;
+        }
+        let above: Object = document.get_key(dict, "Parent");
+        node = above;
+    }
+    false
 }
 
 /// Whether an annotation is a signature field's box, by its own `/FT` or one it inherits

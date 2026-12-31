@@ -608,7 +608,14 @@ pub(crate) fn line_compared(facts: &Facts, report: &Report) -> Option<Saying> {
         })
         .collect();
     let mut sentence = found;
-    if unknown.len() == signed.len() {
+    if let [only] = signed
+        && let Some(finding) = only
+            .gravest()
+            .filter(|finding| finding.about() == FindingAbout::WhoSigned)
+    {
+        sentence.push(' ');
+        sentence.push_str(&self::unknown(only, finding));
+    } else if unknown.len() == signed.len() {
         sentence.push_str(" Who signed cannot be confirmed.");
     } else if let Some(names) = people(&unknown) {
         sentence.push_str(" Who signed as ");

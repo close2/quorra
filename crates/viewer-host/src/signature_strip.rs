@@ -25,6 +25,7 @@ mod edge;
 mod flags;
 mod in_a_window;
 mod layout;
+mod leader;
 pub mod shapes;
 #[cfg(test)]
 mod tests;
@@ -365,8 +366,10 @@ impl Strip {
         let scale = self.scale;
         #[expect(clippy::cast_precision_loss, reason = "a window's width in pixels")]
         let edge = self.viewport.0 as f32;
-        for plate in self.shown.iter().flat_map(|shown| &shown.plates) {
-            let at = (plate.top + plate.height / 2.0) * scale;
+        let height = |plate: &Plate| (plate.top + plate.height / 2.0) * scale;
+        let plates = || self.shown.iter().flat_map(|shown| &shown.plates);
+        for plate in plates() {
+            let at = height(plate);
             let stroke = |points: Vec<(f32, f32)>, closed, dashed| Stroke {
                 points,
                 closed,
@@ -391,11 +394,20 @@ impl Strip {
             else {
                 continue;
             };
-            let [_, top, right, bottom] = layout::round(frame.quad);
-            // From the nearest point of the frame's right side, so that the line is as short as it can be.
+            let [left, top, right, bottom] = layout::round(frame.quad);
             if right < edge {
+                let others: Vec<leader::Other> = plates()
+                    .filter(|other| other.of != plate.of)
+                    .flat_map(|other| {
+                        let plate = height(other);
+                        other.frames.iter().map(move |frame| leader::Other {
+                            frame: layout::round(frame.quad),
+                            plate,
+                        })
+                    })
+                    .collect();
                 over.strokes.push(stroke(
-                    vec![(right, at.clamp(top, bottom)), (edge, at)],
+                    leader::led([left, top, right, bottom], at, edge, &others, scale),
                     false,
                     frame.dashed,
                 ));
