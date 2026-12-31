@@ -1422,6 +1422,13 @@ impl Viewer {
             .is_some_and(crate::facts::foreseen)
     }
 
+    /// Whether `document` holds a signature, asked before any was checked: the signature fields and
+    /// the catalog's `/Perms` are read and nothing is digested.
+    #[must_use]
+    pub fn holds_a_signature(&self, document: DocumentId) -> bool {
+        self.documents.get(&document).is_some_and(Open::is_signed)
+    }
+
     /// Whether the report on `document` was made, its signatures' verdicts among it. One that found
     /// nothing raises no event, so a host that waits for more to say asks this.
     #[must_use]

@@ -209,6 +209,28 @@ fn a_document_asking_for_full_screen_at_each_level() {
     let _ = std::fs::remove_dir_all(directory);
 }
 
+/// A signed document stays in the window at the level that lets every other one in, and a person puts it
+/// on the whole screen as any other (ADR 11490).
+#[test]
+fn a_signed_document_does_not_take_the_screen_by_itself() {
+    const SIGNED: &str = "/PageMode /FullScreen /AcroForm << /SigFlags 1 /Fields [<< /FT /Sig \
+                          /T (one) /V << /Type /Sig /Filter /Adobe.PPKLite /SubFilter \
+                          /adbe.pkcs7.detached /ByteRange [0 10 20 10] /Contents <00> >> >>] >>";
+    let (mut held, directory) = window("fs-signed", SIGNED, Policy::FullScreen, Level::Proceed);
+    assert!(!held.state.presenting.full_screen());
+    let said = owed(&mut held);
+    assert!(
+        said.iter().any(|(_, text)| text.contains("it is signed")),
+        "{said:?}"
+    );
+    held.presentation(false);
+    assert!(
+        held.state.presenting.full_screen(),
+        "a person can always present it"
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}
+
 /// The default is `ask` for both (`doc/questions/A1157`).
 #[test]
 fn both_acts_ask_by_default_in_a_window() {

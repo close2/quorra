@@ -123,6 +123,10 @@ fn a_signature_stands_once_the_report_is_made() {
             fragment: None,
         })
         .count();
+    assert!(
+        viewer.holds_a_signature(DOCUMENT),
+        "known before any signature is checked"
+    );
     let _ = viewer.handle(Command::Report).count();
     let signed = viewer
         .facts(DOCUMENT)

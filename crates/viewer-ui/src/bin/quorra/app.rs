@@ -2450,7 +2450,9 @@ impl App {
         // (`doc/questions/A1157`, ADR 3991).
         let mut asked = None;
         if self.presenting.full_screen() {
-            match viewer_host::policy::entering_full_screen(self.restrictions.full_screen()) {
+            match viewer_host::policy::entering_full_screen(self.restrictions.full_screen(), || {
+                self.viewer.holds_a_signature(self.documents.focused())
+            }) {
                 viewer_host::Entering::Enter(said) => {
                     if let Some(said) = said {
                         viewer_host::tell!("note: {said}");

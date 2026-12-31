@@ -2933,6 +2933,11 @@ pub trait NativeWindow {
             if self.state().presenting.full_screen() {
                 entering = Some(crate::policy::entering_full_screen(
                     self.state().restrictions.full_screen(),
+                    || {
+                        self.state()
+                            .viewer
+                            .holds_a_signature(self.state().documents.focused())
+                    },
                 ));
                 if !matches!(entering, Some(crate::policy::Entering::Enter(_))) {
                     self.state_mut().presenting.hold();
