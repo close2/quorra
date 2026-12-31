@@ -1,6 +1,8 @@
 // What a button of the tools shows: the library's picture, with words beside it or beneath it.
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -69,20 +71,73 @@ internal static class Faces
     /// the words of a dialogue's button at its edge. The three stand as high as the highest.</summary>
     internal static ContentDialog WithWholeWords(ContentDialog card)
     {
-        card.Opened += (_, _) =>
+        var buttons = new List<Button>();
+        void Find()
         {
-            var words = (DataTemplate)XamlReader.Load(
-                "<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">"
-                + "<TextBlock Text=\"{Binding}\" TextWrapping=\"Wrap\" TextAlignment=\"Center\" /></DataTemplate>");
+            if (buttons.Count > 0)
+            {
+                return;
+            }
             Each(card, one =>
             {
                 if (one is Button { Name: "PrimaryButton" or "SecondaryButton" or "CloseButton" } button)
                 {
-                    button.ContentTemplate = words;
+                    buttons.Add(button);
                 }
             });
-        };
+            if (buttons.Count == 0)
+            {
+                return;
+            }
+            var words = (DataTemplate)XamlReader.Load(
+                "<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">"
+                + "<TextBlock Text=\"{Binding}\" TextWrapping=\"Wrap\" TextAlignment=\"Center\" /></DataTemplate>");
+            foreach (Button button in buttons)
+            {
+                button.ContentTemplate = words;
+                button.SizeChanged += (_, _) => Level(buttons);
+            }
+            Level(buttons);
+        }
+        // The buttons are there with the dialogue's first layout, which comes before or after it is said to be open.
+        card.LayoutUpdated += (_, _) => Find();
+        card.Opened += (_, _) => Find();
         return card;
+    }
+
+    // Each of the buttons as high as the highest has to be for its words at the width it has. A dialogue gives its
+    // buttons their height before their width is settled, and does not always ask again: the height is worked out
+    // from the width here, whenever that changes.
+    private static void Level(IReadOnlyList<Button> buttons)
+    {
+        double high = buttons.Max(HighFor);
+        foreach (Button button in buttons.Where(button => Math.Abs(button.MinHeight - high) > 0.5))
+        {
+            button.MinHeight = high;
+        }
+    }
+
+    // How high the button has to be for its words at its width; WinUI's own least height where it has none yet.
+    private static double HighFor(Button button)
+    {
+        const double Least = 32;
+        double beside = button.Padding.Left + button.Padding.Right + button.BorderThickness.Left + button.BorderThickness.Right;
+        double room = button.ActualWidth - beside;
+        if (button.Content is not string { Length: > 0 } said || button.Visibility != Visibility.Visible || room <= 0)
+        {
+            return Least;
+        }
+        var words = new TextBlock
+        {
+            Text = said,
+            TextWrapping = TextWrapping.Wrap,
+            FontFamily = button.FontFamily,
+            FontSize = button.FontSize,
+            FontWeight = button.FontWeight,
+        };
+        words.Measure(new Windows.Foundation.Size(room, double.PositiveInfinity));
+        double over = button.Padding.Top + button.Padding.Bottom + button.BorderThickness.Top + button.BorderThickness.Bottom;
+        return Math.Max(Least, Math.Ceiling(words.DesiredSize.Height + over));
     }
 
     // Everything drawn in what stands under `root`.
