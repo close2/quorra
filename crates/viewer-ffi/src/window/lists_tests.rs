@@ -78,20 +78,20 @@ fn a_clean_copy_is_ticked_and_then_placed() {
         ActKind::CleanCopy
     );
     let list = window.list_of(ActKind::CleanCopy).expect("a list");
-    assert_eq!(list.len(), 4);
+    assert_eq!(list.len(), 5);
     for row in 0..list.len() {
         assert_eq!(list.listed(row).expect("a row").kind, ListedKind::Tick);
         assert_ne!(list.text(ListTextKind::RowSentence, row), Ok(String::new()));
     }
-    assert_eq!(list.listed(4), Err(Status::OutOfRange));
+    assert_eq!(list.listed(5), Err(Status::OutOfRange));
     let about = list.text(ListTextKind::About, 0).expect("words");
     assert!(about.contains("Hidden layers stay in it"), "{about}");
     assert_eq!(
         window.list_answered(&list, vec![true], 0),
         Err(Status::OutOfRange),
-        "three ticks are missing"
+        "four ticks are missing"
     );
-    let next = window.list_answered(&list, vec![true, false, false, false], 0);
+    let next = window.list_answered(&list, vec![true, false, false, false, false], 0);
     assert_eq!(next, Ok(ActKind::SaveCopy));
     assert!(window.copy_name().ends_with(".clean.pdf"));
 
@@ -111,7 +111,7 @@ fn a_clean_copy_is_ticked_and_then_placed() {
 
     let list = window.list_of(ActKind::CleanCopy).expect("a list");
     window
-        .list_answered(&list, vec![false; 4], 0)
+        .list_answered(&list, vec![false; 5], 0)
         .expect("answered");
     assert_eq!(choose(&mut window, "Save a Copy…"), ActKind::SaveCopy);
     assert!(window.copy_name().ends_with(".edited.pdf"));
@@ -191,10 +191,18 @@ fn a_copy_is_locked_with_what_was_typed_twice() {
         !words.iter().any(|said| said.contains("herons")),
         "{words:?}"
     );
-    let front = window.document_shown();
+    // The viewer's name for the document, and not the caller's: that one counts through the whole process.
+    let front = window.state.documents.focused();
     let command = viewer_host::message_line::Reply::CopyTheCommand;
-    let offered = window.state.messages.all(DocumentId(front));
-    assert!(offered.iter().any(|line| line.saying.offers(command)));
+    // No line stands before the first page is seen, and the copy can be written sooner than that.
+    until(
+        &mut window,
+        &format!("the line that offers the command, after {words:?}"),
+        |window| {
+            let offered = window.state.messages.all(front);
+            offered.iter().any(|line| line.saying.offers(command))
+        },
+    );
     window.replied(command);
     let owed = window.take_owed();
     let on_the_clipboard = (0..owed.len())
