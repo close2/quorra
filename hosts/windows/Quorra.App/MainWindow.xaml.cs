@@ -132,6 +132,7 @@ public sealed partial class MainWindow : Window
         Style Look(string name) => (Style)Root.Resources[name];
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty,
             new CommentsPanel(CommentsRoom, Look, () => window, Guard, Commit, Say, ToThePage),
+            new FindsPanel(FindsRoom, Look, () => window, Guard, Commit, ToTheWords, ToThePage),
             () => window, Guard, Commit, ToThePage);
         commandList = new CommandList(CommandsOver, Look, () => Area.ActualHeight, () => window, Guard,
             FromAMenu, Say, ToThePage);
@@ -153,7 +154,7 @@ public sealed partial class MainWindow : Window
             () => system.TextScaleFactor);
         pointerMenu = new PointerMenu(Area, () => window, () => commands, Guard, FromThePointersMenu);
         find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
-            () => window, Commit, ToThePage);
+            () => window, Commit, Guard, ToThePage, () => panels.Show((int)Native.QUORRA_TAB_FINDS));
         Navigation.PaneOpened += (_, _) => ShowCommands();
         Navigation.PaneClosed += (_, _) => ShowCommands();
         controls = new PageControls(
@@ -591,6 +592,10 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_COMMENTS:
                 panels.CommentsMoved(open);
+                break;
+            case Native.QUORRA_OWED_FINDS:
+                find.Refresh();
+                panels.FindsMoved(open);
                 break;
             case Native.QUORRA_OWED_CLIPBOARD:
                 Copy(owed.Text);
@@ -1594,6 +1599,9 @@ public sealed partial class MainWindow : Window
             }
         });
     }
+
+    // From the list of finds, which is made before the bar is.
+    private void ToTheWords() => find.Open();
 
     // A line of that menu, once it has closed and the keyboard is the page's.
     private void FromThePointersMenu(int row) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>

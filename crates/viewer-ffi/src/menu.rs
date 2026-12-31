@@ -174,9 +174,6 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
 
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
-    if matches!(entry.does, menu::Does::Panel(viewer_host::Tab::Finds)) {
-        return Some(crate::tabs::NO_FINDS);
-    }
     match window {
         Some(window) => entry.dimmed(&window.state),
         None => entry.without_a_document(SYSTEM).err(),

@@ -18,6 +18,8 @@
 //! §12.7.5.2's two toggling kinds — so this window and the toolkits cannot answer one click two
 //! ways.
 
+use std::borrow::Cow;
+
 use pdf_model::form::Control;
 use pdf_model::view::Entered;
 use pdf_syntax::ObjectId;
@@ -109,7 +111,7 @@ impl Window {
     ///
     /// [`Status::OutOfRange`] past the panels, and [`Status::NoAnswer`] where the list is not empty or
     /// the document's outline is still being read.
-    pub fn why_empty(&self, tab: usize) -> Result<&'static str, Status> {
+    pub fn why_empty(&self, tab: usize) -> Result<Cow<'static, str>, Status> {
         use viewer_host::Tab;
         let tab = *crate::TABS.get(tab).ok_or(Status::OutOfRange)?;
         let nothing = |empty: bool| tab.nothing().filter(|_| empty);
@@ -117,8 +119,7 @@ impl Window {
             Tab::Pages => nothing(self.reads().page_count() == Ok(0)),
             Tab::Files => nothing(self.reads().attachments().map_or(0, |files| files.len()) == 0),
             Tab::Comments => self.why_no_comments(),
-            // Not among `crate::TABS`.
-            Tab::Finds => None,
+            Tab::Finds => return self.why_no_finds().map(Cow::Owned).ok_or(Status::NoAnswer),
             Tab::Contents if self.state.preparing.is_some() => None,
             // The four a person says of a document stand there whether it says them or not.
             Tab::Document => nothing(self.reads().properties().is_err()),
@@ -127,7 +128,7 @@ impl Window {
                     .and_then(|rows| viewer_host::panel::why_empty(tab, &rows))
             }
         };
-        why.ok_or(Status::NoAnswer)
+        why.map(Cow::Borrowed).ok_or(Status::NoAnswer)
     }
 
     /// §12.7's fields with a widget on the page shown, those whose last change still waits behind a

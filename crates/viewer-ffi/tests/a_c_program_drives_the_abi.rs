@@ -891,13 +891,13 @@ fn what_the_window_owed(said: &str) {
     for expected in [
         // The counted kinds against the header's, and a path that names no file refused by its
         // own status rather than opened into a window that says nothing.
-        "owed kinds 32 (header 32), unknown is unknown",
+        "owed kinds 33 (header 33), unknown is unknown",
         // The host's opener refused an OPEN_URI record's URL; the window says it, and a null
         // argument is refused by status (ADRs 3217, 3219).
         "window open failed: \"https://example.org/clip.mp4\" was handed to the program hosting this \
          window, for the platform's own opener, which did not open it: no player; null is 1",
         // `viewer_host::Tab`'s six, in the order and the words every window shows them.
-        "panels offered 7 (header 7): Contents Pages Layers Files Read About Comments",
+        "panels offered 8 (header 8): Contents Pages Layers Files Read About Comments Finds",
         "an unreadable file: the file named could not be opened for reading",
         // Table 147's `/FitWindow` and `/CenterWindow` (ADR 2308): a 200 by 100 page fitted to the
         // width of an 800-pixel page area is drawn 800 by 400, so a window of 800 by 640 whose page

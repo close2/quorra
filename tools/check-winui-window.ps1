@@ -984,11 +984,8 @@ try {
     $words = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
     Verdict ($null -ne $words) 'Find in the row shows a bar with a field' "$($words.Kind)"
     (Get-Pattern $words $value).SetValue('a word no page of this has')
-    $none = Wait-For $id { $_.Name -like 'Not on page 1*' }
-    Verdict ($null -ne $none) 'a word not on the page is said at once' "$($none.Name)"
-    Press (Wait-For $id { $_.Name -eq 'Next' -and $_.Kind -eq 'Button' })
     $nowhere = Wait-For $id { $_.Name -eq 'Not in this document' }
-    Verdict ($null -ne $nowhere) 'a word nowhere is said plainly' "$($nowhere.Name)"
+    Verdict ($null -ne $nowhere) 'a word nowhere is said plainly, while it is typed' "$($nowhere.Name)"
   }
   Shoot 'find'
 
@@ -2380,6 +2377,114 @@ function Show-BlackOut([string]$look) {
 }
 Show-BlackOut 'light'
 
+# The words in the find bar (ADR 11513): how many places hold them, the two switches, and the list of all of
+# them by the mouse and by the keyboard. Its document has the word twice on page 1, once with a capital and an
+# s, never on page 2 and once on page 3.
+$harbours = Join-Path ([IO.Path]::GetTempPath()) 'quorra-finds.pdf'
+$said = @('the harbour and two Harbours', 'nothing of it', 'back to the harbour') |
+  ForEach-Object { "BT /F0 24 Tf 60 240 Td ($_) Tj ET" }
+Write-Objects $harbours (@(
+    '<< /Type /Catalog /Pages 2 0 R >>'
+    '<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>'
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') +
+  @(7..9 | ForEach-Object { "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents $_ 0 R /Resources << /Font << /F0 3 0 R >> >> >>" }) +
+  @($said | ForEach-Object { "<< /Length $($_.Length) >>`nstream`n$_`nendstream" }))
+
+# What the text with this id says, once it says what is wanted.
+function Wait-Said([int]$process, [string]$which, [string]$wanted, [int]$seconds = 12) {
+  $has = Wait-For $process { try { $_.Element.Current.AutomationId -eq $which -and $_.Name -eq $wanted } catch { $false } } $seconds
+  if ($has) { return $has.Name }
+  $other = Read-Elements $process | Where-Object { try { $_.Element.Current.AutomationId -eq $which } catch { $false } } | Select-Object -First 1
+  "not that, but '$($other.Name)'"
+}
+function Switch-Over([int]$process, [string]$which) {
+  $switch = Get-Over $process $which
+  (Get-Pattern $switch ([System.Windows.Automation.TogglePattern])).Toggle()
+  $switch
+}
+function Show-Finds([string]$look) {
+  $papers = Start-Window "`"$harbours`""
+  $id = $papers.Id
+  try {
+    Step "the find bar and its two switches in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      Type-Keys '^f'
+      Type-Keys 'harbour'
+      $all = Wait-Said $id 'FindStanding' '3 found'
+      Verdict ($all -eq '3 found') 'the bar says how many places the document has while the word is typed' "'$all'"
+      Type-Keys '{ENTER}'
+      $first = Wait-Said $id 'FindStanding' '1 of 3'
+      Verdict ($first -eq '1 of 3') 'and which of them one is at' "'$first'"
+      $whole = Switch-Over $id 'FindWholeWords'
+      $two = Wait-Said $id 'FindStanding' '1 of 2'
+      Verdict ($two -eq '1 of 2' -and $whole.Name -eq 'Whole words' -and $whole.Help) 'Whole words leaves out the longer one, and says what it does' "'$two', $($whole.Name): $($whole.Help)"
+      $null = Switch-Over $id 'FindWholeWords'
+      $capitals = Switch-Over $id 'FindSameCapitals'
+      $same = Wait-Said $id 'FindStanding' '1 of 2'
+      Verdict ($same -eq '1 of 2' -and $capitals.Name -eq 'Same capitals' -and $capitals.Help) 'and Same capitals the one with a capital' "'$same', $($capitals.Name): $($capitals.Help)"
+      $null = Switch-Over $id 'FindSameCapitals'
+      $null = Wait-Said $id 'FindStanding' '1 of 3'
+      Come-Forward $id
+      Shoot "$look-find-bar"
+    }
+    Step "the find bar in a narrow window in $look" {
+      Set-Size $id 560 700
+      $bar = 'FindPrevious', 'FindNext', 'FindWholeWords', 'FindSameCapitals', 'FindList', 'FindClose', 'FindStanding'
+      $edge = (Get-Window $id).Element.Current.BoundingRectangle.Right
+      $past = @($bar | Where-Object {
+          $one = Get-Over $id $_
+          $null -eq $one -or $one.Element.Current.IsOffscreen -or $one.Element.Current.BoundingRectangle.Right -gt $edge })
+      Verdict ($past.Count -eq 0) 'all of the bar is inside a narrow window' "a window to $edge; past it: $($past -join ', ')"
+      Come-Forward $id
+      Shoot "$look-find-bar-narrow"
+      Set-Size $id $wide 760
+    }
+    Step "the list of finds in $look" {
+      Press (Get-Over $id 'FindList')
+      $status = Wait-Said $id 'FindStatus' '3 places on 2 pages'
+      $rows = @(Read-Elements $id | Where-Object { $_.Kind -eq 'ListItem' -and $_.Name -like 'Page *' })
+      $names = ($rows | ForEach-Object Name) -join ' | '
+      Verdict ($status -eq '3 places on 2 pages' -and $rows.Count -eq 5 -and $rows[0].Name -eq 'Page 1' -and $rows[2].Name -like '*and two Harbours*') `
+        'List shows every place under the name of its page, with the words around it' "'$status': $names"
+      $focus = Get-Focus
+      Verdict ($focus -like "ListItem '*the harbour and two*'") 'with the keyboard on the find one is at' "the keyboard at $focus"
+      Come-Forward $id
+      Shoot "$look-finds"
+    }
+    Step "the finds by the keyboard in $look" {
+      Click-On (Get-Change $id '*the harbour and two*')
+      Type-Keys '{DOWN}'
+      Type-Keys '{DOWN}'
+      $focus = Get-Focus
+      $page = (Read-Page $id).Words
+      $third = Wait-Said $id 'FindStanding' '3 of 3'
+      Verdict ($focus -like "ListItem '*back to the harbour*'" -and $page -eq '3' -and $third -eq '3 of 3') 'the arrows pass over the name of a page, and the page and the number go along' "the keyboard at $focus, page '$page', '$third'"
+      Come-Forward $id
+      Shoot "$look-finds-third"
+      Type-Keys '{HOME}'
+      $focus = Get-Focus
+      Verdict ($focus -like "ListItem '*the harbour and two*'") 'Home goes to the first' "the keyboard at $focus"
+      Type-Keys '{ENTER}'
+      $focus = Get-Focus
+      Verdict ($focus -notlike 'ListItem*') 'and Enter gives the page the keyboard' "the keyboard at $focus"
+    }
+    Step "the finds by the mouse in $look" {
+      Click-On (Get-Change $id '*back to the harbour*')
+      $page = (Read-Page $id).Words
+      $third = Wait-Said $id 'FindStanding' '3 of 3'
+      Verdict ($page -eq '3' -and $third -eq '3 of 3') 'a click on a find goes to its page' "page '$page', '$third'"
+      Type-Keys '{ESC}'
+      $focus = Get-Focus
+      Verdict ($focus -eq "Edit 'Find in document'") 'Escape goes from the list to the words' "the keyboard at $focus"
+    }
+  } finally {
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Finds 'light'
+
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
@@ -2457,6 +2562,7 @@ function Show-Look([string]$look) {
   Show-LastFiles $look
   Show-Signatures $look
   Show-BlackOut $look
+  Show-Finds $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

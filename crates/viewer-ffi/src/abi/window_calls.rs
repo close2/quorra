@@ -1990,7 +1990,7 @@ pub unsafe extern "C" fn quorra_window_panel_empty(
         return Status::NullArgument.code();
     };
     match window.why_empty(tab) {
-        Ok(why) => copy_out(why, out, cap, needed),
+        Ok(why) => copy_out(&why, out, cap, needed),
         Err(status) => status.code(),
     }
 }

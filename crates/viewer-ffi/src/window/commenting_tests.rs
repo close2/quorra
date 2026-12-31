@@ -266,7 +266,7 @@ fn several_are_deleted_in_one_step() {
     let mut window = opened("several", &[&["one", "two"], &["three"]]);
     window.comments_in_sight(true);
     let mut caller = Caller::of(&mut window);
-    let comments = crate::tabs::number(viewer_host::Tab::Comments).expect("the header names it");
+    let comments = crate::tabs::number(viewer_host::Tab::Comments);
     assert_eq!(window.why_empty(comments), Err(Status::NoAnswer));
     window.comments_choose(&[Run { first: 1, many: 1 }]);
     window.comments_act(CommentActKind::Reply);
@@ -281,7 +281,7 @@ fn several_are_deleted_in_one_step() {
     caller.looks(&mut window);
     assert_eq!(caller.rows.len(), 0);
     assert_eq!(
-        window.why_empty(comments),
+        window.why_empty(comments).as_deref(),
         Ok("No comments in this document.")
     );
     let past = viewer_host::past::lines(&window.state.viewer, window.state.documents.focused());
